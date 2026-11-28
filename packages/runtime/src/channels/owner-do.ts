@@ -3143,15 +3143,17 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     kv.put('telegram_link_epoch', (kv.get<number>('telegram_link_epoch') ?? 0) + 1);
   }
 
-  // NIGHT_RULE: the phone's focus (night.ts): one row, the state and the next turn of the owner's day it holds until, never
-  // the time the phone saw it. It is never logged.
+  // NIGHT_RULE: the phone's focus (night.ts): one row, the state and the turn of the owner's day it holds until, never the
+  // time the phone saw it. It is never logged.
   private async deviceFocus(request: Request, current: () => Promise<void>): Promise<Response> {
     const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
     const asked = appDeviceFocusRequestV1Schema.safeParse(await request.json().catch(() => null));
     if (!asked.success) return reply({ error: 'invalid_request' }, 400);
     await current();
     const { kv, sql } = this.ctx.storage, timezone = kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC', now = Date.now();
-    const taken = focusReport(kv, asked.data, now, nextTurn(now, timezone, day => dayPlanBook(sql).window(day, timezone)));
+    // A sleep focus holds until the morning Brief, even when turned on before the Close; another focus or none, until the next turn.
+    const window = (day: string) => dayPlanBook(sql).window(day, timezone);
+    const taken = focusReport(kv, asked.data, now, (asked.data.state === 'sleeping' ? morningAt : nextTurn)(now, timezone, window));
     if (!taken.ok) return reply({ error: 'invalid_request' }, 400);
     return reply(appDeviceFocusResultV1Schema.parse({ state: taken.state, changed: taken.changed }));
   }

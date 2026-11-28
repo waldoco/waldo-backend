@@ -119,10 +119,12 @@ describe('the phone\'s focus route', () => {
       const answer = await focus(owner, 'night-focus-golden', { state: 'sleeping', at });
       expect(answer).toEqual({ status: 200, body: { state: 'sleeping', changed: true } });
       expect(appDeviceFocusResultV1Schema.safeParse(answer.body).success).toBe(true);
-      // Noon is inside the owner's day, so the focus holds until their Close.
-      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 9, 21, 30) });
+      // A sleep focus holds until the owner's next Brief, even when it starts inside their day.
+      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 8, 0) });
       expect(await focus(owner, 'night-focus-golden', { state: 'sleeping', at })).toEqual({ status: 200, body: { state: 'sleeping', changed: false } });
       expect(await focus(owner, 'night-focus-golden', { state: 'off', at: new Date(NOON).toISOString() })).toEqual({ status: 200, body: { state: 'off', changed: true } });
+      // Off or another focus holds until the next turn of the day: here the Close.
+      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'off', until: Date.UTC(2026, 10, 9, 21, 30) });
     });
   });
 
@@ -156,6 +158,15 @@ describe('an unasked message under the night rule', () => {
 
   it('night by the phone\'s sleep focus holds a push that is not urgent, even inside the owner\'s day', async () => {
     expect(await pushAt('night-held-focus', NOON, sleeping('night-held-focus'))).toEqual({ pushed: 0, codes: ['held_closed'] });
+  });
+
+  it('a sleep focus turned on before the Close still holds after it, though the usual night has not begun', async () => {
+    wire.night = false;
+    const result = await pushAt('night-early-bed', Date.UTC(2026, 10, 9, 21, 0), async (owner) => {
+      await sleeping('night-early-bed')(owner);
+      vi.setSystemTime(Date.UTC(2026, 10, 9, 21, 45));
+    });
+    expect(result).toEqual({ pushed: 0, codes: ['held_closed'] });
   });
 
   it('night by the owner\'s usual sleep holds it too, with no focus report', async () => {
