@@ -48,7 +48,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
 });
 const { OwnerDO } = await import('../src/channels/owner-do');
 
-it.each(['cancel', 'revision', 'timezone', 'disconnect', 'new-account', 'scope-revoked', 'subject', 'new-bot', 'disabled', 'owner-opt-out', 'low-volume', 'wrong-ack', 'uncertain-restart', 'changed-during-model', 'revoked-during-model', 'no-op', 'legacy-counters', 'many-meetings', 'large-profile'])('default owner prep handles %s without stale delivery or invented completion', async mode => {
+it.each(['cancel', 'revision', 'timezone', 'disconnect', 'new-account', 'scope-revoked', 'subject', 'new-bot', 'disabled', 'owner-opt-out', 'wrong-ack', 'uncertain-restart', 'changed-during-model', 'revoked-during-model', 'no-op', 'legacy-counters', 'many-meetings', 'large-profile'])('default owner prep handles %s without stale delivery or invented completion', async mode => {
   const name = `calendar-prep-${mode}`;
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     const originalNow = Date.now;
@@ -116,7 +116,6 @@ it.each(['cancel', 'revision', 'timezone', 'disconnect', 'new-account', 'scope-r
         // A changed config reaches the owner as a new object, as a deploy brings one.
         if (mode === 'new-bot' || mode === 'disabled') owner = new OwnerDO(state, config);
         if (mode === 'owner-opt-out') loopBook(state.storage.sql, { newId: () => 'fixture', now: () => now }).setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'normal', followups: false });
-        if (mode === 'low-volume') loopBook(state.storage.sql, { newId: () => 'fixture', now: () => now }).setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'low' });
         if (mode === 'uncertain-restart') {
           const all = state.storage.kv.get<FinalRecord[]>(FINAL_OUTBOX_KEY)!;
           all.find(r => r.calendarPrep)!.status = 'attempting'; state.storage.kv.put(FINAL_OUTBOX_KEY, all);
@@ -129,7 +128,7 @@ it.each(['cancel', 'revision', 'timezone', 'disconnect', 'new-account', 'scope-r
           expect(state.storage.sql.exec('SELECT local_date, count FROM class_state').one()).toEqual({ local_date: '2026-10-03', count: 3 });
         }
         await drain();
-        if (['disabled', 'owner-opt-out', 'low-volume'].includes(mode)) {
+        if (['disabled', 'owner-opt-out'].includes(mode)) {
           expect(rows()[0]?.status).toBe('pending');
           expect(rows()[0]!.dueAt).toBeLessThanOrEqual(Date.parse(fixture.event.start));
           now = Date.parse(fixture.event.start); await drain();

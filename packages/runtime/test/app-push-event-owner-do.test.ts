@@ -12,7 +12,7 @@ import { ensureSchema } from '../src/tracer/schema';
 
 // An event notice for an app owner reaches Main chat, then raises one push with the event trigger and its fixed line: never the
 // event's own title, which an outside sender wrote. An owner whose notices go to WhatsApp or Telegram gets the message itself.
-// The push is an unasked message: it holds in quiet hours and on the owner's no (follow-ups off, volume low), and with
+// The push is an unasked message: it holds in quiet hours and on the owner's no (follow-ups off), and with
 // PROACTIVE_GATE it waits on the owner's limits and spends from them.
 const EXPO_TOKEN = 'ExponentPushToken[synthetic-fixture-token]';
 const INSTALLATION = '0f1e2d3c-4b5a-4968-8776-655443322110';
@@ -108,7 +108,6 @@ const noon = { quiet_start: null, quiet_end: null, volume: 'normal' } as const;
 it.each([
   ['the switch is off', { env: { EVENT_PUSH: '0' } }, null],
   ['quiet hours', { proactivity: { ...noon, quiet_start: '11:00', quiet_end: '13:00' } }, 'quiet'],
-  ['volume low', { proactivity: { ...noon, volume: 'low' } }, 'held_consent'],
   ['follow-ups off', { proactivity: { ...noon, followups: false } }, 'held_consent'],
   ['no unasked messages a day, under the owner\'s limits', { env: { PROACTIVE_GATE: '1' }, proactivity: { ...noon, interruptions_per_day: 0 } }, 'held_budget'],
 ] as const)('no event push when %s', async (_case, setup, code) => {

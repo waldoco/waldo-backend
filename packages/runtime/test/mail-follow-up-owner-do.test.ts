@@ -69,11 +69,12 @@ it('actual default owner mail followup', async () => {
       await incoming('/fire fetch');
       const queued = state.storage.kv.get<FinalRecord[]>(FINAL_OUTBOX_KEY)!.filter(r => r.mailFollowup);
       expect(queued).toHaveLength(1); expect(queued[0]?.status).toBe('pending');
-      loops.setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'low' });
+      // Follow-ups off holds the follow-up; volume no longer does.
+      loops.setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'normal', followups: false });
       now += 1000; await owner.alarm();
       expect(fixture.sent.filter(text => text.startsWith('Have you handled'))).toHaveLength(0);
       expect(state.storage.kv.get<FinalRecord[]>(FINAL_OUTBOX_KEY)!.find(r => r.mailFollowup)?.status).toBe('pending');
-      loops.setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'normal' });
+      loops.setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'normal', followups: true });
       config.MAIL_SOURCE_FOLLOWUPS = '0';
       owner = new OwnerDO(state, config);
       now += 600_000; state.storage.kv.put('owner_alarm_last_v1', 0); await owner.alarm();

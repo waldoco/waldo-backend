@@ -12,7 +12,7 @@ type Sql = Pick<SqlStorage, 'exec'>;
 export type Loop = Readonly<{ id: string; title: string; due: string | null; status: string; created_at: number; closed_at: number | null; wake_at?: number | null; note?: string | null; origin?: LoopOrigin; taint?: 'external' | null; chain_depth?: number; source_ref?: string | null; source_detail?: string | null; thread_id?: string | null; source_message_id?: string | null }>;
 export type Proactivity = Readonly<{ quiet_start: string | null; quiet_end: string | null; volume: 'low' | 'normal' | 'high'; followups?: boolean; feature_news?: boolean; interruptions_per_day?: number }>;
 
-export const DEFAULT_PROACTIVITY: Proactivity = { quiet_start: null, quiet_end: null, volume: 'normal' };
+export const DEFAULT_PROACTIVITY: Proactivity = { quiet_start: null, quiet_end: null, volume: 'high' };
 
 // Who a loop is for. 'owner': something Waldo took on for the owner (their turn, or a mail follow-up). 'waldo': Waldo's own
 // follow-up from a run it started (MODEL_SET_WAKES), a note to its future self that wakes a later check-back and grants
@@ -136,16 +136,18 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
       const next: Proactivity = { ...rest, ...(followups === undefined ? {} : { followups }), ...(featureNews === undefined ? {} : { feature_news: featureNews }),
         ...(interruptions === undefined ? {} : { interruptions_per_day: interruptions }) };
       sql.exec('INSERT INTO proactivity (id, settings) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET settings = excluded.settings', JSON.stringify(next));
-      return next;
+      return storedProactivity(sql);
     },
   };
 };
 export type LoopBook = ReturnType<typeof loopBook>;
 
-// The owner's proactivity settings as stored, read only: the defaults when none are.
+// The owner's proactivity settings as stored, read only: the defaults when none are. Volume always reads high: how much to
+// say is Waldo's judgment, and follow-ups off is the owner's off switch. Older apps may still store a volume; it is kept
+// and ignored, so no send decision reads it.
 export const storedProactivity = (sql: Sql): Proactivity => {
   const row = sql.exec<{ settings: string }>('SELECT settings FROM proactivity WHERE id = 1').toArray()[0];
-  return row ? { ...DEFAULT_PROACTIVITY, ...(JSON.parse(row.settings) as Partial<Proactivity>) } : DEFAULT_PROACTIVITY;
+  return row ? { ...DEFAULT_PROACTIVITY, ...(JSON.parse(row.settings) as Partial<Proactivity>), volume: 'high' } : DEFAULT_PROACTIVITY;
 };
 
 export const isQuiet = (settings: Proactivity, now: number, timezone: string): boolean => {
@@ -252,7 +254,7 @@ export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefin
   } satisfies ToolHandler<CloseLoopArgs, { id: string; closed: true; title?: string; due?: string }, ToolDispatcherContext>,
   {
     name: 'set_proactivity',
-    description: "Change how much Waldo reaches out on its own: quiet hours and volume. Only when the owner asks. Send quiet hours and volume; keep the current value for anything they did not mention (it is in the ledger). Set followups false or true only when the owner asks to turn mail and calendar follow-ups off or back on; they are on by default.",
+    description: "Change when Waldo reaches out on its own: quiet hours. Only when the owner asks. Send quiet hours; keep the current value for anything they did not mention (it is in the ledger). Set followups false or true only when the owner asks to turn mail and calendar follow-ups off or back on; they are on by default and are the owner's off switch for what Waldo says unasked.",
     schema: limits ? setProactivityArgsSchema : setProactivityArgsSchema.omit({ interruptions_per_day: true }),
     trigger_allowlist: allowlist('set_proactivity'),
     autonomy_gated: false,
