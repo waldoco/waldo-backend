@@ -244,9 +244,10 @@ export const appDeviceTimezoneRequestV1Schema = z.strictObject({ timezone: z.str
 export const appDeviceTimezoneResultV1Schema = z.strictObject({ timezone: z.string().min(1).max(64), source: z.enum(['device', 'owner']), changed: z.boolean() });
 // The phone's focus, sent when it changes and when the app opens: sleeping (the phone's sleep focus is on), focused (another
 // focus or do-not-disturb is on) or off, with the moment the phone saw it, as an ISO time with its offset. Waldo reads it as
-// a fact about the owner's night; it is device state, not a sleep reading, and keeps no history: a later report replaces
-// it, and a report older than the one in force is answered with that state and changed false. A Worker without the route
-// answers 404; the app then sends nothing more and Waldo keeps reading the owner's day as before.
+// a fact about the owner's night; it is device state, not a sleep reading, and keeps no history and no report time: each
+// report replaces the one in force, and one that arrives more than 15 minutes after the phone saw it is not taken and is
+// answered with the state in force (off when none) and changed false. A Worker without the route, or with it off, answers
+// 404; the app may stop sending for the session and try again on its next open, and Waldo keeps reading the owner's day.
 export const APP_DEVICE_FOCUS_PATH = '/app/v1/device/focus' as const;
 export const appDeviceFocusStateV1Schema = z.enum(['sleeping', 'focused', 'off']);
 export const appDeviceFocusRequestV1Schema = z.strictObject({ state: appDeviceFocusStateV1Schema, at: z.iso.datetime({ offset: true }) });

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(18);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -38,17 +38,21 @@ select is(pg_temp.h('night_read','nobody','{"timezone":"UTC"}'),'{"error":"not_l
 select is((select count(*)::int from unnest(array['{}'::jsonb,'"UTC"','{"timezone":7}','{"timezone":"Mars/Olympus"}','{"timezone":"UTC","owner":"day-owner"}']) bad
   where pg_temp.h('night_read','night-owner',bad)->>'error' = 'invalid_request'),5,'a missing, unknown or extra key, or a zone that does not exist, is refused');
 
--- Without a live storage consent there is nothing to learn from.
+-- The answer becomes words a model reads, so it needs live storage and model consent on the same source, as the health tool does.
 select pg_temp.nights('e4000000-0000-0000-0000-0000000000e4',7,-1,8);
 select is(pg_temp.h('night_read','night-owner','{"timezone":"UTC"}'),'{"night":null}'::jsonb,'without storage consent the answer is null');
 select is(pg_temp.h('consent_grant','night-owner',pg_temp.grant_body('grant-n-storage1','storage_compute'))->'consent'->>'status','granted','the owner grants storage');
+select is(pg_temp.h('night_read','night-owner','{"timezone":"UTC"}'),'{"night":null}'::jsonb,'storage without model consent is still null');
+select is(pg_temp.h('consent_grant','night-owner',pg_temp.grant_body('grant-n-model1','model_processing'))->'consent'->>'status','granted','the owner grants model processing');
 select is(pg_temp.h('night_read','night-owner','{"timezone":"UTC"}'),'{"night":true}'::jsonb,'now inside the usual night is night');
 
 select is(pg_temp.h('consent_grant','day-owner',pg_temp.grant_body('grant-n-storage2','storage_compute'))->'consent'->>'status','granted','another owner grants storage');
+select is(pg_temp.h('consent_grant','day-owner',pg_temp.grant_body('grant-n-model2','model_processing'))->'consent'->>'status','granted','and model processing');
 select pg_temp.nights('e5000000-0000-0000-0000-0000000000e5',7,3,7);
 select is(pg_temp.h('night_read','day-owner','{"timezone":"UTC"}'),'{"night":false}'::jsonb,'now before the usual night is not night');
 
 select is(pg_temp.h('consent_grant','few-owner',pg_temp.grant_body('grant-n-storage3','storage_compute'))->'consent'->>'status','granted','a third owner grants storage');
+select is(pg_temp.h('consent_grant','few-owner',pg_temp.grant_body('grant-n-model3','model_processing'))->'consent'->>'status','granted','and model processing');
 select pg_temp.nights('e6000000-0000-0000-0000-0000000000e6',4,-1,8);
 select is(pg_temp.h('night_read','few-owner','{"timezone":"UTC"}'),'{"night":null}'::jsonb,'fewer than five nights is null');
 

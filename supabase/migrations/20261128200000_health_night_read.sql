@@ -27,6 +27,8 @@ begin
   with live as (
     select s.source from waldo.health_scopes s join waldo.health_consents c on c.id = s.consent_id
     where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null
+      and exists (select 1 from waldo.health_scopes m join waldo.health_consents mc on mc.id = m.consent_id
+        where m.owner_id = v_owner and m.source = s.source and m.purpose = 'model_processing' and mc.withdrawn_at is null)
   ), nights as (
     select ((extract(hour from h.start_at at time zone 'UTC' + make_interval(mins => h.utc_offset_minutes)) * 60
              + extract(minute from h.start_at at time zone 'UTC' + make_interval(mins => h.utc_offset_minutes)))::integer + 720) % 1440 as s,
