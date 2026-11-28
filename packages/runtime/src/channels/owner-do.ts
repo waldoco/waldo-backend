@@ -6739,15 +6739,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           calendar: await readCalendar({ from: now, to: dayWindow(now, clock.timezone).to }, clock.timezone, client, !client && google.configured()),
           cards: dayCards(), today: transcript(episodes.since(midnight, 30_000), clock.timezone), ledger: await promptLedger(false),
           goals: claimStore(storage.sql).claims().filter(claim => claim.kind === 'goal').slice(-12).map(claim => `- ${claim.text}`).join('\n'),
-          style: channelStyle(PROACTIVE_READS[channel](storage.kv, proactiveBothDefault(this.env))), shaping: await dayShaping('wake', 'wake'), notes: notesSection(waldoNotesBook(storage.sql).read()),
+          style: channelStyle(PROACTIVE_READS[channel](storage.kv, proactiveBothDefault(this.env))), shaping: [await dayShaping('wake', 'wake'), night ? (await night.prime(), nightLine(night.fact())) : ''].filter(Boolean).join('\n\n'), notes: notesSection(waldoNotesBook(storage.sql).read()),
         };
       },
       run: async (trace, text) => {
         wakeEnds.set(trace, null);
-        await night?.prime();
         try {
           const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), GENERAL_WAKE_TOOLS, undefined, undefined,
-            [await healthLogLines(), night ? nightLine(night.fact()) : ''].filter(Boolean).join('\n\n'), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
+            await healthLogLines(), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
           return { reply, end: wakeEnds.get(trace) ?? undefined };
         } finally { wakeEnds.delete(trace); }
       },
