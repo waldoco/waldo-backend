@@ -105,6 +105,8 @@ export const GENERAL_AGENT_TOOLS: readonly ToolName[] = [
 // the complete set here makes a null taint stamp unrepresentable at the dispatcher boundary.
 export const EXTERNAL_ORIGIN_TOOLS: readonly ToolName[] = [
   'query_calendar',
+  // query_phone_calendar: titles and places on the phone's calendars are other people's words, as on a connected calendar.
+  'query_phone_calendar',
   'query_availability',
   'get_communication',
   'search_communication',
