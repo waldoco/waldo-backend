@@ -1,6 +1,6 @@
 ---
 name: owner-lookup
-description: Look the owner up on the public web and keep what you find with its source, for the owner to keep, correct or forget.
+description: Load when you look the owner up on the public web; keep each find with its source for them to keep, correct or forget.
 tools: ["list_owner_findings", "web_search", "browse_page", "record_owner_finding"]
 ---
 

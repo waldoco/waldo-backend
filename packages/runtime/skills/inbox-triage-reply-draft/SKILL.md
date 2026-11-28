@@ -1,6 +1,6 @@
 ---
 name: inbox-triage-reply-draft
-description: Review an inbox and prepare replies for review.
+description: Load when the owner asks what in their inbox needs them, or wants replies prepared.
 tools: ["get_communication", "read_thread", "draft_email"]
 ---
 

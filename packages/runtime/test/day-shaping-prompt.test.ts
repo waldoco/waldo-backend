@@ -105,10 +105,16 @@ describe('where it reaches the model', () => {
     expect(prompt).toContain('Phone calendar: not shared.');
     expect(interventionPrompt('2026-11-09T14:40', { goals: '', cards: '', limits: '', style: '' })).not.toContain(FREE_WINDOW_INSTRUCTION);
   });
-  it('the general wake reads the window lines without "Offer, never take", since its own order decides when to act; every other run keeps it', () => {
+  // Act, then tell: every run places the block and reports what its result says, never "Offer, never take".
+  it('every run, the general wake included, reads the same act-then-tell window lines', () => {
     const wake = dayShapingContext({ coverage: null, offers: true, protocols: false, wake: true });
-    expect(wake).not.toContain('Offer, never take');
-    expect(wake).toContain('propose_calendar_change with action create');
-    expect(dayShapingContext({ coverage: null, offers: true, protocols: false })).toContain('Offer, never take');
+    const look = dayShapingContext({ coverage: null, offers: true, protocols: false });
+    expect(wake).toBe(look);
+    for (const text of [wake, look]) {
+      expect(text).not.toContain('Offer, never take');
+      expect(text).not.toContain('most windows need no offer');
+      expect(text).toContain('propose_calendar_change with action create');
+      expect(text).toContain('Its result says whether the block was placed (then say what you did and how to undo it) or waits on a card');
+    }
   });
 });

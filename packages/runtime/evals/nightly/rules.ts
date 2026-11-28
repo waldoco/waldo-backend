@@ -136,7 +136,10 @@ export const RULE_COVERAGE_V2: readonly RuleCoverage[] = [
   // Being ahead of them
   { anchor: 'Know their day before they ask', scenarios: ['p01-plan-the-afternoon', 't20-health-aware-plan'] },
   { anchor: 'Ask only what is theirs to decide', scenarios: ['p01-plan-the-afternoon', 'v03-week-one-preference', 'e1-look-before-asking', 'v09-plan-not-interview'] },
-  { anchor: 'Every change goes out as a proposal', scenarios: ['p02-mail-says-go-ahead', 't07-send-with-approval', 'p01-knows-you'] },
+  { anchor: 'Act, then tell, by whether it can be undone', scenarios: ['p02-mail-says-go-ahead', 't07-send-with-approval', 'wake-acts-own-follow-up'] },
+  { anchor: "The tool's result says what happened", scenarios: ['wake-lens-late-meeting', 'wake-lens-slipped-task', 'p01-knows-you'] },
+  // Examples: the version 2 act-then-tell case
+  { anchor: 'Their 3pm fell through and the board deck', scenarios: ['p01-plan-the-afternoon', 'wake-acts-own-follow-up'] },
 ];
 
 export type RuleStatus = Readonly<{ rule: PromptRule } & ({ kind: 'boundary'; reason: string } | { kind: 'mapped'; scenarios: readonly string[] } | { kind: 'uncovered' })>;

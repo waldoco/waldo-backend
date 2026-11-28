@@ -1,6 +1,6 @@
 ---
 name: decision-brief
-description: Compare options and prepare a source-backed recommendation.
+description: Load when the owner is choosing between options and wants a recommendation backed by sources.
 tools: ["web_search", "browse_page", "read_memory"]
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: project-catch-up
-description: Recover project state and identify the next useful step.
+description: Load when the owner asks where a project stands, or you need its current state before the next step.
 tools: ["get_tasks", "workspace_list", "workspace_read"]
 ---
 

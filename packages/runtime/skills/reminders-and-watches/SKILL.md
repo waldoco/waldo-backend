@@ -1,6 +1,6 @@
 ---
 name: reminders-and-watches
-description: Set or inspect reminders and watched commitments with honest receipts.
+description: Load when you set, change or check a reminder or a commitment you are watching for the owner.
 tools: ["get_context", "set_reminder", "list_reminders"]
 ---
 

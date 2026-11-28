@@ -1,6 +1,6 @@
 ---
 name: memory-correction
-description: Inspect remembered facts and correct an owner-stated fact with a grounded receipt.
+description: Load when the owner asks what you remember about them, or says something you remember is wrong.
 tools: ["read_memory"]
 ---
 

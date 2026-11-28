@@ -1,6 +1,6 @@
 ---
 name: travel-prep
-description: Research travel options and practical preparation without booking.
+description: Load when the owner is planning or about to take a trip: options, timings and practical preparation, without booking.
 tools: ["web_search", "browse_page", "query_calendar"]
 ---
 

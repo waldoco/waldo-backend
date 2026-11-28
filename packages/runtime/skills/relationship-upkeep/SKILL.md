@@ -1,6 +1,6 @@
 ---
 name: relationship-upkeep
-description: Keep up with the owner's people: birthdays and dates, replies they owe, staying in touch, and context before they talk to someone.
+description: Load when the owner's people come up: a birthday or date, a reply they owe, someone to stay close to, or a person they meet soon.
 tools: ["read_memory", "query_calendar", "search_communication", "read_thread", "open_loop"]
 ---
 

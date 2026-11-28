@@ -1,6 +1,6 @@
 ---
 name: sourced-research-brief
-description: Research a question and return a brief backed by original sources.
+description: Load when a question needs research and an answer backed by original sources.
 tools: ["web_search", "browse_page"]
 ---
 

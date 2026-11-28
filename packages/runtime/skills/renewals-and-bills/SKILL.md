@@ -1,6 +1,6 @@
 ---
 name: renewals-and-bills
-description: Notice due dates, renewals, trials ending and subscriptions in the owner's mail, and help them decide in time. Never pays or handles credentials.
+description: Load when mail shows a due date, renewal, ending trial or subscription the owner should decide on in time. Never pays or handles credentials.
 tools: ["search_communication", "read_thread", "set_reminder", "open_loop"]
 ---
 

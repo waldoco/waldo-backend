@@ -1,6 +1,6 @@
 ---
 name: artifact-revision-delivery
-description: Revise a saved artifact and deliver a verified owner link.
+description: Load when you revise a saved artifact or file and the owner needs a verified link to it.
 tools: ["workspace_list", "workspace_read", "workspace_write"]
 ---
 
