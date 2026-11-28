@@ -103,6 +103,7 @@ import { APP_COPY_OF, APP_NO_PUSH, APP_OUTBOX_RECORD, APP_REPLIES, APP_THREAD, S
 import { TelegramFinalOutbox, standingOrderFinalId, dayCardFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CalendarPrepReceipt, type CopyOf, type FinalRecord } from './telegram-final-outbox';
 import { computeAdmission } from '../delivery-gate/gate';
 import { drawingOn, interruptBook, interruptLimits, reopensAt } from './interruptions';
+import { focusReport, morningAt, nextTurn, nightLine, nightWatch } from './night';
 import { ANNOUNCEMENTS_CHECKED_KEY, ANNOUNCEMENTS_RETRY_KEY, ANNOUNCEMENTS_RETRY_MS, announcementPassKey, requiresOf, type AnnouncementRow, announcementBook, announcementCardSection, announcementPrompt, announcementsFeedSchema, runAnnouncementPass, switchOn, WHATS_NEW_WINDOW_MS, whatsNewSection, type AnnouncementOutcome, type AnnouncementPrerequisite } from './announcements';
 import { forgetWakeReasons, GENERAL_WAKE_TOOLS, generalWake, wakeCostMonth, wakeOutcomeBook, wakeRole } from './wake';
 import { forgetWaldoNotes, notesSection, waldoNotesBook, waldoNotesHandlers } from './waldo-notes';
@@ -273,7 +274,7 @@ import { approvalHandlers, approveShownHandler } from '../tools/live/raise-appro
 import { TELEGRAM_WEBHOOK_PATH } from './telegram-webhook';
 import { createTelegramCaller, egressGate, gatedCaller, createTelegramOwnerApi, telegramReplyDraft } from './telegram-api';
 import { newProbeCapture, PROBE_RATE_LIMIT_PER_MINUTE, PROBE_RATE_WINDOW_MS, PROBE_TURN_DO_URL, type ProbeCaptureSlot } from './probe-turn';
-import { APP_CHAT_CHART_REVISION, APP_CHAT_HEALTH_CHART_REVISION, APP_CHAT_MEMORY_USED_REVISION, APP_CHAT_RATING_REVISION, APP_CHAT_UPLOAD_MAX_BYTES, APP_CHAT_UPLOAD_PATH, APP_CONTRACT_HEADER, APP_DEVICE_TIMEZONE_PATH, appChatUploadResultV1Schema, appContractRevision, appDeviceTimezoneRequestV1Schema, appDeviceTimezoneResultV1Schema } from '../../../contracts/src/app/core';
+import { APP_CHAT_CHART_REVISION, APP_CHAT_HEALTH_CHART_REVISION, APP_CHAT_MEMORY_USED_REVISION, APP_CHAT_RATING_REVISION, APP_CHAT_UPLOAD_MAX_BYTES, APP_CHAT_UPLOAD_PATH, APP_CONTRACT_HEADER, APP_DEVICE_TIMEZONE_PATH, APP_DEVICE_FOCUS_PATH, appDeviceFocusRequestV1Schema, appDeviceFocusResultV1Schema, appChatUploadResultV1Schema, appContractRevision, appDeviceTimezoneRequestV1Schema, appDeviceTimezoneResultV1Schema } from '../../../contracts/src/app/core';
 import { APP_AUTONOMY_PATH, APP_CHAT_PATH, APP_CHAT_SEND_PATH, APP_THREADS_PATH, APP_UPDATE_BASE, appSubjectFor, appTranscriptPage, appTranscriptPageRead, appTranscriptPageRows, ownerPrincipalRef, parseAppSend } from './app-api';
 import { appThreadsRequest, askThreadTitle, nameThread, recallReach, redactThreadTitles, threadChainRef, threadOfChain, threadRecord, threadRowsOfChain, threadRowsPrefix, touchThread, type AppThreadsHost } from './app-threads';
 import { stableJson } from '../context-composer/canonical';
@@ -2138,6 +2139,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // An owner who joined openly writes nothing outside the first run and the consents until they accept the agreements.
     if(request.method!=='GET'&&!APP_ONBOARDING_PATHS.includes(path)&&await this.openHold().held())return Response.json({error:'agreements_required'},{status:409,headers:{'cache-control':'no-store'}});
     if(path===APP_DEVICE_TIMEZONE_PATH)return request.method==='POST'?this.serial(()=>this.deviceZone(request,async()=>{await this.appAuthority(name,hash);})):fail(405);
+    if(path===APP_DEVICE_FOCUS_PATH&&this.env.NIGHT_RULE==='1')return request.method==='POST'?this.serial(()=>this.deviceFocus(request,async()=>{await this.appAuthority(name,hash);})):fail(405);
     if(path===APP_CHAT_SEND_PATH&&request.method==='POST')return this.appSend(request,authority.ownerId);
     if(path===APP_DEVICE_CALENDAR_PATH||path.startsWith(APP_DEVICE_CALENDAR_PATH+'/'))return this.env.DEVICE_CALENDAR==='1'?deviceCalendarRequest(request,this.deviceCalendar(),work=>this.ctx.storage.transactionSync(work)):fail(404);
     if(path===APP_CHAT_UPLOAD_PATH&&request.method==='POST')return this.appUpload(request,name);
@@ -3141,6 +3143,18 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     kv.put('telegram_link_epoch', (kv.get<number>('telegram_link_epoch') ?? 0) + 1);
   }
 
+  // NIGHT_RULE: the phone's focus (night.ts): one row, the state and the next turn of the owner's day it holds until, never
+  // the time the phone saw it. It is never logged.
+  private async deviceFocus(request: Request, current: () => Promise<void>): Promise<Response> {
+    const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+    const asked = appDeviceFocusRequestV1Schema.safeParse(await request.json().catch(() => null));
+    if (!asked.success) return reply({ error: 'invalid_request' }, 400);
+    await current();
+    const { kv, sql } = this.ctx.storage, timezone = kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC', now = Date.now();
+    const taken = focusReport(kv, asked.data, now, nextTurn(now, timezone, day => dayPlanBook(sql).window(day, timezone)));
+    if (!taken.ok) return reply({ error: 'invalid_request' }, 400);
+    return reply(appDeviceFocusResultV1Schema.parse({ state: taken.state, changed: taken.changed }));
+  }
   // The phone's own zone (zone-source.ts). It goes through the owner's own timezone.set, marked as the phone's, so the directory
   // keeps it first and the owner's jobs re-arm on it; a zone the owner chose is answered back unchanged.
   private async deviceZone(request: Request, current: () => Promise<void>): Promise<Response> {
@@ -5220,14 +5234,24 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // The running tasks' titles ride beside the open loops; one written after reading someone else's words is theirs.
       || this.jobs().open().some((row) => row.kind === 'task' && taskBrief(row).outside_text === true);
     const quiet = () => isQuiet(loops.proactivity(), Date.now(), clock.timezone);
+    // NIGHT_RULE: night (the phone's sleep focus, else the owner's usual sleep as the health plane answers it, night.ts) takes the
+    // place of the owner's day: at night only what the model marks urgent goes, the rest waits for the morning Brief. With no
+    // signal yet the owner's day holds as before. Only the yes or no is held, in memory.
+    const night = this.env.NIGHT_RULE === '1' ? nightWatch({ kv: storage.kv, now: () => Date.now(), timezone: () => clock.timezone,
+      read: timezone => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'night_read', JSON.stringify({ timezone })) }) : null;
+    // Asked when the owner's object starts, so the holds that follow have the answer; a wake waits for it (prime).
+    night?.fact();
+    const nightKnown = () => night !== null && night.fact().source !== 'none';
+    const dayReopens = () => reopensAt(Date.now(), clock.timezone, day => plans.window(day, clock.timezone));
     // PROACTIVE_GATE: one set of owner limits on every unasked message. The owner speaking anywhere answers a waiting question.
     const interrupts = this.env.PROACTIVE_GATE === '1' ? {
       book: interruptBook(storage.kv, { now: () => Date.now(), timezone: () => clock.timezone,
-        ownerSpokeSince: at => ownerSpokeSince(storage.sql, at) }),
+        ownerSpokeSince: at => ownerSpokeSince(storage.sql, at), ...(night ? { night: () => night.fact().night } : {}) }),
       limits: () => interruptLimits(this.env, loops.proactivity()),
       // Outside the owner's day (before their Brief, or from their Close on), nothing unasked goes; reopens says when it may.
-      reopens: () => reopensAt(Date.now(), clock.timezone, day => plans.window(day, clock.timezone)),
-      closed: () => reopensAt(Date.now(), clock.timezone, day => plans.window(day, clock.timezone)) !== null,
+      // With the night known, night alone holds, until the morning Brief.
+      reopens: () => !nightKnown() ? dayReopens() : night!.fact().night ? morningAt(Date.now(), clock.timezone, day => plans.window(day, clock.timezone)) : null,
+      closed: () => !nightKnown() && dayReopens() !== null,
     } : null;
     // PROACTIVE_INTERVENTIONS (with the owner's limits): Waldo's own look across the owner's plate, on its cadence. The owner
     // turning follow-ups off or volume to low is their no to unasked messages.
@@ -6720,9 +6744,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
       run: async (trace, text) => {
         wakeEnds.set(trace, null);
+        await night?.prime();
         try {
           const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), GENERAL_WAKE_TOOLS, undefined, undefined,
-            await healthLogLines(), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
+            [await healthLogLines(), night ? nightLine(night.fact()) : ''].filter(Boolean).join('\n\n'), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
           return { reply, end: wakeEnds.get(trace) ?? undefined };
         } finally { wakeEnds.delete(trace); }
       },

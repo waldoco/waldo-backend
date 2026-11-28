@@ -68,6 +68,9 @@ export const interruptBook = (kv: Kv, deps: Readonly<{
   now(): number; timezone(): string;
   // Whether the owner has said anything, on any surface, since `at`: their next message answers or skips the question.
   ownerSpokeSince(at: number): boolean;
+  // NIGHT_RULE: whether it is night for the owner now (channels/night.ts). At night only what the model marked urgent goes;
+  // the rest is held as closed and waits for the morning. Quiet hours and consent are checked first and still win.
+  night?(): boolean;
 }>) => {
   const today = () => localIso(deps.now(), deps.timezone()).slice(0, 10);
   const spent = (): InterruptState => {
@@ -82,7 +85,7 @@ export const interruptBook = (kv: Kv, deps: Readonly<{
   return {
     spent, question,
     hold: (input: Omit<HoldInput, 'open' | 'spent' | 'now'>): InterruptHold | null =>
-      interruptHold({ ...input, open: question(), spent: spent(), now: deps.now() }),
+      interruptHold({ ...input, closed: input.closed === true || (!input.urgent && deps.night?.() === true), open: question(), spent: spent(), now: deps.now() }),
     // Charges one interruption that went; run it in the transaction that records the delivery. ref names what went (a job,
     // a card), so the open question can be traced to it.
     spend(limits: InterruptLimits, asks: boolean, ref: string): InterruptSpend {

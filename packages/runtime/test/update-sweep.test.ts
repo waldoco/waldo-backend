@@ -1098,3 +1098,40 @@ describe('a held item is raised once, when Waldo may speak again', () => {
     });
   });
 });
+
+// NIGHT_RULE: at night only what the turn judged urgent goes; the rest is held as outside the owner's day, its changes kept
+// for the morning. Owner-set quiet hours still win over urgency.
+describe('the triage turn at night', () => {
+  const limits: InterruptLimits = { perDay: Number.POSITIVE_INFINITY, urgentPerDay: 0 };
+  const night = (h: Harness, isNight: boolean) => ({
+    book: interruptBook(h.storage.kv, { now: () => h.clock.at, timezone: () => 'UTC', ownerSpokeSince: () => false, night: () => isNight }),
+    limits: () => limits, closed: () => false,
+  });
+  const TELL = { decision: 'tell', say: 'Your 07:00 flight moved to 06:10; the cab is booked for the old time.' };
+
+  it('a tell the turn did not call urgent is held, nothing goes, and the change waits for the morning', async () => {
+    await withSweep(async (h) => {
+      const a = await triaged(h, TELL, undefined, night(h, true));
+      expect([a.effects, a.chose]).toEqual([[], ['held_closed']]);
+      expect(unfolded(h)).toContain('Sync with Krati');
+    });
+  });
+
+  it('the same tell, called urgent by the turn, goes (within the owner\'s number it spends no urgent allowance)', async () => {
+    await withSweep(async (h) => {
+      const a = await triaged(h, { ...TELL, urgent: true }, undefined, night(h, true));
+      expect([a.effects.length, a.chose]).toEqual([1, ['tell']]);
+    });
+  });
+
+  it('urgent at night still waits in the owner\'s quiet hours; in the day a tell goes as before', async () => {
+    await withSweep(async (h) => {
+      const a = await triaged(h, { ...TELL, urgent: true }, a => { a.quiet.on = true; }, night(h, true));
+      expect([a.effects, a.chose]).toEqual([[], ['held_quiet']]);
+    });
+    await withSweep(async (h) => {
+      const a = await triaged(h, TELL, undefined, night(h, false));
+      expect([a.effects.length, a.chose]).toEqual([1, ['tell']]);
+    });
+  });
+});
