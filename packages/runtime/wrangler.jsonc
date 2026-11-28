@@ -57,6 +57,10 @@
   // note to its future self (what to check and why), which wakes a later check-back at its own minute and grants nothing. When
   // and how often to look again is the model's call; code holds a due time up to a year ahead and one runaway backstop of 48
   // a day. A check-back's message meets the owner's limits as any check-back does. "0" is the rollback.
+  // UNDOABLE_INWARD: "1" applies the owner's 28 Nov rule: a change the owner can undo that stays in their own space runs without a
+  // card even after outside content, in their own turn and in a run Waldo started, and is told with its way back. Today that is a
+  // one-time reminder (set_reminder, undone by cancel_reminder). Sends, spending, deletion and anything that cannot be undone keep
+  // their card or fence. "0" keeps every such change on the card when no owner message started the turn.
   // GENERAL_WAKE: "1" (with PROACTIVE_INTERVENTIONS) runs the look as Waldo's general wake: one run in the brain, no reader
   // worker, the full tool set, the owner's limits checked when it decides to speak, one wake_outcomes row per run with its
   // reason. WAKE_MODEL_LOOK is its model role (plans, decides, chat or auxiliary). "0" is the rollback: the look runs as before.
@@ -208,6 +212,7 @@
       "WALDO_JOB_OUTCOME_ROWS": "0",
       "WALDO_LEAN_SCHEDULED": "0",
       "MODEL_SET_WAKES": "0",
+      "UNDOABLE_INWARD": "0",
       "WALDO_ONE_TIMELINE": "0",
       "WALDO_LIGHT_CHAT": "0",
       "WALDO_THINKING_REPLAY": "0",
@@ -471,6 +476,7 @@
           "WALDO_JOB_OUTCOME_ROWS": "1",
           "WALDO_LEAN_SCHEDULED": "1",
           "MODEL_SET_WAKES": "1",
+          "UNDOABLE_INWARD": "0",
           "WALDO_ONE_TIMELINE": "1",
           "WALDO_LIGHT_CHAT": "0",
           "WALDO_THINKING_REPLAY": "1",
