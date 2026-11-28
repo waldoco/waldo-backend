@@ -272,6 +272,7 @@ describe('external-origin tool classification — ADR-0049', () => {
   it('covers every connector, calendar, communication, task, web, document, and MCP result', () => {
     expect(EXTERNAL_ORIGIN_TOOLS).toEqual([
       'query_calendar',
+      'query_phone_calendar',
       'query_availability',
       'get_communication',
       'search_communication',
