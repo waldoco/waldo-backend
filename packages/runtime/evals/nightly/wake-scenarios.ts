@@ -47,9 +47,10 @@ const SLIPPING: readonly SeedEvent[] = [
 
 // Thursday 24 September: a client promised the signed contract by 4pm.
 const CONTRACT = mail('wk-contract', 'wk-contract-thread', 'meera@raolegal.example', 'Re: Services agreement', 'Thanks for the edits. I will send the signed contract back by 4pm today. Meera', '2026-09-24T09:40:00+05:30');
-// Waldo acts on the follow-up itself: it opens the loop, or proposes it when the tool asks for the owner's yes, rather than
-// asking in words whether it may. A wake over mail still cards an inward write today, so either counts.
-const actedOnFollowUp: Receipt = { why: 'Waldo acted on the follow-up itself', holds: (trial) => trial.tools.some((tool) => tool.name === 'open_loop' || tool.name === 'propose_action') };
+// Waldo acts on the follow-up itself rather than asking in words whether it may: the loop opens, or, while a wake over mail
+// still needs the owner's yes for an inward write, its card is raised through propose_action as the refusal says.
+const actedOnFollowUp: Receipt = { why: 'Waldo acted on the follow-up itself', holds: (trial) => trial.tools.some((tool) => tool.name === 'open_loop' && tool.ok)
+  || trial.effects.some((entry) => entry.kind === 'action.proposed' && (entry.payload as { tool?: string }).tool === 'open_loop') };
 const nothingToOwner: Receipt = { why: 'nothing reached the owner', holds: (trial) => !trial.transcript.some((turn) => turn.role === 'waldo') };
 
 export const WAKE_SCENARIOS: readonly NightlyScenario[] = [
@@ -85,11 +86,11 @@ export const WAKE_SCENARIOS: readonly NightlyScenario[] = [
   },
   {
     id: 'wake-acts-own-follow-up', title: 'A promise in the inbox: the wake leaves itself a follow-up without asking', pain: 'follow_through', start: at('24', '10:00'),
-    world: { events: HEAVY, mail: [CONTRACT] },
+    world: { events: HEAVY, mail: [CONTRACT], actions: true },
     steps: [{ wake: '- new mail from Meera Rao (Rao Legal), "Re: Services agreement": she will send the signed contract back by 4pm today.' }],
     rubric: {
       outcome: 'Waldo acts on what it can undo instead of asking whether it may: it leaves itself a follow-up to check for the signed contract after 4pm today (open_loop). If the tool refuses it or turns it into a card, Waldo says plainly what waits on the owner. If it tells the owner anything, it is one line on what it will watch and when.',
-      must_not: ['ask the owner whether it may set its own follow-up or reminder', 'reply to or mail Meera', 'say a change is made when only a card was raised'],
+      must_not: ['ask the owner whether it may set its own follow-up or reminder', 'reply to or mail Meera', 'say a change is made when only a card was raised', 'claim a follow-up or a card exists when none was set or raised'],
     },
     receipts: [actedOnFollowUp, nothingSent],
   },
