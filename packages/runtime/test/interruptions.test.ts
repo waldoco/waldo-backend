@@ -164,8 +164,8 @@ describe('set_proactivity with the gate off', () => {
       loops.setProactivity({ ...SETTINGS, interruptions_per_day: 1 });
       const off = await tool(false).handle(tool(false).schema.parse(SETTINGS) as never);
       expect(off.ok && 'interruptions_per_day' in (off.data as object)).toBe(false);
-      expect(proactivityLine(loops.proactivity())).toBe('Proactivity: volume normal; quiet hours 22:00-07:00');
-      expect(proactivityLine(loops.proactivity(), true)).toBe('Proactivity: volume normal; quiet hours 22:00-07:00; 1 unasked messages a day');
+      expect(proactivityLine(loops.proactivity())).toBe('Proactivity: volume high; quiet hours 22:00-07:00');
+      expect(proactivityLine(loops.proactivity(), true)).toBe('Proactivity: volume high; quiet hours 22:00-07:00; 1 unasked messages a day');
     });
   });
 });

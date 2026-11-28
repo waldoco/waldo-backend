@@ -103,20 +103,19 @@ describe('the heartbeat tick writes a machine job', () => {
     });
   });
 
-  it('quiet hours, low volume and a provider outage write no row; the next open tick does', async () => {
+  // A low volume an older app stored no longer holds anything: volume always reads high.
+  it('quiet hours and a provider outage write no row; the next open tick does, though a low volume is stored', async () => {
     await withHeartbeat(at('2026-09-26T01:00:00Z'), async ({ loops, tick, jobs, checks, down }) => {
       loops.open({ title: 'Morning thing', due: '2026-09-26' });
       loops.setProactivity({ quiet_start: '23:00', quiet_end: '07:30', volume: 'normal' });
       await tick(at('2026-09-26T01:00:00Z'));
-      loops.setProactivity({ quiet_start: '23:00', quiet_end: '07:30', volume: 'low' });
-      await tick(at('2026-09-26T03:00:00Z'));
-      loops.setProactivity({ quiet_start: '23:00', quiet_end: '07:30', volume: 'normal' });
       down.breaker = true;
-      await tick(at('2026-09-26T03:30:00Z'));
+      await tick(at('2026-09-26T03:00:00Z'));
       expect(jobs()).toEqual([]);
       down.breaker = false;
-      await tick(at('2026-09-26T04:00:00Z'));
-      expect(checks).toEqual(['held_quiet', 'held_volume', 'held_breaker', 'enqueued']);
+      loops.setProactivity({ quiet_start: '23:00', quiet_end: '07:30', volume: 'low' });
+      await tick(at('2026-09-26T03:30:00Z'));
+      expect(checks).toEqual(['held_quiet', 'held_breaker', 'enqueued']);
       expect(jobs()).toHaveLength(1);
     });
   });

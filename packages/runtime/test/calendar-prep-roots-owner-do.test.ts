@@ -44,7 +44,8 @@ it.each([
   { mode: 'queued', reply: NOTE, sweep: 'queued', decision: 'queued' },
   { mode: 'no note', reply: JSON.stringify({ kind: 'no_op', text: '' }), sweep: 'swept', decision: 'no_note' },
   { mode: 'malformed', reply: '{"kind":"notify"', sweep: 'swept', decision: 'malformed_reply' },
-  { mode: 'low volume', reply: NOTE, sweep: 'held_volume', decision: null },
+  // A low volume an older app stored no longer holds the note: volume always reads high.
+  { mode: 'stored low volume', reply: NOTE, sweep: 'queued', decision: 'queued' },
   { mode: 'no calendar', reply: NOTE, sweep: 'no_calendar', decision: null },
 ])('an alarm-run prep sweep closes its traces with coded roots ($mode)', async ({ mode, reply, sweep, decision }) => {
   const name = `calendar-prep-roots-${mode.replace(' ', '-')}`;
@@ -59,7 +60,7 @@ it.each([
     await state.storage.put('origin', 'https://fixture.invalid');
     // With no calendar grant the sweep still runs on a mail grant, and finds no calendar to prep from.
     await state.storage.put('google:accounts', mode === 'no calendar' ? MAIL_ONLY_GOOGLE : [{ id: 'local:owner@example.test', email: 'owner@example.test', refresh_token: 'synthetic-offline-only', scopes: ['https://www.googleapis.com/auth/calendar.events'] }]);
-    if (mode === 'low volume') loopBook(state.storage.sql, { newId: () => 'fixture', now: () => now }).setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'low' });
+    if (mode === 'stored low volume') loopBook(state.storage.sql, { newId: () => 'fixture', now: () => now }).setProactivity({ quiet_start: '20:00', quiet_end: '08:00', volume: 'low' });
     try {
       // The runtime arms the sweep on its first pass; the scheduler then runs it when it falls due.
       await (owner as unknown as { setup(channel: string): { ready: Promise<void> } }).setup('telegram').ready;

@@ -131,7 +131,7 @@ describe('first run', () => {
     expect(set.brief).toEqual({ time: '07:30', timezone_confirmed: true });
     expect(calls.acts).toEqual([
       { action: 'timezone.set', id: '', value: 'Asia/Kolkata' }, { action: 'card.pin', id: 'card:brief', value: '07:30' },
-      { action: 'proactivity.set', id: '', value: '22:00|07:30|normal' }]);
+      { action: 'proactivity.set', id: '', value: '22:00|07:30|high' }]);
   }));
   it('seeds the console proactive-surface setting from the channel step, and leaves the app default when skipped', () => owner(async ({ storage, act }) => {
     await act({ action: 'start' }); await act(agree);

@@ -234,11 +234,10 @@ describe('what\'s new in the owner object', () => {
     });
   });
 
-  // Each of the owner's own limits holds a message the model chose: quiet hours, follow-ups off, volume low. It waits for the card.
+  // Each of the owner's own limits holds a message the model chose: quiet hours, follow-ups off. It waits for the card.
   for (const [why, settings] of [
     ['quiet hours', () => ({ quiet_start: localIso(Date.now() - 3_600_000, 'UTC').slice(11, 16), quiet_end: localIso(Date.now() + 3_600_000, 'UTC').slice(11, 16), volume: 'normal' })],
     ['follow-ups off', () => ({ quiet_start: null, quiet_end: null, volume: 'normal', followups: false })],
-    ['volume low', () => ({ quiet_start: null, quiet_end: null, volume: 'low' })],
   ] as const) it(`${why} hold a message the model chose: nothing goes, no interruption is spent, the card carries it`, async () => {
     model.decision = '{"items":[{"id":"family","decision":"say"}],"say":"Now!"}';
     await withOwner(`announce-hold-${why.replace(/ /g, '-')}`, async (owner, state) => {
@@ -252,6 +251,24 @@ describe('what\'s new in the owner object', () => {
       expect(stateOf(state)).toEqual({ family: 'card' });
       expect(await appChat(runtime, `announce-hold-${why.replace(/ /g, '-')}`)).not.toContain('Now!');
       expect(state.storage.kv.get<{ count: number }>('proactive_interrupts_v1')?.count ?? 0).toBe(0);
+    });
+  });
+
+  // Volume is no longer a limit: a low volume an older app stored reads as high, and the message the model chose goes.
+  it('an owner whose stored volume is low gets the message the model chose', async () => {
+    model.decision = '{"items":[{"id":"family","decision":"say"}],"say":"Now I can plan with your family\'s Waldo."}';
+    await withOwner('announce-stored-low', async (owner, state) => {
+      const runtime = owner({ gate: true });
+      await runtime.setup('app').ready;
+      dayPlanBook(state.storage.sql).save(localIso(Date.now(), 'UTC').slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
+      state.storage.sql.exec('INSERT INTO proactivity (id, settings) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET settings = excluded.settings',
+        JSON.stringify({ quiet_start: null, quiet_end: null, volume: 'low' }));
+      await runtime.setup('app').announcementPass();
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await runtime.alarm();
+      expect(stateOf(state)).toEqual({ family: 'messaged' });
+      expect(await appChat(runtime, 'announce-stored-low')).toContain('Now I can plan with your family\'s Waldo.');
+      expect(state.storage.kv.get<{ count: number }>('proactive_interrupts_v1')).toMatchObject({ count: 1 });
     });
   });
 
