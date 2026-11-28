@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP_CHAT_MEMORY_USED_MAX_V1, APP_CHAT_MEMORY_USED_REVISION, APP_CHAT_ACTIVITY_KINDS, APP_CHAT_ACTIVITY_REVISION, APP_CHAT_DRAFT_REVISION, APP_CHAT_RATING_REVISION, APP_CONTRACT_HEADER, appAuthOptionsV1Schema, appCodeRequestSchema, appContractHeaderV1Schema, appContractRevision, appCoreRoutesV1, appErrorCodeV1Schema, appHistoryResultV1Schema, appIdTokenRequestV1Schema, appIdTokenResultV1Schema, appMessageReceiptV1Schema, appMessageV1Schema, appProblemV1Schema, appRatingRequestV1Schema, appRatingResultV1Schema, appVerifyRequestV1Schema, appVerifyResultV1Schema, APP_AUTH_CONTRACT_REVISION, APP_DEVICE_TIMEZONE_PATH, appAuthErrorV1Schema, appDeviceTimezoneRequestV1Schema, appDeviceTimezoneResultV1Schema, appIdTokenResultV2Schema, appJoinRequestV1Schema, appJoinResultV1Schema, appVerifyResultV2Schema } from './core';
+import { APP_CHAT_MEMORY_USED_MAX_V1, APP_CHAT_MEMORY_USED_REVISION, APP_CHAT_ACTIVITY_KINDS, APP_CHAT_ACTIVITY_REVISION, APP_CHAT_DRAFT_REVISION, APP_CHAT_RATING_REVISION, APP_CONTRACT_HEADER, appAuthOptionsV1Schema, appCodeRequestSchema, appContractHeaderV1Schema, appContractRevision, appCoreRoutesV1, appErrorCodeV1Schema, appHistoryResultV1Schema, appIdTokenRequestV1Schema, appIdTokenResultV1Schema, appMessageReceiptV1Schema, appMessageV1Schema, appProblemV1Schema, appRatingRequestV1Schema, appRatingResultV1Schema, appVerifyRequestV1Schema, appVerifyResultV1Schema, APP_AUTH_CONTRACT_REVISION, APP_DEVICE_TIMEZONE_PATH, APP_DEVICE_FOCUS_PATH, appAuthErrorV1Schema, appDeviceTimezoneRequestV1Schema, appDeviceTimezoneResultV1Schema, appDeviceFocusRequestV1Schema, appDeviceFocusResultV1Schema, appIdTokenResultV2Schema, appJoinRequestV1Schema, appJoinResultV1Schema, appVerifyResultV2Schema } from './core';
 import { REPLY_TEXT_MAX_CHARS } from './parts';
 
 const fallback_text = 'Open Waldo to see this.';
@@ -337,5 +337,21 @@ describe('the phone reports its time zone', () => {
     expect(appDeviceTimezoneResultV1Schema.safeParse({ timezone: 'Europe/London', source: 'owner', changed: false }).success).toBe(true);
     expect(appDeviceTimezoneResultV1Schema.safeParse({ timezone: 'Asia/Kolkata', source: 'fallback', changed: false }).success).toBe(false);
     expect(appCoreRoutesV1.find(entry => entry.path === APP_DEVICE_TIMEZONE_PATH)).toMatchObject({ method: 'POST', authenticated: true, success_status: 200 });
+  });
+});
+
+describe('the phone reports its focus', () => {
+  it('takes sleeping, focused or off with the moment the phone saw it, and answers the state in force and whether it moved', () => {
+    for (const state of ['sleeping', 'focused', 'off'] as const)
+      expect(appDeviceFocusRequestV1Schema.safeParse({ state, at: '2026-11-28T23:10:00+05:30' }).success).toBe(true);
+    expect(appDeviceFocusRequestV1Schema.safeParse({ state: 'off', at: '2026-11-28T17:40:00Z' }).success).toBe(true);
+    for (const invalid of [{}, { state: 'sleeping' }, { at: '2026-11-28T23:10:00Z' }, { state: 'asleep', at: '2026-11-28T23:10:00Z' },
+      { state: 'sleeping', at: 'tonight' }, { state: 'sleeping', at: '2026-11-28T23:10:00' }, { state: 'sleeping', at: 1764351000 },
+      { state: 'sleeping', at: '2026-11-28T23:10:00Z', hours: 7 }, { state: 'sleeping', at: `2026-11-28T23:10:00Z${' '.repeat(40)}` }])
+      expect(appDeviceFocusRequestV1Schema.safeParse(invalid).success, JSON.stringify(invalid)).toBe(false);
+    expect(appDeviceFocusResultV1Schema.safeParse({ state: 'sleeping', changed: true }).success).toBe(true);
+    expect(appDeviceFocusResultV1Schema.safeParse({ state: 'off', changed: false }).success).toBe(true);
+    expect(appDeviceFocusResultV1Schema.safeParse({ state: 'sleeping', changed: true, until: '2026-11-29T07:00:00Z' }).success).toBe(false);
+    expect(appCoreRoutesV1.find(entry => entry.path === APP_DEVICE_FOCUS_PATH)).toMatchObject({ method: 'POST', authenticated: true, success_status: 200 });
   });
 });
