@@ -140,6 +140,14 @@ describe('a tainted turn sends every write to the owner card', () => {
     expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', { note: 'Your HRV was 31 ms, take it easy', at: '2026-11-07T15:00', repeat: 'none' }, on)).toBe(true);
   });
 
+  // A runaway backstop, not a judgment count: past it, a reminder that would have gone ahead with no card goes on the card instead.
+  it('with UNDOABLE_INWARD on and its runaway backstop reached, a one-time reminder goes back on the card', async () => {
+    const reminder = { note: 'Pay the vendor', at: '2026-11-07T15:00', repeat: 'none' };
+    expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', reminder, { undoableInward: true, undoableRoom: () => true })).toBe(false);
+    expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', reminder, { undoableInward: true, undoableRoom: () => false })).toBe(true);
+    expect(await taintedCallNeedsOwnerApproval('cancel_reminder', 'external', { id: 'reminder:1' }, { undoableInward: true, undoableRoom: () => false })).toBe(false);
+  });
+
   it('a call that only ends or stops something runs under outside text, owner in the turn or not', async () => {
     for (const [tool, args] of NARROWS) {
       const { handler, runs } = recording(tool);

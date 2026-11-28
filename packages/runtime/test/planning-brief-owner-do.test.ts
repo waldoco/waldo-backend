@@ -2,6 +2,7 @@
 // tap, the owner's answer is an ordinary turn that puts a change on an approval card, and the calendar changes only on yes.
 // The model is scripted, so these prove the path (tools offered, cards raised, what reaches the owner and when), not the
 // judgment; whether a live model plans well is the judged eval's. Every reading and event is synthetic.
+import { OUTSIDE_REMINDERS_PER_DAY } from '../src/channels/reminders';
 import { APP_SCHEDULE_RECEIPTS_V1 } from '../../contracts/src/app/controls';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
@@ -526,6 +527,20 @@ describe('Waldo\'s own look (PROACTIVE_INTERVENTIONS)', { timeout: 30_000 }, () 
       expect(wakeOutbox(state)).toEqual([]);
       const turns = model.ownerRequests.flatMap(request => (JSON.parse(request) as { tool_turns?: { call: { name: string; arguments: string }; output: string }[] }).tool_turns ?? []);
       expect(turns.find(turn => turn.call.name === 'use_tool' && turn.call.arguments.includes('set_reminder'))?.output).toContain('propose_action');
+    });
+  });
+
+  it('past the runaway backstop of reminders set after outside text in a day, a stranger\'s undoable ask goes on the card instead', async () => {
+    await owned('wake-undoable-backstop', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1', WALDO_TOOL_LOADER: 'harness', UNDOABLE_INWARD: '1' }, async ({ state, owner, approvals }) => {
+      state.storage.sql.exec('CREATE TABLE IF NOT EXISTS reminder_outside_set (at INTEGER NOT NULL)');
+      for (let i = 0; i < OUTSIDE_REMINDERS_PER_DAY; i += 1) state.storage.sql.exec('INSERT INTO reminder_outside_set (at) VALUES (?)', Date.now() - 60_000);
+      model.ownerRequests = [];
+      model.owner = strangerAsks('set_reminder', REMINDER_ASK);
+      await tick(state, owner);
+      expect(outsideReminders(state)).toBe(0);
+      const turns = model.ownerRequests.flatMap(request => (JSON.parse(request) as { tool_turns?: { call: { name: string; arguments: string }; output: string }[] }).tool_turns ?? []);
+      expect(turns.find(turn => turn.call.name === 'use_tool' && turn.call.arguments.includes('set_reminder'))?.output).toContain('propose_action');
+      expect(await approvals()).toEqual([]);
     });
   });
 
