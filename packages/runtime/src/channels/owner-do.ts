@@ -363,7 +363,8 @@ import { fromBase64 } from '../ingress/edge';
 import { applyIngress } from '../ingress/convert';
 import { weightPort } from '../inbox/weight';
 import { mailSafetySweep, MAIL_SWEEP_KEY } from '../ingress/mail-sweep';
-import { HEALTH_MODEL_USE_KEY } from '../ingress/phone-context-route';
+import { healthModelUse, setHealthModelUse } from '../ingress/health-consent';
+import { counter } from '../observability/counters';
 import type { MailCursorBook } from '../inbox/mail';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
@@ -3749,7 +3750,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // The health model-use consent (the consent ledger's health row, contract app/contacts-location.ts), copied here whenever
   // the ledger answers so the run inventory can read it without a round trip.
-  async setHealthModelUse(on: boolean): Promise<void> { this.ctx.storage.kv.put(HEALTH_MODEL_USE_KEY, on); }
+  async setHealthModelUse(on: boolean): Promise<void> { setHealthModelUse(this.ctx.storage.kv, on); }
   // ONE_LOOP: the slow mail safety sweep (ingress/mail-sweep.ts) for every connected account, at most once per window.
   private async mailSweep(): Promise<void> {
     const kv = this.ctx.storage.kv, doName = kv.get<string>('do_name');
@@ -3757,6 +3758,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => account.refresh_token).map(account => account.id);
     await mailSafetySweep({ doName, accounts, lastSweptAt: kv.get<number>(MAIL_SWEEP_KEY) ?? null, now: Date.now(), append: messages => this.appendIngress(messages), markSwept: at => kv.put(MAIL_SWEEP_KEY, at) });
   }
+  // The erased-owner check the dead-letter consumer makes before keeping anything for this owner.
+  async holdsOwner(): Promise<boolean> { return Boolean(this.ctx.storage.kv.get<string>('do_name')); }
   // The Cron sweeper's poke for an owner whose heartbeat went stale: an alarm that died is armed to fire now, and that
   // pass recomputes every lane's next wake from the persisted keys. An erased or never-set-up owner object stays empty.
   async ensureAlarm(): Promise<'armed' | 'already' | 'no_owner'> {
@@ -6760,6 +6763,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       } : {}),
       gmail: { book: gmailPushBook(identity), config: gmailPush(this.env.GMAIL_PUSH_PROJECT), doName: identity.get<string>('do_name'), resolve: () => mcpGoogleAuth.resolve(undefined, 'mail'), proxy: vault },
       log: line => log({ trace: `${entry.id}:${entry.occurrence_at}`, ...line }),
+      count: counter((this.env as { INGRESS_COUNTERS?: Parameters<typeof counter>[0] }).INGRESS_COUNTERS),
     });
     // A pre-activity admission that lets a note out on this owner's surface: the app's feed, or the chat channel that Telegram,
     // WhatsApp and iMessage share in the policy table.
@@ -7110,7 +7114,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         { what: 'calendar', count: null, read_with: 'read_calendar' },
         // Health shows only for an owner who lets Waldo use it (the consent ledger's health row); otherwise the map says it is
         // off and names no tool. Until the ledger has answered for this owner, sharing body data lately stands in.
-        (storage.kv.get<boolean>(HEALTH_MODEL_USE_KEY) ?? healthSharedLately(storage.kv, Date.now())) ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
+        healthModelUse(storage.kv, Date.now()).readable ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
         { what: 'memory and the life model', count: null, read_with: 'search_memory' },
         { what: 'open loops and reminders', count: loops.list().length, read_with: 'read_notes' },
       ],

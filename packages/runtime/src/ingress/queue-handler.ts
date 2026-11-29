@@ -9,7 +9,7 @@ export const INGRESS_DLQ = 'waldo-ingress-dlq';
 export const INGRESS_MAX_RETRIES = 5;
 
 type R2 = Readonly<{ put(key: string, body: string): Promise<unknown>; get(key: string): Promise<{ text(): Promise<string> } | null>; delete(keys: string | string[]): Promise<void> }>;
-type OwnerStub = Readonly<{ appendIngress?(messages: readonly IngressMessage[]): Promise<unknown> }>;
+type OwnerStub = Readonly<{ appendIngress?(messages: readonly IngressMessage[]): Promise<unknown>; holdsOwner?(): Promise<boolean> }>;
 export type QueueEnv = Readonly<{
   OWNER_DO?: Readonly<{ idFromName(name: string): unknown; get(id: unknown): unknown }>;
   ARTIFACTS?: R2;
@@ -29,7 +29,13 @@ export const handleQueueBatch = async (batch: Batch, env: QueueEnv): Promise<voi
   if (batch.queue === INGRESS_DLQ) {
     if (!env.ARTIFACTS) { for (const message of batch.messages) message.retry({ delaySeconds: 300 }); return; }
     const bucket = env.ARTIFACTS;
-    await consumeDeadLetters(batch, { put: async (key, body) => { await bucket.put(key, body); } }, line => { count('ingress_dlq', source(line.source)); console.error(JSON.stringify(line)); });
+    const owners = env.OWNER_DO;
+    await consumeDeadLetters(batch, {
+      put: async (key, body) => { await bucket.put(key, body); },
+      // The erased-owner check: an owner object whose storage was wiped holds no owner. Without owner objects, keep it.
+      ...(owners ? { erased: async (doName: string) => { const stub = owners.get(owners.idFromName(doName)) as OwnerStub; return stub.holdsOwner ? !(await stub.holdsOwner()) : false; } } : {}),
+      dropSpill: async key => { await bucket.delete(key); },
+    }, line => { count('ingress_dlq', source(line.source)); console.error(JSON.stringify(line)); });
     return;
   }
   // An alert line, no payload or owner: how long the oldest message in this batch waited.

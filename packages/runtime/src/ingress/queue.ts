@@ -90,13 +90,22 @@ export const consumeIngress = async (batch: Readonly<{ messages: readonly Queued
 };
 
 // The dead-letter queue's own consumer: every message there is an alert line (bounded labels, no payload) and is acked
-// after it is kept for replay under deadletter/<do_name>/, which erasure also covers.
-export const consumeDeadLetters = async (batch: Readonly<{ messages: readonly QueuedMessage[] }>, keep: Readonly<{ put(key: string, body: string): Promise<void> }>, alert: (line: Readonly<{ event: 'ingress_dlq'; source: string | null; trace_id: string | null }>) => void): Promise<number> => {
+// after it is kept for replay under deadletter/<do_name>/, which erasure also covers. A dead letter for an owner that was
+// erased (or never set up) is not kept, and its spilled payload is deleted, so nothing of an erased owner is written again.
+export type DeadLetterKeep = Readonly<{ put(key: string, body: string): Promise<void>; erased?(doName: string): Promise<boolean>; dropSpill?(key: string): Promise<void> }>;
+export const consumeDeadLetters = async (batch: Readonly<{ messages: readonly QueuedMessage[] }>, keep: DeadLetterKeep, alert: (line: Readonly<{ event: 'ingress_dlq'; source: string | null; trace_id: string | null }>) => void): Promise<number> => {
   let kept = 0;
   for (const message of batch.messages) {
     const parsed = ingressMessageSchema.safeParse(message.body);
     const doName = parsed.success ? parsed.data.do_name : 'unknown';
     try {
+      if (parsed.success && keep.erased && await keep.erased(doName)) {
+        const spilled = parsed.data.payload.r2_key;
+        if (typeof spilled === 'string' && spilled.startsWith(`ingress/${encodeURIComponent(doName)}/`)) await keep.dropSpill?.(spilled);
+        alert({ event: 'ingress_dlq', source: parsed.data.source, trace_id: parsed.data.trace_id });
+        message.ack();
+        continue;
+      }
       await keep.put(`deadletter/${encodeURIComponent(doName)}/${message.id}.json`, JSON.stringify(message.body));
       kept += 1;
       alert({ event: 'ingress_dlq', source: parsed.success ? parsed.data.source : null, trace_id: parsed.success ? parsed.data.trace_id : null });
