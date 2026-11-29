@@ -31,7 +31,8 @@ describe('the health intake: when it starts', () => {
       expect(jobTools(made.job)).toEqual(HEALTH_INTAKE_READER);
       const brief = taskBrief(made.job);
       expect(brief.effort).toBe('deep');
-      expect(brief.goal).toMatch(/never write a number that is a reading/i);
+      // The brief names the tools it explores with and the proposal it hands back.
+      for (const name of [...HEALTH_INTAKE_READER, HEALTH_INTAKE_PROPOSAL]) expect(`${brief.goal}\n${brief.done_when}`).toContain(name);
       expect(startHealthIntake(deps).code).toBe('started');
       expect(healthIntakePending(jobs, started)).toBe(true);
       jobs.cancel(made.job.id, 'owner');

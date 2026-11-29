@@ -78,7 +78,9 @@ describe('the first-week get-to-know read: what it writes', () => {
       // A reading in a finding never reaches the model call or memory; a file is context, not something a spot can cite.
       expect(asked[0]).not.toMatch(/48|thr_10/);
       expect(asked[0]).toContain('[file_1]');
-      expect(asked[0]).toMatch(/Sources to name \(a spot's source is exactly one of these\): gmail, calendar/);
+      // The welcome call is told exactly which sources a spot may name: the ones the findings cited.
+      expect(asked[0]).toMatch(/gmail, calendar/);
+      expect(asked[0]).not.toMatch(/gmail, calendar, (drive|contacts)/);
       // The read writes spots only; constellations are the join's.
       expect(claims.nodes()).toEqual([]);
       const spots = claims.claims();

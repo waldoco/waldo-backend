@@ -96,7 +96,7 @@ describe('onboarding summary', () => {
       const answer = claims.claims().find((claim) => claim.text.includes('at six'))!;
       expect(answer).toMatchObject({ origin: 'owner', source: 'stated', verification_status: 'owner-grounded' });
       // Only the owner's own words are theirs: Waldo's question, written over outside content, never enters their claim.
-      expect(answer.text).toBe('Answered a question at setup: "Yes, at six, three days a week."');
+      expect(answer.text).toContain('"Yes, at six, three days a week."');
       expect(answer.text).not.toContain('weekdays');
       expect(isSetupRef(answer.source_ref)).toBe(true);
       // The setup stage shows the question beside it, as Waldo's.

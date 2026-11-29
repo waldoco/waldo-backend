@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getCommunicationArgsSchema, getTasksArgsSchema, queryCalendarArgsSchema, readDriveArgsSchema, readThreadArgsSchema, searchCommunicationArgsSchema, searchContactsArgsSchema } from '@waldo/contracts';
 import { googleClient, type FreeBusyResult, type GoogleClient, type GoogleFeature } from '../src/connectors/google';
 import { readDriveHandler } from '../src/tools/live/drive';
-import { googleHandlers, type GoogleAccess } from '../src/tools/live/google';
+import { googleHandlers, NOT_READ, type GoogleAccess } from '../src/tools/live/google';
 
 // An owner with two Google accounts asks one question; the read covers both accounts in that one call, each result
 // labelled by its account, and an account that cannot be read is named with its fix instead of read as empty.
@@ -171,7 +171,7 @@ describe('a Tasks read that fails on one account still returns the other, and na
     expect(home).toMatchObject({ email: HOME.email, read: 'ok' });
     expect(sections(result)).toHaveLength(1);
     expect(sections(result)[0]).toMatchObject({ account: receipt(HOME), tasks: [{ title: 'Buy milk' }] });
-    expect(JSON.stringify(result)).toMatch(/not read.*unknown, not empty/i);
+    expect(JSON.stringify(result)).toContain(NOT_READ);
   });
 
   it('an account whose grant lacks Tasks is not one of the accounts read: the other is read alone, without a Google call to the first', async () => {
@@ -207,7 +207,7 @@ describe('a Tasks read that fails on one account still returns the other, and na
     expect(error).toContain(HOME.email);
     expect(error).toMatch(/not authorized/);
     expect(error).toMatch(/expired/);
-    expect(error).toMatch(/not read.*unknown, not empty/i);
+    expect(error).toContain(NOT_READ);
   });
 
   it('a named account whose grant lacks Tasks is reported as not authorized, not as unconnected', async () => {
@@ -267,7 +267,7 @@ describe('one read covers at most five accounts and names the rest', () => {
       expect(entry.read).toBe('not_read');
       expect(entry.fix).toContain(entry.email);
     }
-    expect((result as { data: { note: string } }).data.note).toMatch(/not read.*unknown, not empty/i);
+    expect((result as { data: { note: string } }).data.note).toContain(NOT_READ);
   });
   it("free time over eleven accounts leaves the six unread primary calendars unchecked, so nothing is offered as surely free", async () => {
     const open = { freeBusy: async (from: string, to: string) => ({ from, to, calendars: { primary: { busy: [] } } }) };
