@@ -9,7 +9,7 @@ export type OwnerKnowsEdit =
   | Readonly<{ action: 'confirm'; id: string; request_id: string }>
   | Readonly<{ action: 'retire'; id: string; request_id: string }>
   | Readonly<{ action: 'undo_revision'; id: string; revision: number; request_id: string }>
-  | Readonly<{ action: 'add'; kind: 'profile' | 'people' | 'projects' | 'spots' | 'constellation' | 'health'; claim: string; request_id: string }>;
+  | Readonly<{ action: 'add'; kind: 'profile' | 'people' | 'projects' | 'spots' | 'constellation' | 'health'; claim: string; request_id: string; department?: string | null }>;
 export type OwnerEditOutcome = 'applied' | 'not_found' | 'unsupported';
 
 const KIND_OF = { profile: 'fact', people: 'fact', projects: 'goal', spots: 'event', constellation: 'pattern', health: 'health' } as const;
@@ -17,7 +17,7 @@ const KIND_OF = { profile: 'fact', people: 'fact', projects: 'goal', spots: 'eve
 export const applyOwnerKnowsEdit = (claims: Pick<ClaimStore, 'claims' | 'correct' | 'ownerGround' | 'retire' | 'add'>, edit: OwnerKnowsEdit, at: string): OwnerEditOutcome => {
   const ref = `app:knows:${edit.request_id}`;
   if (edit.action === 'add') {
-    claims.add({ kind: KIND_OF[edit.kind], text: edit.claim, source: 'stated', evidence: `The owner added this in What Waldo knows: ${edit.claim}`, origin: 'owner', source_ref: ref }, at);
+    claims.add({ kind: KIND_OF[edit.kind], text: edit.claim, source: 'stated', evidence: `The owner added this in What Waldo knows: ${edit.claim}`, origin: 'owner', source_ref: ref, ...(edit.kind === 'health' && edit.department ? { department: edit.department } : {}) }, at);
     return 'applied';
   }
   // Putting back an earlier revision needs the revision history read; until it is, the edit reaches the loop as words only.

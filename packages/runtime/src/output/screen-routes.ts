@@ -1,3 +1,4 @@
+import { healthDepartment } from '../memory/claims';
 import { appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
 import { appRunningPageV1Schema, appRunningStopRequestV1Schema } from '../../../contracts/src/app/activity';
 import type { SourceProgress } from '../inbox/onboarding';
@@ -62,7 +63,7 @@ const knowsConfidence = (claim: Claim) => {
 };
 export const knowsPage = (claims: readonly Claim[], now: number) => appKnowsPageV1Schema.parse({ next_cursor: null, entries: claims
   .filter(claim => KIND[claim.kind] !== undefined).slice(0, 200)
-  .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: null, claim: claim.text.slice(0, 2_000) || '(empty)', ...knowsConfidence(claim), confidence: null,
+  .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: KIND[claim.kind] === 'health' ? healthDepartment(claim.department) : null, claim: claim.text.slice(0, 2_000) || '(empty)', ...knowsConfidence(claim), confidence: null,
     last_checked: time(claim.last_seen_at, now), status: claim.retired_at ? 'retired' : 'active', set_by: setByOwner(claim) ? 'owner' : 'waldo', revisions: null })) });
 
 // A progress row as the data lane reports it; kinds is the health upload per kind (A18) when it is reported.

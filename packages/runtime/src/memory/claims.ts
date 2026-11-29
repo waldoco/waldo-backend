@@ -1,6 +1,8 @@
 import { fuseRanked } from './semantic-recall';
 import { numericHealthIn, readingBeyondOwner } from '../scribe/sanitiser';
 type Sql = Pick<SqlStorage, 'exec'>;
+import { appKnowsHealthDepartmentV1Schema } from '../../../contracts/src/app/screens';
+export type HealthDepartment = (typeof appKnowsHealthDepartmentV1Schema.options)[number];
 import { LIFE_AREAS, PEOPLE_PER_CLAIM_MAX, PERSON_ADDRESSES_MAX, personLinkSchema, replaceLiteralText, type LifeArea, type PersonWrite } from '@waldo/contracts';
 import { outsideSafe } from './outside-view';
 import { carriesTopic, forgettableTopic, hidesTopic, holdsIn, startsTopic } from './forget-guard';
@@ -50,7 +52,7 @@ export const WALDO_RUN_REF = 'waldo run, ';
 export const awaitsOwnerConfirm = (claim: Pick<Claim, 'source'>): boolean => claim.source === 'inferred' || claim.source === 'waldo_confirmed';
 export const EDGE_RELATIONS = ['tends to precede', 'worsens', 'improves', 'co-occurs with'] as const;
 
-export type Claim = Readonly<{ id: number; kind: string; text: string; source: string; evidence: string; origin: string | null; status: string; created_at: string; last_seen_at: string; seen_count: number; source_ref?: string | null; learned_at?: string | null; valid_from?: string | null; valid_to?: string | null; retired_at?: string | null; supersedes_id?: number | null; verification_status?: string | null; pinned?: string | null; pin_order?: number | null; pinned_by?: string | null; area?: string | null; area_by?: string | null; bring_up_less_at?: string | null; on_date?: string | null; confidence?: string | null; confidence_reason?: string | null; evidence_refs?: string | null }>;
+export type Claim = Readonly<{ id: number; kind: string; text: string; source: string; evidence: string; origin: string | null; status: string; created_at: string; last_seen_at: string; seen_count: number; source_ref?: string | null; learned_at?: string | null; valid_from?: string | null; valid_to?: string | null; retired_at?: string | null; supersedes_id?: number | null; verification_status?: string | null; pinned?: string | null; pin_order?: number | null; pinned_by?: string | null; area?: string | null; area_by?: string | null; bring_up_less_at?: string | null; on_date?: string | null; confidence?: string | null; confidence_reason?: string | null; evidence_refs?: string | null; department?: string | null; baseline?: number | null }>;
 
 // How sure Waldo is of a claim, in words with a reason (judgment in words, as Form gives its confidence). The model sets it;
 // until it has, the claim's own record says it: the owner said or confirmed it, Waldo confirmed it, or it is an inference seen
@@ -112,13 +114,16 @@ export const textFingerprint = (text: string): string => {
 };
 export type ConstellationNode = Readonly<{ id: number; domain: string; label: string; summary: string; strength: number; status: string; first_seen: string; last_confirmed: string; supporting_spots: string }>;
 export type ConstellationEdge = Readonly<{ from_id: number; to_id: number; relation: string; strength: number; evidence_count: number }>;
-type NewClaim = Readonly<{ kind: string; text: string; source: string; evidence: string; origin?: string; source_ref?: string; supersedes_id?: number; aliases?: readonly string[]; area?: string; on_date?: string; evidence_refs?: readonly EvidenceRef[] }>;
+type NewClaim = Readonly<{ kind: string; text: string; source: string; evidence: string; origin?: string; source_ref?: string; supersedes_id?: number; aliases?: readonly string[]; area?: string; on_date?: string; evidence_refs?: readonly EvidenceRef[]; department?: string; baseline?: boolean }>;
 // The part of the owner's life a claim is filed under, as stored: unsorted is NULL, and anything outside the set is unsorted.
 const filedArea = (area: string | null | undefined): LifeArea | null =>
   area !== 'unsorted' && (LIFE_AREAS as readonly (string | null | undefined)[]).includes(area) ? area as LifeArea : null;
 // body and mind keep a claim out of every model call built from outside content, so only the owner moves a claim out of them:
 // a model write may have been steered by that content.
 const FENCED_AREAS: readonly (string | null | undefined)[] = ['body', 'mind'];
+// A health department from the app's closed set, or none.
+export const healthDepartment = (value: string | null | undefined): HealthDepartment | null =>
+  value != null && (appKnowsHealthDepartmentV1Schema.options as readonly string[]).includes(value) ? value as HealthDepartment : null;
 
 // Write-time retrieval aliases: alternative words the owner might use later for the same fact. Model-written, so
 // untrusted-quality: bounded and cleaned here (a hard bounding line, not meaning detection), used only for
@@ -485,6 +490,9 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
     ['confidence', 'TEXT'], ['confidence_reason', 'TEXT'],
     // evidence_refs: JSON [{kind, ref, label}], pointers to where the claim was learned (a mail, an event, a chat turn). Never a reading.
     ['evidence_refs', 'TEXT'],
+    // department: which health department a health entry is filed under (the app's closed set); baseline: 1 on the department's
+    // standing baseline entry. A correction carries both, so the owner's corrected baseline stays the baseline.
+    ['department', 'TEXT'], ['baseline', 'INTEGER'],
   ] as const) {
     if (!sql.exec("SELECT name FROM pragma_table_info('claims') WHERE name = ?", column).toArray().length) {
       sql.exec(`ALTER TABLE claims ADD COLUMN ${column} ${definition}`);
@@ -712,6 +720,7 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
     add(claim: NewClaim, at: string, id?: number): void {
       const area = filedArea(claim.area);
       sql.exec('INSERT INTO claims (id, kind, text, source, evidence, origin, created_at, last_seen_at, source_ref, learned_at, valid_from, supersedes_id, verification_status, aliases, area, area_by, on_date, evidence_refs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id ?? null, claim.kind, claim.text, claim.source, claim.evidence, claim.origin ?? null, at, at, claim.source_ref ?? null, at, at, claim.supersedes_id ?? null, claim.origin === 'owner' && claim.source_ref ? 'owner-grounded' : 'provisional', cleanAliases(claim.aliases), area, area ? 'model' : null, claim.on_date ?? null, evidenceJson(claim.evidence_refs));
+      if (claim.department || claim.baseline) sql.exec('UPDATE claims SET department = ?, baseline = ? WHERE id = last_insert_rowid()', healthDepartment(claim.department), claim.baseline ? 1 : null);
     },
     // The model's own word on how sure it is of a claim, with why. The owner's entry is the owner's: its confidence is theirs.
     setConfidence(id: number, level: ConfidenceLevel, reason: string): boolean {
@@ -832,6 +841,7 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
         // The people a fact is about stay with its new wording, whoever corrected it. Its date is the new wording's own: a
         // correction that names none leaves none, rather than keeping a day the new words may contradict.
         if (claim.on_date) sql.exec('UPDATE claims SET on_date = ? WHERE id = ?', claim.on_date, replacement);
+        sql.exec('UPDATE claims SET department = ?, baseline = ?, evidence_refs = ? WHERE id = ?', healthDepartment(claim.department) ?? old.department ?? null, claim.baseline || old.baseline ? 1 : null, evidenceJson(claim.evidence_refs), replacement);
         people.carryLinks(old.id, replacement);
         retire();
         repointNodes(old, replacement);
