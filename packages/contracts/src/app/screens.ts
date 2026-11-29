@@ -87,7 +87,8 @@ export const appProgressViewV1Schema = z.strictObject({ series: z.array(appProgr
 
 // Consent per source (ruling 22). The contacts and location sharing shapes themselves are the data lane's contracts; this is
 // only the consent step for each source: use, how long it is kept, how to delete it, on/off.: one onboarding step each, saying the use and the retention, with on/off and delete.
-export const appConsentSourceV1Schema = z.enum(['contacts', 'location', 'screen_time', 'health_history_long']);
+// health: whether the model may use the owner's health data (model use only; turning it off deletes nothing).
+export const appConsentSourceV1Schema = z.enum(['contacts', 'location', 'screen_time', 'health_history_long', 'health']);
 export const appConsentStateV1Schema = z.strictObject({
   source: appConsentSourceV1Schema, state: z.enum(['never_asked', 'on', 'off']),
   use: line(600), retention: line(300), how_to_delete: line(300), changed_at: epochMsV1Schema.nullable(),
@@ -98,7 +99,8 @@ export const appConsentStateV1Schema = z.strictObject({
   // change of that purpose (0 when never set); model use is its own consent beneath storage. Re-read after withdrawing storage, which
   // also moves model use. null for a source not served there.
   phone_context: z.strictObject({
-    storage_epoch: z.int().min(0), model_use: z.enum(['never_asked', 'on', 'off']), model_epoch: z.int().min(0),
+    // null for health, which has no storage consent of its own.
+    storage_epoch: z.int().min(0).nullable(), model_use: z.enum(['never_asked', 'on', 'off']), model_epoch: z.int().min(0),
   }).nullable(),
 });
 export const appConsentPageV1Schema = z.strictObject({ sources: z.array(appConsentStateV1Schema).max(8) });
