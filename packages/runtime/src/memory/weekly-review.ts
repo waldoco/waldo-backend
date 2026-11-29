@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { numericHealthIn, numericHealthInValue } from '../scribe/sanitiser';
 import type { OwnerSkills } from '../skills/owner-skills';
 import { taskBrief, type JobBook, type JobRow } from '../tasks/jobs';
-import type { LoopJobs } from '../tasks/loop-jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
 import { feedbackOn, type ToldRow } from '../output/told-today';
 import type { ClaimStore } from './claims';
@@ -12,8 +11,7 @@ import type { ClaimStore } from './claims';
 // activity, and proposes to strengthen, revise, re-date or retire entries, and to turn a repeated reaction into a preference
 // or a skill note. The brain applies each proposal once, through the store's own writers: the owner's entries are never
 // changed (the proposal fence and correct/retire refuse them), every revision keeps its history, and a proposal that names a
-// health reading is dropped. It is timed by a life_review row in the loop's schedule, which the model may move or skip like
-// any of its timers; each review arms the next a week on.
+// health reading is dropped. It is timed by a life_review row the model may move or skip (memory/review-timers.ts).
 export const WEEKLY_REVIEW_PROPOSAL = 'propose_life_change';
 export const WEEKLY_REVIEW_DAYS = 7;
 export const WEEKLY_REVIEW_MAX_ROUNDS = 30;
@@ -67,14 +65,6 @@ export const startWeeklyReview = (deps: WeeklyReviewStartDeps): MachineEnqueued 
   items: weeklyReviewItems(deps.told.filter(row => row.at > deps.now - WEEKLY_REVIEW_DAYS * DAY_MS), deps.now),
   ...(deps.timezone ? { timezone: deps.timezone } : {}), now: deps.now, deadlineAt: deps.now + DEADLINE_MS, maxRounds: WEEKLY_REVIEW_MAX_ROUNDS,
 }, deps.held);
-
-// Keeps one life_review row armed: a week from now unless one is already waiting (the model may have moved it).
-export const armWeeklyReview = async (jobs: Pick<LoopJobs, 'arm' | 'upcoming'>, now: number): Promise<void> => {
-  if (jobs.upcoming(200).some(job => job.kind === 'life_review')) return;
-  const due = now + WEEKLY_REVIEW_DAYS * DAY_MS;
-  await jobs.arm({ id: `life_review:${new Date(due).toISOString().slice(0, 10)}`, kind: 'life_review', due_at: due, set_by: 'baseline',
-    note: 'The weekly review of what Waldo knows. Move it to a quieter day, or skip a week, if that suits the owner better.' });
-};
 
 export type WeeklyReviewRejection = Readonly<{ op: WeeklyReviewProposal['op']; id: number | null; reason: string }>;
 export type WeeklyReviewApplierDeps = Readonly<{

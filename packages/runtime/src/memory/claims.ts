@@ -2099,13 +2099,14 @@ export const JOIN_SPOTS_MAX = 400;
 // their body or mind does.
 const bodyArea = (area: string | null | undefined) => area === 'body' || area === 'mind';
 const sourced = (claim: Claim) => claim.origin === 'owner' || claim.origin === 'untrusted' || (claim.origin === 'agent' && Boolean(claim.source_ref));
-const joinSpots = (store: ClaimStore): readonly Claim[] => {
+// cap bounds what one prompt shows; the apply accepts any eligible spot, since a worker may read past the cap with its tools.
+const joinSpots = (store: ClaimStore, cap = JOIN_SPOTS_MAX): readonly Claim[] => {
   const cited = new Set(store.nodes().filter((node) => node.status === 'active').flatMap((node) => supportIds(node)));
   const health = store.keepsHealth?.() !== false;
   const live = [...store.claims(), ...store.claims('promoted')]
     .filter((claim) => sourced(claim) && !numericHealthIn(claim.text) && (health || (claim.kind !== 'health' && !bodyArea(claim.area))))
     .sort((a, b) => b.id - a.id);
-  return live.filter((claim, index) => index < JOIN_SPOTS_MAX || cited.has(claim.id)).sort((a, b) => a.id - b.id);
+  return live.filter((claim, index) => index < cap || cited.has(claim.id)).sort((a, b) => a.id - b.id);
 };
 const spotsOf = (claims: readonly Claim[], node: ConstellationNode): number[] => supportIds(node).filter((id) => claims.some((claim) => claim.id === id && claim.kind !== NODE_STATEMENT));
 const spotFrom = (claim: Claim): string => refSource(claim.source_ref) ?? (claim.origin === 'owner' ? 'owner' : claim.origin === 'untrusted' ? 'outside' : 'waldo');
@@ -2180,7 +2181,7 @@ const sameLabel = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/
 // exactly its spots, is that one: an answer that forgot an id writes no copy.
 export const applyPromotion = (store: ClaimStore, raw: string, at: string, onEvidence?: (receipt: PromotionEvidenceReceipt) => void): string => {
   const plan = JSON.parse(raw) as JoinPlan;
-  const all = store.allClaims(), shown = new Set(joinSpots(store).map((claim) => claim.id));
+  const all = store.allClaims(), shown = new Set(joinSpots(store, Infinity).map((claim) => claim.id));
   const live = new Map(store.nodes().filter((node) => node.status === 'active').map((node) => [node.id, node]));
   // Whether a text carries anything the owner asked to forget: a topic still being forgotten inside it, or the very words of one.
   const barriers = store.barriers(), pending = holdsIn(store.pendingTopics());

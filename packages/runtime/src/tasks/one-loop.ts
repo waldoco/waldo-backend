@@ -1,4 +1,4 @@
-import { armWeeklyReview } from '../memory/weekly-review';
+import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-timers';
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
@@ -44,9 +44,9 @@ export type OneLoopDeps = Readonly<{
   // message holds an otherwise unexplained amount, and a failed read keeps it blocked.
   medicineLabels?: () => Promise<readonly string[]>;
   locale?: () => string | null;
-  // Starts the weekly review of the life model (memory/weekly-review.ts) when its life_review row comes due; absent, no
-  // review is armed.
-  lifeReview?: () => Promise<void>;
+  // Starts the memory upkeep a life_review row names when it comes due: the nightly pass or the weekly review
+  // (memory/review-timers.ts); absent, none is armed.
+  lifeReview?: (which: MemoryReview) => Promise<void>;
 }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[] }>;
 
@@ -154,11 +154,12 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
 export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<OutcomeRow['outcome'] | null> => {
   const job = deps.jobs.get(id);
   if (job === null || job.status !== 'armed') return null;
-  // The weekly review is a worker's, not a run of the brain: it starts the job and arms the next week.
+  // Memory upkeep is a worker's, not a run of the brain: the row starts its job and arms the next one.
   if (job.kind === 'life_review') {
-    if (deps.lifeReview) await deps.lifeReview();
+    const which = reviewOf(job.id) ?? 'week';
+    if (deps.lifeReview) await deps.lifeReview(which);
     deps.jobs.complete(job.id);
-    if (deps.lifeReview) await armWeeklyReview(deps.jobs, deps.now());
+    if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
     return null;
   }
   return runJob(deps, job);
@@ -167,5 +168,5 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
 // Seeds the day's baseline; called on every alarm pass with the switch on, and idempotent.
 export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview'>): Promise<void> => {
   await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
-  if (deps.lifeReview) await armWeeklyReview(deps.jobs, deps.now());
+  if (deps.lifeReview) for (const which of ['night', 'week'] as const) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
 };

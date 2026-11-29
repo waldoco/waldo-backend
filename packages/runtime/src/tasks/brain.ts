@@ -68,8 +68,9 @@ export type TaskHostDeps = Readonly<{
   providerHealth?: Pick<InMemoryCircuitBreaker, 'snapshot' | 'recordSuccess' | 'recordFailure'>;
   // The progress watchdog's waiting nudge for a job, taken once by the claim at the round it reached (WALDO_WATCHDOG).
   nudge?(jobId: string, seq: number): NudgeCode | null;
-  // What Waldo knows, for a worker that may read memory (memory/worker-brief.ts), built from the brief's own words at each claim.
-  memoryBrief?(taskText: string): string;
+  // What Waldo knows, for a worker that may read memory (memory/worker-brief.ts), built from the brief's own words at each
+  // claim; the row says which job asks (the join reads its spots here).
+  memoryBrief?(taskText: string, row: JobRow): string;
 }>;
 
 // After a provider outage a task waits before its next attempt: 2, 5, 10, then every 20 minutes until its deadline.
@@ -439,7 +440,7 @@ export const taskHost = (deps: TaskHostDeps) => {
       const nudge = deps.nudge?.(row.id, resumed.checkpoint_seq) ?? null;
       const { steers, draft } = jobCheckpoint(resumed);
       const memory = deps.memoryBrief && jobTools(resumed).includes('read_memory')
-        ? deps.memoryBrief([brief.title, brief.goal, brief.context, brief.done_when, ...(steers ?? []).map(steer => steer.text)].join('\n')) : null;
+        ? deps.memoryBrief([brief.title, brief.goal, brief.context, brief.done_when, ...(steers ?? []).map(steer => steer.text)].join('\n'), resumed) : null;
       return {
         jobId: row.id, profile: row.profile, brief, tools: toolDefinitions(handlers),
         mutations: handlers.filter((handler) => handler.mutates_state || handler.autonomy_gated).map((handler) => handler.name),

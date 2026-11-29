@@ -1,4 +1,6 @@
-import type { Claim } from './claims';
+import { CONSTELLATION_JOIN_ORIGIN } from '../tasks/profiles';
+import type { Claim, ClaimStore } from './claims';
+import { joinBrief } from './constellation-join';
 
 // What a task worker is told of the life model, built fresh for each attempt and never stored with the job: an inventory of
 // what Waldo knows (how many entries in each area of life) and, whole, the entries the task names by their ids (c12). Code
@@ -22,3 +24,7 @@ export const workerMemoryBrief = (claims: readonly Claim[], taskText: string): s
     ...(named.length ? ['Entries this task names:', ...named.map(claim => `- c${claim.id} (${claim.kind}${claim.area ? `, ${claim.area}` : ''}, set by ${claim.origin === 'owner' ? 'the owner' : 'Waldo'}${claim.confidence ? `, ${claim.confidence} confidence` : ''}): ${claim.text.slice(0, TEXT_MAX)}`)] : []),
   ].join('\n');
 };
+
+// Which brief a worker gets: the join reads its spots and constellations here; every other worker gets the inventory above.
+export const memoryBriefFor = (deps: Readonly<{ claims(): readonly Claim[]; visible(): ClaimStore; setup?(): string | undefined }>, taskText: string, origin: string): string =>
+  origin === CONSTELLATION_JOIN_ORIGIN ? joinBrief(deps.visible(), deps.setup?.()) : workerMemoryBrief(deps.claims(), taskText);

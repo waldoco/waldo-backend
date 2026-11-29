@@ -142,10 +142,10 @@ describe('the weekly review job and its timer', () => {
       ensureSchema(state.storage);
       const jobs = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, { ...productionDeps(), now: () => clock }), () => clock);
       const started: number[] = [];
-      const deps = { jobs, now: () => clock, zone: () => 'UTC', lifeReview: async () => { started.push(clock); } } as unknown as OneLoopDeps;
+      const deps = { jobs, now: () => clock, zone: () => 'UTC', lifeReview: async (which: string) => { if (which === 'week') started.push(clock); } } as unknown as OneLoopDeps;
       await seedLoop(deps);
       await seedLoop(deps);
-      const reviews = () => jobs.upcoming(200).filter(job => job.kind === 'life_review');
+      const reviews = () => jobs.upcoming(200).filter(job => job.id.startsWith('life_review:week:'));
       expect(reviews()).toHaveLength(1);
       const first = reviews()[0]!;
       expect(first.due_at).toBe(NOW + 7 * DAY);
