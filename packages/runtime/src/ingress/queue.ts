@@ -106,6 +106,11 @@ export const consumeDeadLetters = async (batch: Readonly<{ messages: readonly Qu
   return kept;
 };
 
-// Backlog alert: Queues has no in-Worker backlog read, so the sweeper compares the oldest unconsumed age it is told (from
-// the Queues API or a heartbeat) against a threshold. Kept pure so the source of the number can change.
-export const backlogAlert = (oldestAgeMs: number | null, thresholdMs = 10 * 60_000): boolean => oldestAgeMs !== null && oldestAgeMs > thresholdMs;
+// Backlog alert: Queues has no in-Worker backlog read, so the consumer measures it from the batch itself: a message whose
+// received_at is older than the threshold has waited that long in the queue (or in retries).
+export const INGRESS_BACKLOG_ALERT_MS = 10 * 60_000;
+export const backlogAlert = (oldestAgeMs: number | null, thresholdMs = INGRESS_BACKLOG_ALERT_MS): boolean => oldestAgeMs !== null && oldestAgeMs > thresholdMs;
+export const oldestAge = (messages: readonly Readonly<{ body: unknown }>[], now: number): number | null => {
+  const ages = messages.flatMap(message => { const parsed = ingressMessageSchema.safeParse(message.body); return parsed.success ? [now - parsed.data.received_at] : []; });
+  return ages.length ? Math.max(...ages) : null;
+};

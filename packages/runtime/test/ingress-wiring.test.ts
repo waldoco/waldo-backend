@@ -23,6 +23,24 @@ describe('queue handler', () => {
     await handleQueueBatch({ queue: INGRESS_DLQ, messages: [d.m] }, { ARTIFACTS: { put: async (k: string) => { kept.push(k); }, get: async () => null, delete: async () => undefined } });
     expect([kept, d.seen]).toEqual([['deadletter/o1/9.json'], ['ack']]);
   });
+
+  it('counts and logs a backlog when the oldest message waited past the threshold, with no owner or payload in the line', async () => {
+    const points: unknown[] = [], lines: string[] = [];
+    const error = console.error;
+    console.error = (line: string) => { lines.push(line); };
+    try {
+      const counters = { writeDataPoint: (p: unknown) => { points.push(p); } };
+      const fresh = msg('1', { ...body('o1'), received_at: Date.now() - 1_000 });
+      await handleQueueBatch({ queue: INGRESS_QUEUE, messages: [fresh.m] }, { INGRESS_COUNTERS: counters, OWNER_DO: ownerDo({ o1: { appendIngress: async () => undefined } }) });
+      expect(lines.filter(line => line.includes('ingress_backlog'))).toEqual([]);
+      const stale = msg('2', { ...body('o1'), received_at: Date.now() - 30 * 60_000 });
+      await handleQueueBatch({ queue: INGRESS_QUEUE, messages: [stale.m] }, { INGRESS_COUNTERS: counters, OWNER_DO: ownerDo({ o1: { appendIngress: async () => undefined } }) });
+      const alert = lines.find(line => line.includes('ingress_backlog'))!;
+      expect(JSON.parse(alert)).toMatchObject({ event: 'ingress_backlog' });
+      expect(alert).not.toContain('o1');
+      expect(JSON.stringify(points)).toContain('ingress_backlog');
+    } finally { console.error = error; }
+  });
 });
 
 describe('backfill workflow env factory', () => {

@@ -1,5 +1,5 @@
 import { counter, type CounterSource } from '../observability/counters';
-import { consumeDeadLetters, consumeIngress, ingressPayload, type IngressMessage, type IngressSpill } from './queue';
+import { backlogAlert, consumeDeadLetters, consumeIngress, ingressPayload, oldestAge, type IngressMessage, type IngressSpill } from './queue';
 
 // The Worker's queue() handler. waldo-ingress messages are grouped per owner and handed to that owner's Durable Object
 // (OwnerDO.appendIngress, the only writer, which turns them into inbox facts); waldo-ingress-dlq messages are kept for
@@ -32,6 +32,9 @@ export const handleQueueBatch = async (batch: Batch, env: QueueEnv): Promise<voi
     await consumeDeadLetters(batch, { put: async (key, body) => { await bucket.put(key, body); } }, line => { count('ingress_dlq', source(line.source)); console.error(JSON.stringify(line)); });
     return;
   }
+  // An alert line, no payload or owner: how long the oldest message in this batch waited.
+  const age = oldestAge(batch.messages, Date.now());
+  if (backlogAlert(age)) { count('ingress_backlog', 'none'); console.error(JSON.stringify({ event: 'ingress_backlog', oldest_age_s: Math.round(age! / 1000) })); }
   const spill = env.ARTIFACTS ? spillStore(env.ARTIFACTS) : undefined;
   await consumeIngress(batch, async (doName, messages) => {
     if (!env.OWNER_DO) throw new Error('owner objects unavailable');
