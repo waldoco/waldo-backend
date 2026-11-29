@@ -1,5 +1,7 @@
 # Rebuild rulings, 29 November 2026
 
+Progress is tracked in the Linear document 'Rebuild checklist: one loop (live)' (P-HEY-4).
+
 Owner rulings from the side session on the rebuild design ("Waldo rebuild: one loop, and the data under it", Claude Doc Mauybevz5aWiturTnzCSye). This file is the hand-off for the build. Planning text does not authorise deploys, migrations or switch changes: each still needs the owner's go.
 
 ## Principle
