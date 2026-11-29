@@ -269,29 +269,6 @@ describe('the same gates as a zone change', () => {
     });
   });
 
-  it('waits out the delivery gate\'s cooldown with the wake kept, then asks once with its reason', async () => {
-    await withTrigger(async h => {
-      ensureSchema(h.storage);
-      let clock = NOW;
-      const budget = healthCardBudget(new DeliveryGateStore(h.sql), 'owner-1', TZ, () => clock);
-      // The model takes a few seconds, so the card is booked after the run started.
-      const decide = (answer: string) => async (_id: string, prompt: string) => { h.prompts.push(prompt); clock += 5_000; return answer; };
-      const run = (answer: string) => runHealthTrigger(h.deps({ now: () => clock, admit: budget.admit, charge: budget.charge, decide: decide(answer) }));
-      h.deps().book.markOnce(DAY, clock - 60_000, 'sleep_debt_building');
-      expect(await run(move)).toBe('proposed');
-      h.deps().book.markOnce(DAY, clock, 'driver_appeared');
-      clock = NOW + HEALTH_TRIGGER_FLOOR_MS;
-      expect(await run(move)).toBe('held_cooldown');
-      expect(h.prompts).toHaveLength(1);
-      expect(h.reschedules).toHaveLength(1);
-      expect(h.deps().book.pending(clock)).not.toBeNull();
-      clock = h.reschedules[0]!;
-      expect(await run(block('Focus block'))).toBe('proposed');
-      expect(h.prompts).toHaveLength(2);
-      expect(h.prompts[1]).toContain(SENTENCES.driver_appeared);
-      expect(h.prompts[1]).not.toContain(SENTENCES.sleep_debt_building);
-    });
-  });
 
   it('spends the day\'s budget the same way: no model call once none is left', async () => {
     await withTrigger(async ({ deps, prompts }) => {

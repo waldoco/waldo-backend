@@ -44,9 +44,15 @@ describe('screen routes', () => {
   });
   it('What Waldo knows reads the claims; an edit is told to the brain and wakes the loop, never written here', async () => {
     await inDo('screens-knows', async state => {
-      const { out, wakeLoop } = setup(state, { claims: [claim(1, 'fact', 'stated'), claim(2, 'pattern', 'inferred'), claim(3, 'health', 'inferred', { retired_at: '2026-11-20' })] });
+      const { out, wakeLoop } = setup(state, { claims: [claim(1, 'fact', 'stated'), claim(2, 'pattern', 'inferred', { evidence_refs: JSON.stringify([{ kind: 'mail', ref: 'msg:42', label: 'Thread with Dana' }]) } as never), claim(3, 'health', 'inferred', { retired_at: '2026-11-20' })] });
       const page = await (await out.route(get(APP_KNOWS_PATH), APP_KNOWS_PATH))!.json() as { entries: { id: string; kind: string; set_by: string; status: string }[] };
       expect(page.entries.map(e => [e.id, e.kind, e.set_by, e.status])).toEqual([['1', 'profile', 'owner', 'active'], ['2', 'constellation', 'waldo', 'active'], ['3', 'health', 'waldo', 'retired']]);
+      // Confidence in words with its reason from the claim's own record; evidence carries source and label, never the internal ref.
+      const full = page.entries as unknown as { confidence_level: string; confidence_reason: string; evidence: unknown[] }[];
+      expect(full.map(e => e.confidence_level)).toEqual(['high', 'low', 'low']);
+      expect(full[0]!.confidence_reason).toMatch(/owner/);
+      expect(full[1]!.evidence).toEqual([{ source: 'mail', label: 'Thread with Dana' }]);
+      expect(full.every(e => Array.isArray(e.evidence) && JSON.stringify(e.evidence).indexOf('"ref"') === -1)).toBe(true);
       const edit = await out.route(post(APP_KNOWS_EDIT_PATH, { action: 'correct', id: '2', claim: 'Only on weeknights.', request_id: RID }), APP_KNOWS_EDIT_PATH);
       expect(edit!.status).toBe(202);
       expect(toldToday(state.storage.sql).since(T)[0]).toMatchObject({ kind: 'edit', text: 'Correct what you know (spot 2) to: Only on weeknights.' });

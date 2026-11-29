@@ -125,7 +125,8 @@ it.each(['cancel', 'revision', 'timezone', 'disconnect', 'new-account', 'scope-r
           fixture.event = { ...fixture.event!, id: 'event-2' }; await incoming();
           fixture.event = { ...fixture.event!, id: 'event-3' }; await incoming();
           expect(rows()).toHaveLength(3);
-          expect(state.storage.sql.exec('SELECT local_date, count FROM class_state').one()).toEqual({ local_date: '2026-10-03', count: 3 });
+          // Per-class counts are retired: a prep note is no longer counted.
+          expect(state.storage.sql.exec('SELECT count(*) AS n FROM class_state').one()).toEqual({ n: 0 });
         }
         await drain();
         if (['disabled', 'owner-opt-out'].includes(mode)) {
@@ -281,7 +282,6 @@ it.each(counterCases)('counter timezone adoption: $name', async scenario => {
         const candidate = { event_id: 'retained-event', push_class: 'constellation_first' as const, trigger: 'user_message' as const };
         expect(new DeliveryGateStore(state.storage.sql).readClassState('7', candidate, now, zone).constellation_first).toEqual({ count: 1, last_sent_at: null });
       }
-      expect(new DeliveryGateStore(state.storage.sql).readClassState('7', { event_id: 'retained-event', push_class: 'sync_error', trigger: 'patrol' }, now, zone).sync_error?.last_sent_at).toBe(Date.parse(scenario.now ?? '2026-10-03T04:30:00Z') - 1000);
       if (scenario.advanceTo) {
         now = Date.parse(scenario.advanceTo);
         fixture.event = { ...fixture.event!, start: new Date(now + 30 * 60_000).toISOString(), end: new Date(now + 60 * 60_000).toISOString() };

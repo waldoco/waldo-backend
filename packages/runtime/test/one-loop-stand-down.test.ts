@@ -3,8 +3,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { ownerLimitsOn } from '../src/channels/owner-do';
 import { createOwnerResponder } from '../src/channels/owner-turn';
-import { DeliveryGateStore } from '../src/delivery-gate/store';
-import { healthCardBudget } from '../src/health/trigger';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
@@ -16,18 +14,6 @@ const inObject = <T>(name: string, work: (state: DurableObjectState) => Promise<
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), (_i, state) => { ensureSchema(state.storage); return work(state); });
 
 describe('ONE_LOOP stands down the old volume rules', () => {
-  it('a health card meets no cooldown or daily cap', async () => {
-    await inObject(`stand-down-budget-${crypto.randomUUID()}`, state => {
-      let now = Date.parse('2026-11-30T03:30:00Z');
-      const store = new DeliveryGateStore(state.storage.sql);
-      const capped = healthCardBudget(store, 'owner-1', 'Asia/Kolkata', () => now);
-      const free = healthCardBudget(store, 'owner-1', 'Asia/Kolkata', () => now, true);
-      capped.charge('health:2026-11-30');
-      now += 10 * 60_000;
-      expect(capped.admit('health:2026-11-30').verdict).toBe('wait');
-      expect(free.admit('health:2026-11-30')).toEqual({ verdict: 'send' });
-    });
-  });
   it('the interrupt book is off with the switch', () => {
     expect(ownerLimitsOn({ PROACTIVE_GATE: '1' })).toBe(true);
     expect(ownerLimitsOn({ PROACTIVE_GATE: '1', ONE_LOOP: '1' })).toBe(false);
