@@ -55,7 +55,12 @@ describe('phone context endpoints', () => {
     await handlePhoneContext('consent', change, { ...withdrawn.deps, healthModelUse: async on => { seen.push(on); } });
     const contacts = world({ source: 'contacts', purpose: 'model_processing', status: 'granted', epoch: 1 });
     await handlePhoneContext('consent', { ...change, source: 'contacts', action: 'grant' }, { ...contacts.deps, healthModelUse: async on => { seen.push(on); } });
-    expect(seen).toEqual([true, false, false]);
+    const throwing = world({ source: 'health', purpose: 'model_processing', status: 'granted', epoch: 3 });
+    const error = console.error; console.error = () => undefined;
+    try { expect((await handlePhoneContext('consent', { ...change, action: 'grant', expected_epoch: 2 }, { ...throwing.deps, healthModelUse: async () => { throw new Error('owner object down'); } })).status).toBe(200); }
+    finally { console.error = error; }
+    // An owner never asked about health (no row) changes nothing; only an answer does.
+    expect(seen).toEqual([true, false]);
     expect(phoneContextConsentChangeV1Schema.safeParse({ ...change, purpose: 'storage_compute' }).success).toBe(false);
     const refused = world({});
     expect((await handlePhoneContext('consent', { ...change, purpose: 'storage_compute' }, refused.deps)).status).toBe(400);

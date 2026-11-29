@@ -22,13 +22,13 @@ const call = (deps: PhoneContextDeps, op: 'consent' | 'upload' | 'read', body: u
 const ENDPOINT: Readonly<Record<PhoneContextOp, NewEndpoint>> = { consents: 'phone_context_consent', consent: 'phone_context_consent', contacts: 'contacts_upload', location: 'location_upload' };
 
 export const HEALTH_MODEL_USE_KEY = 'consent_health_model_use_v1';
-// Whether the ledger's answer says health model use is on: a consent list, or a change to the health row. null when the
-// answer says nothing about health.
+// Whether the ledger's answer says health model use is on or off: a consent list, or a change to the health row. null when
+// the owner has never answered (no health row, or not granted yet), so whatever stands in for an unasked owner holds.
 export const healthModelUseIn = (answer: unknown): boolean | null => {
   const value = answer as { consents?: unknown; source?: unknown; purpose?: unknown; status?: unknown } | null;
   if (Array.isArray(value?.consents)) {
     const row = (value.consents as { source?: unknown; purpose?: unknown; status?: unknown }[]).find(entry => entry?.source === 'health' && entry.purpose === 'model_processing');
-    return row ? row.status === 'granted' : false;
+    return row?.status === 'granted' ? true : row?.status === 'withdrawn' ? false : null;
   }
   return value?.source === 'health' && value.purpose === 'model_processing' ? value.status === 'granted' : null;
 };
@@ -62,7 +62,9 @@ export const handlePhoneContext = async (op: PhoneContextOp, raw: unknown, deps:
       }
     }
     const health = op === 'consents' || op === 'consent' ? healthModelUseIn(answer) : null;
-    if (health !== null && deps.healthModelUse) await deps.healthModelUse(health);
+    // Best effort: the ledger has already committed, so a failed copy must not turn its answer into a 503 the app retries
+    // into stale_epoch. The next consent read copies it again.
+    if (health !== null && deps.healthModelUse) await deps.healthModelUse(health).catch(() => console.error(JSON.stringify({ event: 'health_model_use_copy_failed' })));
   } catch {
     return Response.json({ status: 'refused', reason: 'unavailable' }, { status: 503 });
   }

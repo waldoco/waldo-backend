@@ -41,5 +41,8 @@ export const handleQueueBatch = async (batch: Batch, env: QueueEnv): Promise<voi
     const stub = env.OWNER_DO.get(env.OWNER_DO.idFromName(doName)) as OwnerStub;
     if (!stub.appendIngress) throw new Error('owner object cannot take ingress yet');
     await stub.appendIngress(await Promise.all(messages.map(async message => ({ ...message, payload: await ingressPayload(message, spill) }))));
+    // A spilled payload is the owner's data outside the owner object: once applied it is deleted, so only undelivered ones wait.
+    const spilled = messages.flatMap(message => typeof message.payload.r2_key === 'string' && Object.keys(message.payload).length === 1 ? [message.payload.r2_key] : []);
+    if (spill && spilled.length) await spill.delete(spilled).catch(() => console.error(JSON.stringify({ event: 'ingress_spill_delete_failed', count: spilled.length })));
   }, line => { count(line.event, source(line.source)); (line.event === 'ingress_dead_letter' ? console.error : console.log)(JSON.stringify(line)); }, INGRESS_MAX_RETRIES);
 };

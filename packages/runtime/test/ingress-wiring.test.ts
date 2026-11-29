@@ -10,11 +10,12 @@ describe('queue handler', () => {
   it('hands each owner its messages with spilled payloads read back, and retries an owner that cannot take them yet', async () => {
     const got: unknown[] = [];
     const bucket = new Map<string, string>([['ingress/o1/t.json', '{"big":true}']]);
-    const r2 = { put: async (k: string, v: string) => { bucket.set(k, v); }, get: async (k: string) => bucket.has(k) ? { text: async () => bucket.get(k)! } : null, delete: async () => undefined };
+    const r2 = { put: async (k: string, v: string) => { bucket.set(k, v); }, get: async (k: string) => bucket.has(k) ? { text: async () => bucket.get(k)! } : null, delete: async (keys: string | string[]) => { for (const k of [keys].flat()) bucket.delete(k); } };
     const a = msg('1', body('o1', { r2_key: 'ingress/o1/t.json' })), b = msg('2', body('o2'));
     await handleQueueBatch({ queue: INGRESS_QUEUE, messages: [a.m, b.m] }, { ARTIFACTS: r2, OWNER_DO: ownerDo({ o1: { appendIngress: async (m: unknown[]) => { got.push(...m); } }, o2: {} }) });
     expect(got).toMatchObject([{ do_name: 'o1', payload: { big: true } }]);
     expect([a.seen, b.seen]).toEqual([['ack'], ['retry']]);
+    expect(bucket.has('ingress/o1/t.json')).toBe(false);
   });
 
   it('keeps dead letters in R2 and acks them', async () => {
