@@ -339,7 +339,9 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (request.method !== 'GET') return fail(405);
     const rpc = signedRpc(env);
     if (!rpc) return fail(503);
-    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined });
+    const owner = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { setHealthModelUse?(on: boolean): Promise<void> } | undefined;
+    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined,
+      healthModelUse: async on => { await owner?.setHealthModelUse?.(on); } });
     if (!listed.ok) return listed;
     try { return Response.json(consentPage(await listed.json()), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
   }
@@ -353,9 +355,10 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     try { body = raw ? JSON.parse(new TextDecoder().decode(raw)) as unknown : null; } catch { body = null; }
     const rpc = signedRpc(env);
     if (!rpc) return fail(503);
-    const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
+    const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number>; setHealthModelUse?(on: boolean): Promise<void> } | undefined;
     return handlePhoneContext(op, body, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now,
-      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); } });
+      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); },
+      healthModelUse: async on => { await stub?.setHealthModelUse?.(on); } });
   }
   // Device context spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_DEVICE_CONTEXT_PATH || url.pathname.startsWith(`${APP_DEVICE_CONTEXT_PATH}/`)) {

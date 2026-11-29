@@ -9,7 +9,9 @@ import { rateLimited, type Limiter, type NewEndpoint } from './rate-limit';
 // phone_context RPCs. A stored contacts upload also becomes contact facts (People seeding); a location upload becomes a
 // location fact per named place event. Coordinates never enter a fact.
 type Rpc = (fn: string, message: string, args: Record<string, string>) => Promise<unknown>;
-export type PhoneContextDeps = Readonly<{ rpc: Rpc; doName: string; ownerId: string; limiter: Limiter | undefined; facts(inputs: readonly InboxFactInput[]): Promise<void>; now(): number }>;
+export type PhoneContextDeps = Readonly<{ rpc: Rpc; doName: string; ownerId: string; limiter: Limiter | undefined; facts(inputs: readonly InboxFactInput[]): Promise<void>; now(): number;
+  // The owner object's copy of the health model-use consent, refreshed whenever the ledger answers about it.
+  healthModelUse?(on: boolean): Promise<void> }>;
 export const APP_PHONE_CONTEXT_PATH = '/app/v1/phone-context';
 export type PhoneContextOp = 'consents' | 'consent' | 'contacts' | 'location';
 
@@ -18,6 +20,18 @@ const call = (deps: PhoneContextDeps, op: 'consent' | 'upload' | 'read', body: u
   return deps.rpc(`phone_context_${op}`, `phone_context.${op}.${deps.doName}.${md5Hex(payload)}`, { p_do_name: deps.doName, p_payload: payload });
 };
 const ENDPOINT: Readonly<Record<PhoneContextOp, NewEndpoint>> = { consents: 'phone_context_consent', consent: 'phone_context_consent', contacts: 'contacts_upload', location: 'location_upload' };
+
+export const HEALTH_MODEL_USE_KEY = 'consent_health_model_use_v1';
+// Whether the ledger's answer says health model use is on: a consent list, or a change to the health row. null when the
+// answer says nothing about health.
+export const healthModelUseIn = (answer: unknown): boolean | null => {
+  const value = answer as { consents?: unknown; source?: unknown; purpose?: unknown; status?: unknown } | null;
+  if (Array.isArray(value?.consents)) {
+    const row = (value.consents as { source?: unknown; purpose?: unknown; status?: unknown }[]).find(entry => entry?.source === 'health' && entry.purpose === 'model_processing');
+    return row ? row.status === 'granted' : false;
+  }
+  return value?.source === 'health' && value.purpose === 'model_processing' ? value.status === 'granted' : null;
+};
 
 export const handlePhoneContext = async (op: PhoneContextOp, raw: unknown, deps: PhoneContextDeps): Promise<Response> => {
   const limited = await rateLimited(deps.limiter, ENDPOINT[op], deps.ownerId);
@@ -47,6 +61,8 @@ export const handlePhoneContext = async (op: PhoneContextOp, raw: unknown, deps:
         })));
       }
     }
+    const health = op === 'consents' || op === 'consent' ? healthModelUseIn(answer) : null;
+    if (health !== null && deps.healthModelUse) await deps.healthModelUse(health);
   } catch {
     return Response.json({ status: 'refused', reason: 'unavailable' }, { status: 503 });
   }

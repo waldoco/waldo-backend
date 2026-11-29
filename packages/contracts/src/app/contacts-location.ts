@@ -14,9 +14,13 @@ import { z } from 'zod';
 //   a read tool in the owner's own turn; inbox facts carry the place name only.
 // - Egress: the owner's model context and their own read-back. Never logs, memory dumps or third parties.
 // - Every request is idempotent on request_id.
+// - Health shares the ledger for one purpose only: model_processing (whether Waldo's runs read the owner's health). Storing
+//   health is governed by the health plane's own consent, so health has no storage_compute row here and nothing is uploaded
+//   under it; withdrawing model use deletes nothing.
 
 export const PHONE_CONTEXT_CONSENT_VERSION_V1 = 1;
 export const PHONE_CONTEXT_SOURCES_V1 = ['contacts', 'location'] as const;
+export const CONSENT_SOURCES_V1 = [...PHONE_CONTEXT_SOURCES_V1, 'health'] as const;
 export const CONTACTS_UPLOAD_MAX_V1 = 500;
 export const LOCATION_UPLOAD_MAX_V1 = 288;
 export const LOCATION_RETENTION_DAYS_V1 = 30;
@@ -28,20 +32,22 @@ const deviceId = z.string().regex(/^[A-Za-z0-9_-]{8,96}$/);
 
 export const phoneContextSourceV1Schema = z.enum(PHONE_CONTEXT_SOURCES_V1);
 export const phoneContextPurposeV1Schema = z.enum(['storage_compute', 'model_processing']);
+export const consentSourceV1Schema = z.enum(CONSENT_SOURCES_V1);
+const healthModelOnly = (row: Readonly<{ source: string; purpose: string }>) => row.source !== 'health' || row.purpose === 'model_processing';
 export const phoneContextConsentV1Schema = z.strictObject({
-  source: phoneContextSourceV1Schema,
+  source: consentSourceV1Schema,
   purpose: phoneContextPurposeV1Schema,
   version: z.int().positive(),
   status: z.enum(['not_granted', 'granted', 'withdrawn']),
   epoch,
   granted_at: instant.nullable(),
   withdrawn_at: instant.nullable(),
-});
-export const phoneContextConsentListV1Schema = z.strictObject({ consents: z.array(phoneContextConsentV1Schema).max(4) });
+}).refine(healthModelOnly, { error: 'health has only the model_processing purpose', path: ['purpose'] });
+export const phoneContextConsentListV1Schema = z.strictObject({ consents: z.array(phoneContextConsentV1Schema).max(5) });
 export const phoneContextConsentChangeV1Schema = z.strictObject({
-  request_id: requestId, source: phoneContextSourceV1Schema, purpose: phoneContextPurposeV1Schema,
+  request_id: requestId, source: consentSourceV1Schema, purpose: phoneContextPurposeV1Schema,
   action: z.enum(['grant', 'withdraw']), version: z.literal(PHONE_CONTEXT_CONSENT_VERSION_V1), expected_epoch: epoch,
-});
+}).refine(healthModelOnly, { error: 'health has only the model_processing purpose', path: ['purpose'] });
 
 export const phoneContactV1Schema = z.strictObject({
   contact_ref: z.string().min(1).max(200),

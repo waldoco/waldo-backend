@@ -362,6 +362,8 @@ import { newTraceId, type IngressMessage } from '../ingress/queue';
 import { fromBase64 } from '../ingress/edge';
 import { applyIngress } from '../ingress/convert';
 import { weightPort } from '../inbox/weight';
+import { mailSafetySweep, MAIL_SWEEP_KEY } from '../ingress/mail-sweep';
+import { HEALTH_MODEL_USE_KEY } from '../ingress/phone-context-route';
 import type { MailCursorBook } from '../inbox/mail';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
@@ -3693,6 +3695,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // The heartbeat the Cron fallback sweeper (ingress/sweeper.ts) reads to find owners whose alarm died.
     this.ctx.storage.kv.put(ALARM_HEARTBEAT_KEY, Date.now());
     if (this.env.ONE_LOOP === '1') await this.output().tick().catch(() => null);
+    if (this.env.ONE_LOOP === '1') this.ctx.waitUntil(this.mailSweep().catch(() => undefined));
     const beatName = this.ctx.storage.kv.get<string>('do_name');
     const beatRpc = signedRpc(this.env);
     if (beatName && beatRpc) this.ctx.waitUntil(reportHeartbeat(beatRpc, beatName).catch(() => undefined));
@@ -3743,6 +3746,16 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (this.env.ONE_LOOP !== '1') return 0;
     const inbox = this.loopInbox();
     return inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
+  }
+  // The health model-use consent (the consent ledger's health row, contract app/contacts-location.ts), copied here whenever
+  // the ledger answers so the run inventory can read it without a round trip.
+  async setHealthModelUse(on: boolean): Promise<void> { this.ctx.storage.kv.put(HEALTH_MODEL_USE_KEY, on); }
+  // ONE_LOOP: the slow mail safety sweep (ingress/mail-sweep.ts) for every connected account, at most once per window.
+  private async mailSweep(): Promise<void> {
+    const kv = this.ctx.storage.kv, doName = kv.get<string>('do_name');
+    if (!doName) return;
+    const accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => account.refresh_token).map(account => account.id);
+    await mailSafetySweep({ doName, accounts, lastSweptAt: kv.get<number>(MAIL_SWEEP_KEY) ?? null, now: Date.now(), append: messages => this.appendIngress(messages), markSwept: at => kv.put(MAIL_SWEEP_KEY, at) });
   }
   // The Cron sweeper's poke for an owner whose heartbeat went stale: an alarm that died is armed to fire now, and that
   // pass recomputes every lane's next wake from the persisted keys. An erased or never-set-up owner object stays empty.
@@ -7095,9 +7108,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       inventory: () => [
         { what: 'mail on every connected account', count: null, read_with: 'search_mail, then read_mail' },
         { what: 'calendar', count: null, read_with: 'read_calendar' },
-        // Health shows only for an owner who shares it with Waldo; otherwise the map says it is off and names no tool. The
-        // ledger has no model-use consent purpose yet (lane A/C consent screens), so sharing body data stands in for it.
-        healthSharedLately(storage.kv, Date.now()) ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
+        // Health shows only for an owner who lets Waldo use it (the consent ledger's health row); otherwise the map says it is
+        // off and names no tool. Until the ledger has answered for this owner, sharing body data lately stands in.
+        (storage.kv.get<boolean>(HEALTH_MODEL_USE_KEY) ?? healthSharedLately(storage.kv, Date.now())) ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
         { what: 'memory and the life model', count: null, read_with: 'search_memory' },
         { what: 'open loops and reminders', count: loops.list().length, read_with: 'read_notes' },
       ],
@@ -7117,7 +7130,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           return reply;
         } finally { wakeEnds.delete(trace); }
       },
-      record: row => log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}` }),
+      record: row => log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` }),
       newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     };
     const oneLoop = loopDeps === null ? null : { seed: () => seedLoop(loopDeps), run: (id: string) => runLoopTimer(loopDeps, id) };
