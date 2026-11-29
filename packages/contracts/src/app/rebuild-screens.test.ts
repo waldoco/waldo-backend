@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { appActivityItemV1Schema, appActivityPageV1Schema } from './activity';
+import { appActivityItemV1Schema, appActivityPageV1Schema, appRunningPageV1Schema, appRunningStopRequestV1Schema } from './activity';
 import { appQuestionAnswerRequestV1Schema, appQuestionCardV1Schema, appCardReplyRequestV1Schema } from './cards';
 import { appSyncHandshake, APP_CONTRACT_CHANGES } from './contract-history';
-import { appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillV1Schema } from './screens';
+import { appProgressViewV1Schema, appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillV1Schema } from './screens';
 import { appSyncClientMessageV1Schema, appSyncHandshakeV1Schema, appSyncPushDataV1Schema, appSyncServerMessageV1Schema } from './sync';
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
@@ -98,9 +98,21 @@ describe('screen contracts', () => {
   it('skills and consent', () => {
     expect(appSkillV1Schema.safeParse({ name: 'morning-brief', title: 'Morning Brief', body: 'How to write it.', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(true);
     expect(appSkillV1Schema.safeParse({ name: 'Bad Name', title: 'x', body: 'x', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(false);
-    const consent = { source: 'contacts', state: 'on', use: 'To know who people in your mail are.', retention: 'Until you turn it off.', changed_at: T, deletable: true, copy_version: 1 };
+    const consent = { source: 'contacts', state: 'on', use: 'To know who people in your mail are.', retention: 'Until you turn it off.', how_to_delete: 'Settings, Contacts, Delete.', changed_at: T, deletable: true, copy_version: 1 };
     expect(appConsentStateV1Schema.safeParse(consent).success).toBe(true);
     expect(appConsentStateV1Schema.safeParse({ ...consent, source: 'microphone' }).success).toBe(false);
     expect(appConsentSetRequestV1Schema.safeParse({ source: 'health_history_long', on: true, copy_version: 1, request_id: RID }).success).toBe(true);
+  });
+});
+
+describe('ruling nuances', () => {
+  it('running work with stop; knows undo; progress in bands and words only', () => {
+    expect(appRunningPageV1Schema.safeParse({ items: [{ id: 'job-1', title: 'Reading the lease', started_at: T, state: 'running', progress: 'On page 3', stoppable: true }] }).success).toBe(true);
+    expect(appRunningStopRequestV1Schema.safeParse({ id: 'job-1', request_id: RID }).success).toBe(true);
+    expect(appKnowsEditRequestV1Schema.safeParse({ action: 'undo_revision', id: 'c1', revision: 2, request_id: RID }).success).toBe(true);
+    const age = { observed_at: null, synced_at: T, age_ms: 0 };
+    const series = { subject: 'sleep', weeks: [{ week_start: '2026-11-23', band: 'better' }], words: 'Earlier nights this month.', spot_ids: ['s1'] };
+    expect(appProgressViewV1Schema.safeParse({ series: [series], age }).success).toBe(true);
+    expect(appProgressViewV1Schema.safeParse({ series: [{ ...series, words: 'HRV up 12 ms' }], age }).success).toBe(false);
   });
 });

@@ -30,3 +30,13 @@ export const appActivityUndoRequestV1Schema = z.strictObject({ token: z.string()
 export const appActivityUndoResultV1Schema = z.strictObject({ state: z.enum(['undone', 'expired', 'unknown', 'not_found']) });
 export type AppActivityItemV1 = z.infer<typeof appActivityItemV1Schema>;
 export type AppActivityPageV1 = z.infer<typeof appActivityPageV1Schema>;
+
+// What is running now (the talk-while-it-works pattern): background work the owner can watch and stop while chat goes on. When a
+// task finishes, the brain tells the owner on their surface; the app re-reads this on a 'activity' sync.
+export const appRunningItemV1Schema = z.strictObject({
+  id: z.string().min(1).max(120), title: line(200), started_at: epochMsV1Schema,
+  state: z.enum(['queued', 'running', 'waiting_on_owner']), progress: line(280).nullable(), stoppable: z.boolean(),
+});
+export const appRunningPageV1Schema = z.strictObject({ items: z.array(appRunningItemV1Schema).max(20) });
+export const appRunningStopRequestV1Schema = z.strictObject({ id: z.string().min(1).max(120), request_id: z.uuid() });
+export const appRunningStopResultV1Schema = z.strictObject({ state: z.enum(['stopping', 'already_finished', 'not_found']) });

@@ -5,9 +5,8 @@
 export const ONE_LOOP_SWITCH = 'ONE_LOOP' as const;
 export const oneLoopOn = (env: Readonly<Record<string, unknown>>): boolean => env[ONE_LOOP_SWITCH] === '1';
 
-// More sends than this to the owner inside the window means a run is looping, not judging.
-export const LOOP_BREAKER_SENDS = 8;
-export const LOOP_BREAKER_WINDOW_MS = 10 * 60_000;
+// The loop breaker is the loop's (its run lease counts runs per owner per hour and pages on a trip); delivery only reads it.
+export type LoopBreakerPort = Readonly<{ tripped(now: number): Readonly<{ until: number }> | null }>;
 
 export type FenceInput = Readonly<{
   now: number;
@@ -22,8 +21,8 @@ export type FenceInput = Readonly<{
   ownerAsked: boolean;
   // WhatsApp only: whether the 24-hour customer-service window is open. A closed window holds the send for the knock path.
   whatsappWindowOpen?: boolean;
-  // Times of Waldo-first sends to the owner in the loop window, newest last.
-  recentSendTimes: readonly number[];
+  // The loop's breaker, read through LoopBreakerPort: when it has tripped and until when.
+  loopBreaker: Readonly<{ until: number }> | null;
 }>;
 
 export type FenceVerdict = Readonly<
@@ -38,9 +37,6 @@ export const deliveryFences = (input: FenceInput): FenceVerdict => {
   if (input.ownerOptedOut) return { verdict: 'refuse', reason: 'owner_opted_out' };
   if (!input.ownerAsked && input.quietUntil !== null && input.quietUntil > input.now) return { verdict: 'hold', reason: 'quiet_hours', until: input.quietUntil };
   if (input.whatsappWindowOpen === false) return { verdict: 'hold', reason: 'whatsapp_window', until: null };
-  const recent = input.recentSendTimes.filter(at => at > input.now - LOOP_BREAKER_WINDOW_MS && at <= input.now);
-  if (!input.ownerAsked && recent.length >= LOOP_BREAKER_SENDS) {
-    return { verdict: 'hold', reason: 'loop_breaker', until: Math.min(...recent) + LOOP_BREAKER_WINDOW_MS };
-  }
+  if (!input.ownerAsked && input.loopBreaker && input.loopBreaker.until > input.now) return { verdict: 'hold', reason: 'loop_breaker', until: input.loopBreaker.until };
   return { verdict: 'send' };
 };

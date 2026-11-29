@@ -143,3 +143,16 @@ export const silentSyncPush = (deps: SilentPushDeps) => async (topics: readonly 
 // How old a synced fact is, for the app beside the fact and for the run beside the event.
 export const factAge = (observedAt: number | null, syncedAt: number, now: number) =>
   ({ observed_at: observedAt, synced_at: syncedAt, age_ms: Math.max(0, now - (observedAt ?? syncedAt)) });
+
+// The model's "ask the phone to sync" tool goes through this port: at most PHONE_SYNC_PER_HOUR asks an hour, each a live-sync
+// request (socket when the app is open, else the coalesced silent push).
+export const PHONE_SYNC_PER_HOUR = 6;
+const ASKS_KEY = 'live_sync_model_asks_v1';
+export const phoneSyncPort = (sync: Pick<ReturnType<typeof liveSync>, 'requestSync'>, kv: Kv, now: () => number) => ({
+  async request(topics: readonly AppSyncTopicV1[]): Promise<SyncRoute | 'rate_limited'> {
+    const recent = (kv.get<number[]>(ASKS_KEY) ?? []).filter(at => now() - at < 3_600_000);
+    if (recent.length >= PHONE_SYNC_PER_HOUR) return 'rate_limited';
+    kv.put(ASKS_KEY, [...recent, now()]);
+    return sync.requestSync(topics);
+  },
+});

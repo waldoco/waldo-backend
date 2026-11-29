@@ -37,6 +37,8 @@ export const appKnowsEditRequestV1Schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('correct'), id: z.string().min(1).max(120), claim: line(2_000), request_id: z.uuid() }),
   z.strictObject({ action: z.literal('confirm'), id: z.string().min(1).max(120), request_id: z.uuid() }),
   z.strictObject({ action: z.literal('retire'), id: z.string().min(1).max(120), request_id: z.uuid() }),
+  // Puts an entry back as it was before the named revision; the undo is itself a revision.
+  z.strictObject({ action: z.literal('undo_revision'), id: z.string().min(1).max(120), revision: z.int().min(1), request_id: z.uuid() }),
   z.strictObject({ action: z.literal('add'), kind: appKnowsKindV1Schema, department: appKnowsHealthDepartmentV1Schema.nullable(), claim: line(2_000), request_id: z.uuid() }),
 ]);
 
@@ -54,11 +56,23 @@ export const appSkillEditRequestV1Schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('reject_proposal'), name: z.string().min(1).max(64), request_id: z.uuid() }),
 ]);
 
-// Consent per source (ruling 22): one onboarding step each, saying the use and the retention, with on/off and delete.
+// Progress over weeks (longevity): per week, a band and Waldo's words for Form, Recovery, Weight and each health department,
+// with the spots (life-model ids) behind it. Bands and words only; no reading travels here or into logs.
+export const appProgressBandV1Schema = z.enum(['better', 'steady', 'worse', 'not_enough_data']);
+export const appProgressSeriesV1Schema = z.strictObject({
+  subject: z.union([z.enum(['form', 'recovery', 'weight']), appKnowsHealthDepartmentV1Schema]),
+  weeks: z.array(z.strictObject({ week_start: z.iso.date(), band: appProgressBandV1Schema })).max(52),
+  words: line(500).nullable(), spot_ids: z.array(z.string().min(1).max(120)).max(10),
+});
+export const appProgressViewV1Schema = z.strictObject({ series: z.array(appProgressSeriesV1Schema).max(12), age: appFactAgeV1Schema })
+  .refine(view => view.series.every(s => !/\d/.test(s.words ?? '')), { error: 'progress words carry no numbers', path: ['series'] });
+
+// Consent per source (ruling 22). The contacts and location sharing shapes themselves are the data lane's contracts; this is
+// only the consent step for each source: use, how long it is kept, how to delete it, on/off.: one onboarding step each, saying the use and the retention, with on/off and delete.
 export const appConsentSourceV1Schema = z.enum(['contacts', 'location', 'screen_time', 'health_history_long']);
 export const appConsentStateV1Schema = z.strictObject({
   source: appConsentSourceV1Schema, state: z.enum(['never_asked', 'on', 'off']),
-  use: line(600), retention: line(300), changed_at: epochMsV1Schema.nullable(),
+  use: line(600), retention: line(300), how_to_delete: line(300), changed_at: epochMsV1Schema.nullable(),
   // What is held now from this source can be deleted, whatever the state.
   deletable: z.boolean(),
   copy_version: z.int().min(1),

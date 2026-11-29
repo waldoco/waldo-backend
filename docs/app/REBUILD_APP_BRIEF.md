@@ -36,6 +36,13 @@ The current build pins `health=5,chat=7`. The backend now answers that with a ha
 - Android: no new permission for data messages. `POST_NOTIFICATIONS` is already requested for visible pushes.
 - A token that Expo reports dead is retired by the backend, so re-register the push token on every launch.
 
+### Android
+
+- The silent push reaches Android as an FCM data message through Expo (no notification block). In its handler, enqueue a WorkManager expedited one-time work request that does the reads named in `topics`. Expedited work is required because a data message gives only a few seconds of execution.
+- Register for Health Connect change notifications (changes token) and run the same WorkManager job when a change arrives, so health syncs without a push.
+- Add a periodic WorkManager job (15 min minimum) as the floor, the same role `expo-background-task` plays on iOS.
+- Data messages need no new permission. Battery optimisation can delay them; the periodic job covers that.
+
 ## 5. Every synced fact carries its age
 
 Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. Show stale data as stale, for example "as of 2 h ago", instead of as current.
@@ -53,9 +60,19 @@ Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. 
 
 Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep sending them.
 
+## 6a. Talk while it works
+
+- The chat stays open and sendable on every surface while background work runs. Nothing blocks on a running task.
+- What is running: `appRunningPageV1Schema` (title, state, one line of progress, whether it can stop). Stop with `appRunningStopRequestV1Schema`. Re-read on an `activity` sync.
+- When a task finishes, the brain tells the owner in chat on the surface they use. The app needs nothing extra beyond the chat sync.
+- Progress over weeks (longevity): `appProgressViewV1Schema`. It holds a band per week and Waldo's words for Form, Recovery, Weight and each health department. It never carries a reading.
+- What Waldo knows: each revision is undoable (`undo_revision`).
+- Form view: whether Form shows separate body, mind and cognition parts is still open with the owner. Expect them later as a new revision.
+
 ## 7. Contacts and location sharing (with consent)
 
-- Ask only after the consent step for that source is on.
+- Ask only after the consent step for that source is on. The consent step states the use, how long the data is kept, and how to delete it (`how_to_delete`).
+- The shapes for sending contacts and location are the data lane's contracts. Use those; this brief only covers when and how to collect.
 - **Contacts:** `expo-contacts`. iOS needs `NSContactsUsageDescription`; Android needs `READ_CONTACTS`. Send names, phones and emails only; no notes or photos. Resend on change, at most daily.
 - **Location:**
   - Start with when-in-use plus significant-change updates (`expo-location`).
@@ -66,5 +83,6 @@ Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep
 
 ## 8. Open items
 
+- Every new endpoint is rate-limited per owner and answers 429 with `Retry-After`. Back off on it.
 - Route paths for section 6 are fixed when they are wired. The schemas are final for revision 1.
 - Health revisions 8–12 and chat revisions 4–5 have no backend record of what they changed. The handshake reports them as unknown.

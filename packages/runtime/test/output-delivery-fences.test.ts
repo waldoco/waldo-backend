@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { deliveryFences, LOOP_BREAKER_SENDS, LOOP_BREAKER_WINDOW_MS, oneLoopOn, type FenceInput } from '../src/delivery-gate/fences';
+import { deliveryFences, oneLoopOn, type FenceInput } from '../src/delivery-gate/fences';
 import { computeAdmission } from '../src/delivery-gate/gate';
 import { proactiveGate } from '../src/channels/proactive-gate';
 
 const NOW = Date.UTC(2026, 10, 29, 12, 0, 0);
-const open: FenceInput = { now: NOW, recipientVerified: true, egressAfterOutsideContent: false, ownerOptedOut: false, quietUntil: null, ownerAsked: false, recentSendTimes: [] };
+const open: FenceInput = { now: NOW, recipientVerified: true, egressAfterOutsideContent: false, ownerOptedOut: false, quietUntil: null, ownerAsked: false, loopBreaker: null };
 
 describe('ONE_LOOP delivery fences', () => {
   it('sends when no fence holds, however many messages went today', () => {
-    expect(deliveryFences({ ...open, recentSendTimes: Array.from({ length: 40 }, (_, i) => NOW - LOOP_BREAKER_WINDOW_MS - i * 60_000) })).toEqual({ verdict: 'send' });
+    expect(deliveryFences(open)).toEqual({ verdict: 'send' });
   });
   it('refuses an unverified recipient, egress after outside content, and an owner opt-out, in that order', () => {
     expect(deliveryFences({ ...open, recipientVerified: false, egressAfterOutsideContent: true })).toMatchObject({ verdict: 'refuse', reason: 'unverified_recipient' });
@@ -23,10 +23,10 @@ describe('ONE_LOOP delivery fences', () => {
   it('holds for a closed WhatsApp window', () => {
     expect(deliveryFences({ ...open, whatsappWindowOpen: false })).toMatchObject({ verdict: 'hold', reason: 'whatsapp_window' });
   });
-  it('the loop breaker holds a burst until the oldest send in it leaves the window', () => {
-    const burst = Array.from({ length: LOOP_BREAKER_SENDS }, (_, i) => NOW - 60_000 * (LOOP_BREAKER_SENDS - i));
-    expect(deliveryFences({ ...open, recentSendTimes: burst })).toEqual({ verdict: 'hold', reason: 'loop_breaker', until: burst[0]! + LOOP_BREAKER_WINDOW_MS });
-    expect(deliveryFences({ ...open, recentSendTimes: burst.slice(1) })).toEqual({ verdict: 'send' });
+  it('holds an unasked send while the loop\'s breaker is tripped, and not after', () => {
+    expect(deliveryFences({ ...open, loopBreaker: { until: NOW + 60_000 } })).toEqual({ verdict: 'hold', reason: 'loop_breaker', until: NOW + 60_000 });
+    expect(deliveryFences({ ...open, loopBreaker: { until: NOW + 60_000 }, ownerAsked: true })).toEqual({ verdict: 'send' });
+    expect(deliveryFences({ ...open, loopBreaker: { until: NOW } })).toEqual({ verdict: 'send' });
   });
   it('reads the switch as on only when it is "1"', () => {
     expect(oneLoopOn({ ONE_LOOP: '1' })).toBe(true);
