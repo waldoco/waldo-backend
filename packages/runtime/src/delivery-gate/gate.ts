@@ -23,6 +23,9 @@ export type GateDecisionInput = {
   now: number;
   // Explicit trusted callers may use an owner-local day; legacy admission remains UTC.
   timezone?: string;
+  // ONE_LOOP: the model judges when to speak, so per-class daily caps, cooldowns and the counted push budget no longer hold a
+  // send. Expiry and the trigger's class fence still apply; the remaining fences live in fences.ts.
+  oneLoop?: boolean;
 };
 
 export function computeAdmission(input: GateDecisionInput): Admission {
@@ -41,6 +44,11 @@ export function computeAdmission(input: GateDecisionInput): Admission {
       candidate.expires_at,
       'candidate_expired',
     );
+  }
+
+  if (input.oneLoop) {
+    return { verdict: 'send', reason: null, channels: channelsFor(policy), collapse_id: collapseIdFor(candidate.push_class, candidate.event_id),
+      budget_charged: false, stamped: stamp(candidate.push_class, policy, candidate.expires_at ?? null) };
   }
 
   const classCounter = input.classState[candidate.push_class] ?? { count: 0, last_sent_at: null };
