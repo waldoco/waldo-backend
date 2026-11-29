@@ -50,7 +50,37 @@ export const WALDO_RUN_REF = 'waldo run, ';
 export const awaitsOwnerConfirm = (claim: Pick<Claim, 'source'>): boolean => claim.source === 'inferred' || claim.source === 'waldo_confirmed';
 export const EDGE_RELATIONS = ['tends to precede', 'worsens', 'improves', 'co-occurs with'] as const;
 
-export type Claim = Readonly<{ id: number; kind: string; text: string; source: string; evidence: string; origin: string | null; status: string; created_at: string; last_seen_at: string; seen_count: number; source_ref?: string | null; learned_at?: string | null; valid_from?: string | null; valid_to?: string | null; retired_at?: string | null; supersedes_id?: number | null; verification_status?: string | null; pinned?: string | null; pin_order?: number | null; pinned_by?: string | null; area?: string | null; area_by?: string | null; bring_up_less_at?: string | null; on_date?: string | null }>;
+export type Claim = Readonly<{ id: number; kind: string; text: string; source: string; evidence: string; origin: string | null; status: string; created_at: string; last_seen_at: string; seen_count: number; source_ref?: string | null; learned_at?: string | null; valid_from?: string | null; valid_to?: string | null; retired_at?: string | null; supersedes_id?: number | null; verification_status?: string | null; pinned?: string | null; pin_order?: number | null; pinned_by?: string | null; area?: string | null; area_by?: string | null; bring_up_less_at?: string | null; on_date?: string | null; confidence?: string | null; confidence_reason?: string | null; evidence_refs?: string | null }>;
+
+// How sure Waldo is of a claim, in words with a reason (judgment in words, as Form gives its confidence). The model sets it;
+// until it has, the claim's own record says it: the owner said or confirmed it, Waldo confirmed it, or it is an inference seen
+// once or several times. Evidence pointers say where it was learned, never what a reading was.
+export const CONFIDENCE_LEVELS = ['high', 'medium', 'low'] as const;
+export type ConfidenceLevel = (typeof CONFIDENCE_LEVELS)[number];
+const CONFIDENCE_REASON_MAX = 300;
+export const EVIDENCE_KINDS = ['mail', 'calendar', 'chat', 'health', 'contacts', 'location', 'owner'] as const;
+export type EvidenceRef = Readonly<{ kind: (typeof EVIDENCE_KINDS)[number]; ref: string; label: string }>;
+const EVIDENCE_REFS_MAX = 10;
+const validRef = (value: unknown): value is EvidenceRef => {
+  const ref = value as Partial<EvidenceRef> | null;
+  return !!ref && (EVIDENCE_KINDS as readonly string[]).includes(String(ref.kind)) && typeof ref.ref === 'string' && ref.ref.length > 0 && ref.ref.length <= 256
+    && typeof ref.label === 'string' && ref.label.trim().length > 0 && ref.label.length <= 200 && !numericHealthIn(ref.label);
+};
+const evidenceJson = (refs: readonly EvidenceRef[] | undefined): string | null => {
+  const kept = [...new Map((refs ?? []).filter(validRef).map(ref => [`${ref.kind}:${ref.ref}`, { kind: ref.kind, ref: ref.ref, label: ref.label.trim() }])).values()].slice(-EVIDENCE_REFS_MAX);
+  return kept.length ? JSON.stringify(kept) : null;
+};
+export const evidenceRefsOf = (claim: Readonly<{ evidence_refs?: string | null }>): EvidenceRef[] => {
+  if (!claim.evidence_refs) return [];
+  try { const parsed = JSON.parse(claim.evidence_refs) as unknown; return Array.isArray(parsed) ? parsed.filter(validRef) : []; } catch { return []; }
+};
+export const claimConfidence = (claim: Pick<Claim, 'source' | 'origin' | 'seen_count'> & Readonly<{ confidence?: string | null; confidence_reason?: string | null }>): Readonly<{ level: ConfidenceLevel; reason: string }> => {
+  if (claim.origin !== 'owner' && (CONFIDENCE_LEVELS as readonly string[]).includes(claim.confidence ?? '') && claim.confidence_reason) return { level: claim.confidence as ConfidenceLevel, reason: claim.confidence_reason };
+  if (claim.origin === 'owner' || claim.source === 'stated') return { level: 'high', reason: 'the owner said it' };
+  if (claim.source === 'confirmed') return { level: 'high', reason: 'the owner confirmed it' };
+  if (claim.source === 'waldo_confirmed') return { level: 'medium', reason: 'Waldo confirmed it from what it read' };
+  return claim.seen_count > 1 ? { level: 'medium', reason: `inferred, seen ${claim.seen_count} times` } : { level: 'low', reason: 'inferred once' };
+};
 
 // The two blocks Waldo shows on every turn, curated by pinning claims, and the room for their lines. A pin is a view over the
 // claim row (a block name and an order), never a copy of its text, so a forget or a correction reaches it with the row. The
@@ -82,7 +112,7 @@ export const textFingerprint = (text: string): string => {
 };
 export type ConstellationNode = Readonly<{ id: number; domain: string; label: string; summary: string; strength: number; status: string; first_seen: string; last_confirmed: string; supporting_spots: string }>;
 export type ConstellationEdge = Readonly<{ from_id: number; to_id: number; relation: string; strength: number; evidence_count: number }>;
-type NewClaim = Readonly<{ kind: string; text: string; source: string; evidence: string; origin?: string; source_ref?: string; supersedes_id?: number; aliases?: readonly string[]; area?: string; on_date?: string }>;
+type NewClaim = Readonly<{ kind: string; text: string; source: string; evidence: string; origin?: string; source_ref?: string; supersedes_id?: number; aliases?: readonly string[]; area?: string; on_date?: string; evidence_refs?: readonly EvidenceRef[] }>;
 // The part of the owner's life a claim is filed under, as stored: unsorted is NULL, and anything outside the set is unsorted.
 const filedArea = (area: string | null | undefined): LifeArea | null =>
   area !== 'unsorted' && (LIFE_AREAS as readonly (string | null | undefined)[]).includes(area) ? area as LifeArea : null;
@@ -450,6 +480,11 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
     ['bring_up_less_at', 'TEXT'],
     // on_date: the day a claim is about when it comes round again (--MM-DD, a birthday) or is fixed (YYYY-MM-DD).
     ['on_date', 'TEXT'],
+    // confidence and its reason, in words: high, medium or low, set by the model as evidence changes; null where it never set one
+    // (claimConfidence then reads it from the source and how often it was seen).
+    ['confidence', 'TEXT'], ['confidence_reason', 'TEXT'],
+    // evidence_refs: JSON [{kind, ref, label}], pointers to where the claim was learned (a mail, an event, a chat turn). Never a reading.
+    ['evidence_refs', 'TEXT'],
   ] as const) {
     if (!sql.exec("SELECT name FROM pragma_table_info('claims') WHERE name = ?", column).toArray().length) {
       sql.exec(`ALTER TABLE claims ADD COLUMN ${column} ${definition}`);
@@ -676,7 +711,20 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
     edges: () => sql.exec<ConstellationEdge>('SELECT * FROM constellation_edges ORDER BY strength DESC').toArray(),
     add(claim: NewClaim, at: string, id?: number): void {
       const area = filedArea(claim.area);
-      sql.exec('INSERT INTO claims (id, kind, text, source, evidence, origin, created_at, last_seen_at, source_ref, learned_at, valid_from, supersedes_id, verification_status, aliases, area, area_by, on_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id ?? null, claim.kind, claim.text, claim.source, claim.evidence, claim.origin ?? null, at, at, claim.source_ref ?? null, at, at, claim.supersedes_id ?? null, claim.origin === 'owner' && claim.source_ref ? 'owner-grounded' : 'provisional', cleanAliases(claim.aliases), area, area ? 'model' : null, claim.on_date ?? null);
+      sql.exec('INSERT INTO claims (id, kind, text, source, evidence, origin, created_at, last_seen_at, source_ref, learned_at, valid_from, supersedes_id, verification_status, aliases, area, area_by, on_date, evidence_refs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id ?? null, claim.kind, claim.text, claim.source, claim.evidence, claim.origin ?? null, at, at, claim.source_ref ?? null, at, at, claim.supersedes_id ?? null, claim.origin === 'owner' && claim.source_ref ? 'owner-grounded' : 'provisional', cleanAliases(claim.aliases), area, area ? 'model' : null, claim.on_date ?? null, evidenceJson(claim.evidence_refs));
+    },
+    // The model's own word on how sure it is of a claim, with why. The owner's entry is the owner's: its confidence is theirs.
+    setConfidence(id: number, level: ConfidenceLevel, reason: string): boolean {
+      const why = reason.trim().slice(0, CONFIDENCE_REASON_MAX);
+      if (!CONFIDENCE_LEVELS.includes(level) || !why || numericHealthIn(why)) return false;
+      return sql.exec("UPDATE claims SET confidence = ?, confidence_reason = ? WHERE id = ? AND status IN ('active', 'promoted') AND COALESCE(origin, '') != 'owner'", level, why, id).rowsWritten === 1;
+    },
+    // Where a claim was learned, added to what it already points at (deduped by kind and ref, at most EVIDENCE_REFS_MAX).
+    addEvidence(id: number, refs: readonly EvidenceRef[]): boolean {
+      const row = sql.exec<{ evidence_refs: string | null }>("SELECT evidence_refs FROM claims WHERE id = ? AND status IN ('active', 'promoted')", id).toArray()[0];
+      if (!row) return false;
+      const merged = evidenceJson([...evidenceRefsOf(row), ...refs]);
+      return sql.exec('UPDATE claims SET evidence_refs = ? WHERE id = ?', merged, id).rowsWritten === 1;
     },
     // The people claims are about. Written only here, beside the claims they hang on.
     people,
@@ -1551,7 +1599,7 @@ const CLAIM_RULES = [
   'Mark an added claim touches_forgotten when it is about anything the owner asked to forget.',
   ...PASS_HEALTH_MEMORY_RULES,
   RESTORES_DRAINS_MEMORY_RULE,
-  'area: the part of the owner\'s life the claim mainly belongs to. body: sleep, movement, food, illness, appointments, recovery. mind: energy, focus, mood, stress, rest. home: household, errands, travel, admin. work: the job, meetings, projects, colleagues. people: family, friends, what each person cares about. goals: ambitions, learning, long projects. money: bills, budgets, subscriptions, purchases. unsorted when it is unclear. File energy, mood, stress, focus and sleep patterns as kind health. Under areas, refile an existing claim by id when it sits in the wrong area; an area the owner chose stays theirs.',
+  'area: the part of the owner\'s life the claim mainly belongs to. body: sleep, movement, food, illness, appointments, recovery. mind: energy, focus, mood, stress, rest. home: household, errands, travel, admin. work: the job, meetings, projects, colleagues. people: family, friends, what each person cares about. goals: ambitions, learning, long projects. money: bills, budgets, subscriptions, purchases. unsorted when it is unclear. File energy, mood, stress, focus and sleep patterns as kind health. Under areas, refile an existing claim by id when it sits in the wrong area; an area the owner chose stays theirs. Under confidence, give high, medium or low and why for an existing claim whose evidence changed; the owner\'s own entries keep theirs.',
   'aliases: up to 5 short words or phrases the owner might use later for the same thing in different words (for example "bedtime" for a claim about sleeping at 11:30). They are only used to find the claim again, are not facts and not evidence. Leave empty when the claim\'s own words are enough. Set aliases_touch_forgotten true when any alias mentions something the owner asked to forget; those aliases are then dropped.',
 ];
 
@@ -1647,11 +1695,12 @@ export const MIGRATION_INSTRUCTION = [
 ].join('\n');
 
 export const CLAIM_OPS_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['add', 'corrections', 'retire', 'merge', 'rewrite', 'seen', 'confirm', 'dismiss', 'forget_claims', 'forget_nodes', 'forget_topic', 'pin', 'unpin', 'areas'],
+  type: 'object', additionalProperties: false, required: ['add', 'corrections', 'retire', 'merge', 'rewrite', 'seen', 'confirm', 'dismiss', 'forget_claims', 'forget_nodes', 'forget_topic', 'pin', 'unpin', 'areas', 'confidence'],
   properties: {
     add: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'text', 'source', 'evidence', 'touches_forgotten', 'aliases', 'aliases_touch_forgotten', 'area'],
       properties: { kind: { type: 'string', enum: [...CLAIM_KINDS] }, text: { type: 'string' }, source: { type: 'string', enum: ['stated', 'inferred'] }, evidence: { type: 'string' }, touches_forgotten: { type: 'boolean' }, aliases_touch_forgotten: { type: 'boolean' }, aliases: { type: 'array', maxItems: MAX_ALIASES, items: { type: 'string' } }, area: { type: 'string', enum: [...LIFE_AREAS] } } } },
     areas: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'area'], properties: { id: { type: 'integer' }, area: { type: 'string', enum: [...LIFE_AREAS] } } } },
+    confidence: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'level', 'reason'], properties: { id: { type: 'integer' }, level: { type: 'string', enum: [...CONFIDENCE_LEVELS] }, reason: { type: 'string' } } } },
     corrections: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['old_id', 'kind', 'text', 'evidence'], properties: { old_id: { type: 'integer' }, kind: { type: 'string', enum: [...CLAIM_KINDS] }, text: { type: 'string' }, evidence: { type: 'string' } } } },
     retire: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'replaced_by_text', 'evidence'], properties: { id: { type: 'integer' }, replaced_by_text: { type: ['string', 'null'] }, evidence: { type: 'string' } } } },
     merge: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['ids', 'kind', 'text'], properties: { ids: { type: 'array', items: { type: 'integer' } }, kind: { type: 'string', enum: [...CLAIM_KINDS] }, text: { type: 'string' } } } },
@@ -1791,7 +1840,7 @@ export const ground = (evidence: string, sections: ClaimGrounding): GroundingVer
 };
 
 // pin and unpin are unknown[]: older replies and fixtures omit them, and each entry is checked before it is applied.
-type ClaimOps = Readonly<{ add: readonly (NewClaim & { touches_forgotten: boolean; aliases_touch_forgotten?: boolean; people?: unknown })[]; corrections?: readonly { old_id: number; kind: string; text: string; evidence: string }[]; retire?: readonly { id: number; replaced_by_text: string | null; evidence: string }[]; merge?: readonly unknown[]; rewrite?: readonly unknown[]; seen: readonly number[]; confirm: readonly number[]; dismiss: readonly number[]; forget_claims: readonly number[]; forget_nodes: readonly number[]; forget_topic: string | null; pin?: readonly unknown[]; unpin?: readonly unknown[]; areas?: readonly unknown[] }>;
+type ClaimOps = Readonly<{ add: readonly (NewClaim & { touches_forgotten: boolean; aliases_touch_forgotten?: boolean; people?: unknown })[]; corrections?: readonly { old_id: number; kind: string; text: string; evidence: string }[]; retire?: readonly { id: number; replaced_by_text: string | null; evidence: string }[]; merge?: readonly unknown[]; rewrite?: readonly unknown[]; seen: readonly number[]; confirm: readonly number[]; dismiss: readonly number[]; forget_claims: readonly number[]; forget_nodes: readonly number[]; forget_topic: string | null; pin?: readonly unknown[]; unpin?: readonly unknown[]; areas?: readonly unknown[]; confidence?: readonly unknown[] }>;
 const pinOp = (value: unknown): value is Readonly<{ id: number; block: PinBlock; order: number }> => {
   const op = value as { id?: unknown; block?: unknown; order?: unknown } | null;
   return typeof op === 'object' && op !== null && Number.isSafeInteger(op.id) && PIN_BLOCKS.includes(op.block as PinBlock) && Number.isSafeInteger(op.order);
@@ -1965,6 +2014,11 @@ export const applyClaimOps = (store: ClaimStore, raw: string, at: string, eviden
   for (const op of ops.areas ?? []) {
     const { id, area } = (op ?? {}) as { id?: unknown; area?: unknown };
     if (typeof id === 'number' && known.has(id) && typeof area === 'string' && store.setArea(id, area as LifeArea, 'model')) filed += 1;
+  }
+  // The model's word on how sure it is, with why, for claims whose evidence changed. The owner's entries keep theirs.
+  for (const op of ops.confidence ?? []) {
+    const { id, level, reason } = (op ?? {}) as { id?: unknown; level?: unknown; reason?: unknown };
+    if (typeof id === 'number' && known.has(id) && typeof level === 'string' && typeof reason === 'string') store.setConfidence(id, level as ConfidenceLevel, reason);
   }
   for (const id of ops.confirm.filter((id) => known.has(id))) store.confirm(id, evidence, at);
   const dismissible = ops.dismiss.filter((id) => known.has(id) && !correctionIds.has(id) && !ownerPinned.has(id));
