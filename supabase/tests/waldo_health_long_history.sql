@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(22);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -21,6 +21,8 @@ create function pg_temp.rhr(id text,days_back int) returns jsonb language sql as
     'day',((now()-make_interval(days=>days_back)) at time zone 'UTC')::date,'start_at',pg_temp.iso(now()-make_interval(days=>days_back)-interval '1 hour'),'end_at',pg_temp.iso(now()-make_interval(days=>days_back)),'utc_offset_minutes',0) $$;
 create function pg_temp.batch(rid text,before_anchor text,after_anchor text,samples jsonb) returns jsonb language sql as $$
   select jsonb_build_object('request_id',rid,'source','apple','consent_epoch',1,'timezone','UTC','anchor_before',before_anchor,'anchor_after',after_anchor,'samples',samples,'deletions','[]'::jsonb) $$;
+create function pg_temp.hist(rid text,cur text,samples jsonb) returns jsonb language sql as $$
+  select jsonb_build_object('request_id',rid,'source','apple','consent_epoch',1,'timezone','UTC','history',jsonb_build_object('kind','resting_heart_rate','cursor',cur),'samples',samples,'deletions','[]'::jsonb) $$;
 create function pg_temp.kept(owner uuid) returns int language sql as $$ select count(*)::int from waldo.health_samples where owner_id=owner and payload is not null $$;
 
 insert into auth.users(id,email) values ('a7000000-0000-0000-0000-0000000000a7','long@example.invalid');
@@ -42,9 +44,19 @@ select is(pg_temp.h('ingest','long-owner',pg_temp.batch('long-0002',null,'l2',js
 select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,0,'the sweep keeps them while the grant is live');
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),4,'all four readings are kept');
 
+-- The onboarding history upload: chunks in history mode, resumable from their cursor, never moving the live anchor.
+select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0001','2019-01',jsonb_build_array(pg_temp.rhr('h-2000',2000),pg_temp.rhr('h-2001',2001))))->>'accepted','2','a history chunk stores years-old readings');
+select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0001','2019-01',jsonb_build_array(pg_temp.rhr('h-2000',2000),pg_temp.rhr('h-2001',2001))))->>'replayed','true','the same chunk again is a replay');
+select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0002','2018-06',jsonb_build_array(pg_temp.rhr('h-2200',2200))))->>'cursor','2018-06','the next chunk answers with its cursor');
+select is(pg_temp.h('history_progress','long-owner')->'kinds',jsonb_build_array(jsonb_build_object('source','apple','kind','resting_heart_rate','cursor','2018-06','chunks',2,'samples',3)),'progress per kind: the last cursor, chunks and samples, the replay not counted');
+select is((select anchor from waldo.health_anchors where owner_id='a8000000-0000-0000-0000-0000000000a8' and source='apple'),'l2','the live sync anchor is untouched');
+select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0003','x',jsonb_build_array()) || '{"anchor_after":"z"}')->>'error','invalid_request','a history chunk carries no anchor');
+select is(pg_temp.h('ingest','long-owner',jsonb_set(pg_temp.hist('hist-0004','x',jsonb_build_array()),'{history,kind}','"blood_glucose"'))->>'error','invalid_request','a history chunk names a known kind');
+select throws_ok($$ select waldo.health_history_progress('long-owner','{}',extract(epoch from now())::bigint,'0') $$,'42501',null,'an unsigned progress read is refused');
+
 -- Withdrawn: back to 90 days at the next sweep.
 select is(pg_temp.h('long_history_change','long-owner','{"action":"withdraw","version":1}')->>'long_history','withdrawn','the owner withdraws long history');
-select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,3,'the next sweep deletes readings older than 90 days');
+select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,6,'the next sweep deletes readings older than 90 days');
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),1,'the recent reading stays');
 
 select * from finish();
