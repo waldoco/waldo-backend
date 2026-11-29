@@ -5,7 +5,7 @@ import { z } from 'zod';
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
@@ -68,9 +68,24 @@ const location = z.object({
 // A weather change at the owner's place: a short summary a provider gave, keyed on place and forecast hour.
 const weather = z.object({ kind: z.literal('weather'), place: text(200), summary: text(300), for_hour: z.string().max(40) }).strict();
 
+// Onboarding inputs, each an ordinary event the brain reads (the first constellation is a normal loop run). One fact per
+// step; 'finished' closes a source with done or skipped. Counts only for health and backfill; note carries the owner's own
+// setup answer or a look-up finding, never a health reading (refused for the health source).
+export const ONBOARDING_SOURCES = ['setup', 'health', 'mail', 'calendar', 'lookup', 'contacts', 'memory_import'] as const;
+const onboarding = z.object({
+  kind: z.literal('onboarding'),
+  source: z.enum(ONBOARDING_SOURCES),
+  event: z.enum(['answer', 'chunk', 'page', 'finding', 'finished']),
+  count: z.int().min(0).max(1_000_000).optional(),
+  outcome: z.enum(['done', 'skipped']).optional(),
+  note: text(1000).optional(),
+}).strict()
+  .refine(body => body.source !== 'health' || body.note === undefined, { error: 'health onboarding facts carry counts only', path: ['note'] })
+  .refine(body => (body.event === 'finished') === (body.outcome !== undefined), { error: 'outcome is set exactly on finished', path: ['outcome'] });
+
 const timer = z.object({ kind: z.literal('timer'), timer_id: id, note: text(500) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, calendar, healthLanded, device, appOpen, contact, location, weather, timer]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -92,5 +107,6 @@ export const inboxDedupeKey = {
   contact: (origin: string, contactRef: string, version: string) => `contact:${origin}:${contactRef}:${version}`,
   app: (deviceId: string, eventId: string) => `app:${deviceId}:${eventId}`,
   weather: (place: string, forHour: string) => `weather:${place.toLowerCase()}:${forHour}`,
+  onboarding: (source: string, step: string) => `onboarding:${source}:${step}`,
   timer: (timerId: string, dueAt: number) => `timer:${timerId}:${dueAt}`,
 } as const;

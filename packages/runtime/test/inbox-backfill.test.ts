@@ -18,7 +18,7 @@ describe('backfill', () => {
     expect(await backfillInstanceId({ ...params, kind: 'calendar' })).not.toBe(a);
   });
 
-  it('reads 15 days of mail page by page as facts, and a replayed run adds nothing', async () => {
+  it('reads 30 days of mail page by page as facts, and a replayed run adds nothing', async () => {
     const queries: string[] = [], delivered: InboxFactInput[][] = [];
     const seen = new Set<string>();
     const mail = (id: string) => ({ id, thread_id: `t-${id}`, from: 'a@example.com', subject: id, snippet: 'hello', at: '2026-11-20T00:00:00Z' });
@@ -29,21 +29,23 @@ describe('backfill', () => {
     };
     const step = replayingStep();
     expect(await runBackfill(params, step, deps)).toEqual({ pages: 2, delivered: 3, complete: true });
-    expect(queries[0]).toBe(`after:${Math.floor(85 * DAY / 1000)} -in:spam -in:trash`);
-    expect(delivered.flat().map(f => f.dedupe_key)).toEqual(['mail:owner@example.com:m1', 'mail:owner@example.com:m2', 'mail:owner@example.com:m3']);
+    expect(queries[0]).toBe(`after:${Math.floor(70 * DAY / 1000)} -in:spam -in:trash`);
+    expect(delivered.flat().map(f => f.dedupe_key)).toEqual(['mail:owner@example.com:m1', 'mail:owner@example.com:m2', 'onboarding:mail:owner@example.com:0', 'mail:owner@example.com:m3', 'onboarding:mail:owner@example.com:1', 'onboarding:mail:finished:owner@example.com']);
+    expect(delivered.at(-1)![0]!.body).toEqual({ kind: 'onboarding', source: 'mail', event: 'finished', outcome: 'done', count: 3 });
     expect(await runBackfill(params, step, deps)).toEqual({ pages: 2, delivered: 3, complete: true });
-    expect(delivered).toHaveLength(2);
+    expect(delivered).toHaveLength(5);
     expect(await runBackfill(params, replayingStep(), deps)).toEqual({ pages: 2, delivered: 0, complete: true });
   });
 
   it('reads calendar events as calendar facts keyed on event and etag', async () => {
-    const delivered: InboxFactInput[] = [];
+    const delivered: InboxFactInput[] = [], windows: [number, number][] = [];
     const deps = {
       mailPage: async () => ({ items: [], next: null }),
-      calendarPage: async () => ({ items: [{ calendar_id: 'primary', event_id: 'e1', etag: '"3"', title: 'Physio', starts_at: '2026-11-21T10:00:00Z', ends_at: '2026-11-21T11:00:00Z', cancelled: false }], next: null }),
+      calendarPage: async (from: number, to: number) => { windows.push([from, to]); return { items: [{ calendar_id: 'primary', event_id: 'e1', etag: '"3"', title: 'Physio', starts_at: '2026-11-21T10:00:00Z', ends_at: '2026-11-21T11:00:00Z', cancelled: false }], next: null }; },
       deliver: async (_do: string, facts: readonly InboxFactInput[]) => { delivered.push(...facts); return facts.length; },
     };
     await runBackfill({ ...params, kind: 'calendar' }, replayingStep(), deps);
-    expect(delivered).toMatchObject([{ dedupe_key: 'calendar:owner@example.com:primary:e1:"3"', body: { kind: 'calendar', change: 'created', title: 'Physio' } }]);
+    expect(windows).toEqual([[85 * DAY, 465 * DAY]]);
+    expect(delivered.filter(f => f.body.kind === 'calendar')).toMatchObject([{ dedupe_key: 'calendar:owner@example.com:primary:e1:"3"', body: { kind: 'calendar', change: 'created', title: 'Physio' } }]);
   });
 });

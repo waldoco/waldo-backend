@@ -1,14 +1,19 @@
 import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
 import { NOT_A_MAIL_FACT, type MailItem } from '../connectors/google';
+import { onboardingFact } from './onboarding';
 
-// The first-connect backfill (rebuild decision 11): mail and calendar for the 15 days before the account was connected,
+// The first-connect backfill (rebuild decision 11, owner ruling 29 Nov): mail for 30 days and calendar for 15 days before
+// the account was connected plus what lies ahead, as inbox facts; a task worker on the backfill role reads full mail text
+// and keeps only spots with pointers. Each page also writes an onboarding page fact, and the end a 'finished' fact,
 // as inbox facts the brain reads like any other. Long-running and fixed, so it runs as a Cloudflare Workflow: each page is
 // one durable step (a step result is at most 1 MiB; a page of 50 mail pointers is a few KB), so a restart resumes at the
 // page it stopped on. The instance id is derived from owner, account and kind, so a second start for the same account is
 // refused by Workflows (instance.already_exists) rather than run twice. Facts carry their provider dedupe key, so a step
 // replayed after a crash adds nothing. Results go to the brain only as facts (proposals); the Workflow writes no memory.
 // Health history is not fetched here: the app uploads what the phone holds through the health plane, within retention.
-export const BACKFILL_DAYS = 15;
+// Mail reads 30 days back (owner ruling 29 Nov); calendar 15 days back and a year ahead ("everything ahead", bounded).
+export const BACKFILL_DAYS = { mail: 30, calendar: 15 } as const;
+export const BACKFILL_CALENDAR_AHEAD_DAYS = 365;
 export const BACKFILL_MAIL_PAGE = 50;
 export const BACKFILL_MAX_PAGES = 200;
 
@@ -42,27 +47,38 @@ const calendarFact = (params: BackfillParams, item: CalendarBackfillItem): Inbox
   body: { kind: 'calendar', account: params.account.toLowerCase(), calendar_id: item.calendar_id, event_id: item.event_id, change: item.cancelled ? 'cancelled' : 'created', title: item.title.slice(0, 1024), starts_at: item.starts_at, ends_at: item.ends_at },
 });
 
+// One onboarding page fact per page, keyed on account and page so a replay is a duplicate.
+const progress = (params: BackfillParams, page: number, count: number): InboxFactInput =>
+  onboardingFact(params.kind, `${params.account.toLowerCase()}:${page}`, params.connected_at, { event: 'page', count }, params.trace_id);
+
 export type BackfillOutcome = Readonly<{ pages: number; delivered: number; complete: boolean }>;
 
 const GMAIL_SEARCH_LABEL: Readonly<Record<string, string>> = { SPAM: 'spam', TRASH: 'trash', DRAFT: 'drafts', SENT: 'sent' };
 // Backfill and bulk reads run on the role BACKFILL_MODEL_ROLE names; which model fills it is config, not code (open with the owner).
 export const BACKFILL_MODEL_ROLE = 'backfill' as const;
 export const runBackfill = async (params: BackfillParams, step: BackfillStep, deps: BackfillDeps): Promise<BackfillOutcome> => {
-  const from = params.connected_at - BACKFILL_DAYS * 86_400_000;
+  const from = params.connected_at - BACKFILL_DAYS[params.kind] * 86_400_000;
   let token: string | undefined, pages = 0, delivered = 0;
   for (; pages < BACKFILL_MAX_PAGES; ) {
     const current = token;
     const result = await step.do(`${params.kind}-page-${pages}`, async () => {
       if (params.kind === 'mail') {
         const page = await deps.mailPage(`after:${Math.floor(from / 1000)} ${NOT_A_MAIL_FACT.map(label => `-in:${GMAIL_SEARCH_LABEL[label] ?? label.toLowerCase()}`).join(' ')}`, BACKFILL_MAIL_PAGE, current);
-        return { next: page.next, added: await deps.deliver(params.do_name, page.items.map(item => mailFact(params, item))) };
+        const added = await deps.deliver(params.do_name, page.items.map(item => mailFact(params, item)));
+        await deps.deliver(params.do_name, [progress(params, pages, page.items.length)]);
+        return { next: page.next, added };
       }
-      const page = await deps.calendarPage(from, params.connected_at, current);
-      return { next: page.next, added: await deps.deliver(params.do_name, page.items.map(item => calendarFact(params, item))) };
+      const page = await deps.calendarPage(from, params.connected_at + BACKFILL_CALENDAR_AHEAD_DAYS * 86_400_000, current);
+      const added = await deps.deliver(params.do_name, page.items.map(item => calendarFact(params, item)));
+      await deps.deliver(params.do_name, [progress(params, pages, page.items.length)]);
+      return { next: page.next, added };
     });
     pages += 1;
     delivered += result.added;
-    if (!result.next) return { pages, delivered, complete: true };
+    if (!result.next) {
+      await step.do(`${params.kind}-finished`, () => deps.deliver(params.do_name, [onboardingFact(params.kind, `${params.account.toLowerCase()}`, params.connected_at, { event: 'finished', outcome: 'done', count: delivered }, params.trace_id)]));
+      return { pages, delivered, complete: true };
+    }
     token = result.next;
   }
   return { pages, delivered, complete: false };
