@@ -16,7 +16,8 @@ import { fromAddress } from './people';
 // recalled, pinned or promoted until the owner confirms it. The job holds only the facts' sequence numbers; their words are
 // read from the inbox at each attempt and again at the apply, each time without a fact that carries a topic a forget still
 // holds, so a forget between the two still holds. The mark is an inbox sequence number and moves only once the facts are
-// applied. A first run starts at what arrived in the last day, never at a backfill of older mail.
+// applied. A first run starts at what arrived in the last day. The first-connect backfill is passed over: the first
+// constellation reads it, and its facts are known by the trace they share with the backfill's onboarding page facts.
 export const MEMORY_SOURCES_THROUGH_KEY = 'memory_sources_through_v1';
 const RUNS_KEY = 'memory_sources_runs_v1';
 const DEADLINE_MS = 30 * 60_000;
@@ -62,7 +63,7 @@ const seqsOf = (row: JobRow): readonly number[] => (taskBrief(row).machine?.refs
 const kept = (inbox: Pick<InboxPort, 'get'>, seqs: readonly number[], held: (text: string) => boolean, timezone: string) =>
   seqs.flatMap(seq => { const fact = inbox.get(seq); return isSource(fact) ? [{ seq, fact, text: line(fact, timezone) }] : []; }).filter(each => !held(each.text));
 
-export type MemorySourcesStartDeps = Readonly<{ book: JobBook; kv: Kv; inbox: Pick<InboxPort, 'listSince' | 'get' | 'latest'>; now: number; night: string; timezone: string; surface: string; held: readonly string[]; heldText(text: string): boolean; people: boolean }>;
+export type MemorySourcesStartDeps = Readonly<{ book: JobBook; kv: Kv; inbox: Pick<InboxPort, 'listSince' | 'get' | 'latest' | 'tracedBy'>; now: number; night: string; timezone: string; surface: string; held: readonly string[]; heldText(text: string): boolean; people: boolean }>;
 export type MemorySourcesStart = MachineEnqueued | Readonly<{ code: 'quiet' | 'night_capped' }> | Readonly<{ code: 'skipped'; facts: number }>;
 
 export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesStart => {
@@ -77,7 +78,8 @@ export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesS
     if (!page.facts.length) break;
     for (const fact of page.facts) {
       scanned += 1;
-      if (isSource(fact)) {
+      const backfill = fact.trace_id !== null && deps.inbox.tracedBy('onboarding', fact.trace_id);
+      if (isSource(fact) && !backfill) {
         const text = line(fact, deps.timezone);
         if (chunk.length && size + text.length + 1 > NIGHTLY_SOURCES_CHUNK_CHARS) { full = true; break; }
         if (!deps.heldText(text)) { chunk.push(fact.seq); size += text.length + 1; }

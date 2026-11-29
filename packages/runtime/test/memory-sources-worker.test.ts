@@ -6,6 +6,7 @@ import { claimStore } from '../src/memory/claims';
 import { MEMORY_PASS_PROPOSAL } from '../src/memory/memory-pass';
 import { MEMORY_SOURCES_THROUGH_KEY, memorySourcesApplier, startMemorySources } from '../src/memory/memory-sources';
 import { memoryBriefFor } from '../src/memory/worker-brief';
+import { onboardingFact } from '../src/inbox/onboarding';
 import { inboxStore } from '../src/inbox/store';
 import { jobBook } from '../src/tasks/jobs';
 import { jobTools, MEMORY_SOURCES_ORIGIN, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
@@ -109,6 +110,23 @@ describe('the night reads mail and calendar as a worker\'s add-only job', () => 
       await applier.apply(row, done({ add: [add('Owner has a dentist checkup', 'Dentist checkup')] }), io);
       expect([...claims.claims(), ...claims.claims('untrusted')].map(claim => claim.source_ref)).toEqual(['outside, calendar change, 2026-11-30']);
       expect(kv.get(MEMORY_SOURCES_THROUGH_KEY)).toBe(kept);
+    });
+  });
+
+  it('passes over the first-connect backfill: a day with a backfill page and two live mails gives the worker only the two live mails', async () => {
+    await inDo(async state => {
+      const { clock, inbox, book, start } = setup(state);
+      clock.at = NOW - 2 * HOUR;
+      const trace = 'backfill-trace-0001';
+      const backfill = [mail('b1', 'Old Colleague <old@example.com>', 'Backfilled thread one', NOW - 20 * DAY), mail('b2', 'Old Colleague <old@example.com>', 'Backfilled thread two', NOW - 10 * DAY)]
+        .map(fact => inbox.append({ ...fact, trace_id: trace }).seq);
+      inbox.append(onboardingFact('mail', 'owner@example.com:0', NOW - 2 * HOUR, { event: 'page', count: 2 }, trace));
+      const live = [mail('m1', 'Dana Okoye <dana@bookclub.example>', 'Book club moves to Tuesdays', NOW - HOUR), mail('m2', 'Sam Lee <sam@family.example>', 'Dinner on Sunday', NOW - HOUR)]
+        .map(fact => inbox.append({ ...fact, trace_id: `live-trace-${fact.dedupe_key.slice(5)}` }).seq);
+      const made = start();
+      if (made.code !== 'enqueued') throw new Error(made.code);
+      expect(book.get(made.job.id)!.brief_json).not.toMatch(new RegExp(backfill.map(seq => `fact:${seq}"`).join('|')));
+      expect(JSON.parse(book.get(made.job.id)!.brief_json).machine.refs).toEqual(live.map(seq => `fact:${seq}`));
     });
   });
 

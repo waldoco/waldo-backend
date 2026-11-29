@@ -19,6 +19,8 @@ export type InboxPort = Readonly<{
   latest(): number;
   // The newest fact whose dedupe key starts with prefix (one event's or one message's earlier versions).
   lastWithPrefix(prefix: string): InboxFact | UnreadableFact | null;
+  // Whether any fact of this kind carries this trace: a backfill's facts share the trace of its onboarding page facts.
+  tracedBy(kind: InboxFactBody['kind'], traceId: string): boolean;
   // Full-text search over mail facts (sender, subject, first lines); notes are indexed with indexNote.
   search(query: string, limit: number): readonly InboxSearchHit[];
   indexNote(noteId: string, text: string, at: number): void;
@@ -93,6 +95,7 @@ export const inboxStore = (sql: SqlStorage, now: () => number = Date.now, arrive
       const row = sql.exec<Row>(`SELECT ${COLUMNS} FROM inbox_facts WHERE dedupe_key >= ? AND dedupe_key < ? ORDER BY seq DESC LIMIT 1`, prefix, `${prefix}\u{10ffff}`).toArray()[0];
       return row ? factOf(row) : null;
     },
+    tracedBy: (kind, traceId) => sql.exec('SELECT 1 FROM inbox_facts WHERE kind = ? AND trace_id = ? LIMIT 1', kind, traceId).toArray().length > 0,
     search(query, limit) {
       const match = ftsQuery(query);
       if (match === null) return [];
