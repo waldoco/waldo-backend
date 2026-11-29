@@ -2457,6 +2457,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       schedulePush: async at => { await new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()).schedule({ id: `app-sync-push:${at}`, kind: 'app_sync_push', payloadRefs: {}, occurrenceAt: at, dueAt: at }); },
       screens: { jobs: () => this.jobs(), claims: () => claimStore(this.ctx.storage.sql).claims(), skills: () => ownerSkills(this.ctx.storage.sql, Date.now),
         onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)),
+        healthHistory: () => invokeHealth(signedRpc(this.env), this.ctx.storage.kv.get<string>('do_name') ?? '', 'history_progress', '{}'),
         // Weight: today's busy spans from the calendar facts in the inbox, every account (inbox/weight.ts).
         form: () => ({ timezone: this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC',
           busy: async () => weightPort(inboxStore(this.ctx.storage.sql, Date.now)).busyToday(Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC'),

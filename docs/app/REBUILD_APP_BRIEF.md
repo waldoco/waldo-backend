@@ -64,10 +64,15 @@ Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep
 
 Health is core to Waldo (owner ruling, 29 Nov). The onboarding steps, in order:
 
-1. **Health, asked in plain words.** Ask for the phone's health permission and for Waldo's use of it, with the consent row's own copy: what Waldo uses, what is kept and for how long, and how to delete it. Waldo reads the full health history once to learn the owner's baseline. The raw history is kept with no time limit while long-history sharing is on.
+1. **Health, asked in plain words.** After the phone's own health permission, show three separate choices. None is pre-ticked, and each shows its use, how long data is kept, and how to delete it:
+   - **Storage:** Waldo may keep and compute on the readings. Grant it on the existing health consent route, purpose `storage_compute`.
+   - **Model use:** Waldo's model may read them. Use the health row on `GET /app/v1/consent`, changed through `POST /app/v1/phone-context/consent` with `source: 'health'`.
+   - **Long history:** readings older than 90 days are kept, with no time limit while this is on. Lane A owns the app endpoint for this change, and it is not built yet.
+
+   Ask the long-history choice **before the upload starts**: without it, a history chunk keeps only the last 90 days and counts the rest as ignored. Then upload the history kind by kind (`/app/v1/health/history/chunk`, resuming from `GET /app/v1/health/history`), and finish with `/history/finish` (done, skipped or no_data).
    - **If the owner declines:** never block onboarding. Show the row's `without_it` copy. Waldo plans from the daily check-in instead and never shows a readiness number it cannot know.
-2. **Progress per source** (`appOnboardingProgressV1Schema`):
-   - health history first, with one line per kind of reading (`kinds`: state and count);
+2. **Progress per source** (`GET /app/v1/onboarding/progress`, `appOnboardingProgressV1Schema`):
+   - health history first. The row carries `long_history` and one line per kind with the samples the health plane recorded, read live from its upload record, not estimated;
    - then `intake`, Waldo's run that learns the baseline;
    - then mail, calendar, contacts, look-up and memory import.
 

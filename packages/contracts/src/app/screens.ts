@@ -52,7 +52,9 @@ export const appOnboardingSourceV1Schema = z.enum(['health_history', 'mail', 'ca
 export const appOnboardingProgressV1Schema = z.strictObject({
   sources: z.array(z.strictObject({ source: appOnboardingSourceV1Schema, state: z.enum(['pending', 'reading', 'done', 'skipped']),
     read: z.int().min(0), total: z.int().min(0).nullable(),
-    // health_history only: the upload per kind of reading (sleep, heart rate, workouts...), counts only.
+    // health_history only: whether readings older than 90 days are kept (long-history consent), and the upload per kind of
+    // reading (sleep, heart rate, workouts...) as the health plane counts it, counts only.
+    long_history: z.boolean().optional(),
     kinds: z.array(z.strictObject({ kind: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), state: z.enum(['pending', 'reading', 'done', 'skipped']), read: z.int().min(0) })).max(40).optional() })).max(7)
     .refine(rows => new Set(rows.map(row => row.source)).size === rows.length, { error: 'one row per source' }),
 });
