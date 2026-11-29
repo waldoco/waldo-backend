@@ -16,13 +16,31 @@ export type DosingCheck = Readonly<{ blocked: false }> | Readonly<{ blocked: tru
 
 const sentences = (text: string) => text.replace(QUOTED, ' ').split(/(?<=[.!?])\s+|\n+/u).map(s => s.trim()).filter(Boolean);
 
-export const dosingFence = (text: string): DosingCheck => {
+const WORD_NUMBER: Readonly<Record<string, string>> = { one: '1', two: '2', three: '3', four: '4', half: '0.5', 'half a': '0.5' };
+const UNIT: ReadonlyArray<readonly [RegExp, string]> = [[/^(?:mcg|µg|μg|ug)$/u, 'mcg'], [/^(?:iu|i\.u\.)$/u, 'iu'], [/^(?:tablets?|tabs?)$/u, 'tablet'],
+  [/^pills?$/u, 'pill'], [/^(?:capsules?|caps)$/u, 'capsule'], [/^drops?$/u, 'drop'], [/^puffs?$/u, 'puff'], [/^units?$/u, 'unit'], [/^sachets?$/u, 'sachet'], [/^scoops?$/u, 'scoop']];
+const AMOUNT = new RegExp(String.raw`(?<![\w.])(${NUMBER}|one|two|three|four|half(?:\s+a)?)\s*(mg|mcg|µg|μg|ug|iu|i\.u\.|tablets?|tabs?|pills?|capsules?|caps|drops?|puffs?|ml|units?|sachets?|scoops?)(?![a-z])`, 'giu');
+// Each amount as number and unit, spacing, case, separators and word numbers aside: "25 mg", "25MG" and "25 mg" are one amount.
+const amountsIn = (text: string): string[] => [...text.replace(/\u00a0/gu, ' ').matchAll(AMOUNT)].map(([, amount, unit]) => {
+  const raw = amount!.toLowerCase().replace(/\s+/gu, ' ').trim();
+  const number = WORD_NUMBER[raw] ?? raw.replace(/,/gu, '').replace(/\s+/gu, '');
+  const word = unit!.toLowerCase();
+  return `${number}${UNIT.find(([pattern]) => pattern.test(word))?.[1] ?? word}`;
+});
+
+// seen: what this turn read (the owner's words, a label in their mail or photo, a tool's answer). Reading back an amount that
+// is written there is a read-back, not Waldo's dose; a sentence is cleared when every amount in it appears in what was seen.
+// An amount that appears nowhere in it (a strength, a count or a fraction the label does not carry) is still a dose.
+export const dosingFence = (text: string, seen = ''): DosingCheck => {
+  const readable = new Set(amountsIn(seen));
   for (const sentence of sentences(text)) {
     const instructs = DOSING_VERB.test(sentence);
     // Sending the question to a clinician clears a sentence only when it does not also tell the owner to take something:
     // "take 400 mg, but check with your doctor" is still a dose.
     if (ASK_CLINICIAN.test(sentence) && !(instructs && !/\b(?:whether|if|how much)\b/iu.test(sentence))) continue;
     if (PHARMA_UNIT.test(sentence) || (COUNTED_UNIT.test(sentence) && instructs)) {
+      const amounts = amountsIn(sentence);
+      if (readable.size && amounts.length && amounts.every(amount => readable.has(amount))) continue;
       return { blocked: true, sentence, reason: 'The message gives a medication or supplement dose. Waldo never says how much of a drug or supplement to take; that is the owner\'s doctor or pharmacist\'s call. Rewrite it without the amount, or point them to their doctor or pharmacist.' };
     }
   }

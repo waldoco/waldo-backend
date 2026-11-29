@@ -34,6 +34,15 @@ const passes = [
 describe('dosing fence', () => {
   it.each(blocked)('blocks a dose: %s', text => { expect(dosingFence(text)).toMatchObject({ blocked: true }); });
   it.each(passes)('lets through: %s', text => { expect(dosingFence(text)).toEqual({ blocked: false }); });
+  it('lets a read-back of amounts the turn saw pass, and blocks one it did not', () => {
+    const label = 'NORVELTA 25 mg TABLETS. Take ONE tablet at night after food. 14 days.';
+    expect(dosingFence('The label says Norvelta 25 mg, one tablet at night after food, for 14 days.', label)).toEqual({ blocked: false });
+    expect(dosingFence('Your label says 25MG; take one tablet at night.', label)).toEqual({ blocked: false });
+    expect(dosingFence('The label says Norvelta 50 mg.', label)).toMatchObject({ blocked: true });
+    expect(dosingFence('Take half a tablet tonight instead.', label)).toMatchObject({ blocked: true });
+    expect(dosingFence('Take 25 mg and 10 mg of melatonin.', label)).toMatchObject({ blocked: true });
+    expect(dosingFence('The label says Norvelta 25 mg.')).toMatchObject({ blocked: true });
+  });
   it('names the sentence that carries the dose', () => {
     const check = dosingFence('Good morning. Take 400 mg of magnesium tonight. Calendar is light.');
     expect(check).toMatchObject({ blocked: true, sentence: 'Take 400 mg of magnesium tonight.' });
