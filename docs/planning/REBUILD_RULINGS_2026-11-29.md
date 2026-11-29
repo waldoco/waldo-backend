@@ -165,3 +165,11 @@ Verify each limit against current Cloudflare docs before relying on it; the rese
 4. B: The first constellation is the first loop run, triggered when the onboarding core set is answered; each later onboarding batch starts another run. Workers extract spots; the brain joins them into the map. Welcome caps become cost backstops only.
 5. C: What the owner sees, in order: progress per source, then the summary with open questions, then the tour, then the first constellation and first report.
 6. After the core rebuild (filed in Linear): connector suggestions during onboarding, `.md` memory import, the app's contacts permission step.
+
+## Health intake (owner ruling, 29 November 2026)
+
+1. Health is core: phone health permission and Waldo's use of it are a core onboarding step, asked in plain words. Declining keeps the check-in path and never blocks; no invented readiness. "Never asked" exists only for existing owners, who are asked on their next app open.
+2. First pass: the full phone and wearable history is ingested at onboarding. A one-time intake run on the main model explores it through an aggregation tool over the health plane (code sandbox later) and writes baselines and patterns in words to the life model's health departments. Numeric baselines stay in the health plane.
+3. Retention: raw history stays in the health plane, with no cap, while long-history consent stands; the owner can delete it at any time; withdrawal returns to 90 days. `HEALTH_PLANE_AMENDMENT.md` states this before the longer retention ships.
+4. Oura is excluded from the bulk path unless its terms allow it (AI use only through its connector, no caching).
+5. To check: privacy counsel confirms that the core-step consent with a decline path meets health-data consent rules.
