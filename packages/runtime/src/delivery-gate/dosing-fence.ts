@@ -28,14 +28,16 @@ const amountsIn = (text: string): string[] => [...text.replace(/\u00a0/gu, ' ').
   return `${number}${UNIT.find(([pattern]) => pattern.test(word))?.[1] ?? word}`;
 });
 
-// ownerLabels: the owner's own stored medicine labels (health_medications_read), kept and repeated as the owner said them
-// (ADR-0081 medicines amendment, waldo-brain#53): "Metformin 500 mg" is the owner's label, not Waldo's dose. A sentence passes
-// when every amount in it is inside one of those labels and it does not tell the owner to change that amount. Any other
-// amount, even one an email or page the turn read carries, is still blocked; with no labels the fence is as strict as ever.
-export type DosingFenceOptions = Readonly<{ ownerLabels?: readonly string[] }>;
-const CHANGES_AMOUNT = /\b(?:increase|increasing|decrease|decreasing|double|doubling|halve|halving|bump|up (?:it|the dose|your dose)|skip|skipping|cut (?:it|back|down))\b/iu;
+// ownerSources: text that is the owner's own: their messages in this conversation, attachments and photos they sent (a
+// prescription label), and their stored medicine labels (health_medications_read). Never a tool answer carrying outside or
+// tainted content (a web page, someone else's mail, a search): the caller decides by the turn's taint marks. An amount from
+// the owner's own label is the owner's, repeated as they said it (ADR-0081 medicines amendment, waldo-brain#53), not Waldo's
+// dose. A sentence passes when every amount in it is in those sources and it does not tell the owner to change that amount;
+// any other amount is blocked, and with no sources the fence is as strict as ever.
+export type DosingFenceOptions = Readonly<{ ownerSources?: readonly string[] }>;
+const CHANGES_AMOUNT = /\b(?:increase|increasing|decrease|decreasing|double|doubling|halve|halving|bump|up (?:it|the dose|your dose)|skip|skipping|cut (?:it|back|down)|extra|more|less|fewer)\b/iu;
 export const dosingFence = (text: string, options: DosingFenceOptions = {}): DosingCheck => {
-  const labelled = new Set((options.ownerLabels ?? []).flatMap(amountsIn));
+  const labelled = new Set((options.ownerSources ?? []).flatMap(amountsIn));
   for (const sentence of sentences(text)) {
     const instructs = DOSING_VERB.test(sentence);
     // Sending the question to a clinician clears a sentence only when it does not also tell the owner to take something:

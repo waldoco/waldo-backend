@@ -34,14 +34,21 @@ const passes = [
 describe('dosing fence', () => {
   it.each(blocked)('blocks a dose: %s', text => { expect(dosingFence(text)).toMatchObject({ blocked: true }); });
   it.each(passes)('lets through: %s', text => { expect(dosingFence(text)).toEqual({ blocked: false }); });
+  it('passes a read-back from the owner\'s own photo label; the same amount from a web page is blocked', () => {
+    const photo = 'NORVELTA 25 mg TABLETS. Take ONE tablet twice daily after food.';
+    expect(dosingFence('Your label says Norvelta 25 mg, one tablet twice daily after food.', { ownerSources: [photo] })).toEqual({ blocked: false });
+    // The web page the turn read is not an owner source, so the caller never passes it: the same words are blocked.
+    expect(dosingFence('Your label says Norvelta 25 mg, one tablet twice daily after food.', { ownerSources: [] })).toMatchObject({ blocked: true });
+    expect(dosingFence('Take one extra tablet of the Norvelta 25 mg tonight.', { ownerSources: [photo] })).toMatchObject({ blocked: true });
+  });
   it('passes the owner\'s own stored label read back, and blocks a change to it or any other amount', () => {
-    const ownerLabels = ['Metformin 500 mg', 'Vitamin D 1000 IU'];
-    expect(dosingFence('Time for your Metformin 500 mg.', { ownerLabels })).toEqual({ blocked: false });
-    expect(dosingFence('Your Metformin 500MG and Vitamin D 1,000 IU are due at 9.', { ownerLabels })).toEqual({ blocked: false });
-    expect(dosingFence('Double your Metformin 500 mg tonight.', { ownerLabels })).toMatchObject({ blocked: true });
-    expect(dosingFence('You could skip the Metformin 500 mg today.', { ownerLabels })).toMatchObject({ blocked: true });
-    expect(dosingFence('Take 400 mg ibuprofen for the headache.', { ownerLabels })).toMatchObject({ blocked: true });
-    expect(dosingFence('Take 1000 mg of Metformin.', { ownerLabels })).toMatchObject({ blocked: true });
+    const ownerSources = ['Metformin 500 mg', 'Vitamin D 1000 IU'];
+    expect(dosingFence('Time for your Metformin 500 mg.', { ownerSources })).toEqual({ blocked: false });
+    expect(dosingFence('Your Metformin 500MG and Vitamin D 1,000 IU are due at 9.', { ownerSources })).toEqual({ blocked: false });
+    expect(dosingFence('Double your Metformin 500 mg tonight.', { ownerSources })).toMatchObject({ blocked: true });
+    expect(dosingFence('You could skip the Metformin 500 mg today.', { ownerSources })).toMatchObject({ blocked: true });
+    expect(dosingFence('Take 400 mg ibuprofen for the headache.', { ownerSources })).toMatchObject({ blocked: true });
+    expect(dosingFence('Take 1000 mg of Metformin.', { ownerSources })).toMatchObject({ blocked: true });
     // No labels stored: today's behaviour.
     expect(dosingFence('Time for your Metformin 500 mg.')).toMatchObject({ blocked: true });
   });

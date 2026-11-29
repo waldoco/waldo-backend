@@ -121,7 +121,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     else if (quietEnds !== null) {
       await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
       settled = row('held_quiet', 'quiet hours');
-    } else if ((dose = dosingFence(words, { ownerLabels: await deps.medicineLabels?.().catch(() => []) ?? [] })).blocked) {
+    } else if ((dose = dosingFence(words, { ownerSources: await deps.medicineLabels?.().catch(() => []) ?? [] })).blocked) {
       // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');
