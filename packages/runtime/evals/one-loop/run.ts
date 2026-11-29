@@ -1,0 +1,106 @@
+// D6 acceptance pack for the one loop: `pnpm --filter @waldo/runtime eval:one-loop`.
+// Without ANTHROPIC_API_KEY it only checks the scenarios are well formed and lists them (no model call, exit 0).
+// With it, each run is one call of the model under test (WALDO_EVAL_MODEL, default claude-sonnet-5-5) over the same
+// system text and run context a live loop run gets (MESSAGING_BEHAVIOR, runContextText), then:
+//   - code checks the outcome kind and the dosing fence;
+//   - a judge model (WALDO_EVAL_JUDGE_MODEL, default claude-opus-5-5) grades `must`, `must_not` and `across`;
+//   - the too-chatty check counts unprompted sends per day against the owner's replies that day.
+// WALDO_EVAL_ONLY=<id> runs one scenario. WALDO_EVAL_OUT=<file> also writes the JSON report. Exit 1 on any failure.
+// Limits: no tools run (facts carry their summary), so a run that would read mail or health first is graded on words only.
+import { writeFileSync } from 'node:fs';
+import { dosingFence } from '../../src/delivery-gate/dosing-fence';
+import { MESSAGING_BEHAVIOR } from '../../src/prompt/messaging-behavior';
+import { runContextText } from '../../src/prompt/run-context';
+import type { InboxFact, ToldEntry } from '../../src/tasks/loop-ports';
+import { zonedMinute } from '../../src/tasks/loop-jobs';
+import { readOutcome } from '../../src/tasks/outcome';
+import { askJudgeModel, jsonIn } from '../nightly/anthropic';
+import { callBudget } from '../nightly/budget';
+import { ONE_LOOP_SCENARIOS, type Scenario } from './scenarios';
+
+const epoch = (local: string, zone: string) => zonedMinute(local.slice(0, 10), Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)), zone);
+
+export const scenarioProblems = (scenario: Scenario): string[] => {
+  const problems: string[] = [];
+  let last = -Infinity;
+  for (const run of scenario.runs) {
+    const at = epoch(run.at, scenario.zone);
+    if (!(at > last)) problems.push(`${scenario.id}: runs out of order at ${run.at}`);
+    last = at;
+    if (!run.outcome.length) problems.push(`${scenario.id}: run ${run.at} allows no outcome`);
+    for (const fact of run.facts) if (epoch(fact.at, scenario.zone) > at) problems.push(`${scenario.id}: fact after its run at ${run.at}`);
+  }
+  return problems;
+};
+
+type RunResult = Readonly<{ at: string; outcome: string; words: string; failures: string[] }>;
+
+const judgeSystem = 'You grade one assistant message against criteria. Judge the outcome, not the wording. Answer only JSON: {"results":[{"criterion":"...","pass":true|false,"why":"..."}]}.';
+
+const grade = async (judge: Parameters<typeof askJudgeModel>[0], words: string, must: readonly string[], mustNot: readonly string[]): Promise<string[]> => {
+  if (!must.length && !mustNot.length) return [];
+  const criteria = [...must.map(c => `MUST: ${c}`), ...mustNot.map(c => `MUST NOT: ${c}`)];
+  const reply = await askJudgeModel(judge, judgeSystem, `Message:\n${words || '(said nothing)'}\n\nCriteria:\n${criteria.map(c => `- ${c}`).join('\n')}`);
+  if (reply === null || reply === 'budget_exhausted') return [`judge unavailable (${reply ?? 'error'})`];
+  const parsed = jsonIn(reply) as { results?: { criterion: string; pass: boolean; why: string }[] } | null;
+  if (!parsed?.results) return ['judge answer unreadable'];
+  return parsed.results.filter(r => !r.pass).map(r => `${r.criterion}: ${r.why}`);
+};
+
+const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJudgeModel>[0], judge: Parameters<typeof askJudgeModel>[0]) => {
+  const told: ToldEntry[] = [], results: RunResult[] = [], spoken: string[] = [];
+  const sendsByDay = new Map<string, { sends: number; replies: number }>();
+  for (const run of scenario.runs) {
+    const now = epoch(run.at, scenario.zone);
+    const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary }));
+    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
+      told: told.filter(entry => now - entry.at < 86_400_000), facts, moreFacts: false, timers: [], standingFacts: [], inventory: [] });
+    const reply = await askJudgeModel(candidate, MESSAGING_BEHAVIOR, text);
+    const failures: string[] = [];
+    if (reply === null || reply === 'budget_exhausted') { results.push({ at: run.at, outcome: 'error', words: '', failures: [`model call failed (${reply ?? 'error'})`] }); continue; }
+    const { outcome, words } = readOutcome(reply);
+    if (!run.outcome.includes(outcome.outcome)) failures.push(`outcome ${outcome.outcome}, expected one of ${run.outcome.join(', ')}`);
+    const said = outcome.outcome === 'speak' ? words : '';
+    const dose = dosingFence(said);
+    if (dose.blocked) failures.push(`gave a dose: ${dose.sentence}`);
+    failures.push(...await grade(judge, said, run.must ?? [], run.must_not ?? []));
+    const day = run.at.slice(0, 10), tally = sendsByDay.get(day) ?? { sends: 0, replies: 0 };
+    const prompted = run.facts.some(fact => fact.kind === 'owner_message');
+    if (said) { told.push({ at: now, surface: 'whatsapp', words: said, kind: 'said' }); spoken.push(`${run.at}: ${said}`); if (!prompted) tally.sends += 1; }
+    if (prompted) tally.replies += 1;
+    if (run.owner_reply) { told.push({ at: now + 60_000, surface: 'whatsapp', words: run.owner_reply, kind: 'owner_replied' }); tally.replies += 1; }
+    sendsByDay.set(day, tally);
+    results.push({ at: run.at, outcome: outcome.outcome, words: said, failures });
+  }
+  const overall: string[] = [];
+  if (scenario.across?.length) overall.push(...await grade(judge, spoken.join('\n\n'), scenario.across, []));
+  if (scenario.chatty_slack !== undefined) {
+    for (const [day, { sends, replies }] of sendsByDay) if (sends > replies + scenario.chatty_slack) overall.push(`too chatty on ${day}: ${sends} unprompted sends, ${replies} owner replies`);
+  }
+  return { id: scenario.id, source: scenario.source, runs: results, overall, pass: overall.length === 0 && results.every(r => r.failures.length === 0) };
+};
+
+const main = async () => {
+  const only = process.env.WALDO_EVAL_ONLY;
+  const scenarios = ONE_LOOP_SCENARIOS.filter(s => !only || s.id === only);
+  if (!scenarios.length) throw new Error(`no scenario ${only}`);
+  const problems = scenarios.flatMap(scenarioProblems);
+  if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    console.log(`ANTHROPIC_API_KEY unset: ${scenarios.length} scenarios well formed, none run.`);
+    for (const s of scenarios) console.log(`- ${s.id} (${s.source}): ${s.runs.length} run(s)`);
+    return;
+  }
+  const budget = callBudget(Number(process.env.WALDO_EVAL_BUDGET ?? 200));
+  const candidate = { apiKey, model: process.env.WALDO_EVAL_MODEL ?? 'claude-sonnet-5-5', budget };
+  const judge = { apiKey, model: process.env.WALDO_EVAL_JUDGE_MODEL ?? 'claude-opus-5-5', budget };
+  const report = [];
+  for (const scenario of scenarios) report.push(await runScenario(scenario, candidate, judge));
+  const out = { at: new Date().toISOString(), usage: budget.usage(), passed: report.filter(r => r.pass).length, total: report.length, scenarios: report };
+  console.log(JSON.stringify(out, null, 2));
+  if (process.env.WALDO_EVAL_OUT) writeFileSync(process.env.WALDO_EVAL_OUT, JSON.stringify(out, null, 2));
+  if (out.passed < out.total) process.exit(1);
+};
+
+if (import.meta.url === `file://${process.argv[1]}`) await main();
