@@ -1,6 +1,6 @@
 # Rebuild checklist, 29 November 2026
 
-This is the one list for the one-loop rebuild. Each session ticks its own items here in the same commit as the work. The rulings are in [REBUILD_RULINGS_2026-11-29.md](REBUILD_RULINGS_2026-11-29.md): "d7" means decision 7, "FC" the first-constellation section, "CF" the Cloudflare section.
+This is the one list for the one-loop rebuild. Only the integration session edits this file (owner ruling, 29 Nov). Lanes report the ticks for their own items, each with its commit; the integration session updates the file once that commit has been read on origin. No lane branch edits this file. A tick means checked, not claimed. The rulings are in [REBUILD_RULINGS_2026-11-29.md](REBUILD_RULINGS_2026-11-29.md): "d7" means decision 7, "FC" the first-constellation section, "CF" the Cloudflare section.
 
 How the status was taken:
 - Read in source at `e7c4b92c5`, which holds all three lanes' work, on 29 Nov at 16:45Z.
