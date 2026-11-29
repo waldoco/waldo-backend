@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import type { InboxFactInput } from '@waldo/contracts';
+import { handlePhoneContext } from '../src/ingress/phone-context-route';
+
+const world = (answer: unknown, allowed = true) => {
+  const calls: string[] = [], facts: InboxFactInput[] = [];
+  const deps = { rpc: async (fn: string, _m: string, args: Record<string, string>) => { calls.push(`${fn}:${args.p_payload}`); return answer; }, doName: 'o1', ownerId: 'owner-1',
+    limiter: { limit: async () => ({ success: allowed }) }, facts: async (f: readonly InboxFactInput[]) => { facts.push(...f); }, now: () => 7 };
+  return { deps, calls, facts };
+};
+const base = { request_id: 'req-00000001', device_id: 'device-0001', consent_epoch: 1 };
+
+describe('phone context endpoints', () => {
+  it('stores contacts and seeds contact facts; a duplicate seeds nothing', async () => {
+    const w = world({ status: 'stored', stored: 1, removed: 0, duplicate: false });
+    const res = await handlePhoneContext('contacts', { ...base, mode: 'delta', upserts: [{ contact_ref: 'c1', display_name: 'Ana', phones: [], emails: ['ana@example.com'] }], removed: [] }, w.deps);
+    expect(res.status).toBe(200);
+    expect(w.calls[0]).toMatch(/^phone_context_upload:.*"source":"contacts"/);
+    expect(w.facts.map(f => f.body.kind)).toEqual(['contact']);
+    const dup = world({ status: 'stored', stored: 1, removed: 0, duplicate: true });
+    await handlePhoneContext('contacts', { ...base, mode: 'delta', upserts: [], removed: [] }, dup.deps);
+    expect(dup.facts).toEqual([]);
+  });
+
+  it('turns named place events into location facts without coordinates', async () => {
+    const w = world({ status: 'stored', stored: 2, removed: 0, duplicate: false });
+    await handlePhoneContext('location', { ...base, points: [{ at: '2026-11-29T08:00:00Z', latitude: 1, longitude: 2, accuracy_m: 10, change: 'point' }, { at: '2026-11-29T08:30:00Z', latitude: 1, longitude: 2, accuracy_m: 10, place: 'Gym', change: 'arrived' }] }, w.deps);
+    expect(w.facts).toEqual([{ dedupe_key: 'location:device-0001:2026-11-29T08:30:00Z', occurred_at: Date.parse('2026-11-29T08:30:00Z'), body: { kind: 'location', place: 'Gym', change: 'arrived' } }]);
+    expect(JSON.stringify(w.facts)).not.toContain('latitude');
+  });
+
+  it('refuses invalid bodies, rate-limited owners and consent refusals', async () => {
+    expect((await handlePhoneContext('contacts', { nope: 1 }, world({}).deps)).status).toBe(400);
+    expect((await handlePhoneContext('consent', { request_id: 'req-00000001', source: 'contacts', purpose: 'storage_compute', action: 'grant', version: 1, expected_epoch: 0 }, world({}, false).deps)).status).toBe(429);
+    const refused = world({ status: 'refused', reason: 'consent_required' });
+    const res = await handlePhoneContext('location', { ...base, points: [{ at: '2026-11-29T08:00:00Z', latitude: 1, longitude: 2, accuracy_m: 10, change: 'point' }] }, refused.deps);
+    expect([res.status, refused.facts.length]).toEqual([409, 0]);
+  });
+});

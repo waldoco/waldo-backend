@@ -166,6 +166,7 @@
       "HEALTH_ACTIONS": "0",
       "MEDICATIONS": "0",
       "SCREEN_TIME": "0",
+      "PHONE_CONTEXT": "0",
       "HEALTH_CHARTS": "0",
       "PEOPLE_MAP": "0",
       "DEVICE_PLACE": "0",
@@ -273,7 +274,8 @@
       "name": "RESPONSIBILITY_RATE_LIMITER",
       "namespace_id": "1001",
       "simple": { "limit": 120, "period": 60 }
-    }
+    },
+    { "name": "APP_CONTEXT_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
   ],
   // Fail-closed PR infrastructure preview: isolated DOs, no external storage/provider secrets.
   // Preview vars/bindings are not inherited. Assets and migrations stay top-level.
@@ -431,6 +433,7 @@
           "HEALTH_ACTIONS": "1",
           "MEDICATIONS": "1",
           "SCREEN_TIME": "1",
+          "PHONE_CONTEXT": "0",
           "HEALTH_CHARTS": "1",
           "PEOPLE_MAP": "1",
           "DEVICE_PLACE": "1",
@@ -533,7 +536,9 @@
           "name": "RESPONSIBILITY_RATE_LIMITER",
           "namespace_id": "1001",
           "simple": { "limit": 120, "period": 60 }
-        }
+        },
+        // Contacts, location, phone-context consent and app sync, keyed per owner and endpoint.
+        { "name": "APP_CONTEXT_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
       ],
       "migrations": [
         { "tag": "v1", "new_sqlite_classes": ["RuntimeProbeDO"] },
@@ -549,7 +554,18 @@
       "ai": { "binding": "AI" },
       "vectorize": [
         { "binding": "VECTORIZE", "index_name": "waldo-recall" }
-      ]
+      ],
+      // Rebuild ingress, backfill and counters. The queues, the workflow and the dataset must be created (owner's go)
+      // before a deploy with these lines: a producer bound to a missing queue fails the deploy.
+      "queues": {
+        "producers": [{ "queue": "waldo-ingress", "binding": "INGRESS_QUEUE" }],
+        "consumers": [
+          { "queue": "waldo-ingress", "max_batch_size": 50, "max_batch_timeout": 5, "max_retries": 5, "dead_letter_queue": "waldo-ingress-dlq" },
+          { "queue": "waldo-ingress-dlq", "max_batch_size": 10, "max_batch_timeout": 30, "max_retries": 10 }
+        ]
+      },
+      "workflows": [{ "name": "waldo-backfill", "binding": "BACKFILL", "class_name": "BackfillWorkflow" }],
+      "analytics_engine_datasets": [{ "binding": "INGRESS_COUNTERS", "dataset": "waldo_ingress" }]
     }
   },
   "migrations": [
