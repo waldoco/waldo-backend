@@ -1,5 +1,5 @@
 import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
-import type { MailItem } from '../connectors/google';
+import { NOT_A_MAIL_FACT, type MailItem } from '../connectors/google';
 
 // The first-connect backfill (rebuild decision 11): mail and calendar for the 15 days before the account was connected,
 // as inbox facts the brain reads like any other. Long-running and fixed, so it runs as a Cloudflare Workflow: each page is
@@ -44,7 +44,9 @@ const calendarFact = (params: BackfillParams, item: CalendarBackfillItem): Inbox
 
 export type BackfillOutcome = Readonly<{ pages: number; delivered: number; complete: boolean }>;
 
-// Spam and trash are left out (-in:spam -in:trash is Gmail's default for search anyway); drafts and sent are tool reads.
+const GMAIL_SEARCH_LABEL: Readonly<Record<string, string>> = { SPAM: 'spam', TRASH: 'trash', DRAFT: 'drafts', SENT: 'sent' };
+// Backfill and bulk reads run on the role BACKFILL_MODEL_ROLE names; which model fills it is config, not code (open with the owner).
+export const BACKFILL_MODEL_ROLE = 'backfill' as const;
 export const runBackfill = async (params: BackfillParams, step: BackfillStep, deps: BackfillDeps): Promise<BackfillOutcome> => {
   const from = params.connected_at - BACKFILL_DAYS * 86_400_000;
   let token: string | undefined, pages = 0, delivered = 0;
@@ -52,7 +54,7 @@ export const runBackfill = async (params: BackfillParams, step: BackfillStep, de
     const current = token;
     const result = await step.do(`${params.kind}-page-${pages}`, async () => {
       if (params.kind === 'mail') {
-        const page = await deps.mailPage(`after:${Math.floor(from / 1000)} -in:spam -in:trash -in:drafts -in:sent`, BACKFILL_MAIL_PAGE, current);
+        const page = await deps.mailPage(`after:${Math.floor(from / 1000)} ${NOT_A_MAIL_FACT.map(label => `-in:${GMAIL_SEARCH_LABEL[label] ?? label.toLowerCase()}`).join(' ')}`, BACKFILL_MAIL_PAGE, current);
         return { next: page.next, added: await deps.deliver(params.do_name, page.items.map(item => mailFact(params, item))) };
       }
       const page = await deps.calendarPage(from, params.connected_at, current);

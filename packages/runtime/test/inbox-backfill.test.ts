@@ -29,7 +29,7 @@ describe('backfill', () => {
     };
     const step = replayingStep();
     expect(await runBackfill(params, step, deps)).toEqual({ pages: 2, delivered: 3, complete: true });
-    expect(queries[0]).toBe(`after:${Math.floor(85 * DAY / 1000)} -in:spam -in:trash -in:drafts -in:sent`);
+    expect(queries[0]).toBe(`after:${Math.floor(85 * DAY / 1000)} -in:spam -in:trash`);
     expect(delivered.flat().map(f => f.dedupe_key)).toEqual(['mail:owner@example.com:m1', 'mail:owner@example.com:m2', 'mail:owner@example.com:m3']);
     expect(await runBackfill(params, step, deps)).toEqual({ pages: 2, delivered: 3, complete: true });
     expect(delivered).toHaveLength(2);

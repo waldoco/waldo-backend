@@ -142,7 +142,7 @@ describe('calendarDelta', () => {
 });
 
 describe('mailFactsPage', () => {
-  it('returns every new message on any label but spam, trash, drafts and sent, page by page, with labels and history id', async () => {
+  it('returns every new message on any label but spam and trash, page by page, with labels and history id', async () => {
     const { urls, client: google } = client((url) => {
       if (url.pathname.endsWith('/history')) return url.searchParams.get('pageToken') === 'p2'
         ? Response.json({ historyId: '130', history: [{ id: '125', messagesAdded: [{ message: message('late', ['Label_3']) }] }] })
@@ -156,7 +156,7 @@ describe('mailFactsPage', () => {
       return undefined;
     });
     const first = await google.mailFactsPage!('120');
-    expect(first).toMatchObject({ state: 'page', next_page_token: 'p2', history_id: '130', items: [{ id: 'promo', labels: ['INBOX', 'CATEGORY_PROMOTIONS'], history_id: '121', subject: 'Subject promo' }] });
+    expect(first).toMatchObject({ state: 'page', next_page_token: 'p2', history_id: '130', items: [{ id: 'promo', labels: ['INBOX', 'CATEGORY_PROMOTIONS'], history_id: '121', subject: 'Subject promo' }, { id: 'sent' }] });
     const second = await google.mailFactsPage!('120', 'p2');
     expect(second).toMatchObject({ state: 'page', next_page_token: null, items: [{ id: 'late', labels: ['Label_3'], history_id: '125' }] });
     expect(urls.find(url => url.pathname.endsWith('/history'))!.searchParams.getAll('historyTypes')).toEqual(['messageAdded']);

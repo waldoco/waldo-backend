@@ -262,8 +262,7 @@ export type MailDelta = Readonly<{ state: 'delta'; history_id: string; added: re
   | Readonly<{ state: 'rebased'; history_id: string }>
   // More history than the page cap: the mailbox's current history id, to be read up to the older way.
   | Readonly<{ state: 'capped'; history_id: string }>;
-// One page of new mail for the inbox: every message added since the cursor, on any label but spam, trash, drafts and sent
-// (drafts and sent are read by tool, not facts). Nothing is capped: next_page_token continues the same history read, and
+// One page of new mail for the inbox: every message added since the cursor, on any label but those in NOT_A_MAIL_FACT. Nothing is capped: next_page_token continues the same history read, and
 // history_id is the cursor once the last page is read. A cursor Google no longer knows is rebased; the sweep covers the gap.
 export type MailFactItem = MailItem & Readonly<{ labels: readonly string[]; history_id: string }>;
 export type MailFactsPage = Readonly<{ state: 'page'; items: readonly MailFactItem[]; next_page_token: string | null; history_id: string }>
@@ -1317,8 +1316,10 @@ const validHistoryRecord = (value: unknown): boolean => {
 };
 // Today's newMail scope: the inbox's primary tab. Sent mail, drafts, spam and the other tabs are not news.
 const NOT_NEWS = ['DRAFT', 'SENT', 'SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'];
-// The inbox writes every new mail as a fact except these. No INBOX requirement: mail a filter skipped past the inbox counts.
-export const NOT_A_MAIL_FACT: readonly string[] = ['SPAM', 'TRASH', 'DRAFT', 'SENT'];
+// The inbox writes every new mail as a fact except these (rulings: drop only Spam and Trash). No INBOX requirement: mail a
+// filter skipped past the inbox counts. Whether Drafts and Sent are facts is still open with the owner; this one constant
+// decides it for the push path and the backfill. Both stay readable by tool either way.
+export const NOT_A_MAIL_FACT: readonly string[] = ['SPAM', 'TRASH'];
 type HistoryRecordWithId = GmailHistoryRecord & Readonly<{ id?: string }>;
 export const newMailOf = (records: readonly HistoryRecordWithId[]): readonly Readonly<{ message: HistoryMessage; history_id: string }>[] => {
   const added = new Map<string, Readonly<{ message: HistoryMessage; history_id: string }>>();

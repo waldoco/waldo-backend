@@ -39,24 +39,31 @@ export const enqueueIngress = async (queue: Producer, input: Omit<IngressMessage
 
 // The slice of Cloudflare's MessageBatch the consumer uses, so tests can drive it.
 type QueuedMessage = Readonly<{ id: string; body: unknown; attempts: number; ack(): void; retry(options?: Readonly<{ delaySeconds?: number }>): void }>;
-export type IngressDelivery = (message: IngressMessage) => Promise<void>;
+// One call per owner per batch, with that owner's messages in arrival order (Queues guarantees no order across batches;
+// the inbox dedupe key and per-source cursors make order irrelevant to correctness).
+export type IngressDelivery = (doName: string, messages: readonly IngressMessage[]) => Promise<void>;
 export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number }>) => void;
 
-// Each message on its own: one owner's failure never holds another's. A malformed body is acked and logged (retrying cannot
-// fix it). A failed delivery is retried with backoff; the attempt that reaches maxRetries is logged as dead-lettered, since
-// Cloudflare moves it to the dead-letter queue after that retry.
+// Messages are grouped per owner, so each owner's Durable Object is called once per batch (backpressure); one owner's failure
+// never holds another's. A malformed body is acked and logged (retrying cannot fix it). A failed delivery retries that
+// owner's messages with backoff; an attempt past maxRetries is logged as dead-lettered, since Cloudflare moves it to the
+// dead-letter queue after that retry. Payloads over the size limit go to R2 at enqueue with a pointer in the message.
 export const consumeIngress = async (batch: Readonly<{ messages: readonly QueuedMessage[] }>, deliver: IngressDelivery, log: IngressLog, maxRetries: number): Promise<void> => {
-  await Promise.all(batch.messages.map(async (message) => {
+  const owners = new Map<string, { message: QueuedMessage; body: IngressMessage }[]>();
+  for (const message of batch.messages) {
     const parsed = ingressMessageSchema.safeParse(message.body);
-    if (!parsed.success) { log({ event: 'ingress_malformed', trace_id: null, source: null, attempts: message.attempts }); message.ack(); return; }
-    const { trace_id, source } = parsed.data;
+    if (!parsed.success) { log({ event: 'ingress_malformed', trace_id: null, source: null, attempts: message.attempts }); message.ack(); continue; }
+    owners.set(parsed.data.do_name, [...(owners.get(parsed.data.do_name) ?? []), { message, body: parsed.data }]);
+  }
+  await Promise.all([...owners.entries()].map(async ([doName, entries]) => {
     try {
-      await deliver(parsed.data);
-      message.ack();
-      log({ event: 'ingress_delivered', trace_id, source, attempts: message.attempts });
+      await deliver(doName, entries.map(entry => entry.body));
+      for (const { message, body } of entries) { message.ack(); log({ event: 'ingress_delivered', trace_id: body.trace_id, source: body.source, attempts: message.attempts }); }
     } catch {
-      log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id, source, attempts: message.attempts });
-      message.retry({ delaySeconds: Math.min(300, 5 * 2 ** Math.min(message.attempts, 6)) });
+      for (const { message, body } of entries) {
+        log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id: body.trace_id, source: body.source, attempts: message.attempts });
+        message.retry({ delaySeconds: Math.min(300, 5 * 2 ** Math.min(message.attempts, 6)) });
+      }
     }
   }));
 };

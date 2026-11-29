@@ -8,13 +8,13 @@ import { inboxStore } from '../src/inbox/store';
 const item = (id: string, labels: string[]): MailFactItem => ({ id, thread_id: `t-${id}`, from: 'Ana <ana@example.com>', subject: `Re: ${id}`, snippet: 'See you Friday', at: '2026-11-29T08:00:00Z', labels, history_id: '205' });
 
 describe('mail facts', () => {
-  it('keeps every new mail on any label but spam, trash, drafts and sent, once per message', () => {
+  it('keeps every new mail on any label but spam and trash, once per message', () => {
     const records = [
       { id: '201', messagesAdded: [{ message: { id: 'a', threadId: 't', labelIds: ['INBOX', 'CATEGORY_PROMOTIONS'] } }, { message: { id: 'b', threadId: 't', labelIds: ['SPAM'] } }] },
       { id: '202', messagesAdded: [{ message: { id: 'c', threadId: 't', labelIds: ['Label_7'] } }, { message: { id: 'd', threadId: 't', labelIds: ['SENT'] } }, { message: { id: 'e', threadId: 't', labelIds: ['DRAFT'] } }, { message: { id: 'f', threadId: 't', labelIds: ['TRASH'] } }] },
       { id: '203', messagesAdded: [{ message: { id: 'a', threadId: 't', labelIds: ['INBOX'] } }] },
     ];
-    expect(newMailOf(records).map(entry => [entry.message.id, entry.history_id])).toEqual([['a', '201'], ['c', '202']]);
+    expect(newMailOf(records).map(entry => [entry.message.id, entry.history_id])).toEqual([['a', '201'], ['c', '202'], ['d', '202'], ['e', '202']]);
   });
 
   it('reads every page into the inbox, moves the cursor only at the end, and a re-read adds nothing', async () => {

@@ -19,10 +19,12 @@ describe('ingress queue', () => {
   });
 
   it('acks delivered and malformed messages, retries failures with backoff, and logs the dead-letter attempt', async () => {
-    const good = { v: 1, trace_id: 'trace-0001', do_name: 'o', source: 'gcal', dedupe_key: 'k', received_at: 1, payload: {} };
-    const ok = message(good), bad = message({ nope: true }), failing = message({ ...good, trace_id: 'trace-0002' }, 2), last = message({ ...good, trace_id: 'trace-0003' }, 6);
+    const good = { v: 1, trace_id: 'trace-0001', do_name: 'o1', source: 'gcal', dedupe_key: 'k', received_at: 1, payload: {} };
+    const ok = message(good), bad = message({ nope: true }), failing = message({ ...good, do_name: 'o2', trace_id: 'trace-0002' }, 2), last = message({ ...good, do_name: 'o2', trace_id: 'trace-0003' }, 6);
+    const calls: string[] = [];
     const lines: unknown[] = [];
-    await consumeIngress({ messages: [ok.m, bad.m, failing.m, last.m] }, async (m) => { if (m.trace_id !== 'trace-0001') throw new Error('owner busy'); }, line => lines.push(line), 5);
+    await consumeIngress({ messages: [ok.m, bad.m, failing.m, last.m] }, async (doName, ms) => { calls.push(`${doName}:${ms.length}`); if (doName === 'o2') throw new Error('owner busy'); }, line => lines.push(line), 5);
+    expect(calls.sort()).toEqual(['o1:1', 'o2:2']);
     expect([ok.seen, bad.seen, failing.seen, last.seen]).toEqual([['ack'], ['ack'], ['retry:20'], ['retry:300']]);
     expect(lines).toEqual(expect.arrayContaining([
       { event: 'ingress_delivered', trace_id: 'trace-0001', source: 'gcal', attempts: 1 },
