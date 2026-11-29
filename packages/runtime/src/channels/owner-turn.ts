@@ -31,6 +31,7 @@ import { inMemoryToolOutputStore } from '../conversation/tool-output-store';
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import { getContextHandler, type OwnerClock } from '../tools/live/get-context';
 import { dosingFence } from '../delivery-gate/dosing-fence';
+import { CHAT_SAFETY_INSTRUCTION, withChatSafety } from '../conversation/safety-flag';
 // What the owner hears when a reply still gave a dose after one rewrite: never the amount, always where to ask.
 export const DOSE_WITHHELD_REPLY = "I can't tell you how much of a medicine or supplement to take. Your doctor or pharmacist can, and I can help you get the question ready for them.";
 import { localTrustedBriefContextComposer, localTrustedBriefScheduleInput, localTrustedBriefTurnSnapshot, type LocalSystemSkillBinding } from '../llm/run-loop-adapters';
@@ -843,6 +844,8 @@ export const createOwnerResponder = (
       // The dosing fence on the reply itself (delivery-gate/dosing-fence.ts, the same check the loop's speak uses), on every
       // surface: the first dosed reply goes back to the model with the reason, a second is withheld.
       let fenceNote = '';
+      // ONE_LOOP: a reply the model flagged as about self-harm or a medical emergency carries the owner's country line.
+      const oneLoopSafety = (reply: string) => privateOwner?.oneLoop === true ? withChatSafety(reply, clock.timezone, null) : reply;
       return runToolLoop({
         handlers: turnHandlers,
         replyFence: words => { const dose = dosingFence(words); return dose.blocked ? { reason: `${dose.reason} The sentence: ${dose.sentence}` } : null; },
@@ -968,7 +971,7 @@ export const createOwnerResponder = (
             behavior: messagingSystemPrompt(turnHandlers.map((handler) => handler.name), surfacePresentation, {
               toolSearch: harnessLoader ? 'harness' : providerSearch, direct: backgroundDirect,
               background: asyncTools() && turnHandlers.some((handler) => handler.name === 'start_task'), v2: promptV2,
-            }),
+            }) + (privateOwner?.oneLoop === true ? `\n\n${CHAT_SAFETY_INSTRUCTION}` : ''),
             skillCatalog: skillMetadata, orders: cut.orders, reasons: reasons?.instructions,
             procedure: skillPrompt || (privateSystemSkills ? request.skillPrompt : undefined),
           };
@@ -1077,7 +1080,7 @@ export const createOwnerResponder = (
           privateOwner?.runEnded?.(trace, { reason: end.reason, ...(end.why ? { why: end.why } : {}), tools: [...ranTools], ...(spent ? { spend: spent } : {}), ...(end.inward?.length ? { inward: end.inward } : {}) });
         },
         ...(offerConnect ? { onConnect: offerConnect } : {}),
-      });
+      }).then(oneLoopSafety);
     },
   }, tree, undefined, pathObservers, compaction);
   const conversationLeaves = new Map<string, string>();
