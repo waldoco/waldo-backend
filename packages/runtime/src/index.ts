@@ -1,3 +1,4 @@
+import { handleQueueBatch } from './ingress/queue-handler';
 import { handleDeviceRedeem } from './devices/redeem-route';
 import { handleDeviceConnect } from './devices/connect-route';
 import { genericReject } from './devices/generic-reject';
@@ -248,10 +249,15 @@ const worker = {
     // already past the thirty days means the promise is broken now, so that line is an error, not an info line.
     if (env.LANGFUSE_RETENTION_SWEEP === '1' || env.LANGFUSE_RETENTION_SWEEP === 'dry') ctx.waitUntil(sweepLangfuseRetention(env).then((outcome) => (outcome.overdue ? console.error : console.log)(langfuseSweepLogLine(outcome))));
   },
+  // Ingress queues (waldo-ingress and its dead-letter queue); declared only where wrangler.jsonc binds them.
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    await handleQueueBatch(batch, env as never);
+  },
 } satisfies ExportedHandler<Env>;
 
 export default {
   fetch: async (request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> => isolateConsolePage(request, await worker.fetch(request, withSwitches(env), ctx)),
   email: (message: ForwardableEmailMessage, env: Env): Promise<void> => worker.email(message, withSwitches(env)),
   scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> => worker.scheduled(controller, withSwitches(env), ctx),
+  queue: (batch: MessageBatch<unknown>, env: Env): Promise<void> => worker.queue(batch, withSwitches(env)),
 } satisfies ExportedHandler<Env>;

@@ -96,7 +96,9 @@ const requireRuntimeDependency = createRequire(new URL('../../packages/runtime/p
 // Classes whose constructor need not flatten: the retired declarations read nothing, and the lazy forwarder hands its
 // raw env to the real class, which flattens.
 const EXEMPT_CLASSES = new Set(['src/retired-durable-objects.ts:RuntimeProbeDO', 'src/retired-durable-objects.ts:RunLoopDO',
-  'src/retired-durable-objects.ts:TracerDO', 'src/lazy-entry.ts:Forwarder']);
+  'src/retired-durable-objects.ts:TracerDO', 'src/lazy-entry.ts:Forwarder',
+  // The lazy Workflow hands its env to runBackfillWorkflow, which flattens it with withSwitches before any read.
+  'src/lazy-entry.ts:BackfillWorkflow']);
 
 export const checkSources = (files) => {
   const ts = requireRuntimeDependency('typescript');
