@@ -47,8 +47,8 @@ describe('the join is a worker\'s judgment, applied once behind the store\'s fen
       expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
       expect(taskBrief(row).effort).toBe('deep');
       expect(row.brief_json).not.toContain('Tokyo');
-      expect(memoryBriefFor({ claims: () => claims.claims(), visible: () => claims }, '', row.origin)).toContain('Call with the Tokyo team at 23:00');
-      expect(memoryBriefFor({ claims: () => claims.claims(), visible: () => claims }, '', 'tg-1')).toContain('What Waldo knows about the owner: 1 entries');
+      expect(memoryBriefFor({ claims: () => claims.claims(), visible: () => claims }, '', row)).toContain('Call with the Tokyo team at 23:00');
+      expect(memoryBriefFor({ claims: () => claims.claims(), visible: () => claims }, '', { origin: 'tg-1', brief_json: '{}' })).toContain('What Waldo knows about the owner: 1 entries');
       expect(await startConstellationJoin({ book, now: NOW, surface: 'app', held: [], visible: claims, last: await joinDigest(claims) })).toEqual({ code: 'unchanged' });
     });
   });

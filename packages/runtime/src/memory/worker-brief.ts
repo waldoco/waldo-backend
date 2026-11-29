@@ -1,4 +1,6 @@
-import { CONSTELLATION_JOIN_ORIGIN } from '../tasks/profiles';
+import type { JobRow } from '../tasks/jobs';
+import { CONSTELLATION_JOIN_ORIGIN, MEMORY_PASS_ORIGIN } from '../tasks/profiles';
+import { memoryPassBrief, type MemoryPassViewDeps } from './memory-pass';
 import type { Claim, ClaimStore } from './claims';
 import { joinBrief } from './constellation-join';
 
@@ -25,6 +27,9 @@ export const workerMemoryBrief = (claims: readonly Claim[], taskText: string): s
   ].join('\n');
 };
 
-// Which brief a worker gets: the join reads its spots and constellations here; every other worker gets the inventory above.
-export const memoryBriefFor = (deps: Readonly<{ claims(): readonly Claim[]; visible(): ClaimStore; setup?(): string | undefined }>, taskText: string, origin: string): string =>
-  origin === CONSTELLATION_JOIN_ORIGIN ? joinBrief(deps.visible(), deps.setup?.()) : workerMemoryBrief(deps.claims(), taskText);
+// Which brief a worker gets: the join reads its spots and constellations here, the nightly pass its day's turns beside memory
+// (only on a deploy that offers them); every other worker gets the inventory above.
+export const memoryBriefFor = (deps: Readonly<{ claims(): readonly Claim[]; visible(): ClaimStore; setup?(): string | undefined; memoryPass?: MemoryPassViewDeps }>, taskText: string, row: Pick<JobRow, 'origin' | 'brief_json'>): string =>
+  row.origin === CONSTELLATION_JOIN_ORIGIN ? joinBrief(deps.visible(), deps.setup?.())
+    : row.origin === MEMORY_PASS_ORIGIN && deps.memoryPass ? memoryPassBrief(deps.memoryPass, row as JobRow)
+      : workerMemoryBrief(deps.claims(), taskText);
