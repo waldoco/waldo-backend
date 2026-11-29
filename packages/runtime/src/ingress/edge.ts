@@ -22,3 +22,32 @@ export const enqueueAtEdge = async (env: EdgeQueueEnv, input: Omit<IngressMessag
 
 export const toBase64 = (bytes: Uint8Array): string => { let text = ''; for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(text); };
 export const fromBase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), char => char.charCodeAt(0));
+
+// The app's health notices (readings or settings changed): queued under ONE_LOOP, otherwise the signed direct call.
+export type HealthNotifyDirect = Readonly<{ samples(woke?: boolean, workout?: boolean): Promise<void>; settings(): Promise<void> }>;
+export const healthNotifier = (env: EdgeQueueEnv, doName: string, direct: HealthNotifyDirect, newId: () => string = () => crypto.randomUUID()): HealthNotifyDirect => ({
+  samples: (woke, workout) => queuedEdge(env)
+    ? enqueueAtEdge(env, { do_name: doName, source: 'health', dedupe_key: `health:${doName}:${newId()}`, payload: { cause: 'readings', woke: woke === true, workout: workout === true } })
+    : direct.samples(woke, workout),
+  settings: () => queuedEdge(env)
+    ? enqueueAtEdge(env, { do_name: doName, source: 'health', dedupe_key: `health:${doName}:${newId()}`, payload: { cause: 'settings', woke: false, workout: false } })
+    : direct.settings(),
+});
+
+// iMessage turns and tapbacks: queued under ONE_LOOP (turns keyed on the bridge's own dedup key), otherwise the direct
+// call to the owner object. 'queued' and 'failed' are the queue's answers; anything else is the direct call's.
+export const routeIMessageTurn = async <T>(env: EdgeQueueEnv, doName: string, handoff: Readonly<{ dedupKey: string }>, direct: () => Promise<T>): Promise<T | 'queued' | 'failed'> => {
+  if (!queuedEdge(env)) return direct();
+  try { await enqueueAtEdge(env, { do_name: doName, source: 'imessage', dedupe_key: handoff.dedupKey, payload: { kind: 'turn', handoff: JSON.parse(JSON.stringify(handoff)) as Record<string, unknown> } }); return 'queued'; }
+  catch { return 'failed'; }
+};
+export type IMessageTapback = Readonly<{ targetGuid: string; type: string; action: 'add' | 'remove'; occurredAt: string }>;
+export const routeIMessageTapback = async <T>(env: EdgeQueueEnv, doName: string, tapback: IMessageTapback, direct: () => Promise<T>): Promise<T | 'queued' | 'failed'> => {
+  if (!queuedEdge(env)) return direct();
+  const reactionId = JSON.stringify([tapback.targetGuid, tapback.type, tapback.action, tapback.occurredAt]);
+  try {
+    await enqueueAtEdge(env, { do_name: doName, source: 'imessage', dedupe_key: `imessage-reaction:${reactionId}`,
+      payload: { kind: 'reaction', reaction_id: reactionId.slice(0, 256), target_id: tapback.targetGuid.slice(0, 256), emoji: tapback.type.slice(0, 32), removed: tapback.action !== 'add' } });
+    return 'queued';
+  } catch { return 'failed'; }
+};

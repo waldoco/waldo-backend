@@ -1,4 +1,4 @@
-import { enqueueAtEdge, queuedEdge, type EdgeQueueEnv } from '../ingress/edge';
+import { healthNotifier, type EdgeQueueEnv } from '../ingress/edge';
 import { isHealthChart, type ConversationEntry, type ConversationHealthChart } from '@waldo/contracts';
 import { iMessageSendUrl } from './imessage/send-url';
 import { appUploadHeaders } from './app-uploads';
@@ -318,12 +318,8 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
       ...(secret ? { readDemand: (range: { from: string; to: string; timezone: string }) => readOwnerDemand(owners, secret, doName, range),
         notifyZoneChange: (day: string) => notifyOwnerZoneChange(owners, secret, doName, day),
         // ONE_LOOP with the ingress queue: the same notice through the queue; otherwise the signed call to the owner object.
-        notifySamples: (woke?: boolean, workout?: boolean) => queuedEdge(env)
-          ? enqueueAtEdge(env, { do_name: doName, source: 'health', dedupe_key: `health:${doName}:${crypto.randomUUID()}`, payload: { cause: 'readings', woke: woke === true, workout: workout === true } })
-          : notifyOwnerHealthSamples(owners, secret, doName, 'readings', woke, workout),
-        notifySettings: () => queuedEdge(env)
-          ? enqueueAtEdge(env, { do_name: doName, source: 'health', dedupe_key: `health:${doName}:${crypto.randomUUID()}`, payload: { cause: 'settings', woke: false, workout: false } })
-          : notifyOwnerHealthSamples(owners, secret, doName, 'settings') } : {}) });
+        ...(() => { const notify = healthNotifier(env, doName, { samples: (woke, workout) => notifyOwnerHealthSamples(owners, secret, doName, 'readings', woke, workout), settings: () => notifyOwnerHealthSamples(owners, secret, doName, 'settings') });
+          return { notifySamples: notify.samples, notifySettings: notify.settings }; })() } : {}) });
   }
   // Screen time spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_SCREEN_TIME_PATH || url.pathname.startsWith(`${APP_SCREEN_TIME_PATH}/`)) {

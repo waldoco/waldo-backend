@@ -1,4 +1,4 @@
-import { enqueueAtEdge, queuedEdge, type EdgeQueueEnv } from '../../ingress/edge';
+import { routeIMessageTapback, routeIMessageTurn, type EdgeQueueEnv } from '../../ingress/edge';
 import { DurableObject } from 'cloudflare:workers';
 import {
   iMessageBindingSchema, iMessageCapabilitiesSchema, iMessageCommandSchema, iMessageEventSchema,
@@ -506,12 +506,9 @@ export class IMessageBridgeDO extends DurableObject<IMessageEnv> {
         ...(media ? { media } : {}), ...(replyQuote !== null ? { replyQuote } : {}), ...(unreadable ? { unreadable: true as const } : {}),
       }));
       // ONE_LOOP with the ingress queue: the same handoff through the queue, keyed on its own dedup key.
-      if (queuedEdge(this.env)) {
-        try { await enqueueAtEdge(this.env, { do_name: authority.doName, source: 'imessage', dedupe_key: handoff.dedupKey, payload: { kind: 'turn', handoff: JSON.parse(JSON.stringify(handoff)) as Record<string, unknown> } }); }
-        catch { return 'retry'; }
-        return 'handed';
-      }
-      const admitted = await this.owner(authority.doName).admitIMessageTurn(handoff);
+      const admitted = await routeIMessageTurn(this.env, authority.doName, handoff, () => this.owner(authority.doName).admitIMessageTurn(handoff));
+      if (admitted === 'queued') return 'handed';
+      if (admitted === 'failed') return 'retry';
       if (admitted === 'admitted' || admitted === 'duplicate') return 'handed';
       if (admitted === 'capacity') return 'retry';
       return 'held';
@@ -542,13 +539,10 @@ export class IMessageBridgeDO extends DurableObject<IMessageEnv> {
     const quoted = quoteSent(store, event.target.messageGuid!, owner.doName, event.chatGuid);
     if (quoted === null) return 'reaction_untracked';
     // ONE_LOOP with the ingress queue: the tapback becomes a reaction fact (lane C's feedback).
-    if (queuedEdge(this.env)) {
-      const reactionId = JSON.stringify([event.target.messageGuid, event.reaction.type, event.action, event.occurredAt]);
-      try { await enqueueAtEdge(this.env, { do_name: owner.doName, source: 'imessage', dedupe_key: `imessage-reaction:${reactionId}`,
-        payload: { kind: 'reaction', reaction_id: reactionId.slice(0, 256), target_id: event.target.messageGuid!.slice(0, 256), emoji: String(event.reaction.type).slice(0, 32), removed: event.action !== 'add' } }); }
-      catch { return 'retry'; }
-      return 'reaction_noted';
-    }
+    const tapback = { targetGuid: event.target.messageGuid!, type: String(event.reaction.type), action: event.action, occurredAt: event.occurredAt };
+    const routed = await routeIMessageTapback(this.env, owner.doName, tapback, async () => null);
+    if (routed === 'queued') return 'reaction_noted';
+    if (routed === 'failed') return 'retry';
     try {
       const noted = await this.owner(owner.doName).noteIMessageReaction({ binding, revision: owner.revision, environment, bridgeDoName: iMessageBridgeName(environment, bridgeId, accountId),
         ownerDoName: owner.doName, action: event.action, type: event.reaction.type, target: { messageGuid: event.target.messageGuid!, partIndex: event.target.partIndex ?? 0 }, quoted });
