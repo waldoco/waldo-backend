@@ -3639,6 +3639,16 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (marking) kv.delete(ALARM_PASS_OPEN);
     }
   }
+  // ONE_LOOP: ingress calls this after it writes an inbox fact. A burst makes one wake a merge window out; the alarm moves
+  // earlier only, so no other lane's wake is dropped.
+  async loopFactsArrived(): Promise<void> {
+    if (this.env.ONE_LOOP !== '1') return;
+    const due = loopJobs(this.ctx.storage.sql, Date.now).factsArrived().due_at;
+    const held = await this.ctx.storage.get<number | null>(LOOP_JOBS_DUE_KEY);
+    await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, typeof held === 'number' ? Math.min(held, due) : due);
+    const armed = await this.ctx.storage.getAlarm();
+    await armAlarm(this.ctx.storage, Math.max(Date.now() + 250, armed === null ? due : Math.min(armed, due)));
+  }
   // ONE_LOOP: an owner's message fences a wake in flight; mail and health facts never do.
   private fenceWakeForOwner(): void { if (this.env.ONE_LOOP === '1') runLease(this.ctx.storage.sql, Date.now).fenceForOwner(); }
   // Set by a pass whose directory could not answer: the pass mark stays, so its retry wake runs in full.
@@ -6882,7 +6892,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       inventory: () => [
         { what: 'mail on every connected account', count: null, read_with: 'search_mail, then read_mail' },
         { what: 'calendar', count: null, read_with: 'read_calendar' },
-        { what: 'health and Form', count: null, read_with: 'get_health' },
+        // Health shows only for an owner who shares it with Waldo; otherwise the map says it is off and names no tool. The
+        // ledger has no model-use consent purpose yet (lane A/C consent screens), so sharing body data stands in for it.
+        healthSharedLately(storage.kv, Date.now()) ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
         { what: 'memory and the life model', count: null, read_with: 'search_memory' },
         { what: 'open loops and reminders', count: loops.list().length, read_with: 'read_notes' },
       ],

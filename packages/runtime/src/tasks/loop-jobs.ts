@@ -6,18 +6,19 @@
 // The book's next due time is written to LOOP_JOBS_DUE_KEY, the owner alarm's shared slot (scheduler/alarm-slot.ts).
 
 type Sql = Pick<SqlStorage, 'exec'>;
-export type LoopJobKind = 'baseline' | 'follow_up' | 'defer' | 'life_review';
+export type LoopJobKind = 'baseline' | 'follow_up' | 'defer' | 'life_review' | 'facts';
 export type LoopJobStatus = 'armed' | 'running' | 'done' | 'skipped';
 export type SetBy = 'baseline' | 'model' | 'owner';
 export const BASELINE_SLOTS = ['brief', 'check_in', 'close'] as const;
 export type BaselineSlot = (typeof BASELINE_SLOTS)[number];
 export const JOB_LEASE_MS = 10 * 60_000;
+export const FACTS_MERGE_MS = 2 * 60_000;
 const RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
 const MAX_ATTEMPTS = 5;
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS loop_jobs (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('baseline','follow_up','defer','life_review')),
+  kind TEXT NOT NULL CHECK (kind IN ('baseline','follow_up','defer','life_review','facts')),
   due_at INTEGER NOT NULL,
   note TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('armed','running','done','skipped')),
@@ -69,7 +70,14 @@ export const loopJobs = (sql: Sql, now: () => number) => {
   };
   const upcoming = (limit = 20): readonly LoopJob[] =>
     sql.exec<LoopJob>("SELECT id, kind, due_at, note, status, set_by, attempts, reason FROM loop_jobs WHERE status IN ('armed','running') ORDER BY due_at LIMIT ?", limit).toArray();
-  return { arm, get, move, skip, claimDue, postpone, complete, fail, nextDue, upcoming };
+  // New facts wake the brain once per burst: the first fact arms a run a merge window out, and every fact until it runs joins it.
+  const factsArrived = (windowMs = FACTS_MERGE_MS): LoopJob => {
+    const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_jobs WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
+    if (waiting) return get(waiting.id)!;
+    const at = now();
+    return arm({ id: `facts:${at}`, kind: 'facts', due_at: at + windowMs, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
+  };
+  return { arm, get, move, skip, claimDue, postpone, factsArrived, complete, fail, nextDue, upcoming };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 

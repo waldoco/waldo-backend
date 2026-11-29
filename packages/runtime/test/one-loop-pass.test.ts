@@ -262,3 +262,19 @@ describe('ONE_LOOP switches', () => {
     expect(withSwitches({ WALDO_ASYNC_TOOLS: '0' })).toEqual({ WALDO_ASYNC_TOOLS: '0' });
   });
 });
+
+describe('merge window', () => {
+  it('a burst of facts makes one wake', async () => {
+    await inObject('merge-1', sql => {
+      let now = 5_000;
+      const jobs = loopJobs(sql, () => now);
+      const first = jobs.factsArrived();
+      for (let i = 0; i < 20; i++) { now += 1_000; expect(jobs.factsArrived().id).toBe(first.id); }
+      expect(first.due_at).toBe(5_000 + 120_000);
+      now = first.due_at;
+      jobs.claimDue(); jobs.complete(first.id);
+      now += 1;
+      expect(jobs.factsArrived().id).not.toBe(first.id);
+    });
+  });
+});
