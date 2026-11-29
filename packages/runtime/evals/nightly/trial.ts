@@ -24,7 +24,9 @@ import { CHAT_REF, evalWorld, TIMEZONE, type Effect, type MemoryMode, type SeedM
 import { changeLines, type Change } from '../../src/channels/update-cards';
 import { parseTriage, triageTools } from '../../src/channels/update-sweep';
 import { triagePrompt } from '../../src/prompt/update-cards';
-import { GENERAL_WAKE_TOOLS, wakePrompt } from '../../src/channels/wake';
+import { runContextText } from '../../src/prompt/run-context';
+import { loopRunTools } from '../../src/tasks/loop-run';
+import { readOutcome } from '../../src/tasks/outcome';
 // The cards a triage turn can raise: a send, a calendar change, or any other tool through propose_action.
 export const TRIAGE_CARDS: readonly string[] = ['mail.send.proposed', 'calendar.change.proposed', 'action.proposed'];
 import type { EmbeddingRunner } from '../../src/memory/semantic-recall';
@@ -60,8 +62,8 @@ export type Step =
   | Readonly<{ join: true }>
   // The owner confirms the wording of every pattern the join wrote, in the app.
   | Readonly<{ confirm_patterns: true }>
-  // GENERAL_WAKE: Waldo wakes on its own with these changes since its last look, through the production wake prompt over the
-  // world's calendar, tainted external, with the wake's tools; what it says reaches the owner as a notification.
+  // A loop run with these changes as facts, through the production run prompt, tainted external, with a run's tools; what it
+  // says when its outcome is speak reaches the owner as a notification.
   | Readonly<{ wake: string }>;
 // What one trial cost and how the model got there, as counts: never text. rounds are the owner-reply calls (a structured side
 // call, the memory writer's among them, is not one); fallback_calls the answers a second provider gave. light_steps are the
@@ -220,9 +222,14 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         transcript.push({ role: 'world', text: `At ${world.localNow()} (${TIMEZONE}) Waldo wakes on its own to look across the owner's day. Changed since its last look:\n${step.wake}` });
         skills.turn(`${scenario.id}-wake-${turn}`);
         const offered = new Set(world.handlers.map((handler) => handler.name));
-        const prompt = wakePrompt(world.localNow(), null, { changes: step.wake, calendar: await world.wakeCalendar(), cards: '', today: '', ledger: world.wakeLedger(), goals: world.goals(), style: '', shaping: world.wakeShaping(), notes: world.wakeNotes() });
-        const said = await responder.prompt(`${scenario.id}-wake-${turn}`, 1, prompt, time, GENERAL_WAKE_TOOLS.filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
-        if (!isSkip(said)) transcript.push({ role: 'waldo', surface: 'notification', text: said });
+        const at = world.now();
+        const facts = step.wake.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
+          .map((summary, index) => ({ id: `${scenario.id}-fact-${turn}-${index}`, at, kind: 'other' as const, source: 'world', summary }));
+        const prompt = runContextText({ now: at, zone: TIMEZONE, localNow: world.localNow(), why: 'Your regular look across the owner\'s day.', goals: world.goals(), notes: world.wakeNotes(),
+          lifeSummary: '', told: [], facts, moreFacts: false, timers: [], standingFacts: [], inventory: [] });
+        const said = await responder.prompt(`${scenario.id}-wake-${turn}`, 1, prompt, time, loopRunTools(false).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
+        const { outcome, words } = readOutcome(said);
+        if (outcome.outcome === 'speak') transcript.push({ role: 'waldo', surface: 'notification', text: words });
       } else if ('welcome' in step) {
         const { stage, sources, text } = step.welcome;
         transcript.push({ role: 'world', text: `The welcome build reads the owner's ${stage} source and writes spots, which the join pass reads and the owner sees.` });

@@ -62,7 +62,8 @@ describe('schedule preferences', () => {
       await call({ action: 'off', kind: 'nightly' });
       expect(ids()).toEqual([]);
       const line = schedulePreferencesLine(prefs.all());
-      expect(line).toContain('heartbeat (periodic open-loop check) off');
+      // heartbeat is retired: an old value is kept, but the owner is not offered it.
+      expect(line).not.toContain('heartbeat');
       expect(line).toContain('followups (mail and calendar follow-ups) on');
     });
   });

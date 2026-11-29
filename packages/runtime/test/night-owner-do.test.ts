@@ -9,7 +9,6 @@ import { traceBook } from '../src/channels/harness';
 import { FOCUS_KEY } from '../src/channels/night';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
-import { INTERVENTION_REVIEW_ID } from '../src/channels/interventions';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 
@@ -220,42 +219,5 @@ describe('no sleep time or number is kept', () => {
         expect(wire.nightReads).toEqual([{ timezone: 'UTC' }]);
       });
     } finally { for (const spy of logs) spy.mockRestore(); }
-  });
-});
-
-describe('the wake reads the night', () => {
-  const WAKE = { NIGHT_RULE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' };
-  // The look's tick, due now, run through the owner's alarm as the scheduler fires it.
-  const tick = async (state: DurableObjectState, owner: Owner) => {
-    state.storage.sql.exec('DELETE FROM schedule');
-    await new Scheduler(state.storage.sql, state.storage, productionDeps())
-      .schedule({ id: INTERVENTION_REVIEW_ID, kind: 'patrol', payloadRefs: { id: INTERVENTION_REVIEW_ID }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
-    state.storage.kv.put('owner_alarm_last_v1', 1);
-    await owner.alarm();
-    await state.storage.deleteAlarm();
-  };
-  const wakeAsked = () => asked.requests.find(request => request.includes('Waldo\'s own wake')) ?? '';
-
-  it('a wake on a fresh owner object waits for the sleep read and is told it is night, with what may go and what waits', async () => {
-    wire.night = true;
-    await withOwner('night-wake-pattern', async (owner, state) => {
-      await tick(state, owner);
-      expect(wakeAsked()).toContain('It is night for the owner now');
-      expect(wakeAsked()).toContain('open_loop');
-    }, WAKE);
-  });
-
-  it('with no signal the wake is told the owner\'s day holds; in the day it reads no night line', async () => {
-    await withOwner('night-wake-none', async (owner, state) => {
-      await tick(state, owner);
-      expect(wakeAsked()).toContain('cannot tell yet whether it is night');
-    }, WAKE);
-    asked.requests = [];
-    wire.night = false;
-    await withOwner('night-wake-day', async (owner, state) => {
-      await tick(state, owner);
-      expect(wakeAsked()).not.toBe('');
-      expect(wakeAsked()).not.toContain('night for the owner');
-    }, WAKE);
   });
 });

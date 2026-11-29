@@ -22,7 +22,7 @@ export const SCHEDULE_LABELS: Readonly<Record<ScheduleKind, string>> = {
   followups: 'mail and calendar follow-ups',
   event_briefs: 'prep notes before events',
   nightly: 'overnight memory consolidation',
-  heartbeat: 'periodic open-loop check',
+  heartbeat: 'retired, no effect',
   health_proposals: 'one proposed plan change when a health zone change meets a coming decision',
 };
 
@@ -60,16 +60,17 @@ export const schedulePreferences = (sql: Sql, loops: LoopBook) => {
 };
 export type SchedulePreferenceBook = ReturnType<typeof schedulePreferences>;
 
+// heartbeat is retired: the tool still takes it, so an old value is kept and ignored, but the owner is not offered it.
+const LIVE_KINDS = SCHEDULE_KINDS.filter((kind) => kind !== 'heartbeat');
 export const schedulePreferencesLine = (prefs: SchedulePreferences, healthMode: HealthTriggerSetting = 'auto'): string =>
-  `Scheduled behaviors (owner can change any with set_schedule_preference): ${SCHEDULE_KINDS.map((kind) => `${kind} (${SCHEDULE_LABELS[kind]}) ${prefs[kind] ? (kind === 'health_proposals' ? `on, ${healthMode}` : 'on') : 'off'}`).join('; ')}`;
+  `Scheduled behaviors (owner can change any with set_schedule_preference): ${LIVE_KINDS.map((kind) => `${kind} (${SCHEDULE_LABELS[kind]}) ${prefs[kind] ? (kind === 'health_proposals' ? `on, ${healthMode}` : 'on') : 'off'}`).join('; ')}`;
 
 // `armable` says whether a kind may be armed on this surface right now; a kind that is on but not armable is left as is.
 // `cancelMachine` stops the open background jobs of a kind the owner turned off, so no worker keeps reading for it.
-// alongHeartbeat: work that follows the owner's heartbeat preference (Waldo's own look), armed or dropped with it.
 // sweepCarriesUpdates (SEPARATE_TOGGLES): the brief sweep's update cards answer to no schedule toggle, so notes before events
 // off stops only meeting prep and the sweep stays armed for the updates.
 export type ScheduleApplyContext = Readonly<{ scheduler: Scheduler; plans: DayPlanBook; timezone: string; now: number; armable?: (kind: ScheduleKind) => boolean; cancelMachine?: (job: MachineJob) => void;
-  alongHeartbeat?: (on: boolean) => Promise<void>; sweepCarriesUpdates?: boolean }>;
+  sweepCarriesUpdates?: boolean }>;
 
 // The brief sweep runs both update cards and meeting prep, so turning it off stops the open jobs of both.
 const cancelSweepJobs = (ctx: ScheduleApplyContext): void => { ctx.cancelMachine?.('update_sweep'); ctx.cancelMachine?.('meeting_prep'); };
@@ -87,7 +88,6 @@ export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: 
   const { scheduler, plans, timezone, now } = ctx;
   const want = (kind: ScheduleKind) => (only === undefined || only === kind) && (!prefs[kind] || (ctx.armable?.(kind) ?? true));
   if (want('nightly')) { if (prefs.nightly) await armNightly(scheduler, timezone, now); else for (const id of [NIGHTLY_ID, NIGHTLY_CATCH_UP_ID, MEMORY_DAYTIME_ID]) await scheduler.cancelReadable(id); }
-  if (want('heartbeat')) await ctx.alongHeartbeat?.(prefs.heartbeat);
   if (want('event_briefs')) { if (prefs.event_briefs) await armBriefSweep(scheduler, now); else await briefsOff(ctx, prefs); }
   // Health proposals are armed by a zone change, never by the clock, so on arms nothing.
   if (want('health_proposals') && !prefs.health_proposals) await scheduler.cancelReadable(HEALTH_TRIGGER_ID);
@@ -112,7 +112,6 @@ export const reconcileSchedulePreferences = async (prefs: SchedulePreferences, c
   const { scheduler } = ctx;
   const cancelIf = (id: string) => scheduler.cancelReadable(id);
   if (!prefs.nightly) for (const id of [NIGHTLY_ID, NIGHTLY_CATCH_UP_ID, MEMORY_DAYTIME_ID]) await cancelIf(id);
-  if (!prefs.heartbeat) await ctx.alongHeartbeat?.(false);
   if (!prefs.event_briefs) await briefsOff(ctx, prefs);
   if (!prefs.health_proposals) await cancelIf(HEALTH_TRIGGER_ID);
   if (!prefs.daily_brief) for (const card of DAY_CARDS) await cancelIf(card.id);

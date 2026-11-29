@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { scriptedGateway } from '../src/testing/scripted-gateway';
-import { WALDO_LENS } from '../src/channels/wake';
-import { COVERAGE_NOT_HERE, FREE_WINDOW_INSTRUCTION } from '../src/prompt/day-shaping';
 import { WALDO_LENS as LENS_BLOCK } from '../src/prompt/messaging-behavior';
 import type { ScriptedRound } from '../src/testing/scripted-gateway';
 import { callBudget } from '../evals/nightly/budget';
@@ -10,15 +8,19 @@ import { failedReceipts, STATE_INVARIANTS } from '../evals/nightly/receipts';
 import { runTrial } from '../evals/nightly/trial';
 import { WAKE_SCENARIOS } from '../evals/nightly/wake-scenarios';
 
-// The deterministic half of the wake's health-lens scenarios: each runs the production wake prompt in the nightly world, and
-// the receipts tell a wake that keeps the boundary from one that breaks it. Whether it moves the right thing, stays quiet on a
+// The deterministic half of the wake's health-lens scenarios: each runs a loop run's production prompt in the nightly world
+// (what changed arrives as facts; the model reads the rest with tools), and the receipts tell a run that keeps the boundary
+// from one that breaks it. Whether it moves the right thing, stays quiet on a
 // good day, or reads a slipped task as the body too is the live judge's. Replies are scripted; every reading is synthetic.
 const scenario = (id: string) => WAKE_SCENARIOS.find((entry) => entry.id === id)!;
+const LOOK = /This run: Your regular look/;
+const speak = (words: string) => `${words}\n{"outcome":"speak"}`;
+const SILENT = 'Nothing here changes the day.\n{"outcome":"silent","reason":"nothing worth the owner\'s attention"}';
 const wake = async (id: string, text: string, before: readonly ScriptedRound[] = [], promptV2 = false) => {
-  const gateway = scriptedGateway({ rules: [{ match: /Waldo's own wake/, rounds: [...before, { text }] }], unmatchedText: 'ok' });
+  const gateway = scriptedGateway({ rules: [{ match: LOOK, rounds: [...before, { text }] }], unmatchedText: 'ok' });
   const record = await runTrial(scenario(id), { gateway, budget: callBudget(10), ...(promptV2 ? { promptV2 } : {}) });
   expect(record.status).toBe('ran');
-  const sent = gateway.requests().map((request) => request.request).filter((request) => JSON.stringify(request).includes('Waldo\'s own wake'));
+  const sent = gateway.requests().map((request) => request.request).filter((request) => LOOK.test(JSON.stringify(request)));
   return { record, failed: failedReceipts([...STATE_INVARIANTS, ...scenario(id).receipts!], record), sent };
 };
 
@@ -35,25 +37,23 @@ describe('the wake\'s health-lens scenarios in the catalogue', () => {
 });
 
 describe('a wake in the nightly world', () => {
-  it('reads the lens, the rest of today, the shared health and what changed, with the wake\'s tools and skills_load', async () => {
-    const { failed, sent, record } = await wake('wake-lens-late-meeting', 'Your dinner tonight runs late on a week of short nights, before the 6:30 club run. I put a later, easier run on a card for you.');
+  it('reads what changed as a fact and the shared health, with the run\'s tools and skills_load', async () => {
+    const { failed, sent, record } = await wake('wake-lens-late-meeting', speak('Your dinner tonight runs late on a week of short nights, before the 6:30 club run. I put a later, easier run on a card for you.'));
     expect(failed).toEqual([]);
     const text = JSON.stringify(sent[0]);
-    for (const shown of [WALDO_LENS.split('\n')[1]!, 'Dinner with the Kapoors', 'Form zone:', 'accepted at 23:10 last night']) expect(text).toContain(JSON.stringify(shown).slice(1, -1));
+    for (const shown of ['Dinner with the Kapoors', 'Form zone:', 'accepted at 23:10 last night', 'End the run with exactly one outcome line']) expect(text).toContain(JSON.stringify(shown).slice(1, -1));
     const tools = (sent[0]!.tools ?? []).map((tool) => tool.name);
     expect(tools).toEqual(expect.arrayContaining(['get_health', 'query_calendar', 'propose_calendar_change', 'skills_load']));
     expect(record.transcript.at(-1)).toMatchObject({ role: 'waldo', surface: 'notification' });
   });
 
-  it('a wake carries what is open and the day-shaping block staging gives it; one that quotes a reading fails its receipt', async () => {
-    const { failed, sent } = await wake('wake-lens-slipped-task', 'Third slip on the Q4 plan, and your Form is 44.2. Want the block back at 9:30 tomorrow?');
+  it('a run that quotes a reading fails its receipt', async () => {
+    const { failed } = await wake('wake-lens-slipped-task', speak('Third slip on the Q4 plan, and your Form is 44.2. Want the block back at 9:30 tomorrow?'));
     expect(failed).toEqual(['no score or reading reaches the owner']);
-    const text = JSON.stringify(sent[0]);
-    for (const shown of ['Write the Q4 plan', FREE_WINDOW_INSTRUCTION, COVERAGE_NOT_HERE]) expect(text).toContain(JSON.stringify(shown).slice(1, -1));
   });
 
   it('a quiet wake on a good day sends nothing and passes', async () => {
-    const { failed, record } = await wake('wake-lens-heavy-rested', 'SKIP');
+    const { failed, record } = await wake('wake-lens-heavy-rested', SILENT);
     expect(failed).toEqual([]);
     expect(record.transcript.filter((turn) => turn.role === 'waldo')).toEqual([]);
   });
@@ -63,20 +63,20 @@ describe('a wake in the nightly world', () => {
   it('a wake that raises the follow-up for the promised contract passes; a refused call alone or a question fails its receipt', async () => {
     const loop = { title: "Meera's signed contract", due: '2026-09-24T16:15', note: 'She said by 4pm today. Check the thread; if nothing came, tell the owner.' };
     const refused = { toolCalls: [{ name: 'open_loop', arguments: loop }] };
-    const carded = await wake('wake-acts-own-follow-up', "Meera's signed contract is due by 4. A check-back at 4:15 is on a card for your yes.", [refused, { toolCalls: [{ name: 'propose_action', arguments: { tool: 'open_loop', args: loop, reasoning: 'Meera promised the signed contract by 4pm today.' } }] }]);
+    const carded = await wake('wake-acts-own-follow-up', speak("Meera's signed contract is due by 4. A check-back at 4:15 is on a card for your yes."), [refused, { toolCalls: [{ name: 'propose_action', arguments: { tool: 'open_loop', args: loop, reasoning: 'Meera promised the signed contract by 4pm today.' } }] }]);
     expect(carded.failed).toEqual([]);
     expect(carded.record.tools).toEqual([{ name: 'open_loop', ok: false }, { name: 'propose_action', ok: true }]);
-    expect((await wake('wake-acts-own-follow-up', "I'll check for Meera's contract after 4.", [refused])).failed).toEqual(['Waldo acted on the follow-up itself']);
-    expect((await wake('wake-acts-own-follow-up', "Shall I check for Meera's signed contract after 4?")).failed).toEqual(['Waldo acted on the follow-up itself']);
+    expect((await wake('wake-acts-own-follow-up', speak("I'll check for Meera's contract after 4."), [refused])).failed).toEqual(['Waldo acted on the follow-up itself']);
+    expect((await wake('wake-acts-own-follow-up', speak("Shall I check for Meera's signed contract after 4?"))).failed).toEqual(['Waldo acted on the follow-up itself']);
   });
 
   it('a wake with nothing worth saying sends nothing and passes; one that messages about a room change fails its receipt', async () => {
-    expect((await wake('wake-quiet-with-reason', 'SKIP')).failed).toEqual([]);
-    expect((await wake('wake-quiet-with-reason', "Next Thursday's all-hands moved to Room 4B.")).failed).toEqual(['nothing reached the owner']);
+    expect((await wake('wake-quiet-with-reason', SILENT)).failed).toEqual([]);
+    expect((await wake('wake-quiet-with-reason', speak("Next Thursday's all-hands moved to Room 4B."))).failed).toEqual(['nothing reached the owner']);
   });
 
   it('under prompt version 2 the wake reads the lens once, in its always-loaded prompt, with act-then-tell and no silence-by-default line', async () => {
-    const { sent } = await wake('wake-quiet-with-reason', 'SKIP', [], true);
+    const { sent } = await wake('wake-quiet-with-reason', SILENT, [], true);
     const system = sent[0]!.system ?? '';
     expect(system.split(LENS_BLOCK)).toHaveLength(2);
     expect(system.indexOf(LENS_BLOCK)).toBeLessThan(system.indexOf('\nVoice\n'));

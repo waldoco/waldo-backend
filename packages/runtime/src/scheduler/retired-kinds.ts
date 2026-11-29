@@ -1,17 +1,19 @@
 import type { ScheduleEntry } from '@waldo/contracts';
 import type { MachineHandler } from '../tasks/machine';
-import type { ScheduleExecutor } from './multiplexer';
 
 // Schedule and job kinds the one loop replaced. A row or job an older release wrote may still be waiting in an owner's
 // object: it is removed when it comes due, with one line saying so, and never throws, so the scheduler neither retries nor
 // quarantines it. The kind stays in the persisted schemas so those rows still parse and reach this drain.
 
+// The patrol row of Waldo's retired look across the owner's plate; the health trigger's patrol row stays live.
+export const INTERVENTION_REVIEW_ID = 'intervention-review';
+
 type Line = (entry: Readonly<{ trace: string; hop: string; ms: number; ok: boolean; code: string; detail: string }>) => void;
 
 // The drain deletes the row before the scheduler settles the firing; the settle matches the row's updated_at, so a deleted
 // row stays deleted, recurring or not. `alsoDrop` cancels anything else the old kind left queued (its machine jobs).
-export const retiredScheduleKind = (deps: Readonly<{ cancel: (id: string) => Promise<void>; log: Line; alsoDrop?: () => void }>): ScheduleExecutor =>
-  async (entry: ScheduleEntry) => {
+export const retiredScheduleKind = (deps: Readonly<{ cancel: (id: string) => Promise<void>; log: Line; alsoDrop?: () => void }>) =>
+  async (entry: ScheduleEntry): Promise<void> => {
     const trace = `${entry.id}:${entry.occurrence_at}`;
     try {
       await deps.cancel(entry.id);
