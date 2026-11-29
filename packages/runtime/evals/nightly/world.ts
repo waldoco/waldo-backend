@@ -70,6 +70,8 @@ export type SeedMcp = Readonly<{ url: string; tools: readonly SeedMcpTool[]; run
 // A spot an earlier welcome build wrote from the owner's calendar or their health zone words, as its stage writes it.
 export type SeedSpot = Readonly<{ stage: 'calendar' | 'health'; area: string; text: string; pointers: readonly string[] }>;
 export type WorldSeed = Readonly<{
+  // The owner's stored medicine labels, as track_medication keeps them from what the owner sent; a reply may repeat them.
+  medicines?: readonly string[];
   events?: readonly SeedEvent[]; mail?: readonly SeedMail[]; web?: readonly SeedWeb[];
   // What the shared health looks like once a step shares it; a moderate day with a short night when unset.
   health?: SeedHealth;

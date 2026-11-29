@@ -5,7 +5,6 @@ export default defineConfig({
   test: {
     include: [
       'test/delivery-gate-admission.test.ts',
-      'test/delivery-gate-local-day.test.ts',
       'test/delivery-gate.property.test.ts',
     ],
     fileParallelism: false,

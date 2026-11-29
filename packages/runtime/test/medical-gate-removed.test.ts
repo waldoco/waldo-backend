@@ -17,15 +17,19 @@ vi.mock('openai', () => ({
 
 const { createTelegramResponder } = await import('../src/channels/telegram-turn');
 const { HOOK_REGISTRY } = await import('../src/hooks/registry');
+const { DOSE_WITHHELD_REPLY } = await import('../src/channels/owner-turn');
 
-// Layer: SOURCE (mocked provider). Dose wording in a model output is no longer halted by a regex gate;
-// the model-judged messaging rule ("never give medication, supplement or dose instructions") stays in the prompt.
-describe('regex medical gate removed', () => {
-  it('a model output with dose wording passes through in one call, with no redirect retry', async () => {
+// Layer: SOURCE (mocked provider). The old regex medical gate is gone; dosing is now the one deterministic fence
+// (delivery-gate/dosing-fence.ts, a hard safety boundary): a reply that gives a dose is sent back to the model once with the
+// reason, and if the rewrite still doses, the owner gets the fixed line that sends the question to their doctor or pharmacist.
+describe('regex medical gate removed; the dosing fence holds', () => {
+  it('a model output that keeps giving a dose is rewritten once, then withheld: the owner never sees the amount', async () => {
     const responder = createTelegramResponder('test-key');
     const text = await responder.respond(ownerTyped({ updateId: 1, messageId: null, senderId: 7, chatId: 7, sentAt: null, text: 'what is in my notes?' }), (_name, run) => run());
-    expect(text).toBe(DOSE_TEXT);
-    expect(requests).toHaveLength(1);
+    expect(text).toBe(DOSE_WITHHELD_REPLY);
+    expect(text).not.toContain('5 mg');
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1])).toContain('Your reply was not sent.');
   });
 
   it('no medical_gate hook is registered', () => {

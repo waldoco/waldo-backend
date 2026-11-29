@@ -815,11 +815,12 @@ export const createOwnerResponder = (
       // The dosing fence on the reply itself (delivery-gate/dosing-fence.ts, the same check the loop's speak uses), on every
       // surface: the first dosed reply goes back to the model with the reason, a second is withheld.
       let fenceNote = '';
+      const ownerSources = await access.ownerSources?.().catch(() => []) ?? [];
       // ONE_LOOP: a reply the model flagged as about self-harm or a medical emergency carries the owner's country line.
       const oneLoopSafety = (reply: string) => privateOwner?.oneLoop === true ? withChatSafety(reply, clock.timezone, null) : reply;
       return runToolLoop({
         handlers: turnHandlers,
-        replyFence: words => { const dose = dosingFence(words); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
+        replyFence: words => { const dose = dosingFence(words, { ownerSources }); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
         noteForModel: note => { fenceNote += `\n\n${note}`; },
         fencedReply: DOSE_WITHHELD_REPLY,
         ...(privateOwner?.oneLoop === true ? { showHandlerErrors: true } : {}),
