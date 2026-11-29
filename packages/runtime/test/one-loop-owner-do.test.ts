@@ -151,3 +151,21 @@ describe('ONE_LOOP background task results', () => {
     });
   });
 });
+
+describe('ONE_LOOP direct pushes', () => {
+  it('a Gmail push that reaches the object directly becomes inbox facts, not a triage sweep', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-direct')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      state.storage.kv.put('do_name', 'one-loop-direct');
+      state.storage.kv.put('inbox_mail_cursors_v1', { 'conn-1': { history_id: '100' } });
+      const mail = { id: 'msg-9', thread_id: 't-9', from: 'Sam <sam@example.com>', subject: 'Agenda', snippet: 'See attached', at: new Date(NOW).toISOString(), labels: ['INBOX'], history_id: '101' };
+      const google = { mailFactsPage: async () => ({ state: 'page' as const, items: [mail], states: [], next_page_token: null, history_id: '101' }), calendarDelta: async () => { throw new Error('unused'); } };
+      (owner as unknown as { setup(): unknown }).setup = () => ({ ingressGoogle: async () => google });
+      const push = (owner as unknown as { gmailPush(r: Request): Promise<Response> }).gmailPush.bind(owner);
+      await push(new Request('https://do/gmail', { method: 'POST', headers: { 'x-waldo-gmail-connection': 'conn-1', 'x-waldo-gmail-history': '101' } }));
+      expect(state.storage.sql.exec<{ dedupe_key: string }>('SELECT dedupe_key FROM inbox_facts').toArray().map(row => row.dedupe_key)).toEqual(['mail:conn-1:msg-9']);
+      expect(state.storage.sql.exec("SELECT count(*) AS n FROM schedule WHERE kind = 'pre_brief_sweep'").one().n).toBe(0);
+    });
+  });
+});

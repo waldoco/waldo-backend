@@ -356,7 +356,7 @@ import { backfillInstanceId, type CalendarBackfillItem } from '../inbox/backfill
 import type { GoogleClient, MailItem } from '../connectors/google';
 type BackfillPage<T> = Readonly<{ items: readonly T[]; next: string | null }>;
 import { reportHeartbeat } from '../ingress/sweeper';
-import type { IngressMessage } from '../ingress/queue';
+import { newTraceId, type IngressMessage } from '../ingress/queue';
 import { applyIngress } from '../ingress/convert';
 import type { MailCursorBook } from '../inbox/mail';
 import { deepReadHandlers } from '../tools/live/deep-reads';
@@ -2076,7 +2076,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private async placeMoved(request: Request): Promise<Response> {
     const headers={'cache-control':'no-store'};
     if(!await verifiedPlaceMoved(request,this.env.WALDO_ROUTER_HMAC_SECRET,name=>this.env.OWNER_DO?.idFromName(name).toString()===this.ctx.id.toString()&&this.ctx.storage.kv.get<string>('do_name')===name))return Response.json({error:'unavailable'},{status:403,headers});
-    await this.setup('app').placeMoved();
+    if(this.env.ONE_LOOP==='1'){const at=Date.now();this.loopInbox().append({dedupe_key:`zone_changed:${Math.floor(at/60_000)}`,occurred_at:at,body:{kind:'device',device_id:'phone',event:'zone_changed'}});}
+    else await this.setup('app').placeMoved();
     return Response.json({ok:true},{headers});
   }
   // Worker-to-DO only (ARRIVAL_LOOK): the owner's phone just arrived home or at the gym. It carries that word, and brings the next look forward.
@@ -2084,7 +2085,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const headers={'cache-control':'no-store'};
     const place=await verifiedPlaceArrived(request,this.env.WALDO_ROUTER_HMAC_SECRET,name=>this.env.OWNER_DO?.idFromName(name).toString()===this.ctx.id.toString()&&this.ctx.storage.kv.get<string>('do_name')===name);
     if(!place)return Response.json({error:'unavailable'},{status:403,headers});
-    if(this.env.ARRIVAL_LOOK==='1')await this.setup('app').placeArrived(place);
+    if(this.env.ONE_LOOP==='1'){const at=Date.now();this.loopInbox().append({dedupe_key:`place:${place}:${Math.floor(at/60_000)}`,occurred_at:at,body:{kind:'location',place,change:'arrived'}});}
+    else if(this.env.ARRIVAL_LOOK==='1')await this.setup('app').placeArrived(place);
     return Response.json({ok:true},{headers});
   }
   // Worker-to-DO only: a cloud wearable's connect, callback, status, disconnect and webhook hint. Verified like the zone notice.
@@ -3090,6 +3092,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const state = request.headers.get('x-waldo-gcal-state');
     const number = Number(request.headers.get('x-waldo-gcal-number'));
     if (!channel || (state !== 'sync' && state !== 'exists' && state !== 'not_exists') || !Number.isSafeInteger(number)) return new Response('ok');
+    if (this.env.ONE_LOOP === '1') return this.pushToInbox('gcal', `gcal:${channel}:${number}`, { channel_id: channel, message_number: number }, state === 'sync');
     // A channel per read calendar on each account (GOOGLE_REALTIME_TRIAGE) marks that calendar to be read, else the older
     // primary-only channel; until upkeep hands that one over, it marks the primary calendar of the account it was started on.
     const kv = this.ctx.storage.kv, legacy = calendarPushBook(kv), legacyConnection = legacy.connection(), realtime = realtimeTriage(this.env);
@@ -3107,11 +3110,21 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return new Response('ok');
   }
 
+  // ONE_LOOP: a push that reached this object directly (no ingress queue bound) goes through the same converters a queued
+  // one does, so mail and calendar reach the loop as inbox facts and nothing pulls the old triage sweep forward.
+  private async pushToInbox(source: 'gmail' | 'gcal', dedupeKey: string, payload: Record<string, unknown>, ignore: boolean): Promise<Response> {
+    if (ignore) return new Response('ok');
+    const doName = this.ctx.storage.kv.get<string>('do_name') ?? '';
+    const outcome = await this.appendIngress([{ v: 1, trace_id: newTraceId(), do_name: doName, source, dedupe_key: dedupeKey, received_at: Date.now(), payload }]);
+    console.log(JSON.stringify({ hop: `${source}_push`, ok: true, code: outcome.state }));
+    return new Response('ok');
+  }
   // A verified Gmail push for this owner's watched mailbox: the same sweep pull-forward as a Calendar push.
   private async gmailPush(request: Request): Promise<Response> {
     const connection = request.headers.get('x-waldo-gmail-connection') ?? '';
     const history = request.headers.get('x-waldo-gmail-history') ?? '';
     if (!connection) return new Response('ok');
+    if (this.env.ONE_LOOP === '1') return this.pushToInbox('gmail', `gmail:${connection}:${history}`, { account: connection, history_id: history }, !/^\d{1,30}$/.test(history));
     const kv = this.ctx.storage.kv;
     let source: string | null = null;
     if (realtimeTriage(this.env)) {
@@ -3825,7 +3838,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (this.env.NEXT_DUE_ALARM === '1') this.ctx.storage.kv.put(ALARM_FULL_RELEASE, this.env.WALDO_RELEASE ?? 'unknown');
       // What's new runs once per release, on the owner's chain after this pass, on each owner's own first wake: a deploy's
       // decisions spread over the owners' natural wakes instead of all at once.
-      if (this.env.WHATS_NEW === '1' && this.ctx.storage.kv.get<string>(ANNOUNCEMENTS_CHECKED_KEY) !== announcementPassKey(this.env.WALDO_RELEASE, Date.now())
+      // ONE_LOOP: announcements need their own inbox fact before the loop can judge them; until then they stand down.
+      if (this.env.WHATS_NEW === '1' && this.env.ONE_LOOP !== '1' && this.ctx.storage.kv.get<string>(ANNOUNCEMENTS_CHECKED_KEY) !== announcementPassKey(this.env.WALDO_RELEASE, Date.now())
         && (this.ctx.storage.kv.get<number>(ANNOUNCEMENTS_RETRY_KEY) ?? 0) <= Date.now())
         void this.serial(() => announcementPass()).catch(error => {
           // Whatever stopped the pass (the model, the outbox, a read), it is tried again in an hour, not on every wake.
