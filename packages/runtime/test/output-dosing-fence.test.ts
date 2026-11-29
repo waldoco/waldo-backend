@@ -82,7 +82,9 @@ describe('dosing fence on the loop speak', () => {
       expect(outbox.sent).toEqual([]);
       const retry = jobs.get('fenced:f1');
       expect(retry).toMatchObject({ status: 'armed', kind: 'follow_up' });
-      expect(retry!.note).toContain('never says how much');
+      // The run gets back the sentence that was blocked and its own words, so it can rewrite without the dose.
+      expect(retry!.note).toContain('Take 400 mg of magnesium tonight.');
+      expect(retry!.note.length).toBeGreaterThan('Take 400 mg of magnesium tonight.'.length);
       now.t += 6 * 60_000;
       expect(await runLoopTimer(deps, 'fenced:f1')).toBe('fenced');
       expect(jobs.get('fenced:fenced:f1')).toBeNull();

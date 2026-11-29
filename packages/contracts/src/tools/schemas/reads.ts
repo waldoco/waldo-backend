@@ -444,6 +444,10 @@ export const readMemoryClaimSchema = z.strictObject({
   // When the fact began to hold and, once something replaced it, when it stopped.
   valid_from: z.string().nullable().optional(),
   valid_to: z.string().nullable().optional(),
+  // How sure Waldo is of the claim, in the words "What Waldo knows" shows, and where it was learned (internal ids the model may
+  // read with their tools; never a reading).
+  confidence: z.strictObject({ level: z.enum(['high', 'medium', 'low']), reason: z.string().min(1) }).optional(),
+  learned_from: z.array(z.strictObject({ kind: z.string().min(1), ref: z.string().min(1), label: z.string().min(1) })).optional(),
 });
 export const readMemoryResultSchema = z.strictObject({
   claims: z.array(readMemoryClaimSchema),

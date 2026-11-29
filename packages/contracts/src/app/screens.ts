@@ -34,6 +34,9 @@ export const appKnowsEntryV1Schema = z.strictObject({
   // null where the store keeps no confidence or revision count for the entry.
   confidence: z.number().min(0).max(1).nullable(), last_checked: epochMsV1Schema, status: z.enum(['active', 'retired', 'disputed']),
   set_by: z.enum(['waldo', 'owner']), revisions: z.int().min(1).nullable(),
+  // Additive: how sure Waldo is, in words with a reason (the owner said it, confirmed it, or an inference seen once or more).
+  // Absent from older servers; null where none is recorded. evidence above carries where it was learned (source and label).
+  confidence_level: z.enum(['high', 'medium', 'low']).nullable().optional(), confidence_reason: line(200).nullable().optional(),
 }).refine(entry => entry.kind === 'health' || entry.department === null, { error: 'only a health entry names a department', path: ['department'] });
 export const appKnowsPageV1Schema = z.strictObject({ entries: z.array(appKnowsEntryV1Schema).max(200), next_cursor: z.string().max(200).nullable() });
 export const appKnowsEditRequestV1Schema = z.discriminatedUnion('action', [

@@ -22,9 +22,14 @@ describe('told-today record', () => {
       const day = told.readDay(T0 + 200_000, 'Asia/Kolkata');
       expect(day.map(r => [r.id, r.kind, r.refersTo])).toEqual([['outbox:a', 'said', null], ['act:1', 'did', null], ['act:2', 'declined', null], ['wa:react:1', 'reaction', 'outbox:a'], ['wa:react:2', 'reaction', null]]);
       const section = toldTodaySection(day, 'Asia/Kolkata');
-      expect(section).toContain('13:30 Waldo said on WhatsApp: Your 10:00 moved to 11:00.');
-      expect(section).toContain("Owner reacted on WhatsApp (to Waldo's 13:30 message): 👍");
-      expect(section).toContain('Waldo chose not to: reply to the recruiter because the owner said to leave recruiters');
+      // The section carries each fact the run needs (local time, surface, the words, what a reaction was to, why Waldo declined),
+      // in whatever phrasing; it is the model's context, not a fixed line.
+      const lines = section.split('\n');
+      const said = lines.find(line => line.includes('Your 10:00 moved to 11:00.'))!;
+      expect(said).toMatch(/13:30/); expect(said).toMatch(/WhatsApp/);
+      const reacted = lines.find(line => line.includes('👍') && line.includes('13:30'));
+      expect(reacted).toBeDefined();
+      expect(lines.some(line => line.includes('reply to the recruiter') && line.includes('the owner said to leave recruiters'))).toBe(true);
     });
   });
   it('a day ends at the owner\'s local midnight, not UTC', async () => {

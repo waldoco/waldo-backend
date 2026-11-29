@@ -10,13 +10,18 @@ const button = (csrf: string, action: string, label: string, fields: Readonly<Re
   `<form method="post" action="${CONSOLE_ACTION_PATH}"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="${action}">${Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${name}" value="${esc(value)}">`).join('')}${extra}<button>${esc(label)}</button></form>`;
 
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
+const percent = (rate: number | null) => rate === null ? '-' : `${Math.round(rate * 1000) / 10}%`;
+// Prompt-cache hit rate per run kind, across every owner, next to the spend per owner.
+const cacheTable = (spend: AdminSpend): string => !spend.cache_by_run_kind.length ? '' :
+  `<p>Prompt-cache hit rate by run kind (cached input over all input), all owners.</p><table><tr><th>Run kind</th><th>Calls</th><th>Input tokens</th><th>Cached tokens</th><th>Cache writes</th><th>Hit rate</th></tr>${
+    spend.cache_by_run_kind.map(row => `<tr><td>${esc(row.run_kind)}</td><td>${row.calls}</td><td>${row.input_tokens}</td><td>${row.cached_tokens}</td><td>${row.cache_write_tokens}</td><td>${percent(row.hit_rate)}</td></tr>`).join('')}</table>`;
 const spendTable = (spend: AdminSpendSection): string => {
   if ('error' in spend) return '<p>Spend is unavailable right now.</p>';
   if (spend.total.calls === 0 && spend.total.usd === 0) return `<p>No spend recorded in the last ${ADMIN_SPEND_DAYS} days. The ledger fills only on deployments that sync it (WALDO_COST_LEDGER_SYNC).</p>`;
   const line = (totals: AdminSpend['total']) => `<td>${dollars(totals.usd)}</td><td>${totals.calls}</td><td>${totals.input_tokens}</td><td>${totals.cached_tokens}</td>`;
   const owners = spend.owners.map((owner) => `<tr><td>${esc(owner.email ?? '(unknown owner)')}</td>${line(owner)}</tr>`).join('');
   const cut = spend.truncated ? '<p>Only the newest rows are counted; older days in the window were left out.</p>' : '';
-  return `<p>Model spend estimated from the price table, per owner. No message text.</p>${cut}<table><tr><th>Owner</th><th>USD</th><th>Calls</th><th>Input tokens</th><th>Cached tokens</th></tr>${owners}<tr><th>All owners</th>${line(spend.total)}</tr></table>`;
+  return `<p>Model spend estimated from the price table, per owner. No message text.</p>${cut}<table><tr><th>Owner</th><th>USD</th><th>Calls</th><th>Input tokens</th><th>Cached tokens</th></tr>${owners}<tr><th>All owners</th>${line(spend.total)}</tr></table>${cacheTable(spend)}`;
 };
 
 // Admin page: who has access, who is invited, invite or revoke by email, and spend per owner when it was read.

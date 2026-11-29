@@ -21,7 +21,7 @@ export type ReplyDraftSurface = Readonly<{
   maxChars: number;
 }>;
 
-export type StopReason = 'canary' | 'armoured_block' | 'artifact_link' | 'secret_url' | 'held_topic' | 'scribe_denied' | 'scribe_rewrite' | 'no_sanitiser' | 'update_cap' | 'surface_failed';
+export type StopReason = 'dosing' | 'canary' | 'armoured_block' | 'artifact_link' | 'secret_url' | 'held_topic' | 'scribe_denied' | 'scribe_rewrite' | 'no_sanitiser' | 'update_cap' | 'surface_failed';
 export type ReplyVerdict = Readonly<{ ok: true; holdBack: number } | { ok: false; reason: StopReason }>;
 export type ReplyCheck = (text: string) => Promise<ReplyVerdict>;
 

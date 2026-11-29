@@ -5,7 +5,8 @@ import {
 } from '@waldo/contracts';
 import type { z } from 'zod';
 import type { RunEffectScope } from '../../channels/run-effect-scope';
-import { callWhy, proposalStatus, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
+import { callWhy, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
+import { proposalStatus } from '../../channels/approval-status';
 import { actsOnOutside } from '../run-authority';
 import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../../hooks/registry';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';

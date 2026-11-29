@@ -11,13 +11,13 @@ import { ensureSchema } from '../src/tracer/schema';
 import { fakeEmbeddings } from '../src/testing/fake-embeddings';
 
 // An app turn carries a run scope, so the owner object builds a nested responder for it. With the flag on and Workers AI
-// bound, that turn's recall must still carry the meaning leg: a question that shares no word with a claim recalls it.
+// bound, the turn's read_memory carries the meaning leg: a question that shares no word with a claim finds it.
 // Synthetic fixtures only.
 const OWNER_ID = '3b8e2f4a-7c1d-4e9a-b6f0-2d5c8a1e7f39';
 const BASE = 'https://directory.fixture.invalid';
 const DENTIST = 'Dr Rao does the teeth cleaning, at the clinic on 4th Cross';
 
-const model = vi.hoisted(() => ({ requests: [] as LLMGatewayRequest['request'][] }));
+const model = vi.hoisted(() => ({ requests: [] as LLMGatewayRequest['request'][], asked: false }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway: LLMGatewayAdapter = { async complete(request) {
@@ -26,6 +26,11 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const answer = (text: string) => ({ ok: true as const, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (format === 'task_source_scope') return answer('{"decision":"retain","sources":[]}');
     if (format !== undefined) return answer('{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}');
+    // The reply call asks memory once, then answers.
+    if (!request.request.tool_turns?.length && !model.asked) {
+      model.asked = true;
+      return { ok: true as const, data: { model: request.request.model, text: '', tool_calls: [{ call_id: 'read-1', name: 'read_memory', arguments: JSON.stringify({ query: 'When is my dentist appointment?' }) }], input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    }
     return answer('Noted.');
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => {
@@ -35,7 +40,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
 });
 const { OwnerDO } = await import('../src/channels/owner-do');
 
-afterEach(() => { vi.unstubAllGlobals(); model.requests = []; });
+afterEach(() => { vi.unstubAllGlobals(); model.requests = []; model.asked = false; });
 
 const directory = () => vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
@@ -59,7 +64,7 @@ const appTurn = async (name: string, extra: Readonly<Record<string, string>> = {
     await state.storage.put('origin', 'https://fixture.invalid');
     memory.add({ kind: 'fact', text: 'Gym locker has a blue door', evidence: 'gym', source: 'stated', origin: 'owner', source_ref: 'owner, tg-1' }, '2026-10-26T08:00:00Z');
     memory.add({ kind: 'fact', text: DENTIST, evidence: 'teeth', source: 'stated', origin: 'owner', source_ref: 'owner, tg-2' }, '2026-10-26T08:00:00Z');
-    // Only the gym claim is pinned, so the dentist claim can reach the model by recall alone.
+    // Only the gym claim is pinned, so the dentist claim reaches the model only through read_memory.
     expect(memory.pin(1, 'facts', 1)).toBe(true);
     ai = fakeEmbeddings();
     await semanticRecall({ sql, transaction, embedder: workersAiEmbedder(ai) }).sync();
@@ -68,15 +73,14 @@ const appTurn = async (name: string, extra: Readonly<Record<string, string>> = {
     expect(sent.status, await sent.clone().text()).toBe(202);
     const { message_id: id } = await sent.json() as { message_id: string };
     await vi.waitFor(() => expect(state.storage.kv.get<{ state: string }>(`app:inbox-record:${id}`)?.state).toBe('completed'), { timeout: 10_000, interval: 20 });
-    const reply = model.requests.find(request => request.response_format === undefined && JSON.stringify(request.messages).includes('When is my dentist appointment'));
-    expect(reply, 'the reply call reached the model').toBeDefined();
-    expect(JSON.stringify(reply!.messages)).toContain('Dr Rao does the teeth cleaning');
+    const toolTurn = model.requests.find(request => request.response_format === undefined && request.tool_turns?.length);
+    expect(JSON.stringify(toolTurn?.tool_turns ?? []), 'read_memory found the claim by meaning').toContain('Dr Rao does the teeth cleaning');
     expect(ai.inputs).toContain('When is my dentist appointment?');
   });
   return ai;
 };
 
-it('an app turn, which runs on a run scope, recalls a claim by meaning when the flag is on', async () => {
+it('an app turn, which runs on a run scope, finds a claim by meaning with read_memory when the flag is on', async () => {
   directory();
   await appTurn('semantic-recall-owner-do-app');
 });

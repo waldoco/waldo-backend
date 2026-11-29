@@ -62,7 +62,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_WHATS_NEW_CHARS: gap('the cap on an owner turn\'s what\'s new section; no trial holds announcements'),
   WALDO_TIMEZONE_ASK: gap('adds a line to a turn whose time zone the owner has not confirmed; every trial runs on a fixed zone, so no trial sees it'),
   WALDO_FORGET_BARRIER: mapped("'on' is the 'items' barrier, any other value the earlier 'reads' rule"),
-  MEMORY_SELECTION: mapped("'1' shows the trials option B's memory: the pins, what is new since the nightly review, recall stubs"),
   MEMORY_SEMANTIC_RECALL: mapped("'1' runs the trials with semantic recall on, over the run's embedder"),
 
   WALDO_STREAM_REPLIES: gap('the trial calls respond directly and shows no streamed draft; streaming changes delivery, not the words [inference]'),
@@ -224,7 +223,6 @@ export type StagingProfile = Readonly<{
   promptV2: boolean;
   compaction: CompactionSettings;
   forgetBarrier: ForgetBarrierMode;
-  memorySelection: boolean;
   semantic: boolean;
   leanScheduled: boolean;
   modelSetWakes: boolean;
@@ -240,7 +238,6 @@ export const stagingProfile = (vars: StagingVars): StagingProfile => {
     promptV2: vars.WALDO_PROMPT_V2 === '1',
     compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_STEPPED_WINDOW: vars.WALDO_STEPPED_WINDOW, WALDO_CALL_CEILINGS: vars.WALDO_CALL_CEILINGS, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
     forgetBarrier: vars.WALDO_FORGET_BARRIER === 'on' ? 'items' : 'reads',
-    memorySelection: vars.MEMORY_SELECTION === '1',
     semantic: vars.MEMORY_SEMANTIC_RECALL === '1',
     leanScheduled: vars.WALDO_LEAN_SCHEDULED === '1',
     modelSetWakes: vars.MODEL_SET_WAKES === '1',

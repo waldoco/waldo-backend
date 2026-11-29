@@ -13,7 +13,8 @@ import {
 import { PEOPLE_UNREADABLE, UNKNOWN_THREAD_MESSAGE, b64url, validMessageId, validFreeBusyCalendar, GoogleError, sha256Hex, type CalendarPage, type FreeBusyResult, type GoogleClient, type GoogleFeature, type ThreadMessage } from '../../connectors/google';
 import { agentMailFirstName } from '../../channels/agent-mail/handles';
 import { renderOwnerMail } from '../../channels/agent-mail/render';
-import { ApprovalReplaceError, EmailProposalError, askedStatus, askedBy, proposalStatus, replaceRefusal, replacementStatus, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type EmailSendProposal, type ProposeOptions, type RecordedLedgerKind, type Replacement } from '../../channels/approvals';
+import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, askedStatus, askedBy, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type EmailSendProposal, type ProposeOptions, type RecordedLedgerKind, type Replacement } from '../../channels/approvals';
+import { recipientRefusal, proposalStatus, replaceRefusal, replacementStatus } from '../../channels/approval-status';
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { CalendarEgressScreen } from '../../health/trigger';
 import type { OwnerClock } from './get-context';
@@ -793,6 +794,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
         return { ok: true, data: { account: gate.data.account, proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'review card requested in chat; nothing was sent', 'Nothing was sent.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, sent: false }, source_taint: null };
       } catch (error) {
         if (error instanceof ApprovalReplaceError) return { ok: false, code: 'rejected', error: replaceRefusal(args.replaces!, error), source_taint: null };
+        if (error instanceof RecipientNotNamedError) return { ok: false, code: 'rejected', error: recipientRefusal(error), source_taint: null };
         // A channel timeout may have delivered the card, but no email was sent and the
         // proposal remains blocked. Database/other faults are not card-delivery evidence.
         if (!(error instanceof EmailProposalError)) return { ok: false, code: 'transient', error: 'The email proposal could not be prepared. No email was sent; check chat before retrying.', source_taint: 'external' };

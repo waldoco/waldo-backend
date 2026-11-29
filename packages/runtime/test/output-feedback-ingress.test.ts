@@ -49,6 +49,9 @@ describe('the data lane\'s reaction port', () => {
     const { ingressReactionEntry } = await import('../src/output/feedback-ingress');
     expect(ingressReactionEntry({ surface: 'imessage', message_id: 'r1', target_id: 'waldo-7', emoji: '👍', at: T0 }))
       .toEqual({ id: 'imessage:reaction:r1', at: T0, surface: 'imessage', kind: 'reaction', text: '👍', refersTo: { providerId: 'waldo-7' } });
-    expect(ingressReactionEntry({ surface: 'whatsapp', message_id: 'r2', target_id: 'w', emoji: '', at: T0 }).text).toBe('took back their reaction');
+    const removed = ingressReactionEntry({ surface: 'whatsapp', message_id: 'r2', target_id: 'w', emoji: '', at: T0 });
+    // A reaction taken back is still a reaction on the same message, recorded with words, never as an empty emoji.
+    expect(removed).toMatchObject({ kind: 'reaction', refersTo: { providerId: 'w' } });
+    expect(removed.text.trim().length).toBeGreaterThan(0);
   });
 });

@@ -8,7 +8,6 @@ import { consolidateSources, NIGHTLY_SOURCES_CALLS, NIGHTLY_SOURCES_THROUGH_KEY 
 import { updateBook, type Change } from '../src/channels/update-cards';
 import { traceBook } from '../src/channels/harness';
 import { claimStore, constellationBlock, turnMemoryPrompt } from '../src/memory/claims';
-import { recallForTurn } from '../src/memory/turn-recall';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
@@ -135,8 +134,7 @@ it('reads the day\'s changes once, writes only untrusted claims, and moves its o
     expect(claimStore(state.storage.sql).barriers()).toEqual([]);
     const prompt = turnMemoryPrompt(claimStore(state.storage.sql), 'invoices billing');
     expect(prompt).not.toContain('stranger address');
-    const recalled = await recallForTurn({ claims: claimStore(state.storage.sql), question: 'invoices billing stranger', room: 100_000, holds: () => false });
-    expect(recalled.text).not.toContain('stranger address');
+    expect(claimStore(state.storage.sql).recall('invoices billing stranger', 20).map((claim) => claim.text).join('\n')).not.toContain('stranger address');
     expect(state.storage.kv.get(NIGHTLY_SOURCES_THROUGH_KEY)).toBe(NOW - 3 * HOUR);
     expect(state.storage.sql.exec<{ folded: number }>('SELECT folded FROM update_cards').toArray().map((row) => row.folded)).toEqual([0, 0]);
     model.asked = [];
