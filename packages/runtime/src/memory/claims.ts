@@ -1443,8 +1443,7 @@ export const memoryPrompt = (store: ClaimStore): string => {
   ].join('\n');
 };
 
-// Chat shows two bounded pinned blocks and what recall finds for the turn (turn-recall.ts); the model reaches deeper through
-// read_memory and search_episodes. The evidence string is the writer's. Label it from the stored, code-written origin: 'agent' is
+// Chat shows two bounded pinned blocks; the model reaches deeper through read_memory and search_episodes. The evidence string is the writer's. Label it from the stored, code-written origin: 'agent' is
 // the ground() verdict at admission time - the quote matched neither the owner's nor the shared
 // content checked then. It is a historical admission fact, not a re-verification, and does not
 // claim absence from all owner words or history. Owner-grounded and legacy/unknown-origin rows
