@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(12);
+select plan(15);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -45,11 +45,15 @@ select pg_temp.sample('f4000000-0000-0000-0000-0000000000f4','sleep_duration','o
 select is(pg_temp.h('daily_read','daily-owner',(select b from body))->>'access','consent_required','without storage consent nothing is read');
 select is(jsonb_array_length(pg_temp.h('daily_read','daily-owner',(select b from body))->'days'),0,'and no day comes back');
 select is(pg_temp.h('consent_grant','daily-owner',pg_temp.grant_body('grant-d-storage1','storage_compute'))->'consent'->>'status','granted','the owner grants storage');
+select is(jsonb_array_length(pg_temp.h('daily_read','daily-owner',(select b from body))->'days'),0,'storage alone reads nothing: every caller is a model, so model use is needed too');
+select is(pg_temp.h('consent_grant','daily-owner',pg_temp.grant_body('grant-d-model01','model_processing'))->'consent'->>'status','granted','the owner allows model use');
 select is((select array_agg(d->>'method' order by d->>'method') from jsonb_array_elements(pg_temp.h('daily_read','daily-owner',(select b from body))->'days') d where d->>'signal'='overnight_hrv'),
   array['rmssd','sdnn'],'two HRV methods on one day come back as two rows, never blended');
 select is((select jsonb_build_object('n',d->'n','mean',d->'mean','sum',d->'sum','newest',d->'newest') from jsonb_array_elements(pg_temp.h('daily_read','daily-owner',(select b from body))->'days') d where d->>'signal'='sleep_duration'),
   '{"n":2,"mean":225,"sum":450,"newest":30}'::jsonb,'a night and a nap: count, mean, sum and the newest by end time; a non-numeric value is skipped');
 select is((select count(*)::int from jsonb_array_elements(pg_temp.h('daily_read','daily-owner',(select b from body))->'days') d where d ? 'start_at' or d ? 'sample_id' or d ? 'payload'),0,'no sample, time or payload leaves');
 
+select is(pg_temp.h('daily_read','daily-owner',jsonb_build_object('from',((now() - interval '3 years')::date)::text,'to',(now()::date)::text,'signals',jsonb_build_array('resting_heart_rate'))),
+  '{"error":"invalid_request","reason":"window_over_400_days","max_days":400}'::jsonb,'a three-year range is refused whole with the paging guidance, never cut short');
 select * from finish();
 rollback;

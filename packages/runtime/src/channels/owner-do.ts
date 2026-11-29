@@ -322,7 +322,7 @@ import { turnFailureCode } from './turn-failure-code';
 import { calendarPushBook, wakeBriefSweep } from './calendar-push';
 import { actWithoutAsking, actsWithoutAsking, setActWithoutAsking } from './act-without-asking';
 import { knownPartyLookup } from './known-parties';
-import { calendarSet, realtimeTriage } from './calendar-set';
+import { calendarSet, realtimeTriage, watchesPerAccount } from './calendar-set';
 import { calendarChannelsBook } from './calendar-watches';
 import { gmailPushBook } from './gmail-push';
 import { gmailWatchesBook } from './gmail-watches';
@@ -3773,6 +3773,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => account.refresh_token).map(account => account.id);
     await mailSafetySweep({ doName, accounts, lastSweptAt: kv.get<number>(MAIL_SWEEP_KEY) ?? null, now: Date.now(), append: messages => this.appendIngress(messages), markSwept: at => kv.put(MAIL_SWEEP_KEY, at) });
   }
+  // Health storage consent withdrawn for a cloud provider: disconnect it (revoke its tokens) so nothing more is pulled. Its
+  // sync already refuses on the missing consent; a source with no provider here is a no-op.
+  async providerConsentWithdrawn(source: string): Promise<'disconnected' | 'not_a_provider'> {
+    if (source !== 'whoop') return 'not_a_provider';
+    await this.providerOwner().disconnect();
+    return 'disconnected';
+  }
   // The erased-owner check the dead-letter consumer makes before keeping anything for this owner.
   async holdsOwner(): Promise<boolean> { return Boolean(this.ctx.storage.kv.get<string>('do_name')); }
   // The Cron sweeper's poke for an owner whose heartbeat went stale: an alarm that died is armed to fire now, and that
@@ -5943,7 +5950,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const connectors = () => connectorsLine(this.mcp().list(), googleConnectionFacts(identity.get<GoogleAccount[]>('google:accounts') ?? [], identity.get<Record<string, string>>('google:health') ?? {}));
     const watchStatus = () => watchStatusLine({ accounts: identity.get<GoogleAccount[]>('google:accounts') ?? [],
       gmail: gmailPushBook(identity).miss(), calendar: calendarPushBook(identity).miss(), timezone: clock.timezone,
-      ...(realtimeTriage(this.env) ? { perAccount: { gmail: gmailWatchesBook(identity).misses(), calendar: calendarChannelsBook(identity).failures() } } : {}) });
+      ...(watchesPerAccount(this.env) ? { perAccount: { gmail: gmailWatchesBook(identity).misses(), calendar: calendarChannelsBook(identity).failures() } } : {}) });
     const dayCards = () => dayCardsLine({ scheduler, book: plans, kv: identity, timezone: clock.timezone, now: Date.now(), queued: cardQueued });
     // The owner's own turns read where today's cards stand and what Waldo already sent first today (send-outcomes.ts).
     const dayFacts = () => [dayCards(), sendsTodaySection(sendsDeps())].filter(Boolean).join('\n\n');
@@ -6782,7 +6789,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       accounts, cancel: () => scheduler.cancelReadable(WATCH_UPKEEP_ID),
       calendar: { book: calendarPushBook(identity), origin: identity.get<string>('origin') ?? null, secret: this.env.WALDO_ROUTER_HMAC_SECRET, doName: identity.get<string>('do_name'),
         resolve: () => mcpGoogleAuth.resolve(undefined, 'calendar'), proxy: vault, fetcher: fetch, newId: () => crypto.randomUUID() },
-      ...(realtimeTriage(this.env) ? {
+      ...(watchesPerAccount(this.env) ? {
         calendars: { book: calendarChannelsBook(identity), legacy: calendarPushBook(identity), set: calendarSet(identity),
           origin: identity.get<string>('origin') ?? null, secret: this.env.WALDO_ROUTER_HMAC_SECRET, doName: identity.get<string>('do_name'),
           proxy: vault, fetcher: fetch, newId: () => crypto.randomUUID(),

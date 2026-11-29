@@ -101,7 +101,10 @@ const onboarding = z.object({
   count: z.int().min(0).max(1_000_000).optional(),
   outcome: z.enum(['done', 'skipped']).optional(),
   note: text(1000).optional(),
+  // Health history only: the kind of reading a progress fact counts (a health signal name, never a value).
+  signal: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/).optional(),
 }).strict()
+  .refine(body => body.signal === undefined || body.source === 'health', { error: 'only health history names a kind of reading', path: ['signal'] })
   .refine(body => body.source !== 'health' || body.note === undefined, { error: 'health onboarding facts carry counts only', path: ['note'] })
   .refine(body => (body.event === 'finished') === (body.outcome !== undefined), { error: 'outcome is set exactly on finished', path: ['outcome'] });
 

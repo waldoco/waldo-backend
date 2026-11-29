@@ -132,6 +132,12 @@ const expectedMigrations = [
   '20261128090000_waldo_open_signup_uncapped.sql',
   '20261128100000_health_zones_history.sql',
   '20261128200000_health_night_read.sql',
+  '20261129100000_health_daily_read.sql',
+  '20261129110000_health_long_history.sql',
+  '20261129120000_phone_context.sql',
+  '20261129130000_owner_heartbeats.sql',
+  '20261129150000_health_aggregate.sql',
+  '20261129160000_health_log_consent.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);
