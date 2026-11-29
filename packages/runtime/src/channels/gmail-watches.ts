@@ -1,10 +1,11 @@
 import { gmailWatchDue, type GmailPushConfig, type GmailWatch, type GmailWatchState } from '../connectors/google-push';
-import type { GmailWatchMiss } from './gmail-push';
 
 // GOOGLE_REALTIME_TRIAGE: one Gmail watch per connected mail account. Pushes are routed by mailbox through the connections
 // table, which hands this object the account's connection: a push marks just that mailbox to be read. An account held the
 // older way (a raw token here) has no connection row, so it cannot be watched and is read on the poll.
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
+// Why the last start did not leave a watch.
+export type GmailWatchMiss = 'failed' | 'no_mail_grant' | 'local_rail';
 // A live watch whose renewal failed keeps its channel (pushes still arrive until Google's expiration) and records the
 // failure beside it, so the next renewal waits out the backoff and the expiry alert can see it.
 type Live = Readonly<{ historyId: string; startedAt: number; expiration: number; lastFailedAt?: number; lastReason?: GmailWatchMiss }>;

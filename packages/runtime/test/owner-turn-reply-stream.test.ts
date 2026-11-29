@@ -92,6 +92,21 @@ it('a reply the artifact-link guard rewrites never shows the link, and what show
   expect(outcome).toMatchObject({ outcome: 'matched', stopped: 'artifact_link' });
 });
 
+it('a dosed answer on the last round never shows its amount, and its draft is withdrawn so the rewrite replaces it whole', async () => {
+  const dosed = `${words(70)} For the headache, take 400 mg of ibuprofen with food. ${words(70, 'tail')}`;
+  const clean = 'I can\'t say how much to take; your pharmacist can tell you the right amount.';
+  const { gateway } = scripted({ [OPENAI_PROVIDER]: [{ tool: 'get_context' }, { text: dosed }, { text: clean }] });
+  const { shown, stream } = drafts();
+  const reply = await responder(gateway).respond(turn('stream-dose', { replyStream: stream }), time);
+  const outcome = await stream.settle(reply);
+  expect(reply).toBe(clean);
+  expect(shown.some(text => text.length > 0)).toBe(true);
+  for (const text of shown) expect(text).not.toContain('400 mg');
+  expect(shown.at(-1)).toBe('');
+  expect(outcome).toMatchObject({ stopped: 'dosing' });
+  expect(outcome.withdrawals).toBeGreaterThan(0);
+});
+
 it('a primary that dies mid-answer has its draft withdrawn and the fallback answer replaces it', async () => {
   const { gateway, requests } = scripted({
     [OPENAI_PROVIDER]: [{ text: `The primary started ${words(120, 'half')}`, streamThenFail: 'transient' }, { fail: 'transient' }],

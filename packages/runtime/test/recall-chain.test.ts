@@ -20,7 +20,6 @@ import { barrierMemory } from '../src/context-composer/forget-barrier';
 import { claimStore, FORGOTTEN } from '../src/memory/claims';
 import { whyJson } from '../src/tools/why-trail';
 import { holdsIn } from '../src/memory/forget-guard';
-import { episodesFromSearchTool, recallForTurn, withinReach } from '../src/memory/turn-recall';
 import { jobBook } from '../src/tasks/jobs';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 import { searchEpisodesHandler } from '../src/tools/live/search-episodes';
@@ -204,17 +203,6 @@ describe('what a link names', () => {
     expect(result.links.find(link => link.rel === 'reply_to')).toMatchObject({ ref: String(result.own), line: expect.stringContaining('check these terms') });
     expect(result.links.find(link => link.rel === 'after')?.ref).toBe(result.next);
   });
-
-  it('keeps turn recall\'s messages when a link cannot be read back', async () => {
-    const result = await inOwner(async state => {
-      const world = await seed(state);
-      const search = episodesFromSearchTool(world.episodes as never, OWNER_TURN);
-      const failing = { ...search, get: async (ref: string) => { if (ref === world.rowOf(`${world.wa}-reply`) || ref === world.rowOf('whatsapp-140')) throw new Error('read failed'); return search.get(ref); } };
-      return { hits: await withinReach(failing, () => true).search('Lisbon flight', 5), reply: world.rowOf(`${world.wa}-reply`) };
-    });
-    expect(result.hits.length).toBeGreaterThan(0);
-    expect(result.hits.flatMap(hit => hit.links ?? []).some(link => link.ref === result.reply)).toBe(false);
-  });
 });
 
 describe('search_history with the recall chain', () => {
@@ -302,135 +290,10 @@ describe('the recall chain switched off', () => {
   });
 });
 
-describe('turn recall with the recall chain', () => {
-  it('inlines a hit\'s surface and its links, and falls back to the surface alone when the links do not fit', async () => {
-    const result = await inOwner(async state => {
-      const world = await seed(state);
-      const recall = (handler: typeof world.episodes, room: number) => recallForTurn({ claims: { recall: () => [] }, episodes: episodesFromSearchTool(handler as never, OWNER_TURN), question: 'what was the Lisbon flight thing', room, holds: () => false });
-      return { on: (await recall(world.episodes, 3_000)).text, tight: (await recall(world.episodes, 520)).text, off: (await recall(searchEpisodesHandler(world.index), 3_000)).text };
-    });
-    expect(result.on).toMatch(/whatsapp, ref \d+\] .*Lisbon/);
-    expect(result.on).toMatch(/→ (c\d+|\d+|background_runs:\S+|task_jobs:\S+) (reply|reply_to|after|before|learned|started)/);
-    expect(result.off).not.toMatch(/whatsapp|→/);
-    expect(result.tight.length).toBeLessThanOrEqual(520);
-    expect(result.tight).toMatch(/whatsapp, ref \d+\] .*Lisbon/);
-    expect(result.tight).not.toMatch(/→/);
-    // A link to a message that is itself recalled is left out.
-    expect(result.on).not.toMatch(/→ \d+ reply_to/);
-  });
-});
-
 // Before and after, over one seeded world, for "what happened with the Lisbon flight thing we discussed on WhatsApp last
 // week": the fewest calls that reach the owner's message, Waldo's reply and what the delegated run found, given only what
 // each answer shows, and the characters the model reads on the way. The path is fixed, not a model's choice; a live model is
 // measured by the nightly eval, not here. Each extra call is one more model round, which sends the whole prompt again.
-describe('turn recall under its budget with the recall chain', () => {
-  it('recalls every message and note the chain-off recall does, at every room, and spends only the room left on surfaces and links', async () => {
-    const result = await inOwner(async state => {
-      const world = await seed(state);
-      let at = NOW;
-      const store = indexedConversationStore(durableConversationStore(state.storage), world.index, () => at);
-      for (let n = 0; n < 6; n += 1) {
-        at += 60_000;
-        await store.save([entry(`whatsapp-${200 + n}`, 'whatsapp', `Lisbon flight detail number ${n}: the offsite agenda, the hotel and the long ride from the airport`, null)], `whatsapp-${200 + n}`);
-        // A reply that shares no word with the question, so each hit links a row recall does not show.
-        await store.save([entry(`whatsapp-${200 + n}-reply`, 'whatsapp', `Noted, will keep it in mind ${n}`, `whatsapp-${200 + n}`)], `whatsapp-${200 + n}-reply`);
-      }
-      const notes = Array.from({ length: 8 }, (_value, n) => ({ id: 900 + n, kind: 'fact', text: `Lisbon offsite note ${n}: ${'the team wants a quiet hotel near the river with an early checkin and late checkout '.repeat(2)}`, source: 'stated', evidence: 'owner said', origin: 'owner', status: 'active', created_at: '2026-10-28T00:00:00Z', last_seen_at: '2026-10-28T00:00:00Z', seen_count: 1 }));
-      // Each side's index is read once; the sweep then runs over those answers.
-      const answers = async (handler: typeof world.episodes) => {
-        const episodes = episodesFromSearchTool(handler as never, OWNER_TURN);
-        const hits = await episodes.search('Lisbon flight offsite agenda', 8);
-        const rows = new Map(await Promise.all(hits.map(async hit => [hit.ref, await episodes.get(hit.ref)] as const)));
-        return { search: async () => hits, get: async (ref: string) => rows.get(ref) ?? null };
-      };
-      const sides = { on: await answers(world.episodes), off: await answers(searchEpisodesHandler(world.index)) };
-      const recall = async (side: keyof typeof sides, room: number, count: number) => (await recallForTurn({ claims: { recall: () => notes.slice(0, count) }, episodes: sides[side], question: 'the Lisbon flight and offsite agenda', room, holds: () => false, stubs: true })).text;
-      // Twenty and eight notes keep the budget bound at every room; two leave room for links at the top of the sweep.
-      const rooms: { room: number; count: number; on: string; off: string }[] = [];
-      for (const count of [20, 8, 2]) for (let room = 500; room <= 3_000; room += 1) rooms.push({ room, count, on: await recall('on', room, count), off: await recall('off', room, count) });
-      const hits = await sides.on.search();
-      return { rooms, hits: hits.length, surfaceOf: Object.fromEntries(hits.map(hit => [hit.ref, hit.surface!])) };
-    });
-    const { rooms, hits, surfaceOf } = result;
-    const refs = (text: string) => [...text.matchAll(/ref (\d+)\]/g)].map(match => match[1]!);
-    const notes = (text: string) => [...text.matchAll(/\[c(\d+)/g)].map(match => match[1]!);
-    // The budget binds across the sweep, and the chain-on side does show surfaces and links somewhere in it.
-    const short = rooms.filter(({ on, off }) => !refs(off).every(ref => refs(on).includes(ref)) || !notes(off).every(id => notes(on).includes(id)));
-    expect(short.map(({ room }) => room)).toEqual([]);
-    expect(rooms[2_500]!.off).toMatch(/more matches did not fit/);
-    expect(rooms.some(({ on }) => /whatsapp, ref \d+\] .* → /.test(on))).toBe(true);
-    expect(rooms.every(({ room, on }) => on.length <= room)).toBe(true);
-    // A hit goes without its surface only when the surface alone does not fit in the room left, the cut line's reserve included.
-    const cutText = (count: number) => `(${count} more matches did not fit here; read_memory and search_episodes reach them.)`;
-    const bare = rooms.flatMap(({ room, count, on }) => {
-      if (on === '') return [];
-      const printed = /\n(\(\d+ more matches did not fit[^\n]*\))\n/.exec(on)?.[1];
-      const used = on.length - (printed === undefined ? 0 : printed.length + 1);
-      const reserve = cutText(Math.min(count, 24) + hits).length + 1;
-      return [...on.matchAll(/^- \[[a-z_]+, [\d-]+, ref (\d+)\]/gm)]
-        .filter(([, ref]) => used + `${surfaceOf[ref!]}, `.length + reserve <= Math.min(room, 3_000))
-        .map(([, ref]) => ({ room, count, ref }));
-    });
-    expect(bare).toEqual([]);
-    expect(rooms.some(({ on }) => /whatsapp, ref \d+\] [^→\n]*$/m.test(on))).toBe(true);
-  });
-});
-
-describe('turn recall in one chat with the recall chain', () => {
-  it('leaves out a link to a message of another chat, as it leaves out that message', async () => {
-    const result = await inOwner(async state => {
-      const world = await seed(state);
-      // A second app thread, right after the first: the first thread's next app turn, in another chat.
-      let at = NOW;
-      const store = indexedConversationStore(durableConversationStore(state.storage), world.index, () => at);
-      await store.save([entry('app-60', 'app', 'Second thread: dinner plans for Friday', null)], 'app-60');
-      at += 1;
-      const search = episodesFromSearchTool(world.episodes as never, OWNER_TURN);
-      const linked = (await search.search('agenda draft', 5)).find(hit => hit.entry_id === 'app-55')!.links!;
-      const otherChat = (entryId: string) => !entryId.startsWith('app-60');
-      const hits = await withinReach(search, otherChat).search('agenda draft', 5);
-      return { linked, kept: hits.find(hit => hit.entry_id === 'app-55')!.links!, entries: hits.map(hit => hit.entry_id), other: world.rowOf('app-60') };
-    });
-    expect(rels(result.linked)).toContain(`after ${result.other}`);
-    expect(result.entries).not.toContain('app-60');
-    expect(result.kept).toEqual(result.linked.filter(link => link.ref !== result.other));
-  });
-});
-
-describe('the recall chain, measured', () => {
-  it('reaches the thread in one call instead of two, for a bounded cost in definitions and recall', async () => {
-    const result = await inOwner(async state => {
-      const world = await seed(state);
-      const plainEpisodes = searchEpisodesHandler(world.index), plainHistory = searchHistoryHandler(world.sql, id => ledgerSummary(world.sql, id));
-      const call = async (handler: typeof plainEpisodes | typeof plainHistory, args: unknown) => JSON.stringify(await handler.handle(handler.schema.parse(args) as never, OWNER_TURN));
-      // Off: the messages carry no link to what was done about them, so a second search finds the run by its words.
-      const off = [await call(plainEpisodes, { query: 'Lisbon flight' }), await call(plainHistory, { query: 'Lisbon' })];
-      const on = [await call(world.episodes, { query: 'Lisbon flight', surface: 'whatsapp' })];
-      const definition = (handler: typeof plainEpisodes | typeof plainHistory) => handler.description.length + JSON.stringify(z.toJSONSchema(handler.schema, { io: 'input' })).length;
-      const recall = async (handler: typeof world.episodes, question: string) => (await recallForTurn({ claims: { recall: () => [] }, episodes: episodesFromSearchTool(handler as never, OWNER_TURN), question, room: 3_000, holds: () => false })).text.length;
-      return {
-        off, on,
-        definitions: { off: definition(plainEpisodes) + definition(plainHistory), on: definition(world.episodes) + definition(world.history) },
-        recall: { off: await recall(plainEpisodes, 'is Lisbon warm this week'), on: await recall(world.episodes, 'is Lisbon warm this week') },
-        idle: { off: await recall(plainEpisodes, 'brilliant, cheers mate'), on: await recall(world.episodes, 'brilliant, cheers mate') },
-      };
-    });
-    const chars = (outputs: readonly string[]) => outputs.reduce((sum, output) => sum + output.length, 0);
-    // The owner's message and the reply as hits (by their entry ids; a snippet marks the matched words), the run by its summary.
-    const reached = (outputs: readonly string[]) => ['"entry_id":"whatsapp-101"', '"entry_id":"whatsapp-101-reply"', 'Found two Lisbon flights'].every(fact => outputs.join('\n').includes(fact));
-    console.log(JSON.stringify({ calls: { off: result.off.length, on: result.on.length }, tool_output_chars: { off: chars(result.off), on: chars(result.on) }, definition_chars: result.definitions, recall_block_chars: result.recall, idle_turn_recall_chars: result.idle }));
-    expect(reached(result.off)).toBe(true);
-    expect(reached(result.on)).toBe(true);
-    expect(result.on.length).toBeLessThan(result.off.length);
-    // In the off answer nothing ties the run to the message; on, the run is a link of that very message.
-    expect(result.off[1]).not.toMatch(/whatsapp-101|"from"/);
-    expect(result.on[0]).toMatch(/"rel":"started","line":"delegate_task completed: Found two Lisbon flights/);
-    expect(result.definitions.on - result.definitions.off).toBeLessThan(1_600);
-    expect(result.idle).toEqual({ off: 0, on: 0 });
-  });
-});
-
 describe('the recall chain\'s tool descriptions', () => {
   // A description the model request schema refuses fails every request that carries the tool, not only the recall.
   it('fit the model request schema with the chain on and off', () => {

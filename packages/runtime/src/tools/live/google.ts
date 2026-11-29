@@ -13,7 +13,8 @@ import {
 import { PEOPLE_UNREADABLE, UNKNOWN_THREAD_MESSAGE, b64url, validMessageId, validFreeBusyCalendar, GoogleError, sha256Hex, type CalendarPage, type FreeBusyResult, type GoogleClient, type GoogleFeature, type ThreadMessage } from '../../connectors/google';
 import { agentMailFirstName } from '../../channels/agent-mail/handles';
 import { renderOwnerMail } from '../../channels/agent-mail/render';
-import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, recipientRefusal, askedStatus, askedBy, proposalStatus, replaceRefusal, replacementStatus, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type EmailSendProposal, type ProposeOptions, type RecordedLedgerKind, type Replacement } from '../../channels/approvals';
+import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, askedStatus, askedBy, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type EmailSendProposal, type ProposeOptions, type RecordedLedgerKind, type Replacement } from '../../channels/approvals';
+import { recipientRefusal, proposalStatus, replaceRefusal, replacementStatus } from '../../channels/approval-status';
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { CalendarEgressScreen } from '../../health/trigger';
 import type { OwnerClock } from './get-context';

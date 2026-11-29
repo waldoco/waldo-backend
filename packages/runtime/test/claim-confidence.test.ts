@@ -1,6 +1,8 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { applyClaimOps, claimConfidence, claimStore, evidenceRefsOf, withOutsideNotes } from '../src/memory/claims';
+import { claimsLifeView } from '../src/memory/life-view';
+import { memoryHandlers } from '../src/tools/live/memory';
 
 const AT = '2026-11-30T08:00:00.000Z';
 const ops = (partial: Record<string, unknown>) => JSON.stringify({ add: [], corrections: [], retire: [], merge: [], rewrite: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null, pin: [], unpin: [], areas: [], confidence: [], ...partial });
@@ -25,16 +27,29 @@ describe('confidence in words and evidence pointers', () => {
       expect(store.setConfidence(read, 'low', '   ')).toBe(false);
     });
   });
-  it('keeps evidence pointers deduped, bounded and free of readings', async () => {
+  it('keeps the evidence pointers an add proposal carries, deduped, of known kinds and free of readings', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('claim-evidence')), async (_i, state) => {
       const store = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
-      store.add({ kind: 'routine', text: 'Runs before work', source: 'inferred', evidence: 'calendar', evidence_refs: [{ kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }] }, AT);
-      const id = store.lastClaimId();
-      expect(store.addEvidence(id, [{ kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }, { kind: 'mail', ref: 'msg-9', label: 'Club newsletter' }, { kind: 'health', ref: 'day-1', label: 'resting heart rate 52' }, { kind: 'nonsense' as never, ref: 'x', label: 'y' }])).toBe(true);
-      expect(evidenceRefsOf(store.claims().find(claim => claim.id === id)!)).toEqual([
+      const refs = [{ kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }, { kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }, { kind: 'mail', ref: 'msg-9', label: 'Club newsletter' },
+        { kind: 'health', ref: 'day-1', label: 'resting heart rate 52' }, { kind: 'nonsense', ref: 'x', label: 'y' }];
+      applyClaimOps(store, ops({ add: [{ kind: 'routine', text: 'Runs before work', source: 'inferred', evidence: 'calendar and club mail', touches_forgotten: false, aliases_touch_forgotten: false, aliases: [], area: 'body', evidence_refs: refs }] }), AT);
+      const added = store.claims().find(claim => claim.text === 'Runs before work')!;
+      expect(evidenceRefsOf(added)).toEqual([
         { kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' },
         { kind: 'mail', ref: 'msg-9', label: 'Club newsletter' },
       ]);
+    });
+  });
+  it('shows the model the same confidence words and sources the owner sees: in read_memory and in the life model summary', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('claim-readback')), async (_i, state) => {
+      const store = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
+      store.add({ kind: 'routine', text: 'Runs before work', source: 'inferred', evidence: 'calendar', evidence_refs: [{ kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }] }, AT);
+      const id = store.lastClaimId();
+      store.setConfidence(id, 'medium', 'three morning runs on the calendar this month');
+      expect(claimsLifeView(store).summary()).toContain('Runs before work (Waldo\'s reading, medium: three morning runs on the calendar this month;');
+      const read = memoryHandlers({ sql: state.storage.sql, store, conversationRef: 'owner', hideHistory: async () => undefined }).find(handler => handler.name === 'read_memory')!;
+      const result = await read.handle({ ids: [id] } as never, {} as never) as { ok: boolean; data: { claims: Array<Record<string, unknown>> } };
+      expect(result.data.claims[0]).toMatchObject({ confidence: { level: 'medium', reason: 'three morning runs on the calendar this month' }, learned_from: [{ kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }] });
     });
   });
 });

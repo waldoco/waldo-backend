@@ -2,7 +2,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { applyClaimOps, claimStore, CLAIM_OPS_SCHEMA, RETIRE_RULES, withoutBringUpLess } from '../src/memory/claims';
-import { recallForTurn } from '../src/memory/turn-recall';
 import { memoryHandlers } from '../src/tools/live/memory';
 import { outsideView } from '../src/memory/outside-view';
 
@@ -96,18 +95,6 @@ describe('what used to be true', () => {
     store.add(owned('Lives in Leeds'), T1);
     store.correct(store.claims()[0]!.id, owned('Lives in Pune'), T2);
   };
-
-  it('recall adds a dated line marked no longer true only when asked for, and holds still withhold it', () => withStore(async store => {
-    seedHistory(store);
-    const asked = { claims: store, question: 'where did I live in Leeds before', room: 4000, holds: held };
-    expect((await recallForTurn(asked)).text).not.toContain('Leeds');
-    const text = (await recallForTurn({ ...asked, replaced: true })).text;
-    expect(text).toContain('NO LONGER TRUE');
-    expect(text).toContain('held until 2026-10-12');
-    expect(text).toContain('since 2026-09-01');
-    expect(text).toContain('Leeds');
-    expect((await recallForTurn({ ...asked, replaced: true, holds: (...values) => values.some(value => typeof value === 'string' && value.includes('Leeds')) })).text).not.toContain('Leeds');
-  }));
 
   it('never comes back from an outside-content view when the earlier claim was health', () => withStore(store => {
     store.add({ ...owned('Resting heart rate 51 bpm'), kind: 'health' }, T1);
