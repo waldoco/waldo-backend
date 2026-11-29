@@ -12,6 +12,7 @@ import { confirmedBodyPatterns, outsideSafe } from '../memory/outside-view';
 import { requestBook } from '../onboarding/request-book';
 import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds, type WelcomeStage } from '../onboarding/welcome';
 import { getToKnowApplier, startGetToKnow } from '../onboarding/get-to-know';
+import { healthIntakeApplier, healthIntakePending, startHealthIntake } from '../onboarding/health-intake';
 import { onboardingGoal } from '../onboarding/goal';
 import { summaryQuestion } from '../onboarding/summary';
 import { ownerWelcome, setupJoinContext, type OwnerWelcome } from '../onboarding/welcome-sources';
@@ -531,8 +532,8 @@ const healthChartKey = (chart: ConversationHealthChart): string => `${chart.heal
 // The look-up consent grant time the owner look-up was last started for (onboarding/lookup.ts).
 const LOOKUP_STARTED_KEY = 'owner_lookup_started';
 const GET_TO_KNOW_STARTED_KEY = 'get_to_know_started';
-// PROACTIVE_GATE's owner limits on unasked messages (the interrupt book). ONE_LOOP keeps no counts or caps on what Waldo says,
-// so the book is off with that switch: the model judges, and the fences stay.
+const HEALTH_INTAKE_STARTED_KEY = 'health_intake_started';
+const HEALTH_HISTORY_FINISHED = inboxDedupeKey.onboarding('health', 'finished:history');
 // ONE_LOOP's console: failed hops print as they happen, and each run prints one run_end line with its composer phases folded
 // in. A successful hop prints nothing; it stays in the trace table and the OTLP export. Off the switch every hop prints.
 const COMPOSER_TRACES_KEPT = 64;
@@ -552,6 +553,8 @@ export const consoleEntry = (entry: TurnLogEntry, phases: Map<string, Record<str
   }
   return entry.ok ? null : entry;
 };
+// PROACTIVE_GATE's owner limits on unasked messages (the interrupt book). ONE_LOOP keeps no counts or caps on what Waldo says,
+// so the book is off with that switch: the model judges, and the fences stay.
 export const ownerLimitsOn = (env: Readonly<{ PROACTIVE_GATE?: string; ONE_LOOP?: string }>): boolean => env.PROACTIVE_GATE === '1' && env.ONE_LOOP !== '1';
 const LOOKUP_TRACE = 'owner-lookup';
 // The last message row of one chain. Every chain of an owner shares one history store, so the store's own leaf can sit in another chain.
@@ -3784,7 +3787,19 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     if (this.env.ONE_LOOP !== '1') return 0;
     const inbox = this.loopInbox();
-    return inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
+    const added = inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
+    if (inputs.some(input => input.dedupe_key === HEALTH_HISTORY_FINISHED)) await this.startHealthIntake();
+    return added;
+  }
+  // ONE_LOOP: the first read of the owner's health history (onboarding/health-intake.ts), once, when the history upload is
+  // done or skipped and the owner lets a model read their health.
+  private async startHealthIntake(): Promise<void> {
+    const storage = this.ctx.storage, memory = claimStore(storage.sql);
+    const made = storage.transactionSync(() => startHealthIntake({ book: this.jobs(), now: Date.now, surface: 'app', held: heldTopicsOf(memory),
+      readable: () => healthModelUse(storage.kv, Date.now()).readable,
+      started: () => storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, markStarted: at => storage.kv.put(HEALTH_INTAKE_STARTED_KEY, at) }));
+    console.log(JSON.stringify({ hop: 'health_intake_start', ok: true, code: made.code }));
+    if (made.code === 'enqueued') await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
   }
   // The health model-use consent (the consent ledger's health row, contract app/contacts-location.ts), copied here whenever
   // the ledger answers so the run inventory can read it without a round trip.
@@ -3877,6 +3892,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const sql = this.ctx.storage.sql;
     const progress = onboardingProgress(inboxStore(sql, Date.now));
     if (!progress.length || progress.some(row => row.state !== 'done' && row.state !== 'skipped')) return;
+    // The health intake is part of onboarding: the report waits until its job left the lane, however it ended.
+    if (healthIntakePending(this.jobs(), this.ctx.storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null)) return;
     const lastFinished = sql.exec<{ at: number | null }>("SELECT MAX(occurred_at) AS at FROM inbox_facts WHERE kind = 'onboarding' AND json_extract(body, '$.event') = 'finished'").one().at;
     if (lastFinished === null || lastFinished >= runStartedAt) return;
     const memory = claimStore(sql);
@@ -7667,7 +7684,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const client = await google.client('mail', undefined, undefined, account.email) ?? await google.client('calendar', undefined, undefined, account.email);
       return client?.mailFactsPage && client.calendarDelta ? client as never : null;
     };
-    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
+    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}), ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;
