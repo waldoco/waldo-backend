@@ -43,3 +43,12 @@ export const memoryOutbox = (): OutboxPort & Readonly<{ sent: OutboxSend[] }> =>
   const sent: OutboxSend[] = [];
   return { sent, async speak(send) { if (!sent.some(s => s.idempotencyKey === send.idempotencyKey)) sent.push(send); return { queued: true }; } };
 };
+
+// For C: the brain's sync request to the owner's phone (a silent push, or the open socket), asking it to send what it holds
+// now. Kinds name what to sync; never a reading. sent is false when no phone can be reached.
+export type PhoneSyncKind = 'health' | 'device' | 'location' | 'screen_time';
+export type PhoneSyncPort = Readonly<{ request(input: Readonly<{ kinds: readonly PhoneSyncKind[]; reason: string; runId: string }>): Promise<Readonly<{ sent: boolean }>> }>;
+export const memoryPhoneSync = (): PhoneSyncPort & Readonly<{ asked: PhoneSyncKind[][] }> => {
+  const asked: PhoneSyncKind[][] = [];
+  return { asked, async request(input) { asked.push([...input.kinds]); return { sent: true }; } };
+};

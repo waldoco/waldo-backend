@@ -169,3 +169,25 @@ describe('ONE_LOOP direct pushes', () => {
     });
   });
 });
+
+describe('owner question answers', () => {
+  it('an answer resumes the task that waited on it with the answer as the owner\'s steer, once', async () => {
+    const { jobBook, jobCheckpoint } = await import('../src/tasks/jobs');
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('question-resume')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      let n = 0;
+      const book = jobBook(state.storage.sql, { now: Date.now, newId: () => `job${(n += 1).toString().padStart(9, '0')}`, newToken: () => `tok-${n += 1}` });
+      const { job } = book.create({ kind: 'task', profile: 'reader', idempotencyKey: 'question-task', origin: 'loop', surface: 'app', brief: { title: 'Book the venue' } as never, dueAt: Date.now(), deadlineAt: Date.now() + 3_600_000 });
+      state.storage.sql.exec("UPDATE task_jobs SET status = 'awaiting_owner' WHERE id = ?", job.id);
+      expect(await owner.answerWaiter({ kind: 'task', jobId: job.id }, 'q1', 'The 12th works')).toBe('resumed');
+      const row = book.get(job.id)!;
+      expect(row.status).toBe('queued');
+      expect(jobCheckpoint(row).steers?.map(steer => [steer.key, steer.text])).toEqual([['answer:q1', 'The 12th works']]);
+      expect(await owner.answerWaiter({ kind: 'task', jobId: job.id }, 'q1', 'The 12th works')).toBe('steered');
+      expect(jobCheckpoint(book.get(job.id)!).steers).toHaveLength(1);
+      state.storage.sql.exec("UPDATE task_jobs SET status = 'cancelled', settled_at = ? WHERE id = ?", Date.now(), job.id);
+      expect(await owner.answerWaiter({ kind: 'task', jobId: job.id }, 'q2', 'never mind')).toBe('closed');
+    });
+  });
+});

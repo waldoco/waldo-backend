@@ -3767,6 +3767,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     });
     return { state: 'applied', ...outcome };
   }
+  // An answered owner question resumes whoever asked it (decision 20): a task continues its own run with the answer as the
+  // owner's steer, queued now if it waited; a loop run's answer is already in told-today and wakes the loop.
+  async answerWaiter(waiter: Readonly<{ kind: 'task'; jobId: string } | { kind: 'run'; runId: string }>, questionId: string, answer: string): Promise<'resumed' | 'steered' | 'closed' | 'woke'> {
+    if (waiter.kind === 'run') { await this.loopFactsArrived(); return 'woke'; }
+    const state = this.jobs().answered(waiter.jobId, questionId, answer);
+    if (state === 'resumed') await armTaskJobsWake(this.ctx.storage, Date.now());
+    return state;
+  }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
     return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
