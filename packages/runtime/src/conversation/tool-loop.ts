@@ -182,7 +182,7 @@ export async function runToolLoop(input: Readonly<{
   // A fence on the final reply (a stop hook): a reason when the words cross a hard boundary (medication dosing). The first
   // time, the reason goes back to the model through noteForModel and the loop runs one more round; a second fenced reply is
   // withheld and the turn ends with fencedReply instead.
-  replyFence?: (words: string) => Readonly<{ reason: string }> | null;
+  replyFence?: (words: string) => Readonly<{ reason: string }> | null | Promise<Readonly<{ reason: string }> | null>;
   noteForModel?: (note: string) => void;
   fencedReply?: string;
   // Offer the same tool list every round: the list leads the provider's cache prefix, so a change mid-turn re-bills the
@@ -370,7 +370,7 @@ export async function runToolLoop(input: Readonly<{
       if (closeOnMenu && response.tool_calls?.length) input.onCloseCalls?.(response.tool_calls.length);
       const exhausted = exit === 'budget_exhausted' || exit === 'time_exhausted' ? exit : undefined;
       const words = response.text || (exhausted ? unfinishedReply(exhausted, done) : tools.length === 0 ? "I couldn't act on that here, so nothing was done." : '');
-      const fenced = response.text ? input.replyFence?.(response.text) ?? null : null;
+      const fenced = response.text ? await input.replyFence?.(response.text) ?? null : null;
       if (fenced && !replyFenced && input.noteForModel) {
         replyFenced = true;
         input.noteForModel(`[Your reply was not sent. ${fenced.reason}]`);

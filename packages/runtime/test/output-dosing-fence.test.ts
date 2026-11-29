@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { dosingFence } from '../src/delivery-gate/dosing-fence';
+import { dosingFence, lazyDosingFence } from '../src/delivery-gate/dosing-fence';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { loopJobs, zonedMinute } from '../src/tasks/loop-jobs';
@@ -51,6 +51,21 @@ describe('dosing fence', () => {
     expect(dosingFence('Take 1000 mg of Metformin.', { ownerSources })).toMatchObject({ blocked: true });
     // No labels stored: today's behaviour.
     expect(dosingFence('Time for your Metformin 500 mg.')).toMatchObject({ blocked: true });
+  });
+  it('reads the stored labels only for a reply with an otherwise unexplained amount, once, and stays blocked when the read fails', async () => {
+    let reads = 0;
+    const fence = lazyDosingFence([], async () => { reads += 1; return ['Metformin 500 mg']; });
+    await expect(fence('Your calendar is light this afternoon.')).resolves.toEqual({ blocked: false });
+    expect(reads).toBe(0);
+    await expect(fence('Time for your Metformin 500 mg.')).resolves.toEqual({ blocked: false });
+    await expect(fence('Take 400 mg ibuprofen for the headache.')).resolves.toMatchObject({ blocked: true });
+    expect(reads).toBe(1);
+    // The owner's own words this turn clear their amount without a read.
+    let wordsReads = 0;
+    await expect(lazyDosingFence(['I take Metformin 500 mg at night'], async () => { wordsReads += 1; return []; })('Your Metformin 500 mg is due at 9.')).resolves.toEqual({ blocked: false });
+    expect(wordsReads).toBe(0);
+    const failing = lazyDosingFence([], async () => { throw new Error('health plane down'); });
+    await expect(failing('Time for your Metformin 500 mg.')).resolves.toMatchObject({ blocked: true });
   });
   it('names the sentence that carries the dose', () => {
     const check = dosingFence('Good morning. Take 400 mg of magnesium tonight. Calendar is light.');
