@@ -1,0 +1,101 @@
+# Rebuild app brief: live sync, silent push, version handshake, new screens
+
+For the app lane (screens: Suyash; app-to-backend sync: Ashish). Backend contracts live in `packages/contracts/src/app/` and are pinned verbatim like the rest of that directory. Rulings: `docs/planning/REBUILD_RULINGS_2026-11-29.md` decisions 8, 17, 18, 20, 22, 23.
+
+Status of the backend side, branch `claude/rebuild-output-bef594`: the contracts and the backend modules exist and are tested. The HTTP routes and the socket upgrade are not wired yet; they land when the loop session wires `OwnerDO`. Do not ship app code that assumes a route answers until the staging deploy says so.
+
+## 1. Declare what you read
+
+Send `x-waldo-app-contract` on every request, as today. Add the new names when you build each screen:
+
+`health=15,chat=11,approvals=9,auth=2,autonomy=1,controls=27,onboarding=5,activity=1,cards=1,sync=1,screens=1`
+
+The current build pins `health=5,chat=7`. The backend now answers that with a handshake (section 3) instead of serving old shapes silently.
+
+## 2. Live sync while the app is open
+
+- Open one WebSocket to `/v1/app/sync/socket` (`APP_SYNC_SOCKET_PATH`) when the app comes to the foreground, with the same session auth and contract header as any app request. Close it on background.
+- First message from the server: `{ type: 'hello', handshake }` (`appSyncHandshakeV1Schema`).
+- Then `{ type: 'sync', topics, at, seq }`: repeat the reads those topics name (`appSyncTopicV1Schema`: chat, approvals, cards, today, health, form, activity, knows, skills, consent, settings). The socket never carries content, only "read this again".
+- Send `{ type: 'ping' }` every 30 s; the server answers `pong`. Reconnect with backoff (1 s, 2 s, 4 s, capped at 30 s) on close.
+- Send `{ type: 'ack', seq }` after finishing a sync's reads. It is optional now; later the server will use it to resend missed syncs.
+- On reconnect, do one full read of what is on screen. Seq gaps mean you missed a sync.
+
+## 3. Version handshake
+
+`hello.handshake.contracts[]` lists each contract with `app`, `server`, `state` (current, behind, ahead, unknown_to_server) and, when behind, `changes[]` with one line per missing revision. A `summary` of `null` means the backend has no record of what that revision changed. Treat that shape as unknown. When `update_recommended` is true, show an update prompt. The same handshake will be served at `GET /v1/app/sync/handshake` for builds without the socket.
+
+## 4. Silent push while the app is closed
+
+- The backend sends an Expo push with no title, body or sound: `_contentAvailable: true` on iOS, data-only on Android. Its `data` is `{ waldo_sync: 1, topics, seq }` (`appSyncPushDataV1Schema`).
+- At most one every 5 minutes (the topics in between are merged) and at most 48 a day.
+- Handle it in a background task:
+  - iOS: `expo-notifications` background notification handler plus `expo-task-manager`.
+  - Android: a headless task. Read the topics named, then complete within about 25 s.
+- iOS `Info.plist`: `UIBackgroundModes` with `remote-notification`, `fetch` and `processing`. Add `BGTaskSchedulerPermittedIdentifiers` with the app's refresh identifier for `expo-background-task`, which runs a periodic health sync even with no push. Expect iOS to throttle silent pushes; they are a hint, not a guarantee. The periodic task is the floor.
+- Android: no new permission for data messages. `POST_NOTIFICATIONS` is already requested for visible pushes.
+- A token that Expo reports dead is retired by the backend, so re-register the push token on every launch.
+
+### Android
+
+- The silent push reaches Android as an FCM data message through Expo (no notification block). In its handler, enqueue a WorkManager expedited one-time work request that does the reads named in `topics`. Expedited work is required because a data message gives only a few seconds of execution.
+- Register for Health Connect change notifications (changes token) and run the same WorkManager job when a change arrives, so health syncs without a push.
+- Add a periodic WorkManager job (15 min minimum) as the floor, the same role `expo-background-task` plays on iOS.
+- Data messages need no new permission. Battery optimisation can delay them; the periodic job covers that.
+
+## 5. Every synced fact carries its age
+
+Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. Show stale data as stale, for example "as of 2 h ago", instead of as current.
+
+## 6. New screens and their contracts
+
+| Screen | Read | Write |
+|---|---|---|
+| Form view | `appFormViewV1Schema`: Form now, its curve to bedtime, peak and trough windows, Weight by the hour drawn beside it, Recovery, Waldo's one-line note, age | none |
+| Activity log | `appActivityPageV1Schema`: everything Waldo did, said first, or chose not to do, newest first, with reason, live undo and the owner's feedback; page with `?before=` | `appActivityUndoRequestV1Schema` |
+| Cards | the approval cards as today, plus `appQuestionCardV1Schema` (Waldo asked a question; the same run resumes with the answer) | `appQuestionAnswerRequestV1Schema`, `appCardReplyRequestV1Schema` (reply in words to any card). Editing an approval's draft is the existing approvals edit; the backend now records the edit as feedback |
+| What Waldo knows | `appKnowsPageV1Schema`: life-model entries, with health entries by department | `appKnowsEditRequestV1Schema` (correct, confirm, retire, add). The owner's correction wins |
+| Skills | `appSkillsPageV1Schema`, with Waldo's proposed edit beside the current text | `appSkillEditRequestV1Schema` |
+| Consent | `appConsentPageV1Schema`: one onboarding step per source (contacts, location, screen time, long health history), each stating use and retention | `appConsentSetRequestV1Schema`, `appConsentDeleteRequestV1Schema` |
+
+Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep sending them.
+
+## 6b. Onboarding order and the first report
+
+The onboarding steps, in order:
+
+1. Progress per source (`appOnboardingProgressV1Schema`): health history, mail, calendar, look-up, contacts and memory import. Each shows its state and counts, never content.
+2. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
+3. The tour.
+4. The first report (`appFirstReportV1Schema`): a dated snapshot of what Waldo knows at the end of onboarding.
+
+Only the owner's corrections change the first report. Each corrected entry shows "corrected by you". "What Waldo knows" shows the live map, which keeps growing. The existing `constellation_first` push announces the first report.
+
+These come after the core rebuild: the connector-suggestion card, `.md` memory import and the app's contacts permission step.
+
+## 6a. Talk while it works
+
+- The chat stays open and sendable on every surface while background work runs. Nothing blocks on a running task.
+- What is running: `appRunningPageV1Schema` (title, state, one line of progress, whether it can stop). Stop with `appRunningStopRequestV1Schema`. Re-read on an `activity` sync.
+- When a task finishes, the brain tells the owner in chat on the surface they use. The app needs nothing extra beyond the chat sync.
+- Progress over weeks (longevity): `appProgressViewV1Schema`. It holds a band per week and Waldo's words for Form, Recovery, Weight and each health department. It never carries a reading.
+- What Waldo knows: each revision is undoable (`undo_revision`).
+- Form view: Form is one score and one curve covering body, mind and cognition together (owner ruling, 29 Nov). There is no part breakdown. Weight is drawn beside it.
+
+## 7. Contacts and location sharing (with consent)
+
+- Ask only after the consent step for that source is on. The consent step states the use, how long the data is kept, and how to delete it (`how_to_delete`).
+- The shapes for sending contacts and location are the data lane's contracts. Use those; this brief only covers when and how to collect.
+- **Contacts:** `expo-contacts`. iOS needs `NSContactsUsageDescription`; Android needs `READ_CONTACTS`. Send names, phones and emails only; no notes or photos. Resend on change, at most daily.
+- **Location:**
+  - Start with when-in-use plus significant-change updates (`expo-location`).
+  - iOS needs `NSLocationWhenInUseUsageDescription`. If background updates are turned on later, it also needs `NSLocationAlwaysAndWhenInUseUsageDescription` and the `location` background mode.
+  - Android needs `ACCESS_COARSE_LOCATION`, plus `ACCESS_BACKGROUND_LOCATION` if background updates are used.
+  - Send coarse places, not traces.
+- Turning consent off stops collection. Delete removes what is held. Both are backend calls (section 6).
+
+## 8. Open items
+
+- Every new endpoint is rate-limited per owner and answers 429 with `Retry-After`. Back off on it.
+- Route paths for section 6 are fixed when they are wired. The schemas are final for revision 1.
+- Health revisions 8–12 and chat revisions 4–5 have no backend record of what they changed. The handshake reports them as unknown.
