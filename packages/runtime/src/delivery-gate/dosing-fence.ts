@@ -51,3 +51,17 @@ export const dosingFence = (text: string, options: DosingFenceOptions = {}): Dos
   }
   return { blocked: false };
 };
+
+// The fence with the owner's stored labels read only when the fixed sources leave an amount unexplained: most replies carry
+// no amount, so most never read. The read happens at most once per fence, outside any storage transaction; a failed read
+// keeps the reply blocked.
+export const lazyDosingFence = (fixed: readonly string[], labels?: () => Promise<readonly string[]>) => {
+  let stored: Promise<readonly string[] | null> | undefined;
+  return async (text: string): Promise<DosingCheck> => {
+    const first = dosingFence(text, { ownerSources: fixed });
+    if (!first.blocked || !labels) return first;
+    stored ??= labels().catch(() => null);
+    const read = await stored;
+    return read === null ? first : dosingFence(text, { ownerSources: [...fixed, ...read] });
+  };
+};

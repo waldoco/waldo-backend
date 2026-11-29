@@ -5,9 +5,8 @@ import { APPROVAL_PUSH_CATEGORY, pushNotificationSchema, type PushNotification }
 // Expo's push service, which delivers through APNs and FCM. The directory releases only tokens registered under expo.
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 // Each push has a fixed line per trigger and the ids the app opens, never health or email content. An approval push names
-// the approval it opens, which the caller adds; the text never says what it suggests or why. A prep or update push may carry
-// a body code writes in place of its fixed line, naming a meeting by pushTitle and its time (channels/event-briefs.ts
-// prepPushBody, channels/update-sweep.ts updatePushLine). An update push may name the day card it revised.
+// the approval it opens, which the caller adds; the text never says what it suggests or why. An update push may name the
+// day card it revised.
 export const PUSHES = {
   brief: { body: 'Your Daily Brief is ready', data: { trigger: 'brief', variant: 'morning', card_ref: 'card:brief' } },
   approval: { body: 'Waldo has a suggestion for your day', data: { trigger: 'approval' } },

@@ -1,9 +1,11 @@
-import { appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
+import { healthDepartment } from '../memory/claims';
+import { appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Schema, appKnowsHistoryV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
 import { appRunningPageV1Schema, appRunningStopRequestV1Schema } from '../../../contracts/src/app/activity';
 import type { SourceProgress } from '../inbox/onboarding';
 import { healthHistoryProgressV1Schema } from '../../../contracts/src/app/health-history';
 import { claimConfidence, evidenceRefsOf, type Claim } from '../memory/claims';
 import { setByOwner } from '../memory/life-view';
+import type { Revision } from '../memory/revisions';
 import type { OwnerSkills } from '../skills/owner-skills';
 import type { JobRow } from '../tasks/jobs';
 import { isMachine, taskBrief } from '../tasks/jobs';
@@ -19,16 +21,19 @@ export const APP_RUNNING_PATH = '/app/v1/running';
 export const APP_RUNNING_STOP_PATH = '/app/v1/running/stop';
 export const APP_KNOWS_PATH = '/app/v1/knows';
 export const APP_KNOWS_EDIT_PATH = '/app/v1/knows/edit';
+export const APP_KNOWS_HISTORY_PATH = '/app/v1/knows/history';
 export const APP_SKILLS_PATH = '/app/v1/skills';
 export const APP_SKILLS_EDIT_PATH = '/app/v1/skills/edit';
 export const APP_ONBOARDING_PROGRESS_PATH = '/app/v1/onboarding/progress';
 export const APP_FIRST_REPORT_PATH = '/app/v1/onboarding/first-report';
 export const APP_PAUSE_PATH = '/app/v1/pause';
-export const SCREEN_APP_PATHS: readonly string[] = [APP_FORM_PATH, APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH, APP_FIRST_REPORT_PATH, APP_PAUSE_PATH];
+export const SCREEN_APP_PATHS: readonly string[] = [APP_FORM_PATH, APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_KNOWS_HISTORY_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH, APP_FIRST_REPORT_PATH, APP_PAUSE_PATH];
 
 export type ScreenPorts = Readonly<{
   jobs(): Readonly<{ open(): readonly JobRow[]; cancel(id: string, reason: 'owner'): boolean }>;
   claims(): readonly Claim[];
+  // One entry's versions (memory/revisions.ts), null for no such entry; absent where the owner object does not offer it yet.
+  revisions?(id: number): readonly Revision[] | null;
   skills(): OwnerSkills;
   onboarding(): readonly OnboardingRow[];
   healthHistory(): Promise<unknown>;
@@ -60,10 +65,12 @@ const knowsConfidence = (claim: Claim) => {
   return { confidence_level: level, confidence_reason: reason.slice(0, 200),
     evidence: evidenceRefsOf(claim as Parameters<typeof evidenceRefsOf>[0]).map(ref => ({ source: ref.kind, label: ref.label })) };
 };
-export const knowsPage = (claims: readonly Claim[], now: number) => appKnowsPageV1Schema.parse({ next_cursor: null, entries: claims
+export const knowsPage = (claims: readonly Claim[], now: number, revisions?: (id: number) => readonly Revision[] | null) => appKnowsPageV1Schema.parse({ next_cursor: null, entries: claims
   .filter(claim => KIND[claim.kind] !== undefined).slice(0, 200)
-  .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: null, claim: claim.text.slice(0, 2_000) || '(empty)', ...knowsConfidence(claim), confidence: null,
-    last_checked: time(claim.last_seen_at, now), status: claim.retired_at ? 'retired' : 'active', set_by: setByOwner(claim) ? 'owner' : 'waldo', revisions: null })) });
+  .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: KIND[claim.kind] === 'health' ? healthDepartment(claim.department) : null, claim: claim.text.slice(0, 2_000) || '(empty)', ...knowsConfidence(claim), confidence: null,
+    last_checked: time(claim.last_seen_at, now), status: claim.retired_at ? 'retired' : 'active', set_by: setByOwner(claim) ? 'owner' : 'waldo', revisions: revisions?.(claim.id)?.length || null })) });
+export const knowsHistory = (id: string, revisions: readonly Revision[], now: number) => appKnowsHistoryV1Schema.parse({ id, revisions: revisions.slice(-100)
+  .map(row => ({ revision: row.revision, claim: row.text.slice(0, 2_000) || '(empty)', set_by: row.set_by, at: time(row.at, now), current: row.current })) });
 
 // A progress row as the data lane reports it; kinds is the health upload per kind (A18) when it is reported.
 export type OnboardingRow = Readonly<Omit<SourceProgress, 'source'> & { source: string }>;
@@ -94,7 +101,14 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
   };
   if (path === APP_FORM_PATH && get) return formRoute({ ...ports.form(), now: ports.now() });
   if (path === APP_RUNNING_PATH && get) return answer(runningPage(ports.jobs().open()));
-  if (path === APP_KNOWS_PATH && get) return answer(knowsPage(ports.claims(), ports.now()));
+  if (path === APP_KNOWS_PATH && get) return answer(knowsPage(ports.claims(), ports.now(), ports.revisions ? id => ports.revisions?.(id) ?? null : undefined));
+  if (path === APP_KNOWS_HISTORY_PATH && get) {
+    const id = new URL(request.url).searchParams.get('id') ?? '';
+    // Only an entry the knows page lists has a history to open.
+    const shown = /^[1-9]\d{0,15}$/.test(id) && ports.claims().filter(claim => KIND[claim.kind] !== undefined).slice(0, 200).some(claim => String(claim.id) === id);
+    const found = shown ? ports.revisions?.(Number(id)) ?? null : null;
+    return found ? answer(knowsHistory(id, found, ports.now())) : answer({ error: 'not_found' }, 404);
+  }
   if (path === APP_FIRST_REPORT_PATH && get) { const report = ports.firstReport().read(ports.claims(), ports.now()); return report ? answer(report) : answer({ error: 'not_taken_yet' }, 404); }
   if (path === APP_ONBOARDING_PROGRESS_PATH && get) return answer(onboardingPage(ports.onboarding(), await ports.healthHistory().catch(() => null)));
   if (path === APP_SKILLS_PATH && get) return answer(appSkillsPageV1Schema.parse({ skills: ports.skills().all().filter(skill => !skill.retired).slice(0, 100).map(skill => ({

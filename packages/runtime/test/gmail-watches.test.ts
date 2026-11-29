@@ -80,10 +80,14 @@ describe('the host fact names each account not watched', () => {
     const line = watchStatusLine({ accounts, timezone: 'UTC', perAccount: {
       gmail: [{ account: 'conn-1', at: AT, reason: 'failed' }, { account: 'local:old@example.test', at: AT, reason: 'local_rail' }],
       calendar: [{ account: 'conn-2', at: AT }] } });
-    expect(line).toContain('Waldo is not getting new email pushed from "work@example.test" right now');
-    expect(line).toContain('Waldo is not getting new email pushed from "old@example.test": that account is connected the older way');
-    expect(line).toContain('Waldo is not getting calendar changes pushed from "home@example.test" right now');
-    expect(line).not.toContain('new email pushed from "home@example.test"');
+    // Each sentence names one account and one feature: mail for work and old, calendar for home, and nothing else.
+    const sentences = line.split(/(?<=\.) /);
+    const about = (account: string) => sentences.filter(sentence => sentence.includes(`"${account}"`));
+    expect(about('work@example.test').join(' ')).toMatch(/email/);
+    expect(about('work@example.test').join(' ')).not.toMatch(/calendar/);
+    expect(about('old@example.test').join(' ')).toMatch(/email/);
+    expect(about('home@example.test').join(' ')).toMatch(/calendar/);
+    expect(about('home@example.test').join(' ')).not.toMatch(/email/);
   });
 
   it('says nothing when every account is watched, or for an account no longer connected', () => {

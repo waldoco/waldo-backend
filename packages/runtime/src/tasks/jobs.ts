@@ -26,7 +26,9 @@ export type CancelReason = 'owner' | 'forgotten';
 // intervention was Waldo's retired look across the owner's plate; a queued one settles quietly (scheduler/retired-kinds.ts).
 // health_intake is the first read of the owner's health history, once per owner (onboarding/health-intake.ts).
 // get_to_know_you is the first-week read of the owner's own mail, calendar, files and contacts, once per owner.
-export type MachineJob = 'heartbeat' | 'update_sweep' | 'meeting_prep' | 'owner_lookup' | 'intervention' | 'get_to_know_you' | 'health_intake';
+// weekly_review is the weekly review of the life model (memory/weekly-review.ts); constellation_join joins spots into the map
+// (memory/constellation-join.ts); memory_pass learns from the day's conversation (memory/memory-pass.ts).
+export type MachineJob = 'heartbeat' | 'update_sweep' | 'meeting_prep' | 'owner_lookup' | 'intervention' | 'get_to_know_you' | 'health_intake' | 'weekly_review' | 'constellation_join' | 'memory_pass' | 'memory_sources';
 export const MACHINE_ORIGIN = 'machine:';
 export const isMachine = (row: Pick<JobRow, 'origin'>): boolean => row.origin.startsWith(MACHINE_ORIGIN);
 // What a machine job was started on: a digest of its inputs, the scope it holds open (one open job per job and scope), the

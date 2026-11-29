@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import type { DeviceCalendarSnapshotV1 } from '../../contracts/src/app/device-context';
 import { deviceCalendarBook, phoneEventRef } from '../src/channels/device-calendar';
 import { touchesDay, updateBook, type Change } from '../src/channels/update-cards';
-import { withPhoneChanges } from '../src/channels/update-sweep';
 
 // Synthetic phone calendars: made-up names, ids and times.
 const NOW = Date.parse('2026-11-09T06:00:00Z');
@@ -189,16 +188,5 @@ describe('phone calendar snapshots', () => {
     const kept = sql.exec<{ changes: string }>('SELECT changes FROM update_cards').toArray().map(row => JSON.parse(row.changes) as Change[]);
     expect(kept).toEqual([[google]]);
     expect(updates.unfolded('UTC')).not.toContain('Ops review');
-  }));
-
-  it('a phone change a Google change in the same batch names by iCal UID is said once; any other says it may be on Google', () => withBook((book) => {
-    granted(book);
-    book.ingest(snap({ events: [{ ...meeting, ical_uid: 'uid-1@example.test' }, lunch] }), 'a');
-    book.ingest(snap({ events: [] }), 'b');
-    const phone = book.takeChanges();
-    const google: Change = { source: 'calendar', kind: 'cancelled', detail: '{"title":"Ops review"}', ref: 'event:g1', uid: 'uid-1@example.test' };
-    const batch = withPhoneChanges([google], phone);
-    expect(batch.map(change => change.ref)).toEqual(['event:g1', phoneEventRef(DEVICE, '1043')]);
-    expect(JSON.parse(batch[1]!.detail)).toMatchObject({ may_be_on_google: true, title: 'Lunch with team' });
   }));
 });

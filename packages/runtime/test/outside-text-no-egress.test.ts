@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
-import { updateSweepTools } from '../src/channels/update-sweep';
 import { CHILD_READ_TOOLS } from '../src/conversation/subagent';
 import { EGRESS_READ_TOOLS, MACHINE_READER } from '../src/tasks/profiles';
 
@@ -15,8 +14,6 @@ describe('unattended turns on outside text hold no egress reads', () => {
   it.each([
     ['a loop check-back', LOOP_CHECK_BACK_TOOLS],
     ['an outside-text job', OUTSIDE_TEXT_JOB_TOOLS],
-    ['an update sweep apply', updateSweepTools(false)],
-    ['an update sweep apply with source follow-ups', updateSweepTools(true)],
   ])('%s', (_name, tools) => {
     for (const name of EGRESS_READ_TOOLS) expect(tools).not.toContain(name);
   });

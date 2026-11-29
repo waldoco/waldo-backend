@@ -2,7 +2,7 @@ import type { TaskProfile, ToolName } from '@waldo/contracts';
 import { EGRESS_READ_TOOLS } from '../tools/records';
 
 // What each worker profile may call. The brain enforces this on every call a worker sends; the worker never holds a
-// handler or a credential. No profile carries memory, send, approve, delegation or start_task (a worker cannot act for
+// handler or a credential. No profile carries a memory write, send, approve, delegation or start_task (a worker cannot act for
 // the owner or spawn more work), and none carries a turn-only health tool: a worker's checkpoints persist, and the owner's
 // health values must never be stored. The one exception is the health intake's own origin (profiles.ts), whose health reads
 // are never kept in its checkpoint. A reader reads public pages (browse_page) as well as searching for them: research needs
@@ -11,7 +11,7 @@ import { EGRESS_READ_TOOLS } from '../tools/records';
 const READER: readonly ToolName[] = [
   'get_context', 'query_calendar', 'query_availability', 'get_communication', 'search_communication', 'read_thread', 'search_contacts', 'get_tasks',
   'read_drive', 'read_mcp_tool', 'web_search', 'browse_page', 'workspace_list', 'workspace_read', 'workspace_search', 'list_artifacts', 'read_artifact',
-  'read_tool_output',
+  'read_memory', 'read_tool_output',
 ];
 export const MACHINE_READER: readonly ToolName[] = READER.filter((name) => !EGRESS_READ_TOOLS.includes(name));
 // The two halves of a reader. Private data, instructions from outside text and a way out are what exfiltration needs, so a

@@ -3,13 +3,14 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TaskResult } from '@waldo/contracts';
 import { Scheduler } from '../src/scheduler/multiplexer';
-import { RETIRED_MACHINE_JOB, retiredScheduleKind } from '../src/scheduler/retired-kinds';
+import { NIGHTLY_ID } from '../src/channels/episodes';
+import { MEMORY_DAYTIME_ID, RETIRED_MACHINE_JOB, retiredScheduleKind } from '../src/scheduler/retired-kinds';
 import type { Deps } from '../src/seams/deps';
 import { jobBook } from '../src/tasks/jobs';
 import { enqueueMachine } from '../src/tasks/machine';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
-import { FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
+import { FINAL_OUTBOX_DUE_KEY, FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
 import { appSubjectFor } from '../src/channels/app-api';
 import type { TestStorageDO } from './support/worker-entry';
 
@@ -100,6 +101,91 @@ describe('an owner object an older release left a heartbeat in', () => {
         expect((state.storage.kv.get<FinalRecord[]>(FINAL_OUTBOX_KEY) ?? []).filter(record => record.heartbeat)).toEqual([]);
         await owner.alarm();
         expect(state.storage.sql.exec("SELECT id FROM schedule WHERE kind = 'heartbeat'").toArray()).toEqual([]);
+      } finally { await state.storage.deleteAlarm(); }
+    });
+  });
+
+  it('an event-brief sweep row an older release left is deleted when due, with no model call, and its open prep and update jobs are cancelled', async () => {
+    const name = 'retired-brief-sweep-owner';
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+      claimStore(state.storage.sql);
+      ensureSchema(state.storage);
+      state.storage.kv.put('do_name', name);
+      state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC');
+      state.storage.kv.put('timezone_confirmed', true);
+      const now = Date.now();
+      await new Scheduler(state.storage.sql, state.storage, deps(now)).schedule({ id: 'event-brief-sweep', kind: 'pre_activity_spot', payloadRefs: { id: 'event-brief-sweep' }, occurrenceAt: now - 1, dueAt: now - 1, recurrence: { type: 'interval', every_ms: 10 * 60_000, phase_ms: 0 } });
+      let n = 0;
+      const book = jobBook(state.storage.sql, { now: Date.now, newId: () => `job-sweep-${(n += 1)}`, newToken: () => `tok-${n}` });
+      const open = (['meeting_prep', 'update_sweep'] as const).map(job => enqueueMachine(book, { job, scope: 'calendar', key: `${job}:1`, surface: 'app', text: { title: 'Read the calendar', goal: 'Read.', done_when: 'Read.' },
+        items: [{ ref: 'event-1', detail: 'Design review at 09:30' }], now, deadlineAt: now + HALF_HOUR }, []));
+      expect(open.map(made => made.code)).toEqual(['enqueued', 'enqueued']);
+      const models: string[] = [];
+      const answered = globalThis.fetch;
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (!url.startsWith(directory.SUPABASE_PROJECT_URL)) models.push(url);
+        return answered(input, init);
+      });
+      const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+      try {
+        await owner.alarm();
+        expect(state.storage.sql.exec("SELECT id FROM schedule WHERE kind = 'pre_activity_spot'").toArray()).toEqual([]);
+        expect(open.map(made => made.code === 'enqueued' ? book.get(made.job.id)?.status : null)).toEqual(['cancelled', 'cancelled']);
+        expect(state.storage.sql.exec<{ outcome: string }>("SELECT outcome FROM schedule_runs WHERE schedule_id = 'event-brief-sweep'").toArray()).toEqual([{ outcome: 'ok' }]);
+        expect(models).toEqual([]);
+        expect((state.storage.kv.get<FinalRecord[]>(FINAL_OUTBOX_KEY) ?? [])).toEqual([]);
+        await owner.alarm();
+        expect(state.storage.sql.exec("SELECT id FROM schedule WHERE id = 'event-brief-sweep'").toArray()).toEqual([]);
+      } finally { await state.storage.deleteAlarm(); }
+    });
+  });
+
+  it('a daytime memory pass an older release armed is removed when it comes due, with no model call; the nightly row stays', async () => {
+    const name = 'retired-daytime-memory';
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+      claimStore(state.storage.sql);
+      ensureSchema(state.storage);
+      state.storage.kv.put('do_name', name);
+      state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC');
+      state.storage.kv.put('timezone_confirmed', true);
+      const now = Date.now();
+      await new Scheduler(state.storage.sql, state.storage, deps(now)).schedule({ id: MEMORY_DAYTIME_ID, kind: 'dreaming', payloadRefs: { id: MEMORY_DAYTIME_ID }, occurrenceAt: now - 1, dueAt: now - 1, recurrence: null });
+      const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, MEMORY_NIGHTLY_SOURCE_UPDATES: '1' });
+      try {
+        await owner.alarm();
+        expect(state.storage.sql.exec('SELECT id FROM schedule WHERE id = ?', MEMORY_DAYTIME_ID).toArray()).toEqual([]);
+        expect(state.storage.sql.exec("SELECT id FROM schedule WHERE kind = 'dreaming'").toArray()).toEqual([{ id: NIGHTLY_ID }]);
+        const runsTable = state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'background_runs'").one().n > 0;
+        expect(runsTable ? state.storage.sql.exec("SELECT kind FROM background_runs WHERE kind IN ('nightly', 'memory_daytime')").toArray() : []).toEqual([]);
+      } finally { await state.storage.deleteAlarm(); }
+    });
+  });
+
+  it('a check-back an older release queued, part of which already went, ends its run as partly sent, not "not sent"', async () => {
+    const name = 'retired-heartbeat-partly-sent';
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+      claimStore(state.storage.sql);
+      ensureSchema(state.storage);
+      state.storage.kv.put('do_name', name);
+      state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC');
+      state.storage.kv.put('timezone_confirmed', true);
+      const now = Date.now();
+      state.storage.sql.exec('CREATE TABLE IF NOT EXISTS background_runs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT, parent_id TEXT, started_at INTEGER NOT NULL, ended_at INTEGER)');
+      state.storage.sql.exec("INSERT INTO background_runs (id, kind, status, summary, parent_id, started_at, ended_at) VALUES ('run-hb', 'heartbeat', 'running', NULL, NULL, ?, NULL)", now - 60_000);
+      const record = { id: 'hb-partly', trace: 'hb-partly', payload: { chat_id: appSubjectFor(name), text: 'First part.\n\nSecond part.' }, ownerSubject: String(appSubjectFor(name)), doName: name,
+        status: 'pending', dueAt: now - 1, createdAt: now - 60_000, attempts: 1, deliveredParts: 1,
+        heartbeat: { id: 'heartbeat-tick', occurrence: now - 60_000, schedulerRunId: 'sr-1', runId: 'run-hb', loops: [] } } as unknown as FinalRecord;
+      state.storage.kv.put(FINAL_OUTBOX_KEY, [record]);
+      state.storage.kv.put(FINAL_OUTBOX_DUE_KEY, now - 1);
+      const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+      try {
+        await owner.alarm();
+        await vi.waitFor(() => expect(state.storage.sql.exec<{ status: string; summary: string | null }>("SELECT status, summary FROM background_runs WHERE id = 'run-hb'").toArray())
+          .toEqual([{ status: 'failed', summary: 'heartbeat partly sent; the rest was not sent' }]), { timeout: 5_000, interval: 25 });
       } finally { await state.storage.deleteAlarm(); }
     });
   });

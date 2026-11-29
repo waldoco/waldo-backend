@@ -27,6 +27,10 @@ export type ToldTodayPort = Readonly<{ today(zone: string, now: number): Promise
 
 export type OutboxSend = Readonly<{ words: string; idempotencyKey: string; runId: string }>;
 export type OutboxPort = Readonly<{ speak(send: OutboxSend): Promise<Readonly<{ queued: boolean }>> }>;
+// What a loop run says is queued under `loop:<job id>`: Waldo-first, model-written from mail, calendar and memory, so it is
+// sent and copied as unasked and an owner's forget reaches it while it waits.
+export const LOOP_RECORD_PREFIX = 'loop:';
+export const loopRecord = (record: Readonly<{ id: string }>): boolean => record.id.startsWith(LOOP_RECORD_PREFIX);
 
 // Cursors are the fact id strings in arrival order; the stand-in keeps them in memory.
 export const memoryInbox = (facts: InboxFact[] = []): InboxPort & Readonly<{ push(fact: InboxFact): void }> => ({

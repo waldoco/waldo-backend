@@ -163,6 +163,27 @@ describe('ONE_LOOP ingress queue delivery', () => {
   });
 });
 
+describe('ONE_LOOP calendar ingress', () => {
+  it('a Calendar push\'s new facts reach the calendar readers once; a redelivery reaches nothing', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-gcal')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      state.storage.kv.put('do_name', 'one-loop-gcal');
+      state.storage.kv.put('calendar_channels_v1', { 'owner@example.test': { primary: { channelId: 'chan-1', resourceId: 'res-1', expiration: NOW + 86_400_000, connection: null, highest: 0 } } });
+      state.storage.kv.put('inbox_calendar_tokens_v1', { 'owner@example.test|primary': 'sync-1' });
+      const event = { id: 'evt-1', title: 'Design review', start: new Date(NOW + 3_600_000).toISOString(), end: new Date(NOW + 5_400_000).toISOString(), all_day: false, status: 'confirmed', created: new Date(NOW - 86_400_000).toISOString(), etag: 'e1' };
+      const google = { mailFactsPage: async () => { throw new Error('unused'); }, calendarDelta: async () => ({ state: 'delta' as const, sync_token: 'sync-2', events: [event] }) };
+      const landed: unknown[] = [];
+      (owner as unknown as { setup(): unknown }).setup = () => ({ ingressGoogle: async () => google, calendarFactsLanded: async (facts: readonly unknown[]) => { landed.push(...facts); } });
+      const push = (n: number) => ({ v: 1 as const, trace_id: `trace-gcal-0${n}`, do_name: 'one-loop-gcal', source: 'gcal' as const, dedupe_key: `gcal-${n}`, received_at: NOW, payload: { channel_id: 'chan-1', message_number: n } });
+      expect(await owner.appendIngress([push(1)])).toMatchObject({ state: 'applied', facts: 1 });
+      expect(landed).toEqual([expect.objectContaining({ kind: 'calendar', event_id: 'evt-1', change: 'updated', title: 'Design review' })]);
+      expect(await owner.appendIngress([push(2)])).toMatchObject({ state: 'applied', facts: 0 });
+      expect(landed).toHaveLength(1);
+    });
+  });
+});
+
 describe('ONE_LOOP background task results', () => {
   it('a task the brain started comes back as one inbox fact and one wake, read with check_task', async () => {
     const { jobBook } = await import('../src/tasks/jobs');

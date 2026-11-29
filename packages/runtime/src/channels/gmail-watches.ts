@@ -1,6 +1,6 @@
 import { gmailWatchDue, type GmailPushConfig, type GmailWatch, type GmailWatchState } from '../connectors/google-push';
 
-// GOOGLE_REALTIME_TRIAGE: one Gmail watch per connected mail account. Pushes are routed by mailbox through the connections
+// One Gmail watch per connected mail account. Pushes are routed by mailbox through the connections
 // table, which hands this object the account's connection: a push marks just that mailbox to be read. An account held the
 // older way (a raw token here) has no connection row, so it cannot be watched and is read on the poll.
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;

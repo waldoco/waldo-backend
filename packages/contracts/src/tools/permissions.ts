@@ -187,6 +187,8 @@ export const toolNameSchema = z.enum([
   'get_health_baselines',
   // query_health: aggregates over the owner's whole health history, turn-only.
   'query_health',
+  // set_health_baseline: one health department's standing baseline in words, Waldo's read.
+  'set_health_baseline',
   // request_phone_sync: ask the owner's phone to send what it holds now (socket when the app is open, else a silent push).
   'request_phone_sync',
 ]);
@@ -356,6 +358,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'device_day',
     'get_health_baselines',
     'query_health',
+    'set_health_baseline',
     'request_phone_sync',
     'show_chart',
     'show_health_chart',

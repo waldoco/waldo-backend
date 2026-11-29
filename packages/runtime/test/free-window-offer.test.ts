@@ -5,7 +5,6 @@ import { replyApprovalPartV1Schema, replyFreeWindowPartV1Schema } from '../../co
 import { appApprovalParts, approvalDesk } from '../src/channels/approvals';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
 import { appCaller } from '../src/channels/surfaces/app';
-import { triageTools } from '../src/channels/update-sweep';
 import type { GoogleClient } from '../src/connectors/google';
 
 // A free-window offer is an ordinary calendar card the owner approves, labelled by what each answer does to the window; a build
@@ -73,11 +72,4 @@ describe('a free-window offer', () => {
     expect(card!.question!.length).toBeLessThanOrEqual(120);
     expect(card!.question).not.toMatch(/\n/);
   }));
-});
-
-describe('the owner\'s limits hold offers like any card', () => {
-  it('with the budget spent, quiet hours or the cooldown, triage has no card tool to offer with', () => {
-    expect(triageTools(false, true)).toContain('propose_calendar_change');
-    expect(triageTools(false, false)).not.toContain('propose_calendar_change');
-  });
 });

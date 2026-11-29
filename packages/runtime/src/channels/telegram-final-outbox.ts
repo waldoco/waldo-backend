@@ -5,6 +5,7 @@ import type { RunEffectScope } from './run-effect-scope';
 import { TelegramRejection, TELEGRAM_MESSAGE_MAX_CHARS, sendTelegramFinal, splitTelegramText, type TelegramFinalPayload } from './telegram-api';
 import { redactSecretUrls } from './egress-guard';
 import { telegramRichReply } from './rich-format';
+import { loopRecord } from '../tasks/loop-ports';
 
 export const FINAL_OUTBOX_KEY = 'telegram_final_outbox_v1';
 // One report per occurrence: the producer and the scheduler both find a queued report by this id.
@@ -568,9 +569,9 @@ const redactSourceFinalEntries = (kv: Kv, texts: readonly string[], marker: stri
 };
 export const redactMailFollowupEntries = (kv: Kv, texts: readonly string[], marker: string, scope?: RunEffectScope) => redactSourceFinalEntries(kv, texts, marker, scope, row => !!row.mailFollowup);
 export const redactCalendarPrepEntries = (kv: Kv, texts: readonly string[], marker: string, scope?: RunEffectScope) => redactSourceFinalEntries(kv, texts, marker, scope, row => !!row.calendarPrep);
-// Day cards, standing-order reports, heartbeat check-backs and reminder messages are written by the model from the
+// Day cards, standing-order reports, heartbeat check-backs, a loop run's messages and reminder messages are written by the model from the
 // calendar, mail, ledger, memory and conversation, and they can wait here for the owner (WhatsApp outside its window), so
 // owner forget reaches them the same way. A reminder's message is such a copy too: the model writes it from the note and
 // what its read tools find. Only the waiting message is cancelled; the reminder itself is the owner's and stays.
 export const redactJobReportEntries = (kv: Kv, texts: readonly string[], marker: string, scope?: RunEffectScope) => redactSourceFinalEntries(kv, texts, marker, scope,
-  row => !!row.dayCard || !!row.standingOrder || !!row.heartbeat || !!row.reminder || !!row.update || !!row.announcement);
+  row => !!row.dayCard || !!row.standingOrder || !!row.heartbeat || !!row.reminder || !!row.update || !!row.announcement || loopRecord(row));

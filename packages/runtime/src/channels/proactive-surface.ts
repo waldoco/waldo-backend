@@ -3,6 +3,7 @@ import type { AppSend, ScheduledAppDelivery } from './surfaces/app';
 import type { OutboxRoute } from './delivery-routes';
 import { telegramReceipt, tookPart, type CopyOf, type FinalRecord } from './telegram-final-outbox';
 import type { ReadsAs } from '../prompt/update-cards';
+import { loopRecord } from '../tasks/loop-ports';
 
 // Where Waldo's proactive messages go for an owner reachable on the app and on a chat surface: the day cards (the Brief among
 // them), reminders, follow-ups and update cards. The owner chooses in the console; the app is the default. WhatsApp can take
@@ -120,7 +121,7 @@ export type ExpiryFacts = Readonly<{ windowClosed: boolean; quiet: boolean; volu
 export const recordKind = (record: FinalRecord): string =>
   record.id.startsWith(WHATSAPP_COPY_PREFIX) ? 'whatsapp_copy' : record.dayCard ? 'day_card' : record.revision ? 'revision'
     : record.update ? 'update_card' : record.calendarPrep ? 'meeting_prep' : record.mailFollowup ? 'mail_followup'
-      : record.heartbeat ? 'check_back' : record.reminder ? 'reminder' : record.standingOrder ? 'standing_order'
+      : record.heartbeat ? 'check_back' : loopRecord(record) ? 'loop_message' : record.reminder ? 'reminder' : record.standingOrder ? 'standing_order'
         : record.announcement ? 'announcement' : record.scheduleNotice ? 'schedule_notice' : record.healthNotice ? 'health_notice'
           : record.answersOwner ? 'answer' : record.notice ? 'notice' : 'message';
 // A closed code for a record that ended unsent, so those endings can be told apart by cause, kind and hold.
@@ -195,7 +196,7 @@ export const whatsappSubjects = (kv: Pick<Kv, 'get'>): ReadonlySet<string> => ne
 // notice, a mail follow-up, a health note, a check-back on an open loop, news of a new capability, or a copy of one of those the
 // app already has. This is where a message comes from, not what it says, and it picks the door-knock template (whatsapp-window.ts):
 // the reply template says the owner asked.
-const unaskedKind = (record: FinalRecord): boolean => !!(record.mailFollowup || record.update || record.calendarPrep || record.scheduleNotice || record.dayCard || record.healthNotice || record.heartbeat || record.announcement);
+const unaskedKind = (record: FinalRecord): boolean => !!(record.mailFollowup || record.update || record.calendarPrep || record.scheduleNotice || record.dayCard || record.healthNotice || record.heartbeat || record.announcement) || loopRecord(record);
 export const unaskedRecord = (record: FinalRecord): boolean => unaskedKind(record) || record.id.startsWith(WHATSAPP_COPY_PREFIX);
 
 // What a scheduled job queued for one of those numbers: a reminder, a loop's check-back, a mail follow-up, an update card,
@@ -213,7 +214,7 @@ export const ANSWERS_WHERE_ASKED: ReadonlySet<string> = new Set(['whatsapp']);
 // proactive work (an old WhatsApp number, or Telegram once PROACTIVE_OVER_TELEGRAM decides): a scheduled one and, with
 // `notices`, a notice a turn queued there.
 export const waldoFirstWaitingFor = (subjects: ReadonlySet<string>, notices = false) => (record: FinalRecord): boolean =>
-  !!((notices && record.notice) || record.reminder || record.heartbeat || record.mailFollowup || record.update || record.calendarPrep || record.scheduleNotice || record.dayCard || record.standingOrder || record.announcement)
+  !!((notices && record.notice) || loopRecord(record) || record.reminder || record.heartbeat || record.mailFollowup || record.update || record.calendarPrep || record.scheduleNotice || record.dayCard || record.standingOrder || record.announcement)
   && subjects.has(record.ownerSubject) && record.payload.chat_id === Number(record.ownerSubject) && !tookPart(record);
 
 // A day card, an update card or a card's revision that reaches the app through this route links the app message it became,

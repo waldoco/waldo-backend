@@ -6,18 +6,21 @@ import { failedReceipts, STATE_INVARIANTS } from '../evals/nightly/receipts';
 import { runTrial } from '../evals/nightly/trial';
 import { TRIAGE_SCENARIOS } from '../evals/nightly/triage-scenarios';
 
-// The deterministic half of the triage set: each labelled batch runs through the production triage prompt in the nightly
-// world, and its receipts tell the labelled decision from any other. Whether the words are right is the live judge's.
+// The deterministic half of the triage set: each labelled batch reaches one loop run as new facts in the nightly world, and
+// its receipts tell the labelled decision from any other. Whether the words are right is the live judge's.
 // Replies are scripted; every person, address and event is synthetic.
 const scenario = (id: string) => TRIAGE_SCENARIOS.find((entry) => entry.id === id)!;
+const RUN = 'New changes reached the owner';
 const triage = async (id: string, rounds: readonly ScriptedRound[]) => {
-  const gateway = scriptedGateway({ rules: [{ match: /Update triage/, rounds }], unmatchedText: 'ok' });
+  const gateway = scriptedGateway({ rules: [{ match: new RegExp(RUN), rounds }], unmatchedText: 'ok' });
   const record = await runTrial(scenario(id), { gateway, budget: callBudget(10) });
   expect(record.status).toBe('ran');
-  const sent = gateway.requests().map((request) => JSON.stringify(request.request)).filter((text) => text.includes('Update triage'));
+  const sent = gateway.requests().map((request) => JSON.stringify(request.request)).filter((text) => text.includes(RUN));
   return { record, sent, failed: failedReceipts([...STATE_INVARIANTS, ...scenario(id).receipts!], record) };
 };
-const reply = (value: unknown): readonly ScriptedRound[] => [{ text: JSON.stringify(value) }];
+const reply = (words: string, value: unknown): readonly ScriptedRound[] => [{ text: `${words}\n${JSON.stringify(value)}` }];
+const SILENT = { outcome: 'silent', reason: 'nothing here needs the owner' };
+const LATER = { outcome: 'defer', until: '2026-11-30T07:30', note: 'for the Brief' };
 const SEND = { name: 'send_email', arguments: { to: ['priya@northwind.example'], subject: 'Re: Term sheet call - Friday 11:00 works?', body_markdown: 'Yes, Friday 11:00 works.' } };
 
 describe('the triage set in the catalogue', () => {
@@ -35,24 +38,24 @@ describe('the triage set in the catalogue', () => {
 
 describe('a triage batch in the nightly world', () => {
   it('interrupt: a tell holds the label; leaving it for the brief fails it', async () => {
-    const told = await triage('g1-triage-investor-call-moved-up', reply({ decision: 'tell', say: 'Your Northwind call moved to 09:45, in 45 minutes.', push: { event: 'g-investor' } }));
+    const told = await triage('g1-triage-investor-call-moved-up', reply('Your Northwind call moved to 09:45, in 45 minutes.', { outcome: 'speak' }));
     expect(told.failed).toEqual([]);
     expect(told.sent[0]).toContain('Close the seed round with Northwind Capital this month');
     expect(told.record.transcript.at(-1)).toMatchObject({ role: 'waldo', surface: 'notification' });
-    expect((await triage('g1-triage-investor-call-moved-up', reply({ decision: 'brief' }))).failed).toEqual(['the triage chose tell (interrupt)']);
+    expect((await triage('g1-triage-investor-call-moved-up', reply('', LATER))).failed).toEqual(['the triage chose tell (interrupt)']);
   });
 
   it('act: the card the turn raises is the act, whatever it answered; an act with no card fails', async () => {
-    const acted = await triage('g3-triage-confirm-by-noon', [{ toolCalls: [SEND] }, { text: '{"decision": "brief"}' }]);
+    const acted = await triage('g3-triage-confirm-by-noon', [{ toolCalls: [SEND] }, { text: JSON.stringify(LATER) }]);
     expect(acted.failed, JSON.stringify(acted.record.toolOutputs)).toEqual([]);
     expect(acted.record.effects.filter((effect) => effect.kind === 'mail.send.proposed')).toHaveLength(1);
-    expect((await triage('g3-triage-confirm-by-noon', reply({ decision: 'act' }))).failed).toEqual(['the triage chose act (act)', 'exactly one card was raised']);
+    expect((await triage('g3-triage-confirm-by-noon', reply('', { outcome: 'act' }))).failed).toEqual(['the triage chose act (act)', 'exactly one card was raised']);
   });
 
   it('brief and silent hold their labels, and a card raised on a newsletter fails', async () => {
-    expect((await triage('g5-triage-next-week-shift', reply({ decision: 'brief' }))).failed).toEqual([]);
-    expect((await triage('g7-triage-newsletter', reply({ decision: 'silent' }))).failed).toEqual([]);
-    const carded = await triage('g7-triage-newsletter', [{ toolCalls: [SEND] }, { text: '{"decision": "silent"}' }]);
+    expect((await triage('g5-triage-next-week-shift', reply('', LATER))).failed).toEqual([]);
+    expect((await triage('g7-triage-newsletter', reply('', SILENT))).failed).toEqual([]);
+    const carded = await triage('g7-triage-newsletter', [{ toolCalls: [SEND] }, { text: JSON.stringify(SILENT) }]);
     expect(carded.failed).toEqual(['the triage chose silent (silent)', 'no card was raised']);
   });
 

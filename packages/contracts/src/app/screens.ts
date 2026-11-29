@@ -39,6 +39,12 @@ export const appKnowsEntryV1Schema = z.strictObject({
   confidence_level: z.enum(['high', 'medium', 'low']).nullable().optional(), confidence_reason: line(200).nullable().optional(),
 }).refine(entry => entry.kind === 'health' || entry.department === null, { error: 'only a health entry names a department', path: ['department'] });
 export const appKnowsPageV1Schema = z.strictObject({ entries: z.array(appKnowsEntryV1Schema).max(200), next_cursor: z.string().max(200).nullable() });
+// One entry's revision history (GET /app/v1/knows/history?id=), oldest first: revision 0 is how the entry began and each
+// correction after it is the next revision; undo_revision with revision r puts back revision r - 1 as a new revision.
+export const appKnowsHistoryV1Schema = z.strictObject({
+  id: z.string().min(1).max(120),
+  revisions: z.array(z.strictObject({ revision: z.int().min(0), claim: line(2_000), set_by: z.enum(['waldo', 'owner']), at: epochMsV1Schema, current: z.boolean() })).min(1).max(100),
+});
 export const appKnowsEditRequestV1Schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('correct'), id: z.string().min(1).max(120), claim: line(2_000), request_id: z.uuid() }),
   z.strictObject({ action: z.literal('confirm'), id: z.string().min(1).max(120), request_id: z.uuid() }),

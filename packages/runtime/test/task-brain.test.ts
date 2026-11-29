@@ -15,7 +15,7 @@ import { FINISH_TASK } from '../src/tasks/profiles';
 import { runTaskAttempt, type TaskModel } from '../src/tasks/worker-loop';
 import { parkedApplyText } from '../src/tasks/lane';
 import { watchdogJudgeText } from '../src/tasks/watchdog';
-import { MACHINE_READER, TASK_PROFILE_SPECS, unreplayable } from '../src/tasks/profiles';
+import { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, unreplayable } from '../src/tasks/profiles';
 import { CHILD_READ_TOOLS } from '../src/conversation/subagent';
 import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { TOOL_RECORDS } from '../src/tools/records';
@@ -1258,7 +1258,8 @@ describe('task profiles', () => {
     send: names.filter(name => name.startsWith('send_') || name === 'attach_file'),
     approve: ['propose_action', 'raise_approval', 'execute_action', 'propose_calendar_change', 'propose_google_task_change', 'propose_schedule'],
     // read_tool_output is placed with memory, but a worker's handler reads only what its own attempt stored (tasks/brain.ts).
-    memory: [...names.filter(name => TOOL_RECORDS[name].brain === 'memory' && name !== 'read_tool_output'), 'read_memory', 'remember'],
+    // read_memory is a private read a worker may hold (its claims brief points at it); every memory write stays the brain's.
+    memory: [...names.filter(name => TOOL_RECORDS[name].brain === 'memory' && name !== 'read_tool_output'), 'remember'],
     delegation: ['delegate_task', 'use_mac'],
     tasks: ['start_task', 'cancel_task'],
     health: [...names.filter(name => TOOL_RECORDS[name].brain === 'health' || TOOL_RECORDS[name].brain === 'phone'), 'get_health'],
@@ -1276,6 +1277,12 @@ describe('task profiles', () => {
       expect(tools.length, group).toBeGreaterThan(0);
       expect(TASK_PROFILE_SPECS[profile].tools.filter(tool => tools.includes(tool)), `${profile} ∩ ${group}`).toEqual([]);
     }
+  });
+
+  it('read_memory is a private read: a worker holding it and a way out loses the way out under outside instructions, and web never holds it', () => {
+    expect(TASK_PROFILE_SPECS.web.tools).not.toContain('read_memory');
+    expect(holdsPrivateAndEgress(['read_memory', 'web_search'])).toBe(true);
+    expect(TOOL_RECORDS.read_memory.replay.replay).toBe('safe_read');
   });
 
   // A worker pages its stored large reads. A resumed attempt may call it again freely: it is a safe read, so a crash while

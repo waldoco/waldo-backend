@@ -59,4 +59,12 @@ describe('inbox facts', () => {
     expect(inboxFactInputSchema.safeParse({ ...health, body: { ...health.body, signals: ['hrv 42'] } }).success).toBe(false);
     expect(inboxFactInputSchema.safeParse({ ...health, body: { kind: 'tweet' } }).success).toBe(false);
   });
+
+  it('takes an announcement fact as the team\'s copy only, and refuses one with extra fields or oversize copy', () => {
+    const fact = { dedupe_key: 'announcement:ann-1', occurred_at: 1, body: { kind: 'announcement', announcement_id: 'ann-1', title: 'Waldo reads your Oura ring', why: 'Your sleep and readiness can shape the day plan.' } };
+    expect(inboxFactInputSchema.safeParse(fact).success).toBe(true);
+    expect(inboxFactInputSchema.safeParse({ ...fact, body: { ...fact.body, say: 'Tell them now.' } }).success).toBe(false);
+    expect(inboxFactInputSchema.safeParse({ ...fact, body: { ...fact.body, title: 'x'.repeat(121) } }).success).toBe(false);
+    expect(inboxFactInputSchema.safeParse({ ...fact, body: { ...fact.body, announcement_id: '' } }).success).toBe(false);
+  });
 });

@@ -3,13 +3,12 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { SCHEDULE_KINDS } from '@waldo/contracts';
-import { applySchedulePreferences, gateScheduleExecutors, reconcileSchedulePreferences, schedulePreferenceHandlers, schedulePreferences, schedulePreferencesLine } from '../src/channels/schedule-preferences';
+import { applySchedulePreferences, gateScheduleExecutors, LIVE_KINDS, reconcileSchedulePreferences, schedulePreferenceHandlers, schedulePreferences, schedulePreferencesLine } from '../src/channels/schedule-preferences';
 import { armDayCards, dayPlanBook, ownerCardTime } from '../src/channels/day-cards';
 import { loopBook } from '../src/channels/loops';
 import { NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from '../src/channels/episodes';
-import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { DAY_CARDS } from '../src/prompt/day-cards';
-import { MEMORY_DAYTIME_ID } from '../src/memory/consolidator';
+import { MEMORY_DAYTIME_ID } from '../src/scheduler/retired-kinds';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { ensureSchema } from '../src/tracer/schema';
 import type { Deps } from '../src/seams/deps';
@@ -18,6 +17,8 @@ import type { ScheduleExecutors } from '../src/scheduler/multiplexer';
 let sequence = 0;
 const NOW = Date.parse('2026-10-07T02:00:00Z');
 const TZ = 'Asia/Kolkata';
+// The row id the retired event-brief sweep used; no preference arms it now.
+const OLD_BRIEF_SWEEP_ID = 'event-brief-sweep';
 const deps = (): Deps => ({ now: () => NOW, newRunId: () => 'run-fixed', newOutboxId: () => 'out-fixed', sha256Hex: async () => 'sha-fixed' });
 const withOwner = <T>(work: (ctx: ReturnType<typeof build>) => Promise<T>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`sched-prefs-${sequence++}`)), async (_i, state) => {
@@ -35,7 +36,7 @@ const build = (state: DurableObjectState) => {
     enabled: prefs.enabled('daily_brief'), quiet: () => false }, card, time, false);
   const [tool] = schedulePreferenceHandlers(prefs, () => ctx, cardTime);
   const call = (args: unknown) => (tool!.handle as (input: unknown) => Promise<unknown>)(tool!.schema.parse(args));
-  const ids = () => [NIGHTLY_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].filter((id) => scheduler.read(id) !== null);
+  const ids = () => [NIGHTLY_ID, OLD_BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].filter((id) => scheduler.read(id) !== null);
   return { scheduler, loops, prefs, plans, ctx, call, ids };
 };
 
@@ -45,7 +46,7 @@ describe('schedule preferences', () => {
       expect(Object.values(prefs.all()).every(Boolean)).toBe(true);
       expect(Object.keys(prefs.all())).toEqual([...SCHEDULE_KINDS]);
       await applySchedulePreferences(prefs.all(), ctx);
-      expect(ids().sort()).toEqual([NIGHTLY_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].sort());
+      expect(ids().sort()).toEqual([NIGHTLY_ID, ...DAY_CARDS.map((card) => card.id)].sort());
     });
   });
 
@@ -53,12 +54,12 @@ describe('schedule preferences', () => {
     await withOwner(async ({ prefs, ctx, call, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       const armed = ids();
-      await call({ action: 'off', kind: 'heartbeat' });
+      // heartbeat is retired: turning it off answers so and changes nothing.
+      expect(await call({ action: 'off', kind: 'heartbeat' })).toMatchObject({ ok: true, data: { said: 'That one is retired; nothing changed.' } });
       expect(ids()).toEqual(armed);
       expect(ids()).toContain(NIGHTLY_ID);
       await call({ action: 'off', kind: 'daily_brief' });
       expect(ids().some((id) => id.startsWith('card:'))).toBe(false);
-      await call({ action: 'off', kind: 'event_briefs' });
       await call({ action: 'off', kind: 'nightly' });
       expect(ids()).toEqual([]);
       const line = schedulePreferencesLine(prefs.all());
@@ -86,9 +87,9 @@ describe('schedule preferences', () => {
       expect(ids()).toEqual([NIGHTLY_ID]);
       await call({ action: 'reset' });
       expect(Object.values(prefs.all()).every(Boolean)).toBe(true);
-      expect(ids().length).toBe(2 + DAY_CARDS.length);
+      expect(ids().length).toBe(1 + DAY_CARDS.length);
       await applySchedulePreferences(prefs.all(), ctx);
-      expect(ids().length).toBe(2 + DAY_CARDS.length);
+      expect(ids().length).toBe(1 + DAY_CARDS.length);
     });
   });
 
@@ -107,6 +108,26 @@ describe('schedule preferences', () => {
     });
   });
 
+  it('event briefs are retired like heartbeat: on or off answers so, arms and cancels nothing, and the owner is not offered them', async () => {
+    await withOwner(async ({ scheduler, prefs, ctx, call, ids }) => {
+      await applySchedulePreferences(prefs.all(), ctx);
+      const armed = ids();
+      for (const action of ['off', 'on'] as const) {
+        expect(await call({ action, kind: 'event_briefs' })).toMatchObject({ ok: true, data: { said: 'That one is retired; nothing changed.' } });
+        expect(ids()).toEqual(armed);
+      }
+      expect(scheduler.read(OLD_BRIEF_SWEEP_ID)).toBeNull();
+      expect(LIVE_KINDS).not.toContain('event_briefs');
+      expect(schedulePreferencesLine(prefs.all())).not.toContain('event_briefs');
+      // An old off value no longer gates a sweep row an older release left: the row reaches its own executor, the retired drain.
+      prefs.set('event_briefs', false);
+      await scheduler.schedule({ id: OLD_BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: OLD_BRIEF_SWEEP_ID }, occurrenceAt: NOW, dueAt: NOW, recurrence: { type: 'interval', every_ms: 600_000, phase_ms: 0 } });
+      const ran: string[] = [];
+      await scheduler.dispatchDue(gateScheduleExecutors({ pre_activity_spot: async (entry: { id: string }) => { ran.push(entry.id); } } as ScheduleExecutors, prefs, scheduler, () => 'drop'));
+      expect(ran).toEqual([OLD_BRIEF_SWEEP_ID]);
+    });
+  });
+
   it('on and off need a kind', async () => {
     await withOwner(async ({ call }) => {
       expect(await call({ action: 'off' })).toMatchObject({ ok: false, code: 'invalid_args' });
@@ -118,7 +139,6 @@ describe('schedule preferences survive an interrupt between the save and the can
   const KIND_CASES = [
     { kind: 'daily_brief', id: DAY_CARDS[1]!.id, sched: 'brief', recurrence: null },
     { kind: 'nightly', id: NIGHTLY_ID, sched: 'dreaming', recurrence: { type: 'interval', every_ms: 86_400_000, phase_ms: 0 } },
-    { kind: 'event_briefs', id: BRIEF_SWEEP_ID, sched: 'pre_activity_spot', recurrence: { type: 'interval', every_ms: 600_000, phase_ms: 0 } },
   ] as const;
   for (const c of KIND_CASES) {
     it(`does not run a due ${c.kind} entry that the owner already turned off, and clears it`, async () => {
@@ -165,13 +185,12 @@ describe('schedule preferences survive an interrupt between the save and the can
   });
 
   it('startup reconcile cancels every entry of a kind that is off and arms nothing it should not', async () => {
-    await withOwner(async ({ scheduler, prefs, ctx, ids }) => {
+    await withOwner(async ({ prefs, ctx, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       prefs.set('daily_brief', false);
       await reconcileSchedulePreferences(prefs.all(), ctx);
       expect(ids().some((id) => id.startsWith('card:'))).toBe(false);
       expect(ids()).toContain(NIGHTLY_ID);
-      expect(scheduler.read(BRIEF_SWEEP_ID)).not.toBeNull();
     });
   });
 
@@ -219,59 +238,6 @@ describe('the owner sets the Brief or the Close time in chat', () => {
       const prefs = schedulePreferences(state.storage.sql, loopBook(state.storage.sql, { newId: () => 'l1', now: () => NOW }));
       const [tool] = schedulePreferenceHandlers(prefs, () => ({ scheduler: new Scheduler(state.storage.sql, manualAlarmStorage(state.storage), deps()), plans: dayPlanBook(state.storage.sql), timezone: TZ, now: NOW }));
       expect(await (tool!.handle as (input: unknown) => Promise<unknown>)(tool!.schema.parse({ action: 'time', card: 'brief', time: '07:10' }))).toMatchObject({ ok: false, code: 'rejected' });
-    });
-  });
-});
-
-// SEPARATE_TOGGLES: each owner-facing toggle gates only what its label says. The brief sweep carries the update cards as well
-// as the notes before events, so turning those notes off stops meeting prep and leaves the sweep armed for the updates.
-describe('with the toggles separate, notes before events off leaves the update sweep running', () => {
-  const machine = () => { const cancelled: string[] = []; return { cancelled, cancelMachine: (job: string) => { cancelled.push(job); } }; };
-
-  it('golden: turning notes before events off cancels meeting prep only; the sweep stays armed', async () => {
-    await withOwner(async ({ prefs, ctx, ids }) => {
-      const jobs = machine();
-      const separate = { ...ctx, cancelMachine: jobs.cancelMachine, sweepCarriesUpdates: true } as Parameters<typeof applySchedulePreferences>[1];
-      await applySchedulePreferences(prefs.all(), separate);
-      prefs.set('event_briefs', false);
-      await applySchedulePreferences(prefs.all(), separate, 'event_briefs');
-      expect(ids()).toContain(BRIEF_SWEEP_ID);
-      expect(jobs.cancelled).toEqual(['meeting_prep']);
-      expect(schedulePreferencesLine(prefs.all())).toContain('event_briefs (prep notes before events) off');
-    });
-  });
-
-  it('a due sweep still runs with notes before events off, and startup reconcile keeps it', async () => {
-    await withOwner(async ({ scheduler, prefs, ctx }) => {
-      const jobs = machine();
-      prefs.set('event_briefs', false);
-      await scheduler.schedule({ id: BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: BRIEF_SWEEP_ID }, occurrenceAt: NOW, dueAt: NOW, recurrence: { type: 'interval', every_ms: 600_000, phase_ms: 0 } });
-      await reconcileSchedulePreferences(prefs.all(), { ...ctx, cancelMachine: jobs.cancelMachine, sweepCarriesUpdates: true } as Parameters<typeof reconcileSchedulePreferences>[1]);
-      expect(scheduler.read(BRIEF_SWEEP_ID)).not.toBeNull();
-      expect(jobs.cancelled).toEqual(['meeting_prep']);
-      const ran: string[] = [];
-      await scheduler.dispatchDue(gateScheduleExecutors({ pre_activity_spot: async (entry: { id: string }) => { ran.push(entry.id); } } as ScheduleExecutors, prefs, scheduler, undefined, undefined, true));
-      expect(ran).toEqual([BRIEF_SWEEP_ID]);
-    });
-  });
-
-  it('a zone not yet confirmed still drops the sweep, as before', async () => {
-    await withOwner(async ({ scheduler, prefs }) => {
-      await scheduler.schedule({ id: BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: BRIEF_SWEEP_ID }, occurrenceAt: NOW, dueAt: NOW, recurrence: { type: 'interval', every_ms: 600_000, phase_ms: 0 } });
-      const ran: string[] = [];
-      await scheduler.dispatchDue(gateScheduleExecutors({ pre_activity_spot: async (entry: { id: string }) => { ran.push(entry.id); } } as ScheduleExecutors, prefs, scheduler, kind => kind === 'event_briefs' ? 'drop' : false, undefined, true));
-      expect([ran, scheduler.read(BRIEF_SWEEP_ID)]).toEqual([[], null]);
-    });
-  });
-
-  it('with the switch off, notes before events off still cancels the whole sweep, as today', async () => {
-    await withOwner(async ({ prefs, ctx, ids }) => {
-      const jobs = machine();
-      await applySchedulePreferences(prefs.all(), ctx);
-      prefs.set('event_briefs', false);
-      await applySchedulePreferences(prefs.all(), { ...ctx, cancelMachine: jobs.cancelMachine } as Parameters<typeof applySchedulePreferences>[1], 'event_briefs');
-      expect(ids()).not.toContain(BRIEF_SWEEP_ID);
-      expect(jobs.cancelled).toEqual(['update_sweep', 'meeting_prep']);
     });
   });
 });

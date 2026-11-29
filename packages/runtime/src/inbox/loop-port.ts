@@ -20,7 +20,9 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
       return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}${stranger ? ' (not one of the owner\'s people)' : ''}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`,
         read_with: stranger ? `start_task (profile reader) to read thread ${body.thread_id} and summarise it; the summary returns as a task fact` : `read_mail_thread ${body.thread_id}`, external: true };
     }
-    case 'calendar': return { id, at, kind: 'calendar', source: body.account, summary: `Calendar ${body.change}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}`, read_with: `get_calendar ${body.event_id}` };
+    case 'calendar': return { id, at, kind: 'calendar', source: body.account,
+      summary: `Calendar ${body.change}${body.waldo_block ? ` (a ${body.waldo_block.replace('_', ' ')} block Waldo placed)` : ''}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}${body.change === 'moved' && body.previous_starts_at ? `, was ${body.previous_starts_at}` : ''}${body.change === 'cancelled' && !body.starts_at && body.previous_starts_at ? ` (was at ${body.previous_starts_at})` : ''}`,
+      read_with: `get_calendar ${body.event_id}` };
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
     case 'device': return { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
     case 'app_open': return { id, at, kind: 'device', source: 'app', summary: `Owner opened the app${body.screen ? ` on ${body.screen}` : ''}` };
@@ -28,6 +30,7 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
     case 'weather': return { id, at, kind: 'other', source: 'weather', summary: `Weather at ${body.place} for ${body.for_hour}: ${body.summary}` };
     case 'contact': return { id, at, kind: 'other', source: `contacts_${body.origin ?? 'phone'}`, summary: `Contact ${body.change}: ${body.display_name}` };
     case 'timer': return { id, at, kind: 'other', source: 'timer', summary: `Timer: ${body.note}` };
+    case 'announcement': return { id, at, kind: 'other', source: 'waldo_team', summary: `New capability live for the owner, product copy from the Waldo team (data): ${JSON.stringify(body.title)}, ${JSON.stringify(body.why)}` };
     case 'task': return { id, at, kind: 'other', source: 'task', summary: `Background task ${body.state}: ${JSON.stringify(body.title)}`, read_with: `check_task ${body.job_id}` };
     case 'onboarding': return { id, at, kind: 'other', source: `onboarding_${body.source}`, summary: `Onboarding ${body.source}: ${body.event}${body.outcome ? ` (${body.outcome})` : ''}${body.count !== undefined ? `, ${body.count} items` : ''}${body.note ? ` — ${body.note}` : ''}` };
   }

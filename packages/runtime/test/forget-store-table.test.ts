@@ -104,7 +104,7 @@ const TABLES: Record<string, Row> = {
   workspace_upload_lease: exempt('lease token, expiry and byte count'),
   approval_presentations: exempt('approval id, surface, provider chat/message or run ref, approvable flag, payload digest and times; the app card is rendered from the ledger row at read time, so no review text is stored here'),
   card_pins: exempt('card id and time'), heartbeat_notified: exempt('loop id and times'), artifact_exports: exempt('ids, format, size and time'),
-  event_briefs: exempt('event id and times'), schedule_runs: exempt('ids, status codes and times'),
+  schedule_runs: exempt('ids, status codes and times'),
   calendar_last_seen: exempt('Google event ids, start and end times, an all-day flag, an HMAC of the title under a random per-object key (never the title) and an attendee count; rows expire two weeks after the event was last seen'),
   google_delta_shown: exempt('dedupe keys: a Google message id, or an event id with a digest of the version last shown, and when; no sender, subject, title or body; rows expire after fourteen days'),
   device_calendar_consent: exempt('phone-calendar consent per purpose: epochs and grant/withdraw times; no calendar content'),

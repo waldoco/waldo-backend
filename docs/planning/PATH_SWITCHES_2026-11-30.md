@@ -47,7 +47,7 @@ The rulings doc's "57 path switches" has no list behind it. This file is the lis
 | `WHATS_NEW` | 0 | 1 | `src/channels/owner-do.ts:3974`, `src/channels/owner-do.ts:7214`, `src/channels/owner-do.ts:7229` | What's-new block. Already off under ONE_LOOP. Replaced by `whats_new_since` and the new-events section. |
 | `WORKOUT_WAKE` | 0 | 1 | `src/channels/app-api.ts:56`, `src/channels/app-api.ts:326`, `src/channels/owner-do.ts:2202`, `src/channels/owner-do.ts:6597` +1 | Workout-landed wake. Replaced by health_landed facts waking the loop. |
 
-## 2. Capability switches: stay (97)
+## 2. Capability switches: stay (96)
 
 Each turns one capability on in either path (a tool, a surface, an app feature, a delivery detail). The one loop does not replace them; they are cleaned up only by their own owners. [inference] Where a capability is used only by an old-path run (for example a push named for the update sweep), it is listed in section 1 instead.
 
@@ -100,8 +100,7 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `MEDICATIONS` | 0 | 1 | `src/channels/owner-do.ts:4875` |
 | `MEMORY_BODY_PATTERNS` | 0 | 1 | `src/channels/owner-do.ts:6494` |
 | `MEMORY_CLAIM_CONTROLS` | 0 | 1 | `src/channels/owner-do.ts:2297` |
-| `MEMORY_DAYTIME_CONSOLIDATOR` | 0 | 1 | `src/channels/owner-do.ts:6553` |
-| `MEMORY_NIGHTLY_SOURCE_UPDATES` | 0 | 1 | `src/channels/owner-do.ts:6534`, `src/channels/owner-do.ts:6553` |
+| `MEMORY_NIGHTLY_SOURCE_UPDATES` | 0 | 1 | `src/channels/owner-do.ts` (the nightly pass) |
 | `MEMORY_OUTCOME_LEARNING` | 0 | 1 | `src/channels/owner-do.ts:6047`, `src/channels/owner-do.ts:6079`, `src/channels/owner-do.ts:6490` |
 | `MEMORY_OUTSIDE_NOTES` | 0 | 1 | `src/channels/owner-do.ts:5510`, `src/memory/semantic-recall.ts:216`, `src/memory/semantic-recall.ts:217` |
 | `MEMORY_USED_SHOWN` | 0 | 1 | `src/channels/owner-do.ts:2342`, `src/channels/owner-do.ts:5981` |

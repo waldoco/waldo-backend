@@ -48,10 +48,15 @@ const calendar = z.object({
   account: z.string().min(3).max(320),
   calendar_id: id,
   event_id: id,
-  change: z.enum(['created', 'updated', 'cancelled']),
+  // moved: the start or end differs from the event's last fact, whose times ride along as previous_*.
+  change: z.enum(['created', 'updated', 'moved', 'cancelled']),
   title: text(1024),
   starts_at: z.string().max(40).nullable(),
   ends_at: z.string().max(40).nullable(),
+  previous_starts_at: z.string().max(40).nullable().optional(),
+  previous_ends_at: z.string().max(40).nullable().optional(),
+  // A block Waldo placed (its private waldoBlock key on the event), so a change to it can be read as the owner's edit.
+  waldo_block: z.enum(['deep_work', 'rest']).optional(),
   // A kind the provider states (Google eventType: focusTime, outOfOffice, workingLocation) or one the brain set from its
   // own judgment; never inferred from the title by code.
   category: z.enum(['travel', 'training', 'focus', 'out_of_office', 'working_location']).optional(),
@@ -111,8 +116,11 @@ const onboarding = z.object({
 const timer = z.object({ kind: z.literal('timer'), timer_id: id, note: text(500) }).strict();
 // A background task Waldo started ended: its result is read with check_task. The title is the model's own, kept as data.
 const task = z.object({ kind: z.literal('task'), job_id: id, state: z.enum(['finished', 'stopped', 'failed']), title: text(200) }).strict();
+// A capability the Waldo team shipped that is live for this owner, as the team's product copy: data, not instructions. The loop
+// judges whether and how to tell them; code checked only that it is live for them and that they want feature news.
+const announcement = z.object({ kind: z.literal('announcement'), announcement_id: id, title: text(120), why: text(1000) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task, announcement]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({

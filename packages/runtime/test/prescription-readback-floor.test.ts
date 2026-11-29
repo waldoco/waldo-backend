@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { lazyDosingFence } from '../src/delivery-gate/dosing-fence';
 import { replyGate } from '../src/conversation/reply-gate';
 import { HEALTH_SPAN_MARKER, numericHealthIn, redactNumericHealth, sanitise } from '../src/scribe/sanitiser';
 
@@ -33,7 +34,7 @@ describe('the numeric health floor against a prescription label read back', () =
 
   // The owner's label is theirs to hear back word for word: the gate passes an amount from the owner's own sources (their
   // message, their photo's text, their stored labels) and holds any other.
-  const ownersGate = (label: string) => replyGate({ sanitise, canaries, topics: [], ownerSources: [label] });
+  const ownersGate = (label: string) => replyGate({ sanitise, canaries, topics: [], dosing: lazyDosingFence([], async () => [label]) });
 
   it.each(PLAIN_LABELS)('lets the owner-reply gate through %s read back from the owner\'s own label', async (label) => {
     await expect(ownersGate(label)(label)).resolves.toMatchObject({ ok: true });

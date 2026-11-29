@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { appKnowsHealthDepartmentV1Schema } from '../../../contracts/src/app/screens';
 import type { ClaimStore } from '../memory/claims';
+import { setHealthBaseline } from '../memory/health-baselines';
 import { numericHealthIn, numericHealthInValue } from '../scribe/sanitiser';
 import type { JobBook } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
@@ -16,7 +18,7 @@ const PROPOSALS_MAX = 60;
 
 const GOAL = [
   'Read the owner\'s health history for the first time, so Waldo knows their body and mind the way a good coach would after a long first conversation.',
-  'Explore with query_health (aggregate by week, day of week or hour over the whole history; by day up to 400 days per call; compare two metrics with a lag) and get_health_baselines. Look across every department the data covers: sleep, heart and recovery, activity and movement, body composition, breathing and oxygen, nutrition, mind (mindful minutes and anything else that speaks to stress or mood).',
+  `Explore with query_health (aggregate by week, day of week or hour over the whole history; by day up to 400 days per call; compare two metrics with a lag) and get_health_baselines. Look across every health department the data covers, filing each finding under the one it belongs to: ${appKnowsHealthDepartmentV1Schema.options.join(', ')}.`,
   `For each department with data, propose with ${HEALTH_INTAKE_PROPOSAL}: a baseline in words (what is usual for them and how steady it is), patterns (trends, day-of-week rhythm, what moves with what and with what lag, anomalies and when they happened), and open questions worth asking the owner. Each proposal says how sure you are and why, and points at the queries it rests on.`,
   'Never write a number that is a reading: no values, ranges, averages or percentages of the owner\'s body. Say "lower than their usual", "rising since spring", "shorter on Sundays". Dates and day names are fine. A department with too little data gets an open question, not a guess.',
 ].join('\n');
@@ -24,7 +26,7 @@ const DONE = `Finish with your proposals (up to ${PROPOSALS_MAX}, the most telli
 
 const evidenceSchema = z.strictObject({ ref: z.string().trim().min(1).max(256), label: z.string().trim().min(1).max(200) });
 export const healthIntakeProposalSchema = z.strictObject({
-  department: z.string().trim().min(1).max(60),
+  department: appKnowsHealthDepartmentV1Schema,
   area: z.enum(['body', 'mind']),
   entry: z.enum(['baseline', 'pattern', 'question']),
   text: z.string().trim().min(1).max(600),
@@ -32,7 +34,7 @@ export const healthIntakeProposalSchema = z.strictObject({
   confidence_reason: z.string().trim().min(1).max(300),
   evidence: z.array(evidenceSchema).max(10).default([]),
 });
-const KIND = { baseline: 'health', pattern: 'pattern', question: 'followup' } as const;
+const KIND = { pattern: 'pattern', question: 'followup' } as const;
 
 export type HealthIntakeStart = MachineEnqueued | Readonly<{ code: 'started' | 'health_off' }>;
 export type HealthIntakeDeps = Readonly<{
@@ -64,8 +66,10 @@ export const healthIntakePending = (book: Pick<JobBook, 'openMachine'>, started:
 
 export type HealthIntakeApplierDeps = Readonly<{ claims: ClaimStore; now(): number; transaction<T>(work: () => T): T }>;
 
-// Each valid proposal becomes one inferred claim, once: a text already held is not written again, and a proposal that names a
-// reading (in its text, reason or a pointer's label) is dropped.
+// A baseline becomes its department's standing baseline (memory/health-baselines.ts), which an owner's own baseline outranks.
+// Every other valid proposal becomes one inferred claim filed under its department, once: a text already held is not written
+// again, and a proposal that names a reading (in its text, reason or a pointer's label) is dropped. With the owner's health
+// memory off, nothing is kept.
 export const healthIntakeApplier = (deps: HealthIntakeApplierDeps): MachineHandler => ({
   decidesOnEmpty: true,
   apply: async (_row, result, io) => {
@@ -73,11 +77,14 @@ export const healthIntakeApplier = (deps: HealthIntakeApplierDeps): MachineHandl
     const proposals = result.proposals.filter(proposal => proposal.tool === HEALTH_INTAKE_PROPOSAL).slice(0, PROPOSALS_MAX)
       .flatMap(proposal => { const parsed = healthIntakeProposalSchema.safeParse(proposal.args); return parsed.success && !numericHealthInValue(parsed.data) ? [parsed.data] : []; });
     deps.transaction(() => {
+      if (deps.claims.keepsHealth?.() === false) { io.settle(); return; }
+      for (const entry of proposals.filter(proposal => proposal.entry === 'baseline'))
+        setHealthBaseline(deps.claims, { department: entry.department, text: entry.text, confidence: entry.confidence, confidenceReason: entry.confidence_reason, evidence: entry.evidence, source: 'first read of the owner\'s health history' }, at);
       const held = new Set([...deps.claims.claims(), ...deps.claims.claims('promoted')].map(claim => claim.text));
-      for (const entry of proposals) {
-        const text = `${entry.department}: ${entry.text}`;
+      for (const entry of proposals.filter(proposal => proposal.entry !== 'baseline')) {
+        const text = entry.text;
         if (held.has(text) || numericHealthIn(text)) continue;
-        deps.claims.add({ kind: KIND[entry.entry], text, source: 'inferred', evidence: 'first read of the owner\'s health history', origin: 'health_intake', area: entry.area,
+        deps.claims.add({ kind: KIND[entry.entry as 'pattern' | 'question'], text, source: 'inferred', evidence: 'first read of the owner\'s health history', origin: 'health_intake', area: entry.area, department: entry.department,
           evidence_refs: entry.evidence.map(ref => ({ kind: 'health' as const, ref: ref.ref, label: ref.label })) }, at);
         const written = deps.claims.claims().find(claim => claim.text === text && claim.created_at === at);
         if (written) deps.claims.setConfidence(written.id, entry.confidence, entry.confidence_reason);
