@@ -1483,16 +1483,18 @@ it('an iMessage-only owner\'s morning brief goes out on iMessage and counts as s
   await runInDurableObject(w.ownerStub, async (_i, state) => expect(sent(state)).toBeTruthy());
 });
 
-// An iMessage-only owner's runtime arms their own scheduled work (memory, the event sweep), as a WhatsApp-only
-// owner's runtime does. The event sweep needs a Google grant. An owner who also has the app keeps the native-chat rule: an
-// iMessage turn arms nothing for them.
+// An iMessage-only owner's runtime arms their own scheduled work (memory), as a WhatsApp-only owner's runtime does, and
+// no retired event sweep even with a Google grant. An owner who also has the app keeps the native-chat rule: an iMessage
+// turn arms nothing for them.
 const armedKinds = (w: Awaited<ReturnType<typeof world>>) => runInDurableObject(w.ownerStub, async (_i, state) =>
   state.storage.sql.exec<{ kind: string }>("SELECT kind FROM schedule WHERE status = 'armed' ORDER BY kind").toArray().map((row) => row.kind));
 it('an iMessage-only owner\'s first turn arms their own scheduled work', async () => {
   const w = await world();
   await runInDurableObject(w.ownerStub, async (_i, state) => { await state.storage.put('google:accounts', MAIL_ONLY_GOOGLE); });
   await afterOneReply(w);
-  expect(await armedKinds(w)).toEqual(expect.arrayContaining(['dreaming', 'pre_activity_spot']));
+  const armed = await armedKinds(w);
+  expect(armed).toEqual(expect.arrayContaining(['dreaming']));
+  expect(armed).not.toContain('pre_activity_spot');
   await clearOwnerAlarm(w.ownerStub);
 });
 

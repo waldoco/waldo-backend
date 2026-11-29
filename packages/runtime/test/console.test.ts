@@ -375,10 +375,12 @@ describe('owner console', () => {
     expect(sessionCookie(new Request('https://x/console'))).toBeNull();
   });
 
-  it('shows every live scheduled behavior with its state and a reset, leaves the retired one out, and parses the schedule actions', () => {
+  it('shows every live scheduled behavior with its state and a reset, leaves the retired ones out, and parses the schedule actions', () => {
     const html = renderConsole({ ...SAMPLE_CONSOLE_VIEW, schedules: { ...SAMPLE_CONSOLE_VIEW.schedules, nightly: false, heartbeat: false } }, 'day');
     expect(html).toContain('Scheduled behaviors');
-    expect(html).toContain('prep notes before events: <b>on</b>');
+    expect(html).toContain('mail and calendar follow-ups: <b>on</b>');
+    expect(html).not.toContain('prep notes before events');
+    expect(html).not.toContain('name="id" value="event_briefs"');
     expect(html).toContain('name="value" value="on"><span>');
     expect(html).toContain('name="id" value="nightly"');
     expect(html).not.toContain('name="id" value="heartbeat"');

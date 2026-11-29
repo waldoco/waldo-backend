@@ -5,7 +5,7 @@ import { calendarChannelsBook, ensureCalendarWatches } from '../src/channels/cal
 import { verifyCalendarChannel, type CalendarWatch } from '../src/connectors/google-push';
 import type { CalendarListItem } from '../src/connectors/google';
 
-// GOOGLE_REALTIME_TRIAGE: one push channel per calendar the owner reads, each renewed on its own. Every id is synthetic.
+// One push channel per calendar the owner reads, each renewed on its own. Every id is synthetic.
 const kv = () => { const map = new Map<string, unknown>(); return { get: <T>(key: string) => map.get(key) as T | undefined, put: (key: string, value: unknown) => { map.set(key, value); }, delete: (key: string) => map.delete(key), map }; };
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const SECRET = 'router-secret-fixture-0000000000';

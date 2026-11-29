@@ -2,7 +2,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
-import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { episodeIndex } from '../src/channels/episodes';
 import { traceBook } from '../src/channels/harness';
 import { reminderBook } from '../src/channels/reminders';
@@ -34,6 +33,8 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 const OWNER_ID = '3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
 const ownerHex = OWNER_ID.replaceAll('-', '');
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
+// The row an older release armed for the retired event-brief sweep; it drains as a retired kind when due.
+const OLD_BRIEF_SWEEP_ID = 'event-brief-sweep';
 
 type Authority = 'current' | 'revoked' | 'outage';
 const wire = { authority: 'current' as Authority, presence: 'current' as 'current' | 'revoked', asked: [] as string[], other: [] as string[], telegramSent: [] as { chat_id: number; text: string }[] };
@@ -82,7 +83,7 @@ const driveAlarm = async (name: string, identity: Identity) => {
     // The interval's phase sits on the due occurrence, so no later occurrence has come due yet whatever the wall clock reads.
     const sweepAt = Date.now() - 60_000;
     if (identity.sweepDue) await state.storage.put('google:accounts', MAIL_ONLY_GOOGLE);
-    if (identity.sweepDue) await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: BRIEF_SWEEP_ID }, occurrenceAt: sweepAt, dueAt: sweepAt, recurrence: { type: 'interval', every_ms: 10 * 60_000, phase_ms: sweepAt % (10 * 60_000) } });
+    if (identity.sweepDue) await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: OLD_BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: OLD_BRIEF_SWEEP_ID }, occurrenceAt: sweepAt, dueAt: sweepAt, recurrence: { type: 'interval', every_ms: 10 * 60_000, phase_ms: sweepAt % (10 * 60_000) } });
     if (identity.telegram) state.storage.kv.put('telegram_subject', '7');
     if (identity.telegramUnlinked) state.storage.kv.put('telegram_unlinked', true);
     if (identity.app === 'own') state.storage.kv.put('app_subject', String(appSubjectFor(name)));
@@ -110,8 +111,8 @@ const driveAlarm = async (name: string, identity: Identity) => {
         due: state.storage.sql.exec<{ status: string; attempts: number }>("SELECT status, attempts FROM schedule WHERE id = ?", reminder.id).toArray(),
         queuedOnTelegram: ((await state.storage.get<{ payload: { chat_id: number } }[]>('telegram_final_outbox_v1')) ?? []).map(row => row.payload.chat_id),
         held: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM trace_log WHERE hop = 'scheduled_admission'").one().n,
-        sweep: state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE id = ?", BRIEF_SWEEP_ID).toArray().map(row => row.status),
-        sweepRuns: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?", BRIEF_SWEEP_ID).one().n,
+        sweep: state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE id = ?", OLD_BRIEF_SWEEP_ID).toArray().map(row => row.status),
+        sweepRuns: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?", OLD_BRIEF_SWEEP_ID).one().n,
         dropped: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM trace_log WHERE hop IN ('scheduled_drop', 'scheduled_hold')").one().n,
         outcomes: state.storage.sql.exec<{ outcome: string }>("SELECT outcome FROM schedule_runs WHERE schedule_id = ?", reminder.id).toArray().map(row => row.outcome),
         episodes: episodeIndex(state.storage.sql).since(0, 100_000).map(({ speaker, text }) => ({ speaker, text })),
@@ -203,9 +204,9 @@ describe('scheduled reminders for a Telegram-linked owner', () => {
     expect(outcome.outcomes).toEqual(['ok']);
   });
 
-  it('runs the event-brief sweep for an owner who also uses the app, with no hold for a time zone the app has not confirmed', async () => {
+  it('deletes an event-brief sweep row an older release left, for an owner who also uses the app, with no hold for a time zone the app has not confirmed', async () => {
     const outcome = await driveAlarm('telegram-linked-app-sweep', { telegram: true, app: 'own', sweepDue: true });
-    expect(outcome).toMatchObject({ sweep: ['armed'], sweepRuns: 1, dropped: 0 });
+    expect(outcome).toMatchObject({ sweep: [], sweepRuns: 1, dropped: 0 });
   });
 
   it.each([['none'], ['foreign']] as const)('keeps the reminder on Telegram while the owner has no app binding of their own (%s)', async app => {
@@ -216,7 +217,7 @@ describe('scheduled reminders for a Telegram-linked owner', () => {
     expect(outcome.queuedOnTelegram).toEqual([7]);
   });
 
-  it.each([['revoked', false], ['outage', true]] as const)('holds the whole scheduled pass when the directory says %s: no reminder anywhere, no event-brief sweep, and only an outage asks again', async (authority, asksAgain) => {
+  it.each([['revoked', false], ['outage', true]] as const)('holds the whole scheduled pass when the directory says %s: no reminder anywhere, the old event-brief sweep row untouched, and only an outage asks again', async (authority, asksAgain) => {
     wire.authority = authority;
     const outcome = await driveAlarm(`telegram-linked-authority-${authority}`, { telegram: true, app: 'own', sweepDue: true });
     expect(outcome).toMatchObject({ transcript: [], queuedOnTelegram: [], due: [{ status: 'armed', attempts: 0 }], outcomes: [], sweep: ['armed'], sweepRuns: 0 });

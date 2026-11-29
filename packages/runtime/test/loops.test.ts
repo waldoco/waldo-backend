@@ -3,7 +3,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { isQuiet, loopBook, loopHandlers, loopsSection, proactivityLine, storedProactivity } from '../src/channels/loops';
 import { updateBook } from '../src/channels/update-cards';
-import { updateCardPrompt } from '../src/prompt/update-cards';
 
 let sequence = 0;
 const withSql = <T>(fn: (sql: SqlStorage) => T) =>
@@ -140,7 +139,7 @@ describe('proactivity', () => {
 });
 
 describe('update card feedback', () => {
-  it('records owner ratings on sent cards only and feeds them to the next update prompt', async () => {
+  it('records owner ratings on sent cards only', async () => {
     await withSql((sql) => {
       const updates = updateBook(sql);
       const sent = updates.record('2026-09-24', 1, [{ source: 'calendar', kind: 'cancelled', detail: 'standup' }], 'Standup is off, you have 10-11 free.');
@@ -149,9 +148,6 @@ describe('update card feedback', () => {
       expect(updates.rate(held, 'not useful')).toBe(false);
       const feedback = updates.feedback();
       expect(feedback).toBe('- useful: Standup is off, you have 10-11 free.');
-      const prompt = updateCardPrompt('2026-09-24T10:00', { changes: '- x', ledger: '', feedback, volume: 'high' });
-      expect(prompt).toContain('<feedback>\n- useful: Standup is off');
-      expect(prompt).toContain('also share smaller changes');
     });
   });
 });

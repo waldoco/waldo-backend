@@ -3,11 +3,11 @@ import { env, runInDurableObject } from 'cloudflare:test';
 import { SCHEDULE_KINDS } from '@waldo/contracts';
 import { applyDayPlan, armDayCards, dayPlanBook, defaultPlan } from '../src/channels/day-cards';
 import { NIGHTLY_ID } from '../src/channels/episodes';
-import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { reminderBook, reminderHandlers, unreadableRemindersLine } from '../src/channels/reminders';
 import { applySchedulePreferences, reconcileSchedulePreferences } from '../src/channels/schedule-preferences';
 import { standingOrderBook, standingOrderHandlers, standingOrdersPrompt } from '../src/channels/standing-orders';
 import { DAY_CARDS } from '../src/prompt/day-cards';
+import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { Scheduler, UnreadableScheduleRowError } from '../src/scheduler/multiplexer';
 import type { Deps } from '../src/seams/deps';
 
@@ -133,7 +133,7 @@ describe('reading one id whose row this Worker cannot read', () => {
     await runInDurableObject(freshStub(), async (_instance, state) => {
       const { sql } = state.storage;
       const scheduler = new Scheduler(sql, state.storage, at(now));
-      const unreadable = [[NIGHTLY_ID, 'dreaming'], [BRIEF_SWEEP_ID, 'pre_activity_spot'], [DAY_CARDS[0]!.id, 'brief']] as const;
+      const unreadable = [[NIGHTLY_ID, 'dreaming'], [HEALTH_TRIGGER_ID, 'patrol'], [DAY_CARDS[0]!.id, 'brief']] as const;
       for (const [id, kind] of unreadable) plantUnknownKind(sql, id, now + 60 * MINUTE, kind, RESHAPED);
       const readableCard = DAY_CARDS[1]!.id;
       await scheduler.schedule({ id: readableCard, kind: 'brief', occurrenceAt: now + 60 * MINUTE, dueAt: now + 60 * MINUTE, payloadRefs: { id: readableCard }, recurrence: null });

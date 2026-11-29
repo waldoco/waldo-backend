@@ -12,7 +12,7 @@ import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { memoryHandlers } from '../src/tools/live/memory';
 import { messagingSystemPrompt, VOICE_VERSION, voiceVersion, type SurfacePresentation } from '../src/prompt/messaging-behavior';
-import { CALENDAR_PREP_FORMAT } from '../src/channels/event-briefs';
+import { HEALTH_NOTICE_FORMAT } from '../src/health/trigger';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { TURN_CONTEXT_HEADER } from '../src/prompt/turn-prompt';
 import { ownerTyped } from './helpers/owner-typed';
@@ -213,7 +213,7 @@ it.each([false, true])('background decisions send the stable behaviour text as t
     const args: Parameters<typeof createOwnerResponder> = [v2 ? { openaiApiKey: 'fixture', promptV2: true } : 'fixture'];
     args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = clock; args[10] = gateway;
     const responder = createOwnerResponder(...args);
-    const decide = (id: string) => responder.prompt(id, 'owner', '[Meeting prep decision] Aisle seat on the flight?', time, 'telegram', [], async () => undefined, CALENDAR_PREP_FORMAT);
+    const decide = (id: string) => responder.prompt(id, 'owner', '[Health notice decision] Aisle seat on the flight?', time, 'telegram', [], async () => undefined, HEALTH_NOTICE_FORMAT);
     await decide('decision-1');
     minute += 9;
     await decide('decision-2');
@@ -221,7 +221,7 @@ it.each([false, true])('background decisions send the stable behaviour text as t
     expect(sent).toHaveLength(2);
     expect(sent[0]!.system).toBe(messagingSystemPrompt([], undefined, { v2 }));
     expect(sent[1]!.system).toBe(sent[0]!.system);
-    expect(sent[0]!.message.startsWith('[Meeting prep decision] Aisle seat on the flight?\n\n' + TURN_CONTEXT_HEADER)).toBe(true);
+    expect(sent[0]!.message.startsWith('[Health notice decision] Aisle seat on the flight?\n\n' + TURN_CONTEXT_HEADER)).toBe(true);
     expect(sent[0]!.message).toContain('at 06:53');
     expect(sent[1]!.message).toContain('at 07:02');
     expect(sent[0]!.message).toContain('Prefers aisle seats');

@@ -4,7 +4,7 @@ import type { McpGoogleResolution } from '../tools/live/mcp';
 import type { CalendarPushBook } from './calendar-push';
 import { capCalendars, readableCalendars, type CalendarSet } from './calendar-set';
 
-// GOOGLE_REALTIME_TRIAGE: one push channel per calendar the owner reads on each connected account, each started, renewed and
+// One push channel per calendar the owner reads on each connected account, each started, renewed and
 // backed off on its own. The channel's stored row names its account, so a push marks just that calendar to be read; a
 // calendar Google will not watch waits out the backoff and is read on the poll meanwhile.
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): unknown }>;

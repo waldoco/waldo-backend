@@ -8,14 +8,13 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INTERRUPTS_KEY } from '../src/channels/interruptions';
 import { APP_ACT_WITHOUT_ASKING_RECEIPTS_V1, APP_PROACTIVE_SURFACE_RECEIPTS_V1, appControlProjectionV1Schema } from '../../contracts/src/app/controls';
-import type { CalendarChange, CalendarItem } from '../src/connectors/google';
+import type { CalendarItem } from '../src/connectors/google';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { appSubjectFor } from '../src/channels/app-api';
 import { consoleAccess } from '../src/channels/console';
 import { CONTROL_ACTION_PATH } from '../src/channels/dashboard-control-actions';
 import { CONTROLS_PATH } from '../src/channels/dashboard-controls';
 import { cardDeliveries, dayPlanBook } from '../src/channels/day-cards';
-import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { traceBook } from '../src/channels/harness';
 import { loopBook } from '../src/channels/loops';
 import { loopJobs } from '../src/tasks/loop-jobs';
@@ -24,7 +23,6 @@ import { PROACTIVE_SURFACE_KEY, WHATSAPP_COPY_PREFIX } from '../src/channels/pro
 import { reminderBook } from '../src/channels/reminders';
 import { standingOrderBook } from '../src/channels/standing-orders';
 import { FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
-import { updateBook } from '../src/channels/update-cards';
 import { bindWhatsAppNumber, releaseWhatsAppOutbox } from '../src/channels/whatsapp-window';
 import type { OutboxRoute } from '../src/channels/delivery-routes';
 import type { TelegramFinalOutbox } from '../src/channels/telegram-final-outbox';
@@ -33,19 +31,17 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
-import { reportMachineJobs } from './helpers/machine-jobs';
 
 const CARD_TEXT = 'Your morning is clear until noon.';
 const UPDATE_TEXT = 'Your 10:30 moved to 11:00.';
-const PREP_TEXT = 'Design review at 09:30. Bring the onboarding mocks; Pat is listed.';
 const REMINDER_TEXT = 'Time to call Sam.';
 const ORDER_TEXT = 'Rain after 4 pm; the forecast changed since this morning.';
 const LOOP_TEXT = 'The invoice has not gone out yet. Want me to draft it?';
-const fixture = vi.hoisted(() => ({ event: null as CalendarItem | null, changes: [] as CalendarChange[], reminderText: null as string | null }));
+const fixture = vi.hoisted(() => ({ event: null as CalendarItem | null, reminderText: null as string | null }));
 vi.mock('../src/connectors/google', async load => {
   const original = await load<typeof import('../src/connectors/google')>();
   return { ...original, googleClient: (_app: unknown, _tokens: unknown, _fetch: unknown, _health: unknown, account: unknown) => ({
-    account, events: async () => fixture.event ? [fixture.event] : [], newMail: async () => [], changedEvents: async () => fixture.changes, event: async () => fixture.event,
+    account, events: async () => fixture.event ? [fixture.event] : [], newMail: async () => [], changedEvents: async () => [], event: async () => fixture.event,
     calendarPage: async () => ({ events: fixture.event ? [fixture.event] : [], next_page_token: null, fetched_count: 1, account, observed_at: new Date().toISOString() }),
   }) };
 });
@@ -56,8 +52,6 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const format = request.request.response_format?.name;
     const text = format === 'task_source_scope' ? '{"decision":"retain","sources":[]}'
       : format === 'claim_ops' ? JSON.stringify({ add: [], corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null })
-      : content.includes('[Meeting prep decision') ? JSON.stringify({ kind: 'notify', text: PREP_TEXT })
-      : content.includes('[Update check') ? UPDATE_TEXT
       : content.includes('[Scheduled card') ? CARD_TEXT
       : content.includes('[Reminder due now') ? fixture.reminderText ?? REMINDER_TEXT
       : content.includes('[Standing order due now') ? ORDER_TEXT
@@ -81,7 +75,7 @@ const whatsapp = { WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_P
 const wire = { presence: true as boolean | 'outage', hint: 'linked' as 'linked' | 'not_linked' | 'outage', whatsapp: [] as string[], to: [] as string[], telegram: [] as string[], wamid: 0, pushes: [] as string[], expo: 'ok' as 'ok' | 'fails' | 'no_device' };
 
 beforeEach(() => {
-  fixture.event = null; fixture.changes = []; fixture.reminderText = null;
+  fixture.event = null; fixture.reminderText = null;
   wire.presence = true; wire.hint = 'linked'; wire.whatsapp = []; wire.to = []; wire.telegram = []; wire.wamid = 0; wire.pushes = []; wire.expo = 'ok';
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -154,7 +148,7 @@ const withOwner = async (name: string, run: (owner: Owner, state: DurableObjectS
         scopes: ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly'] }]);
       const owner = new OwnerDO(state, { ...env, ...directory, ...whatsapp, TELEGRAM_BOT_TOKEN: telegram ? '7:synthetic-fixture' : undefined, OPENAI_API_KEY: 'synthetic-fixture',
         WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret',
-        MAIL_SOURCE_FOLLOWUPS: '1', CALENDAR_GROUNDED_PREP: '1', ...extra }) as unknown as Owner;
+        MAIL_SOURCE_FOLLOWUPS: '1', ...extra }) as unknown as Owner;
       for (const [channel, on] of [['app', app], ['whatsapp', bound], ['telegram', telegram]] as const) if (on) await owner.setup(channel).ready;
       state.storage.sql.exec('DELETE FROM schedule');
       wire.whatsapp = []; wire.telegram = [];
@@ -168,8 +162,6 @@ const dueBrief = async (state: DurableObjectState) => {
   dayPlanBook(state.storage.sql).save(DAY, { card: 'card:brief', time: '00:00', reason: 'planned' });
   await scheduler(state).schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
 };
-const dueSweep = (state: DurableObjectState) => scheduler(state).schedule({ id: BRIEF_SWEEP_ID, kind: 'pre_activity_spot',
-  payloadRefs: { id: BRIEF_SWEEP_ID }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: { type: 'interval', every_ms: 10 * 60_000, phase_ms: 0 } });
 const dueReminder = (state: DurableObjectState) => reminderBook(state.storage.sql, scheduler(state), { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'rem-1')
   .set({ note: 'call Sam', at: new Date(Date.now() - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
 // A daily order set an hour ago for half an hour ago, so its first run is due now.
@@ -254,25 +246,6 @@ describe('WhatsApp only', { timeout: 20_000 }, () => {
     }, { surface: 'whatsapp' });
   });
 
-  it('an update card goes to WhatsApp while meeting prep is on for the app', async () => {
-    await withOwner('surface-whatsapp-update', async (owner, state, ctx) => {
-      dayPlanBook(state.storage.sql).sent(DAY, 'card:brief');
-      updateBook(state.storage.sql).mark('calendar_since', AT - 3_600_000);
-      fixture.changes = [{ id: 'event-1', title: 'Changed event', status: 'confirmed', start: `${DAY}T11:00:00Z`, end: `${DAY}T11:30:00Z`, all_day: false, description: '', etag: 'r2',
-        created: new Date(AT - 86_400_000).toISOString() } as CalendarChange];
-      await dueSweep(state);
-      await schedulePass(owner, state);
-      // The sweep wrote a reader job; its worker reports (stood in for here), the next pass queues the card, and the outbox
-      // sends it to WhatsApp.
-      expect(reportMachineJobs(state.storage.sql)).toHaveLength(1);
-      await schedulePass(owner, state);
-      await outboxPass(owner, state, ctx);
-      expect(wire.whatsapp).toHaveLength(1);
-      expect(wire.whatsapp[0]!.startsWith(`text:${UPDATE_TEXT}`)).toBe(true);
-      expect(await said(owner, ctx)).toEqual([]);
-    }, { surface: 'whatsapp' });
-  });
-
   it('a reminder waits in the outbox for WhatsApp and is delivered there, settled as sent', async () => {
     await withOwner('surface-whatsapp-reminder', async (owner, state, ctx) => {
       const reminder = await dueReminder(state);
@@ -324,14 +297,9 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
 
   it('an update card from the outbox reaches the app and WhatsApp gets one copy', async () => {
     await withOwner('surface-both-update', async (owner, state, ctx) => {
-      dayPlanBook(state.storage.sql).sent(DAY, 'card:brief');
-      updateBook(state.storage.sql).mark('calendar_since', AT - 3_600_000);
-      fixture.changes = [{ id: 'event-1', title: 'Changed event', status: 'confirmed', start: `${DAY}T11:00:00Z`, end: `${DAY}T11:30:00Z`, all_day: false, description: '', etag: 'r2',
-        created: new Date(AT - 86_400_000).toISOString() } as CalendarChange];
-      await dueSweep(state);
-      await schedulePass(owner, state);
-      expect(reportMachineJobs(state.storage.sql)).toHaveLength(1);
-      await schedulePass(owner, state);
+      const app = (owner as unknown as { setup(channel: 'app'): { finalOutbox: TelegramFinalOutbox } }).setup('app');
+      await app.finalOutbox.enqueue({ id: 'update:1', trace: 'update:1', payload: { chat_id: ctx.appSubject, text: UPDATE_TEXT }, ownerSubject: String(ctx.appSubject),
+        doName: ctx.name, update: { recordId: 1 } });
       const update = outbox(state).find(record => record.update)!;
       expect(update.payload.chat_id).toBe(ctx.appSubject);
       await outboxPass(owner, state, ctx);
@@ -401,19 +369,6 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
       expect(copies(state)[0]!.payload.text).toBe(LOOKUP_TEXT);
       await settled({ ...record, id: 'welcome:job-1' });
       expect(copies(state)).toHaveLength(1);
-    }, { surface: 'both' });
-  });
-
-  it('meeting prep reaches the app chat only', async () => {
-    await withOwner('surface-both-prep', async (owner, state, ctx) => {
-      fixture.event = { id: 'event-1', title: 'Design review', status: 'confirmed', start: `${DAY}T09:30:00Z`, end: `${DAY}T10:00:00Z`, all_day: false,
-        description: 'Bring the onboarding mocks.', attendee_names: ['Pat'], attendees: 3, etag: 'r1' } as CalendarItem;
-      await dueSweep(state);
-      await schedulePass(owner, state);
-      for (let pass = 0; pass < 2; pass += 1) await outboxPass(owner, state, ctx);
-      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: PREP_TEXT }]);
-      expect(copies(state)).toEqual([]);
-      expect(wire.whatsapp).toEqual([]);
     }, { surface: 'both' });
   });
 

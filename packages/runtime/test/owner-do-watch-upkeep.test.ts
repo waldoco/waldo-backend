@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { appSubjectFor } from '../src/channels/app-api';
 import { calendarPushBook } from '../src/channels/calendar-push';
 import { calendarChannelsBook } from '../src/channels/calendar-watches';
-import { armBriefSweep, BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { gmailWatchesBook } from '../src/channels/gmail-watches';
 import { GOOGLE_FINISH_PATH } from '../src/channels/google-oauth';
 import { FINAL_OUTBOX_KEY } from '../src/channels/telegram-final-outbox';
@@ -13,8 +12,6 @@ import { WATCH_UPKEEP_ID } from '../src/channels/watch-upkeep';
 import { startConsent, type ConsentFlow } from '../src/connectors/google-consent';
 import { CALENDAR_WATCH_URL, verifyCalendarChannel } from '../src/connectors/google-push';
 import { armAlarm } from '../src/scheduler/alarm-slot';
-import { Scheduler } from '../src/scheduler/multiplexer';
-import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
@@ -28,6 +25,8 @@ const EMAIL = 'owner@example.test';
 const OWNER_ID = '4a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const START = Date.parse('2030-11-04T09:00:00Z');
+// The row id the retired event-brief sweep used; nothing arms it now.
+const OLD_BRIEF_SWEEP_ID = 'event-brief-sweep';
 const ALL_OFF = ['daily_brief', 'event_briefs', 'nightly', 'heartbeat'];
 const CONFIG = { TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC',
   GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret', WALDO_ROUTER_HMAC_SECRET: 'router-secret-fixture-0000000000',
@@ -166,7 +165,7 @@ const codes = (world: World, hop: string) => world.lines(hop).map(({ json }) => 
 const primaryOnly = () => [{ id: EMAIL, title: EMAIL, access_role: 'owner', primary: true, selected: true, hidden: false }];
 
 describe('Gmail and Calendar watch upkeep', () => {
-  it('with event briefs off, a new grant starts both watches on the first scheduler pass, within a second of connecting', async () => {
+  it('a new grant starts both watches on the first scheduler pass, within a second of connecting', async () => {
     edge.calendars = primaryOnly();
     await world('upkeep-briefs-off', { off: ['event_briefs'] }, async w => {
       await w.connect('conn-1', [...MAIL, CALENDAR]);
@@ -180,7 +179,7 @@ describe('Gmail and Calendar watch upkeep', () => {
       expect(codes(w, 'calendar_watch')).toEqual(['calendar_watches:accounts=1:started=1:failed=0:stopped=0']);
       // Logs carry the hop, outcome, code and time only.
       for (const { raw } of [...w.lines('gmail_watch'), ...w.lines('calendar_watch')]) expect(raw).not.toMatch(/@|conn-|example|history/);
-      expect(w.row(BRIEF_SWEEP_ID), 'the owner\'s choice stands: no event-brief sweep').toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID), 'no event-brief sweep').toBeNull();
       expect(w.row(WATCH_UPKEEP_ID)).toMatchObject({ status: 'armed', due_at: expect.any(Number) });
       expect(w.row(WATCH_UPKEEP_ID)!.due_at, 'the next check is an hour on').toBeGreaterThanOrEqual(connected + HOUR);
     });
@@ -203,10 +202,10 @@ describe('Gmail and Calendar watch upkeep', () => {
       for (let n = 0; n < 6; n++) if (await w.pass() === null) break;
       expect(w.watches('gmail_watch')).toEqual(['conn-1']);
       expect(w.watches('calendar_watch')).toEqual(['conn-1']);
-      // The proactive gates are unchanged: the sweep a Telegram build armed is dropped, nothing is queued or sent.
+      // The proactive gates are unchanged: nothing is queued or sent.
       expect(w.lines('brief_sweep')).toEqual([]);
       expect(w.lines('event_brief')).toEqual([]);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(w.outbox()).toEqual([]);
       expect(edge.sends, 'nothing after the connect notice').toEqual(afterConnect);
     });
@@ -233,7 +232,7 @@ describe('Gmail and Calendar watch upkeep', () => {
       for (let n = 0; n < 2 && w.watches('gmail_watch').length === 0; n++) await w.pass();
       expect(w.watches('gmail_watch')).toEqual(['conn-1']);
       expect(w.watches('calendar_watch')).toEqual(['conn-1']);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(w.outbox()).toEqual([]);
       expect(edge.models).toBe(0);
     });
@@ -333,7 +332,7 @@ describe('Gmail and Calendar watch upkeep', () => {
     await world('upkeep-owner-controls', {}, async w => {
       await w.connect('conn-1', [...MAIL, CALENDAR]);
       const runtime = w.owner.setup('telegram');
-      expect(await runtime.act({ action: 'schedule.set', id: 'event_briefs', value: 'off' })).toEqual(APP_SCHEDULE_RECEIPTS_V1.off);
+      expect(await runtime.act({ action: 'schedule.set', id: 'daily_brief', value: 'off' })).toEqual(APP_SCHEDULE_RECEIPTS_V1.off);
       expect(w.row(WATCH_UPKEEP_ID)).toMatchObject({ status: 'armed' });
       expect(await runtime.act({ action: 'proactivity.set', value: '00:00|23:59|low' })).toBe(true);
       expect(await runtime.act({ action: 'schedule.reset' })).toBe(true);
@@ -411,47 +410,39 @@ describe('every calendar the owner reads, on every account', () => {
   });
 });
 
-describe('the brief sweep follows the Google grant', () => {
+describe('nothing arms the retired event-brief sweep', () => {
   // The wakes a day the armed recurring schedule asks for, read from each entry's own recurrence.
   const wakesPerDay = (w: World) => w.state.storage.sql.exec<{ id: string; recurrence: string | null }>("SELECT id, recurrence_json AS recurrence FROM schedule WHERE status = 'armed'").toArray()
     .reduce((n, row) => { const r = row.recurrence ? JSON.parse(row.recurrence) as { type: string; every_ms?: number } : null; return n + (r === null ? 0 : r.type === 'interval' ? DAY / r.every_ms! : 1); }, 0);
   const boot = (w: World) => (w.owner.setup('telegram') as unknown as { ready: Promise<void> }).ready;
 
-  it('an owner with no grant is not woken for it, an armed one is ended at boot, a connect arms it and a disconnect ends it again', async () => {
+  it('not a boot with a grant, a connect or a disconnect: the grant adds only the hourly watch upkeep', async () => {
     let granted = 0;
     await world('sweep-with-grant', { accounts: [{ id: 'conn-1', email: EMAIL, scopes: MAIL }] }, async w => {
       await boot(w);
-      expect(w.row(BRIEF_SWEEP_ID)?.status).toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       granted = wakesPerDay(w);
     });
     await world('sweep-follows-grant', {}, async w => {
-      // A sweep an earlier Worker armed for this owner, who has no Google account.
-      await armBriefSweep(new Scheduler(w.state.storage.sql, w.state.storage, productionDeps()), Date.now());
       await boot(w);
-      expect(w.row(BRIEF_SWEEP_ID)?.status ?? 'none').not.toBe('armed');
       const bare = wakesPerDay(w);
-      // The ten-minute sweep and the hourly watch upkeep are gone; the rest of the owner's own jobs stay.
-      expect(granted - bare).toBe(144 + 24);
+      expect(granted - bare).toBe(24);
       await w.connect('conn-1', MAIL);
-      expect(w.row(BRIEF_SWEEP_ID)?.status).toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(wakesPerDay(w)).toBe(granted);
       expect(await w.owner.setup('telegram').act({ action: 'google.disconnect', id: 'conn-1' })).toBe(true);
-      expect(w.row(BRIEF_SWEEP_ID)?.status ?? 'none').not.toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(wakesPerDay(w)).toBe(bare);
     });
   });
 
-  it('a connect with event briefs turned off, or turning them on with no grant, arms no sweep', async () => {
-    await world('sweep-briefs-off', { off: ['event_briefs'] }, async w => {
-      await w.connect('conn-1', MAIL);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
-    });
+  it('not turning event briefs on, before or after a connect', async () => {
     await world('sweep-on-without-grant', { off: ['event_briefs'] }, async w => {
       await boot(w);
       expect(await w.owner.setup('telegram').act({ action: 'schedule.set', id: 'event_briefs', value: 'on' })).toEqual(APP_SCHEDULE_RECEIPTS_V1.on);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       await w.connect('conn-1', MAIL);
-      expect(w.row(BRIEF_SWEEP_ID)?.status).toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
     });
   });
 });

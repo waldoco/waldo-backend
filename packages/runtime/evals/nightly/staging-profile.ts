@@ -65,11 +65,7 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   MEMORY_SEMANTIC_RECALL: mapped("'1' runs the trials with semantic recall on, over the run's embedder"),
 
   WALDO_STREAM_REPLIES: gap('the trial calls respond directly and shows no streamed draft; streaming changes delivery, not the words [inference]'),
-  CALENDAR_GROUNDED_PREP: gap('proactive prep jobs are not run; the eval runs the day cards as scenario steps'),
   WALDO_DAY_STATE: gap('the update sweep and its apply turn are not run in a trial'),
-  GOOGLE_REALTIME_TRIAGE: gap('the sweep, its delta reads and watches are not run in a trial; the triage prompt runs as its own scenario step'),
-  HELD_RAISE: gap('a batch held while Waldo could not reach the owner is raised by the update sweep, which a trial does not run'),
-  SEPARATE_TOGGLES: gap('which scheduled work a schedule toggle stops; no trial changes a schedule preference or runs the sweep'),
   PROACTIVE_GATE: gap('the owner\'s interruption limits act on the update sweep and health trigger, which a trial does not run'),
   PROACTIVE_URGENT_PER_DAY: gap('the default urgent allowance past that budget; no trial runs an unasked message'),
   PROACTIVE_OVER_TELEGRAM: gap('where unasked messages go for an owner still linked on Telegram; no trial runs an unasked message or a Telegram owner'),
@@ -155,8 +151,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   IMESSAGE_VOICE: gap('iMessage voice notes; the trial runs the app surface'),
 
   WALDO_ENVIRONMENT: inert('names the deployment'),
-  PREP_PUSH_NAMES: inert('the app push text raised after a prep note is delivered; the model never sees it'),
-  UPDATE_PUSH_NAMES: inert('the app push text raised after an update is delivered; the model never sees it'),
   REENGAGE_PROACTIVE: inert('which WhatsApp template knocks outside the window, and the app push for a copy it keeps; no model turn runs for it'),
   WALDO_PUBLIC_ORIGIN: inert(IDENTITY),
   WALDO_OWNER_DO_NAMESPACE: inert(IDENTITY),

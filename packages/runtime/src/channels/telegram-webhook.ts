@@ -332,26 +332,13 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   MEMORY_USED_SHOWN?: string;
   // Opt-in only after mixed-inbox privacy and live usefulness acceptance.
   MAIL_SOURCE_FOLLOWUPS?: string;
-  // Calendar-only prep remains off until controlled owner-path acceptance.
-  CALENDAR_GROUNDED_PREP?: string;
-  // '1' lets a prep note's app push name the meeting and its start; anything else sends the fixed line.
-  PREP_PUSH_NAMES?: string;
   // '1' turns on the day state: the update sweep keeps what each event was, reads two weeks ahead, and its apply turn may
   // revise a delivered day card or push. Anything else keeps the update card as it was.
   WALDO_DAY_STATE?: string;
-  // '1' (with the day state) reads exact Google deltas from history ids and sync tokens across every calendar the owner reads,
-  // watches each, and triages each batch: act, tell, brief or silent. Anything else keeps the update sweep as it was.
-  GOOGLE_REALTIME_TRIAGE?: string;
-  // '1' (with GOOGLE_REALTIME_TRIAGE) keeps a batch held while Waldo could not reach the owner on its update row, and judges it
-  // again, once, at the first sweep that may speak. Anything else leaves it for the next day card, as before.
-  HELD_RAISE?: string;
   // '1' puts every unasked message (triage's act and tell, health proposals) under one set of owner limits: quiet hours, one
   // question waiting, a daily budget the owner can change, the gap between two, and a small urgent allowance past the budget.
   // Anything else keeps each kind's own budget. The three numbers below are the deployment's defaults.
   PROACTIVE_GATE?: string;
-  // '1': each owner-facing schedule toggle gates only what its label says. Notes before events off stops meeting prep, not the
-  // sweep that carries the update cards, and follow-ups off no longer holds those cards. Anything else keeps the old coupling.
-  SEPARATE_TOGGLES?: string;
   // The urgent allowance past a daily number the owner set for themselves (default 1).
   PROACTIVE_URGENT_PER_DAY?: string;
   // '1' has Waldo act ahead: the update sweep's worker prepares the move (a drafted reply, a calendar change) and triage offers
@@ -378,8 +365,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // '1': on the first wake of each release, the owner's Waldo reads the team's announcements and decides how and whether to
   // tell its owner about each new capability that is live for them (announcements.ts). Off unless "1".
   WHATS_NEW?: string;
-  // '1' lets an update push say what changed (titles, times, names), checked at the send; anything else sends the fixed line.
-  UPDATE_PUSH_NAMES?: string;
   WALDO_EGRESS_ALLOWLIST?: string;
 }> & PhoneSmsEnv;
 

@@ -6,7 +6,6 @@ import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { ConversationStore } from '../src/channels/conversation-store';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
-import { triageTools, updateSweepTools } from '../src/channels/update-sweep';
 import { deliveredLately, fitsScheduledMenu, leanWindow, recentExchangeText, SCHEDULED_DIRECT, SCHEDULED_MENU, UNCONFIRMED_MARK } from '../src/channels/scheduled-run';
 import { CONVERSATION_INPUT_BUDGET_TOKENS, estimateMessageTokens } from '../src/conversation/window';
 import { toContextHealthMaterial, type HealthContextRow } from '../src/channels/health-context';
@@ -75,9 +74,6 @@ const KINDS = [
   ['a day card', undefined, undefined],
   ['a planning day card', [...OUTSIDE_TEXT_JOB_TOOLS, ...PROPOSES], PROPOSES],
   ['a loop check-back', LOOP_CHECK_BACK_TOOLS, undefined],
-  ['an update sweep', updateSweepTools(true), undefined],
-  ['an update triage', triageTools(true, true), undefined],
-  ['an intervention', triageTools(false, true), undefined],
 ] as const;
 const run = (owner: Awaited<ReturnType<typeof harness>>['owner'], id: string, tools: readonly ToolName[] | undefined, direct: readonly ToolName[] | undefined, waldoFirst = true) =>
   owner.prompt(id, CHAIN, `Write the ${id} card for now.`, time, 'telegram', tools, undefined, undefined, 'Recent health logs: none.', 'external', true, undefined, direct, waldoFirst);
@@ -184,7 +180,6 @@ describe('a Waldo-first scheduled run with the lean view on', () => {
 
   it('holds every tool each lean job kind may call', () => {
     for (const [, tools, direct] of KINDS) for (const name of [...(tools ?? OUTSIDE_TEXT_JOB_TOOLS), ...(direct ?? [])]) expect(fitsScheduledMenu([name])).toBe(true);
-    for (const name of [...updateSweepTools(false), ...triageTools(false, false)]) expect(fitsScheduledMenu([name])).toBe(true);
   });
 
   it('holds no egress read in the shared menu, so seeing it sends nothing out', () => {
@@ -263,7 +258,7 @@ describe('what the outbox delivered lately', () => {
   });
 });
 
-describe('a look an hour and a half after a nudge', () => {
+describe('a check-back an hour and a half after a nudge', () => {
   const now = Date.parse('2026-11-17T12:30:00Z');
   const NUDGE = 'You have not replied on LinkedIn to the recruiter yet; a short yes keeps the Thursday slot.';
   const sentRecord = (id: string, minutesAgo: number, text: string): FinalRecord => ({ id, trace: id, payload: { chat_id: 7, text }, digest: id, ownerSubject: '7', doName: 'owner',
@@ -279,7 +274,7 @@ describe('a look an hour and a half after a nudge', () => {
   };
   const look = async () => {
     const { owner, requests } = await harness({ lean: true, entries: answered(), sent: deliveredLately(outbox, now) });
-    await run(owner, 'machine:intervention:2026-11-17T12', triageTools(false, true), undefined);
+    await run(owner, 'machine:check-back:2026-11-17T12', LOOP_CHECK_BACK_TOOLS, undefined);
     return lastReply(requests).messages.at(-1)!.content;
   };
   it('sees its own nudge behind the cards since, and the owner\'s answer to it', async () => {
@@ -400,7 +395,7 @@ describe('the day plan and the wake decision with the lean view on', () => {
 describe('a Waldo-first run leaving itself a follow-up', () => {
   const followUp = JSON.stringify({ title: 'Check the evening gym block', due: '2026-11-16T19:20', note: 'Did the 18:00 block happen? Worth acting on if no workout and flat steps.' });
   const script: Script = (_request, index) => index === 0 ? { text: '', tool: 'open_loop', args: followUp } : { text: 'SKIP' };
-  it.each(KINDS.filter(([kind]) => kind !== 'an update sweep' && kind !== 'an update triage'))('%s is offered open_loop and its call runs', async (_kind, tools, direct) => {
+  it.each(KINDS)('%s is offered open_loop and its call runs', async (_kind, tools, direct) => {
     calls.length = 0;
     const { owner, requests } = await harness({ lean: true, wakes: true, script });
     await run(owner, 'card:brief:1', tools, direct);
