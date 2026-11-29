@@ -1,0 +1,132 @@
+import { APP_CONTRACT_HEADER } from '../../../contracts/src/app/core';
+import { appActivityUndoRequestV1Schema } from '../../../contracts/src/app/activity';
+import { appCardReplyRequestV1Schema, appQuestionAnswerRequestV1Schema } from '../../../contracts/src/app/cards';
+import { appSyncHandshake } from '../../../contracts/src/app/contract-history';
+import { APP_SYNC_SOCKET_PATH, type AppSyncTopicV1 } from '../../../contracts/src/app/sync';
+import type { FinalRecord } from '../channels/telegram-final-outbox';
+import { activityPage } from './activity-log';
+import { endpointLimit } from './endpoint-limits';
+import { ingressReactionEntry, undoEntry } from './feedback-ingress';
+import { LIVE_SYNC_TAG, liveSync, silentSyncPush, type SilentPushDeps } from './live-sync';
+import { toldFromDelivered } from './outbox-told';
+import { answerQuestion, ownerQuestions } from './questions';
+import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
+
+// Lane C inside the owner object, under ONE_LOOP: the one place OwnerDO calls for told-today writes, the app's output routes and
+// the live sync. OwnerDO builds it per call from its own storage; every store here is OwnerDO's SQLite or KV.
+export const APP_SYNC_HANDSHAKE_PATH = '/app/v1/sync/handshake';
+export const APP_ACTIVITY_PATH = '/app/v1/activity';
+export const APP_ACTIVITY_UNDO_PATH = '/app/v1/activity/undo';
+export const APP_CARD_ANSWER_PATH = '/app/v1/cards/answer';
+export const APP_CARD_REPLY_PATH = '/app/v1/cards/reply';
+const APP_SOCKET_PATH = APP_SYNC_SOCKET_PATH;
+export const OUTPUT_APP_PATHS: readonly string[] = [APP_SOCKET_PATH, APP_SYNC_HANDSHAKE_PATH, APP_ACTIVITY_PATH, APP_ACTIVITY_UNDO_PATH, APP_CARD_ANSWER_PATH, APP_CARD_REPLY_PATH];
+
+export type OwnerOutputHost = Readonly<{
+  ctx: DurableObjectState;
+  // Silent push through the owner's Expo devices (the push directory OwnerDO already reads).
+  push: Omit<SilentPushDeps, 'kv'>;
+  // The loop reads told-today each run; an answer or reply wakes it so it runs with the owner's words.
+  wakeLoop(): void;
+  now(): number;
+}>;
+
+const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+const toldSurface = (surface: string | null): ToldSurface | null => (TOLD_SURFACES as readonly (string | null)[]).includes(surface) ? surface as ToldSurface : null;
+
+export const ownerOutput = (host: OwnerOutputHost) => {
+  const sql = host.ctx.storage.sql, kv = host.ctx.storage.kv;
+  const told = () => toldToday(sql);
+  const sync = () => liveSync({
+    kv, accept: ws => host.ctx.acceptWebSocket(ws, [LIVE_SYNC_TAG]), sockets: () => host.ctx.getWebSockets(LIVE_SYNC_TAG),
+    silentPush: silentSyncPush({ ...host.push, kv }), now: host.now,
+  });
+  const limited = (endpoint: Parameters<typeof endpointLimit>[1]) => {
+    const verdict = endpointLimit(kv, endpoint, host.now());
+    return verdict.ok ? null : Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': String(verdict.retryAfterS), 'cache-control': 'no-store' } });
+  };
+  const body = async (request: Request): Promise<unknown> => { try { return await request.json(); } catch { return undefined; } };
+  return {
+    // The outbox settled a record: a delivered one becomes a told row, and the open app is asked to re-read its activity.
+    settled(record: FinalRecord, surface: string | null): void {
+      const entry = toldFromDelivered(record, toldSurface(surface));
+      if (entry && told().recordWaldo(entry)) host.ctx.waitUntil(sync().requestSync(['activity']).catch(() => undefined));
+    },
+    // A message written straight into the app chat; its app message id is the provider id a thumb names.
+    appWritten(id: string, text: string, at: number): void {
+      told().recordWaldo({ id: `app:${id}`, at, surface: 'app', kind: 'said', text, providerIds: [id] });
+    },
+    reaction(reaction: Parameters<typeof ingressReactionEntry>[0]): void { told().recordOwner(ingressReactionEntry(reaction)); },
+    appRated(messageId: string, rating: 'up' | 'down' | null): void {
+      const at = host.now();
+      told().recordOwner({ id: `app:rating:${messageId}:${at}`, at, surface: 'app', kind: 'reaction', text: rating === 'up' ? '👍' : rating === 'down' ? '👎' : 'took back their reaction', refersTo: { providerId: messageId } });
+    },
+    requestSync: (topics: readonly AppSyncTopicV1[]) => sync().requestSync(topics),
+    // The alarm pass: a coalesced silent push that is due goes now; told rows and answered questions past their keep go.
+    async tick(): Promise<number | null> {
+      const live = sync();
+      const due = live.pendingDueAt();
+      if (due !== null && due <= host.now()) await live.flush();
+      if (tableExists(sql, 'told_today')) told().prune(host.now());
+      if (tableExists(sql, 'owner_questions')) ownerQuestions(sql).prune(host.now());
+      return live.pendingDueAt();
+    },
+    webSocketMessage: (ws: WebSocket, message: string | ArrayBuffer) => sync().message(ws, message),
+    webSocketClose: (ws: WebSocket, code: number) => sync().close(ws, code),
+    // The app routes OwnerDO's appRoute hands over after it authenticated the session. Null when the path is not one of these.
+    async route(request: Request, path: string): Promise<Response | null> {
+      if (!OUTPUT_APP_PATHS.includes(path)) return null;
+      if (path === APP_SOCKET_PATH) {
+        if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return answer({ error: 'upgrade_required' }, 426);
+        return limited('sync_connect') ?? sync().connect(request.headers.get(APP_CONTRACT_HEADER));
+      }
+      if (path === APP_SYNC_HANDSHAKE_PATH) return request.method === 'GET' ? answer(appSyncHandshake(request.headers.get(APP_CONTRACT_HEADER), host.now())) : answer({ error: 'method' }, 405);
+      if (path === APP_ACTIVITY_PATH) {
+        if (request.method !== 'GET') return answer({ error: 'method' }, 405);
+        const cursor = new URL(request.url).searchParams.get('cursor') ?? undefined;
+        try { return answer(activityPage(told().since(host.now() - TOLD_KEPT_MS), host.now(), cursor)); } catch { return answer({ error: 'invalid_request' }, 400); }
+      }
+      if (request.method !== 'POST') return answer({ error: 'method' }, 405);
+      if (path === APP_ACTIVITY_UNDO_PATH) {
+        const refused = limited('activity_undo'); if (refused) return refused;
+        const parsed = appActivityUndoRequestV1Schema.safeParse(await body(request));
+        if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+        const row = told().since(host.now() - TOLD_KEPT_MS).find(entry => entry.undoRef === parsed.data.token && entry.kind === 'did');
+        if (!row) return answer({ state: 'not_found' });
+        if (row.undoUntil === null || row.undoUntil <= host.now()) return answer({ state: 'expired' });
+        // The undo itself is the brain's: the request is told, and the loop runs with it. Its outcome is not known yet.
+        told().recordOwner(undoEntry({ id: parsed.data.request_id, at: host.now(), surface: 'app', toldId: row.id }));
+        host.wakeLoop();
+        return answer({ state: 'unknown' });
+      }
+      if (path === APP_CARD_ANSWER_PATH) {
+        const refused = limited('card_action'); if (refused) return refused;
+        const parsed = appQuestionAnswerRequestV1Schema.safeParse(await body(request));
+        if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+        const given = 'option_id' in parsed.data.answer ? { optionId: parsed.data.answer.option_id } : { text: parsed.data.answer.text };
+        const state = await answerQuestion({ questions: ownerQuestions(sql), told: told(), transaction: work => host.ctx.storage.transactionSync(work),
+          resume: async () => { host.wakeLoop(); } }, { id: parsed.data.question_id, answer: given, at: host.now(), surface: 'app' });
+        return answer({ state });
+      }
+      const refused = limited('card_action'); if (refused) return refused;
+      const parsed = appCardReplyRequestV1Schema.safeParse(await body(request));
+      if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+      const target = parsed.data.card.kind === 'question' ? `question:${parsed.data.card.id}` : `${parsed.data.card.kind}:${parsed.data.card.id}`;
+      const known = told().since(host.now() - TOLD_KEPT_MS).some(entry => entry.id === target);
+      told().recordOwner({ id: `card-reply:${parsed.data.request_id}`, at: host.now(), surface: 'app', kind: 'reply', text: parsed.data.text, ...(known ? { refersTo: { toldId: target } } : {}) });
+      host.wakeLoop();
+      return answer({ state: 'accepted' });
+    },
+    // The forget purge's stores for lane C's tables, present only once a table exists, so an owner who never ran ONE_LOOP is untouched.
+    forgetStores(): readonly Readonly<{ name: string; run(texts: readonly string[]): Promise<number> }>[] {
+      return [
+        ...(tableExists(sql, 'told_today') ? [{ name: 'told_today', run: async (texts: readonly string[]) => { toldToday(sql).forget(texts); return 0; } }] : []),
+        ...(tableExists(sql, 'owner_questions') ? [{ name: 'owner_questions', run: async (texts: readonly string[]) => { ownerQuestions(sql).forget(texts); return 0; } }] : []),
+      ];
+    },
+  };
+};
+export type OwnerOutput = ReturnType<typeof ownerOutput>;
+
+const tableExists = (sql: SqlStorage, name: string): boolean =>
+  sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", name).one().n > 0;

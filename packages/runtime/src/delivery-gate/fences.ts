@@ -44,3 +44,8 @@ export const deliveryFences = (input: FenceInput): FenceVerdict => {
 // The fences for one send, with the breaker read from the loop's port (runLease(sql, now) on the loop branch satisfies it).
 export const fencesWithBreaker = (port: LoopBreakerPort, input: Omit<FenceInput, 'loopBreaker'>): FenceVerdict =>
   deliveryFences({ ...input, loopBreaker: port.tripped(input.now) });
+
+// The outbox's defer with the breaker in front: a record Waldo started waits until the breaker's time; an answer to the owner
+// (`startedByWaldo` false) goes through the route's own defer as before.
+export const breakerDeferral = <R>(defer: (record: R) => Promise<number | null>, breaker: LoopBreakerPort, startedByWaldo: (record: R) => boolean, now: () => number) =>
+  async (record: R): Promise<number | null> => (startedByWaldo(record) ? breaker.tripped(now())?.until : undefined) ?? defer(record);

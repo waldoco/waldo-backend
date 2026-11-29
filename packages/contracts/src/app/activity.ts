@@ -16,7 +16,7 @@ export const appActivityFeedbackV1Schema = z.strictObject({
 export const appActivityItemV1Schema = z.strictObject({
   id: z.string().min(1).max(200), at: epochMsV1Schema, kind: appActivityKindV1Schema, surface: appActivitySurfaceV1Schema.nullable(),
   text: line(8_000), reason: line(1_000).nullable(),
-  // Present while the action can be undone; POST /v1/app/activity/undo with its token.
+  // Present while the action can be undone; POST /app/v1/activity/undo with its token.
   undo: z.strictObject({ token: z.string().min(1).max(200), until: epochMsV1Schema }).nullable(),
   feedback: appActivityFeedbackV1Schema,
 }).refine(item => item.kind !== 'declined' || item.reason !== null, { error: 'a declined item says why', path: ['reason'] })
