@@ -29,6 +29,16 @@ Status: owner-ruled scope, not yet implemented. Applies to ADR-0081, ADR-0024 an
 - No health values in analytics, traces or error text.
 - **Sleep debt in the model read.** `health_context_read` returns the row's `sleep_debt`, `debt_minutes` included, to the Worker, and only while the owner's model-use consent is live for the row's basis; what reaches the prompt is words alone, one for how much is owed and, when the row names one, one for its direction, never the minutes.
 
+
+### Draft: long history with consent (owner ruling 29 November 2026, not yet in force)
+Status: draft for review. Nothing below takes effect until the consent step, the sweep change and this section's acceptance land together; until then the 90-day raw limit above holds and `retention-sweep.ts` keeps enforcing it.
+- **Why.** Baselines need history: the owner's normal (28 days), how today sits against it, and the same week last year. Decision 6 of the rebuild rulings allows raw history beyond 90 days with the owner's consent.
+- **Consent.** A separate, optional "long health history" consent per owner, asked in its own onboarding step (decision 22): what it is used for (baselines and year-over-year comparison), how long it is kept, an on/off, and delete. It is a new purpose row (`long_history`) beside `storage_compute` and `model_processing`, versioned like them; withdrawing it deletes raw readings older than 90 days at the next sweep and changes nothing else.
+- **Retention.** With `long_history` granted: raw readings are kept while the account is active, at most 36 months (proposed; the owner sets the figure at review). Without it: 90 days, as above. Daily aggregates and scores keep their 24-month limit. Withdrawing storage consent or deleting the account still deletes everything.
+- **Reads.** Long history is read through `waldo.health_daily_read` (per-day count, mean and sum per source, signal and method; no samples, times or methods blended), router-signed and turn-only like the other health reads. The values never reach logs, memory, R2 or third parties.
+- **Backfill.** On first grant, the app may upload history as far back as the phone or provider holds, within the retention figure. The backend takes it through the existing ingest; nothing is pulled without the grant.
+- **Sweep.** `retention-sweep.ts` keeps raw readings past 90 days only for owners whose newest `long_history` row is granted, and deletes the rest as today.
+
 ## Addendum: continuous ingest (owner decisions of 10 October 2026)
 Design: `docs/app/HEALTH_INGEST_DESIGN_2026-10-10.md`. Contract: `packages/contracts/src/app/health-ingest.ts`.
 - **Intraday window summaries.** The app may upload point records and window summaries (heart-rate min/mean/max, an RMSSD or SDNN value with its beat count, SpO2, respiratory rate, step and energy windows, workouts). They are raw readings under the retention above. Beat-to-beat series and the 24 h heart-rate stream stay on the phone. This reverses the app's earlier decision that intraday data never leaves the device. Consent copy version 2 names it.
