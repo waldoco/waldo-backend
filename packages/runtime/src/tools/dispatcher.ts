@@ -199,6 +199,20 @@ export type DispatchToolOptions<Ctx extends ToolDispatcherContext> = {
   }>;
   // When the turn's tool time ends (epoch ms). A read still running then is given up; absent, only the read limit applies.
   toolDeadline?: number;
+  // ONE_LOOP: a handler that throws shows the model what it threw (guarded and cut), not only the generic cause, so the
+  // model can choose another way instead of telling the owner the tool failed.
+  showHandlerErrors?: boolean;
+};
+
+const HANDLER_ERROR_CHARS = 500;
+// The thrown message passes the same guard as any stored output (canaries, credentials, deep encodings); a message the guard
+// refuses shows nothing of itself.
+const thrownCause = (error: unknown, ctx: ToolDispatcherContext): string | undefined => {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (message.trim() === '') return undefined;
+  const guarded = guardForOffload({ payload: message.slice(0, HANDLER_ERROR_CHARS * 2), destination: 'internal_context', canary_tokens: ctx.session?.canary_tokens ?? [], source_taint: 'external' });
+  if (!guarded.ok || typeof guarded.payload !== 'string') return undefined;
+  return `The tool threw while running: ${guarded.payload.slice(0, HANDLER_ERROR_CHARS)}`;
 };
 
 const DEFAULT_MAX_RESULT_JSON_CHARS = 16_384;
@@ -390,7 +404,7 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
     // Preserve that original cause and leave the durable intent for reconciliation; collapsing it
     // into a normal tool failure would falsely make the effect look settled.
     if (trustedEffect !== undefined) throw error;
-    return failDispatch(call.id, tool.data, toolError('handler_failed'), 'transient', 'handler_failed');
+    return failDispatch(call.id, tool.data, toolError('handler_failed', options.showHandlerErrors === true ? thrownCause(error, ctx) : undefined), 'transient', 'handler_failed');
   }
 
   ctx.runScope?.admit();
