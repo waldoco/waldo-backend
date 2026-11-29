@@ -4,8 +4,8 @@ select plan(14);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
--- Long health history with consent: older readings are kept only while the owner's long_history grant is live, up to 36
--- months; without it, or after withdrawal, 90 days holds. Synthetic owners and readings throughout.
+-- Long health history with consent: older readings are kept only while the owner's long_history grant is live, with no
+-- limit; without it, or after withdrawal, 90 days holds. Synthetic owners and readings throughout.
 create function pg_temp.sig(msg text,at bigint) returns text language sql as $$ select encode(extensions.hmac(at::text||'.'||msg,'fixture-router','sha256'),'hex') $$;
 create function pg_temp.h(op text,owner text,body jsonb default '{}') returns jsonb language plpgsql as $$
 declare t text:=body::text; a bigint:=extract(epoch from now())::bigint; r jsonb;
@@ -36,15 +36,15 @@ select is(pg_temp.h('consent_grant','long-owner',pg_temp.grant_body('grant-l-sto
 select is(pg_temp.h('ingest','long-owner',pg_temp.batch('long-0001',null,'l1',jsonb_build_array(pg_temp.rhr('r-30',30),pg_temp.rhr('r-200',200))))->>'accepted','1','without the grant a reading older than 90 days is not stored');
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),1,'only the recent reading is kept');
 
--- Granted: older readings are stored, up to 36 months.
+-- Granted: older readings are stored, however old (a reading from ten years back included).
 select is(pg_temp.h('long_history_change','long-owner','{"action":"grant","version":1}')->>'long_history','granted','the owner grants long history');
-select is(pg_temp.h('ingest','long-owner',pg_temp.batch('long-0002',null,'l2',jsonb_build_array(pg_temp.rhr('r-200b',200),pg_temp.rhr('r-700',700),pg_temp.rhr('r-1200',1200))))->>'accepted','2','with the grant readings up to 36 months back are stored and older ones are not');
+select is(pg_temp.h('ingest','long-owner',pg_temp.batch('long-0002',null,'l2',jsonb_build_array(pg_temp.rhr('r-200b',200),pg_temp.rhr('r-700',700),pg_temp.rhr('r-3650',3650))))->>'accepted','3','with the grant readings of any age are stored');
 select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,0,'the sweep keeps them while the grant is live');
-select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),3,'all three readings are kept');
+select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),4,'all four readings are kept');
 
 -- Withdrawn: back to 90 days at the next sweep.
 select is(pg_temp.h('long_history_change','long-owner','{"action":"withdraw","version":1}')->>'long_history','withdrawn','the owner withdraws long history');
-select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,2,'the next sweep deletes readings older than 90 days');
+select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,3,'the next sweep deletes readings older than 90 days');
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),1,'the recent reading stays');
 
 select * from finish();

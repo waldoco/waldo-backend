@@ -3,8 +3,8 @@
 -- accepted first.
 -- - waldo.health_long_history: one row per owner, the optional long-history consent with its copy version, granted and
 --   withdrawn times. Separate from the storage and model consents; a grant needs live storage consent.
--- - waldo.health_raw_horizon(owner): the oldest end time a raw reading may have. 36 months back with a live grant, 90 days
---   back otherwise. Ingest drops readings older than it; the retention sweep deletes raw readings older than it, so a
+-- - waldo.health_raw_horizon(owner): the oldest end time a raw reading may have. No limit with a live grant (owner ruling
+--   29 Nov: the full phone and wearable history is ingested at onboarding and kept), 90 days back otherwise. Ingest drops readings older than it; the retention sweep deletes raw readings older than it, so a
 --   withdrawal returns the owner to 90 days at the next sweep.
 -- - health_long_history_change: router-signed, anon execute only, payload {action: grant|withdraw, version}.
 -- - health_ingest, health_retention_apply and health_retention_sweep are re-created from their latest definitions
@@ -22,7 +22,7 @@ revoke all on table waldo.health_long_history from public, anon, authenticated;
 create or replace function waldo.health_raw_horizon(p_owner uuid) returns timestamptz
 language sql stable security definer set search_path = '' as $$
   select case when exists (select 1 from waldo.health_long_history l where l.owner_id = p_owner and l.granted_at is not null and l.withdrawn_at is null)
-    then now() - interval '36 months' else now() - interval '90 days' end $$;
+    then '-infinity'::timestamptz else now() - interval '90 days' end $$;
 revoke all on function waldo.health_raw_horizon(uuid) from public, anon, authenticated, service_role;
 
 create or replace function waldo.health_long_history_change(p_do_name text, p_payload text, p_at bigint, p_sig text) returns jsonb
