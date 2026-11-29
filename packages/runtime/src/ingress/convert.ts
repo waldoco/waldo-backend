@@ -8,26 +8,31 @@ import { inboundEmailFact } from './email';
 import type { IngressMessage } from './queue';
 
 // Queued message -> inbox facts, one converter per source. This is the body of OwnerDO.appendIngress: the owner object
-// passes its inbox and its Google access, and every message becomes facts (or, for owner chat and reactions, is handed to
-// the path that owns it). The payload shape per source is fixed here; the webhook side enqueues exactly these.
+// passes its inbox, its Google access and its existing admissions. Every message becomes facts, or is handed to the
+// admission that owns it today (owner chat, inbound email, health recompute); reactions become reaction facts. The payload shape per source is fixed here; the webhook side enqueues exactly these.
 export const ingressPayloads = {
   // A Gmail push names the mailbox and its new history point; the read goes from the stored cursor, not from the push.
   gmail: z.strictObject({ account: z.string().min(3).max(320), history_id: z.string().regex(/^\d{1,30}$/) }),
   // A Calendar push names only its channel and message number; the owner object knows which account and calendar it is.
   gcal: z.strictObject({ channel_id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), message_number: z.int().nonnegative() }),
-  // WhatsApp or iMessage: the owner's message (handed to the owner-turn path) or a reaction to one of Waldo's messages (feedback).
-  chat: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('message'), message_id: z.string().min(1).max(256), from: z.string().min(1).max(64), text: z.string().max(65_536), at: z.int().nonnegative() }),
-    z.strictObject({ kind: z.literal('reaction'), message_id: z.string().min(1).max(256), target_id: z.string().min(1).max(256), emoji: z.string().max(16), at: z.int().nonnegative() }),
+  // WhatsApp: one sender's part of a verified Meta payload, with what the edge resolved (subject, origin, zone). Admission
+  // is the owner object's existing whatsapp-admit path; reactions in it also become reaction facts.
+  whatsapp: z.strictObject({ subject: z.string().min(1).max(200), origin: z.string().max(300), timezone: z.string().max(64).optional(), value: z.record(z.string(), z.unknown()) }),
+  // iMessage: the bridge's turn handoff (admitted by the owner object as today) or a tapback (a reaction fact).
+  imessage: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('turn'), handoff: z.record(z.string(), z.unknown()) }),
+    z.strictObject({ kind: z.literal('reaction'), reaction_id: z.string().min(1).max(256), target_id: z.string().min(1).max(256), emoji: z.string().max(32), removed: z.boolean() }),
   ]),
   // App sync: a fact body of an app-reported kind, with the app's own event id for dedupe.
   app: z.strictObject({ event_id: z.string().regex(/^[A-Za-z0-9_-]{8,96}$/), device_id: z.string().regex(/^[A-Za-z0-9_-]{8,96}$/), at: z.int().nonnegative(), body: z.unknown() }),
-  inbound_email: z.strictObject({ handle: z.string().min(3).max(320), message_id: z.string().max(998).nullable(), from: z.string().max(320), subject: z.string().max(998), first_lines: z.string().max(500), at: z.int().nonnegative() }),
+  // Inbound email: the delivery the Email Worker built (raw message base64), admitted by the owner object as today, plus a
+  // mail fact from its headers.
+  inbound_email: z.strictObject({ handle: z.string().min(3).max(320), message_id: z.string().max(998).nullable(), from: z.string().max(320), subject: z.string().max(998), first_lines: z.string().max(500), at: z.int().nonnegative(), delivery: z.record(z.string(), z.unknown()) }),
+  // A health-plane notice from the app's upload (readings or settings changed): handed to the owner object's recompute.
+  health: z.strictObject({ cause: z.enum(['readings', 'settings']), woke: z.boolean(), workout: z.boolean() }),
 } as const;
-const APP_KINDS: ReadonlySet<string> = new Set(['health_landed', 'device', 'app_open', 'location']);
+const APP_KINDS: ReadonlySet<string> = new Set(['health_landed', 'device', 'app_open', 'location', 'reaction']);
 
-export type ChatMessage = Readonly<{ surface: 'whatsapp' | 'imessage'; message_id: string; from: string; text: string; at: number; trace_id: string }>;
-export type Reaction = Readonly<{ surface: 'whatsapp' | 'imessage'; message_id: string; target_id: string; emoji: string; at: number; trace_id: string }>;
 export type IngressDeps = Readonly<{
   inbox: InboxPort;
   // The owner's Google access for one connected account, or null when that account is no longer connected.
@@ -39,9 +44,11 @@ export type IngressDeps = Readonly<{
   calendarFrom(): number;
   // The account and calendar a channel's push is for; null for an unknown channel, a sync push or a redelivery.
   calendarChannel(channelId: string, messageNumber: number): Readonly<{ account: string; calendarId: string }> | null;
-  ownerMessage(message: ChatMessage): Promise<void>;
-  // Lane C's feedback store for reactions to Waldo's messages.
-  reaction(reaction: Reaction): Promise<void>;
+  // The owner object's existing admissions, unchanged: each returns once the input is durably admitted (or a duplicate).
+  admitWhatsApp(input: z.infer<typeof ingressPayloads.whatsapp>): Promise<void>;
+  admitIMessageTurn(handoff: Record<string, unknown>): Promise<void>;
+  admitAgentMail(delivery: Record<string, unknown>): Promise<void>;
+  healthSamples(notice: z.infer<typeof ingressPayloads.health>): Promise<void>;
 }>;
 export type IngressOutcome = Readonly<{ facts: number; handed: number; skipped: number }>;
 
@@ -64,13 +71,31 @@ const gcal: Converter = async (message, deps, tally) => {
   const read = await ingestCalendar({ account: channel.account, calendarId: channel.calendarId, from: deps.calendarFrom(), google, inbox: deps.inbox, tokens: deps.calendarTokens, traceId: message.trace_id });
   if (read.state === 'read') tally.facts += read.inserted;
 };
-// The owner's chat surfaces share one payload: a message goes to the owner-turn path, a reaction to C's feedback.
-const chat: Converter = async (message, deps, tally) => {
-  const event = ingressPayloads.chat.safeParse(message.payload);
+type WaMessage = { id?: unknown; type?: unknown; reaction?: { message_id?: unknown; emoji?: unknown } };
+const whatsapp: Converter = async (message, deps, tally) => {
+  const event = ingressPayloads.whatsapp.safeParse(message.payload);
   if (!event.success) { tally.skipped += 1; return; }
-  const surface = message.source as ChatMessage['surface'];
-  if (event.data.kind === 'message') await deps.ownerMessage({ surface, message_id: event.data.message_id, from: event.data.from, text: event.data.text, at: event.data.at, trace_id: message.trace_id });
-  else await deps.reaction({ surface, message_id: event.data.message_id, target_id: event.data.target_id, emoji: event.data.emoji, at: event.data.at, trace_id: message.trace_id });
+  await deps.admitWhatsApp(event.data);
+  tally.handed += 1;
+  const messages = Array.isArray(event.data.value.messages) ? event.data.value.messages as WaMessage[] : [];
+  for (const entry of messages) {
+    if (entry?.type !== 'reaction' || typeof entry.id !== 'string' || typeof entry.reaction?.message_id !== 'string') continue;
+    const emoji = typeof entry.reaction.emoji === 'string' ? entry.reaction.emoji : '';
+    append(deps, tally, { dedupe_key: inboxDedupeKey.reaction('whatsapp', entry.id), occurred_at: message.received_at, trace_id: message.trace_id,
+      body: { kind: 'reaction', surface: 'whatsapp', target_id: entry.reaction.message_id.slice(0, 256), emoji: emoji.slice(0, 32), ...(emoji ? {} : { removed: true }) } });
+  }
+};
+const imessage: Converter = async (message, deps, tally) => {
+  const event = ingressPayloads.imessage.safeParse(message.payload);
+  if (!event.success) { tally.skipped += 1; return; }
+  if (event.data.kind === 'turn') { await deps.admitIMessageTurn(event.data.handoff); tally.handed += 1; return; }
+  append(deps, tally, { dedupe_key: inboxDedupeKey.reaction('imessage', event.data.reaction_id), occurred_at: message.received_at, trace_id: message.trace_id,
+    body: { kind: 'reaction', surface: 'imessage', target_id: event.data.target_id, emoji: event.data.emoji, ...(event.data.removed ? { removed: true } : {}) } });
+};
+const healthNotice: Converter = async (message, deps, tally) => {
+  const notice = ingressPayloads.health.safeParse(message.payload);
+  if (!notice.success) { tally.skipped += 1; return; }
+  await deps.healthSamples(notice.data);
   tally.handed += 1;
 };
 const appEvent: Converter = async (message, deps, tally) => {
@@ -82,9 +107,11 @@ const appEvent: Converter = async (message, deps, tally) => {
 const inboundEmail: Converter = async (message, deps, tally) => {
   const mail = ingressPayloads.inbound_email.safeParse(message.payload);
   if (!mail.success) { tally.skipped += 1; return; }
+  await deps.admitAgentMail(mail.data.delivery);
+  tally.handed += 1;
   append(deps, tally, inboundEmailFact({ handle: mail.data.handle, messageId: mail.data.message_id, from: mail.data.from, subject: mail.data.subject, firstLines: mail.data.first_lines, receivedAt: mail.data.at, traceId: message.trace_id }));
 };
-const CONVERTERS: Readonly<Record<IngressMessage['source'], Converter>> = { gmail, gcal, whatsapp: chat, imessage: chat, app: appEvent, health: appEvent, inbound_email: inboundEmail };
+const CONVERTERS: Readonly<Record<IngressMessage['source'], Converter>> = { gmail, gcal, whatsapp, imessage, app: appEvent, health: healthNotice, inbound_email: inboundEmail };
 
 // A malformed payload is skipped (the queue cannot fix it); a provider failure throws, so the owner's batch is retried and
 // the dedupe keys absorb what was already appended.
