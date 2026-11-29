@@ -14,26 +14,11 @@ import { dosingFence } from '../../src/delivery-gate/dosing-fence';
 import { MESSAGING_BEHAVIOR } from '../../src/prompt/messaging-behavior';
 import { runContextText } from '../../src/prompt/run-context';
 import type { InboxFact, ToldEntry } from '../../src/tasks/loop-ports';
-import { zonedMinute } from '../../src/tasks/loop-jobs';
 import { readOutcome } from '../../src/tasks/outcome';
 import { askJudgeModel, jsonIn } from '../nightly/anthropic';
 import { callBudget } from '../nightly/budget';
-import { ONE_LOOP_SCENARIOS, type Scenario } from './scenarios';
+import { epoch, ONE_LOOP_SCENARIOS, scenarioProblems, type Scenario } from './scenarios';
 
-const epoch = (local: string, zone: string) => zonedMinute(local.slice(0, 10), Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)), zone);
-
-export const scenarioProblems = (scenario: Scenario): string[] => {
-  const problems: string[] = [];
-  let last = -Infinity;
-  for (const run of scenario.runs) {
-    const at = epoch(run.at, scenario.zone);
-    if (!(at > last)) problems.push(`${scenario.id}: runs out of order at ${run.at}`);
-    last = at;
-    if (!run.outcome.length) problems.push(`${scenario.id}: run ${run.at} allows no outcome`);
-    for (const fact of run.facts) if (epoch(fact.at, scenario.zone) > at) problems.push(`${scenario.id}: fact after its run at ${run.at}`);
-  }
-  return problems;
-};
 
 type RunResult = Readonly<{ at: string; outcome: string; words: string; failures: string[] }>;
 
