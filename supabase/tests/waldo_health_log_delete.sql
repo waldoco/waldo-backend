@@ -10,6 +10,10 @@ create function pg_temp.add(do_name text, payload text) returns bigint language 
 create function pg_temp.del(do_name text, id bigint) returns setof waldo.health_logs language sql as $$
   select * from waldo.health_log_delete(do_name, id, pg_temp.at(), pg_temp.sig('health.delete.' || do_name || '.' || id)) $$;
 insert into waldo.owners (do_name, email) values ('do-delete-a', 'delete-a@test.invalid'), ('do-delete-b', 'delete-b@test.invalid');
+-- Both owners share health, so their logs are kept (health_log_add refuses without storage consent).
+with c as (insert into waldo.health_consents (owner_id, source, purpose, version, age_attested_18_plus)
+  select id, 'apple', 'storage_compute', 1, true from waldo.owners where do_name in ('do-delete-a', 'do-delete-b') returning id, owner_id)
+insert into waldo.health_scopes (owner_id, source, purpose, epoch, consent_id) select owner_id, 'apple', 'storage_compute', 1, id from c;
 create temp table ids as select pg_temp.add('do-delete-a', '{"description":"poha"}') as a1, pg_temp.add('do-delete-a', '{"description":"idli"}') as a2,
   pg_temp.add('do-delete-b', '{"description":"upma"}') as b1;
 

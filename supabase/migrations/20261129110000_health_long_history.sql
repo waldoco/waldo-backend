@@ -6,12 +6,16 @@
 -- - waldo.health_raw_horizon(owner): the oldest end time a raw reading may have. No limit with a live grant (owner ruling
 --   29 Nov: the full phone and wearable history is ingested at onboarding and kept), 90 days back otherwise. Ingest drops readings older than it; the retention sweep deletes raw readings older than it, so a
 --   withdrawal returns the owner to 90 days at the next sweep.
--- - health_long_history_change: router-signed, anon execute only, payload {action: grant|withdraw, version}.
+-- - health_long_history_change: router-signed, anon execute only, payload {request_id, action: grant|withdraw, version,
+--   expected_epoch}. The server owns the epoch (0 before any change); a stale expected_epoch is refused, and a request_id
+--   seen before answers its first response (waldo.health_requests, operation long_history) unless the payload differs.
+--   App route: POST /app/v1/health/long-history.
 -- - The onboarding history upload (owner ruling 29 Nov): health_ingest takes an optional history {kind, cursor} in place of
 --   the anchors. A history chunk skips the live sync's anchor (so years of upload never move it) and records progress per
 --   source and kind in waldo.health_history_kinds (cursor, chunks, samples); a replay changes nothing. The app resumes from
 --   health_history_progress (router-signed, anon execute only), which returns counts and cursors, never readings, and
---   whether long history is granted. A cursor older than a withdrawal (storage consent for its source, which deleted the
+--   whether long history is granted, with the horizon: the oldest day ingest keeps (null while long history is granted,
+--   90 days back otherwise), so the app never sends readings that would be dropped. A cursor older than a withdrawal (storage consent for its source, which deleted the
 --   readings, or long history, which deleted those past 90 days) is dropped there and by the long-history withdrawal, so
 --   the app sends that history again after a new grant instead of resuming past it.
 -- - health_ingest, health_retention_apply and health_retention_sweep are re-created from their latest definitions
@@ -19,6 +23,7 @@
 create table if not exists waldo.health_long_history (
   owner_id uuid primary key references waldo.owners(id) on delete cascade,
   version integer not null check (version >= 1),
+  epoch integer not null default 0,
   granted_at timestamptz,
   withdrawn_at timestamptz,
   check (granted_at is not null or withdrawn_at is not null)
@@ -49,7 +54,8 @@ begin
   if v_owner is null then return '{"error":"not_linked"}'; end if;
   delete from waldo.health_history_kinds k where k.owner_id = v_owner and k.updated_at <= (
     select max(c.withdrawn_at) from waldo.health_consents c where c.owner_id = v_owner and c.source = k.source and c.purpose = 'storage_compute');
-  return jsonb_build_object('long_history', exists (select 1 from waldo.health_long_history l where l.owner_id = v_owner and l.granted_at is not null and l.withdrawn_at is null),
+  return jsonb_build_object('horizon', (select case when h = '-infinity'::timestamptz then null else to_char(h at time zone 'UTC', 'YYYY-MM-DD') end from waldo.health_raw_horizon(v_owner) h),
+    'long_history', exists (select 1 from waldo.health_long_history l where l.owner_id = v_owner and l.granted_at is not null and l.withdrawn_at is null),
     'kinds', coalesce((select jsonb_agg(jsonb_build_object('source', source, 'kind', kind, 'cursor', cursor, 'chunks', chunks, 'samples', samples)
     order by source, kind) from waldo.health_history_kinds where owner_id = v_owner), '[]'::jsonb));
 end $$;
@@ -64,30 +70,43 @@ revoke all on function waldo.health_raw_horizon(uuid) from public, anon, authent
 
 create or replace function waldo.health_long_history_change(p_do_name text, p_payload text, p_at bigint, p_sig text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_owner uuid; v_body jsonb; v_action text; v_version integer;
+declare v_owner uuid; v_body jsonb; v_action text; v_version integer; v_id text; v_prior waldo.health_requests; v_epoch integer; v_result jsonb;
 begin
   if p_do_name is null or length(p_do_name) not between 1 and 240 or p_payload is null
     or waldo.router_signed('health.long_history_change.' || p_do_name || '.' || md5(p_payload), p_at, p_sig) is distinct from true then
     raise exception 'unsigned router call' using errcode = '42501';
   end if;
-  select o.id into v_owner from waldo.owners o join auth.users u on u.id = o.auth_user_id where o.do_name = p_do_name and o.state = 'active';
+  select o.id into v_owner from waldo.owners o join auth.users u on u.id = o.auth_user_id where o.do_name = p_do_name and o.state = 'active' for update of o;
   if v_owner is null then return '{"error":"not_linked"}'; end if;
-  if octet_length(p_payload) > 128 then return '{"error":"invalid_request"}'; end if;
+  if octet_length(p_payload) > 256 then return '{"error":"invalid_request"}'; end if;
   begin v_body := p_payload::jsonb; exception when others then return '{"error":"invalid_request"}'; end;
-  if jsonb_typeof(v_body) is distinct from 'object' or exists (select 1 from jsonb_object_keys(v_body) k where k not in ('action','version'))
-    or (v_body->>'action') is null or (v_body->>'action') not in ('grant','withdraw')
-    or jsonb_typeof(v_body->'version') is distinct from 'number' or (v_body->>'version') !~ '^[1-9][0-9]{0,3}$' then return '{"error":"invalid_request"}'; end if;
-  v_action := v_body->>'action'; v_version := (v_body->>'version')::integer;
+  if jsonb_typeof(v_body) is distinct from 'object' or exists (select 1 from jsonb_object_keys(v_body) k where k not in ('request_id','action','version','expected_epoch'))
+    or coalesce(v_body->>'request_id' ~ '^[A-Za-z0-9_-]{8,96}$', false) is false
+    or coalesce((v_body->>'action') in ('grant','withdraw'), false) is false
+    or jsonb_typeof(v_body->'version') is distinct from 'number' or (v_body->>'version') !~ '^[1-9][0-9]{0,3}$'
+    or jsonb_typeof(v_body->'expected_epoch') is distinct from 'number' or (v_body->>'expected_epoch') !~ '^[0-9]{1,9}$' then return '{"error":"invalid_request"}'; end if;
+  v_id := v_body->>'request_id'; v_action := v_body->>'action'; v_version := (v_body->>'version')::integer;
+  select * into v_prior from waldo.health_requests where owner_id = v_owner and request_id = v_id;
+  if found then
+    if v_prior.operation <> 'long_history' or v_prior.payload_digest <> md5(p_payload) then return '{"error":"idempotency_conflict"}'; end if;
+    return jsonb_set(v_prior.response, '{replayed}', 'true');
+  end if;
+  select coalesce((select epoch from waldo.health_long_history where owner_id = v_owner), 0) into v_epoch;
+  if v_epoch <> (v_body->>'expected_epoch')::integer then return '{"error":"epoch_conflict"}'; end if;
   if v_action = 'grant' then
     if not exists (select 1 from waldo.health_scopes s join waldo.health_consents c on c.id = s.consent_id
-      where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null) then return '{"error":"storage_consent_required"}'; end if;
-    insert into waldo.health_long_history(owner_id, version, granted_at, withdrawn_at) values (v_owner, v_version, now(), null)
-      on conflict (owner_id) do update set version = excluded.version, granted_at = now(), withdrawn_at = null;
+      where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null) then return '{"error":"consent_required"}'; end if;
+    insert into waldo.health_long_history(owner_id, version, epoch, granted_at, withdrawn_at) values (v_owner, v_version, v_epoch + 1, now(), null)
+      on conflict (owner_id) do update set version = excluded.version, epoch = excluded.epoch, granted_at = now(), withdrawn_at = null;
   else
-    update waldo.health_long_history set withdrawn_at = now() where owner_id = v_owner and withdrawn_at is null;
+    insert into waldo.health_long_history(owner_id, version, epoch, granted_at, withdrawn_at) values (v_owner, v_version, v_epoch + 1, null, now())
+      on conflict (owner_id) do update set epoch = excluded.epoch, withdrawn_at = now();
+    -- The next sweep deletes raw readings older than 90 days; the upload's resume cursors go now, so a new grant resends.
     delete from waldo.health_history_kinds where owner_id = v_owner;
   end if;
-  return jsonb_build_object('long_history', case when v_action = 'grant' then 'granted' else 'withdrawn' end);
+  v_result := jsonb_build_object('long_history', case when v_action = 'grant' then 'granted' else 'withdrawn' end, 'epoch', v_epoch + 1, 'replayed', false);
+  insert into waldo.health_requests(owner_id, request_id, operation, payload_digest, response) values (v_owner, v_id, 'long_history', md5(p_payload), v_result);
+  return v_result;
 end $$;
 revoke all on function waldo.health_long_history_change(text, text, bigint, text) from public, anon, authenticated, service_role;
 grant execute on function waldo.health_long_history_change(text, text, bigint, text) to anon;

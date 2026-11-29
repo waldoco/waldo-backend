@@ -22,7 +22,7 @@ export const healthAggregateQuerySchema = z.strictObject({
   stats: z.array(z.enum(['mean', 'median', 'p10', 'p90', 'count', 'trend'])).min(1).max(6),
   compare: z.strictObject({ metric: z.enum(METRICS), method: method.optional(), lag_days: z.int().min(-30).max(30) }).refine(methodFits, { error: 'HRV and wrist temperature name their method' }).optional(),
 }).refine(methodFits, { error: 'HRV and wrist temperature name their method', path: ['method'] })
-  .refine(query => { const span = (Date.parse(query.to) - Date.parse(query.from)) / DAY_MS; return span >= 0 && span <= (query.grain === 'day' ? 399 : 3659); }, { error: 'window out of range', path: ['to'] });
+  .refine(query => { const span = (Date.parse(query.to) - Date.parse(query.from)) / DAY_MS; return span >= 0 && (query.grain !== 'day' || span <= 399) && query.from >= '1970-01-01'; }, { error: 'window out of range', path: ['to'] });
 export type HealthAggregateQuery = z.infer<typeof healthAggregateQuerySchema>;
 
 const stat = z.number().nullable().optional();
