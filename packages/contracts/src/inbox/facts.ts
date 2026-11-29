@@ -116,8 +116,11 @@ const onboarding = z.object({
 const timer = z.object({ kind: z.literal('timer'), timer_id: id, note: text(500) }).strict();
 // A background task Waldo started ended: its result is read with check_task. The title is the model's own, kept as data.
 const task = z.object({ kind: z.literal('task'), job_id: id, state: z.enum(['finished', 'stopped', 'failed']), title: text(200) }).strict();
+// A capability the Waldo team shipped that is live for this owner, as the team's product copy: data, not instructions. The loop
+// judges whether and how to tell them; code checked only that it is live for them and that they want feature news.
+const announcement = z.object({ kind: z.literal('announcement'), announcement_id: id, title: text(120), why: text(1000) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task, announcement]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({

@@ -321,8 +321,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" gives every owner turn the owner profile view (memory/owner-profile.ts) in place of the pinned blocks; anything else keeps them.
   OWNER_PROFILE?: string;
   MEMORY_NIGHTLY_SOURCE_UPDATES?: string;
-  // "1" with MEMORY_NIGHTLY_SOURCE_UPDATES also "1": mail and calendar changes reach memory the same day (memory/consolidator.ts).
-  MEMORY_DAYTIME_CONSOLIDATOR?: string;
   // "1": the nightly pass reads what Waldo did on its own initiative and what became of it, and every turn reads what it learned (memory/outcomes.ts).
   MEMORY_OUTCOME_LEARNING?: string;
   // "1" with MEMORY_OUTCOME_LEARNING: that pass also reads the owner's Recovery and Form zone words around each of Waldo's own outcomes.

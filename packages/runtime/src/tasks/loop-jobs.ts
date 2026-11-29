@@ -75,7 +75,9 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
     const at = now();
     return arm({ id: `facts:${at}`, kind: 'facts', due_at: at + windowMs, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
   };
-  return { arm, get, move, skip, postpone, complete, upcoming, factsArrived };
+  const armedWith = (prefix: string): readonly string[] =>
+    sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE status = 'armed' AND substr(id, 1, ?) = ?", prefix.length, prefix).toArray().map(row => row.id);
+  return { arm, get, move, skip, postpone, complete, upcoming, factsArrived, armedWith };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 
@@ -100,6 +102,30 @@ export const zonedMinute = (day: string, minute: number, zone: string): number =
   return guess - offsetAt(first);
 };
 export const localDay = (at: number, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+
+// An open loop's due time is a fact that wakes a run: one row per loop and due, `loop_due:<loop>@<due>`, whose note is the fact
+// the run reads. Re-dating arms the new key and skips the old; a loop closed or dropped has its wake skipped. Reconciled on
+// every seed pass and whenever the loop book changes, so existing loops are seeded once and a replay writes nothing new. A
+// due already passed by more than the seeding grace is not armed, by the same rule as the baseline. A date-only due wakes
+// at the day's Brief time.
+export const LOOP_DUE_PREFIX = 'loop_due:';
+export type DueLoop = Readonly<{ id: string; title: string; due: string | null }>;
+export const loopDueId = (loop: Readonly<{ id: string; due: string }>) => `${LOOP_DUE_PREFIX}${loop.id}@${loop.due}`;
+const dueAt = (due: string, zone: string, dayStart: number): number | null => {
+  const at = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2}))?/.exec(due);
+  return at ? zonedMinute(at[1]!, at[2] === undefined ? dayStart : Number(at[2]) * 60 + Number(at[3]), zone) : null;
+};
+export const syncLoopDueWakes = async (jobs: LoopJobs, open: readonly DueLoop[], at: number, zone: string, times: BaselineTimes = DEFAULT_BASELINE): Promise<void> => {
+  const wanted = new Set<string>();
+  for (const loop of open) {
+    if (loop.due === null) continue;
+    const id = loopDueId({ id: loop.id, due: loop.due }), due = dueAt(loop.due, zone, times.brief);
+    if (due === null) continue;
+    wanted.add(id);
+    if (due > at - SEED_GRACE_MS) await jobs.arm({ id, kind: 'follow_up', due_at: Math.max(due, at), note: `Open loop ${loop.id} is due now (due ${loop.due}): "${loop.title}". Decide whether to speak, act, defer or leave it.`, set_by: 'baseline' });
+  }
+  for (const id of jobs.armedWith(LOOP_DUE_PREFIX)) if (!wanted.has(id)) await jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
+};
 
 // Seeds today's and tomorrow's baseline. Seeding is idempotent per day and slot, so a slot the model moved or skipped stays so.
 // A slot passed less than SEED_GRACE_MS ago is still armed: an owner object first woken just after 07:30 still runs the Brief.

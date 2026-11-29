@@ -158,7 +158,7 @@ describe('set_proactivity with the gate off', () => {
   it('offers and takes no daily number, and a stored one is neither shown nor returned', async () => {
     await withKv(async (state) => {
       const loops = loopBook(state.storage.sql, { newId: () => 'l', now: () => NOW });
-      const tool = (limits: boolean) => loopHandlers(loops, undefined, limits).find(handler => handler.name === 'set_proactivity')!;
+      const tool = (limits: boolean) => loopHandlers(loops, limits).find(handler => handler.name === 'set_proactivity')!;
       expect(tool(false).schema.safeParse({ ...SETTINGS, interruptions_per_day: 1 }).success).toBe(false);
       expect(tool(true).schema.safeParse({ ...SETTINGS, interruptions_per_day: 1 }).success).toBe(true);
       loops.setProactivity({ ...SETTINGS, interruptions_per_day: 1 });

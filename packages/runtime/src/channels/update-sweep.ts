@@ -55,13 +55,11 @@ export type SweepCheckDeps = Readonly<{
   enqueued(job: JobRow): void;
   // The topics the owner is forgetting whose purge has not settled.
   held(): readonly string[];
-  // A change it read lands on the owner's today: asks for a health recompute, after the transaction.
+  // A change it read lands on the owner's today: today's cards are replanned, after the transaction.
   dayChanged(): Promise<void>;
   // DEVICE_CALENDAR: the changes between the owner's phone-calendar snapshots, taken once inside the transaction, judged with
   // the rest.
   phone?: Readonly<{ takeChanges(): readonly Change[] }>;
-  // BLOCK_LIFECYCLE: notes, in the same transaction, which of Waldo's blocks the owner just changed themselves.
-  blocks?: Readonly<{ observe(changes: readonly Change[]): void }>;
   // HELD_RAISE: a batch the gate holds waits on its record, and with the gate open this says whether Waldo may reach the owner
   // unasked now. When it may, the held batches ride in the tick's job, written even when nothing new came in.
   raise?: () => boolean;
@@ -91,7 +89,6 @@ export const updateSweepCheck = async (deps: SweepCheckDeps): Promise<SweepCheck
   let changes = read.changes;
   try { checked = deps.transaction((): SweepChecked => {
     changes = withPhoneChanges(writeChanges(updates, read), deps.phone?.takeChanges() ?? []);
-    deps.blocks?.observe(changes);
     let recordId = changes.length ? updates.record(deps.day, deps.now, changes, null) : null;
     updates.pruneMail(deps.now);
     const pending = deps.sourceFollowups ? updates.pendingMail() : [];
@@ -119,8 +116,7 @@ export const updateSweepCheck = async (deps: SweepCheckDeps): Promise<SweepCheck
     else if (error === heldTopic) checked = { code: 'held_topic', changes: read.changes.length, analysis: 0 };
     else throw error;
   }
-  // Weight follows the day, whatever the card does: a change on the owner's today asks for a recompute once the changes are
-  // recorded. A failed ask never costs the update.
+  // A change on the owner's today replans its cards once the changes are recorded. A failed replan never costs the update.
   if (changes.some(change => touchesDay(change, deps.day, deps.timezone))) await deps.dayChanged().catch(() => undefined);
   const coded = read.delta?.codes.length ? { ...checked, delta: read.delta.codes } : checked;
   return read.seen?.seedCapped ? { ...coded, seedCapped: true } : coded;
@@ -131,17 +127,6 @@ export const updateSweepCheck = async (deps: SweepCheckDeps): Promise<SweepCheck
 export const withPhoneChanges = (google: readonly Change[], phone: readonly Change[]): readonly Change[] => {
   const uids = new Set(google.flatMap(change => change.uid ? [change.uid] : []));
   return [...google, ...phone.filter(change => !(change.uid && uids.has(change.uid)))];
-};
-
-// The harness's wake hint after an ingestion commits: ids only, never text, emitted outside the transaction. Each consumer
-// reads by its own watermark, so a lost event costs latency, not data. The shape is the one agreed with memory's daytime
-// consolidator (WALDO_MEMORY_REDESIGN_2026-10-30.md §6.3).
-export type ObservedEvent = Readonly<{ kind: 'chat' | 'mail' | 'calendar' | 'health' | 'connector'; refs: readonly string[]; taint: 'owner' | 'external'; at: number; localDay: string }>;
-export const observedEvents = (checked: SweepChecked, localDay: string, at: number): readonly ObservedEvent[] =>
-  (checked.recorded?.sources ?? []).map(kind => ({ kind, refs: [`update:${checked.recorded!.id}`], taint: 'external', at, localDay }));
-export type ObservedSubscriber = (event: ObservedEvent) => void;
-export const emitObserved = (subscribers: readonly ObservedSubscriber[], events: readonly ObservedEvent[]): void => {
-  for (const event of events) for (const subscriber of subscribers) subscriber(event);
 };
 
 const updateSweepSpec = (analysis: readonly Change[], job: Readonly<{ key: string; recordId: number; surface: string; timezone: string; now: number; actAhead: boolean }>): MachineSpec => ({
