@@ -367,7 +367,7 @@ import { mailSafetySweep, MAIL_SWEEP_KEY } from '../ingress/mail-sweep';
 import { healthModelUse, setHealthModelUse } from '../ingress/health-consent';
 import { counter } from '../observability/counters';
 import type { MailCursorBook } from '../inbox/mail';
-import { firstReport } from '../memory/first-report';
+import { firstReport } from '../output/first-report';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
@@ -380,6 +380,7 @@ import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
 import { phoneSyncPort } from '../output/live-sync';
 import { breakerDeferral } from '../delivery-gate/fences';
+import { breakerOrPause, ownerPause } from '../output/pause';
 import { loopToldToday, toldToday } from '../output/told-today';
 import { waldoFirst } from './send-outcomes';
 import type { ToldTodayPort } from '../tasks/loop-ports';
@@ -2457,6 +2458,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         targets: async () => { const { call, doName } = this.pushDirectory(); return call('app_push_targets', `app.push.targets.${doName}`, { p_do_name: doName }); },
         retire: target => this.retirePushTarget(target),
         log: (code, count) => { console.log(JSON.stringify({ hop: 'app_sync_push', code, count })); } },
+      announce: async (id, text) => { const runtime = this.setup(this.taskChannel()); await runtime.finalOutbox.enqueue({ id, trace: id, payload: { chat_id: runtime.owner, text }, ownerSubject: String(runtime.owner), doName: this.ctx.storage.kv.get<string>('do_name') ?? '', notice: true }); },
       schedulePush: async at => { await new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()).schedule({ id: `app-sync-push:${at}`, kind: 'app_sync_push', payloadRefs: {}, occurrenceAt: at, dueAt: at }); },
       screens: { jobs: () => this.jobs(), claims: () => claimStore(this.ctx.storage.sql).claims(), skills: () => ownerSkills(this.ctx.storage.sql, Date.now),
         onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)),
@@ -3836,8 +3838,18 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async applyKnowsEdit(edit: OwnerKnowsEdit): Promise<OwnerEditOutcome> {
     ensureSchema(this.ctx.storage);
     const outcome = applyOwnerKnowsEdit(claimStore(this.ctx.storage.sql, work => this.ctx.storage.transactionSync(work)), edit, new Date().toISOString());
-    if (outcome === 'applied') firstReport(this.ctx.storage.sql).ownerEdited(edit, Date.now());
     return outcome;
+  }
+  // The first report (output/first-report.ts) is taken once, when the first loop run that started after every onboarding source
+  // was done or skipped has finished, so it holds the map the brain built from all of onboarding, not just the core set.
+  private firstReportAfter(runStartedAt: number): void {
+    const sql = this.ctx.storage.sql;
+    const progress = onboardingProgress(inboxStore(sql, Date.now));
+    if (!progress.length || progress.some(row => row.state !== 'done' && row.state !== 'skipped')) return;
+    const lastFinished = sql.exec<{ at: number | null }>("SELECT MAX(occurred_at) AS at FROM inbox_facts WHERE kind = 'onboarding' AND json_extract(body, '$.event') = 'finished'").one().at;
+    if (lastFinished === null || lastFinished >= runStartedAt) return;
+    const memory = claimStore(sql);
+    firstReport(sql).take([...memory.claims(), ...memory.claims('promoted')], Date.now());
   }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
@@ -4011,7 +4023,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const settled = copies.length ? this.copiedFollowups(settleFinal, copies) : settleFinal;
         const delivery = routedDelivery(routes);
         // ONE_LOOP: a message Waldo starts waits while the loop's breaker is tripped; answers to the owner go as before.
-        const fenced = this.env.ONE_LOOP !== '1' ? delivery : { ...delivery, defer: breakerDeferral(delivery.defer, runLease(this.ctx.storage.sql, Date.now), waldoFirst, Date.now) };
+        const fenced = this.env.ONE_LOOP !== '1' ? delivery : { ...delivery, defer: breakerDeferral(delivery.defer, breakerOrPause(runLease(this.ctx.storage.sql, Date.now), ownerPause(this.ctx.storage.kv)), waldoFirst, Date.now) };
         try { await lane('transport', () => finalOutbox.drain({ ...fenced, settled })); } finally { await scheduler.rearm(); }
         return;
       }
@@ -5381,6 +5393,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const grants = standingGrants(storage, { now: () => deps.now(), newId: () => `g${deps.newRunId().replaceAll('-', '').slice(0, 24)}`,
       enabled: () => this.env.AUTONOMY_OWN_CALENDAR === '1', ownerRef });
     const desk = approvalDesk(storage.sql, {
+      ...(this.env.ONE_LOOP === '1' ? { edited: (approvalId: string, summary: string) => this.output().cardEdited(approvalId, summary) } : {}),
       effects, googleTasks: () => googleTasks, currentRunRef, appReplyRef: () => this.activeApp?.id, ownerRef, ownerRefAliases, grants, freeWindowOffers: () => this.env.FREE_WINDOW_OFFERS === '1',
       approvesInChat: () => this.env.APPROVE_IN_CHAT === '1', appPush: approvalId => push('approval', approvalId),
       // The deploy's master switch and the owner's "Just do it" choice: off, every consequential effect is a card as before.
@@ -7150,8 +7163,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
       record: row => {
         log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });
-        // The first report is the life model as the first ordinary run left it: taken once, when that run finishes.
-        if (row.job === FIRST_RUN_ID && row.outcome !== 'failed' && row.outcome !== 'fenced' && row.outcome !== 'held_quiet' && row.outcome !== 'held_consent') firstReport(storage.sql).take([...memory.claims(), ...memory.claims('promoted')], Date.now());
+        this.output().loopOutcome(row);
+        if (row.outcome !== 'failed' && row.outcome !== 'fenced' && row.outcome !== 'held_quiet' && row.outcome !== 'held_consent') this.firstReportAfter(row.at);
       },
       newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     };

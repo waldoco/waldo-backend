@@ -17,7 +17,7 @@ const inDo = (name: string, work: (state: DurableObjectState) => Promise<void>) 
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_i, state) => work(state));
 const host = (state: DurableObjectState, wakeLoop = vi.fn()) => ownerOutput({ ctx: state, now: () => T, wakeLoop,
   push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
-  schedulePush: async () => undefined, screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => [], skills: () => ownerSkills(state.storage.sql, () => T), onboarding: () => [], form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => null }) } });
+  schedulePush: async () => undefined, announce: async () => undefined, screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => [], skills: () => ownerSkills(state.storage.sql, () => T), onboarding: () => [], form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => null }) } });
 const post = (path: string, body: unknown) => new Request(`https://owner${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 
 describe('a tripped loop breaker holds a message Waldo starts, through the real run lease and outbox', () => {
@@ -109,6 +109,32 @@ describe('the forget purge reaches lane C\'s tables through OwnerDO', () => {
       expect(stores.map(s => s.name)).toEqual(expect.arrayContaining(['told_today', 'owner_questions']));
       for (const store of stores.filter(s => s.name === 'told_today' || s.name === 'owner_questions')) await store.run(['Priya Marsh']);
       expect(JSON.stringify([...state.storage.sql.exec('SELECT * FROM told_today'), ...state.storage.sql.exec('SELECT * FROM owner_questions')])).not.toContain('Priya');
+    });
+  });
+});
+
+describe('the loop\'s choices reach the activity log', () => {
+  it('silent, deferred and held runs are listed as chosen not to, with the reason; a spoken run is not', async () => {
+    await inDo('output-loop-outcomes', async state => {
+      const out = host(state);
+      out.loopOutcome({ trace: 't1', job: 'j1', at: T, outcome: 'silent', reason: 'the owner is in a meeting and nothing is urgent' });
+      out.loopOutcome({ trace: 't2', job: 'j2', at: T + 1, outcome: 'defer', reason: 'after the 3pm' });
+      out.loopOutcome({ trace: 't3', job: 'j3', at: T + 2, outcome: 'held_quiet', reason: 'quiet hours' });
+      out.loopOutcome({ trace: 't4', job: 'j4', at: T + 3, outcome: 'speak', reason: null });
+      const page = await (await out.route(new Request(`https://owner${APP_ACTIVITY_PATH}`), APP_ACTIVITY_PATH))!.json() as { items: { kind: string; text: string; reason: string }[] };
+      expect(page.items.map(i => [i.kind, i.text, i.reason])).toEqual([
+        ['declined', 'Held a message', 'your quiet hours'],
+        ['declined', 'Kept something to tell you later', 'after the 3pm'],
+        ['declined', 'Stayed quiet', 'the owner is in a meeting and nothing is urgent']]);
+    });
+  });
+});
+
+describe('an owner\'s edit to a card is feedback', () => {
+  it('asking to change a card is told as the owner\'s edit', async () => {
+    await inDo('output-card-edit', async state => {
+      host(state).cardEdited('p0001', 'Move "Design review" to Thu 11:00');
+      expect(toldToday(state.storage.sql).since(T)[0]).toMatchObject({ actor: 'owner', kind: 'edit', text: 'Asked to change the card: Move "Design review" to Thu 11:00' });
     });
   });
 });

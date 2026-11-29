@@ -20,7 +20,7 @@ const post = (path: string, body: unknown) => new Request(`https://owner${path}`
 
 const setup = (state: DurableObjectState, overrides: { jobs?: JobRow[]; cancel?: (id: string) => boolean; claims?: Claim[]; schedulePush?: (at: number) => Promise<void> } = {}) => {
   const wakeLoop = vi.fn(), cancel = vi.fn(overrides.cancel ?? (() => true));
-  const out = ownerOutput({ ctx: state, now: () => T, wakeLoop, schedulePush: overrides.schedulePush ?? (async () => undefined),
+  const out = ownerOutput({ ctx: state, now: () => T, wakeLoop, schedulePush: overrides.schedulePush ?? (async () => undefined), announce: async () => undefined,
     push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
     screens: { jobs: () => ({ open: () => overrides.jobs ?? [], cancel }), claims: () => overrides.claims ?? [], skills: () => ownerSkills(state.storage.sql, () => T),
       form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => ({ access: 'granted', read_at: '2026-11-29T09:00:00Z', sources: [] }) }),
@@ -107,5 +107,24 @@ describe('the loop\'s phone-sync port', () => {
     for (let i = 0; i < PHONE_SYNC_PER_HOUR; i += 1) expect(await port.request({ kinds: ['health', 'health', 'screen_time'], reason: 'stale', runId: 'r' })).toEqual({ sent: true });
     expect(await port.request({ kinds: ['health'], reason: 'stale', runId: 'r' })).toEqual({ sent: false });
     expect(requestSync).toHaveBeenLastCalledWith(['health', 'screen_time']);
+  });
+});
+
+describe('the owner\'s pause', () => {
+  it('holds Waldo-first sends until it ends (at most a week), answers still go, and the owner can resume', async () => {
+    const { breakerOrPause, ownerPause, PAUSE_MAX_MS } = await import('../src/output/pause');
+    const { APP_PAUSE_PATH } = await import('../src/output/screen-routes');
+    await inDo('screens-pause', async state => {
+      const { out } = setup(state);
+      const set = async (until: number | null) => (await out.route(post(APP_PAUSE_PATH, { until, request_id: RID }), APP_PAUSE_PATH))!.json();
+      expect(await set(T + 3_600_000)).toEqual({ paused_until: T + 3_600_000 });
+      expect(await set(T + 30 * 86_400_000)).toEqual({ paused_until: T + PAUSE_MAX_MS });
+      const fence = breakerOrPause({ tripped: () => null }, ownerPause(state.storage.kv));
+      expect(fence.tripped(T)).toEqual({ until: T + PAUSE_MAX_MS });
+      expect(breakerOrPause({ tripped: () => ({ until: T + 2 * PAUSE_MAX_MS }) }, ownerPause(state.storage.kv)).tripped(T)).toEqual({ until: T + 2 * PAUSE_MAX_MS });
+      expect(await set(null)).toEqual({ paused_until: null });
+      expect(fence.tripped(T)).toBeNull();
+      expect(await (await out.route(get(APP_PAUSE_PATH), APP_PAUSE_PATH))!.json()).toEqual({ paused_until: null });
+    });
   });
 });

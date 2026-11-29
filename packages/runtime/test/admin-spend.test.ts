@@ -102,3 +102,14 @@ describe('the spend section', () => {
     expect(renderAdmin(overview, 'csrf', adminSpend(overview, { rows: [], truncated: false }))).toContain('No spend recorded in the last 30 days');
   });
 });
+
+describe('cost per owner against the target and the ceiling', () => {
+  it('sums this UTC month per owner and says under, over_target or at_ceiling', async () => {
+    const { adminSpend } = await import('../src/channels/admin-spend');
+    const a = '11111111-1111-4111-8111-111111111111', b = '22222222-2222-4222-8222-222222222222', c = '33333333-3333-4333-8333-333333333333';
+    const row = (owner_id: string, day: string, usd: number) => ({ owner_id, day, usd, calls: 1, input_tokens: 1, cached_tokens: 0 });
+    const spend = adminSpend({ owners: [] } as never, { truncated: false, rows: [row(a, '2026-11-02', 10), row(a, '2026-10-31', 30), row(b, '2026-11-10', 20), row(c, '2026-11-11', 50)] }, Date.UTC(2026, 10, 29));
+    expect(spend.owners.map(o => [o.owner_id, o.month_usd, o.standing]).sort()).toEqual([[a, 10, 'under'], [b, 20, 'over_target'], [c, 50, 'at_ceiling']].sort());
+    expect([spend.month, spend.target_usd, spend.ceiling_usd]).toEqual(['2026-11', 15, 50]);
+  });
+});
