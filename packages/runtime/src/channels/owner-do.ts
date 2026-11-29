@@ -375,6 +375,7 @@ import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
 import { phoneSyncPort } from '../output/live-sync';
 import { breakerDeferral } from '../delivery-gate/fences';
+import { breakerOrPause, ownerPause } from '../output/pause';
 import { loopToldToday, toldToday } from '../output/told-today';
 import { waldoFirst } from './send-outcomes';
 import type { ToldTodayPort } from '../tasks/loop-ports';
@@ -3981,7 +3982,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const settled = copies.length ? this.copiedFollowups(settleFinal, copies) : settleFinal;
         const delivery = routedDelivery(routes);
         // ONE_LOOP: a message Waldo starts waits while the loop's breaker is tripped; answers to the owner go as before.
-        const fenced = this.env.ONE_LOOP !== '1' ? delivery : { ...delivery, defer: breakerDeferral(delivery.defer, runLease(this.ctx.storage.sql, Date.now), waldoFirst, Date.now) };
+        const fenced = this.env.ONE_LOOP !== '1' ? delivery : { ...delivery, defer: breakerDeferral(delivery.defer, breakerOrPause(runLease(this.ctx.storage.sql, Date.now), ownerPause(this.ctx.storage.kv)), waldoFirst, Date.now) };
         try { await lane('transport', () => finalOutbox.drain({ ...fenced, settled })); } finally { await scheduler.rearm(); }
         return;
       }
@@ -5351,6 +5352,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const grants = standingGrants(storage, { now: () => deps.now(), newId: () => `g${deps.newRunId().replaceAll('-', '').slice(0, 24)}`,
       enabled: () => this.env.AUTONOMY_OWN_CALENDAR === '1', ownerRef });
     const desk = approvalDesk(storage.sql, {
+      ...(this.env.ONE_LOOP === '1' ? { edited: (approvalId: string, summary: string) => this.output().cardEdited(approvalId, summary) } : {}),
       effects, googleTasks: () => googleTasks, currentRunRef, appReplyRef: () => this.activeApp?.id, ownerRef, ownerRefAliases, grants, freeWindowOffers: () => this.env.FREE_WINDOW_OFFERS === '1',
       approvesInChat: () => this.env.APPROVE_IN_CHAT === '1', appPush: approvalId => push('approval', approvalId),
       // The deploy's master switch and the owner's "Just do it" choice: off, every consequential effect is a card as before.
@@ -7117,7 +7119,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           return reply;
         } finally { wakeEnds.delete(trace); }
       },
-      record: row => log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}` }),
+      record: row => { log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}` }); this.output().loopOutcome(row); },
       newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     };
     const oneLoop = loopDeps === null ? null : { seed: () => seedLoop(loopDeps), run: (id: string) => runLoopTimer(loopDeps, id) };

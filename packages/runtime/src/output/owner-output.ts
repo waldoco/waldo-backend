@@ -11,6 +11,7 @@ import { LIVE_SYNC_TAG, liveSync, phoneSyncPort, silentSyncPush, type SilentPush
 import { toldFromDelivered } from './outbox-told';
 import { answerQuestion, ownerQuestions } from './questions';
 import { screenRoute, type ScreenPorts } from './screen-routes';
+import { firstReport } from './first-report';
 import type { InboxPort } from '../inbox/store';
 import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
 
@@ -34,7 +35,7 @@ export type OwnerOutputHost = Readonly<{
   // Puts the one coalesced silent push in the owner's job table (schedule) at its due time; its run calls flushPush.
   schedulePush(at: number): Promise<void>;
   // The stores the screen routes read (job book, claims, skills, onboarding inbox).
-  screens: Omit<ScreenPorts, 'told' | 'kv' | 'wakeLoop' | 'now'>;
+  screens: Omit<ScreenPorts, 'told' | 'kv' | 'wakeLoop' | 'now' | 'firstReport'>;
 }>;
 
 const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -68,6 +69,20 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       if (told().recordWaldo({ id: `app:${id}`, at, surface: 'app', kind: 'said', text, providerIds: [id] })) host.ctx.waitUntil(requestSync(['chat', 'activity']).catch(() => undefined));
     },
     reaction(reaction: Parameters<typeof ingressReactionEntry>[0]): void { told().recordOwner(ingressReactionEntry(reaction)); },
+    // The owner asked to change a card Waldo drafted; the words of the change come in their next message, in the chat.
+    cardEdited(approvalId: string, summary: string): void {
+      const at = host.now();
+      told().recordOwner({ id: `card-edit:${approvalId}:${at}`, at, surface: 'app', kind: 'edit', text: `Asked to change the card: ${summary}` });
+    },
+    // A loop run that chose not to speak (silent, deferred, or held by a fence): the activity log shows it with its reason.
+    loopOutcome(row: Readonly<{ trace: string; job: string; at: number; outcome: string; reason: string | null }>): void {
+      const why = row.reason?.trim() || null;
+      const entry = row.outcome === 'silent' ? { text: 'Stayed quiet', reason: why ?? 'nothing worth telling you' }
+        : row.outcome === 'defer' ? { text: 'Kept something to tell you later', reason: why ?? 'later is a better time' }
+          : row.outcome === 'held_quiet' ? { text: 'Held a message', reason: 'your quiet hours' }
+            : row.outcome === 'held_consent' ? { text: 'Held a message', reason: 'follow-ups are off' } : null;
+      if (entry) told().recordWaldo({ id: `loop:${row.job}:${row.trace}`, at: row.at, surface: null, kind: 'declined', ...entry, runId: row.trace });
+    },
     appRated(messageId: string, rating: 'up' | 'down' | null): void {
       const at = host.now();
       told().recordOwner({ id: `app:rating:${messageId}:${at}`, at, surface: 'app', kind: 'reaction', text: rating === 'up' ? '👍' : rating === 'down' ? '👎' : 'took back their reaction', refersTo: { providerId: messageId } });
@@ -103,7 +118,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     webSocketClose: (ws: WebSocket, code: number) => sync().close(ws, code),
     // The app routes OwnerDO's appRoute hands over after it authenticated the session. Null when the path is not one of these.
     async route(request: Request, path: string): Promise<Response | null> {
-      if (!OUTPUT_APP_PATHS.includes(path)) return screenRoute({ ...host.screens, told, kv, wakeLoop: host.wakeLoop, now: host.now }, request, path);
+      if (!OUTPUT_APP_PATHS.includes(path)) return screenRoute({ ...host.screens, told, kv, wakeLoop: host.wakeLoop, now: host.now, firstReport: () => firstReport(sql) }, request, path);
       if (path === APP_SOCKET_PATH) {
         if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return answer({ error: 'upgrade_required' }, 426);
         return limited('sync_connect') ?? sync().connect(request.headers.get(APP_CONTRACT_HEADER));
@@ -149,6 +164,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     forgetStores(): readonly Readonly<{ name: string; run(texts: readonly string[]): Promise<number> }>[] {
       return [
         ...(tableExists(sql, 'told_today') ? [{ name: 'told_today', run: async (texts: readonly string[]) => { toldToday(sql).forget(texts); return 0; } }] : []),
+        ...(tableExists(sql, 'first_report') ? [{ name: 'first_report', run: async (texts: readonly string[]) => firstReport(sql).forget(texts) }] : []),
         ...(tableExists(sql, 'owner_questions') ? [{ name: 'owner_questions', run: async (texts: readonly string[]) => { ownerQuestions(sql).forget(texts); return 0; } }] : []),
       ];
     },

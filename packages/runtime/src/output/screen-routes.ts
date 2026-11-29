@@ -1,4 +1,4 @@
-import { appKnowsEditRequestV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
+import { appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
 import { appRunningPageV1Schema, appRunningStopRequestV1Schema } from '../../../contracts/src/app/activity';
 import type { SourceProgress } from '../inbox/onboarding';
 import type { Claim } from '../memory/claims';
@@ -7,6 +7,7 @@ import type { OwnerSkills } from '../skills/owner-skills';
 import type { JobRow } from '../tasks/jobs';
 import { isMachine, taskBrief } from '../tasks/jobs';
 import { endpointLimit } from './endpoint-limits';
+import { ownerPause } from './pause';
 import { APP_FORM_PATH, formRoute, type FormRouteDeps } from './form-route';
 import type { ToldTodayStore } from './told-today';
 
@@ -20,7 +21,9 @@ export const APP_KNOWS_EDIT_PATH = '/app/v1/knows/edit';
 export const APP_SKILLS_PATH = '/app/v1/skills';
 export const APP_SKILLS_EDIT_PATH = '/app/v1/skills/edit';
 export const APP_ONBOARDING_PROGRESS_PATH = '/app/v1/onboarding/progress';
-export const SCREEN_APP_PATHS: readonly string[] = [APP_FORM_PATH, APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH];
+export const APP_FIRST_REPORT_PATH = '/app/v1/onboarding/first-report';
+export const APP_PAUSE_PATH = '/app/v1/pause';
+export const SCREEN_APP_PATHS: readonly string[] = [APP_FORM_PATH, APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH, APP_FIRST_REPORT_PATH, APP_PAUSE_PATH];
 
 export type ScreenPorts = Readonly<{
   jobs(): Readonly<{ open(): readonly JobRow[]; cancel(id: string, reason: 'owner'): boolean }>;
@@ -29,7 +32,8 @@ export type ScreenPorts = Readonly<{
   onboarding(): readonly SourceProgress[];
   form(): Omit<FormRouteDeps, 'now'>;
   told(): ToldTodayStore;
-  kv: Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
+  firstReport(): ReturnType<typeof import('./first-report').firstReport>;
+  kv: Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): unknown }>;
   wakeLoop(): void;
   now(): number;
 }>;
@@ -66,11 +70,21 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
   if (path === APP_FORM_PATH && get) return formRoute({ ...ports.form(), now: ports.now() });
   if (path === APP_RUNNING_PATH && get) return answer(runningPage(ports.jobs().open()));
   if (path === APP_KNOWS_PATH && get) return answer(knowsPage(ports.claims(), ports.now()));
+  if (path === APP_FIRST_REPORT_PATH && get) { const report = ports.firstReport().read(ports.claims(), ports.onboarding(), ports.now()); return report ? answer(report) : answer({ error: 'onboarding_running' }, 404); }
   if (path === APP_ONBOARDING_PROGRESS_PATH && get) return answer(onboardingPage(ports.onboarding()));
   if (path === APP_SKILLS_PATH && get) return answer(appSkillsPageV1Schema.parse({ skills: ports.skills().all().filter(skill => !skill.retired).slice(0, 100).map(skill => ({
     name: skill.name, title: skill.summary.slice(0, 120), body: skill.body, provenance: skill.set_by === 'owner' ? 'user' : 'agent_authored', editable: true,
     proposed: skill.proposal ? { body: skill.proposal, why: 'Waldo proposed this edit.', at: ports.now() } : null, updated_at: ports.now() })) }));
+  if (path === APP_PAUSE_PATH && get) return answer(appPauseStateV1Schema.parse({ paused_until: ownerPause(ports.kv).until(ports.now()) }));
   if (!post) return answer({ error: 'method' }, 405);
+  if (path === APP_PAUSE_PATH) {
+    const refused = limited('card_action'); if (refused) return refused;
+    const parsed = appPauseRequestV1Schema.safeParse(await read(request));
+    if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+    const until = ownerPause(ports.kv).set(parsed.data.until, ports.now());
+    ports.told().recordOwner({ id: `pause:${parsed.data.request_id}`, at: ports.now(), surface: 'app', kind: 'reply', text: until === null ? 'Resumed Waldo\'s messages.' : `Paused Waldo's messages until ${new Date(until).toISOString()}.` });
+    return answer(appPauseStateV1Schema.parse({ paused_until: until }));
+  }
   if (path === APP_RUNNING_STOP_PATH) {
     const refused = limited('running_stop'); if (refused) return refused;
     const parsed = appRunningStopRequestV1Schema.safeParse(await read(request));

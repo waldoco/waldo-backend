@@ -109,3 +109,22 @@ describe('the loop\'s phone-sync port', () => {
     expect(requestSync).toHaveBeenLastCalledWith(['health', 'screen_time']);
   });
 });
+
+describe('the owner\'s pause', () => {
+  it('holds Waldo-first sends until it ends (at most a week), answers still go, and the owner can resume', async () => {
+    const { breakerOrPause, ownerPause, PAUSE_MAX_MS } = await import('../src/output/pause');
+    const { APP_PAUSE_PATH } = await import('../src/output/screen-routes');
+    await inDo('screens-pause', async state => {
+      const { out } = setup(state);
+      const set = async (until: number | null) => (await out.route(post(APP_PAUSE_PATH, { until, request_id: RID }), APP_PAUSE_PATH))!.json();
+      expect(await set(T + 3_600_000)).toEqual({ paused_until: T + 3_600_000 });
+      expect(await set(T + 30 * 86_400_000)).toEqual({ paused_until: T + PAUSE_MAX_MS });
+      const fence = breakerOrPause({ tripped: () => null }, ownerPause(state.storage.kv));
+      expect(fence.tripped(T)).toEqual({ until: T + PAUSE_MAX_MS });
+      expect(breakerOrPause({ tripped: () => ({ until: T + 2 * PAUSE_MAX_MS }) }, ownerPause(state.storage.kv)).tripped(T)).toEqual({ until: T + 2 * PAUSE_MAX_MS });
+      expect(await set(null)).toEqual({ paused_until: null });
+      expect(fence.tripped(T)).toBeNull();
+      expect(await (await out.route(get(APP_PAUSE_PATH), APP_PAUSE_PATH))!.json()).toEqual({ paused_until: null });
+    });
+  });
+});

@@ -107,3 +107,9 @@ export const appConsentDeleteRequestV1Schema = z.strictObject({ source: appConse
 export type AppFormViewV1 = z.infer<typeof appFormViewV1Schema>;
 export type AppKnowsEntryV1 = z.infer<typeof appKnowsEntryV1Schema>;
 export type AppConsentStateV1 = z.infer<typeof appConsentStateV1Schema>;
+
+// Pause (owner's own setting, a delivery fence): no message Waldo starts goes out until `until` (or until resumed); answers to
+// what the owner writes still go. GET answers the current pause; POST sets or clears it.
+export const APP_PAUSE_MAX_MS_V1 = 7 * 24 * 60 * 60_000;
+export const appPauseStateV1Schema = z.strictObject({ paused_until: epochMsV1Schema.nullable() });
+export const appPauseRequestV1Schema = z.strictObject({ until: epochMsV1Schema.nullable(), request_id: z.uuid() });

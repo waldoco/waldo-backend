@@ -112,3 +112,29 @@ describe('the forget purge reaches lane C\'s tables through OwnerDO', () => {
     });
   });
 });
+
+describe('the loop\'s choices reach the activity log', () => {
+  it('silent, deferred and held runs are listed as chosen not to, with the reason; a spoken run is not', async () => {
+    await inDo('output-loop-outcomes', async state => {
+      const out = host(state);
+      out.loopOutcome({ trace: 't1', job: 'j1', at: T, outcome: 'silent', reason: 'the owner is in a meeting and nothing is urgent' });
+      out.loopOutcome({ trace: 't2', job: 'j2', at: T + 1, outcome: 'defer', reason: 'after the 3pm' });
+      out.loopOutcome({ trace: 't3', job: 'j3', at: T + 2, outcome: 'held_quiet', reason: 'quiet hours' });
+      out.loopOutcome({ trace: 't4', job: 'j4', at: T + 3, outcome: 'speak', reason: null });
+      const page = await (await out.route(new Request(`https://owner${APP_ACTIVITY_PATH}`), APP_ACTIVITY_PATH))!.json() as { items: { kind: string; text: string; reason: string }[] };
+      expect(page.items.map(i => [i.kind, i.text, i.reason])).toEqual([
+        ['declined', 'Held a message', 'your quiet hours'],
+        ['declined', 'Kept something to tell you later', 'after the 3pm'],
+        ['declined', 'Stayed quiet', 'the owner is in a meeting and nothing is urgent']]);
+    });
+  });
+});
+
+describe('an owner\'s edit to a card is feedback', () => {
+  it('asking to change a card is told as the owner\'s edit', async () => {
+    await inDo('output-card-edit', async state => {
+      host(state).cardEdited('p0001', 'Move "Design review" to Thu 11:00');
+      expect(toldToday(state.storage.sql).since(T)[0]).toMatchObject({ actor: 'owner', kind: 'edit', text: 'Asked to change the card: Move "Design review" to Thu 11:00' });
+    });
+  });
+});
