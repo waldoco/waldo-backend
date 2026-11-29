@@ -1,0 +1,71 @@
+import { z } from 'zod';
+import { appFactAgeV1Schema } from './sync';
+import { epochMsV1Schema } from './parts';
+
+// The rebuild's app screens (ruling 23): the backend serves one contract per screen; the app lane builds them.
+// `screens=1` in the app contract header. Scores are code-computed (ADR-0081) and 0-100; no raw reading travels here.
+export const APP_SCREENS_CONTRACT_REVISION = 1;
+const score = z.int().min(0).max(100);
+const line = (max: number) => z.string().min(1).max(max).regex(/\S/);
+
+// Form view: Form now, its curve to bedtime, peak and trough windows, and Weight (planned demand by the hour) drawn beside it.
+// Recovery is Form's tier-2 pillar. A null score means it could not be computed from what synced; `age` says how old its inputs are.
+const point = z.strictObject({ at: epochMsV1Schema, value: score });
+const window = z.strictObject({ kind: z.enum(['peak', 'trough']), start: epochMsV1Schema, end: epochMsV1Schema })
+  .refine(w => w.start < w.end, { error: 'a window ends after it starts', path: ['end'] });
+export const appFormViewV1Schema = z.strictObject({
+  day: z.iso.date(), time_zone: z.string().min(1).max(64),
+  form: score.nullable(), recovery: score.nullable(),
+  curve: z.array(point).max(96), weight_by_hour: z.array(point).max(24), windows: z.array(window).max(4),
+  // Waldo's one line on the day's shape, in words; no numbers.
+  note: line(280).nullable(),
+  age: appFactAgeV1Schema,
+});
+
+// "What Waldo knows": the life model, one entry per claim, editable by the owner. An owner's correction wins over Waldo's
+// inference and every revision keeps its history (revisions counts them).
+export const appKnowsKindV1Schema = z.enum(['profile', 'people', 'projects', 'spots', 'constellation', 'health']);
+export const appKnowsHealthDepartmentV1Schema = z.enum(['sleep', 'recovery_autonomic', 'load_training', 'circadian_light', 'mind_cognition', 'nutrition_body', 'conditions_goals']);
+export const appKnowsEntryV1Schema = z.strictObject({
+  id: z.string().min(1).max(120), kind: appKnowsKindV1Schema, department: appKnowsHealthDepartmentV1Schema.nullable(),
+  claim: line(2_000), evidence: z.array(z.strictObject({ source: z.enum(['mail', 'calendar', 'chat', 'health', 'contacts', 'location', 'owner']), label: line(200) })).max(10),
+  confidence: z.number().min(0).max(1), last_checked: epochMsV1Schema, status: z.enum(['active', 'retired', 'disputed']),
+  set_by: z.enum(['waldo', 'owner']), revisions: z.int().min(1),
+}).refine(entry => (entry.kind === 'health') === (entry.department !== null), { error: 'a health entry names its department, others none', path: ['department'] });
+export const appKnowsPageV1Schema = z.strictObject({ entries: z.array(appKnowsEntryV1Schema).max(200), next_cursor: z.string().max(200).nullable() });
+export const appKnowsEditRequestV1Schema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('correct'), id: z.string().min(1).max(120), claim: line(2_000), request_id: z.uuid() }),
+  z.strictObject({ action: z.literal('confirm'), id: z.string().min(1).max(120), request_id: z.uuid() }),
+  z.strictObject({ action: z.literal('retire'), id: z.string().min(1).max(120), request_id: z.uuid() }),
+  z.strictObject({ action: z.literal('add'), kind: appKnowsKindV1Schema, department: appKnowsHealthDepartmentV1Schema.nullable(), claim: line(2_000), request_id: z.uuid() }),
+]);
+
+// Skills: loadable how-tos. Waldo may propose an edit; the owner sees it beside the current text and accepts, edits or rejects.
+export const appSkillV1Schema = z.strictObject({
+  name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/), title: line(120), body: z.string().min(1).max(20_000),
+  provenance: z.enum(['system', 'connector', 'user', 'agent_authored']), editable: z.boolean(),
+  proposed: z.strictObject({ body: z.string().min(1).max(20_000), why: line(500), at: epochMsV1Schema }).nullable(),
+  updated_at: epochMsV1Schema,
+});
+export const appSkillsPageV1Schema = z.strictObject({ skills: z.array(appSkillV1Schema).max(100) });
+export const appSkillEditRequestV1Schema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('edit'), name: z.string().min(1).max(64), body: z.string().min(1).max(20_000), request_id: z.uuid() }),
+  z.strictObject({ action: z.literal('accept_proposal'), name: z.string().min(1).max(64), request_id: z.uuid() }),
+  z.strictObject({ action: z.literal('reject_proposal'), name: z.string().min(1).max(64), request_id: z.uuid() }),
+]);
+
+// Consent per source (ruling 22): one onboarding step each, saying the use and the retention, with on/off and delete.
+export const appConsentSourceV1Schema = z.enum(['contacts', 'location', 'screen_time', 'health_history_long']);
+export const appConsentStateV1Schema = z.strictObject({
+  source: appConsentSourceV1Schema, state: z.enum(['never_asked', 'on', 'off']),
+  use: line(600), retention: line(300), changed_at: epochMsV1Schema.nullable(),
+  // What is held now from this source can be deleted, whatever the state.
+  deletable: z.boolean(),
+  copy_version: z.int().min(1),
+});
+export const appConsentPageV1Schema = z.strictObject({ sources: z.array(appConsentStateV1Schema).max(8) });
+export const appConsentSetRequestV1Schema = z.strictObject({ source: appConsentSourceV1Schema, on: z.boolean(), copy_version: z.int().min(1), request_id: z.uuid() });
+export const appConsentDeleteRequestV1Schema = z.strictObject({ source: appConsentSourceV1Schema, request_id: z.uuid() });
+export type AppFormViewV1 = z.infer<typeof appFormViewV1Schema>;
+export type AppKnowsEntryV1 = z.infer<typeof appKnowsEntryV1Schema>;
+export type AppConsentStateV1 = z.infer<typeof appConsentStateV1Schema>;
