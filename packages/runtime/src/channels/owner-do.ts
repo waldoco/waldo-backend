@@ -350,6 +350,11 @@ import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
 import { claimsLifeView } from '../memory/life-view';
 import { inboxStore } from '../inbox/store';
+import { eraseOwnerEverywhere } from '../inbox/erase';
+import { eventLog } from '../inbox/event-log';
+import { backfillInstanceId } from '../inbox/backfill';
+import { reportHeartbeat } from '../ingress/sweeper';
+import type { IngressMessage } from '../ingress/queue';
 import { deepReadHandlers } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
 import { inboundEmailFact } from '../ingress/email';
@@ -3617,6 +3622,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   override async alarm(): Promise<void> {
     // The heartbeat the Cron fallback sweeper (ingress/sweeper.ts) reads to find owners whose alarm died.
     this.ctx.storage.kv.put(ALARM_HEARTBEAT_KEY, Date.now());
+    const beatName = this.ctx.storage.kv.get<string>('do_name');
+    const beatRpc = signedRpc(this.env);
+    if (beatName && beatRpc) this.ctx.waitUntil(reportHeartbeat(beatRpc, beatName).catch(() => undefined));
     const kv = this.ctx.storage.kv, failed = kv.get<AlarmLane>(ALARM_FAILED_LANE_KEY), retryDue = kv.get<number>(ALARM_RETRY_DUE_KEY);
     const held = heldLane(retryDue, failed, Date.now());
     if (!held && retryDue !== undefined) kv.delete(ALARM_RETRY_DUE_KEY);
@@ -3664,6 +3672,21 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (this.env.ONE_LOOP !== '1') return 0;
     const inbox = this.loopInbox();
     return inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
+  }
+  // The Cron sweeper's poke for an owner whose heartbeat went stale: an alarm that died is armed to fire now, and that
+  // pass recomputes every lane's next wake from the persisted keys. An erased or never-set-up owner object stays empty.
+  async ensureAlarm(): Promise<'armed' | 'already' | 'no_owner'> {
+    if (!this.ctx.storage.kv.get<string>('do_name')) return 'no_owner';
+    if (await this.ctx.storage.getAlarm() !== null) return 'already';
+    await armAlarm(this.ctx.storage, Date.now() + 250);
+    return 'armed';
+  }
+  // The ingress consumer's delivery. Messages for an erased owner (storage wiped, so no do_name) are dropped, which acks
+  // them: queue messages in flight cannot be deleted. No source has a message-to-fact converter yet, so anything else
+  // throws and the queue retries it into the dead-letter queue, which keeps it for replay.
+  async appendIngress(messages: readonly IngressMessage[]): Promise<Readonly<{ state: 'refused'; reason: 'erased'; dropped: number }>> {
+    if (!this.ctx.storage.kv.get<string>('do_name')) return { state: 'refused', reason: 'erased', dropped: messages.length };
+    throw new Error(`no fact converter for ingress source ${[...new Set(messages.map(message => message.source))].join(',')}`);
   }
   // ONE_LOOP: an owner's message fences a wake in flight; mail and health facts never do.
   private fenceWakeForOwner(): void { if (this.env.ONE_LOOP === '1') runLease(this.ctx.storage.sql, Date.now).fenceForOwner(); }
@@ -4284,8 +4307,36 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     this.browserQueue = new Promise<void>(resolve => { erased = resolve; });
     return this.channelSerial(async () => {
       await before;
-      try { await this.ctx.storage.deleteAll(); } finally { erased(); }
+      try { await this.eraseOutsideStorage(); await this.ctx.storage.deleteAll(); } finally { erased(); }
     });
+  }
+  // What the owner object holds outside its own storage: spilled ingress payloads and dead letters in ARTIFACTS, and
+  // running backfill Workflow instances. Supabase rows go with the caller's owner deletion (they cascade from
+  // waldo.owners), so that store is not erased again here. A store that fails is logged and the erase goes on.
+  private async eraseOutsideStorage(): Promise<void> {
+    const doName = this.ctx.storage.kv.get<string>('do_name');
+    if (!doName) return;
+    const bucket = this.env.ARTIFACTS, backfill = (this.env as { BACKFILL?: { get(id: string): Promise<{ terminate(): Promise<void> }> } }).BACKFILL;
+    const accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).map(account => account.id);
+    const outcome = await eraseOwnerEverywhere({
+      doName,
+      inbox: inboxStore(this.ctx.storage.sql),
+      events: eventLog(this.ctx.storage.sql),
+      r2: {
+        list: async (prefix, cursor) => {
+          if (!bucket) return { keys: [] };
+          const page = await bucket.list({ prefix, ...(cursor ? { cursor } : {}) });
+          return { keys: page.objects.map(object => object.key), ...(page.truncated ? { cursor: page.cursor } : {}) };
+        },
+        delete: async keys => { if (bucket) await bucket.delete([...keys]); },
+      },
+      supabase: async () => undefined,
+      workflows: {
+        ids: async () => backfill ? Promise.all(accounts.flatMap(account => (['mail', 'calendar'] as const).map(kind => backfillInstanceId({ do_name: doName, account, kind })))) : [],
+        terminate: async id => { await (await backfill!.get(id)).terminate(); },
+      },
+    });
+    console.log(JSON.stringify({ hop: 'owner_erase_outside', ...outcome }));
   }
   private channelSerial<T>(work: () => Promise<T>): Promise<T> {
     const run = this.channelQueue.then(work);
