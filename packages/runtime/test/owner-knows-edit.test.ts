@@ -35,4 +35,19 @@ describe('owner edits from What Waldo knows', () => {
       expect(applyOwnerKnowsEdit(claims, { action: 'undo_revision', id: String(read.id), revision: 1, request_id: REQ }, AT)).toBe('unsupported');
     });
   });
+  it('the owner lock holds in the store: Waldo cannot retire or merge an owner entry, the owner can retire it', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('owner-lock')), async (_i, state) => {
+      const claims = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
+      claims.add({ kind: 'fact', text: 'Lives in Pune', source: 'stated', evidence: 'owner said so', origin: 'owner' }, AT);
+      claims.add({ kind: 'fact', text: 'Often in Mumbai', source: 'inferred', evidence: 'calendar' }, AT);
+      const owned = claims.claims().find(claim => claim.text === 'Lives in Pune')!;
+      const read = claims.claims().find(claim => claim.text === 'Often in Mumbai')!;
+      expect(claims.retire(owned.id, AT, 'waldo')).toBe(false);
+      expect(claims.combine([owned.id, read.id], { kind: 'fact', text: 'Splits time between Pune and Mumbai' }, AT)).toBeNull();
+      expect(claims.claims().map(claim => claim.text).sort()).toEqual(['Lives in Pune', 'Often in Mumbai']);
+      expect(claims.retire(read.id, AT, 'waldo')).toBe(true);
+      expect(claims.retire(owned.id, AT, 'owner')).toBe(true);
+      expect(claims.claims()).toHaveLength(0);
+    });
+  });
 });

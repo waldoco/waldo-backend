@@ -13,24 +13,26 @@ import { presenceAuthority } from './helpers/directory-presence';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // the old proactive kinds stand down, and the alarm re-arms for the loop book's next job.
-const model = vi.hoisted(() => ({ requests: [] as string[], reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     const sent = JSON.stringify(request);
     model.requests.push(sent);
-    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    model.onCall?.(sent);
+    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, ...(model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1 ? { tool_calls: [{ call_id: 'c1', name: 'read_notes', arguments: '{}' }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
 const { OwnerDO } = await import('../src/channels/owner-do');
+const { runLease } = await import('../src/tasks/run-lease');
 
 const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 const NOW = Date.parse('2026-11-30T05:00:00Z');
 
 beforeEach(() => {
-  model.requests = [];
+  model.requests = []; model.onCall = null; model.toolFirst = false;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -46,7 +48,9 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const drive = (name: string, oneLoop: boolean) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+  if (fenceMidRun) model.toolFirst = true;
+  if (fenceMidRun) model.onCall = sent => { if (sent.includes('This run:')) runLease(state.storage.sql, Date.now).fenceForOwner(); };
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
   state.storage.kv.put('do_name', name);
   state.storage.kv.put('app_subject', String(appSubjectFor(name)));
@@ -82,6 +86,14 @@ describe('ONE_LOOP through the owner object', () => {
     expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse('2026-11-30T07:30:00Z') });
     expect(outcome.alarm).not.toBeNull();
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse('2026-11-30T07:30:00Z'));
+  });
+  it('an owner message that arrives mid-wake fences it at the next safe point: nothing goes out and the wake is placed again', async () => {
+    const outcome = await drive('one-loop-fenced', true, true);
+    // The first model call asked for a tool; the fence lands during it, so the run stops before its next model call.
+    expect(model.requests.filter(text => text.includes('This run:'))).toHaveLength(1);
+    expect(outcome.job).toMatchObject({ status: 'armed' });
+    expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: expect.stringContaining('fenced') });
+    expect(outcome.hops.some(row => row.hop === 'one_loop' && row.note === 'speak')).toBe(false);
   });
   it('with the switch off, the loop book is never read', async () => {
     const outcome = await drive('one-loop-off', false);
