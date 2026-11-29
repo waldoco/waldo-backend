@@ -848,7 +848,7 @@ export const createOwnerResponder = (
       const oneLoopSafety = (reply: string) => privateOwner?.oneLoop === true ? withChatSafety(reply, clock.timezone, null) : reply;
       return runToolLoop({
         handlers: turnHandlers,
-        replyFence: words => { const dose = dosingFence(words); return dose.blocked ? { reason: `${dose.reason} The sentence: ${dose.sentence}` } : null; },
+        replyFence: words => { const dose = dosingFence(words); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
         noteForModel: note => { fenceNote += `\n\n${note}`; },
         fencedReply: DOSE_WITHHELD_REPLY,
         ...(privateOwner?.oneLoop === true ? { showHandlerErrors: true } : {}),

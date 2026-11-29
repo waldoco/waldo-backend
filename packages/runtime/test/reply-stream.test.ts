@@ -81,6 +81,18 @@ describe('reply stream', () => {
     expect(outcome.stopped).toBe('held_topic');
   });
 
+  it('stops before a dose is shown, wherever it sits in a long reply', async () => {
+    for (const final of [`For the headache, take 400 mg of ibuprofen with food. ${words(120)}`, `${words(60)} For the headache, take 2 tablets of it after dinner. ${words(60)}`]) {
+      const { shown, clock, draft } = surface();
+      const stream = createReplyStream(draft, clock);
+      stream.begin(gate());
+      for (const piece of final.match(/.{1,4}/gs)!) { stream.deltas.delta(piece); await settleWrites(); }
+      const outcome = await stream.settle('I can\'t tell you how much to take; your pharmacist can.');
+      expect(shown.every(({ text }) => !/400 mg|2 tablets/u.test(text))).toBe(true);
+      expect(outcome.stopped).toBe('dosing');
+    }
+  });
+
   it('withdraws what a failed call showed when the next call begins, and the fallback text replaces it', async () => {
     const { shown, clock, draft } = surface();
     const stream = createReplyStream(draft, clock);
