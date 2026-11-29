@@ -10,12 +10,11 @@ import { APP_RATING_SUFFIX, appRatingRequest, replyRatings } from './app-rating'
 import { memoryUsedBook, memoryUsedFor } from './app-memory-used';
 import { confirmedBodyPatterns, outsideSafe } from '../memory/outside-view';
 import { requestBook } from '../onboarding/request-book';
-import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds, type WelcomeStage } from '../onboarding/welcome';
-import { getToKnowApplier, startGetToKnow } from '../onboarding/get-to-know';
+import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds } from '../onboarding/welcome';
 import { healthIntakeApplier, healthIntakePending, startHealthIntake } from '../onboarding/health-intake';
 import { onboardingGoal } from '../onboarding/goal';
 import { summaryQuestion } from '../onboarding/summary';
-import { ownerWelcome, setupJoinContext, type OwnerWelcome } from '../onboarding/welcome-sources';
+import { setupJoinContext } from '../onboarding/welcome-sources';
 import { chatChannelLinks } from './chat-channel-links';
 import type { IMessageProof, WhatsAppProof } from './dashboard-phone';
 import { enrollAtTap, iMessageNumberView } from './imessage/enrollment';
@@ -134,7 +133,7 @@ import { FORGOTTEN, PROFILE_KINDS, claimStore, profile, withOutsideNotes, type C
 import { APP_CLAIM_TEXT_MAX_V1, APP_GOOGLE_PICTURE_PATH_V1, APP_NODE_CORRECTION_MAX_V1, APP_PERSON_NAME_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, APP_SCHEDULE_TIME_IDS_V1 } from '../../../contracts/src/app/controls';
 import { signupName } from '../identity/console-signup';
 import { ownerName, ownerNameGap, recordSignupName } from '../onboarding/first-run';
-import { LOOKUP_RECORD_PREFIX, lookupApplier, lookupPending, openLookup, startLookup } from '../onboarding/lookup';
+import { LOOKUP_RECORD_PREFIX, lookupApplier, openLookup, startLookup } from '../onboarding/lookup';
 import { ownerAccountEmail } from '../identity/owner-account-email';
 import { DEFAULT_PROACTIVITY, isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine, storedProactivity, type Loop } from './loops';
 import { INTERVENTION_REVIEW_ID, RETIRED_MACHINE_JOB, retiredScheduleKind } from '../scheduler/retired-kinds';
@@ -419,14 +418,10 @@ type OwnerRuntime = Readonly<{
   onboardingGoal(): string | null;
   listener: TelegramOwnerListener | null;
   control: TurnControl;
-  welcome: OwnerWelcome;
   // The onboarding summary's model call over its input.
   onboardingSummary(input: string): Promise<string>;
   // The owner look-up the owner's yes starts: written or stopped as the yes stands, and let start once the first reply is out.
   lookup: Readonly<{ reconcile(): Promise<void>; afterReply(): Promise<void> }>;
-  // The first-week read of the owner's own Google data (WELCOME_V2): written once, when the welcome build has begun and Google
-  // can be read.
-  getToKnow: Readonly<{ reconcile(): Promise<void> }>;
   api: ReturnType<typeof createTelegramOwnerApi>;
   call: ReturnType<typeof createTelegramCaller>;
   probeCapture: ProbeCaptureSlot;
@@ -516,7 +511,6 @@ const HEALTH_CHART_READ_MS = 3_000;
 const healthChartKey = (chart: ConversationHealthChart): string => `${chart.health.signal}|${chart.health.from}|${chart.health.to}`;
 // The look-up consent grant time the owner look-up was last started for (onboarding/lookup.ts).
 const LOOKUP_STARTED_KEY = 'owner_lookup_started';
-const GET_TO_KNOW_STARTED_KEY = 'get_to_know_started';
 const HEALTH_INTAKE_STARTED_KEY = 'health_intake_started';
 const HEALTH_HISTORY_FINISHED = inboxDedupeKey.onboarding('health', 'finished:history');
 // ONE_LOOP's console: failed hops print as they happen, and each run prints one run_end line with its composer phases folded
@@ -2273,7 +2267,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:(finished=false)=>{this.bindAppSubject(name);const runtime=this.setup('app');if(this.env.ONE_LOOP==='1')this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));else{runtime.welcome.build().start();this.continueWelcome(runtime);}this.reconcileLookup(runtime);this.reconcileGetToKnow(runtime);},
+            setupDone:(finished=false)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -2305,7 +2299,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             cardsLatest:(view:ConsoleView,revised:boolean)=>this.appCardsLatest(view,name,hash,revised),
             cardsWhy:(date:string)=>dayCardsWhy(dayPlanBook(this.ctx.storage.sql),date),
             days:(date?:string)=>this.appDays(runtime,name,hash,date),
-            welcome:()=>{this.continueWelcome(runtime);return runtime.welcome.build().view();},
+            welcome:()=>{this.continueWelcome(runtime);return welcomeBuild(this.ctx.storage.sql,Date.now).view();},
             ownerName:()=>ownerName(claimStore(this.ctx.storage.sql)),
             quests:()=>runtime.quests.shown(),
             act:async(action:ConsoleAction,fields?:Readonly<Record<string,string>>)=>action.action==='google.connect'
@@ -2619,9 +2613,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   private reconcileLookup(runtime: OwnerRuntime): void {
     this.ctx.waitUntil(runtime.lookup.reconcile().catch(()=>{console.error(JSON.stringify({hop:'lookup_reconcile',ok:false}));}));
-  }
-  private reconcileGetToKnow(runtime: OwnerRuntime): void {
-    this.ctx.waitUntil(runtime.getToKnow.reconcile().catch(()=>{console.error(JSON.stringify({hop:'get_to_know_reconcile',ok:false}));}));
   }
   private bindAppSubject(name: string): void {
     const subject=appSubjectFor(name);if(this.ctx.storage.kv.get<string>('app_subject')!==String(subject)){this.ctx.storage.kv.put('app_subject',String(subject));this.runtimes={};}
@@ -4348,8 +4339,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return runtime.owner>0 && kv.get<string>(`${channel}_subject`)===String(runtime.owner) && kv.get<boolean>(`${channel}_unlinked`)!==true;
   }
 
-  // The owner's one welcome build: started by setup, and taken up again by a constellation read when a run was cut short.
-  private welcomeRun: Promise<void> | null = null;
   // A rating's Langfuse calls run one change at a time, so a delete never reaches Langfuse before the score it deletes.
   private ratingScores: Promise<void> = Promise.resolve();
   private scoreRating(change: RatingScoreChange): void {
@@ -4359,20 +4348,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       .then((result) => { if (result) console.log(JSON.stringify({ hop: 'rating_score', ok: result.ok, code: result.code })); }, () => undefined);
     this.ctx.waitUntil(this.ratingScores);
   }
-  // Answers sent, or readings landed, while a run is in flight are caught when it ends: one more run takes them up together.
+  // The first constellation is the first ordinary loop run, started once the core set is answered; every later answer or
+  // batch wakes another run through the merge window.
   private continueWelcome(runtime: OwnerRuntime): void {
-    // ONE_LOOP: the first constellation is the first ordinary loop run, started once the core set is answered; every later
-    // answer or batch wakes another run through the merge window. The welcome stages do not run.
-    if (this.env.ONE_LOOP === '1') { this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); })); return; }
-    if (this.welcomeRun) return;
-    runtime.welcome.refine();
-    if (!runtime.welcome.wanted()) return;
-    this.welcomeRun = runtime.welcome.run().catch(() => { console.error(JSON.stringify({ hop: 'welcome', ok: false })); })
-      .finally(() => {
-        this.welcomeRun = null;
-        try { if (runtime.welcome.refine() || runtime.welcome.recheckDue()) this.continueWelcome(runtime); } catch { console.error(JSON.stringify({ hop: 'welcome_refine', ok: false })); }
-      });
-    this.ctx.waitUntil(this.welcomeRun);
+    this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
   }
   private async onboardingRun(runtime: OwnerRuntime, finished = false): Promise<void> {
     const memory = claimStore(this.ctx.storage.sql), book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
@@ -5101,7 +5080,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const googleEnvironment = this.env;
     // The look-up waits for a name, and Google's, from this connect, may be the first it has; the first-week read waits for Google.
-    const welcomeAfterConnect = () => { runtime.welcome.googleConnected(); this.continueWelcome(runtime); this.reconcileLookup(runtime); this.reconcileGetToKnow(runtime); };
+    const welcomeAfterConnect = () => { this.continueWelcome(runtime); this.reconcileLookup(runtime); };
     // GOOGLE_REALTIME_TRIAGE reads and watches every connected account that holds a feature, the first MAX_ACCOUNTS_PER_READ.
     const realtimeAccounts = async (feature: 'calendar' | 'mail') => (await accounts()).filter(account => googleHas(account.scopes, feature)).slice(0, MAX_ACCOUNTS_PER_READ);
     // How push upkeep reaches Google as one account: a raw token held here mints a bearer, a Vault-held grant goes through the proxy.
@@ -5283,7 +5262,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         log({ trace, hop: 'oauth_callback', ms: Date.now() - started, ok: outcome.kind === 'linked', detail: `${outcome.kind}${fresh ? '' : ' (replayed)'}`, ...(outcome.kind === 'failed' ? { error: outcome.reason } : {}) });
         if (fresh && outcome.kind === 'linked') {
           log({ trace, hop: 'google_linked', ms: 0, ok: true, detail: `${outcome.scopes.length} scopes` });
-          // A welcome build that skipped calendar or mail at setup takes them up now that Google is connected.
+          // A newly connected account wakes the onboarding run and the owner look-up.
           welcomeAfterConnect();
           const session = (await consentDeps.store.read())[input.nonce]?.session;
           const callRpc = signedRpc(env);
@@ -6304,8 +6283,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     // The join pass (memory/claims.ts): one strong-role call reads every spot beside the constellations and writes them. It asks
     // the model only when what it reads changed since it last ran, so a second run over the same spots changes nothing.
-    // joinHere runs where it is called, for work already on the serial lane; joinConstellations queues on the lane. Its trace
-    // closes with a machine_turn root, like a welcome call's.
+    // It runs where it is called, for work already on the serial lane. Its trace closes with a machine_turn root.
     const joinHere = (reason: string): Promise<string> => this.asOwnerJob('dreaming', `join:${reason}`, async () => {
       const started = Date.now(), trace = `join:${reason}:${started}`;
       let ok = false;
@@ -6320,7 +6298,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         throw error;
       } finally { log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok, detail: 'join' }); }
     });
-    const joinConstellations = (reason: string): Promise<string> => this.serial(() => joinHere(reason));
     const nightlyPass = recordedRun(runs, 'nightly', NIGHTLY_RUN, async (entry: ScheduleEntry) => {
       const trace = `${entry.id}:${entry.occurrence_at}`;
       const started = Date.now();
@@ -6344,11 +6321,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (this.env.CAPACITY_PLAN === '1' && responder.capacity) await keepCapacity(trace);
         if (schedPrefs.enabled('daily_brief')) await armDayCards(scheduler, plans, clock.timezone, Date.now());
         await planToday(`${trace}:plan`);
-        // A source the owner connected since setup (health consent, Google), or health readings that landed after an empty
-        // health stage, join the welcome build without a visit to the app. Last, so its stage budgets do not wait behind the
-        // night's own jobs on the owner queue.
-        runtime.welcome.lateHealth();
-        this.continueWelcome(runtime);
         log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: true, detail: 'nightly' });
         return outcome;
       } catch (error) {
@@ -6399,9 +6371,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     }, forgetDemand: day => forgetDemandDay(storage.sql, day, Date.now()),
       wakes: { enabled: () => schedPrefs.enabled('health_proposals'), woken: healthWoken,
         readContext: readModelHealth, noted: startedAt => (this.env.WORKOUT_WAKE === '1' && workoutStillFresh(storage.kv.get(WORKOUT_NOTED_KEY), startedAt) ? ['workout_ended'] : []) } });
-    // An upload or a wearable sync changed the readings; an empty welcome health stage reads them once more, and a skipped one
-    // (the build began before health was connected) is checked for them.
-    // A new stated need changes no reading, so it never spends the welcome's one retry for late health data.
     const healthSamples = async (cause: HealthRecomputeCause = 'readings', woke = false, workout = false) => {
       // WORKOUT_WAKE: a workout just ended. The time is noted before the recompute is asked for, so a recompute already due
       // still finds it; the first one that starts after it and finds today's row hands it to the health trigger, so the
@@ -6411,7 +6380,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // would otherwise be written from the rows as they were before the upload.
       if (woke && this.env.WAKE_BRIEF === '1') storage.kv.put(NIGHT_NOTED_KEY, Date.now());
       await recompute.ask();
-      if (cause === 'readings' && (runtime.welcome.lateHealth() || runtime.welcome.healthArrived())) this.continueWelcome(runtime);
     };
     // BRIEF_BODY_REVISION (brief-revision.ts): today's first row written after the Brief went out has the Brief looked at again
     // once, on the surface that took it.
@@ -7213,16 +7181,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (delivered && record.reaction) await api.setMessageReaction({ chat_id: record.payload.chat_id,
         message_id: record.reaction.message_id, reaction: [{ type: 'emoji', emoji: record.reaction.emoji }] }).catch(() => undefined);
     };
-    // The welcome build's model calls run on the queue as an owner job, like the nightly pass; its reads run beside it.
-    // Each welcome call closes its own trace with a machine_turn root, so the trace exporter flushes it. The trace is per run:
-    // a build taken up again after a cut must not add to a trace an earlier run already closed.
-    const askWelcome = async (stage: WelcomeStage, text: string, version?: 2, detail = 'welcome') => {
-      const started = Date.now(), trace = `welcome:${stage}:${started}`;
-      let answered = false;
-      try { const said = await this.asOwnerJob('dreaming', `welcome:${stage}`, () => responder.welcome!(trace, stage, text, version)); answered = true; return said; }
-      finally { log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: answered, detail }); }
-    };
-    // The onboarding summary's one model call, as an owner job like a welcome stage. Never through this.serial: the onboarding
+    // The onboarding summary's one model call, as an owner job. Never through this.serial: the onboarding
     // route that asks for it already runs in the serial lane.
     const onboardingSummary = async (text: string) => {
       const started = Date.now(), trace = `onboarding-summary:${started}`;
@@ -7230,15 +7189,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       try { const said = await this.asOwnerJob('dreaming', 'onboarding:summary', () => responder.onboardingSummary!(trace, text)); answered = true; return said; }
       finally { log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: answered, detail: 'onboarding_summary' }); }
     };
-    const welcome = ownerWelcome({ sql: storage.sql, transaction: (work) => storage.transactionSync(work), claims: memory, now: Date.now, timezone: () => clock.timezone, healthMemory: () => healthMemoryOn(identity), healthRead, readZones: (from, to) => zonesRead({ from, to, history: true }), google,
-      goal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), question: id => summaryQuestion(storage.sql, id),
-      findings: () => findingStore(storage.sql, memory, consentLedger(storage.sql, consentSwitches(this.env)), Date.now),
-      // The build runs beside the serial lane, so each call queues on it.
-      ask: (stage, text, version) => this.serial(() => askWelcome(stage, text, version)),
-      join: () => joinConstellations('welcome'),
-      // The second build (WELCOME_V2) waits for a look-up still running, inside the tour's watch.
-      ...(this.env.WELCOME_V2 === '1' ? { v2: { lookupOpen: () => lookupOn
-        ? lookupPending({ book: this.jobs(), consent: lookupConsent(), started: lookupStarted }, ownerName(memory) !== null) : openLookup(this.jobs()) !== null } } : {}) });
     // The owner look-up (ONBOARDING_LOOKUP): written once the owner's yes and their name are both here, at most once a grant, and
     // stopped and fenced when the yes no longer counts. Its worker's page reads take the owner's serial lane, so it starts once
     // the owner's first reply is out (afterReply), or five minutes after it was written.
@@ -7291,27 +7241,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await finalOutbox.enqueueFenced({ id, trace, payload: { chat_id: owner, text }, ownerSubject: String(owner),
           doName: identity.get<string>('do_name') ?? '', bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0] }, work => storage.transactionSync(() => { work(); commit(); }));
       },
-      ended: grant => { welcome.lateWeb(grant); this.continueWelcome(runtime); } });
-    // The first-week read (WELCOME_V2): its worker reads the owner's own mail threads, calendar, files and contacts; its findings
-    // come back through the welcome build's own call and admission, filed under mail. Its apply already runs in the jobs lane,
-    // inside the serial lane, so its call does not queue on it again.
-    const getToKnowOn = this.env.WELCOME_V2 === '1';
-    const getToKnowApply = getToKnowOn ? getToKnowApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work),
-      healthMemory: () => healthMemoryOn(identity), ask: text => askWelcome('mail', text, 2, 'get_to_know'), join: () => joinHere('get_to_know') }) : null;
-    const getToKnow: OwnerRuntime['getToKnow'] = {
-      reconcile: async () => {
-        if (!getToKnowOn) return;
-        // ONE_LOOP: onboarding is the loop's own first run (onboardingRun); this read never starts. Its applier stays, so a read
-        // started before the switch still lands.
-        if (this.env.ONE_LOOP === '1') { log({ trace: 'get_to_know', hop: 'get_to_know_skipped', ms: 0, ok: true, code: 'held_one_loop' }); return; }
-        const connected = ((await google.state?.().catch(() => [])) ?? []).some(account => account.error === null && (account.mail || account.calendar));
-        const made = storage.transactionSync(() => startGetToKnow({ book: this.jobs(), now: Date.now, surface: 'app', build: welcomeBuild(storage.sql, Date.now), held: heldTopicsOf(memory),
-          started: () => identity.get<number>(GET_TO_KNOW_STARTED_KEY) ?? null, markStarted: at => identity.put(GET_TO_KNOW_STARTED_KEY, at) }, connected));
-        if (made.code !== 'enqueued') { log({ trace: 'get_to_know', hop: 'get_to_know_skipped', ms: 0, ok: true, code: made.code }); return; }
-        log({ trace: `task:${made.job.id}`, hop: 'get_to_know_enqueued', ms: 0, ok: true, job_id: made.job.id, job_profile: 'reader' });
-        await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
-      },
-    };
+      ended: () => this.continueWelcome(runtime) });
     const backfillClient = async (feature: 'mail' | 'calendar', account: string) => {
       const client = await google.client(feature, undefined, undefined, account);
       if (!client) throw new Error(`no ${feature} access for the backfill account`);
@@ -7335,7 +7265,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const client = await google.client('mail', undefined, undefined, account.email) ?? await google.client('calendar', undefined, undefined, account.email);
       return client?.mailFactsPage && client.calendarDelta ? client as never : null;
     };
-    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: RETIRED_MACHINE_JOB, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, intervention: RETIRED_MACHINE_JOB, ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}), ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, healthTrigger, announcementPass, announcementsCurrent, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
+    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), onboardingSummary, lookup, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: RETIRED_MACHINE_JOB, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, intervention: RETIRED_MACHINE_JOB, get_to_know_you: RETIRED_MACHINE_JOB, ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, healthTrigger, announcementPass, announcementsCurrent, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;

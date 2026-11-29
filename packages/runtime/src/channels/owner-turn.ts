@@ -30,7 +30,7 @@ import { OUTSIDE_TEXT_JOB_TOOLS, reminderCheckBackText } from './check-back';
 import { inMemoryToolOutputStore } from '../conversation/tool-output-store';
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import { getContextHandler, type OwnerClock } from '../tools/live/get-context';
-import { dosingFence } from '../delivery-gate/dosing-fence';
+import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import { CHAT_SAFETY_INSTRUCTION, withChatSafety } from '../conversation/safety-flag';
 // What the owner hears when a reply still gave a dose after one rewrite: never the amount, always where to ask.
 export const DOSE_WITHHELD_REPLY = "I can't tell you how much of a medicine or supplement to take. Your doctor or pharmacist can, and I can help you get the question ready for them.";
@@ -60,7 +60,6 @@ import { CAPACITY_INSTRUCTION, CAPACITY_SCHEMA } from '../prompt/capacity';
 import { sha256Hex } from '../context-composer/canonical';
 import { confirmedBodyPatterns, outsideView, ownNotesView } from '../memory/outside-view';
 import { HEALTH_PATTERN_MAX_CHARS, HEALTH_PATTERNS_MAX } from '../context-composer/admission';
-import { WELCOME_INSTRUCTION, WELCOME_INSTRUCTION_V2, WELCOME_SCHEMA, WELCOME_SCHEMA_V2 } from '../onboarding/welcome';
 import { SUMMARY_INSTRUCTION, SUMMARY_SCHEMA } from '../onboarding/summary';
 import type { ConversationStore, WindowStart } from './conversation-store';
 import { reactionInstruction, reactionSchema } from './reactions';
@@ -412,7 +411,7 @@ export const createOwnerResponder = (
   // The running turn's request sanitisation results, begun again when a forget lands (this turn's or the console's).
   let turnSanitise: Readonly<{ forgets: string; memo: TurnSanitiseMemo }> | undefined;
   // The tool loop's context for the turn in flight: the loop marks it external when a result or hosted search was.
-  let turnLoopCtx: Readonly<{ toolArgSourceTaint?: unknown; healthShown?: boolean }> | undefined, turnOwnerSources: readonly string[] = [];
+  let turnLoopCtx: Readonly<{ toolArgSourceTaint?: unknown; healthShown?: boolean }> | undefined, turnDosing: ((text: string) => Promise<DosingCheck>) | undefined;
   // The estimated tokens of the owner's reply call apart from its tool turns: tools, system prompt, history and message, as
   // the latest round sent them, so a tool loaded mid-turn narrows the room its results have under the hard ceiling.
   let replyBaseTokens: number | undefined;
@@ -467,7 +466,7 @@ export const createOwnerResponder = (
     const routed = gateway ?? ownerModelGateway(access, { ...(timeoutMs ? { timeoutMs } : {}), onOpenAIMetadata: (metadata) => { reasoning = metadata.reasoning; } });
     // One attempt: a failed light step is not sent again, it hands over.
     const once: LLMGatewayAdapter = light ? { complete: async (request) => { const result = await routed.complete(request); return result.ok ? result : { ...result, retry: { allowed: false } }; } } : routed;
-    const adapter = withReplyStream(once, streamed, () => replyGate({ sanitise: safety.sanitise, canaries: CANARIES, topics: heldTopics(), ownerSources: turnOwnerSources }));
+    const adapter = withReplyStream(once, streamed, () => replyGate({ sanitise: safety.sanitise, canaries: CANARIES, topics: heldTopics(), ...(turnDosing ? { dosing: turnDosing } : {}) }));
     const admittedGateway: LLMGatewayAdapter = context || skills || backgroundCurrent ? { complete: async request => {
       await assertCurrent();
       if (transientDecision && new TextEncoder().encode(JSON.stringify(request.request)).byteLength > MODEL_CONTEXT_MAX_CHARS) throw new Error('background decision context bound');
@@ -813,14 +812,14 @@ export const createOwnerResponder = (
       turnLoopCtx = loopCtx;
       let contextHealthCheck: Readonly<{ key: string; holds: Promise<boolean> }> | undefined;
       // The dosing fence on the streamed and final reply (dosing-fence.ts): a first dosed reply goes back with the reason, a second
-      // is withheld. Amounts from the owner's own words this turn (no quote or forward) and stored medicine labels pass.
+      // is withheld. Amounts from the owner's own words this turn and their stored labels (read lazily) pass.
       let fenceNote = '';
-      const ownWords = ownerMessage().ownerMessage?.words; turnOwnerSources = [...(ownWords ? [ownWords] : []), ...(await access.ownerSources?.().catch(() => []) ?? [])];
+      const ownWords = ownerMessage().ownerMessage?.words; const dosing = turnDosing = lazyDosingFence(ownWords ? [ownWords] : [], access.ownerSources);
       // ONE_LOOP: a reply the model flagged as about self-harm or a medical emergency carries the owner's country line.
       const oneLoopSafety = (reply: string) => privateOwner?.oneLoop === true ? withChatSafety(reply, clock.timezone, null) : reply;
       return runToolLoop({
         handlers: turnHandlers,
-        replyFence: words => { const dose = dosingFence(words, { ownerSources: turnOwnerSources }); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
+        replyFence: async words => { const dose = await dosing(words); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
         noteForModel: note => { fenceNote += `\n\n${note}`; },
         fencedReply: DOSE_WITHHELD_REPLY,
         ...(privateOwner?.oneLoop === true ? { showHandlerErrors: true } : {}),
@@ -1256,7 +1255,7 @@ export const createOwnerResponder = (
       try { for (const entry of pendingToolOutputs.splice(0)) { privateRunScope?.admit(); await toolLedger?.record({ ...entry, summary: redact(entry.summary) }, privateRunScope); } }
       catch (flush) { if (!(flush instanceof ClosedRunError)) throw flush; }
       throw error;
-    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; turnOwnerSources = []; }
+    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; turnDosing = undefined; }
   };
   // What the owner said in conversation about to leave the window, kept as memory first: the same admission gate as the
   // nightly pass, in this turn's scope, never forgetting or pinning. Returns the claims it wrote.
@@ -1528,15 +1527,8 @@ export const createOwnerResponder = (
       await assertFresh();
       return applyClaimOps(memory, off ? withoutHealthClaims(raw) : raw, new Date().toISOString(), 'owner agreed', undefined, { owner: input }, false);
     },
-    // One welcome stage's structured call. The memory_ purpose keeps its text out of every trace: the health stage's input
-    // carries the owner's readings.
-    async welcome(trace, stage, input, version) {
-      const asOwner = await asOwnerJob(trace, job => job.welcome!(trace, stage, input, version));
-      if (asOwner !== undefined) return asOwner;
-      return ask(trace, `memory_welcome_${stage}`, version === 2 ? WELCOME_INSTRUCTION_V2 : WELCOME_INSTRUCTION, input, { name: 'welcome_nodes', schema: version === 2 ? WELCOME_SCHEMA_V2 : WELCOME_SCHEMA }, undefined, undefined, undefined, roleModel);
-    },
-    // The onboarding summary's structured call, the same path as a welcome stage: the memory_ purpose keeps its text out of
-    // every trace, since it reads the owner's answers and Waldo's reads of their mail and calendar, fenced as data.
+    // The onboarding summary's structured call: the memory_ purpose keeps its text out of every trace, since it reads the
+    // owner's answers and Waldo's reads of their mail and calendar, fenced as data.
     async onboardingSummary(trace, input) {
       const asOwner = await asOwnerJob(trace, job => job.onboardingSummary!(trace, input));
       if (asOwner !== undefined) return asOwner;

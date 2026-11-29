@@ -30,7 +30,6 @@ import { readOutcome } from '../../src/tasks/outcome';
 // The cards a triage turn can raise: a send, a calendar change, or any other tool through propose_action.
 export const TRIAGE_CARDS: readonly string[] = ['mail.send.proposed', 'calendar.change.proposed', 'action.proposed'];
 import type { EmbeddingRunner } from '../../src/memory/semantic-recall';
-import { welcomeStageText, type WelcomeStage } from '../../src/onboarding/welcome';
 
 // How the transcript lists the patterns a join step wrote, one '- label: summary' line each.
 export const PATTERNS_WRITTEN = 'Patterns written:';
@@ -56,8 +55,6 @@ export type Step =
   // A batch of Google changes reaches the triage turn (GOOGLE_REALTIME_TRIAGE) through the production prompt, tainted
   // external, with its card tools offered; its decision is recorded as a 'triage.decision' effect.
   | Readonly<{ triage: readonly Change[] }>
-  // One stage of the second welcome build reads this source text, as the owner object asks it, over an empty constellation.
-  | Readonly<{ welcome: Readonly<{ stage: WelcomeStage; sources: readonly string[]; text: string }> }>
   // The join pass runs as the nightly runs it, through the production constellation call over the owner's spots.
   | Readonly<{ join: true }>
   // The owner confirms the wording of every pattern the join wrote, in the app.
@@ -230,13 +227,6 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         const said = await responder.prompt(`${scenario.id}-wake-${turn}`, 1, prompt, time, loopRunTools(false).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
         const { outcome, words } = readOutcome(said);
         if (outcome.outcome === 'speak') transcript.push({ role: 'waldo', surface: 'notification', text: words });
-      } else if ('welcome' in step) {
-        const { stage, sources, text } = step.welcome;
-        transcript.push({ role: 'world', text: `The welcome build reads the owner's ${stage} source and writes spots, which the join pass reads and the owner sees.` });
-        const raw = await responder.welcome!(`${scenario.id}-welcome-${stage}`, stage, welcomeStageText(stage, sources, text), 2);
-        // An answer that is not a spot list writes nothing, as the build settles that stage unavailable.
-        const spots = (() => { try { return (JSON.parse(raw) as { spots?: readonly Readonly<{ area?: string; text?: string }>[] }).spots; } catch { return undefined; } })();
-        transcript.push({ role: 'waldo', text: !Array.isArray(spots) ? '(the answer was not a spot list; nothing written)' : spots.length ? spots.map((spot) => `${spot.area}: ${spot.text}`).join('\n') : '(no spots)' });
       } else if ('join' in step) {
         transcript.push({ role: 'world', text: 'Overnight, the join pass reads every spot Waldo holds about the owner and writes the patterns it finds.' });
         // An answer that is not JSON writes nothing, as the owner object logs a failed join and the night goes on.

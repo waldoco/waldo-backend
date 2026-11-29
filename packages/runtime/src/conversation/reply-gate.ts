@@ -2,7 +2,7 @@ import { sanitiseResultSchema, type SanitiseInput, type SanitiseResult } from '@
 import { guardArtifactLinks } from './artifact-link-guard';
 import { redactSecretUrls } from '../channels/egress-guard';
 import { holdsIn } from '../memory/forget-guard';
-import { dosingFence } from '../delivery-gate/dosing-fence';
+import { dosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import type { LLMGatewayAdapter } from '../llm/provider';
 import type { ReplyCheck, ReplyStream } from './reply-stream';
 
@@ -20,7 +20,7 @@ type Sanitise = (input: SanitiseInput) => SanitiseResult | Promise<SanitiseResul
 // - an armoured key block, which the scribe redacts whole only once its end marker arrives.
 // - the dosing fence (delivery-gate/dosing-fence.ts): it trips as soon as an amount not in the owner's own sources appears, so
 //   with the hold-back no such amount is ever released.
-export const replyGate = (input: Readonly<{ sanitise?: Sanitise; canaries: readonly string[]; topics: readonly string[]; ownerSources?: readonly string[] }>): ReplyCheck => {
+export const replyGate = (input: Readonly<{ sanitise?: Sanitise; canaries: readonly string[]; topics: readonly string[]; dosing?: (text: string) => Promise<DosingCheck> }>): ReplyCheck => {
   const held = holdsIn(input.topics);
   const longest = input.topics.reduce((most, topic) => Math.max(most, topic.length), 0);
   const holdBack = Math.max(RELEASE_HOLD_BACK, longest * 4);
@@ -28,7 +28,7 @@ export const replyGate = (input: Readonly<{ sanitise?: Sanitise; canaries: reado
     const lower = text.toLowerCase();
     if (input.canaries.some((token) => lower.includes(token.toLowerCase()))) return { ok: false, reason: 'canary' };
     if (text.includes('-----BEGIN')) return { ok: false, reason: 'armoured_block' };
-    if (dosingFence(text, { ownerSources: input.ownerSources }).blocked) return { ok: false, reason: 'dosing' };
+    if ((input.dosing ? await input.dosing(text) : dosingFence(text)).blocked) return { ok: false, reason: 'dosing' };
     if (guardArtifactLinks(text, new Set()) !== text) return { ok: false, reason: 'artifact_link' };
     if (redactSecretUrls(text).count > 0) return { ok: false, reason: 'secret_url' };
     if (held(text)) return { ok: false, reason: 'held_topic' };
