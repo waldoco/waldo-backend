@@ -60,7 +60,6 @@ import { CAPACITY_INSTRUCTION, CAPACITY_SCHEMA } from '../prompt/capacity';
 import { sha256Hex } from '../context-composer/canonical';
 import { confirmedBodyPatterns, outsideView, ownNotesView } from '../memory/outside-view';
 import { HEALTH_PATTERN_MAX_CHARS, HEALTH_PATTERNS_MAX } from '../context-composer/admission';
-import { WELCOME_INSTRUCTION, WELCOME_INSTRUCTION_V2, WELCOME_SCHEMA, WELCOME_SCHEMA_V2 } from '../onboarding/welcome';
 import { SUMMARY_INSTRUCTION, SUMMARY_SCHEMA } from '../onboarding/summary';
 import type { ConversationStore, WindowStart } from './conversation-store';
 import { reactionInstruction, reactionSchema } from './reactions';
@@ -1528,15 +1527,8 @@ export const createOwnerResponder = (
       await assertFresh();
       return applyClaimOps(memory, off ? withoutHealthClaims(raw) : raw, new Date().toISOString(), 'owner agreed', undefined, { owner: input }, false);
     },
-    // One welcome stage's structured call. The memory_ purpose keeps its text out of every trace: the health stage's input
-    // carries the owner's readings.
-    async welcome(trace, stage, input, version) {
-      const asOwner = await asOwnerJob(trace, job => job.welcome!(trace, stage, input, version));
-      if (asOwner !== undefined) return asOwner;
-      return ask(trace, `memory_welcome_${stage}`, version === 2 ? WELCOME_INSTRUCTION_V2 : WELCOME_INSTRUCTION, input, { name: 'welcome_nodes', schema: version === 2 ? WELCOME_SCHEMA_V2 : WELCOME_SCHEMA }, undefined, undefined, undefined, roleModel);
-    },
-    // The onboarding summary's structured call, the same path as a welcome stage: the memory_ purpose keeps its text out of
-    // every trace, since it reads the owner's answers and Waldo's reads of their mail and calendar, fenced as data.
+    // The onboarding summary's structured call: the memory_ purpose keeps its text out of every trace, since it reads the
+    // owner's answers and Waldo's reads of their mail and calendar, fenced as data.
     async onboardingSummary(trace, input) {
       const asOwner = await asOwnerJob(trace, job => job.onboardingSummary!(trace, input));
       if (asOwner !== undefined) return asOwner;

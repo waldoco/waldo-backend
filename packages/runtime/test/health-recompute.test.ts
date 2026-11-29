@@ -6,7 +6,6 @@ import { loopBook } from '../src/channels/loops';
 import { HEALTH_RECOMPUTE_ID, HEALTH_RECOMPUTE_WINDOW_MS, healthRecompute } from '../src/health/recompute';
 import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { HEALTH_SAMPLES_PATH, notifyOwnerHealthSamples, verifiedHealthSamples } from '../src/health/zone-change-route';
-import { welcomeBuild } from '../src/onboarding/welcome';
 import { armAlarm } from '../src/scheduler/alarm-slot';
 import { ensureSchema } from '../src/tracer/schema';
 import type { ScheduleEntry } from '@waldo/contracts';
@@ -206,16 +205,11 @@ describe('the readings-changed notice', () => {
 });
 
 describe('a change of the stated sleep need', () => {
-  it('arms one recompute like new readings, and never spends the welcome\'s one retry for late health data', async () => {
+  it('arms one recompute like new readings', async () => {
     vi.setSystemTime(NOW);
-    await withOwner(async ({ state, upload, needChanged }) => {
-      const welcome = () => welcomeBuild(state.storage.sql, Date.now);
-      welcome().start(); welcome().begin('health'); welcome().settle('health', 'empty');
+    await withOwner(async ({ state, needChanged }) => {
       await needChanged();
       expect(entry(state)).toMatchObject({ kind: 'provider_sync', status: 'armed', due_at: NOW + HEALTH_RECOMPUTE_WINDOW_MS });
-      expect(welcome().view().stages.health).toBe('empty');
-      await upload();
-      expect(welcome().view().stages.health).not.toBe('empty');
     });
   });
 });
