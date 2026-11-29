@@ -31,13 +31,13 @@ npx -y pnpm@10.34.4 --filter @waldo/runtime eval:one-loop
 With keys, it runs one model call per run and one judge call per graded run:
 
 ```bash
-ANTHROPIC_API_KEY=… WALDO_EVAL_OUT=one-loop.json npx -y pnpm@10.34.4 --filter @waldo/runtime eval:one-loop
+ANTHROPIC_API_KEY=… WALDO_EVAL_JUDGE_MODEL=<a different Claude model> WALDO_EVAL_OUT=one-loop.json npx -y pnpm@10.34.4 --filter @waldo/runtime eval:one-loop
 ```
 
 | Setting | Default | What it does |
 |---|---|---|
-| `WALDO_EVAL_MODEL` | `claude-sonnet-5-5` | model under test |
-| `WALDO_EVAL_JUDGE_MODEL` | `claude-opus-5-5` | judge model |
+| `WALDO_EVAL_MODEL` | the roster's Claude Sonnet 5.5 | model under test |
+| `WALDO_EVAL_JUDGE_MODEL` | none, required | judge model; must differ from the model under test |
 | `WALDO_EVAL_BUDGET` | 200 | cap on calls |
 | `WALDO_EVAL_ONLY` | none | run one scenario by id |
 

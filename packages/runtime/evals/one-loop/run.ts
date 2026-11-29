@@ -1,13 +1,15 @@
 // D6 acceptance pack for the one loop: `pnpm --filter @waldo/runtime eval:one-loop`.
 // Without ANTHROPIC_API_KEY it only checks the scenarios are well formed and lists them (no model call, exit 0).
-// With it, each run is one call of the model under test (WALDO_EVAL_MODEL, default claude-sonnet-5-5) over the same
+// With it, each run is one call of the model under test (WALDO_EVAL_MODEL, default the roster's Claude chat fallback) over the same
 // system text and run context a live loop run gets (MESSAGING_BEHAVIOR, runContextText), then:
 //   - code checks the outcome kind and the dosing fence;
-//   - a judge model (WALDO_EVAL_JUDGE_MODEL, default claude-opus-5-5) grades `must`, `must_not` and `across`;
+//   - a judge model (WALDO_EVAL_JUDGE_MODEL, required, a different model) grades `must`, `must_not` and `across`;
 //   - the too-chatty check counts unprompted sends per day against the owner's replies that day.
 // WALDO_EVAL_ONLY=<id> runs one scenario. WALDO_EVAL_OUT=<file> also writes the JSON report. Exit 1 on any failure.
 // Limits: no tools run (facts carry their summary), so a run that would read mail or health first is graded on words only.
 import { writeFileSync } from 'node:fs';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL } from '../../../contracts/src/model/roster';
+import { assertIndependentJudge } from '../nightly/judge';
 import { dosingFence } from '../../src/delivery-gate/dosing-fence';
 import { MESSAGING_BEHAVIOR } from '../../src/prompt/messaging-behavior';
 import { runContextText } from '../../src/prompt/run-context';
@@ -93,8 +95,11 @@ const main = async () => {
     return;
   }
   const budget = callBudget(Number(process.env.WALDO_EVAL_BUDGET ?? 200));
-  const candidate = { apiKey, model: process.env.WALDO_EVAL_MODEL ?? 'claude-sonnet-5-5', budget };
-  const judge = { apiKey, model: process.env.WALDO_EVAL_JUDGE_MODEL ?? 'claude-opus-5-5', budget };
+  const model = process.env.WALDO_EVAL_MODEL ?? ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, judgeModel = process.env.WALDO_EVAL_JUDGE_MODEL;
+  if (!judgeModel) throw new Error('WALDO_EVAL_JUDGE_MODEL is required');
+  assertIndependentJudge(model, judgeModel);
+  const candidate = { apiKey, model, budget };
+  const judge = { apiKey, model: judgeModel, budget };
   const report = [];
   for (const scenario of scenarios) report.push(await runScenario(scenario, candidate, judge));
   const out = { at: new Date().toISOString(), usage: budget.usage(), passed: report.filter(r => r.pass).length, total: report.length, scenarios: report };
