@@ -135,7 +135,7 @@ describe('health first in onboarding (C12)', () => {
     const { onboardingPage } = await import('../src/output/screen-routes');
     const rows = [{ source: 'mail', state: 'reading' as const, events: 1, items: 10 }, { source: 'intake', state: 'pending' as const, events: 0, items: 0 },
       { source: 'health', state: 'reading' as const, events: 3, items: 900 }];
-    const history = { long_history: false, kinds: [
+    const history = { horizon: '2026-09-01', long_history: false, kinds: [
       { source: 'apple', kind: 'sleep_duration', cursor: 'c1', chunks: 3, samples: 300 }, { source: 'health_connect', kind: 'sleep_duration', cursor: 'c2', chunks: 1, samples: 20 },
       { source: 'apple', kind: 'resting_heart_rate', cursor: 'c3', chunks: 0, samples: 0 }] };
     const page = onboardingPage(rows, history);
