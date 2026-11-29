@@ -1,0 +1,136 @@
+import { appSyncHandshake } from '../../../contracts/src/app/contract-history';
+import { appSyncClientMessageV1Schema, appSyncPushDataV1Schema, type AppSyncServerMessageV1, type AppSyncTopicV1 } from '../../../contracts/src/app/sync';
+import { readTargets, unregistered, type PushTarget } from '../channels/expo-push';
+import { withRequestTimeout } from '../identity/request-timeout';
+
+// App sync (ruling 8): one hibernatable WebSocket per open app, and a silent push when no socket is open, both saying only which
+// reads to repeat, never content. The owner object (OwnerDO) is the host: it accepts sockets with the hibernation API so an idle
+// socket costs nothing, and its webSocketMessage/webSocketClose delegate here. The app route authenticates the session before
+// forwarding the upgrade; nothing here authenticates.
+export const LIVE_SYNC_TAG = 'app-sync';
+const SEQ_KEY = 'live_sync_seq_v1';
+const PENDING_KEY = 'live_sync_pending_v1';
+const LAST_PUSH_KEY = 'live_sync_last_push_v1';
+// Apple throttles background pushes it thinks too frequent; one per this window, the topics in between coalesced into the next.
+export const SILENT_PUSH_MIN_INTERVAL_MS = 5 * 60_000;
+export const SILENT_PUSH_DAILY_MAX = 48;
+const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
+
+type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): unknown }>;
+export type LiveSyncHost = Readonly<{
+  kv: Kv;
+  // ctx.acceptWebSocket(ws, [LIVE_SYNC_TAG]) and ctx.getWebSockets(LIVE_SYNC_TAG).
+  accept(ws: WebSocket): void;
+  sockets(): readonly WebSocket[];
+  silentPush(topics: readonly AppSyncTopicV1[], seq: number): Promise<SilentPushResult>;
+  now(): number;
+}>;
+export type SyncRoute = 'socket' | 'push' | 'coalesced' | 'none';
+
+const send = (ws: WebSocket, message: AppSyncServerMessageV1): boolean => {
+  try { ws.send(JSON.stringify(message)); return true; } catch { return false; }
+};
+
+export const liveSync = (host: LiveSyncHost) => {
+  const nextSeq = () => { const seq = (host.kv.get<number>(SEQ_KEY) ?? 0) + 1; host.kv.put(SEQ_KEY, seq); return seq; };
+  const pending = () => host.kv.get<Readonly<{ topics: AppSyncTopicV1[]; seq: number }>>(PENDING_KEY);
+  const pushNow = async (topics: readonly AppSyncTopicV1[], seq: number): Promise<SyncRoute> => {
+    const last = host.kv.get<number>(LAST_PUSH_KEY);
+    if (last !== undefined && host.now() - last < SILENT_PUSH_MIN_INTERVAL_MS) {
+      host.kv.put(PENDING_KEY, { topics: [...topics], seq });
+      return 'coalesced';
+    }
+    host.kv.put(LAST_PUSH_KEY, host.now());
+    host.kv.delete(PENDING_KEY);
+    const result = await host.silentPush(topics, seq);
+    return result === 'sent' || result === 'partial' ? 'push' : 'none';
+  };
+  return {
+    // The upgrade, already authenticated by the app route. The hello carries the version handshake for the app's header.
+    connect(contractHeader: string | null): Response {
+      const pair = new WebSocketPair();
+      const [client, server] = [pair[0], pair[1]];
+      host.accept(server);
+      send(server, { type: 'hello', handshake: appSyncHandshake(contractHeader, host.now()) });
+      return new Response(null, { status: 101, webSocket: client });
+    },
+    // OwnerDO.webSocketMessage delegates here. Unknown or malformed messages are ignored; the socket stays.
+    message(ws: WebSocket, raw: string | ArrayBuffer): void {
+      if (typeof raw !== 'string' || raw.length > 1024) return;
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { return; }
+      const message = appSyncClientMessageV1Schema.safeParse(parsed);
+      if (!message.success) return;
+      if (message.data.type === 'ping') send(ws, { type: 'pong', at: host.now() });
+    },
+    // OwnerDO.webSocketClose delegates here.
+    close(ws: WebSocket, code: number): void { try { ws.close(code === 1005 || code === 1006 ? 1000 : code, 'closed'); } catch { /* already closed */ } },
+    // Something the app shows changed. Sent over every open socket; with none open, a silent push (rate-limited, coalesced).
+    async requestSync(topics: readonly AppSyncTopicV1[]): Promise<SyncRoute> {
+      if (!topics.length) return 'none';
+      const waiting = pending();
+      const merged = [...new Set([...(waiting?.topics ?? []), ...topics])].sort() as AppSyncTopicV1[];
+      const seq = nextSeq();
+      const delivered = host.sockets().filter(ws => send(ws, { type: 'sync', topics: merged, at: host.now(), seq })).length;
+      if (delivered) { host.kv.delete(PENDING_KEY); return 'socket'; }
+      return pushNow(merged, seq);
+    },
+    // When a coalesced push may go: the owner object arms its alarm for this and calls flush then.
+    pendingDueAt(): number | null {
+      const last = host.kv.get<number>(LAST_PUSH_KEY);
+      return pending() ? (last ?? 0) + SILENT_PUSH_MIN_INTERVAL_MS : null;
+    },
+    async flush(): Promise<SyncRoute> {
+      const waiting = pending();
+      return waiting ? pushNow(waiting.topics, waiting.seq) : 'none';
+    },
+  };
+};
+
+export type SilentPushResult = 'sent' | 'partial' | 'not_configured' | 'no_devices' | 'daily_max' | 'failed';
+export type SilentPushDeps = Readonly<{
+  accessToken: string | undefined;
+  kv: Kv;
+  targets(): Promise<unknown>;
+  retire(target: Pick<PushTarget, 'installation_id' | 'device_epoch'>): Promise<unknown>;
+  send: typeof fetch;
+  today(): string;
+  log(code: string, count: number): void;
+}>;
+const DAILY_KEY = 'live_sync_push_day_v1';
+
+// A silent push through Expo: content-available on iOS (wakes the app's background task), data-only on Android, no title, body
+// or sound. It holds no owner content, so quiet hours do not apply; a daily maximum keeps a loop from draining the phone. A token
+// Expo says is dead retires its registration, fenced on its epoch.
+export const silentSyncPush = (deps: SilentPushDeps) => async (topics: readonly AppSyncTopicV1[], seq: number): Promise<SilentPushResult> => {
+  if (!deps.accessToken) { deps.log('silent_not_configured', 0); return 'not_configured'; }
+  const data = appSyncPushDataV1Schema.parse({ waldo_sync: 1, topics: [...topics], seq });
+  const day = deps.today(), spent = deps.kv.get<{ day: string; sent: number }>(DAILY_KEY);
+  const sent = spent?.day === day ? spent.sent : 0;
+  if (sent >= SILENT_PUSH_DAILY_MAX) { deps.log('silent_daily_max', 0); return 'daily_max'; }
+  let devices: readonly PushTarget[];
+  try { devices = readTargets(await deps.targets()); } catch { deps.log('silent_targets_unavailable', 0); return 'failed'; }
+  if (!devices.length) { deps.log('silent_no_devices', 0); return 'no_devices'; }
+  deps.kv.put(DAILY_KEY, { day, sent: sent + 1 });
+  let tickets: unknown;
+  try {
+    const response = await withRequestTimeout(signal => deps.send(EXPO_PUSH_URL, { method: 'POST', signal,
+      headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${deps.accessToken}` },
+      body: JSON.stringify(devices.map(device => ({ to: device.token, data, _contentAvailable: true, priority: 'normal' }))) }));
+    if (!response.ok) { deps.log('silent_refused', 0); return 'failed'; }
+    tickets = ((await withRequestTimeout(() => response.json())) as { data?: unknown }).data;
+  } catch { deps.log('silent_send_failed', 0); return 'failed'; }
+  if (!Array.isArray(tickets) || tickets.length !== devices.length) { deps.log('silent_receipt_unreadable', 0); return 'failed'; }
+  const accepted = tickets.filter(ticket => (ticket as { status?: unknown } | null)?.status === 'ok').length;
+  const gone = devices.filter((_device, index) => unregistered(tickets[index as number]));
+  if (gone.length) {
+    const failed = (await Promise.allSettled(gone.map(device => deps.retire(device)))).filter(outcome => outcome.status === 'rejected').length;
+    deps.log(failed ? 'silent_retire_failed' : 'silent_retired', failed || gone.length);
+  }
+  deps.log(accepted === devices.length ? 'silent_sent' : 'silent_partial', accepted);
+  return accepted === devices.length ? 'sent' : accepted ? 'partial' : 'failed';
+};
+
+// How old a synced fact is, for the app beside the fact and for the run beside the event.
+export const factAge = (observedAt: number | null, syncedAt: number, now: number) =>
+  ({ observed_at: observedAt, synced_at: syncedAt, age_ms: Math.max(0, now - (observedAt ?? syncedAt)) });
