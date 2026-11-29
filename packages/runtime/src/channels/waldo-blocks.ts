@@ -6,7 +6,7 @@ import type { Change } from './update-cards';
 // Waldo's own blocks (BLOCK_LIFECYCLE): the protected time Waldo placed on the owner's calendar with their approval, read from
 // the approval ledger, the one record of what Waldo created (an applied create keeps its Google event id for undo). Each such
 // event also carries Waldo's private waldoBlock key on Google. A block the owner moved, renamed or deleted is theirs from then
-// on: the update sweep records that here, in its own transaction, and Waldo leaves it alone. Times and kinds reach a prompt; a
+// on: calendar change facts record that here as ingress writes them, and Waldo leaves it alone. Times and kinds reach a prompt; a
 // block's title is the owner's approved words, shown as data.
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -45,19 +45,10 @@ export const waldoBlocks = (sql: Sql, from: number, to: number): readonly WaldoB
   });
 };
 
-// Runs in the update sweep's transaction with the changes it recorded. A change to one of Waldo's blocks is the owner's when it
-// deleted the block, renamed it, or put it at times that are neither where Waldo made it nor where any Waldo move that may
-// have applied put it; the block is theirs from then on. An event first seen in this read counts as added, so an edit made
-// right after approving is caught too.
-// Calendar change facts (ingress) as the changes noteOwnerEdits reads: a move carries its new times, and an update that kept
-// the times changed something else about the event (its title among them).
-type CalendarFact = Extract<InboxFactBody, { kind: 'calendar' }>;
-export const changesOfCalendarFacts = (facts: readonly CalendarFact[]): readonly Change[] => facts.map(fact => ({
-  source: 'calendar', kind: fact.change === 'created' ? 'added' : fact.change === 'cancelled' ? 'cancelled' : 'changed', ref: `event:${fact.event_id}`,
-  detail: JSON.stringify({ start: fact.starts_at ?? undefined, end: fact.ends_at ?? undefined }),
-  ...(fact.change === 'updated' ? { before: { start: fact.starts_at ?? '', end: fact.ends_at ?? '', all_day: false, title_changed: true } } : {}),
-}));
-export const noteOwnerEdits = (sql: Sql, changes: readonly Change[], now: number): number => {
+// A change to one of Waldo's blocks is the owner's when it deleted the block, renamed it, or put it at times that are neither
+// where Waldo made it nor where any Waldo move that may have applied put it; the block is theirs from then on. An event first
+// seen counts as added, so an edit made right after approving is caught too.
+const noteOwnerEdits = (sql: Sql, changes: readonly Change[], now: number): number => {
   const touched = changes.filter(change => change.source === 'calendar' && ['added', 'changed', 'cancelled'].includes(change.kind) && change.ref?.startsWith('event:'));
   if (!touched.length || !ledgerExists(sql)) return 0;
   ensure(sql);
@@ -81,6 +72,22 @@ export const noteOwnerEdits = (sql: Sql, changes: readonly Change[], now: number
   }
   sql.exec('DELETE FROM waldo_block_owner WHERE at < ?', now - 30 * DAY_MS);
   return noted;
+};
+
+// Calendar change facts as the changes noteOwnerEdits reads. A fact carries the event's title, not what changed, so a rename
+// is its title against the one Waldo last gave the block: Google re-versions an event for its own reasons (conference data,
+// reminders), and a new version with Waldo's title at Waldo's times is not the owner's edit.
+type CalendarFact = Extract<InboxFactBody, { kind: 'calendar' }>;
+export const noteOwnerEditsOfFacts = (sql: Sql, facts: readonly CalendarFact[], now: number): number => {
+  const titleOf = (eventId: string) => ledgerExists(sql) ? sql.exec<{ title: string }>(
+    `SELECT json_extract(payload_json, '$.title') AS title FROM ledger WHERE kind = 'calendar_change' AND status = 'done' AND json_extract(payload_json, '$.title') IS NOT NULL
+       AND (json_extract(undo_json, '$.id') = ? OR json_extract(payload_json, '$.event_id') = ?) ORDER BY coalesce(decided_at, created_at) DESC, rowid DESC LIMIT 1`, eventId, eventId).toArray()[0]?.title : undefined;
+  return noteOwnerEdits(sql, facts.map(fact => {
+    const title = fact.change === 'cancelled' ? undefined : titleOf(fact.event_id);
+    return { source: 'calendar', kind: fact.change === 'created' ? 'added' : fact.change === 'cancelled' ? 'cancelled' : 'changed', ref: `event:${fact.event_id}`,
+      detail: JSON.stringify({ start: fact.starts_at ?? undefined, end: fact.ends_at ?? undefined }),
+      ...(title !== undefined && title !== fact.title ? { before: { start: fact.starts_at ?? '', end: fact.ends_at ?? '', all_day: false, title_changed: true } } : {}) };
+  }), now);
 };
 
 const KIND: Readonly<Record<WaldoBlock['kind'], string>> = { deep_work: 'deep work', rest: 'rest' };

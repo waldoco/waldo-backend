@@ -266,7 +266,7 @@ import { APP_DEVICE_CALENDAR_PATH, deviceCalendarBook, deviceCalendarRequest, ty
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../tools/live/phone-calendar';
 import { coverageFacts } from './coverage';
 import { BLOCK_LIFECYCLE_INSTRUCTION, CLOSE_CALIBRATION_INSTRUCTION, dayShapingContext, protocolMovesAllowed } from '../prompt/day-shaping';
-import { blockOutcomes, blocksSection, changesOfCalendarFacts, noteOwnerEdits, waldoBlocks } from './waldo-blocks';
+import { blockOutcomes, blocksSection, noteOwnerEditsOfFacts, waldoBlocks } from './waldo-blocks';
 import { weatherTools } from '../tools/live/weather';
 import { cacheApiWeatherCache } from '../connectors/weatherkit';
 import { NUMBERED_REPLY, appApprovalPartFor, appApprovalParts, approvalDesk, endCardWaits, forgetWaitingCards, forgetTrails, ledgerSummary, taskAskRef, withdrawRunCards, type ApprovalDesk, type CallbackQuery } from './approvals';
@@ -3080,8 +3080,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // formatted text. The envelope is NEVER written to episodes or fed to a turn: external
   // event text (a crafted commit message, say) must not ride episode recall into model
   // context. The console shows it escaped; Telegram shows it as plain text.
-  // A verified Calendar push: run the existing update sweep sooner. A redelivery, the sync handshake or an
-  // old channel changes nothing, and an owner with no sweep (opted out, zone unconfirmed) is not woken.
+  // A verified Calendar push becomes calendar facts, whatever ONE_LOOP says; the sync handshake changes nothing.
   private async calendarPush(request: Request): Promise<Response> {
     const channel = request.headers.get('x-waldo-gcal-channel') ?? '';
     const state = request.headers.get('x-waldo-gcal-state');
@@ -6372,7 +6371,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         readContext: readModelHealth, noted: startedAt => (this.env.WORKOUT_WAKE === '1' && workoutStillFresh(storage.kv.get(WORKOUT_NOTED_KEY), startedAt) ? ['workout_ended'] : []) } });
     const calendarFactsLanded: OwnerRuntime['calendarFactsLanded'] = async facts => {
       const now = Date.now();
-      if (this.env.BLOCK_LIFECYCLE === '1') noteOwnerEdits(storage.sql, changesOfCalendarFacts(facts), now);
+      if (this.env.BLOCK_LIFECYCLE === '1') noteOwnerEditsOfFacts(storage.sql, facts, now);
       const today = (at: string | null | undefined) => !!at && (at.length === 10 ? at : localIso(Date.parse(at), clock.timezone).slice(0, 10)) === localIso(now, clock.timezone).slice(0, 10);
       if (!facts.some(fact => { const at = [fact.starts_at, fact.ends_at, fact.previous_starts_at, fact.previous_ends_at]; return at.some(today) || (fact.change === 'cancelled' && !at.some(Boolean)); })) return;
       const done = (ok: boolean) => (code: string) => log({ trace: `calendar:${now}`, hop: 'health_calendar_change', ms: 0, ok, code });
