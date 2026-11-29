@@ -8,7 +8,7 @@ export const APP_SCREENS_CONTRACT_REVISION = 1;
 const score = z.int().min(0).max(100);
 const line = (max: number) => z.string().min(1).max(max).regex(/\S/);
 
-// Form view: Form now, its curve to bedtime, peak and trough windows, and Weight (planned demand by the hour) drawn beside it.
+// Form view: one score and one curve covering body, mind and cognition together, with no part breakdown (owner ruling, 29 Nov). Form now, its curve to bedtime, peak and trough windows, and Weight (planned demand by the hour) drawn beside it.
 // Recovery is Form's tier-2 pillar. A null score means it could not be computed from what synced; `age` says how old its inputs are.
 const point = z.strictObject({ at: epochMsV1Schema, value: score });
 const window = z.strictObject({ kind: z.enum(['peak', 'trough']), start: epochMsV1Schema, end: epochMsV1Schema })

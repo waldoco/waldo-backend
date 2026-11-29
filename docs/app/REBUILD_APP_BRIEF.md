@@ -67,7 +67,7 @@ Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep
 - When a task finishes, the brain tells the owner in chat on the surface they use. The app needs nothing extra beyond the chat sync.
 - Progress over weeks (longevity): `appProgressViewV1Schema`. It holds a band per week and Waldo's words for Form, Recovery, Weight and each health department. It never carries a reading.
 - What Waldo knows: each revision is undoable (`undo_revision`).
-- Form view: whether Form shows separate body, mind and cognition parts is still open with the owner. Expect them later as a new revision.
+- Form view: Form is one score and one curve covering body, mind and cognition together (owner ruling, 29 Nov). There is no part breakdown. Weight is drawn beside it.
 
 ## 7. Contacts and location sharing (with consent)
 
