@@ -734,6 +734,16 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
       if (claim.department || claim.baseline) sql.exec('UPDATE claims SET department = ?, baseline = ? WHERE id = last_insert_rowid()', healthDepartment(claim.department), claim.baseline ? 1 : null);
     },
     // The model's own word on how sure it is of a claim, with why. The owner's entry is the owner's: its confidence is theirs.
+    // The fence a worker's proposal about one entry must pass before the brain applies it: never over the owner's entry, and
+    // never over an entry held with more confidence on evidence newer than the brief the worker read (since). A reason, or null.
+    proposalRefusal(id: number, confidence: ConfidenceLevel, since: number): 'not_found' | 'owner_entry' | 'stronger_newer_evidence' | null {
+      const held = sql.exec<Claim>("SELECT * FROM claims WHERE id = ? AND status IN ('active', 'promoted')", id).toArray()[0];
+      if (!held) return 'not_found';
+      if (held.origin === 'owner' || held.source === 'stated' || held.source === 'confirmed' || held.verification_status === 'owner-grounded') return 'owner_entry';
+      const rank = (level: string | null | undefined) => { const at = CONFIDENCE_LEVELS.indexOf(level as ConfidenceLevel); return at < 0 ? 0 : CONFIDENCE_LEVELS.length - at; };
+      const seen = Date.parse(held.last_seen_at);
+      return rank(held.confidence) > rank(confidence) && Number.isFinite(seen) && seen > since ? 'stronger_newer_evidence' : null;
+    },
     setConfidence(id: number, level: ConfidenceLevel, reason: string): boolean {
       const why = reason.trim().slice(0, CONFIDENCE_REASON_MAX);
       if (!CONFIDENCE_LEVELS.includes(level) || !why || numericHealthIn(why)) return false;
@@ -2089,13 +2099,14 @@ export const JOIN_SPOTS_MAX = 400;
 // their body or mind does.
 const bodyArea = (area: string | null | undefined) => area === 'body' || area === 'mind';
 const sourced = (claim: Claim) => claim.origin === 'owner' || claim.origin === 'untrusted' || (claim.origin === 'agent' && Boolean(claim.source_ref));
-const joinSpots = (store: ClaimStore): readonly Claim[] => {
+// cap bounds what one prompt shows; the apply accepts any eligible spot, since a worker may read past the cap with its tools.
+const joinSpots = (store: ClaimStore, cap = JOIN_SPOTS_MAX): readonly Claim[] => {
   const cited = new Set(store.nodes().filter((node) => node.status === 'active').flatMap((node) => supportIds(node)));
   const health = store.keepsHealth?.() !== false;
   const live = [...store.claims(), ...store.claims('promoted')]
     .filter((claim) => sourced(claim) && !numericHealthIn(claim.text) && (health || (claim.kind !== 'health' && !bodyArea(claim.area))))
     .sort((a, b) => b.id - a.id);
-  return live.filter((claim, index) => index < JOIN_SPOTS_MAX || cited.has(claim.id)).sort((a, b) => a.id - b.id);
+  return live.filter((claim, index) => index < cap || cited.has(claim.id)).sort((a, b) => a.id - b.id);
 };
 const spotsOf = (claims: readonly Claim[], node: ConstellationNode): number[] => supportIds(node).filter((id) => claims.some((claim) => claim.id === id && claim.kind !== NODE_STATEMENT));
 const spotFrom = (claim: Claim): string => refSource(claim.source_ref) ?? (claim.origin === 'owner' ? 'owner' : claim.origin === 'untrusted' ? 'outside' : 'waldo');
@@ -2170,7 +2181,7 @@ const sameLabel = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/
 // exactly its spots, is that one: an answer that forgot an id writes no copy.
 export const applyPromotion = (store: ClaimStore, raw: string, at: string, onEvidence?: (receipt: PromotionEvidenceReceipt) => void): string => {
   const plan = JSON.parse(raw) as JoinPlan;
-  const all = store.allClaims(), shown = new Set(joinSpots(store).map((claim) => claim.id));
+  const all = store.allClaims(), shown = new Set(joinSpots(store, Infinity).map((claim) => claim.id));
   const live = new Map(store.nodes().filter((node) => node.status === 'active').map((node) => [node.id, node]));
   // Whether a text carries anything the owner asked to forget: a topic still being forgotten inside it, or the very words of one.
   const barriers = store.barriers(), pending = holdsIn(store.pendingTopics());

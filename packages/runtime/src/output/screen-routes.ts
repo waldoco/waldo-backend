@@ -105,7 +105,7 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
   if (path === APP_KNOWS_HISTORY_PATH && get) {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     // Only an entry the knows page lists has a history to open.
-    const shown = /^[1-9]\d{0,15}$/.test(id) && knowsPage(ports.claims(), ports.now()).entries.some(entry => entry.id === id);
+    const shown = /^[1-9]\d{0,15}$/.test(id) && ports.claims().filter(claim => KIND[claim.kind] !== undefined).slice(0, 200).some(claim => String(claim.id) === id);
     const found = shown ? ports.revisions?.(Number(id)) ?? null : null;
     return found ? answer(knowsHistory(id, found, ports.now())) : answer({ error: 'not_found' }, 404);
   }

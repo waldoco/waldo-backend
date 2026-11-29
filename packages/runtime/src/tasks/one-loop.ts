@@ -1,3 +1,4 @@
+import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-timers';
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
@@ -45,6 +46,9 @@ export type OneLoopDeps = Readonly<{
   // message holds an otherwise unexplained amount, and a failed read keeps it blocked.
   medicineLabels?: () => Promise<readonly string[]>;
   locale?: () => string | null;
+  // Starts the memory upkeep a life_review row names when it comes due: the nightly pass or the weekly review
+  // (memory/review-timers.ts); absent, none is armed.
+  lifeReview?: (which: MemoryReview) => Promise<void>;
 }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[] }>;
 
@@ -157,6 +161,14 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     await deps.jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
     return null;
   }
+  // Memory upkeep is a worker's, not a run of the brain: the row starts its job and arms the next one.
+  if (job.kind === 'life_review') {
+    const which = reviewOf(job.id) ?? 'week';
+    if (deps.lifeReview) await deps.lifeReview(which);
+    deps.jobs.complete(job.id);
+    if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
+    return null;
+  }
   return runJob(deps, job);
 };
 
@@ -164,8 +176,10 @@ export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone
   if (deps.openLoops) await syncLoopDueWakes(deps.jobs, deps.openLoops(), deps.now(), deps.zone(), deps.baseline?.());
 };
 
-// Seeds the day's baseline and the open loops' due wakes; called on every alarm pass with the switch on, and idempotent.
-export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops'>): Promise<void> => {
+// Seeds the day's baseline, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,
+// and idempotent.
+export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview' | 'openLoops'>): Promise<void> => {
   await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+  if (deps.lifeReview) for (const which of ['night', 'week'] as const) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
   await syncLoopDue(deps);
 };
