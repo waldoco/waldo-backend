@@ -96,7 +96,9 @@ vi.mock('../src/channels/telegram-turn', async load => {
 const { OwnerDO: UpdateOwner } = await import('../src/channels/owner-do');
 const { loopBook: updateLoops } = await import('../src/channels/loops');
 const { dayPlanBook: updatePlans } = await import('../src/channels/day-cards');
-it.each(['normal', 'low', 'quiet', 'off', 'closed'] as const)('updates without a brief respect owner preferences: %s', async mode => {
+// A low volume an older app stored no longer holds the card: volume always reads high, so it goes as a normal owner's does.
+it.each(['normal', 'stored-low', 'quiet', 'off', 'closed'] as const)('updates without a brief respect owner preferences: %s', async mode => {
+  const sends = mode === 'normal' || mode === 'stored-low';
   await runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`update-without-brief-${mode}`)), async (_instance, state) => {
     const now = Date.parse('2026-10-08T09:00:00Z');
     const savedNow = Date.now; Date.now = () => now;
@@ -108,7 +110,7 @@ it.each(['normal', 'low', 'quiet', 'off', 'closed'] as const)('updates without a
       const owner = new UpdateOwner(state, { ...env, WALDO_OWNER_TELEGRAM_ID: '7', WALDO_OWNER_TIMEZONE: 'UTC', TELEGRAM_BOT_TOKEN: '7:fixture', OPENAI_API_KEY: 'fixture', GOOGLE_CLIENT_ID: 'update-fixture', GOOGLE_CLIENT_SECRET: 'fixture' });
       const runtime = (owner as unknown as { setup(channel: string): { updateCheck(trace: string): Promise<void> } }).setup('telegram');
       const loops = updateLoops(state.storage.sql, { now: () => now, newId: () => 'fixture' });
-      loops.setProactivity({ volume: mode === 'low' ? 'low' : 'normal', quiet_start: mode === 'quiet' ? '08:00' : null, quiet_end: mode === 'quiet' ? '10:00' : null, followups: mode !== 'off' });
+      loops.setProactivity({ volume: mode === 'stored-low' ? 'low' : 'normal', quiet_start: mode === 'quiet' ? '08:00' : null, quiet_end: mode === 'quiet' ? '10:00' : null, followups: mode !== 'off' });
       if (mode === 'closed') updatePlans(state.storage.sql).sent('2026-10-08', 'card:close');
       await runtime.updateCheck('seed');
       // Nothing changed: no job, no update record and no model call.
@@ -117,12 +119,12 @@ it.each(['normal', 'low', 'quiet', 'off', 'closed'] as const)('updates without a
       await runtime.updateCheck('changed');
       // Only an open gate writes a sweep job; its worker reports (stood in for here), the next pass applies it, and the pass
       // after sends the card it queued.
-      expect(reportMachineJobs(state.storage.sql)).toHaveLength(mode === 'normal' ? 1 : 0);
+      expect(reportMachineJobs(state.storage.sql)).toHaveLength(sends ? 1 : 0);
       await applyAndSend(owner as unknown as { alarm(): Promise<void> }, state.storage.kv);
       expect(updatePlans(state.storage.sql).read('2026-10-08').some(row => row.card === 'card:brief' && row.sent)).toBe(false);
-      expect(updateFixture.sent.filter(text => text === 'Calendar update: Lunch added.')).toHaveLength(mode === 'normal' ? 1 : 0);
+      expect(updateFixture.sent.filter(text => text === 'Calendar update: Lunch added.')).toHaveLength(sends ? 1 : 0);
       // The card goes through the final outbox, whose payload carries no buttons, and counts as pushed once delivered.
-      if (mode === 'normal') {
+      if (sends) {
         expect(updateFixture.markups).toEqual([undefined]);
         expect(state.storage.sql.exec<{ text: string }>('SELECT text FROM update_cards WHERE pushed = 1').one().text).toBe('Calendar update: Lunch added.');
       }

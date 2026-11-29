@@ -117,6 +117,16 @@ export const updateBook = (sql: Sql) => {
           AND json_extract(j.value, '$.source_ref') = m.source_ref AND json_extract(j.value, '$.source_message_id') = m.message_id
         ORDER BY m.observed_at`, recordId, ...refs).toArray().map((row): Change => ({ source: 'mail', kind: 'new', ...row }))];
     },
+    // The newest record; a run that reads every unfolded record now has read the mail of every record up to it.
+    lastRecord(): number {
+      return sql.exec<{ id: number | null }>('SELECT MAX(id) AS id FROM update_cards').one().id ?? 0;
+    },
+    // GENERAL_WAKE: a wake that read the records through recordId judged the mail they carry, as a sweep job does for its own.
+    // Left unjudged, that mail would wait for a sweep job that never starts while the wake is on, and all of it would go to the
+    // first job after the switch turned off.
+    judgedThrough(recordId: number): void {
+      sql.exec('UPDATE observed_mail SET judged = 1 WHERE judged = 0 AND update_id <= ?', recordId);
+    },
     // The job judged its pending mail, by the same bound.
     judgedJob(recordId: number, refs: readonly string[]): void {
       if (refs.length) sql.exec(`UPDATE observed_mail SET judged = 1 WHERE judged = 0 AND update_id <= ? AND source_ref IN (${refs.map(() => '?').join(', ')})`, recordId, ...refs);
@@ -274,6 +284,12 @@ export const updateBook = (sql: Sql) => {
         event.event_id, event.start, event.end, event.all_day ? 1 : 0, event.title_digest, event.attendees ?? null, at);
     },
     unsee(eventId: string): void { sql.exec('DELETE FROM calendar_last_seen WHERE event_id = ?', eventId); },
+    // Every event as last seen, times and how many attend only (the owner turn's now frame), and the owner day the calendar was
+    // last read in full, or null when it never was.
+    seenTimes: (): readonly Readonly<{ start: string; end: string; all_day: boolean; attendees?: number }>[] =>
+      sql.exec<{ start_at: string; end_at: string; all_day: number; attendees: number | null }>('SELECT start_at, end_at, all_day, attendees FROM calendar_last_seen').toArray()
+        .map((row) => ({ start: row.start_at, end: row.end_at, all_day: row.all_day === 1, ...(row.attendees === null ? {} : { attendees: row.attendees }) })),
+    seenDay: (): string | null => state('calendar_seen_day'),
     seeded(day: string, now: number): void {
       setState('calendar_seen_day', day);
       sql.exec('DELETE FROM calendar_last_seen WHERE seen_at < ?', now - LAST_SEEN_KEPT_MS);

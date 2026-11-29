@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { reminderBook } from '../src/channels/reminders';
+import { outsideRemindersSince, reminderBook } from '../src/channels/reminders';
 import { ensureSchema } from '../src/tracer/schema';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
@@ -110,6 +110,32 @@ describe('future cron start boundary', () => {
       const reminder = await book.set({ note: 'cron', at: '2026-10-09T12:00', repeat: 'cron', cron: '0 9 * * *' });
       expect(scheduler.read(reminder.id)?.due_at).toBe(Date.parse('2026-10-10T13:00:00Z'));
       await book.cancelAll();
+    });
+  });
+});
+
+// UNDOABLE_INWARD's runaway backstop reads how many reminders were set after outside text over a rolling day. The count is its own
+// append-only log, so a reminder that fires or is cancelled still counts; otherwise a loop of short reminders would never reach it.
+describe('reminders set after outside text, counted for the runaway backstop', () => {
+  it('counts each one over a rolling day, firing and cancelling included, and never the owner\'s own', async () => {
+    const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName('reminder-outside-count'));
+    await runInDurableObject(stub, async (_instance, state) => {
+      claimStore(state.storage.sql);
+      ensureSchema(state.storage);
+      const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+      let now = Date.parse('2036-09-23T08:00:00Z'), n = 0;
+      const book = reminderBook(state.storage.sql, scheduler, { timezone: 'UTC', now: () => new Date(now) }, () => String(++n));
+      const day = () => outsideRemindersSince(state.storage.sql, now - 86_400_000);
+      expect(day()).toBe(0);
+      const first = await book.set({ note: 'from a mail', at: '2036-09-23T09:00', repeat: 'none' }, { outside: true });
+      const second = await book.set({ note: 'from a page', at: '2036-09-23T10:00', repeat: 'none' }, { outside: true });
+      await book.set({ note: 'my own', at: '2036-09-23T11:00', repeat: 'none' });
+      expect(day()).toBe(2);
+      book.fired(scheduler.read(first.id)!);
+      await book.cancel(second.id);
+      expect(day()).toBe(2);
+      now += 86_400_000 + 1;
+      expect(day()).toBe(0);
     });
   });
 });

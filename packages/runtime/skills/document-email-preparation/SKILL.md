@@ -1,6 +1,6 @@
 ---
 name: document-email-preparation
-description: Prepare or revise a document or email draft from owner-provided facts.
+description: Load when you write or revise a document or an email from facts the owner gave you.
 tools: []
 ---
 

@@ -1,3 +1,4 @@
+import { numericHealthIn } from '../scribe/sanitiser';
 import type {
   BrowserTaskCommand,
   CanaryTokens,
@@ -116,6 +117,7 @@ import {
   openLoopArgsSchema,
   readNotesArgsSchema,
   rewriteNotesArgsSchema,
+  writeHomeCardArgsSchema,
   proposeCalendarChangeArgsSchema,
   proposeCalendarPlanArgsSchema,
   proposeGoogleTaskChangeArgsSchema,
@@ -197,8 +199,15 @@ export type HookRuntimeContext = {
   // mail source, is Waldo's own note. It keeps the run's taint, wakes only a check-back that reads and cards, is bounded by
   // the loop book, and its title never reaches an owner prompt after outside text (openLoopsPrompt).
   waldoOwnFollowUp?: () => boolean;
+  // UNDOABLE_INWARD: a record that names its way back runs without a card in any run (tools/records.ts undo).
+  undoableInward?: boolean;
+  // UNDOABLE_INWARD's runaway backstop, read on every call: false once a day's reminders set after outside text reach it, and the
+  // change then goes on the owner's card.
+  undoableRoom?: () => boolean;
   // Set by the host on a turn the owner's own message started, quotes and forwards included: its reply goes to the owner.
   ownerInitiated?: boolean;
+  // A reminder the owner set on their own words, firing: their ask, made earlier. Only the owner_inward exemption reads it.
+  ownerAskedInward?: boolean;
   egressAllowlist?: readonly string[];
   sanitise?: (input: SanitiseInput) => MaybePromise<SanitiseResult>;
   // Typed store provenance from the dispatcher/store boundary (owner review on #212): the
@@ -322,6 +331,7 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   close_loop: closeLoopArgsSchema,
   read_notes: readNotesArgsSchema,
   rewrite_notes: rewriteNotesArgsSchema,
+  write_home_card: writeHomeCardArgsSchema,
   raise_approval: raiseApprovalArgsSchema,
   approve_shown: approveShownArgsSchema,
   track_responsibility: trackResponsibilityArgsSchema,
@@ -556,26 +566,42 @@ const ownerStatedFigure = (args: unknown, ctx: Pick<HookRuntimeContext, 'ownerIn
 // owner's card instead of running. A tool changes something when its receipt can back a claim, so the set is read from the
 // tool's record, and a record without an exemption is carded. Privileged actions are carded by their own law first.
 export const taintedCallNeedsOwnerApproval = async (
-  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp'>,
+  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom'>,
 ): Promise<boolean> => taintGateBlocksDirectExecution(tool, taint)
   || (isExternalSourceTaint(taint) && await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx));
+
+// UNDOABLE_INWARD's hard limits on a call that skips the card: a reminder that repeats spends a model run and a message each time
+// it fires, so only a one-time reminder is undoable here; and a health number in what outside content asked for is never written
+// from that path (the owner's 22 Oct ruling), so that call keeps its card.
+const stringsIn = (value: unknown): string[] => typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn)
+  : value !== null && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : [];
+const undoableCall = (tool: ToolName, args: unknown): boolean => {
+  const repeat = typeof args === 'object' && args !== null ? (args as { repeat?: unknown }).repeat : undefined;
+  if (tool === 'set_reminder' && repeat !== undefined && repeat !== 'none') return false;
+  return !stringsIn(args).some(text => numericHealthIn(text));
+};
 
 // One record's answer for a tainted call. own_card is not admitted here: the dispatcher admits it per call from the
 // handler's proposal_only declaration, so the exemption holds only while the handler actually only proposes.
 export const recordNeedsOwnerCard = async (
-  tool: ToolName, record: Pick<ToolRecord, 'claim' | 'tainted'>, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp'>,
+  tool: ToolName, record: Pick<ToolRecord, 'claim' | 'tainted'>, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom'>,
 ): Promise<boolean> => {
   const tainted = record.tainted;
   if (record.claim === null || (tainted !== undefined && 'refused' in tainted)) return false;
+  if (ctx.undoableInward === true && ctx.undoableRoom?.() !== false && tainted !== undefined && 'exempt' in tainted && tainted.undo !== undefined && undoableCall(tool, args)) return false;
   switch (tainted?.exempt) {
     case 'draft': case 'honest_origin': case 'instructions_only': return false;
     case 'narrows': return clearsEverything(tool, args);
     case 'source_bound': return !(await boundToObservedSource(tool, args, ctx)) && !(await passedOwnerLoop(tool, args, ctx));
     case 'commits_on_card': return !typedBrowserStep(tool, args);
-    case 'owner_inward': return ctx.ownerInitiated !== true || combinedTask(tool, args);
+    // The owner's own turn, or a reminder they set on their own words firing (their ask, made earlier). That ask covers writes
+    // into their own space only, never work handed to a background worker, which may reach the web.
+    case 'owner_inward': return !(ctx.ownerInitiated === true || (ctx.ownerAskedInward === true && !HANDS_WORK_ON.has(tool))) || combinedTask(tool, args);
     default: return true;
   }
 };
+
+const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
 // brief may carry instructions to read the inbox and fetch a URL with it, so only the owner's card starts it.

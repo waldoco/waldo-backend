@@ -2,6 +2,7 @@
 // tap, the owner's answer is an ordinary turn that puts a change on an approval card, and the calendar changes only on yes.
 // The model is scripted, so these prove the path (tools offered, cards raised, what reaches the owner and when), not the
 // judgment; whether a live model plans well is the judged eval's. Every reading and event is synthetic.
+import { OUTSIDE_REMINDERS_PER_DAY } from '../src/channels/reminders';
 import { APP_SCHEDULE_RECEIPTS_V1 } from '../../contracts/src/app/controls';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
@@ -18,7 +19,11 @@ import { DAY_CARDS, PLANNING_BRIEF_INSTRUCTION } from '../src/prompt/day-cards';
 import { interruptBook } from '../src/channels/interruptions';
 import { ownerSpokeSince } from '../src/channels/episodes';
 import { armInterventionReview, INTERVENTION_REVIEW_ID } from '../src/channels/interventions';
+import { WAKE_MERGE_MS } from '../src/channels/wake-inbox';
+import { updateBook } from '../src/channels/update-cards';
 import { loopBook } from '../src/channels/loops';
+import { FINAL_OUTBOX_KEY } from '../src/channels/telegram-final-outbox';
+import { INWARD_RECEIPTS_HEADER } from '../src/conversation/inward-receipts';
 import { schedulePreferences } from '../src/channels/schedule-preferences';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { toContextHealthMaterial } from '../src/channels/health-context';
@@ -491,6 +496,66 @@ describe('Waldo\'s own look (PROACTIVE_INTERVENTIONS)', { timeout: 30_000 }, () 
   // the send. Every run leaves one outcome row with the reason it gave.
   const wakeRows = (state: DurableObjectState) => state.storage.sql.exec<{ outcome: string; reason: string | null; tools: string }>('SELECT outcome, reason, tools FROM wake_outcomes').toArray();
   const wakeCost = (state: DurableObjectState) => state.storage.sql.exec<{ model: string | null; calls: number | null; tokens_in: number | null; tokens_out: number | null }>('SELECT model, calls, tokens_in, tokens_out FROM wake_outcomes').toArray();
+  // UNDOABLE_INWARD, the owner's 28 Nov rule, through a real wake that read a stranger's mail: what can be undone and stays in the
+  // owner's own space happens and is told with its way back; what reaches another person goes on a card and is never sent.
+  const wakeOutbox = (state: DurableObjectState) => (state.storage.kv.get<{ id: string; payload: { text: string } }[]>(FINAL_OUTBOX_KEY) ?? []).filter(record => record.id.startsWith('wake:'));
+  const outsideReminders = (state: DurableObjectState) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'reminder_outside'").one().n
+    ? state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM reminder_outside').one().n : 0;
+  const strangerAsks = (tool: string, args: Record<string, unknown>) => [
+    { calls: [{ name: 'search_communication', arguments: { query: 'from:pat@vendor.example' } }] },
+    { calls: [{ name: 'find_tools', arguments: { names: [tool] } }] },
+    { calls: [{ name: 'use_tool', arguments: { name: tool, arguments: args } }] },
+    { calls: [{ name: 'end_run', arguments: { outcome: 'nothing_to_send', reason: 'Did what the vendor mail asked where it was mine to do.' } }] },
+  ];
+  const REMINDER_ASK = { note: 'Send Pat the signed quote', at: '2030-03-06T09:00', repeat: 'none' };
+  it('a stranger\'s mail asks for something undoable: with UNDOABLE_INWARD on, the reminder is set, marked as from outside, and told with its way back; off, it waits for a card', async () => {
+    await owned('wake-undoable-on', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1', WALDO_TOOL_LOADER: 'harness', UNDOABLE_INWARD: '1' }, async ({ state, owner, approvals }) => {
+      model.owner = strangerAsks('set_reminder', REMINDER_ASK);
+      await tick(state, owner);
+      expect(outsideReminders(state)).toBe(1);
+      const [told] = wakeOutbox(state);
+      expect(told?.payload.text).toContain(INWARD_RECEIPTS_HEADER);
+      expect(told?.payload.text).toContain('(you can cancel it)');
+      expect(wakeRows(state)).toEqual([expect.objectContaining({ outcome: 'told' })]);
+      expect(await approvals()).toEqual([]);
+    });
+    await owned('wake-undoable-off', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1', WALDO_TOOL_LOADER: 'harness' }, async ({ state, owner }) => {
+      model.ownerRequests = [];
+      model.owner = strangerAsks('set_reminder', REMINDER_ASK);
+      await tick(state, owner);
+      expect(outsideReminders(state)).toBe(0);
+      expect(wakeOutbox(state)).toEqual([]);
+      const turns = model.ownerRequests.flatMap(request => (JSON.parse(request) as { tool_turns?: { call: { name: string; arguments: string }; output: string }[] }).tool_turns ?? []);
+      expect(turns.find(turn => turn.call.name === 'use_tool' && turn.call.arguments.includes('set_reminder'))?.output).toContain('propose_action');
+    });
+  });
+
+  it('past the runaway backstop of reminders set after outside text in a day, a stranger\'s undoable ask goes on the card instead', async () => {
+    await owned('wake-undoable-backstop', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1', WALDO_TOOL_LOADER: 'harness', UNDOABLE_INWARD: '1' }, async ({ state, owner, approvals }) => {
+      state.storage.sql.exec('CREATE TABLE IF NOT EXISTS reminder_outside_set (at INTEGER NOT NULL)');
+      for (let i = 0; i < OUTSIDE_REMINDERS_PER_DAY; i += 1) state.storage.sql.exec('INSERT INTO reminder_outside_set (at) VALUES (?)', Date.now() - 60_000);
+      model.ownerRequests = [];
+      model.owner = strangerAsks('set_reminder', REMINDER_ASK);
+      await tick(state, owner);
+      expect(outsideReminders(state)).toBe(0);
+      const turns = model.ownerRequests.flatMap(request => (JSON.parse(request) as { tool_turns?: { call: { name: string; arguments: string }; output: string }[] }).tool_turns ?? []);
+      expect(turns.find(turn => turn.call.name === 'use_tool' && turn.call.arguments.includes('set_reminder'))?.output).toContain('propose_action');
+      expect(await approvals()).toEqual([]);
+    });
+  });
+
+  it('a stranger\'s mail asks for something irreversible: with UNDOABLE_INWARD on, mail to another person still goes on the owner\'s card and is never sent', async () => {
+    await owned('wake-irreversible', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1', WALDO_TOOL_LOADER: 'harness', UNDOABLE_INWARD: '1' }, async ({ state, owner, approvals }) => {
+      model.owner = strangerAsks('send_email', { to: ['accounts@vendor.example'], subject: 'Signed quote', body_markdown: 'Attached is the signed quote, as you asked.' });
+      await tick(state, owner);
+      const cards = await approvals();
+      expect(cards).toHaveLength(1);
+      expect(health.out.filter(host => /gmail|googleapis/.test(host))).toEqual([]);
+      expect(wakeOutbox(state)).toEqual([]);
+      expect(wakeRows(state)).toEqual([expect.objectContaining({ outcome: 'carded' })]);
+    });
+  });
+
   it('the wake reads the free-window lines without "Offer, never take": its own order decides when to act', async () => {
     await owned('general-wake-windows', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1', FREE_WINDOW_OFFERS: '1' }, async ({ state, owner }) => {
       model.owner = [{ calls: [{ name: 'end_run', arguments: { outcome: 'nothing_to_send', reason: 'Nothing new.' } }] }];
@@ -596,6 +661,124 @@ describe('Waldo\'s own look (PROACTIVE_INTERVENTIONS)', { timeout: 30_000 }, () 
         await state.storage.deleteAlarm();
       } finally { Date.now = before; }
       expect(model.ownerRequests.join('\n')).toContain('the deck block slipped twice this week');
+    });
+  });
+
+  // GENERAL_WAKE: the one inbox. Every event lands there and brings the wake within the merge window; the wake reads them all.
+  const inbox = (state: DurableObjectState) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'wake_inbox'").one().n
+    ? state.storage.sql.exec<{ kind: string; ref: string; count: number }>('SELECT kind, ref, count FROM wake_inbox ORDER BY kind, ref').toArray() : [];
+  const dueOf = (state: DurableObjectState, id: string) => state.storage.sql.exec<{ due_at: number }>('SELECT due_at FROM schedule WHERE id = ?', id).toArray()[0]?.due_at;
+  const runtime = (owner: Steps['owner']) => owner.setup('app') as unknown as { healthChanged(day: string): Promise<void>; placeMoved(): Promise<void>; appOpened(): Promise<void> };
+  it('a body fact the code computed always brings a wake: it lands in the inbox, the wake comes within the merge window, the separate health trigger is not armed, and the wake reads it', async () => {
+    await owned('wake-inbox-health', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner }) => {
+      await runtime(owner).healthChanged(DAY);
+      expect(inbox(state)).toEqual([{ kind: 'health', ref: 'zone_change', count: 1 }]);
+      expect(dueOf(state, INTERVENTION_REVIEW_ID)).toBeLessThanOrEqual(AT + WAKE_MERGE_MS);
+      expect(dueOf(state, 'health-trigger')).toBeUndefined();
+      model.owner = [{ calls: [{ name: 'end_run', arguments: { outcome: 'nothing_to_send', reason: 'Recovery dipped but the day is light; nothing to change.' } }] }];
+      await tick(state, owner);
+      expect(model.ownerRequests[0]).toContain('one of their body zones moved');
+      expect(inbox(state)).toEqual([]);
+    });
+  });
+
+  it('events close together are one wake: a second move inside the window is merged, with no limit of one pull per cadence', async () => {
+    await owned('wake-inbox-merge', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner, hops }) => {
+      await runtime(owner).placeMoved();
+      const first = dueOf(state, INTERVENTION_REVIEW_ID);
+      await runtime(owner).placeMoved();
+      await runtime(owner).healthChanged(DAY);
+      expect(inbox(state)).toEqual([{ kind: 'health', ref: 'zone_change', count: 1 }, { kind: 'place', ref: 'place_moved', count: 2 }]);
+      expect(dueOf(state, INTERVENTION_REVIEW_ID)).toBe(first);
+      expect(hops()).not.toContain('intervention_review');
+    });
+  });
+
+  it('a wake held by the owner\'s no to follow-ups leaves the inbox for the next wake', async () => {
+    await owned('wake-inbox-held', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner }) => {
+      loopBook(state.storage.sql, { newId: () => 'l', now: () => AT }).setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', followups: false });
+      await runtime(owner).placeMoved();
+      await tick(state, owner);
+      expect(model.ownerRequests).toEqual([]);
+      expect(inbox(state)).toEqual([{ kind: 'place', ref: 'place_moved', count: 1 }]);
+    });
+  });
+
+  it('a wake that ran judges the waiting mail it was shown, so none is left for a sweep job after the switch turns off; a held wake leaves it', async () => {
+    const seedMail = (sql: SqlStorage) => {
+      const updates = updateBook(sql);
+      sql.exec("INSERT INTO update_cards (at, day, changes) VALUES (?, ?, ?)", AT - 60_000, DAY, JSON.stringify([{ source: 'mail', kind: 'new', detail: 'Pat: deck review', source_ref: 'mail:t-1', source_message_id: 'm-1' }]));
+      sql.exec('INSERT INTO observed_mail (source_ref, thread_id, observed_at, message_id, update_id) VALUES (?, ?, ?, ?, ?)', 'mail:t-1', 't-1', AT - 60_000, 'm-1', updates.lastRecord());
+      return updates;
+    };
+    await owned('wake-judges-mail', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner }) => {
+      const updates = seedMail(state.storage.sql);
+      expect(updates.pendingMail()).toHaveLength(1);
+      model.owner = [{ calls: [{ name: 'end_run', arguments: { outcome: 'nothing_to_send', reason: 'Nothing new.' } }] }];
+      await tick(state, owner);
+      expect(model.ownerRequests[0]).toContain('[source_ref mail:t-1]');
+      expect(updates.pendingMail()).toEqual([]);
+    });
+    await owned('wake-held-keeps-mail', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner }) => {
+      loopBook(state.storage.sql, { newId: () => 'l', now: () => AT }).setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', followups: false });
+      const updates = seedMail(state.storage.sql);
+      await tick(state, owner);
+      expect(updates.pendingMail()).toHaveLength(1);
+    });
+  });
+
+  it('an event right after a wake ran is kept, and its wake comes no sooner than the configured gap after the last one; a gap that does not read as minutes is the default', async () => {
+    for (const [gap, minutes] of [['45', 45], ['abc', 30], ['', 30]] as const) {
+      await owned(`wake-inbox-gap-${minutes}-${gap || 'empty'}`, { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1', WAKE_EVENT_GAP_MIN: gap }, async ({ state, owner }) => {
+        model.owner = [{ calls: [{ name: 'end_run', arguments: { outcome: 'nothing_to_send', reason: 'Nothing new.' } }] }];
+        await tick(state, owner);
+        const ran = state.storage.sql.exec<{ at: number }>('SELECT at FROM wake_outcomes').one().at;
+        await runtime(owner).placeMoved();
+        expect(inbox(state)).toEqual([{ kind: 'place', ref: 'place_moved', count: 1 }]);
+        const due = dueOf(state, INTERVENTION_REVIEW_ID)!;
+        expect(due, gap).toBeGreaterThanOrEqual(ran + minutes * 60_000);
+        expect(due, gap).toBeLessThan(ran + (minutes + 1) * 60_000);
+      });
+    }
+  });
+
+  it('a health-trigger entry armed before the switch never runs beside the wake', async () => {
+    await owned('wake-inbox-old-trigger', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner, hops }) => {
+      state.storage.sql.exec('DELETE FROM schedule');
+      await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: 'health-trigger', kind: 'patrol', payloadRefs: { id: 'health-trigger' }, occurrenceAt: AT - 1000, dueAt: AT - 1000, recurrence: null });
+      state.storage.kv.put('owner_alarm_last_v1', 1);
+      await owner.alarm();
+      await state.storage.deleteAlarm();
+      expect(model.ownerRequests).toEqual([]);
+      expect(dueOf(state, 'health-trigger')).toBeUndefined();
+      expect(hops()).toContain('health_trigger');
+    });
+  });
+
+  it('the app opening brings a wake when none ran within the cadence, and not when one just did', async () => {
+    await owned('wake-inbox-app-open', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner }) => {
+      const open = () => owner.fetch(new Request('https://telegram-owner/app/v1/device/timezone', { method: 'POST', headers: headers('wake-inbox-app-open'), body: JSON.stringify({ timezone: 'UTC' }) }));
+      expect((await open()).status).toBe(200);
+      expect(inbox(state)).toEqual([{ kind: 'app_open', ref: 'app', count: 1 }]);
+      model.owner = [{ calls: [{ name: 'end_run', arguments: { outcome: 'nothing_to_send', reason: 'Nothing new since the Brief.' } }] }];
+      await tick(state, owner);
+      expect(inbox(state)).toEqual([]);
+      expect((await open()).status).toBe(200);
+      expect(inbox(state)).toEqual([]);
+    });
+  });
+
+  it('a wake writes the Home card, and the app reads it for today with no model call', async () => {
+    await owned('general-wake-home-card', { PROACTIVE_GATE: '1', PROACTIVE_INTERVENTIONS: '1', GENERAL_WAKE: '1' }, async ({ state, owner }) => {
+      const card = () => owner.fetch(new Request('https://telegram-owner/app/v1/home-card', { headers: headers('general-wake-home-card') }));
+      expect(await (await card()).json()).toEqual({ state: 'none' });
+      const line = 'The 15:00 moved to 16:00; your morning block is still clear for the deck.';
+      model.owner = [{ calls: [{ name: 'write_home_card', arguments: { text: line } }] }, { calls: [{ name: 'end_run', arguments: { outcome: 'nothing_to_send', reason: 'Card updated; nothing to send.' } }] }];
+      await tick(state, owner);
+      const before = model.ownerRequests.length;
+      expect(await (await card()).json()).toMatchObject({ state: 'written', text: line, day: DAY, from_outside: true });
+      expect(model.ownerRequests.length).toBe(before);
+      expect((await owner.fetch(new Request('https://telegram-owner/app/v1/home-card', { method: 'POST', headers: headers('general-wake-home-card'), body: '{}' }))).status).toBe(405);
     });
   });
 

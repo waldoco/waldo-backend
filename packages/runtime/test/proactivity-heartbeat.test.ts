@@ -71,14 +71,15 @@ describe('proactivity: follow-through nudges', () => {
       expect(runs()[0]).toMatchObject({ heartbeat_result: 'quiet' });
     });
   });
-  it('volume low means no unrequested loop nudges (owner-set reminders still fire elsewhere)', async () => {
+  // Volume is no longer the owner's to lower: a low volume an older app stored is read as high, so the nudge goes out.
+  it('an owner whose stored volume is low still gets the loop nudge', async () => {
     await withBeat(at('2026-09-26T10:30:00Z'), async ({ sql, beat, sent, runs }) => {
       const book = loopBook(sql, { newId: () => 'x', now: () => at('2026-09-26T10:00:00Z') });
       book.open({ title: 'Send the deck', due: '2026-09-26T14:00' });
       book.setProactivity({ quiet_start: null, quiet_end: null, volume: 'low' });
       await beat(at('2026-09-26T10:30:00Z'));
-      expect(sent).toEqual([]);
-      expect(runs()[0]).toMatchObject({ heartbeat_result: 'quiet' });
+      expect(sent).toHaveLength(1);
+      expect(runs()[0]).not.toMatchObject({ heartbeat_result: 'quiet' });
     });
   });
 });

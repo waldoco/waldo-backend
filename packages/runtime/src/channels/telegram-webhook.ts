@@ -274,6 +274,7 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1": a run Waldo starts (a day card, a check-back, a sweep, an intervention) may leave itself a bounded follow-up with a
   // note to its future self, which wakes a later check-back and grants nothing (channels/loops.ts).
   MODEL_SET_WAKES?: string;
+  UNDOABLE_INWARD?: string;
   // "1": the owner's WhatsApp turns read and write the owner's own chain, the one their app chat uses (conversation/one-timeline.ts).
   WALDO_ONE_TIMELINE?: string;
   // "1": the owner's own reply takes a light step that answers quick chat or hands the turn to the strong role, and every task
@@ -390,6 +391,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // GENERAL_WAKE: "1" runs the look as Waldo's general wake in the brain (channels/wake.ts); WAKE_MODEL_LOOK is its model role.
   GENERAL_WAKE?: string;
   WAKE_MODEL_LOOK?: string;
+  // GENERAL_WAKE: minutes after the last wake that ran before an event brings the next one (default 30); the owner's cost lever.
+  WAKE_EVENT_GAP_MIN?: string;
   PROACTIVE_REVIEW_EVERY_MIN?: string;
   // '1': on the first wake of each release, the owner's Waldo reads the team's announcements and decides how and whether to
   // tell its owner about each new capability that is live for them (announcements.ts). Off unless "1".

@@ -1,6 +1,6 @@
 ---
 name: reviewed-outbound-message
-description: Prepare a message with exact recipients and request owner review before sending.
+description: Load when a message will go to anyone but the owner: exact recipients and words, and their review before it sends.
 tools: ["read_thread", "draft_email", "send_email"]
 ---
 

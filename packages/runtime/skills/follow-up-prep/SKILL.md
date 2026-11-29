@@ -1,6 +1,6 @@
 ---
 name: follow-up-prep
-description: Prepare a follow-up based on the latest thread and work state.
+description: Load when a thread or piece of work is waiting on a follow-up and you prepare it.
 tools: ["read_thread", "get_tasks", "draft_email"]
 ---
 

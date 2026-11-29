@@ -1,6 +1,6 @@
 ---
 name: meal-activity-log-and-planning
-description: Record owner-stated meals or activity and plan within their preferences.
+description: Load when the owner tells you what they ate or did, or wants meals or activity planned within their preferences.
 tools: ["log_meal", "log_workout", "list_health_logs", "delete_health_log"]
 ---
 
