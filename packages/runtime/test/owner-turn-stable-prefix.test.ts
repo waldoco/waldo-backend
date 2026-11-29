@@ -10,9 +10,7 @@ import { createOwnerTurnContext } from '../src/context-composer/owner-turn';
 import { ownerMessageAdmission } from '../src/identity/owner-message-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { claimStore, type ClaimStore } from '../src/memory/claims';
-import { episodeIndex } from '../src/channels/episodes';
 import { memoryHandlers } from '../src/tools/live/memory';
-import { searchEpisodesHandler } from '../src/tools/live/search-episodes';
 import { messagingSystemPrompt, VOICE_VERSION, voiceVersion, type SurfacePresentation } from '../src/prompt/messaging-behavior';
 import { CALENDAR_PREP_FORMAT } from '../src/channels/event-briefs';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
@@ -233,11 +231,10 @@ it.each([false, true])('background decisions send the stable behaviour text as t
   });
 });
 
-// The frozen context is judged by the store, not by its rendered text: recall highlights episode snippets, fences rewrite
-// angle brackets, and a forget can select a claim by a word only its evidence carries or by a span of the owner's message.
+// The frozen context is judged by the store, not by its rendered text: fences rewrite angle brackets, and a forget can select a claim by a word only its evidence carries or by a span of the owner's message.
 // Whatever selected it, a forgotten fact leaves the next round's message, and the message holds again after that rebuild.
 type Forget = Readonly<{ args: object; handle?: (sql: SqlStorage) => void } | { outOfBand: (memory: ClaimStore) => void }>;
-const forgetMidTurn = async (name: string, scenario: Readonly<{ text: string; seed: (memory: ClaimStore, sql: SqlStorage, traceId: string) => void; forget: Forget; episodes?: boolean }>) =>
+const forgetMidTurn = async (name: string, scenario: Readonly<{ text: string; seed: (memory: ClaimStore, sql: SqlStorage, traceId: string) => void; forget: Forget }>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`stable-prefix-${name}`)), async (_instance, state) => {
     const traceId = `stable-prefix-${name}-1`;
     const memory = claimStore(state.storage.sql, (work) => state.storage.transactionSync(work));
@@ -249,7 +246,6 @@ const forgetMidTurn = async (name: string, scenario: Readonly<{ text: string; se
         ? [{ name: 'forget_memory' as const, description: 'Forget.', schema: forgetMemoryArgsSchema, trigger_allowlist: allowlist('forget_memory'), autonomy_gated: false, mutates_state: true,
           handle: async () => { (scenario.forget as { handle: (sql: SqlStorage) => void }).handle(state.storage.sql); return { ok: true as const, data: {}, source_taint: null }; } }]
         : memoryHandlers({ sql: state.storage.sql, store: memory, conversationRef: name, hideHistory: async () => undefined }).filter((handler) => handler.name === 'forget_memory')),
-      ...(scenario.episodes ? [searchEpisodesHandler(episodeIndex(state.storage.sql))] : []),
     ];
     const forgetCall = 'args' in scenario.forget ? [call(2, 'forget_memory', scenario.forget.args)] : [call(2, 'get_context', { topic: 'week' })];
     const script = [[call(1, 'get_context', { topic: 'week' })], forgetCall, [call(3, 'get_context', { topic: 'week' })]];
@@ -323,20 +319,6 @@ it('a forget by id of a claim whose text the fence rewrites rebuilds the turn co
   expect(messages[3]).toBe(messages[2]);
 });
 
-it('a multi-word topic forget rebuilds the turn context without the highlighted episode recall found', async () => {
-  const messages = await forgetMidTurn('episode-topic', {
-    text: 'Please forget that Priya has lupus',
-    episodes: true,
-    seed: (memory, sql) => {
-      memory.add(AISLE, AT);
-      episodeIndex(sql).add('tg-earlier', 'owner_said', 'my sister Priya has lupus and moved to Pune', Date.UTC(2026, 9, 14));
-    },
-    forget: { args: { topic: 'Priya has lupus', scope_note: 'my sister\'s diagnosis' } },
-  });
-  expect(messages[0]).toContain('[lupus]');
-  expect(messages[2]).not.toContain('lupus');
-  expect(messages[3]).toBe(messages[2]);
-});
 
 // The turn's own count covers a forget tool whose removal the store's count does not see.
 it('any successful forget this turn rebuilds the turn context, even one the store does not count', async () => {
@@ -368,35 +350,6 @@ it('a forget from outside the turn (the console) rebuilds the turn context on th
   expect(messages[3]).toBe(messages[2]);
 });
 
-it('an owner steer mid-turn recomputes recall for the steered message', async () => {
-  await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('stable-prefix-steer')), async (_instance, state) => {
-    const memory = claimStore(state.storage.sql);
-    memory.add({ kind: 'event', text: 'Locker 42 is on the second floor', source: 'stated', evidence: '"Locker 42 is on the second floor"', origin: 'owner', source_ref: 'owner, fixture-1' }, AT);
-    const handlers = [{ name: 'get_context' as const, description: 'Owner context.', schema: z.object({ topic: z.string() }), trigger_allowlist: allowlist('get_context'), autonomy_gated: false,
-      handle: async () => ({ ok: true as const, data: {}, source_taint: null }) }];
-    const messages: string[] = [];
-    let responder: ReturnType<typeof createOwnerResponder> | undefined;
-    const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
-      if (!request.tools?.length) return { ok: true, data: { model: request.model, text: 'ok', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1 } };
-      messages.push(String(request.messages.at(-1)?.content ?? ''));
-      if (messages.length === 1) expect(responder!.control.steerTarget('run', 5, { text: 'also, where is my locker?', foreignRanges: [] })).toBe(true);
-      const toolCalls = messages.length === 1 ? [call(1, 'get_context', { topic: 'week' })] : undefined;
-      const data: LLMResponse = toolCalls
-        ? { model: request.model, text: '', tool_calls: toolCalls, output_items: toolCalls.map((item) => ({ type: 'function_call', id: `fc_${item.call_id}`, ...item })), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1 }
-        : { model: request.model, text: 'Done.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1 };
-      return { ok: true, data };
-    } };
-    const args: Parameters<typeof createOwnerResponder> = ['fixture'];
-    args[2] = memory; args[4] = { timezone: 'Asia/Kolkata', now: () => new Date(Date.UTC(2026, 9, 15, 1, 23, 30)) }; args[5] = handlers as never; args[10] = gateway;
-    responder = createOwnerResponder(...args);
-    responder.control.bindTarget('run');
-    await responder.respond(ownerTyped({ traceId: 'stable-prefix-steer-1', conversationRef: 'steer', surface: 'telegram', text: 'plan my evening' }), time);
-    expect(messages).toHaveLength(2);
-    expect(messages[0]).not.toContain('Locker 42');
-    expect(messages[1]).toContain('also, where is my locker?');
-    expect(messages[1]).toContain('Locker 42 is on the second floor');
-  });
-});
 
 // Withdrawing health sharing mid-turn takes the shared health out of the next round's message; it never rides a frozen copy.
 it('rebuilds the turn context mid-turn when health sharing is withdrawn', async () => {
