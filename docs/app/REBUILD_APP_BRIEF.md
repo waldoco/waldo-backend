@@ -8,7 +8,7 @@ Status of the backend side, branch `claude/rebuild-output-bef594`: the contracts
 
 Send `x-waldo-app-contract` on every request, as today. Add the new names when you build each screen:
 
-`health=15,chat=11,approvals=9,auth=2,autonomy=1,activity=1,cards=1,sync=1,screens=1`
+`health=15,chat=11,approvals=9,auth=2,autonomy=1,controls=27,onboarding=5,activity=1,cards=1,sync=1,screens=1`
 
 The current build pins `health=5,chat=7`. The backend now answers that with a handshake (section 3) instead of serving old shapes silently.
 
