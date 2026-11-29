@@ -24,6 +24,15 @@ export type ReminderBook = Readonly<{
   fired(entry: ScheduleEntry): void;
 }>;
 
+// UNDOABLE_INWARD's runaway backstop, not a judgment count: reminders set after outside text over a rolling day, one per heartbeat
+// slot as SELF_LOOPS_PER_DAY. Each fires a model run and a message, so past it a reminder that would go ahead with no card goes on
+// the owner's card instead. The log holds times only and is its own, so a reminder that fires or is cancelled still counts.
+export const OUTSIDE_REMINDERS_PER_DAY = 48;
+const OUTSIDE_SET_KEPT_MS = 86_400_000;
+export const outsideRemindersSince = (sql: SqlStorage, since: number): number =>
+  sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'reminder_outside_set'").one().n
+    ? sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM reminder_outside_set WHERE at > ?', since).one().n : 0;
+
 // Owner reminders ride the DO scheduler (kind 'reminder'); the note text lives beside it
 // because schedule payloads carry refs only.
 export const reminderBook = (sql: SqlStorage, scheduler: Scheduler, clock: OwnerClock, newId: () => string): ReminderBook => {
@@ -61,6 +70,11 @@ export const reminderBook = (sql: SqlStorage, scheduler: Scheduler, clock: Owner
           throw new AggregateError([error, cleanupError], 'Reminder scheduling and cleanup failed');
         }
         throw error;
+      }
+      if (written?.outside === true) {
+        sql.exec('CREATE TABLE IF NOT EXISTS reminder_outside_set (at INTEGER NOT NULL)');
+        sql.exec('DELETE FROM reminder_outside_set WHERE at <= ?', now - OUTSIDE_SET_KEPT_MS);
+        sql.exec('INSERT INTO reminder_outside_set (at) VALUES (?)', now);
       }
       return { id, note, at: local(entry.due_at), repeat, ...(cron === undefined ? {} : { cron }), ...(written?.outside === true ? { outside: true as const } : {}) };
     },
