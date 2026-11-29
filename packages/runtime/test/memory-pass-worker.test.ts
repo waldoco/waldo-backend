@@ -28,12 +28,12 @@ const setup = (state: DurableObjectState, heldWords: string[] = []) => {
   const book = jobBook(sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
   const held = () => (text: string) => heldWords.some(word => text.includes(word));
   const logs: { detail: string; refused: readonly number[] }[] = [];
-  let more = 0;
+  const after: boolean[] = [];
   const applier = memoryPassApplier({ claims, kv, episodes, held, now: () => NOW, transaction: work => state.storage.transactionSync(work), health: () => true, validity: false,
-    more: () => { more += 1; }, log: (detail, refused) => { logs.push({ detail, refused }); } });
+    after: more => { after.push(more); }, log: (detail, refused) => { logs.push({ detail, refused }); } });
   const start = () => startMemoryPass({ book, kv, episodes, now: NOW, surface: 'app', held: [], validity: false });
   const view = { episodes, held, timezone: 'UTC', visible: () => claims, health: true };
-  return { claims, episodes, book, kv, applier, start, view, logs, more: () => more };
+  return { claims, episodes, book, kv, applier, start, view, logs, after };
 };
 
 describe('the nightly memory pass is a worker\'s job', () => {
@@ -58,7 +58,7 @@ describe('the nightly memory pass is a worker\'s job', () => {
 
   it('applies the worker\'s operations once, grounds the owner\'s words from the turns themselves, and moves the mark past them', async () => {
     await inDo(async state => {
-      const { episodes, book, kv, applier, start, claims, more } = setup(state);
+      const { episodes, book, kv, applier, start, claims, after } = setup(state);
       episodes.add('app-1', OWNER_SAID, 'I moved to Lisbon last week', NOW - 3 * HOUR);
       episodes.add('app-1-reply', 'waldo', 'Noted: Lisbon.', NOW - 3 * HOUR + 1);
       const made = start();
@@ -73,7 +73,7 @@ describe('the nightly memory pass is a worker\'s job', () => {
       const count = claims.claims().length;
       await applier.apply(row, result, io);
       expect(claims.claims()).toHaveLength(count);
-      expect(more()).toBe(0);
+      expect(after).toEqual([false, false]);
       expect(start()).toEqual({ code: 'quiet' });
     });
   });
@@ -95,7 +95,7 @@ describe('the nightly memory pass is a worker\'s job', () => {
 
   it('a turn a forget still holds stops the mark before it, and the rest of the backlog asks for the next chunk', async () => {
     await inDo(async state => {
-      const { episodes, book, kv, applier, start } = setup(state, ['Juniper']);
+      const { episodes, book, kv, applier, start, after } = setup(state, ['Juniper']);
       episodes.add('app-1', OWNER_SAID, 'Booked the dentist', NOW - 5 * HOUR);
       episodes.add('app-2', OWNER_SAID, 'Juniper called', NOW - 4 * HOUR);
       episodes.add('app-3', OWNER_SAID, 'Ran 5k', NOW - 3 * HOUR);
@@ -103,6 +103,7 @@ describe('the nightly memory pass is a worker\'s job', () => {
       if (made.code !== 'enqueued') throw new Error(made.code);
       await applier.apply(book.get(made.job.id)!, done(ops()), io);
       expect(kv.get(NIGHTLY_THROUGH_KEY)).toBe(NOW - 5 * HOUR);
+      expect(after).toEqual([true]);
     });
   });
 });

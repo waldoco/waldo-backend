@@ -69,8 +69,9 @@ const fenced = (ops: Ops, refused: (id: unknown) => boolean): Ops => ({
 export type MemoryPassApplierDeps = Readonly<{
   claims: ClaimStore; kv: Kv; episodes: Pick<EpisodeIndex, 'get' | 'after'>; held(): (text: string) => boolean;
   now(): number; transaction<T>(work: () => T): T; health(): boolean; validity: boolean;
-  // Turns still waiting behind the mark after this apply: the caller starts the next chunk.
-  more(): void;
+  // After each apply: more is true while turns wait behind the mark (the caller starts the next chunk), false once the
+  // backlog is read (the caller starts the join).
+  after(more: boolean): void;
   log(detail: string, refused: readonly number[]): void;
 }>;
 
@@ -107,7 +108,7 @@ export const memoryPassApplier = (deps: MemoryPassApplierDeps): MachineHandler =
       return { detail, more: deps.episodes.after(deps.kv.get<number>(NIGHTLY_THROUGH_KEY) ?? -Infinity, 1).length > 0 };
     });
     deps.log(outcome.detail, refused);
-    if (outcome.more) deps.more();
+    deps.after(outcome.more);
     return 'skipped';
   },
 });
