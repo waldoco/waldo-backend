@@ -70,7 +70,7 @@ Health is core to Waldo (owner ruling, 29 Nov). The onboarding steps, in order:
    - health history first, with one line per kind of reading (`kinds`: state and count);
    - then `intake`, Waldo's run that learns the baseline;
    - then mail, calendar, contacts, look-up and memory import.
-   
+
    Each row shows its state and counts, never content.
 3. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
 4. The tour.
