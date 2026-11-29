@@ -80,9 +80,9 @@ describe('screen contracts', () => {
   const age = { observed_at: T - 60_000, synced_at: T - 30_000, age_ms: 60_000 };
   it('Form view with curve, windows and Weight beside', () => {
     const view = { day: '2026-11-29', time_zone: 'Asia/Kolkata', form: 72, recovery: 64, curve: [{ at: T, value: 72 }], weight_by_hour: [{ at: T, value: 40 }],
-      windows: [{ kind: 'peak', start: T, end: T + 7_200_000 }], note: 'Your best hours are this morning.', age };
+      windows: [{ kind: 'peak', start: T, end: T + 7_200_000 }], note: 'Your best hours are this morning.', confidence: 'medium', age };
     expect(appFormViewV1Schema.safeParse(view).success).toBe(true);
-    expect(appFormViewV1Schema.safeParse({ ...view, form: null, recovery: null, curve: [], note: null }).success).toBe(true);
+    expect(appFormViewV1Schema.safeParse({ ...view, form: null, recovery: null, curve: [], note: null, confidence: null }).success).toBe(true);
     expect(appFormViewV1Schema.safeParse({ ...view, form: 101 }).success).toBe(false);
     expect(appFormViewV1Schema.safeParse({ ...view, windows: [{ kind: 'peak', start: T, end: T }] }).success).toBe(false);
     expect(appFormViewV1Schema.safeParse({ ...view, hrv_ms: 40 }).success).toBe(false);

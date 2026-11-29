@@ -19,6 +19,8 @@ export const appFormViewV1Schema = z.strictObject({
   curve: z.array(point).max(96), weight_by_hour: z.array(point).max(24), windows: z.array(window).max(4),
   // Waldo's one line on the day's shape, in words; no numbers.
   note: line(280).nullable(),
+  // How sure Form is today, from how much of it was measured; null with no Form. GET /app/v1/form always sends it.
+  confidence: z.enum(['high', 'medium', 'low']).nullable().optional(),
   age: appFactAgeV1Schema,
 });
 

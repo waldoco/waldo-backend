@@ -4,7 +4,7 @@ import type { InboxPort, UnreadableFact } from './store';
 // Adapter from the inbox store to the port lane B's loop consumes (tasks/loop-ports.ts on B's branch): since(cursor, limit)
 // returning facts in arrival order with a string cursor, each fact with a summary in words. Summaries are pointers, never a
 // health reading; external marks content from outside the owner (mail, inbound email).
-export type LoopInboxFact = Readonly<{ id: string; at: number; kind: 'mail' | 'calendar' | 'health' | 'owner_message' | 'device' | 'other'; source: string; summary: string; read_with?: string; external?: boolean }>;
+export type LoopInboxFact = Readonly<{ id: string; at: number; kind: 'mail' | 'calendar' | 'health' | 'owner_message' | 'device' | 'other'; source: string; summary: string; read_with?: string; external?: boolean; trace_id?: string }>;
 
 const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean): LoopInboxFact => {
   const id = String(fact.seq), at = fact.occurred_at || fact.received_at;
@@ -39,6 +39,6 @@ export const loopInboxPort = (inbox: InboxPort, known?: (from: string) => boolea
     const from = cursor === null ? 0 : Number(cursor);
     if (!Number.isSafeInteger(from) || from < 0) throw new RangeError('invalid inbox cursor');
     const page = inbox.listSince(from, Math.min(Math.max(1, limit), 200));
-    return { facts: page.facts.map(fact => loopFact(fact, known)), next: page.next === null ? null : String(page.next) };
+    return { facts: page.facts.map(fact => fact.trace_id ? { ...loopFact(fact, known), trace_id: fact.trace_id } : loopFact(fact, known)), next: page.next === null ? null : String(page.next) };
   },
 });

@@ -2,14 +2,17 @@
 -- WRITTEN, NOT APPLIED: applying it needs the owner's go.
 -- - Consent per source (contacts, location) and purpose (storage_compute, model_processing); the server owns status and
 --   epoch. Withdrawing storage_compute deletes everything stored for that source and withdraws model_processing with it.
+-- - Health has one row here, model_processing: whether Waldo's runs read the owner's health. Storing health is the health
+--   plane's own consent, so a health grant needs no storage row, and withdrawing it deletes nothing.
 -- - Contacts: one row per owner and contact_ref (name, phones, emails, organisation). A full upload replaces the set.
 -- - Location: points kept 30 days (each upload prunes the owner's older points; reads never return them).
 -- - Uploads need live storage consent at the epoch the app names, and are idempotent on request_id (24 h).
 -- - Reads need both purposes live. Router-signed, anon execute only, as the sibling health calls.
 create table waldo.phone_context_consents (
   owner_id uuid not null references waldo.owners(id) on delete cascade,
-  source text not null check (source in ('contacts','location')),
+  source text not null check (source in ('contacts','location','health')),
   purpose text not null check (purpose in ('storage_compute','model_processing')),
+  check (source <> 'health' or purpose = 'model_processing'),
   version integer not null, status text not null check (status in ('granted','withdrawn')),
   epoch integer not null default 0, granted_at timestamptz, withdrawn_at timestamptz,
   primary key (owner_id, source, purpose)
@@ -73,13 +76,14 @@ begin
       'granted_at', granted_at, 'withdrawn_at', withdrawn_at) order by source, purpose) from waldo.phone_context_consents where owner_id = v_owner), '[]'::jsonb));
   end if;
   v_source := v_body->>'source'; v_purpose := v_body->>'purpose'; v_action := v_body->>'action';
-  if v_source not in ('contacts','location') or v_purpose not in ('storage_compute','model_processing') or v_action not in ('grant','withdraw')
+  if v_source not in ('contacts','location','health') or v_purpose not in ('storage_compute','model_processing') or v_action not in ('grant','withdraw')
+    or (v_source = 'health' and v_purpose <> 'model_processing')
     or (v_body->>'expected_epoch') !~ '^[0-9]{1,9}$' or (v_body->>'version') is distinct from '1' then return '{"error":"invalid_request"}'; end if;
   select coalesce(max(epoch), 0) into v_now from waldo.phone_context_consents where owner_id = v_owner and source = v_source and purpose = v_purpose;
   if v_now <> (v_body->>'expected_epoch')::integer then return '{"error":"stale_epoch"}'; end if;
   v_epoch := v_now + 1;
   if v_action = 'grant' then
-    if v_purpose = 'model_processing' and waldo.phone_context_live(v_owner, v_source, 'storage_compute') is null then return '{"error":"storage_consent_required"}'; end if;
+    if v_purpose = 'model_processing' and v_source <> 'health' and waldo.phone_context_live(v_owner, v_source, 'storage_compute') is null then return '{"error":"storage_consent_required"}'; end if;
     insert into waldo.phone_context_consents values (v_owner, v_source, v_purpose, 1, 'granted', v_epoch, now(), null)
       on conflict (owner_id, source, purpose) do update set status = 'granted', epoch = v_epoch, granted_at = now(), withdrawn_at = null, version = 1;
   else

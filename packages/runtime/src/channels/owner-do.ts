@@ -362,6 +362,10 @@ import { reportHeartbeat } from '../ingress/sweeper';
 import { newTraceId, type IngressMessage } from '../ingress/queue';
 import { fromBase64 } from '../ingress/edge';
 import { applyIngress } from '../ingress/convert';
+import { weightPort } from '../inbox/weight';
+import { mailSafetySweep, MAIL_SWEEP_KEY } from '../ingress/mail-sweep';
+import { healthModelUse, setHealthModelUse } from '../ingress/health-consent';
+import { counter } from '../observability/counters';
 import type { MailCursorBook } from '../inbox/mail';
 import { firstReport } from '../memory/first-report';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
@@ -2455,7 +2459,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         log: (code, count) => { console.log(JSON.stringify({ hop: 'app_sync_push', code, count })); } },
       schedulePush: async at => { await new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()).schedule({ id: `app-sync-push:${at}`, kind: 'app_sync_push', payloadRefs: {}, occurrenceAt: at, dueAt: at }); },
       screens: { jobs: () => this.jobs(), claims: () => claimStore(this.ctx.storage.sql).claims(), skills: () => ownerSkills(this.ctx.storage.sql, Date.now),
-        onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)) } });
+        onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)),
+        // Weight: today's busy spans from the calendar facts in the inbox, every account (inbox/weight.ts).
+        form: () => ({ timezone: this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC',
+          busy: async () => weightPort(inboxStore(this.ctx.storage.sql, Date.now)).busyToday(Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC'),
+          readSeries: range => invokeHealth(signedRpc(this.env), this.ctx.storage.kv.get<string>('do_name') ?? '', 'series_read', JSON.stringify(range)) }) } });
   }
   // Only ONE_LOOP's sync route accepts sockets, so with the switch off these never run.
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> { this.output().webSocketMessage(ws, message); }
@@ -3695,6 +3703,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // The heartbeat the Cron fallback sweeper (ingress/sweeper.ts) reads to find owners whose alarm died.
     this.ctx.storage.kv.put(ALARM_HEARTBEAT_KEY, Date.now());
     if (this.env.ONE_LOOP === '1') await this.output().tick().catch(() => null);
+    if (this.env.ONE_LOOP === '1') this.ctx.waitUntil(this.mailSweep().catch(() => undefined));
     const beatName = this.ctx.storage.kv.get<string>('do_name');
     // The central copy for the Cron sweeper (ONE_LOOP only, so an owner object off it makes no request on an idle wake), at most once per ALARM_HEARTBEAT_REPORT_MS (the store throttles the same way), so
     // a busy owner object does not send one call per alarm pass. A failed beat never fails the alarm.
@@ -3751,6 +3760,18 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const inbox = this.loopInbox();
     return inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
   }
+  // The health model-use consent (the consent ledger's health row, contract app/contacts-location.ts), copied here whenever
+  // the ledger answers so the run inventory can read it without a round trip.
+  async setHealthModelUse(on: boolean): Promise<void> { setHealthModelUse(this.ctx.storage.kv, on); }
+  // ONE_LOOP: the slow mail safety sweep (ingress/mail-sweep.ts) for every connected account, at most once per window.
+  private async mailSweep(): Promise<void> {
+    const kv = this.ctx.storage.kv, doName = kv.get<string>('do_name');
+    if (!doName) return;
+    const accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => account.refresh_token).map(account => account.id);
+    await mailSafetySweep({ doName, accounts, lastSweptAt: kv.get<number>(MAIL_SWEEP_KEY) ?? null, now: Date.now(), append: messages => this.appendIngress(messages), markSwept: at => kv.put(MAIL_SWEEP_KEY, at) });
+  }
+  // The erased-owner check the dead-letter consumer makes before keeping anything for this owner.
+  async holdsOwner(): Promise<boolean> { return Boolean(this.ctx.storage.kv.get<string>('do_name')); }
   // The Cron sweeper's poke for an owner whose heartbeat went stale: an alarm that died is armed to fire now, and that
   // pass recomputes every lane's next wake from the persisted keys. An erased or never-set-up owner object stays empty.
   async ensureAlarm(): Promise<'armed' | 'already' | 'no_owner'> {
@@ -3818,8 +3839,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (outcome === 'applied') firstReport(this.ctx.storage.sql).ownerEdited(edit, Date.now());
     return outcome;
   }
-  // The dated first report (app.v1 first report) for C's route; null until the first ordinary run has finished.
-  async firstReportRead(): Promise<ReturnType<ReturnType<typeof firstReport>['read']>> { return firstReport(this.ctx.storage.sql).read(); }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
     return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
@@ -6758,6 +6777,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       } : {}),
       gmail: { book: gmailPushBook(identity), config: gmailPush(this.env.GMAIL_PUSH_PROJECT), doName: identity.get<string>('do_name'), resolve: () => mcpGoogleAuth.resolve(undefined, 'mail'), proxy: vault },
       log: line => log({ trace: `${entry.id}:${entry.occurrence_at}`, ...line }),
+      count: counter((this.env as { INGRESS_COUNTERS?: Parameters<typeof counter>[0] }).INGRESS_COUNTERS),
     });
     // A pre-activity admission that lets a note out on this owner's surface: the app's feed, or the chat channel that Telegram,
     // WhatsApp and iMessage share in the policy table.
@@ -7106,9 +7126,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       inventory: () => [
         { what: 'mail on every connected account', count: null, read_with: 'search_mail, then read_mail' },
         { what: 'calendar', count: null, read_with: 'read_calendar' },
-        // Health shows only for an owner who shares it with Waldo; otherwise the map says it is off and names no tool. The
-        // ledger has no model-use consent purpose yet (lane A/C consent screens), so sharing body data stands in for it.
-        healthSharedLately(storage.kv, Date.now()) ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
+        // Health shows only for an owner who lets Waldo use it (the consent ledger's health row); otherwise the map says it is
+        // off and names no tool. Until the ledger has answered for this owner, sharing body data lately stands in.
+        healthModelUse(storage.kv, Date.now()).readable ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
         { what: 'memory and the life model', count: null, read_with: 'search_memory' },
         { what: 'open loops and reminders', count: loops.list().length, read_with: 'read_notes' },
       ],
@@ -7129,7 +7149,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         } finally { wakeEnds.delete(trace); }
       },
       record: row => {
-        log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}` });
+        log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });
         // The first report is the life model as the first ordinary run left it: taken once, when that run finishes.
         if (row.job === FIRST_RUN_ID && row.outcome !== 'failed' && row.outcome !== 'fenced' && row.outcome !== 'held_quiet' && row.outcome !== 'held_consent') firstReport(storage.sql).take([...memory.claims(), ...memory.claims('promoted')], Date.now());
       },
