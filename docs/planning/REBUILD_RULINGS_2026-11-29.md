@@ -50,3 +50,99 @@ Context the model reasons across, beyond Form's own inputs: screen time and late
 - The remaining Form rulings in the research doc 6.2: Weight / body-mass naming, the feel tap, wording, ADR-0081 amendment scope, energy windows, two windows, disagreement policy, CRS contract retirement.
 - Verification pass on the Form literature citations before an ADR-0081 amendment.
 - Which existing pieces (outbox, intent-before-I/O, scheduler quarantine) are complete; the build checks before rebuilding.
+
+## Nuances settled in discussion (binding detail for the rulings above)
+
+Each line names the owning workstream: A data and ingress, B loop and reasoning, C output and app sync.
+
+Reaching out and the loop
+- B: Silence is a valid outcome and carries a written reason, logged to the activity log (C).
+- B: Reminders keep their exact minute; the model only words them.
+- B: Loop breaker about 60 runs an hour per owner, set so it only catches loops, and it pages us when it fires. The $50 monthly ceiling stays.
+- B: Merge window: a burst (for example 20 mails) makes one wake.
+- B: Night is context: time, the owner's learned sleep window, phone focus mode. The owner's own quiet hours and opt-outs are enforced exactly.
+- B: A message from the owner during a chat turn joins that turn instead of starting a second reply; during a wake it fences the wake. Mail and health facts queue.
+- B: "Too chatty" eval is wanted but not blocking (fast-gate ruling); add it after cutover.
+
+What a run sees and the cache
+- B: Health appears in the inventory only with model-use consent; without it the map shows health as off and no tool returns it.
+- B: The only code left between data and the model: consent, egress fences, mechanical paging. Paging never drops; long lists show a page plus counts by sender with pointers.
+- B: Move the single system cache marker to just before the per-owner text (two owners share 98.6% of the prefix). The told-today record and "now" ride after the cache breakpoint. Track cache hit rate per run kind.
+- B: Errors stay in the run transcript with retry hints; one retry owner.
+
+Mail
+- A: Every mail on every account is a fact; drop only Gmail Spam and Trash; Drafts and Sent are readable by tool ("did I reply?").
+- B: Owner-taught triage guidance in plain English (ignore / notify / act) plus sender notes Waldo learns from corrections, stored in the life model and read by the model. Not code rules.
+- B: Mail from senders not in the People map is read in a task worker that returns a structured summary to the brain. After stranger-mail content, an action that adds or contacts a third party needs a card; inward undoable actions on the owner's own things stay card-free.
+- B: Outcomes for mail: act or draft, interrupt, hold for the Brief (a defer), stay silent.
+- A: Older mail beyond the 15-day backfill is searched on demand.
+
+Life model
+- B: Every entry: claim in words, evidence pointers (never synced raw readings), confidence, last checked, status (active, revised, retired), set by Waldo or owner. Owner-set entries cannot be overwritten by Waldo. Every revision keeps history and is undoable from "What Waldo knows" (C contract).
+- B: Profile is one living page, owner-editable. People: top about 50 kept rich, others found on demand; seeded from phone and Google contacts (A), filled from mail and calendar.
+- B: Each health department keeps the owner's baseline in words and its active spots. Huberman-grade guidance enters as skills (procedural knowledge), not as facts about the owner.
+- B: Workers receive a compact brief including relevant life-model claims; the brain rejects proposals that conflict with stronger evidence.
+- B: Weekly review worker re-checks spots: strengthen, revise or retire.
+- A/B: Numbers the owner states about their own health may be kept as dated statements (22 Oct ruling); synced readings never.
+
+Form
+- B: Form is one tier-1 number with one curve to bedtime and peak/trough windows (home screen and widget); Recovery and Weight are tier 2; Weight (planned demand by the hour) drawn beside Form, entering only as it happens (design C).
+- B: Confidence word (high, medium, low) with reasons on every Form result; missing or revoked data widens uncertainty and is never filled with population values shown as the owner's.
+- B: Without a wearable: sleep estimated from phone wake and last use; the feel tap carries Form, labelled "from what you told me".
+- B: Weekly and monthly view: daily level projected from planned sleep and calendar, uncertainty widening further out. Waldo plans today, this week and this month from it (move or delegate work, protect recovery weeks, protect goal slots).
+- B: Context the model reasons across, not Form weights: late-night screen time (light and sleep onset), focus, sleep stages, SpO2, location and travel, weather, meeting density (heuristic), goals.
+- B: Before the ADR-0081 amendment, verify the Form literature citations and read the current CRS/form code to keep what holds.
+
+Output and app
+- C: A thumbs-up or "loved" tapback on a suggested time can count as yes; a thumbs-down on a nudge is feedback to adjust.
+- C: The activity log shows what Waldo did and what it chose not to do, each with its reason and undo.
+- C: Consent screen states use, retention length and how to delete, per source.
+
+Infrastructure
+- A: Deletion across every store: DO SQLite, R2, Supabase, dead-letter queues, Workflow state; Vectorize if added.
+- A: Batch queue messages per owner before calling the Durable Object (backpressure).
+- A: Email Workers for inbound email; Cron only as a fallback sweeper that restarts owners whose alarm died.
+- B: Copy the Agents SDK scheduler design (job table, callbacks by name, idempotent recurring jobs, skip a run while the previous is still going); do not adopt the SDK.
+- A: Workflows never write memory; they end by sending results to the brain as proposals.
+- A/C: Backfill and bulk reads on the cheap model (Haiku); per-owner cost tracked against $15 target and $50 ceiling.
+
+Flags found in source to resolve in the build (owner's go needed for any staging change)
+- `MEDICATIONS` is "1" on staging.
+- `HEALTH_PARTIAL_CONTEXT` and `HEALTH_INVENTORY` differ between production and staging.
+- The removed volume setting is still read in prep, check-backs and the outbox.
+- Three switches are never read: `EVENT_PUSH_PER_DAY`, `PROACTIVE_INTERRUPTS_PER_DAY`, `PROACTIVE_GAP_MIN`.
+- 57 of 152 staging switches gate the 26 entry paths; the old path keeps them until retirement.
+
+## The Claude Code pattern: the owner can always talk to Waldo (decision 1, binding)
+
+- B: One brain run at a time per owner in `OwnerDO`; it is the only writer of memory, chats and approvals.
+- B: The brain never does long work inside its own run. Research, reading many mails, drafting, backfills and reviews are handed to a task worker (`TaskWorkerDO`) or a Workflow, and the brain run ends at once, saying what it started.
+- B/C: The owner's chat keeps going while that work runs, on every surface, exactly as Claude Code lets the user talk while a background agent works. A worker's result lands in the inbox as a fact; the brain picks it up on its next run and tells the owner, like "the background task finished".
+- B: An owner message never waits behind Waldo's own background thinking: during a wake it fences the wake at its next safe point and goes first; during a chat turn it joins that turn.
+- B: Workers hold no memory and have no send or approve tools; they return results or proposals, and the brain applies each once. The owner can ask what is running and stop it.
+- B: Today only owner chat uses workers (`start_task`, `WALDO_ASYNC_TOOLS` on in staging); wakes, Brief, triage, prep and check-backs run inside `OwnerDO` and block chat. Moving all of them out is part of workstream B.
+
+## Cloudflare feature set for the harness (decisions 8, 12-15, binding)
+
+Adopt now:
+- A: Queues for every webhook (Gmail, Calendar, WhatsApp, iMessage, app sync), at-least-once, dedupe key from the provider, dead-letter queue with its own consumer and alert on every queue, batching per owner.
+- A/B: Workflows for long fixed pipelines (mail/calendar 15-day backfill, deep health backfill, weekly spot review); instance ID from owner + job + window as the idempotency key; `step.sleep` and `waitForEvent` for long waits; results go to the brain as proposals.
+- B: Durable Objects: one alarm per object, so one job table with a self-re-arming alarm; every handler safe to run twice; re-arm after failures (alarms stop after 6 retries).
+- B: `TaskWorkerDO` for model work in the background (existing; 5 profiles: reader, errand, web, private, code-disabled).
+- C: Hibernatable WebSockets on the owner's Durable Object for the live app channel, plus APNs/FCM silent push when the app is closed.
+- A: Email Workers for inbound email to Waldo.
+- A: Cron Triggers only as a fallback sweeper that restarts owners whose alarm died.
+- A/B: DO SQLite FTS5 for search over mail facts, notes and the life model.
+- Existing and kept: R2 for artifacts, Browser Rendering for errands.
+- A: Observability: one trace ID from webhook to brain to delivery; alerts on queue backlog, DLQ depth and watch expiry. Workers Analytics Engine for bounded counters only, no health values, if verified.
+
+Later:
+- Vectorize (owner-ID metadata filter, not namespace per user; 50k namespace cap), when evals show keyword search misses.
+- AI Gateway (provider fallback, per-owner cost), when off direct-API credits.
+- Containers / Sandbox for the code worker profile.
+- Hyperdrive for Supabase reads, if health-plane reads are slow.
+
+Not adopted:
+- The Agents SDK as a base class: it would add a second brain. Copy its scheduler design and state-sync idea only.
+
+Verify each limit against current Cloudflare docs before relying on it; the research pass fetched them on 29 Nov 2026.
