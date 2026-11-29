@@ -52,7 +52,8 @@ export const formC = (input: FormCInput): FormCResult => {
   if (!measured && input.feel === null) return { state: 'unavailable', algorithm_version: FORM_C_ALGORITHM, reason: stale ? 'stale_inputs' : 'no_inputs' };
 
   const daytime: { score: number; share: number }[] = [];
-  if (measured && input.strain) daytime.push({ score: mean([lowerIsBetter(input.strain.heartRateZ), ...(input.strain.hrvZ === null ? [] : [higherIsBetter(input.strain.hrvZ)])]), share: 1 });
+  const strainScore = input.strain && mean([lowerIsBetter(input.strain.heartRateZ), ...(input.strain.hrvZ === null ? [] : [higherIsBetter(input.strain.hrvZ)])]);
+  if (measured && strainScore !== null) daytime.push({ score: strainScore, share: 1 });
   if (measured && input.daylightZ !== null) daytime.push({ score: higherIsBetter(input.daylightZ), share: 1 });
   if (measured && input.movementZ !== null) daytime.push({ score: movementScore(input.movementZ), share: 1 });
   if (input.feel !== null) daytime.push({ score: feelScore(input.feel), share: input.debtBuilding ? 0.5 : 1 });
