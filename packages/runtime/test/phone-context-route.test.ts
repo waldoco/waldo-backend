@@ -29,6 +29,12 @@ describe('phone context endpoints', () => {
     expect(JSON.stringify(w.facts)).not.toContain('latitude');
   });
 
+  it('reads the consent list for the consent screen', async () => {
+    const w = world({ consents: [{ source: 'contacts', purpose: 'storage_compute', version: 1, status: 'granted', epoch: 1, granted_at: null, withdrawn_at: null }] });
+    const res = await handlePhoneContext('consents', null, w.deps);
+    expect([res.status, w.calls]).toEqual([200, ['phone_context_consent:{}']]);
+  });
+
   it('refuses invalid bodies, rate-limited owners and consent refusals', async () => {
     expect((await handlePhoneContext('contacts', { nope: 1 }, world({}).deps)).status).toBe(400);
     expect((await handlePhoneContext('consent', { request_id: 'req-00000001', source: 'contacts', purpose: 'storage_compute', action: 'grant', version: 1, expected_epoch: 0 }, world({}, false).deps)).status).toBe(429);

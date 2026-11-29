@@ -359,6 +359,7 @@ import type { GoogleClient, MailItem } from '../connectors/google';
 type BackfillPage<T> = Readonly<{ items: readonly T[]; next: string | null }>;
 import { reportHeartbeat } from '../ingress/sweeper';
 import type { IngressMessage } from '../ingress/queue';
+import { fromBase64 } from '../ingress/edge';
 import { applyIngress } from '../ingress/convert';
 import type { MailCursorBook } from '../inbox/mail';
 import { deepReadHandlers } from '../tools/live/deep-reads';
@@ -3720,8 +3721,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return 'armed';
   }
   // The ingress consumer's delivery (ingress/convert.ts). Messages for an erased owner (storage wiped, so no do_name) are
-  // dropped, which acks them: queue messages in flight cannot be deleted. Owner chat still reaches its surfaces directly, so
-  // a chat message or reaction on the queue throws and retries into the dead-letter queue until those surfaces enqueue.
+  // dropped, which acks them: queue messages in flight cannot be deleted.
   async appendIngress(messages: readonly IngressMessage[]): Promise<Readonly<{ state: 'refused'; reason: 'erased'; dropped: number }> | Readonly<{ state: 'applied'; facts: number; handed: number; skipped: number }>> {
     if (!this.ctx.storage.kv.get<string>('do_name')) return { state: 'refused', reason: 'erased', dropped: messages.length };
     const kv = this.ctx.storage.kv, google = this.setup(this.taskChannel()).ingressGoogle;
@@ -3742,11 +3742,24 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
       calendarFrom: () => Date.now() - 15 * 86_400_000,
       calendarChannel: (channel, number) => calendarChannelsBook(kv).admit(channel, 'exists', number),
-      // Lane A's admissions on the queue: not wired on this merge yet, so such a message fails and the queue retries it.
-      admitWhatsApp: async () => { throw new Error('whatsapp admission on the ingress queue is not wired yet'); },
-      admitIMessageTurn: async () => { throw new Error('iMessage admission on the ingress queue is not wired yet'); },
-      admitAgentMail: async () => { throw new Error('agent mail admission on the ingress queue is not wired yet'); },
-      healthSamples: async () => { throw new Error('health notices on the ingress queue are not wired yet'); },
+      // The same admissions the direct paths use. A refusal the owner object would answer 4xx is final (acked); anything
+      // it could not take for now (5xx, capacity) throws, so the queue retries it.
+      admitWhatsApp: async input => {
+        const headers: Record<string, string> = { 'x-waldo-whatsapp-subject': input.subject, 'x-waldo-origin': input.origin, 'x-waldo-do-name': kv.get<string>('do_name') ?? '' };
+        if (input.timezone) headers['x-waldo-timezone'] = input.timezone;
+        const body = JSON.stringify(input.value);
+        const admitted = await this.whatsappAdmit(new Request('https://telegram-owner/whatsapp-admit', { method: 'POST', body, headers }), body);
+        if (admitted.status >= 500) throw new Error(`whatsapp admission unavailable (${admitted.status})`);
+      },
+      admitIMessageTurn: async handoff => {
+        if (await this.admitIMessageTurn(handoff as unknown as IMessageTurnHandoff) === 'capacity') throw new Error('iMessage admission at capacity');
+      },
+      admitAgentMail: async delivery => {
+        const { raw_b64, ...rest } = delivery as Record<string, unknown> & { raw_b64?: unknown };
+        if (typeof raw_b64 !== 'string') return;
+        await this.admitAgentMail(kv.get<string>('do_name') ?? '', { ...(rest as Omit<AgentMailDelivery, 'raw'>), raw: fromBase64(raw_b64) });
+      },
+      healthSamples: notice => this.setup('app').healthSamples(notice.cause, notice.woke, notice.workout),
     });
     return { state: 'applied', ...outcome };
   }

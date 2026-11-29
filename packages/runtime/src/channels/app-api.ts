@@ -332,8 +332,9 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
   if (url.pathname.startsWith(`${APP_PHONE_CONTEXT_PATH}/`)) {
     if (env.PHONE_CONTEXT !== '1') return fail(404);
     const op = url.pathname.slice(APP_PHONE_CONTEXT_PATH.length + 1);
-    if (request.method !== 'POST' || (op !== 'consent' && op !== 'contacts' && op !== 'location')) return fail(404);
-    const raw = await readBoundedBody(request, 262_144);
+    const read = op === 'consents' && request.method === 'GET';
+    if (!read && (request.method !== 'POST' || (op !== 'consent' && op !== 'contacts' && op !== 'location'))) return fail(404);
+    const raw = read ? null : await readBoundedBody(request, 262_144);
     let body: unknown;
     try { body = raw ? JSON.parse(new TextDecoder().decode(raw)) as unknown : null; } catch { body = null; }
     const rpc = signedRpc(env);
