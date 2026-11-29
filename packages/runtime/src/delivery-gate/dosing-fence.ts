@@ -28,11 +28,14 @@ const amountsIn = (text: string): string[] => [...text.replace(/\u00a0/gu, ' ').
   return `${number}${UNIT.find(([pattern]) => pattern.test(word))?.[1] ?? word}`;
 });
 
-// seen: what this turn read (the owner's words, a label in their mail or photo, a tool's answer). Reading back an amount that
-// is written there is a read-back, not Waldo's dose; a sentence is cleared when every amount in it appears in what was seen.
-// An amount that appears nowhere in it (a strength, a count or a fraction the label does not carry) is still a dose.
-export const dosingFence = (text: string, seen = ''): DosingCheck => {
-  const readable = new Set(amountsIn(seen));
+// ownerLabels: the owner's own stored medicine labels (health_medications_read), kept and repeated as the owner said them
+// (ADR-0081 medicines amendment, waldo-brain#53): "Metformin 500 mg" is the owner's label, not Waldo's dose. A sentence passes
+// when every amount in it is inside one of those labels and it does not tell the owner to change that amount. Any other
+// amount, even one an email or page the turn read carries, is still blocked; with no labels the fence is as strict as ever.
+export type DosingFenceOptions = Readonly<{ ownerLabels?: readonly string[] }>;
+const CHANGES_AMOUNT = /\b(?:increase|increasing|decrease|decreasing|double|doubling|halve|halving|bump|up (?:it|the dose|your dose)|skip|skipping|cut (?:it|back|down))\b/iu;
+export const dosingFence = (text: string, options: DosingFenceOptions = {}): DosingCheck => {
+  const labelled = new Set((options.ownerLabels ?? []).flatMap(amountsIn));
   for (const sentence of sentences(text)) {
     const instructs = DOSING_VERB.test(sentence);
     // Sending the question to a clinician clears a sentence only when it does not also tell the owner to take something:
@@ -40,7 +43,7 @@ export const dosingFence = (text: string, seen = ''): DosingCheck => {
     if (ASK_CLINICIAN.test(sentence) && !(instructs && !/\b(?:whether|if|how much)\b/iu.test(sentence))) continue;
     if (PHARMA_UNIT.test(sentence) || (COUNTED_UNIT.test(sentence) && instructs)) {
       const amounts = amountsIn(sentence);
-      if (readable.size && amounts.length && amounts.every(amount => readable.has(amount))) continue;
+      if (labelled.size && amounts.length && amounts.every(amount => labelled.has(amount)) && !CHANGES_AMOUNT.test(sentence)) continue;
       return { blocked: true, sentence, reason: 'The message gives a medication or supplement dose. Waldo never says how much of a drug or supplement to take; that is the owner\'s doctor or pharmacist\'s call. Rewrite it without the amount, or point them to their doctor or pharmacist.' };
     }
   }
