@@ -6,7 +6,7 @@ import { GOOGLE_REVOKE_OUTCOMES, googleAccessToken, GoogleTokenError, revokeGoog
 import { executeProxyIntent, ProxyIntentError, type IntentClaim } from '../../../packages/runtime/src/connectors/proxy-intent.ts';
 import { callMcpTransport, McpAuthError, McpHttpError, McpToolError } from '../../../packages/runtime/src/connectors/mcp-transport.ts';
 import { GOOGLE_MCP_READ_ONLY, googleMcpServer, isGoogleMcpRead } from '../../../packages/runtime/src/connectors/google-mcp.ts';
-import { CALENDAR_PUSH_PATH, GooglePushError, startCalendarWatch, startGmailWatch, stopChannel } from '../../../packages/runtime/src/connectors/google-push.ts';
+import { CALENDAR_PUSH_PATH, describePushFailure, GooglePushError, startCalendarWatch, startGmailWatch, stopChannel } from '../../../packages/runtime/src/connectors/google-push.ts';
 import { safeMcpErrorDiagnostic, type McpErrorDiagnostic } from '../../../packages/runtime/src/connectors/mcp-error-diagnostic.ts';
 
 declare const Deno: {env:{get(name:string):string|undefined};serve(handler:(request:Request)=>Promise<Response>):unknown};
@@ -118,7 +118,10 @@ const handle = async (body: Body): Promise<Response> => {
         if (body.op === 'channel_stop') { await stopChannel(fetch, bearer, { channelId, resourceId: body.resource_id! }); return reply({ data: null }); }
         return reply({ data: await startCalendarWatch(fetch, bearer, { channelId, token: body.token!, address: address!.toString() }, calendarId) });
       } catch (error) {
-        if (error instanceof GooglePushError) return fail(error.status, error.message);
+        if (error instanceof GooglePushError) {
+          console.error(JSON.stringify({ event: 'google_watch_failed', op: body.op, ...describePushFailure(error) }));
+          return fail(error.status, error.message);
+        }
         if (error instanceof GoogleTokenError) return fail(error.status, 'google_refresh_failed');
         return fail(502, 'google_push_transient');
       }
@@ -136,7 +139,10 @@ const handle = async (body: Body): Promise<Response> => {
         const bearer = await googleAccessToken(app, { refresh_token: grant.secret }, fetch);
         return reply({ data: await startGmailWatch(fetch, bearer, body.topic!) });
       } catch (error) {
-        if (error instanceof GooglePushError) return fail(error.status, error.message);
+        if (error instanceof GooglePushError) {
+          console.error(JSON.stringify({ event: 'google_watch_failed', op: body.op, ...describePushFailure(error) }));
+          return fail(error.status, error.message);
+        }
         if (error instanceof GoogleTokenError) return fail(error.status, 'google_refresh_failed');
         return fail(502, 'google_push_transient');
       }

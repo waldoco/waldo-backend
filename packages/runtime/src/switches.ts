@@ -20,9 +20,15 @@ const switchesOf = (raw: unknown): Record<string, string> | undefined => {
   return value as Record<string, string>;
 };
 
+// ONE_LOOP brings the Claude Code pattern with it: the owner's newer message joins the running turn (WALDO_SECOND_MESSAGE),
+// long work goes to task workers the owner can list and stop (WALDO_ASYNC_TOOLS), and a finished task reaches the next run
+// (WALDO_TASK_PICKUP). With ONE_LOOP off each keeps its own value.
+const ONE_LOOP_IMPLIES = { WALDO_SECOND_MESSAGE: '1', WALDO_ASYNC_TOOLS: '1', WALDO_TASK_PICKUP: '1' } as const;
+
 export const withSwitches = <E extends object>(env: E): E => {
   const switches = switchesOf((env as { WALDO_SWITCHES?: unknown }).WALDO_SWITCHES);
-  return (switches ? { ...switches, ...env } : env) as E;
+  const merged = (switches ? { ...switches, ...env } : env) as E & { ONE_LOOP?: unknown };
+  return (merged.ONE_LOOP === '1' ? { ...merged, ...ONE_LOOP_IMPLIES } : merged) as E;
 };
 
 // A switch named by data (an announcement's capability) is read only when WALDO_SWITCHES declares it, so such a name never

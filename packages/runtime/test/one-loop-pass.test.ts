@@ -1,0 +1,300 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { ClosedRunError } from '../src/channels/run-effect-scope';
+import { Scheduler } from '../src/scheduler/multiplexer';
+import { productionDeps } from '../src/seams/deps';
+import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
+import { ensureSchema } from '../src/tracer/schema';
+import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
+import { quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
+import { readOutcome } from '../src/tasks/outcome';
+import { runLease } from '../src/tasks/run-lease';
+
+const inObject = <T>(name: string, work: (sql: SqlStorage, storage: DurableObjectStorage) => Promise<T> | T) =>
+  runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), (_i, state) => { ensureSchema(state.storage); return work(state.storage.sql, state.storage); });
+const schedulerAt = (sql: SqlStorage, storage: DurableObjectStorage, now: () => number) => new Scheduler(sql, storage, { ...productionDeps(), now });
+const ZONE = 'Asia/Kolkata';
+const T0 = zonedMinute('2026-11-30', 7 * 60, ZONE);
+
+const harness = (sql: SqlStorage, storage: DurableObjectStorage, reply: (text: string) => string | Promise<string>, over: Partial<OneLoopDeps> = {}) => {
+  const clock = { now: T0 };
+  const rows: OutcomeRow[] = [], prompts: string[] = [];
+  const outbox = memoryOutbox(), inbox = memoryInbox(), told = memoryToldToday();
+  let id = 0;
+  const scheduler = schedulerAt(sql, storage, () => clock.now);
+  const deps: OneLoopDeps = {
+    jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox, told, outbox, life: { summary: () => 'Life model: nothing yet.', goals: () => '- ship the rebuild' },
+    now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30', notes: () => '',
+    standingFacts: async () => ['Not night.'], inventory: () => [{ what: 'mail', count: null, read_with: 'search_mail' }],
+    consent: () => true, quietUntil: () => null, run: async (_t, text) => { prompts.push(text); return reply(text); }, record: row => { rows.push(row); }, newId: () => String(++id),
+    ...over,
+  };
+  // One alarm pass as the owner object runs it: seed the baseline, then the Scheduler fires each due loop_run row.
+  const pass = async (with_: OneLoopDeps = deps) => {
+    await seedLoop(with_);
+    await scheduler.dispatchDue({ loop_run: async entry => { await runLoopTimer(with_, entry.payload_refs.id!); } });
+  };
+  return { deps, clock, rows, prompts, outbox, inbox, told, scheduler, pass };
+};
+
+describe('outcome line', () => {
+  it('reads each outcome and treats a bad line as silent, never speech', () => {
+    expect(readOutcome('Hi there\n{"outcome":"speak"}')).toEqual({ outcome: { outcome: 'speak' }, words: 'Hi there' });
+    expect(readOutcome('{"outcome":"defer","until":"2026-11-30T18:00","note":"after work"}').outcome.outcome).toBe('defer');
+    expect(readOutcome('Hello owner').outcome).toMatchObject({ outcome: 'silent' });
+    expect(readOutcome('\n{"outcome":"speak"}').outcome.outcome).toBe('silent');
+  });
+});
+
+describe('run lease', () => {
+  it('lets one run hold it, and an owner message fences a wake at its next admit', async () => {
+    await inObject('lease-1', sql => {
+      let now = 1_000;
+      const lease = runLease(sql, () => now);
+      expect(lease.acquire('wake', 'w1')).toEqual({ ok: true, runId: 'w1' });
+      const scope = lease.scope('w1', now + 60_000);
+      scope.admit();
+      expect(lease.acquire('wake', 'w2')).toEqual({ ok: false, held: 'wake', fenced: false });
+      expect(lease.acquire('owner', 'o1')).toEqual({ ok: false, held: 'wake', fenced: true });
+      expect(() => scope.admit()).toThrow(ClosedRunError);
+      lease.release('w1');
+      expect(lease.acquire('owner', 'o1').ok).toBe(true);
+      now += 6 * 60_000;
+      expect(lease.acquire('wake', 'w3').ok).toBe(true);
+    });
+  });
+});
+
+describe('loop jobs in the schedule table', () => {
+  it('seeds the baseline once per day, keeps a skip, and a done run is never moved again', async () => {
+    await inObject('jobs-1', async (sql, storage) => {
+      let now = T0;
+      const jobs = loopJobs(sql, schedulerAt(sql, storage, () => now), () => now);
+      await seedBaseline(jobs, now, ZONE);
+      expect(await jobs.skip('baseline:close:2026-11-30', 'owner is travelling', 'model')).toBe(true);
+      await seedBaseline(jobs, now, ZONE);
+      expect(jobs.get('baseline:close:2026-11-30')).toMatchObject({ status: 'skipped', due_at: null });
+      expect(jobs.get('baseline:brief:2026-11-30')!.due_at).toBe(zonedMinute('2026-11-30', 450, ZONE));
+      expect(sql.exec<{ kind: string }>("SELECT kind FROM schedule WHERE id = 'baseline:brief:2026-11-30'").one().kind).toBe('loop_run');
+      expect(jobs.complete('baseline:brief:2026-11-30')).toBe(true);
+      now += 60_000;
+      expect(await jobs.move('baseline:brief:2026-11-30', now, 'model')).toBe(false);
+    });
+  });
+});
+
+describe('one loop pass', () => {
+  it('runs the Brief with every new fact, speaks, and moves the cursor', async () => {
+    await inObject('pass-1', async (sql, storage) => {
+      const h = harness(sql, storage, () => 'Morning. Two things today.\n{"outcome":"speak"}');
+      h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'Sam: offsite dates', read_with: 'read_mail' });
+      h.inbox.push({ id: 'f2', at: T0, kind: 'health', source: 'health', summary: 'Last night\'s sleep landed' });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.rows.map(r => r.outcome)).toEqual(['speak']);
+      expect(h.prompts[0]).toContain('Sam: offsite dates');
+      expect(h.prompts[0]).toContain('Last night\'s sleep landed');
+      expect(h.outbox.sent.map(s => s.words)).toEqual(['Morning. Two things today.']);
+      expect(h.deps.lease.cursor()).toBe('f2');
+      expect(h.deps.jobs.upcoming()[0]!.id).toBe('baseline:check_in:2026-11-30');
+      expect(h.scheduler.nextWake()).toBe(zonedMinute('2026-11-30', 13 * 60, ZONE));
+    });
+  });
+  it('defers, sets follow-ups and skips a baseline as the model says', async () => {
+    await inObject('pass-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => '{"outcome":"defer","until":"2026-11-30T18:00","note":"tell them after work","timers":[{"op":"skip","id":"baseline:check_in:2026-11-30","reason":"in a workshop"},{"op":"add","at":"2026-11-30T07:31","note":"check the flight"}]}');
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      const upcoming = h.deps.jobs.upcoming();
+      expect(upcoming.find(j => j.kind === 'defer')!.due_at).toBe(zonedMinute('2026-11-30', 18 * 60, ZONE));
+      expect(h.deps.jobs.get('baseline:check_in:2026-11-30')!.status).toBe('skipped');
+      // The breaker: a follow-up set for one minute from now runs no sooner than five.
+      expect(upcoming.find(j => j.kind === 'follow_up')!.due_at).toBe(h.clock.now + 5 * 60_000);
+      expect(h.outbox.sent).toHaveLength(0);
+    });
+  });
+  it('quiet hours hold the run itself until they end, with no model run', async () => {
+    await inObject('pass-3', async (sql, storage) => {
+      const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
+      const h = harness(sql, storage, () => 'A thing\n{"outcome":"speak"}', { quietUntil: () => quietEnd });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(0);
+      expect(h.rows[0]!.outcome).toBe('held_quiet');
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'armed', due_at: quietEnd });
+    });
+  });
+  it('speech that meets quiet hours begun during the run waits for their end', async () => {
+    await inObject('pass-3b', async (sql, storage) => {
+      const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
+      let quiet = false;
+      const h = harness(sql, storage, () => { quiet = true; return 'A thing\n{"outcome":"speak"}'; }, { quietUntil: () => (quiet ? quietEnd : null) });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.deps.jobs.get('defer:baseline:brief:2026-11-30')).toMatchObject({ due_at: quietEnd });
+    });
+  });
+  it('follow-ups off: nothing Waldo starts runs, and speech decided while they turned off stays unsent', async () => {
+    await inObject('pass-3c', async (sql, storage) => {
+      const off = harness(sql, storage, () => 'x\n{"outcome":"speak"}', { consent: () => false });
+      off.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await off.pass();
+      expect(off.prompts).toHaveLength(0);
+      expect(off.rows[0]!.outcome).toBe('held_consent');
+    });
+    await inObject('pass-3d', async (sql, storage) => {
+      let on = true;
+      const h = harness(sql, storage, () => { on = false; return 'x\n{"outcome":"speak"}'; }, { consent: () => on });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.rows[0]!.outcome).toBe('held_consent');
+    });
+  });
+  it('a fenced run puts its job back and leaves the cursor for the next run', async () => {
+    await inObject('pass-4', async (sql, storage) => {
+      const h = harness(sql, storage, () => { throw new ClosedRunError(); });
+      h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'x' });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.rows[0]!.outcome).toBe('fenced');
+      expect(h.deps.lease.cursor()).toBeNull();
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'armed', due_at: h.clock.now + 60_000 });
+    });
+  });
+  it('a model reply without an outcome line sends nothing', async () => {
+    await inObject('pass-5', async (sql, storage) => {
+      const h = harness(sql, storage, () => 'I think I will say hello');
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.rows[0]!.outcome).toBe('silent');
+    });
+  });
+});
+
+describe('owner fence from ingress', () => {
+  it('fences only a wake, and leaves a free lease free', async () => {
+    await inObject('fence-1', sql => {
+      const lease = runLease(sql, () => 1_000);
+      expect(lease.fenceForOwner()).toBe(false);
+      expect(lease.acquire('wake', 'w').ok).toBe(true);
+      const scope = lease.scope('w', 60_000);
+      expect(lease.fenceForOwner()).toBe(true);
+      expect(() => scope.admit()).toThrow(ClosedRunError);
+      lease.release('w');
+      expect(lease.acquire('wake', 'w2').ok).toBe(true);
+    });
+  });
+});
+
+describe('safe to run twice', () => {
+  it('a row fired twice sends nothing twice and sets no timer twice', async () => {
+    await inObject('twice-1', async (sql, storage) => {
+      const reply = 'Morning\n{"outcome":"speak","timers":[{"op":"add","at":"2026-11-30T12:00","note":"check in on the deck"}]}';
+      const h = harness(sql, storage, () => reply);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await seedLoop(h.deps);
+      await runLoopTimer(h.deps, 'baseline:brief:2026-11-30');
+      // A second firing of the same row (a pass that died before its settle was recorded) finds the run settled.
+      expect(await runLoopTimer(h.deps, 'baseline:brief:2026-11-30')).toBeNull();
+      // Even run again from scratch, the outbox key and the follow-up id are the job's own.
+      sql.exec("UPDATE loop_timer_notes SET status = 'armed' WHERE id = 'baseline:brief:2026-11-30'");
+      await runLoopTimer(h.deps, 'baseline:brief:2026-11-30');
+      expect(new Set(h.outbox.sent.map(s => s.idempotencyKey)).size).toBe(1);
+      expect(h.deps.jobs.upcoming().filter(j => j.kind === 'follow_up')).toHaveLength(1);
+    });
+  });
+  it('a run that throws is retried by the scheduler and re-armed', async () => {
+    await inObject('retry-1', async (sql, storage) => {
+      let fail = true;
+      const h = harness(sql, storage, () => { if (fail) throw new Error('provider down'); return 'ok\n{"outcome":"speak"}'; });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.rows[0]!.outcome).toBe('failed');
+      const retry = sql.exec<{ attempts: number; due_at: number }>("SELECT attempts, due_at FROM schedule WHERE id = 'baseline:brief:2026-11-30'").one();
+      expect(retry.attempts).toBe(1);
+      expect(retry.due_at).toBeGreaterThan(h.clock.now);
+      fail = false;
+      h.clock.now = retry.due_at;
+      await h.pass();
+      expect(h.outbox.sent).toHaveLength(1);
+    });
+  });
+  it('changes made with no card are told: carried into the next message, or kept when the run says nothing', async () => {
+    await inObject('untold-1', async (sql, storage) => {
+      const kept: { seq: number; line: string }[] = [];
+      const untold = { read: () => kept, add: (lines: readonly string[]) => { for (const line of lines) kept.push({ seq: kept.length + 1, line }); }, settle: (through: number) => { kept.splice(0, kept.filter(k => k.seq <= through).length); } };
+      let reply = '{"outcome":"silent","reason":"nothing worth saying"}';
+      const h = harness(sql, storage, () => reply, { madeLines: () => ['Moved the gym block to 18:00'], untold });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(kept.map(k => k.line)).toEqual(['Moved the gym block to 18:00']);
+      reply = 'Heads up\n{"outcome":"speak"}';
+      h.clock.now = zonedMinute('2026-11-30', 13 * 60 + 1, ZONE);
+      await h.pass({ ...h.deps, madeLines: () => [] });
+      expect(h.outbox.sent.at(-1)!.words).toContain('Moved the gym block to 18:00');
+      expect(kept).toHaveLength(0);
+    });
+  });
+});
+
+describe('time across zones and DST', () => {
+  it('finds quiet hours that cross midnight and their end', () => {
+    const at = zonedMinute('2026-11-30', 23 * 60, ZONE);
+    expect(quietEndsAt('22:00', '07:00', at, ZONE)).toBe(zonedMinute('2026-12-01', 7 * 60, ZONE));
+    expect(quietEndsAt('22:00', '07:00', zonedMinute('2026-11-30', 6 * 60, ZONE), ZONE)).toBe(zonedMinute('2026-11-30', 7 * 60, ZONE));
+    expect(quietEndsAt('22:00', '07:00', zonedMinute('2026-11-30', 12 * 60, ZONE), ZONE)).toBeNull();
+    expect(quietEndsAt(null, null, at, ZONE)).toBeNull();
+  });
+  it('places the baseline on the wall clock across both New York DST changes', () => {
+    const NY = 'America/New_York';
+    expect(new Date(zonedMinute('2026-03-08', 450, NY)).toISOString()).toBe('2026-03-08T11:30:00.000Z');
+    expect(new Date(zonedMinute('2026-03-07', 450, NY)).toISOString()).toBe('2026-03-07T12:30:00.000Z');
+    expect(new Date(zonedMinute('2026-11-01', 450, NY)).toISOString()).toBe('2026-11-01T12:30:00.000Z');
+    expect(new Date(zonedMinute('2026-10-31', 450, NY)).toISOString()).toBe('2026-10-31T11:30:00.000Z');
+  });
+});
+
+describe('loop breaker', () => {
+  it('trips at 60 runs in an hour, refuses new runs, and clears an hour after the first', async () => {
+    await inObject('breaker-1', sql => {
+      let now = 1_000_000;
+      const lease = runLease(sql, () => now);
+      // The shape the delivery gate reads (delivery-gate/fences.ts LoopBreakerPort).
+      const port: Readonly<{ tripped(now: number): Readonly<{ until: number }> | null }> = lease;
+      for (let i = 0; i < 60; i++) { expect(lease.acquire('wake', `w${i}`).ok).toBe(true); lease.release(`w${i}`); now += 1_000; }
+      expect(port.tripped(now)).toEqual({ until: 1_000_000 + 3_600_000 });
+      expect(lease.acquire('wake', 'w60')).toEqual({ ok: false, held: 'breaker', fenced: false });
+      now = 1_000_000 + 3_600_001;
+      expect(port.tripped(now)).toBeNull();
+      expect(lease.acquire('wake', 'w61').ok).toBe(true);
+    });
+  });
+});
+
+describe('ONE_LOOP switches', () => {
+  it('brings the second-message, async-task and task-pickup switches on with it, and only with it', async () => {
+    const { withSwitches } = await import('../src/switches');
+    expect(withSwitches({ ONE_LOOP: '1', WALDO_ASYNC_TOOLS: '0' })).toMatchObject({ WALDO_SECOND_MESSAGE: '1', WALDO_ASYNC_TOOLS: '1', WALDO_TASK_PICKUP: '1' });
+    expect(withSwitches({ WALDO_SWITCHES: '{"ONE_LOOP":"1"}' })).toMatchObject({ WALDO_TASK_PICKUP: '1' });
+    expect(withSwitches({ WALDO_ASYNC_TOOLS: '0' })).toEqual({ WALDO_ASYNC_TOOLS: '0' });
+  });
+});
+
+describe('merge window', () => {
+  it('a burst of facts makes one wake', async () => {
+    await inObject('merge-1', async (sql, storage) => {
+      let now = 5_000;
+      const jobs = loopJobs(sql, schedulerAt(sql, storage, () => now), () => now);
+      const first = await jobs.factsArrived();
+      for (let i = 0; i < 20; i++) { now += 1_000; expect((await jobs.factsArrived()).id).toBe(first.id); }
+      expect(first.due_at).toBe(5_000 + 120_000);
+      jobs.complete(first.id);
+      now += 1;
+      expect((await jobs.factsArrived()).id).not.toBe(first.id);
+    });
+  });
+});

@@ -1,0 +1,42 @@
+import { counter, type CounterSource } from '../observability/counters';
+import { consumeDeadLetters, consumeIngress, ingressPayload, type IngressMessage, type IngressSpill } from './queue';
+
+// The Worker's queue() handler. waldo-ingress messages are grouped per owner and handed to that owner's Durable Object
+// (OwnerDO.appendIngress, the only writer, which turns them into inbox facts); waldo-ingress-dlq messages are kept for
+// replay in R2 with an alert. Spilled payloads and dead letters live in the ARTIFACTS bucket under ingress/ and deadletter/.
+export const INGRESS_QUEUE = 'waldo-ingress';
+export const INGRESS_DLQ = 'waldo-ingress-dlq';
+export const INGRESS_MAX_RETRIES = 5;
+
+type R2 = Readonly<{ put(key: string, body: string): Promise<unknown>; get(key: string): Promise<{ text(): Promise<string> } | null>; delete(keys: string | string[]): Promise<void> }>;
+type OwnerStub = Readonly<{ appendIngress?(messages: readonly IngressMessage[]): Promise<unknown> }>;
+export type QueueEnv = Readonly<{
+  OWNER_DO?: Readonly<{ idFromName(name: string): unknown; get(id: unknown): unknown }>;
+  ARTIFACTS?: R2;
+  INGRESS_COUNTERS?: Readonly<{ writeDataPoint(point: Readonly<{ blobs?: string[]; doubles?: number[]; indexes?: string[] }>): void }>;
+}>;
+type Batch = Readonly<{ queue: string; messages: readonly Readonly<{ id: string; body: unknown; attempts: number; ack(): void; retry(options?: Readonly<{ delaySeconds?: number }>): void }>[] }>;
+
+export const spillStore = (bucket: R2): IngressSpill => ({
+  put: async (key, body) => { await bucket.put(key, body); },
+  get: async (key) => (await bucket.get(key))?.text() ?? null,
+  delete: async (keys) => { if (keys.length) await bucket.delete([...keys]); },
+});
+
+export const handleQueueBatch = async (batch: Batch, env: QueueEnv): Promise<void> => {
+  const count = counter(env.INGRESS_COUNTERS);
+  const source = (value: string | null): CounterSource => (value ?? 'none') as CounterSource;
+  if (batch.queue === INGRESS_DLQ) {
+    if (!env.ARTIFACTS) { for (const message of batch.messages) message.retry({ delaySeconds: 300 }); return; }
+    const bucket = env.ARTIFACTS;
+    await consumeDeadLetters(batch, { put: async (key, body) => { await bucket.put(key, body); } }, line => { count('ingress_dlq', source(line.source)); console.error(JSON.stringify(line)); });
+    return;
+  }
+  const spill = env.ARTIFACTS ? spillStore(env.ARTIFACTS) : undefined;
+  await consumeIngress(batch, async (doName, messages) => {
+    if (!env.OWNER_DO) throw new Error('owner objects unavailable');
+    const stub = env.OWNER_DO.get(env.OWNER_DO.idFromName(doName)) as OwnerStub;
+    if (!stub.appendIngress) throw new Error('owner object cannot take ingress yet');
+    await stub.appendIngress(await Promise.all(messages.map(async message => ({ ...message, payload: await ingressPayload(message, spill) }))));
+  }, line => { count(line.event, source(line.source)); (line.event === 'ingress_dead_letter' ? console.error : console.log)(JSON.stringify(line)); }, INGRESS_MAX_RETRIES);
+};

@@ -30,7 +30,8 @@ export type AppOnboardingHost = Readonly<{
   // Whether this app session signed in within the last two hours, for a link code the step-up table gates.
   signedInRecently(): Promise<boolean>;
   // Setup is done: the first-run complete action or the setup answers landed. Starts the owner's one welcome build; a repeat starts nothing.
-  setupDone?(): void;
+  // finished: the owner reached the end of onboarding (the complete action), not just one more answer.
+  setupDone?(finished?: boolean): void;
   // The owner's look-up yes may have changed (granted, accepted with the agreements, or withdrawn): the owner object starts
   // the look-up for a live yes, or stops the one running.
   lookupChanged?(): void;
@@ -138,7 +139,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const action = appOnboardingActionV1Schema.parse(body);
     const error = await host.firstRun.act(action);
     if (error) return problem(error);
-    if (action.action === 'complete') host.setupDone?.();
+    if (action.action === 'complete') host.setupDone?.(true);
     if (action.action === 'agreements.accept') host.lookupChanged?.();
     return record(appOnboardingResultV1Schema.parse({ request_id: action.request_id, onboarding: await host.firstRun.view(), replayed: false }));
   }
@@ -212,7 +213,8 @@ export type OwnerOnboardingDeps = Readonly<{
   // The chat channels the owner can link.
   chat: ChatChannels;
   signedInRecently(): Promise<boolean>;
-  setupDone?(): void;
+  // finished: the owner reached the end of onboarding (the complete action), not just one more answer.
+  setupDone?(finished?: boolean): void;
   lookupChanged?(): void;
   // The server's switches: the agreements, off until the owner approves their copy, and the look-up, off until the notice that
   // discloses it is published.

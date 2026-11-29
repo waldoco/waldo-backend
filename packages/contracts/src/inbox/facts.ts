@@ -1,0 +1,123 @@
+import { z } from 'zod';
+
+// An inbox fact says that something happened, never what to do about it. Code writes facts; the model judges them.
+// Facts are pointers: a mail fact holds the sender, subject and first lines, the body is read by tool. A health fact says
+// that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
+// provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
+// message is a duplicate, not a second fact.
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state'] as const;
+export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
+
+const text = (max: number) => z.string().max(max);
+const id = z.string().min(1).max(256).regex(/^[^\0\r\n]+$/);
+const instant = z.number().int().nonnegative();
+
+const mail = z.object({
+  kind: z.literal('mail'),
+  account: z.string().min(3).max(320),
+  message_id: id,
+  thread_id: id,
+  history_id: z.string().regex(/^\d{1,30}$/),
+  from: text(320),
+  subject: text(998),
+  labels: z.array(text(128)).max(64),
+  first_lines: text(500),
+}).strict();
+
+// What the owner did with a mail: read it, archived it, starred it. A fact, never a judgment.
+const mailState = z.object({
+  kind: z.literal('mail_state'),
+  account: z.string().min(3).max(320),
+  message_id: id,
+  thread_id: id,
+  history_id: z.string().regex(/^\d{1,30}$/),
+  change: z.enum(['read', 'archived', 'starred']),
+}).strict();
+
+const calendar = z.object({
+  kind: z.literal('calendar'),
+  account: z.string().min(3).max(320),
+  calendar_id: id,
+  event_id: id,
+  change: z.enum(['created', 'updated', 'cancelled']),
+  title: text(1024),
+  starts_at: z.string().max(40).nullable(),
+  ends_at: z.string().max(40).nullable(),
+}).strict();
+
+// Signal names and the local day only: no value, no free text, so no number can ride along.
+const healthLanded = z.object({
+  kind: z.literal('health_landed'),
+  source: z.enum(['healthkit', 'health_connect', 'whoop', 'oura', 'check_in']),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  signals: z.array(z.string().regex(/^[a-z_]{1,40}$/)).min(1).max(64),
+}).strict();
+
+const device = z.object({
+  kind: z.literal('device'),
+  device_id: id,
+  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed']),
+  detail: text(200).optional(),
+}).strict();
+
+const appOpen = z.object({ kind: z.literal('app_open'), device_id: id, screen: text(64).optional() }).strict();
+
+// From the phone's address book or Google contacts; seeds the People map as evidence the brain weighs, never authority.
+const contact = z.object({
+  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200),
+  emails: z.array(z.string().max(320)).max(10).optional(), phones: z.array(z.string().max(32)).max(10).optional(), organisation: text(200).optional(),
+}).strict();
+
+const location = z.object({
+  kind: z.literal('location'),
+  // A named place the owner shared, never raw coordinates in the fact; coordinates are read by tool under consent.
+  place: text(200),
+  change: z.enum(['arrived', 'left', 'travel_started', 'travel_ended']),
+}).strict();
+
+// A weather change at the owner's place: a short summary a provider gave, keyed on place and forecast hour.
+const weather = z.object({ kind: z.literal('weather'), place: text(200), summary: text(300), for_hour: z.string().max(40) }).strict();
+
+// Onboarding inputs, each an ordinary event the brain reads (the first constellation is a normal loop run). One fact per
+// step; 'finished' closes a source with done or skipped. Counts only for health and backfill; note carries the owner's own
+// setup answer or a look-up finding, never a health reading (refused for the health source).
+export const ONBOARDING_SOURCES = ['setup', 'health', 'mail', 'calendar', 'lookup', 'contacts', 'memory_import'] as const;
+const onboarding = z.object({
+  kind: z.literal('onboarding'),
+  source: z.enum(ONBOARDING_SOURCES),
+  event: z.enum(['answer', 'chunk', 'page', 'finding', 'finished']),
+  count: z.int().min(0).max(1_000_000).optional(),
+  outcome: z.enum(['done', 'skipped']).optional(),
+  note: text(1000).optional(),
+}).strict()
+  .refine(body => body.source !== 'health' || body.note === undefined, { error: 'health onboarding facts carry counts only', path: ['note'] })
+  .refine(body => (body.event === 'finished') === (body.outcome !== undefined), { error: 'outcome is set exactly on finished', path: ['outcome'] });
+
+const timer = z.object({ kind: z.literal('timer'), timer_id: id, note: text(500) }).strict();
+
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding]);
+export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
+
+export const inboxFactInputSchema = z.object({
+  dedupe_key: z.string().min(1).max(512).regex(/^[^\0]+$/),
+  occurred_at: instant,
+  trace_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+  body: inboxFactBodySchema,
+}).strict();
+export type InboxFactInput = z.infer<typeof inboxFactInputSchema>;
+
+// A stored fact as a run reads it. seq is the cursor: it only grows. age_ms is computed at read time.
+export type InboxFact = Readonly<{ seq: number; dedupe_key: string; occurred_at: number; received_at: number; age_ms: number; trace_id: string | null; body: InboxFactBody }>;
+
+// The dedupe key for each provider, so every writer derives it the same way.
+export const inboxDedupeKey = {
+  mailState: (account: string, messageId: string, historyId: string, change: string) => `mail_state:${account.toLowerCase()}:${messageId}:${historyId}:${change}`,
+  mail: (account: string, messageId: string) => `mail:${account.toLowerCase()}:${messageId}`,
+  calendar: (account: string, calendarId: string, eventId: string, etag: string) => `calendar:${account.toLowerCase()}:${calendarId}:${eventId}:${etag}`,
+  health: (source: string, day: string, batchId: string) => `health:${source}:${day}:${batchId}`,
+  contact: (origin: string, contactRef: string, version: string) => `contact:${origin}:${contactRef}:${version}`,
+  app: (deviceId: string, eventId: string) => `app:${deviceId}:${eventId}`,
+  weather: (place: string, forHour: string) => `weather:${place.toLowerCase()}:${forHour}`,
+  onboarding: (source: string, step: string) => `onboarding:${source}:${step}`,
+  timer: (timerId: string, dueAt: number) => `timer:${timerId}:${dueAt}`,
+} as const;

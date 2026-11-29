@@ -201,6 +201,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
   NIGHT_RULE?: string;
+  // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
+  ONE_LOOP?: string;
   // "1" with DEVICE_PLACE "1" and the four WeatherKit secrets set offers get_weather: today's and tomorrow's weather where the
   // owner's phones last were, from WeatherKit asked with the cell's centre only. Off unless "1".
   DEVICE_WEATHER?: string;

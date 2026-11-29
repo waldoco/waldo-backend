@@ -3,7 +3,7 @@ import { validModelCredential } from './credential-shape';
 import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
 import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
-import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS } from '../prompt/messaging-behavior';
+import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD } from '../prompt/messaging-behavior';
 import { callTimeLeftMs, FIRST_TOKEN_TIMEOUT_MS, MODEL_CALL_TIMEOUT_MS } from './time-budget';
 
 export type AnthropicMessagesClient = Pick<Anthropic, 'messages'>;
@@ -254,8 +254,12 @@ const onlySearched = (response: Anthropic.Message): boolean => response.stop_rea
 // The two blocks join to the exact system text; anything that is not the head plus the procedures stays one block.
 // A scheduled run's head is kept an hour: the next run that shares it starts minutes to hours later, past a five-minute entry.
 // The API wants a longer-lived marker ahead of shorter ones, and the head comes before every message marker.
-function systemPrompt(system: string, cached: boolean, scheduled: boolean): Anthropic.MessageCreateParams['system'] {
+export function systemPrompt(system: string, cached: boolean, scheduled: boolean): Anthropic.MessageCreateParams['system'] {
   if (!cached) return system;
+  const ownerAt = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`);
+  // ONE_LOOP: one system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
+  // read through the rolling message breakpoints.
+  if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' } }, { type: 'text', text: system.slice(ownerAt) }];
   const cache_control: Anthropic.CacheControlEphemeral = scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
   const split = system.endsWith(OWNER_SKILL_SAFEGUARDS) ? system.indexOf(`\n\n${OWNER_SKILL_PROCEDURES_LEAD}`) : -1;
   if (split <= 0) return [{ type: 'text', text: system, cache_control }];

@@ -158,6 +158,10 @@ describe('toolName', () => {
       'read_notes',
       'rewrite_notes',
       'write_home_card',
+      'whats_new_since',
+      'person_view',
+      'device_day',
+      'get_health_baselines',
     ]);
   });
 
@@ -339,6 +343,10 @@ describe('TOOL_PERMISSIONS', () => {
         'read_notes',
         'rewrite_notes',
         'write_home_card',
+        'whats_new_since',
+        'person_view',
+        'device_day',
+        'get_health_baselines',
         'show_chart',
         'show_health_chart',
         'propose_schedule',

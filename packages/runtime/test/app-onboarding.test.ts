@@ -169,6 +169,16 @@ describe('first run', () => {
     expect((await run(await act({ action: 'start' }))).state).toBe('completed');
     expect(appOnboardingV1Schema.parse(await (await send('/app/v1/onboarding')).json()).run_id).toBe(done.run_id);
   }));
+  it('tells the host the owner finished only on complete, never on an answer', async () => {
+    const calls: (boolean | undefined)[] = [];
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      await send('/app/v1/onboarding/answers', { request_id: 'finish-answer-1', name: 'Sam' });
+      expect(calls).toEqual([undefined]);
+      await act({ action: 'complete' });
+      expect(calls).toEqual([undefined, true]);
+    }, { setupDone: (finished?: boolean) => { calls.push(finished); } });
+  });
   it('replays a repeated request and refuses a reused id with another body', () => owner(async ({ send }) => {
     const body = { request_id: 'onboarding-replay-1', action: 'start' };
     const first = await (await send('/app/v1/onboarding/actions', body)).json() as { replayed: boolean; onboarding: { run_id: string } };

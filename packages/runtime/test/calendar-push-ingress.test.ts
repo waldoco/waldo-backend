@@ -13,6 +13,15 @@ const push = async (over: Record<string, string> = {}, token?: string) => new Re
   'x-goog-resource-state': 'exists', 'x-goog-message-number': '7', 'x-goog-resource-id': 'res-1', ...over } });
 
 describe('Calendar push ingress', () => {
+  it('under ONE_LOOP with the queue bound, enqueues the channel and number instead of waking the owner', async () => {
+    const { fetch, ns } = namespace();
+    const sent: { do_name: string; dedupe_key: string; payload: unknown }[] = [];
+    const env: EventIngressEnv = { OWNER_DO: ns, WALDO_ROUTER_HMAC_SECRET: SECRET, ONE_LOOP: '1', INGRESS_QUEUE: { send: async (m) => { sent.push(m); } } };
+    expect((await handleEventIngress(await push(), env, () => undefined)).status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(sent.map(m => [m.do_name, m.dedupe_key, m.payload])).toEqual([['owner-a', 'gcal:chan-1:7', { channel_id: 'chan-1', message_number: 7 }]]);
+  });
+
   it('wakes the owner the token names, with only channel, state and number', async () => {
     const { fetch, idFromName, ns } = namespace();
     const env: EventIngressEnv = { OWNER_DO: ns, WALDO_ROUTER_HMAC_SECRET: SECRET };
