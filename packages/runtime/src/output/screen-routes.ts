@@ -1,6 +1,7 @@
 import { appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
 import { appRunningPageV1Schema, appRunningStopRequestV1Schema } from '../../../contracts/src/app/activity';
 import type { SourceProgress } from '../inbox/onboarding';
+import { healthHistoryProgressV1Schema } from '../../../contracts/src/app/health-history';
 import type { Claim } from '../memory/claims';
 import { setByOwner } from '../memory/life-view';
 import type { OwnerSkills } from '../skills/owner-skills';
@@ -29,7 +30,8 @@ export type ScreenPorts = Readonly<{
   jobs(): Readonly<{ open(): readonly JobRow[]; cancel(id: string, reason: 'owner'): boolean }>;
   claims(): readonly Claim[];
   skills(): OwnerSkills;
-  onboarding(): readonly SourceProgress[];
+  onboarding(): readonly OnboardingRow[];
+  healthHistory(): Promise<unknown>;
   form(): Omit<FormRouteDeps, 'now'>;
   told(): ToldTodayStore;
   firstReport(): ReturnType<typeof import('./first-report').firstReport>;
@@ -44,7 +46,7 @@ const STATE = { queued: 'queued', running: 'running', awaiting_owner: 'waiting_o
 const KIND: Readonly<Record<string, 'profile' | 'projects' | 'spots' | 'constellation' | 'health'>> = {
   fact: 'profile', preference: 'profile', routine: 'profile', goal: 'projects', followup: 'projects', health: 'health', event: 'spots', observation: 'spots', pattern: 'constellation',
 };
-const ONBOARDING = { health: 'health_history', mail: 'mail', calendar: 'calendar', lookup: 'look_up', contacts: 'contacts', memory_import: 'memory_import' } as const;
+const ONBOARDING = { health: 'health_history', mail: 'mail', calendar: 'calendar', lookup: 'look_up', contacts: 'contacts', memory_import: 'memory_import', intake: 'intake' } as const;
 const time = (iso: string | null | undefined, fallback: number) => { const at = iso ? Date.parse(iso) : NaN; return Number.isFinite(at) ? at : fallback; };
 
 export const runningPage = (rows: readonly JobRow[]) => appRunningPageV1Schema.parse({ items: rows
@@ -57,8 +59,25 @@ export const knowsPage = (claims: readonly Claim[], now: number) => appKnowsPage
   .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: null, claim: claim.text.slice(0, 2_000) || '(empty)', evidence: [], confidence: null,
     last_checked: time(claim.last_seen_at, now), status: claim.retired_at ? 'retired' : 'active', set_by: setByOwner(claim) ? 'owner' : 'waldo', revisions: null })) });
 
-export const onboardingPage = (rows: readonly SourceProgress[]) => appOnboardingProgressV1Schema.parse({ sources: rows
-  .flatMap(row => row.source in ONBOARDING ? [{ source: ONBOARDING[row.source as keyof typeof ONBOARDING], state: row.state, read: row.items, total: null }] : []) });
+// A progress row as the data lane reports it; kinds is the health upload per kind (A18) when it is reported.
+export type OnboardingRow = Readonly<Omit<SourceProgress, 'source'> & { source: string }>;
+// history: the health plane's upload progress (GET /app/v1/health/history), read live; null when it could not be read.
+export const onboardingPage = (rows: readonly OnboardingRow[], history: unknown = null) => appOnboardingProgressV1Schema.parse({ sources: rows
+  .flatMap(row => row.source in ONBOARDING ? [{ source: ONBOARDING[row.source as keyof typeof ONBOARDING], state: row.state, read: row.items, total: null,
+    ...(row.source === 'health' ? healthDetail(row.state, history) : {}) }] : [])
+    // Health history first, then the intake run, then the other sources, in the onboarding order.
+    .sort((a, b) => ORDER.indexOf(a.source) - ORDER.indexOf(b.source)) });
+// Per-kind upload counts summed across sources, from the health plane's own record. A kind is done or skipped with its source;
+// otherwise reading once any sample landed.
+const healthDetail = (state: SourceProgress['state'], raw: unknown) => {
+  const parsed = healthHistoryProgressV1Schema.safeParse(raw);
+  if (!parsed.success) return {};
+  const byKind = new Map<string, number>();
+  for (const row of parsed.data.kinds) byKind.set(row.kind, (byKind.get(row.kind) ?? 0) + row.samples);
+  return { long_history: parsed.data.long_history, kinds: [...byKind].slice(0, 40).map(([kind, read]) => ({ kind, read,
+    state: state === 'done' || state === 'skipped' ? state : read > 0 ? 'reading' as const : 'pending' as const })) };
+};
+const ORDER = ['health_history', 'intake', 'mail', 'calendar', 'contacts', 'look_up', 'memory_import'];
 
 export const screenRoute = async (ports: ScreenPorts, request: Request, path: string): Promise<Response | null> => {
   if (!SCREEN_APP_PATHS.includes(path)) return null;
@@ -71,7 +90,7 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
   if (path === APP_RUNNING_PATH && get) return answer(runningPage(ports.jobs().open()));
   if (path === APP_KNOWS_PATH && get) return answer(knowsPage(ports.claims(), ports.now()));
   if (path === APP_FIRST_REPORT_PATH && get) { const report = ports.firstReport().read(ports.claims(), ports.now()); return report ? answer(report) : answer({ error: 'not_taken_yet' }, 404); }
-  if (path === APP_ONBOARDING_PROGRESS_PATH && get) return answer(onboardingPage(ports.onboarding()));
+  if (path === APP_ONBOARDING_PROGRESS_PATH && get) return answer(onboardingPage(ports.onboarding(), await ports.healthHistory().catch(() => null)));
   if (path === APP_SKILLS_PATH && get) return answer(appSkillsPageV1Schema.parse({ skills: ports.skills().all().filter(skill => !skill.retired).slice(0, 100).map(skill => ({
     name: skill.name, title: skill.summary.slice(0, 120), body: skill.body, provenance: skill.set_by === 'owner' ? 'user' : 'agent_authored', editable: true,
     proposed: skill.proposal ? { body: skill.proposal, why: 'Waldo proposed this edit.', at: ports.now() } : null, updated_at: ports.now() })) }));
