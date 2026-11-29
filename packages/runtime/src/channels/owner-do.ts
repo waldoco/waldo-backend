@@ -6868,13 +6868,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       return { facts: page.map(row => ({ id: String(row.last_at), at: row.last_at, kind: row.kind === 'health' ? 'health' as const : 'other' as const, source: row.kind, summary: `${row.kind} changed (${row.count}×)` })), next: rows.length > limit ? String(page.at(-1)!.last_at) : null };
     } };
     const standInTold: ToldTodayPort = { async today() { return sendsToday(sendsDeps()).map(row => ({ at: row.at, surface: row.surface ?? 'unknown', words: `${row.kind}: ${row.outcome}`, kind: 'said' as const })); } };
+    const loopLease = runLease(storage.sql, Date.now);
     const oneLoop = this.env.ONE_LOOP === '1' ? () => oneLoopPass({
-      jobs: loopJobs(storage.sql, Date.now), lease: runLease(storage.sql, Date.now), inbox: standInInbox, told: standInTold, life: lifeModel(storage.sql),
+      jobs: loopJobs(storage.sql, Date.now), lease: loopLease, inbox: standInInbox, told: standInTold, life: lifeModel(storage.sql),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined); return { queued: true }; } },
       now: Date.now, zone: () => clock.timezone, localNow: at => localIso(at, clock.timezone),
       goals: () => claimStore(storage.sql).claims().filter(claim => claim.kind === 'goal').slice(-12).map(claim => `- ${claim.text}`).join('\n'),
       notes: () => notesSection(waldoNotesBook(storage.sql).read()),
-      standingFacts: async () => [night ? (await night.prime(), nightLine(night.fact())) : '', proactivityLine(loops.proactivity())].filter(Boolean),
+      standingFacts: async () => [night ? (await night.prime(), nightLine(night.fact())) : '', proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
+        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),
       inventory: () => [
         { what: 'mail on every connected account', count: null, read_with: 'search_mail, then read_mail' },
         { what: 'calendar', count: null, read_with: 'read_calendar' },
@@ -6892,7 +6894,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         scope.admit();
         wakeEnds.set(trace, null); wakeMade.set(trace, []);
         try {
-          const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), wakeTools(this.env.UNDOABLE_INWARD === '1'), undefined, undefined,
+          const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), [...wakeTools(this.env.UNDOABLE_INWARD === '1'), 'start_task', 'cancel_task'], undefined, undefined,
             await healthLogLines(), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
           scope.admit();
           return reply;

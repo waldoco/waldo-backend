@@ -25,6 +25,7 @@ export type RunContextInput = Readonly<{
 const time = (at: number, zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
 
 export const OUTCOME_INSTRUCTION = [
+  'Long work (research, reading many mails, drafting) goes to start_task; end the run at once and say what you started. A finished task arrives as a fact on a later run.',
   'End the run with exactly one outcome line, a JSON object on its own last line:',
   '{"outcome":"speak"} to send the words above it; {"outcome":"act"} when you changed things and have nothing to add;',
   '{"outcome":"defer","until":"YYYY-MM-DDTHH:MM","note":"..."} to run again then (local time) and decide what to say;',
