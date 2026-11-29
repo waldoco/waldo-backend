@@ -412,7 +412,7 @@ export const createOwnerResponder = (
   // The running turn's request sanitisation results, begun again when a forget lands (this turn's or the console's).
   let turnSanitise: Readonly<{ forgets: string; memo: TurnSanitiseMemo }> | undefined;
   // The tool loop's context for the turn in flight: the loop marks it external when a result or hosted search was.
-  let turnLoopCtx: Readonly<{ toolArgSourceTaint?: unknown; healthShown?: boolean }> | undefined;
+  let turnLoopCtx: Readonly<{ toolArgSourceTaint?: unknown; healthShown?: boolean }> | undefined, turnOwnerSources: readonly string[] = [];
   // The estimated tokens of the owner's reply call apart from its tool turns: tools, system prompt, history and message, as
   // the latest round sent them, so a tool loaded mid-turn narrows the room its results have under the hard ceiling.
   let replyBaseTokens: number | undefined;
@@ -467,7 +467,7 @@ export const createOwnerResponder = (
     const routed = gateway ?? ownerModelGateway(access, { ...(timeoutMs ? { timeoutMs } : {}), onOpenAIMetadata: (metadata) => { reasoning = metadata.reasoning; } });
     // One attempt: a failed light step is not sent again, it hands over.
     const once: LLMGatewayAdapter = light ? { complete: async (request) => { const result = await routed.complete(request); return result.ok ? result : { ...result, retry: { allowed: false } }; } } : routed;
-    const adapter = withReplyStream(once, streamed, () => replyGate({ sanitise: safety.sanitise, canaries: CANARIES, topics: heldTopics() }));
+    const adapter = withReplyStream(once, streamed, () => replyGate({ sanitise: safety.sanitise, canaries: CANARIES, topics: heldTopics(), ownerSources: turnOwnerSources }));
     const admittedGateway: LLMGatewayAdapter = context || skills || backgroundCurrent ? { complete: async request => {
       await assertCurrent();
       if (transientDecision && new TextEncoder().encode(JSON.stringify(request.request)).byteLength > MODEL_CONTEXT_MAX_CHARS) throw new Error('background decision context bound');
@@ -812,15 +812,15 @@ export const createOwnerResponder = (
       const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ? { runScope: privateRunScope } : {}), ...(turnReads ? { turnReads } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
       turnLoopCtx = loopCtx;
       let contextHealthCheck: Readonly<{ key: string; holds: Promise<boolean> }> | undefined;
-      // The dosing fence on the reply itself (delivery-gate/dosing-fence.ts, the same check the loop's speak uses), on every
-      // surface: the first dosed reply goes back to the model with the reason, a second is withheld.
+      // The dosing fence on the streamed and final reply (dosing-fence.ts): a first dosed reply goes back with the reason, a second
+      // is withheld. Amounts from the owner's own words this turn (no quote or forward) and stored medicine labels pass.
       let fenceNote = '';
-      const ownerSources = await access.ownerSources?.().catch(() => []) ?? [];
+      const ownWords = ownerMessage().ownerMessage?.words; turnOwnerSources = [...(ownWords ? [ownWords] : []), ...(await access.ownerSources?.().catch(() => []) ?? [])];
       // ONE_LOOP: a reply the model flagged as about self-harm or a medical emergency carries the owner's country line.
       const oneLoopSafety = (reply: string) => privateOwner?.oneLoop === true ? withChatSafety(reply, clock.timezone, null) : reply;
       return runToolLoop({
         handlers: turnHandlers,
-        replyFence: words => { const dose = dosingFence(words, { ownerSources }); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
+        replyFence: words => { const dose = dosingFence(words, { ownerSources: turnOwnerSources }); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
         noteForModel: note => { fenceNote += `\n\n${note}`; },
         fencedReply: DOSE_WITHHELD_REPLY,
         ...(privateOwner?.oneLoop === true ? { showHandlerErrors: true } : {}),
@@ -1256,7 +1256,7 @@ export const createOwnerResponder = (
       try { for (const entry of pendingToolOutputs.splice(0)) { privateRunScope?.admit(); await toolLedger?.record({ ...entry, summary: redact(entry.summary) }, privateRunScope); } }
       catch (flush) { if (!(flush instanceof ClosedRunError)) throw flush; }
       throw error;
-    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; }
+    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; turnOwnerSources = []; }
   };
   // What the owner said in conversation about to leave the window, kept as memory first: the same admission gate as the
   // nightly pass, in this turn's scope, never forgetting or pinning. Returns the claims it wrote.
@@ -1579,4 +1579,3 @@ export const createOwnerResponder = (
     },
   };
 };
-
