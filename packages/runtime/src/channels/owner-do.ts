@@ -347,8 +347,7 @@ import type { ProviderOutcome, TaskOutcome, TaskSpend } from '../tasks/worker-lo
 import type { LoopToolResult } from '../conversation/tool-loop';
 import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
-import { lifeModel } from '../memory/life-model';
-import { goalsFile, importClaims } from '../memory/life-model-import';
+import { claimsLifeView } from '../memory/life-view';
 import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps } from '../tasks/one-loop';
 import { runLease } from '../tasks/run-lease';
@@ -6873,11 +6872,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const standInTold: ToldTodayPort = { async today() { return sendsToday(sendsDeps()).map(row => ({ at: row.at, surface: row.surface ?? 'unknown', words: `${row.kind}: ${row.outcome}`, kind: 'said' as const })); } };
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps | null = this.env.ONE_LOOP !== '1' ? null : {
-      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: standInInbox, told: standInTold, life: lifeModel(storage.sql),
+      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: standInInbox, told: standInTold, life: claimsLifeView(memory),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined); return { queued: true }; } },
       now: Date.now, zone: () => clock.timezone, localNow: at => localIso(at, clock.timezone),
-      // The life model is the one store: claims come in once (keyed, so repeats change nothing) and goals are read from it.
-      goals: () => { const life = lifeModel(storage.sql); importClaims(life, memory.claims(), Date.now()); return goalsFile(life); },
       notes: () => notesSection(waldoNotesBook(storage.sql).read()),
       standingFacts: async () => [night ? (await night.prime(), nightLine(night.fact())) : '', proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
         finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),

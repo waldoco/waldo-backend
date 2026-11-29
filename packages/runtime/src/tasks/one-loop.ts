@@ -1,6 +1,6 @@
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
-import { lifeSummary, type LifeModel } from '../memory/life-model';
+import type { LifeView } from '../memory/life-view';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
 import { localDay, seedBaseline, zonedMinute, type BaselineTimes, type LoopJob, type LoopJobs } from './loop-jobs';
 import type { InboxPort, OutboxPort, ToldTodayPort } from './loop-ports';
@@ -16,10 +16,10 @@ export const INBOX_PAGE = 50;
 export const MIN_TIMER_MS = 5 * 60_000;
 
 export type OneLoopDeps = Readonly<{
-  jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeModel;
+  jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
   now: () => number; zone: () => string; baseline?: () => BaselineTimes;
   localNow: (at: number) => string;
-  goals: () => string; notes: () => string;
+  notes: () => string;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[];
   // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
@@ -77,7 +77,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const cursor = facts.facts.at(-1)?.id ?? deps.lease.cursor();
   const text = runContextText({
     now: at, zone, localNow: deps.localNow(at), why: job.note,
-    goals: deps.goals(), notes: deps.notes(), lifeSummary: lifeSummary(deps.life),
+    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
     told: await deps.told.today(zone, at), facts: facts.facts, moreFacts: facts.next !== null,
     timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: deps.inventory(),
   });

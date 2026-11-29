@@ -2,7 +2,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { ClosedRunError } from '../src/channels/run-effect-scope';
-import { lifeModel } from '../src/memory/life-model';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
@@ -25,8 +24,8 @@ const harness = (sql: SqlStorage, storage: DurableObjectStorage, reply: (text: s
   let id = 0;
   const scheduler = schedulerAt(sql, storage, () => clock.now);
   const deps: OneLoopDeps = {
-    jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox, told, outbox, life: lifeModel(sql),
-    now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30', goals: () => '- ship the rebuild', notes: () => '',
+    jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox, told, outbox, life: { summary: () => 'Life model: nothing yet.', goals: () => '- ship the rebuild' },
+    now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30', notes: () => '',
     standingFacts: async () => ['Not night.'], inventory: () => [{ what: 'mail', count: null, read_with: 'search_mail' }],
     consent: () => true, quietUntil: () => null, run: async (_t, text) => { prompts.push(text); return reply(text); }, record: row => { rows.push(row); }, newId: () => String(++id),
     ...over,
