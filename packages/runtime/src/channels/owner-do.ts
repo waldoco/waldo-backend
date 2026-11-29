@@ -3745,7 +3745,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await lane('jobs', () => this.drainJobs(channel, alarmEnd));
       if (oneLoop) await lane('loop', async () => {
         // Like every app owner's scheduled job, the loop waits for a confirmed zone: its baseline is wall-clock time there.
-        if (channel === 'app' && !this.zoneSettled()) { await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, Date.now() + 60 * 60_000); return; }
+        if (this.appBound() && !this.zoneSettled()) { await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, Date.now() + 60 * 60_000); return; }
         const { next } = await oneLoop();
         if (next === null) await this.ctx.storage.delete(LOOP_JOBS_DUE_KEY); else await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, next);
       });
