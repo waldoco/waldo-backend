@@ -10,6 +10,7 @@ import { daysBetween, localDayWindow, shiftDay } from '../../health/scores/time'
 import { baselineFor, BASELINE_READ_DAYS, type Baseline, type DailyRow } from '../../health/baselines';
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { OwnerClock } from './get-context';
+import { healthAggregateAnswerSchema, healthAggregateQuerySchema, type HealthAggregateAnswer, type HealthAggregateQuery } from '../../health/aggregate';
 
 // The owner's own readings for the owner's own model context. One read path, the router-signed series read the
 // scores producer already uses; consent for both purposes is checked on every call; the result lives in the turn that
@@ -24,6 +25,8 @@ export type HealthReadBook = Readonly<{
   series(range: SeriesRange): Promise<unknown>;
   // Per-day aggregates over long history (waldo.health_daily_read), for baselines.
   daily?(range: SeriesRange): Promise<unknown>;
+  // Aggregates over any window of history (waldo.health_aggregate), for the query tool: buckets, trend and lagged comparison.
+  aggregate?(query: HealthAggregateQuery): Promise<HealthAggregateAnswer | Readonly<{ error: 'invalid_request' | 'not_linked' | 'read_failed' }>>;
 }>;
 
 const REQUIRED_PURPOSES = ['storage_compute', 'model_processing'] as const;
@@ -75,6 +78,18 @@ export const healthReadBook = (call: SignedCall | null, doName: string | null): 
     // otherwise be refused outright.
     const payload = JSON.stringify({ ...range, signals: [...new Set(range.signals)] });
     return call('health_series_read', `health.series_read.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload });
+  },
+  async aggregate(query) {
+    if (!call || !doName) return { error: 'not_linked' };
+    const parsed = healthAggregateQuerySchema.safeParse(query);
+    if (!parsed.success) return { error: 'invalid_request' };
+    const payload = JSON.stringify(parsed.data);
+    let raw: unknown;
+    try { raw = await call('health_aggregate', `health.aggregate.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload }); } catch { return { error: 'read_failed' }; }
+    const error = (raw as { error?: unknown } | null)?.error;
+    if (error === 'invalid_request' || error === 'not_linked') return { error };
+    const answer = healthAggregateAnswerSchema.safeParse(raw);
+    return answer.success ? answer.data : { error: 'read_failed' };
   },
   async daily(range) {
     if (!call || !doName) return null;

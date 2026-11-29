@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(12);
+select plan(13);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -51,5 +51,7 @@ select is((select jsonb_build_object('n',d->'n','mean',d->'mean','sum',d->'sum',
   '{"n":2,"mean":225,"sum":450,"newest":30}'::jsonb,'a night and a nap: count, mean, sum and the newest by end time; a non-numeric value is skipped');
 select is((select count(*)::int from jsonb_array_elements(pg_temp.h('daily_read','daily-owner',(select b from body))->'days') d where d ? 'start_at' or d ? 'sample_id' or d ? 'payload'),0,'no sample, time or payload leaves');
 
+select is(pg_temp.h('daily_read','daily-owner',jsonb_build_object('from',((now() - interval '3 years')::date)::text,'to',(now()::date)::text,'signals',jsonb_build_array('resting_heart_rate'))),
+  '{"error":"invalid_request","reason":"window_over_400_days","max_days":400}'::jsonb,'a three-year range is refused whole with the paging guidance, never cut short');
 select * from finish();
 rollback;
