@@ -14,7 +14,12 @@ export const ingressPayloads = {
   // A Gmail push names the mailbox and its new history point; the read goes from the stored cursor, not from the push.
   gmail: z.strictObject({ account: z.string().min(3).max(320), history_id: z.string().regex(/^\d{1,30}$/) }),
   // A Calendar push names only its channel and message number; the owner object knows which account and calendar it is.
-  gcal: z.strictObject({ channel_id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), message_number: z.int().nonnegative() }),
+  // The safety poll (ingress/calendar-poll.ts) names the account and calendar whose watch is failing; the owner object
+  // reads it only if that watch is still one it polls.
+  gcal: z.union([
+    z.strictObject({ channel_id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), message_number: z.int().nonnegative() }),
+    z.strictObject({ poll: z.literal(true), account: z.string().min(3).max(320), calendar_id: z.string().min(1).max(1024) }),
+  ]),
   // WhatsApp: one sender's part of a verified Meta payload, with what the edge resolved (subject, origin, zone). Admission
   // is the owner object's existing whatsapp-admit path; reactions in it also become reaction facts.
   whatsapp: z.strictObject({ subject: z.string().min(1).max(200), origin: z.string().max(300), timezone: z.string().max(64).optional(), value: z.record(z.string(), z.unknown()) }),
@@ -44,6 +49,8 @@ export type IngressDeps = Readonly<{
   calendarFrom(): number;
   // The account and calendar a channel's push is for; null for an unknown channel, a sync push or a redelivery.
   calendarChannel(channelId: string, messageNumber: number): Readonly<{ account: string; calendarId: string }> | null;
+  // Whether the safety poll may read this calendar now (its watch is failing or lapsed); absent, a poll message is skipped.
+  calendarPolled?(account: string, calendarId: string): boolean;
   // The owner object's existing admissions, unchanged: each returns once the input is durably admitted (or a duplicate).
   admitWhatsApp(input: z.infer<typeof ingressPayloads.whatsapp>): Promise<void>;
   admitIMessageTurn(handoff: Record<string, unknown>): Promise<void>;
@@ -65,7 +72,9 @@ const gmail: Converter = async (message, deps, tally) => {
 };
 const gcal: Converter = async (message, deps, tally) => {
   const push = ingressPayloads.gcal.safeParse(message.payload);
-  const channel = push.success ? deps.calendarChannel(push.data.channel_id, push.data.message_number) : null;
+  const channel = !push.success ? null
+    : 'poll' in push.data ? (deps.calendarPolled?.(push.data.account, push.data.calendar_id) ? { account: push.data.account, calendarId: push.data.calendar_id } : null)
+    : deps.calendarChannel(push.data.channel_id, push.data.message_number);
   const google = channel ? await deps.google(channel.account) : null;
   if (!channel || !google) { tally.skipped += 1; return; }
   const read = await ingestCalendar({ account: channel.account, calendarId: channel.calendarId, from: deps.calendarFrom(), google, inbox: deps.inbox, tokens: deps.calendarTokens, traceId: message.trace_id });
