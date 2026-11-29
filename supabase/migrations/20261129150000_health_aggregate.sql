@@ -11,8 +11,8 @@
 --   their method, and each side of a comparison keeps its own, so methods never blend. The hour grain folds readings by
 --   their local start hour instead. A sleep midpoint is a minute of day, so a week or weekday mean across midnight is not
 --   meaningful; ask for it by day. Sleep stages are not separated here (get_health reads those).
--- - Grains: day (at most 400 days, a daily series), week (ISO week start), dow (ISO day 1-7), hour (local 0-23). The
---   window is at most 3660 days ending no later than tomorrow (UTC). Only samples under a live storage_compute consent
+-- - Grains: day (at most 400 days, a daily series), week (ISO week start), dow (ISO day 1-7), hour (local 0-23). Other
+--   grains take the whole history in one call (from 1970 on), ending no later than tomorrow (UTC). Only samples under a live storage_compute consent
 --   count, as the sibling health reads. Router-signed, anon execute only; the numbers stay in the turn that asked.
 create or replace function waldo.health_aggregate(p_do_name text, p_payload text, p_at bigint, p_sig text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -44,7 +44,7 @@ begin
   v_metric := v_body->>'metric'; v_method := v_body->>'method'; v_grain := v_body->>'grain';
   v_from := (v_body->>'from')::date; v_to := (v_body->>'to')::date;
   select array_agg(distinct s #>> '{}') into v_stats from jsonb_array_elements(v_body->'stats') s;
-  if v_to < v_from or v_to - v_from > 3659 or v_to > (now() at time zone 'UTC')::date + 1 or (v_grain = 'day' and v_to - v_from > 399)
+  if v_to < v_from or v_from < date '1970-01-01' or v_to > (now() at time zone 'UTC')::date + 1 or (v_grain = 'day' and v_to - v_from > 399)
     or ((v_metric = any (v_methoded)) <> (v_method is not null)) or (v_method is not null and v_method not in ('rmssd','sdnn','absolute','baseline_delta'))
     then return '{"error":"invalid_request"}'; end if;
   if v_body ? 'compare' then

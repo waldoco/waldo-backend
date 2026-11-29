@@ -30,7 +30,7 @@ const receipt = { request_id: 'hist-chunk-0001', source: 'apple', consent_epoch:
 
 describe('onboarding health history upload', () => {
   it('a chunk is a history-mode ingest with no anchor, each reading checked alone; only a kind\'s last chunk writes a fact, with its total', async () => {
-    answers = { health_ingest: receipt, health_history_progress: { long_history: true, kinds: [{ source: 'apple', kind: 'resting_heart_rate', cursor: '2019-01', chunks: 40, samples: 5000 }] } };
+    answers = { health_ingest: receipt, health_history_progress: { horizon: null, long_history: true, kinds: [{ source: 'apple', kind: 'resting_heart_rate', cursor: '2019-01', chunks: 40, samples: 5000 }] } };
     expect((await call('/app/v1/health/history/chunk', chunk)).status).toBe(200);
     expect(facts).toEqual([]);
     const res = await call('/app/v1/health/history/chunk', { ...chunk, last: true });
@@ -40,7 +40,7 @@ describe('onboarding health history upload', () => {
     expect(rpcs[0]!.payload).not.toHaveProperty('anchor_after');
     expect(rpcs[1]!.payload).not.toHaveProperty('last');
     expect((rpcs[0]!.payload.samples as unknown[])[1]).toEqual({ rejected: 'invalid_sample', signal: 'resting_heart_rate' });
-    expect(facts).toEqual([{ dedupe_key: 'onboarding:health:history:apple:resting_heart_rate', occurred_at: expect.any(Number), body: { kind: 'onboarding', source: 'health', event: 'chunk', count: 5000 } }]);
+    expect(facts).toEqual([{ dedupe_key: 'onboarding:health:history:apple:resting_heart_rate', occurred_at: expect.any(Number), body: { kind: 'onboarding', source: 'health', event: 'chunk', signal: 'resting_heart_rate', count: 5000 } }]);
     expect(JSON.stringify(facts)).not.toContain('55');
   });
 
@@ -52,7 +52,7 @@ describe('onboarding health history upload', () => {
   });
 
   it('progress reads back per kind, and finishing writes the done fact with the total, or skipped when declined or empty', async () => {
-    answers = { health_history_progress: { long_history: true, kinds: [{ source: 'apple', kind: 'resting_heart_rate', cursor: '2018-06', chunks: 2, samples: 300 }, { source: 'apple', kind: 'steps_window', cursor: '2020-01', chunks: 1, samples: 20 }] } };
+    answers = { health_history_progress: { horizon: null, long_history: true, kinds: [{ source: 'apple', kind: 'resting_heart_rate', cursor: '2018-06', chunks: 2, samples: 300 }, { source: 'apple', kind: 'steps_window', cursor: '2020-01', chunks: 1, samples: 20 }] } };
     expect(await (await call('/app/v1/health/history')).json()).toEqual(answers.health_history_progress);
     const done = await call('/app/v1/health/history/finish', { request_id: 'hist-finish-01', outcome: 'done' });
     expect([done.status, await done.json()]).toEqual([200, { outcome: 'done', samples: 320 }]);

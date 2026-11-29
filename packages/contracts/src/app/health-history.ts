@@ -33,9 +33,12 @@ export const healthHistoryReceiptV1Schema = z.strictObject({
   replayed: z.boolean(),
   rejected: z.array(healthChangeRejectionV1Schema).max(HEALTH_INGEST_MAX_CHANGES_V1).optional(),
 });
-// long_history: whether readings older than 90 days are kept. Without it a chunk stores only the last 90 days and counts
-// the rest as ignored, so the app asks for long-history consent before it uploads.
+// long_history: whether readings older than 90 days are kept. horizon: the oldest day ingest keeps (null for no limit), so
+// the app reads back only that far; anything older would be counted as ignored. The app reads the full history only when
+// storage, model use and long history are all granted (each its own choice in the onboarding health step, none
+// pre-ticked); with long history declined it sends the last 90 days.
 export const healthHistoryProgressV1Schema = z.strictObject({
+  horizon: z.iso.date().nullable(),
   long_history: z.boolean(),
   kinds: z.array(z.strictObject({ source: healthSourceV1Schema, kind: healthSignalV1Schema, cursor: z.string().min(1).max(HEALTH_HISTORY_CURSOR_MAX_V1), chunks: z.int().nonnegative(), samples: z.int().nonnegative() })).max(400),
 });

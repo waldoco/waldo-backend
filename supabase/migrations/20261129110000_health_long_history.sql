@@ -11,7 +11,8 @@
 --   the anchors. A history chunk skips the live sync's anchor (so years of upload never move it) and records progress per
 --   source and kind in waldo.health_history_kinds (cursor, chunks, samples); a replay changes nothing. The app resumes from
 --   health_history_progress (router-signed, anon execute only), which returns counts and cursors, never readings, and
---   whether long history is granted. A cursor older than a withdrawal (storage consent for its source, which deleted the
+--   whether long history is granted, with the horizon: the oldest day ingest keeps (null while long history is granted,
+--   90 days back otherwise), so the app never sends readings that would be dropped. A cursor older than a withdrawal (storage consent for its source, which deleted the
 --   readings, or long history, which deleted those past 90 days) is dropped there and by the long-history withdrawal, so
 --   the app sends that history again after a new grant instead of resuming past it.
 -- - health_ingest, health_retention_apply and health_retention_sweep are re-created from their latest definitions
@@ -49,7 +50,8 @@ begin
   if v_owner is null then return '{"error":"not_linked"}'; end if;
   delete from waldo.health_history_kinds k where k.owner_id = v_owner and k.updated_at <= (
     select max(c.withdrawn_at) from waldo.health_consents c where c.owner_id = v_owner and c.source = k.source and c.purpose = 'storage_compute');
-  return jsonb_build_object('long_history', exists (select 1 from waldo.health_long_history l where l.owner_id = v_owner and l.granted_at is not null and l.withdrawn_at is null),
+  return jsonb_build_object('horizon', (select case when h = '-infinity'::timestamptz then null else to_char(h at time zone 'UTC', 'YYYY-MM-DD') end from waldo.health_raw_horizon(v_owner) h),
+    'long_history', exists (select 1 from waldo.health_long_history l where l.owner_id = v_owner and l.granted_at is not null and l.withdrawn_at is null),
     'kinds', coalesce((select jsonb_agg(jsonb_build_object('source', source, 'kind', kind, 'cursor', cursor, 'chunks', chunks, 'samples', samples)
     order by source, kind) from waldo.health_history_kinds where owner_id = v_owner), '[]'::jsonb));
 end $$;

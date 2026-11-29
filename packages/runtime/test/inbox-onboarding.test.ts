@@ -31,6 +31,21 @@ describe('onboarding events', () => {
     });
   });
 
+  it('reports the health history upload per kind of reading, summed across sources, and only health names a kind', async () => {
+    const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('inbox-onboarding-kinds'));
+    await runInDurableObject(stub, async (_i, state) => {
+      const inbox = inboxStore(state.storage.sql);
+      inbox.append(onboardingFact('health', 'history:apple:steps_window', 1, { event: 'chunk', signal: 'steps_window', count: 900 }));
+      inbox.append(onboardingFact('health', 'history:samsung:steps_window', 2, { event: 'chunk', signal: 'steps_window', count: 100 }));
+      inbox.append(onboardingFact('health', 'history:apple:resting_heart_rate', 3, { event: 'chunk', signal: 'resting_heart_rate', count: 50 }));
+      const health = onboardingProgress(inbox).find(p => p.source === 'health')!;
+      expect(health).toEqual({ source: 'health', state: 'reading', events: 3, items: 1050,
+        kinds: [{ kind: 'resting_heart_rate', state: 'done', items: 50 }, { kind: 'steps_window', state: 'done', items: 1000 }] });
+      expect(onboardingProgress(inbox).find(p => p.source === 'mail')).not.toHaveProperty('kinds');
+    });
+    expect(inboxFactInputSchema.safeParse({ dedupe_key: 'onboarding:mail:x', occurred_at: 1, body: { kind: 'onboarding', source: 'mail', event: 'page', signal: 'steps_window' } }).success).toBe(false);
+  });
+
   it('refuses a health onboarding note and a finished fact without an outcome', () => {
     const base = { dedupe_key: 'onboarding:health:c', occurred_at: 1 };
     expect(inboxFactInputSchema.safeParse({ ...base, body: { kind: 'onboarding', source: 'health', event: 'chunk', note: 'HRV 42' } }).success).toBe(false);

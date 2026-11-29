@@ -352,7 +352,7 @@ const history = async (input: AppHealthInput, route: string): Promise<Response> 
   if (receipt.success && body.data.last && input.onboardingFacts) {
     const progress = healthHistoryProgressV1Schema.safeParse(await invokeHealth(rpc, doName, 'history_progress', '{}'));
     const total = progress.success ? progress.data.kinds.find(row => row.source === body.data.source && row.kind === kind)?.samples : undefined;
-    const fact = onboardingFact('health', `history:${body.data.source}:${kind}`, Date.now(), { event: 'chunk', ...(total !== undefined ? { count: total } : {}) });
+    const fact = onboardingFact('health', `history:${body.data.source}:${kind}`, Date.now(), { event: 'chunk', signal: kind, ...(total !== undefined ? { count: total } : {}) });
     const written = input.onboardingFacts([fact]).catch(() => { console.error('health history progress fact failed'); });
     if (input.defer) input.defer(written); else await written;
   }
