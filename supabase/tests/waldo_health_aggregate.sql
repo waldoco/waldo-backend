@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(20);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -59,5 +59,13 @@ select is((pg_temp.q('{"metric":"overnight_hrv","method":"rmssd","compare":{"met
 select pg_temp.at('apple','resting_heart_rate','r1','2026-11-05',6,50), pg_temp.at('apple','resting_heart_rate','r2','2026-11-05',20,60);
 select is(pg_temp.q('{"metric":"resting_heart_rate"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-05','n',1,'mean',60)),'a newest-reading signal takes the day''s latest reading, as get_health does');
 select ok(pg_temp.q('{"metric":"steps_window","grain":"week","from":"1990-01-01","to":"2026-11-15"}') ? 'buckets','a week, weekday or hour grain takes the whole history in one call');
+select is(pg_temp.q('{"metric":"sleep_midpoint","grain":"week"}'),'{"error":"invalid_request","reason":"sleep_midpoint_by_day_only"}'::jsonb,'a sleep midpoint is never averaged across midnight: by day only');
+-- As the role the Worker's router calls with (anon), not the superuser: the read creates nothing, so it needs no TEMP right.
+select set_config('t.body', jsonb_build_object('metric','steps_window','from','2026-11-02','to','2026-11-15','grain','week','stats',jsonb_build_array('mean'))::text, true),
+  set_config('t.at', extract(epoch from now())::bigint::text, true);
+select set_config('t.sig', pg_temp.sig('health.aggregate.agg-owner.'||md5(current_setting('t.body')), current_setting('t.at')::bigint), true);
+set local role anon;
+select is(waldo.health_aggregate('agg-owner', current_setting('t.body'), current_setting('t.at')::bigint, current_setting('t.sig'))->>'access','granted','the router role reads aggregates');
+reset role;
 select * from finish();
 rollback;
