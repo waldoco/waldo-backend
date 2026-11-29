@@ -80,7 +80,7 @@ describe('the nightly retires a contradicted claim', () => {
   it('the store itself refuses the link unless the replacement is the owner\'s', () => withStore(store => {
     seed(store);
     store.add({ ...owned('Works at Globex'), origin: 'agent', source: 'inferred' }, T1);
-    store.retire(1, T2, 2);
+    store.retire(1, T2, 'owner', 2);
     expect(ids(store)['Works at Globex']!.supersedes_id).toBeNull();
   }));
 
@@ -111,7 +111,7 @@ describe('what used to be true', () => {
 
   it('never comes back from an outside-content view when the earlier claim was health', () => withStore(store => {
     store.add({ ...owned('Resting heart rate 51 bpm'), kind: 'health' }, T1);
-    store.retire(1, T2);
+    store.retire(1, T2, 'owner');
     expect(store.recallReplaced('resting heart rate')).toHaveLength(1);
     expect(outsideView(store).recallReplaced('resting heart rate')).toEqual([]);
     expect(outsideView(store).replacedClaims(5)).toEqual([]);
@@ -138,7 +138,7 @@ describe('replaced rows nothing points to are forget leftovers', () => {
     store.add(owned('Lives in Leeds'), T1);
     store.correct(1, owned('Lives in Pune'), T2);
     store.add(owned('Plays squash on Fridays'), T1);
-    store.retire(3, T2);
+    store.retire(3, T2, 'owner');
     expect(store.recallReplaced('leeds')).toHaveLength(1);
     sql.exec('DELETE FROM claims WHERE id = 2');
     expect(store.recallReplaced('leeds')).toEqual([]);
@@ -151,7 +151,7 @@ describe('forgetting a topic forgets the versions its claims replaced', () => {
   it('a topic purge that deletes the newer claim takes the retired earlier one too, so nothing resurfaces', () => withStore(store => {
     store.add(owned('Works at Acme'), T1);
     store.add(owned('Works at Globex'), T1);
-    store.retire(1, T2, 2);
+    store.retire(1, T2, 'owner', 2);
     expect(store.recallReplaced('acme')).toHaveLength(1);
     store.purge([], '2026-10-13T00:00:00.000Z', ['Globex']);
     expect(store.allClaims()).toEqual([]);
@@ -176,8 +176,8 @@ describe('a turn that speaks unprompted', () => {
     store.add(owned('Works at Acme'), T1);
     store.add(owned('Plays squash on Fridays'), T1);
     store.bringUpLess(1, T1, true);
-    store.retire(1, T2);
-    store.retire(2, T2);
+    store.retire(1, T2, 'owner');
+    store.retire(2, T2, 'owner');
     expect(store.recallReplaced('acme')).toHaveLength(1);
     expect(withoutBringUpLess(store).recallReplaced('acme')).toEqual([]);
     expect(withoutBringUpLess(store).recallReplaced('squash')).toHaveLength(1);

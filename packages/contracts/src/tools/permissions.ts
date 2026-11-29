@@ -179,6 +179,14 @@ export const toolNameSchema = z.enum([
   'rewrite_notes',
   // write_home_card: the general wake writes the one card the owner sees first on Home (app.v1 home-card).
   'write_home_card',
+  // Deep reads over the owner's inbox and health plane: everything new since a cursor, one person joined across contacts,
+  // mail and calendar, one local day of the phone's places and events, and the owner's own per-signal baselines.
+  'whats_new_since',
+  'person_view',
+  'device_day',
+  'get_health_baselines',
+  // request_phone_sync: ask the owner's phone to send what it holds now (socket when the app is open, else a silent push).
+  'request_phone_sync',
 ]);
 export type ToolName = z.infer<typeof toolNameSchema>;
 
@@ -341,6 +349,11 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'read_notes',
     'rewrite_notes',
     'write_home_card',
+    'whats_new_since',
+    'person_view',
+    'device_day',
+    'get_health_baselines',
+    'request_phone_sync',
     'show_chart',
     'show_health_chart',
     'propose_schedule',

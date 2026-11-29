@@ -426,6 +426,21 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
         now, JSON.stringify({ ...checkpoint, asked: { ...checkpoint.asked!, decision } }), now, row.id,
       ).rowsWritten > 0;
     },
+    // The owner answered a question the task asked (an owner question card, not an approval): the answer joins the job as
+    // the owner's own steer and a job that waited for it queues now, so its next attempt continues the same run from its
+    // checkpoint with the answer. A job that is no longer steerable keeps its state.
+    answered(id: string, questionId: string, text: string): 'resumed' | 'steered' | 'closed' {
+      const row = get(id);
+      if (!row || !STEERABLE.includes(row.status)) return 'closed';
+      const now = deps.now();
+      const checkpoint = jobCheckpoint(row);
+      const steer: Steer = { key: `answer:${questionId}`, text, mode: 'interrupt', at: now, owner_approved: true };
+      const steers = (checkpoint.steers ?? []).some(known => known.key === steer.key) ? checkpoint.steers! : [...(checkpoint.steers ?? []), steer];
+      if (row.status !== 'awaiting_owner') { sql.exec('UPDATE task_jobs SET checkpoint_json = ?, updated_at = ? WHERE id = ?', JSON.stringify({ ...checkpoint, steers }), now, id); return 'steered'; }
+      sql.exec("UPDATE task_jobs SET status = 'queued', due_at = ?, checkpoint_json = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_owner'",
+        now, JSON.stringify({ ...checkpoint, steers }), now, id);
+      return 'resumed';
+    },
     // A task parked for a crash or a provider outage runs once more after `dueAt` before the owner hears it stopped: its last
     // attempt's checkpoint stays, so the retry resumes from it. Only once per job, and never one parked with an effect in doubt.
     retryParked(id: string, dueAt: number): boolean {

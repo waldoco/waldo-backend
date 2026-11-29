@@ -21,6 +21,19 @@ const setup = (rows: unknown = [{ do_name: 'owner-a', connection: 'conn-a' }, { 
 };
 
 describe('Gmail push ingress', () => {
+  it('under ONE_LOOP with the queue bound, enqueues one message per owner instead of waking the owner object', async () => {
+    const { env, woken, verify } = setup();
+    const sent: { do_name: string; dedupe_key: string; payload: unknown; trace_id: string }[] = [];
+    const queued = { ...env, ONE_LOOP: '1', INGRESS_QUEUE: { send: async (message: never) => { sent.push(message); } } };
+    expect((await handleGmailPush(request(), queued, config, verify)).status).toBe(200);
+    expect(woken).toEqual([]);
+    expect(sent.map(m => [m.do_name, m.dedupe_key, m.payload])).toEqual([
+      ['owner-a', 'gmail:conn-a:98765', { account: 'conn-a', history_id: '98765' }], ['owner-b', 'gmail:conn-b:98765', { account: 'conn-b', history_id: '98765' }]]);
+    const failing = { ...env, ONE_LOOP: '1', INGRESS_QUEUE: { send: async () => { throw new Error('down'); } } };
+    expect((await handleGmailPush(request(), failing, config, verify)).status).toBe(503);
+    vi.unstubAllGlobals();
+  });
+
   it('wakes every owner of the mailbox with only connection and history point', async () => {
     const { env, woken, rpc, verify } = setup();
     expect((await handleGmailPush(request(), env, config, verify)).status).toBe(200);

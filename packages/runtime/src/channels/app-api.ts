@@ -1,3 +1,4 @@
+import { healthNotifier, type EdgeQueueEnv } from '../ingress/edge';
 import { isHealthChart, type ConversationEntry, type ConversationHealthChart } from '@waldo/contracts';
 import { iMessageSendUrl } from './imessage/send-url';
 import { appUploadHeaders } from './app-uploads';
@@ -15,6 +16,10 @@ import { passiveLoadSources } from '../health/producer';
 import { APP_HEALTH_PATH, handleAppHealth } from './app-health';
 import { APP_DEVICE_CONTEXT_PATH, handleAppDeviceContext } from './app-device-context';
 import { APP_SCREEN_TIME_PATH, handleAppScreenTime } from './app-screen-time';
+import { APP_PHONE_CONTEXT_PATH, handlePhoneContext } from '../ingress/phone-context-route';
+import { consentPage } from '../output/consent-page';
+
+export const APP_CONSENT_PATH = '/app/v1/consent';
 import { APP_CALENDAR_DAY_PATH } from './app-calendar-day';
 import { APP_HOME_CARD_PATH } from '../../../contracts/src/app/home-card';
 import { APP_CALENDAR_PROPOSALS_PATH } from './app-calendar-proposal';
@@ -48,7 +53,7 @@ const MAX_BODY_BYTES = 8192;
 const authRevision = (request: Request) => appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'auth');
 
 // APP_ID_TOKEN_SIGNIN "1" serves Sign in with Apple and Google; otherwise the route answers 404 and the app offers the email code.
-type AppEnv = OwnerDirectoryEnv & PublicOriginEnv & OpenSignupEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; SCREEN_TIME?: string; DEVICE_PLACE?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string; NIGHT_RULE?: string }>;
+type AppEnv = OwnerDirectoryEnv & PublicOriginEnv & OpenSignupEnv & EdgeQueueEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; SCREEN_TIME?: string; PHONE_CONTEXT?: string; APP_CONTEXT_RATE_LIMITER?: RateLimit; DEVICE_PLACE?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string; NIGHT_RULE?: string }>;
 
 const UPLOAD_READ_MS = 60_000;
 // Errors before authentication share one shape so the app cannot learn who is invited.
@@ -315,14 +320,45 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
       ...(env.WORKOUT_WAKE === '1' ? { workoutWake: true } : {}),
       ...(secret ? { readDemand: (range: { from: string; to: string; timezone: string }) => readOwnerDemand(owners, secret, doName, range),
         notifyZoneChange: (day: string) => notifyOwnerZoneChange(owners, secret, doName, day),
-        notifySamples: (woke?: boolean, workout?: boolean) => notifyOwnerHealthSamples(owners, secret, doName, 'readings', woke, workout),
-        notifySettings: () => notifyOwnerHealthSamples(owners, secret, doName, 'settings') } : {}) });
+        // ONE_LOOP with the ingress queue: the same notice through the queue; otherwise the signed call to the owner object.
+        ...(() => { const notify = healthNotifier(env, doName, { samples: (woke, workout) => notifyOwnerHealthSamples(owners, secret, doName, 'readings', woke, workout), settings: () => notifyOwnerHealthSamples(owners, secret, doName, 'settings') });
+          return { notifySamples: notify.samples, notifySettings: notify.settings }; })() } : {}) });
   }
   // Screen time spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_SCREEN_TIME_PATH || url.pathname.startsWith(`${APP_SCREEN_TIME_PATH}/`)) {
     if (env.SCREEN_TIME !== '1') return fail(404);
     try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-screen-time:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
     return handleAppScreenTime({ request, url, doName: who.doName, rpc: signedRpc(env), readBody: readBoundedBody });
+  }
+  // Phone contacts and location sharing (contract app/contacts-location.ts). Off, the routes are not there. New contacts and
+  // named places become inbox facts through the owner object once it takes them (appendFacts); stored data stays either way.
+  // The consent screen (contract app/screens.ts) for contacts and location, composed from the data lane's consent list. Changes
+  // go to that lane's own consent endpoint. Off with PHONE_CONTEXT, like the routes it reads.
+  if (url.pathname === APP_CONSENT_PATH) {
+    if (env.PHONE_CONTEXT !== '1') return fail(404);
+    if (request.method !== 'GET') return fail(405);
+    const rpc = signedRpc(env);
+    if (!rpc) return fail(503);
+    const owner = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { setHealthModelUse?(on: boolean): Promise<void> } | undefined;
+    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined,
+      healthModelUse: async on => { await owner?.setHealthModelUse?.(on); } });
+    if (!listed.ok) return listed;
+    try { return Response.json(consentPage(await listed.json()), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
+  }
+  if (url.pathname.startsWith(`${APP_PHONE_CONTEXT_PATH}/`)) {
+    if (env.PHONE_CONTEXT !== '1') return fail(404);
+    const op = url.pathname.slice(APP_PHONE_CONTEXT_PATH.length + 1);
+    const read = op === 'consents' && request.method === 'GET';
+    if (!read && (request.method !== 'POST' || (op !== 'consent' && op !== 'contacts' && op !== 'location'))) return fail(404);
+    const raw = read ? null : await readBoundedBody(request, 262_144);
+    let body: unknown;
+    try { body = raw ? JSON.parse(new TextDecoder().decode(raw)) as unknown : null; } catch { body = null; }
+    const rpc = signedRpc(env);
+    if (!rpc) return fail(503);
+    const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number>; setHealthModelUse?(on: boolean): Promise<void> } | undefined;
+    return handlePhoneContext(op, body, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now,
+      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); },
+      healthModelUse: async on => { await stub?.setHealthModelUse?.(on); } });
   }
   // Device context spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_DEVICE_CONTEXT_PATH || url.pathname.startsWith(`${APP_DEVICE_CONTEXT_PATH}/`)) {

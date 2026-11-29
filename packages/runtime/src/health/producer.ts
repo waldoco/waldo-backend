@@ -711,3 +711,22 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     await pending?.catch(() => undefined);
   }
 };
+
+// The owner's days from one series read, for the Form screen (scores/form-view.ts): the source chosen per day as the
+// producer chooses it, without writing any row. Unreadable or empty series give no days.
+export const daysFromSeries = (raw: unknown, timezone: string): Readonly<{ days: readonly DayRecord[]; readAt: string } | null> => {
+  const parsed = parseSeries(raw);
+  if (parsed.kind !== 'series') return null;
+  const present = parsed.series.sources.filter(source => source.readings.length > 0);
+  if (!present.length) return null;
+  const rank = (source: string) => { const at = SOURCE_RANK.indexOf(source); return at < 0 ? SOURCE_RANK.length : at; };
+  const slept = (source: Source, day: string) => source.readings.some(r => r.signal === 'sleep_duration' && r.day === day);
+  const byDay = new Map<string, DayRecord>();
+  for (const source of [...present].sort((a, b) => rank(a.source) - rank(b.source))) {
+    for (const day of daysOf(source.readings, timezone).days) {
+      const held = byDay.get(day.day);
+      if (!held || (!held.sleep && slept(source, day.day))) byDay.set(day.day, day);
+    }
+  }
+  return { days: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)), readAt: parsed.series.readAt };
+};

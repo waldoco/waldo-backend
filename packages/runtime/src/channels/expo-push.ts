@@ -82,7 +82,7 @@ export type OwnerPushDeps = Readonly<{
   now?(): number;
 }>;
 
-const readTargets = (value: unknown): readonly PushTarget[] => {
+export const readTargets = (value: unknown): readonly PushTarget[] => {
   if (!Array.isArray(value) || value.length > MAX_TARGETS) throw new Error('push targets unavailable');
   return value.map(row => {
     const target = row as Partial<PushTarget>;
@@ -91,7 +91,7 @@ const readTargets = (value: unknown): readonly PushTarget[] => {
     return { installation_id: target.installation_id, device_epoch: target.device_epoch!, token: target.token };
   });
 };
-const unregistered = (ticket: unknown) => {
+export const unregistered = (ticket: unknown) => {
   const answer = ticket as { status?: unknown; details?: { error?: unknown } } | null;
   return answer?.status === 'error' && answer.details?.error === 'DeviceNotRegistered';
 };

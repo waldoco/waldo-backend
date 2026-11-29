@@ -1,0 +1,76 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { feedbackOn, IGNORED_AFTER_MS, TOLD_KEPT_MS, toldToday, toldTodaySection } from '../src/output/told-today';
+import { toldFromDelivered } from '../src/output/outbox-told';
+import type { FinalRecord } from '../src/channels/telegram-final-outbox';
+
+const T0 = Date.UTC(2026, 10, 29, 8, 0, 0);
+const inDo = (name: string, work: (sql: SqlStorage) => void) =>
+  runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_i, state) => work(state.storage.sql));
+
+describe('told-today record', () => {
+  it('records what Waldo said and did and what the owner said back, once per id, read as the owner\'s day', async () => {
+    await inDo('told-basic', sql => {
+      const told = toldToday(sql);
+      expect(told.recordWaldo({ id: 'outbox:a', at: T0, surface: 'whatsapp', kind: 'said', text: 'Your 10:00 moved to 11:00.', providerIds: ['wamid.A'] })).toBe(true);
+      expect(told.recordWaldo({ id: 'outbox:a', at: T0, surface: 'whatsapp', kind: 'said', text: 'Your 10:00 moved to 11:00.' })).toBe(false);
+      told.recordWaldo({ id: 'act:1', at: T0 + 60_000, surface: null, kind: 'did', text: 'Archived 3 newsletters', undoRef: 'undo:1', undoUntil: T0 + 86_400_000 });
+      told.recordWaldo({ id: 'act:2', at: T0 + 120_000, surface: null, kind: 'declined', text: 'reply to the recruiter', reason: 'the owner said to leave recruiters' });
+      told.recordOwner({ id: 'wa:react:1', at: T0 + 180_000, surface: 'whatsapp', kind: 'reaction', text: '👍', refersTo: { providerId: 'wamid.A' } });
+      told.recordOwner({ id: 'wa:react:2', at: T0 + 190_000, surface: 'whatsapp', kind: 'reaction', text: '👍', refersTo: { providerId: 'wamid.unknown' } });
+      const day = told.readDay(T0 + 200_000, 'Asia/Kolkata');
+      expect(day.map(r => [r.id, r.kind, r.refersTo])).toEqual([['outbox:a', 'said', null], ['act:1', 'did', null], ['act:2', 'declined', null], ['wa:react:1', 'reaction', 'outbox:a'], ['wa:react:2', 'reaction', null]]);
+      const section = toldTodaySection(day, 'Asia/Kolkata');
+      expect(section).toContain('13:30 Waldo said on WhatsApp: Your 10:00 moved to 11:00.');
+      expect(section).toContain("Owner reacted on WhatsApp (to Waldo's 13:30 message): 👍");
+      expect(section).toContain('Waldo chose not to: reply to the recruiter because the owner said to leave recruiters');
+    });
+  });
+  it('a day ends at the owner\'s local midnight, not UTC', async () => {
+    await inDo('told-day', sql => {
+      const told = toldToday(sql);
+      const lateUtc = Date.UTC(2026, 10, 28, 19, 0, 0); // 00:30 on 29 Nov in Kolkata
+      told.recordWaldo({ id: 'x', at: lateUtc, surface: 'app', kind: 'said', text: 'night' });
+      expect(told.readDay(T0, 'Asia/Kolkata').map(r => r.id)).toEqual(['x']);
+      expect(told.readDay(T0, 'America/New_York').map(r => r.id)).toEqual([]);
+    });
+  });
+  it('rejects an owner row dressed as Waldo\'s and a declined row with no reason', async () => {
+    await inDo('told-checks', sql => {
+      const told = toldToday(sql);
+      expect(() => told.recordWaldo({ id: 'r', at: T0, surface: 'app', kind: 'reply' as never, text: 'x' })).toThrow();
+      expect(() => told.recordWaldo({ id: 'd', at: T0, surface: null, kind: 'declined', text: 'x' })).toThrow();
+      expect(() => told.recordWaldo({ id: 'n', at: Number.NaN, surface: null, kind: 'said', text: 'x' })).toThrow('time');
+    });
+  });
+  it('a forget deletes every row carrying the forgotten text; prune keeps eight days', async () => {
+    await inDo('told-forget', sql => {
+      const told = toldToday(sql);
+      told.recordWaldo({ id: 'a', at: T0, surface: 'app', kind: 'said', text: 'Call Priya Marsh about the lease' });
+      told.recordWaldo({ id: 'b', at: T0, surface: 'app', kind: 'declined', text: 'a reply', reason: 'Priya Marsh asked for quiet' });
+      told.recordWaldo({ id: 'c', at: T0 - TOLD_KEPT_MS - 1, surface: 'app', kind: 'said', text: 'old' });
+      expect(told.forget(['priya marsh'])).toBe(2);
+      expect(told.prune(T0)).toBe(1);
+      expect(JSON.stringify(sql.exec('SELECT * FROM told_today').toArray())).not.toMatch(/Priya|old/);
+    });
+  });
+  it('feedback: reactions, edits, undo and replies attach to their message; silence past the window counts as ignored', async () => {
+    await inDo('told-feedback', sql => {
+      const told = toldToday(sql);
+      told.recordWaldo({ id: 'm1', at: T0, surface: 'imessage', kind: 'said', text: 'Brief' });
+      told.recordWaldo({ id: 'm2', at: T0 + 1, surface: 'app', kind: 'said', text: 'Nudge' });
+      told.recordWaldo({ id: 'act', at: T0 + 2, surface: null, kind: 'did', text: 'Moved focus block' });
+      told.recordOwner({ id: 'o1', at: T0 + IGNORED_AFTER_MS + 10, surface: 'imessage', kind: 'reaction', text: '❤️', refersTo: { toldId: 'm1' } });
+      told.recordOwner({ id: 'o2', at: T0 + IGNORED_AFTER_MS + 20, surface: 'app', kind: 'undo', text: 'undo', refersTo: { toldId: 'act' } });
+      const fb = feedbackOn(told.since(T0), T0 + 2 * IGNORED_AFTER_MS);
+      expect(fb.map(f => [f.toldId, f.reactions, f.undone, f.ignored])).toEqual([['m1', ['❤️'], false, true], ['m2', [], false, true], ['act', [], true, false]]);
+    });
+  });
+  it('an outbox record that ended delivered becomes one said row with its provider ids; others are not told', () => {
+    const base = { id: 'r1', trace: 't', payload: { chat_id: 1, text: 'hi' }, digest: 'd', ownerSubject: '1', doName: 'o', dueAt: 0, createdAt: T0, attempts: 1 } as const;
+    expect(toldFromDelivered({ ...base, status: 'blocked' } as FinalRecord, 'app')).toBeNull();
+    expect(toldFromDelivered({ ...base, status: 'delivered', deliveredAt: T0 + 5, parts: [{ text: 'one' }, { text: 'two' }], providerMessageIds: ['wamid.1', null] } as FinalRecord, 'whatsapp'))
+      .toEqual({ id: 'outbox:r1', at: T0 + 5, surface: 'whatsapp', kind: 'said', text: 'one\ntwo', providerIds: ['wamid.1'] });
+  });
+});

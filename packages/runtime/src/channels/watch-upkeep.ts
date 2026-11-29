@@ -1,5 +1,5 @@
 import { googleHas } from '../connectors/google';
-import { RETRY_AFTER_FAILURE_MS } from '../connectors/google-push';
+import { describePushFailure, RETRY_AFTER_FAILURE_MS } from '../connectors/google-push';
 import type { Scheduler } from '../scheduler/multiplexer';
 import { ensureCalendarWatch, type CalendarPushBook, type CalendarWatchMiss } from './calendar-push';
 import { ensureCalendarWatches } from './calendar-watches';
@@ -42,6 +42,8 @@ export const endWatchUpkeep = async (scheduler: Scheduler, grants: WatchGrants):
 
 type WatchHop = 'calendar_watch' | 'gmail_watch';
 export type WatchUpkeepDeps = Readonly<{
+  // Bounded counters (observability/counters.ts): a failed start or renewal, and a live watch about to lapse.
+  count?(event: 'watch_renew_failed' | 'watch_expiring', source: 'gmail' | 'gcal', value?: number): void;
   accounts(): Promise<readonly Scoped[]>;
   cancel(): Promise<void>;
   calendar: Omit<Parameters<typeof ensureCalendarWatch>[0], 'now'>;
@@ -57,6 +59,14 @@ export type WatchUpkeepDeps = Readonly<{
 // it could not read is replaced by that failure) and never keeps the other from running. Only a failure that could not
 // be recorded is thrown, after both have run, so the scheduler retries it. A watch without its grant is not tried, and
 // with no grant left upkeep ends itself, silently.
+// A live watch that failed to renew and lapses within a day is logged as expiring on every upkeep until it renews: after
+// expiration Google sends no more pushes and mail is read only by the sweep.
+const EXPIRY_ALERT_MS = 24 * 3_600_000;
+// Google's status and reasons, bounded, with no account, token or address.
+const failureCode = (hop: string, error: unknown): string => {
+  const { status, code, google } = describePushFailure(error);
+  return `${hop}_refused:http=${status ?? 'none'}:code=${code}:google=${google?.status ?? 'none'}:${google?.reasons.join(',') || 'none'}`.slice(0, 240);
+};
 export const watchUpkeep = async (deps: WatchUpkeepDeps): Promise<void> => {
   const grants = watchGrants(await deps.accounts());
   if (!grants.mail && !grants.calendar) return deps.cancel();
@@ -70,11 +80,14 @@ export const watchUpkeep = async (deps: WatchUpkeepDeps): Promise<void> => {
       try { book.fail(now); } catch (error) { unrecorded ??= error; }
     }
     if (outcome) deps.log({ hop, ...outcome, ms: Date.now() - now });
+    if (outcome && !outcome.ok) deps.count?.('watch_renew_failed', hop === 'gmail_watch' ? 'gmail' : 'gcal');
   };
   const calendars = deps.calendars;
   // Each calendar keeps its own backoff, so a throw here (the grant lookup) is simply tried again at the next upkeep.
   if (calendars) await step('calendar_watch', grants.calendar, { fail: () => undefined }, async now => {
-    const watch = await ensureCalendarWatches({ ...calendars, now });
+    const watch = await ensureCalendarWatches({ ...calendars, now, log: calendars.log ?? ((_account, error) => deps.log({ hop: 'calendar_watch', ok: false, code: failureCode('calendar_watch', error), ms: 0 })) });
+    const expiring = calendars.book.expiring(now, EXPIRY_ALERT_MS);
+    if (expiring.length) { deps.log({ hop: 'calendar_watch', ok: false, code: `calendar_watch_expiring:channels=${expiring.length}`, ms: 0 }); deps.count?.('watch_expiring', 'gcal', expiring.length); }
     return watch === 'skipped' || (!watch.started && !watch.failed && !watch.stopped) ? null
       : { ok: watch.failed === 0, code: `calendar_watches:accounts=${calendars.accounts.length}:started=${watch.started}:failed=${watch.failed}:stopped=${watch.stopped}` };
   });
@@ -84,7 +97,9 @@ export const watchUpkeep = async (deps: WatchUpkeepDeps): Promise<void> => {
   });
   const gmails = deps.gmails;
   if (gmails) await step('gmail_watch', grants.mail, { fail: () => undefined }, async now => {
-    const watch = await ensureGmailWatches({ ...gmails, now });
+    const watch = await ensureGmailWatches({ ...gmails, now, log: gmails.log ?? ((_account, error) => deps.log({ hop: 'gmail_watch', ok: false, code: failureCode('gmail_watch', error), ms: 0 })) });
+    const expiring = gmails.book.expiring(now, EXPIRY_ALERT_MS);
+    if (expiring.length) { deps.log({ hop: 'gmail_watch', ok: false, code: `gmail_watch_expiring:accounts=${expiring.length}`, ms: 0 }); deps.count?.('watch_expiring', 'gmail', expiring.length); }
     return watch === 'skipped' ? { ok: false, code: 'gmail_watch_skipped:unconfigured' } : !watch.started && !watch.failed && !watch.skipped ? null
       : { ok: watch.failed === 0, code: `gmail_watches:accounts=${gmails.accounts.length}:started=${watch.started}:failed=${watch.failed}:skipped=${watch.skipped}` };
   });

@@ -1,4 +1,5 @@
 import { sameSecret } from './telegram-webhook';
+import { enqueueIngress, type IngressMessage } from '../ingress/queue';
 import { CALENDAR_PUSH_PATH, GMAIL_PUSH_PATH, gmailPush, googlePushKeys, parseCalendarPush, parseGmailPush, verifyCalendarChannel, verifyPushToken, type GmailPushConfig } from '../connectors/google-push';
 import { signedRpc } from '../identity/owner-directory';
 import { handleWhoopWebhook, WHOOP_WEBHOOK_PATH } from '../health/providers/whoop-routes';
@@ -35,6 +36,9 @@ export type EventEnvelope = Readonly<{
 
 export type EventIngressEnv = PublicOriginEnv & Readonly<{
   OWNER_DO?: DurableObjectNamespace;
+  // ONE_LOOP with the ingress queue bound: verified Google pushes are enqueued instead of sent to the owner object.
+  ONE_LOOP?: string;
+  INGRESS_QUEUE?: Readonly<{ send(body: IngressMessage, options?: Readonly<{ contentType?: 'json' }>): Promise<void> }>;
   WALDO_ROUTER_HMAC_SECRET?: string;
   SUPABASE_PROJECT_URL?: string;
   SUPABASE_PUBLISHABLE_KEY?: string;
@@ -111,6 +115,19 @@ const githubEnvelope = (event: string, payload: Record<string, unknown>): EventE
   return null;
 };
 
+const queued = (env: EventIngressEnv): boolean => env.ONE_LOOP === '1' && env.INGRESS_QUEUE !== undefined;
+// A push that could not be queued is answered 503, so Google retries it; one the queue refused as invalid is dropped.
+const enqueued = async (queue: NonNullable<EventIngressEnv['INGRESS_QUEUE']>, input: Parameters<typeof enqueueIngress>[1]): Promise<Response> => {
+  try {
+    const outcome = await enqueueIngress(queue, input);
+    if (outcome.state === 'refused') console.log(JSON.stringify({ hop: 'ingress_enqueue', ok: false, code: outcome.reason, source: input.source }));
+    return new Response('ok');
+  } catch {
+    console.log(JSON.stringify({ hop: 'ingress_enqueue', ok: false, code: 'queue_unavailable', source: input.source }));
+    return new Response('queue unavailable', { status: 503 });
+  }
+};
+
 // A Calendar push names its owner in the channel token Waldo minted; it carries no event data.
 // The owner object gets only channel, state and message number, and runs its own update check.
 const handleCalendarPush = async (request: Request, env: EventIngressEnv): Promise<Response> => {
@@ -120,6 +137,7 @@ const handleCalendarPush = async (request: Request, env: EventIngressEnv): Promi
   if (!push) return new Response('ok');
   const doName = await verifyCalendarChannel(env.WALDO_ROUTER_HMAC_SECRET, push.token, push.channelId);
   if (!doName) return new Response('forbidden', { status: 403 });
+  if (push.state !== 'sync' && queued(env)) return enqueued(env.INGRESS_QUEUE!, { do_name: doName, source: 'gcal', dedupe_key: `gcal:${push.channelId}:${push.messageNumber}`, received_at: Date.now(), payload: { channel_id: push.channelId, message_number: push.messageNumber } });
   try {
     const response = await env.OWNER_DO.get(env.OWNER_DO.idFromName(doName)).fetch('https://owner/google-push', {
       method: 'POST', signal: AbortSignal.timeout(5000),
@@ -152,6 +170,10 @@ export const handleGmailPush = async (request: Request, env: EventIngressEnv, co
   try {
     const rows = await rpc('gmail_push_route', `gmailroute.${push.account}`, { p_account: push.account });
     const owners = Array.isArray(rows) ? rows.filter((row): row is { do_name: string; connection: string } => typeof row?.do_name === 'string' && typeof row?.connection === 'string') : [];
+    if (queued(env)) {
+      const sent = await Promise.all(owners.map(({ do_name, connection }) => enqueued(env.INGRESS_QUEUE!, { do_name, source: 'gmail', dedupe_key: `gmail:${connection}:${push.historyId}`, received_at: Date.now(), payload: { account: connection, history_id: push.historyId } })));
+      return sent.every(response => response.ok) ? new Response('ok') : new Response('queue unavailable', { status: 503 });
+    }
     const results = await Promise.all(owners.map(async ({ do_name, connection }) => {
       const response = await env.OWNER_DO!.get(env.OWNER_DO!.idFromName(do_name)).fetch('https://owner/gmail-push', {
         method: 'POST', signal: AbortSignal.timeout(5000), headers: { 'x-waldo-gmail-connection': connection, 'x-waldo-gmail-history': push.historyId },

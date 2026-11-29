@@ -27,7 +27,7 @@ const awakeRestingBuckets = (day: DayRecord): readonly HourlyBucket[] =>
   });
 // The phone sends a summed signal only for hours that hold some of it, so on a day that carries the signal an hour
 // without it is none. A day with no reading for it is unknown, not zero: the source may not measure it at all.
-const dayTotal = (day: DayRecord, pick: (bucket: HourlyBucket) => number | null): number | null => {
+export const dayTotal = (day: DayRecord, pick: (bucket: HourlyBucket) => number | null): number | null => {
   const readings = day.hourly.flatMap(bucket => { const value = pick(bucket); return value === null ? [] : [value]; });
   return day.hourly.length >= MIN_DAY_BUCKETS && readings.length > 0 ? readings.reduce((total, value) => total + value, 0) : null;
 };
@@ -41,7 +41,7 @@ const stressReading = (day: DayRecord): Readonly<{ heartRate: number; hrv: numbe
 };
 // The provisional stress part keeps hourly HRV of each method apart: a day is read against its own method's days only.
 const HRV_METHODS = ['rmssd', 'sdnn'] as const;
-const stressReadingByMethod = (day: DayRecord): Readonly<{ heartRate: number; hrv: Readonly<Record<(typeof HRV_METHODS)[number], number | null>> }> | null => {
+export const stressReadingByMethod = (day: DayRecord): Readonly<{ heartRate: number; hrv: Readonly<Record<(typeof HRV_METHODS)[number], number | null>> }> | null => {
   const buckets = awakeRestingBuckets(day);
   const heartRates = buckets.flatMap(bucket => (bucket.heartRate === null ? [] : [bucket.heartRate]));
   if (heartRates.length < MIN_STRESS_BUCKETS) return null;
@@ -51,12 +51,12 @@ const stressReadingByMethod = (day: DayRecord): Readonly<{ heartRate: number; hr
   };
   return { heartRate: mean(heartRates), hrv: { rmssd: meanOf('rmssd'), sdnn: meanOf('sdnn') } };
 };
-const history = <T,>(prior: readonly DayRecord[], read: (day: DayRecord) => T | null) =>
+export const history = <T,>(prior: readonly DayRecord[], read: (day: DayRecord) => T | null) =>
   prior.flatMap(day => { const value = read(day); return value === null ? [] : [{ day: day.day, value }]; });
 // A day still in progress is compared with the same hours of the owner's earlier days, matched on each day's own wall
 // clock: its 15:00 is 14 hours after midnight on a spring-forward day and it is still 15:00, and an earlier day spent in
 // another zone is cut at 15:00 there. Null minutes is the whole day.
-const throughMinute = (day: DayRecord, minute: number | null): DayRecord =>
+export const throughMinute = (day: DayRecord, minute: number | null): DayRecord =>
   (minute === null ? day : { ...day, hourly: day.hourly.filter(bucket => wallMinute(Date.parse(bucket.startAt), day.timezone) < minute) });
 // Form reads the hours that hold one of its own signals. An hour holding only active energy is Weight's, so it never counts
 // toward Form's hours, its data horizon or the hour still filling. Steps are a signal of the provisional Form only; the earlier

@@ -784,6 +784,8 @@ export const endCardWaits = (sql: SqlStorage, surface: string): void => {
 
 export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   effects?: OwnerEffectLedger;
+  // The owner asked to change a card before deciding it: their edit is feedback on what Waldo drafted (ONE_LOOP told-today).
+  edited?(approvalId: string, summary: string): void;
   call: TelegramCall;
   owner: number;
   // The owner's effect identity, shared by every surface's desk; aliases are earlier per-surface refs.
@@ -1538,6 +1540,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
           : { toast: 'Already handled.', message: 'Already handled.' };
       } else if (action === 'e') {
         setStatus(id, 'changing');
+        deps.edited?.(id, describeAny(entry));
         out = { toast: 'Tell me what to change', message: `What should I change? (${describeAny(entry)})` };
       } else if (entry.kind === 'task_sources') {
         setStatus(id, 'skipped');
