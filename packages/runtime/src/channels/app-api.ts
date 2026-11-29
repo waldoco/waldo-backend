@@ -347,13 +347,7 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (!rpc) return fail(503);
     const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined });
     if (!listed.ok) return listed;
-    // Health's row is the health plane's model-use consent (the only record of it): granted on any source wins, else the newest.
-    const plane = await invokeHealth(rpc, who.doName, 'consent_list', '{}') as { consents?: { purpose?: string; status?: string; epoch?: number; granted_at?: string | null; withdrawn_at?: string | null }[] } | null;
-    const model = (plane?.consents ?? []).filter(row => row.purpose === 'model_processing');
-    const chosen = model.find(row => row.status === 'granted') ?? [...model].sort((a, b) => (b.epoch ?? 0) - (a.epoch ?? 0))[0];
-    const health = chosen && (chosen.status === 'granted' || chosen.status === 'withdrawn' || chosen.status === 'not_granted')
-      ? { status: chosen.status, epoch: chosen.epoch ?? 0, granted_at: chosen.granted_at ?? null, withdrawn_at: chosen.withdrawn_at ?? null } as const : undefined;
-    try { return Response.json(consentPage(await listed.json(), health), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
+    try { return Response.json(consentPage(await listed.json()), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
   }
   if (url.pathname.startsWith(`${APP_PHONE_CONTEXT_PATH}/`)) {
     if (env.PHONE_CONTEXT !== '1') return fail(404);

@@ -119,7 +119,7 @@ export const silentSyncPush = (deps: SilentPushDeps) => async (topics: readonly 
   if (sent >= SILENT_PUSH_DAILY_MAX) { deps.log('silent_daily_max', 0); return 'daily_max'; }
   let devices: readonly PushTarget[];
   try { devices = readTargets(await deps.targets()); } catch { deps.log('silent_targets_unavailable', 0); return 'failed'; }
-  if (!devices.length) { deps.log('silent_no_devices', 0); return 'no_devices'; }
+  if (!devices.length) return 'no_devices';
   deps.kv.put(DAILY_KEY, { day, sent: sent + 1 });
   let tickets: unknown;
   try {
@@ -136,7 +136,8 @@ export const silentSyncPush = (deps: SilentPushDeps) => async (topics: readonly 
     const failed = (await Promise.allSettled(gone.map(device => deps.retire(device)))).filter(outcome => outcome.status === 'rejected').length;
     deps.log(failed ? 'silent_retire_failed' : 'silent_retired', failed || gone.length);
   }
-  deps.log(accepted === devices.length ? 'silent_sent' : 'silent_partial', accepted);
+  // A clean send is the common case, up to 48 a day per owner: only a partial send is logged.
+  if (accepted !== devices.length) deps.log('silent_partial', accepted);
   return accepted === devices.length ? 'sent' : accepted ? 'partial' : 'failed';
 };
 

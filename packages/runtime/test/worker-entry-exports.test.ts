@@ -24,6 +24,6 @@ describe.each([['src/index', full], ['src/entry', production], ['src/staging-ent
   });
 
   it('exports the fetch, email and scheduled handlers', () => {
-    expect(Object.keys(entry.default).sort()).toEqual(['email', 'fetch', 'scheduled']);
+    expect(Object.keys(entry.default).sort()).toEqual(['email', 'fetch', 'queue', 'scheduled']);
   });
 });

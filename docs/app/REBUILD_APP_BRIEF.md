@@ -56,20 +56,39 @@ Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. 
 | Cards | the approval cards as today, plus `appQuestionCardV1Schema` (Waldo asked a question; the same run resumes with the answer) | `appQuestionAnswerRequestV1Schema`, `appCardReplyRequestV1Schema` (reply in words to any card). Editing an approval's draft is the existing approvals edit; the backend now records the edit as feedback |
 | What Waldo knows | `appKnowsPageV1Schema`: life-model entries, with health entries by department | `appKnowsEditRequestV1Schema` (correct, confirm, retire, add). The owner's correction wins |
 | Skills | `appSkillsPageV1Schema`, with Waldo's proposed edit beside the current text | `appSkillEditRequestV1Schema` |
-| Consent | `appConsentPageV1Schema`: one onboarding step per source (contacts, location, screen time, long health history), each stating use and retention | `GET /app/v1/consent` (contacts, location, and health model use). To turn a source on or off, `POST /app/v1/phone-context/consent` (`phoneContextConsentChangeV1Schema`, with `phone_context.storage_epoch` or `phone_context.model_epoch` as `expected_epoch`, matching the purpose; re-read after withdrawing storage). Turning storage off deletes that source's data |
+| Consent | `appConsentPageV1Schema` from `GET /app/v1/consent`: contacts and location, each with its use, retention and `how_to_delete`. Health is not on this page (section 6b) | To turn a source on or off, `POST /app/v1/phone-context/consent` (`phoneContextConsentChangeV1Schema`, with `phone_context.storage_epoch` or `phone_context.model_epoch` as `expected_epoch`, matching the purpose). Re-read the page after withdrawing storage. Turning storage off deletes that source's data |
 
 Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep sending them.
 
-## 6b. Onboarding order and the first report
+## 6b. Onboarding order, health first, and the first report
 
-The onboarding steps, in order:
+Health is core to Waldo (owner ruling, 29 Nov). The onboarding steps, in order:
 
-1. Progress per source (`appOnboardingProgressV1Schema`): health history, mail, calendar, look-up, contacts and memory import. Each shows its state and counts, never content.
-2. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
-3. The tour.
-4. The first report (`appFirstReportV1Schema`): a dated snapshot of what Waldo knows at the end of onboarding.
+1. **Health, asked in plain words.** After the phone's own health permission, show three separate choices. None is pre-ticked, and each shows its use, how long data is kept, and how to delete it:
+   - **Storage:** Waldo may keep and compute on the readings. Use `POST /app/v1/health/consents`, purpose `storage_compute`.
+   - **Model use:** Waldo's model may read them. Use the same route, purpose `model_processing`. The health plane is the only record of it; the owner object follows it.
+   - **Long history:** readings older than 90 days are kept, with no time limit while this is on. Use `POST /app/v1/health/long-history` (`healthLongHistoryChangeV1Schema`: `request_id`, `action` grant or withdraw, `version`, `expected_epoch`, which is 0 before any change). It answers `{ long_history, epoch, replayed }`. The errors are `consent_required` (storage is not on), `epoch_conflict` (re-read, then retry) and `idempotency_conflict`.
 
-Only the owner's corrections change the first report. Each corrected entry shows "corrected by you". "What Waldo knows" shows the live map, which keeps growing. The existing `constellation_first` push announces the first report.
+   Read the current state from `GET /app/v1/health/consents` and the long-history state from `GET /app/v1/health/history` (`long_history` and `horizon`). Withdraw with `POST /app/v1/health/consents/withdraw`.
+
+   Ask the long-history choice **before the upload starts**: without it, a history chunk keeps only the last 90 days and counts the rest as ignored. Then upload the history kind by kind (`/app/v1/health/history/chunk`, resuming from `GET /app/v1/health/history`), and finish with `/history/finish` (done, skipped or no_data).
+   - **If the owner declines:** never block onboarding. Say so in plain words, for example: "Without body data Waldo plans from your daily check-in instead. It cannot see your sleep or recovery, so it will not give you a readiness number." Waldo never shows a readiness number it cannot know.
+2. **Progress per source** (`GET /app/v1/onboarding/progress`, `appOnboardingProgressV1Schema`):
+   - health history first. The row carries `long_history` and one line per kind with the samples the health plane recorded, read live from its upload record, not estimated;
+   - then `intake`, Waldo's run that learns the baseline;
+   - then mail, calendar, contacts, look-up and memory import.
+
+   Each row shows its state and counts, never content.
+3. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
+4. The tour.
+5. The first report (`GET /app/v1/onboarding/first-report`): a dated snapshot of what Waldo knows at the end of onboarding. It returns 404 until Waldo has taken it.
+
+The first report:
+- The loop takes it once and sends one notice (the one-time first-report notice).
+- Only the owner's corrections change it, and each corrected entry shows "corrected by you".
+- "What Waldo knows" shows the live map, which keeps growing.
+
+**Owners who were never asked:** new owners are always asked at onboarding. Existing owners who were never asked see "not asked" and are asked the next time they open the app. The UI never pre-selects on or off, and a failed change is an error the owner can retry, never shown as on or off.
 
 These come after the core rebuild: the connector-suggestion card, `.md` memory import and the app's contacts permission step.
 
