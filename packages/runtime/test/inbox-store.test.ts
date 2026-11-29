@@ -14,9 +14,11 @@ describe('inbox facts', () => {
     const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('inbox-paging'));
     await runInDurableObject(stub, async (_instance, state) => {
       let now = 5_000;
-      const inbox = inboxStore(state.storage.sql, () => now);
+      const woke: number[] = [];
+      const inbox = inboxStore(state.storage.sql, () => now, seq => woke.push(seq));
       for (let n = 1; n <= 5; n += 1) expect(inbox.append(mail(n)).state).toBe('inserted');
       expect(inbox.append(mail(3))).toEqual({ state: 'duplicate', seq: 3 });
+      expect(woke).toEqual([1, 2, 3, 4, 5]);
       const first = inbox.listSince(0, 2);
       expect(first.facts.map(f => f.seq)).toEqual([1, 2]);
       expect(first).toMatchObject({ next: 2, remaining: 3 });

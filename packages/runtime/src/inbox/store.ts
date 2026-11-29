@@ -46,7 +46,9 @@ type Row = { seq: number; dedupe_key: string; occurred_at: number; received_at: 
 const searchText = (body: InboxFactBody): string | null =>
   body.kind === 'mail' ? [body.from, body.subject, body.first_lines, body.account].join('\n') : null;
 
-export const inboxStore = (sql: SqlStorage, now: () => number = Date.now): InboxPort => {
+// arrived is told after each new (not duplicate) fact: OwnerDO passes lane B's loopFactsArrived, whose merge window turns a
+// burst into one wake. Duplicates never wake anything.
+export const inboxStore = (sql: SqlStorage, now: () => number = Date.now, arrived?: (seq: number) => void): InboxPort => {
   applyInboxSchema(sql);
   const factOf = (row: Row): InboxFact | UnreadableFact => {
     const head = { seq: row.seq, dedupe_key: row.dedupe_key, occurred_at: row.occurred_at, received_at: row.received_at, age_ms: Math.max(0, now() - row.occurred_at), trace_id: row.trace_id };
@@ -67,6 +69,7 @@ export const inboxStore = (sql: SqlStorage, now: () => number = Date.now): Inbox
       ).one().seq;
       const indexed = searchText(input.body);
       if (indexed) sql.exec('INSERT INTO inbox_search (ref, kind, at, text) VALUES (?, ?, ?, ?)', `fact:${seq}`, input.body.kind, input.occurred_at, indexed);
+      arrived?.(seq);
       return { state: 'inserted', seq };
     },
     listSince(cursor, pageSize) {
