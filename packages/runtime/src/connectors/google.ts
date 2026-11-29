@@ -262,6 +262,11 @@ export type MailDelta = Readonly<{ state: 'delta'; history_id: string; added: re
   | Readonly<{ state: 'rebased'; history_id: string }>
   // More history than the page cap: the mailbox's current history id, to be read up to the older way.
   | Readonly<{ state: 'capped'; history_id: string }>;
+// One page of new mail for the inbox: every message added since the cursor, on any label but those in NOT_A_MAIL_FACT. Nothing is capped: next_page_token continues the same history read, and
+// history_id is the cursor once the last page is read. A cursor Google no longer knows is rebased; the sweep covers the gap.
+export type MailFactItem = MailItem & Readonly<{ labels: readonly string[]; history_id: string }>;
+export type MailFactsPage = Readonly<{ state: 'page'; items: readonly MailFactItem[]; next_page_token: string | null; history_id: string }>
+  | Readonly<{ state: 'rebased'; history_id: string }>;
 // What changed on one calendar since a sync token, in no time window. A recurring series is one change, its exceptions are
 // their own. An invalid token is re-based from the window start with no changes; a baseline past the page cap gives up.
 export type CalendarDeltaEvent = CalendarChange & Readonly<{ invite?: true; series?: true }>;
@@ -474,6 +479,7 @@ export type GoogleClient = Readonly<{
   newMail(since: number, limit: number): Promise<readonly MailItem[]>;
   // A null cursor starts from the mailbox's current history id.
   mailDelta?(startHistoryId: string | null, limit: number): Promise<MailDelta>;
+  mailFactsPage?(startHistoryId: string, pageToken?: string): Promise<MailFactsPage>;
   calendarDelta?(calendarId: string, syncToken: string | null, from: number): Promise<CalendarDelta>;
   searchMail(query: string, limit: number): Promise<readonly MailItem[]>;
   readThread(threadId: string, limit: number): Promise<readonly ThreadMessage[]>;
@@ -485,7 +491,7 @@ export type GoogleClient = Readonly<{
 // Single source for the connector-proxy allowlist: the runtime's vault client and the Supabase
 // connector-proxy Edge Function both build from this list, so a method added to GoogleClient but
 // missed here fails `satisfies` / the parity test instead of breaking live calls on Vault installs.
-export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts'] as const satisfies readonly (keyof GoogleClient)[];
+export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts'] as const satisfies readonly (keyof GoogleClient)[];
 export type GoogleMethod = (typeof GOOGLE_METHODS)[number];
 
 const b64urlDecode = (data: string): string => {
@@ -1083,6 +1089,35 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       const opened = added.slice(-limit);
       return { state: 'delta', history_id: historyId, added: await mailItems(opened.map(entry => entry.id)), labels, left_out: added.length - opened.length };
     },
+    async mailFactsPage(startHistoryId, pageToken) {
+      if (!/^\d{1,30}$/.test(startHistoryId) || (pageToken !== undefined && !validProviderToken(pageToken))) throw new Error('invalid Gmail history request');
+      const url = new URL('https://gmail.googleapis.com/gmail/v1/users/me/history');
+      url.search = new URLSearchParams([['startHistoryId', startHistoryId], ['maxResults', '100'], ['historyTypes', 'messageAdded'], ...(pageToken ? [['pageToken', pageToken] as [string, string]] : [])]).toString();
+      let data: Record<string, unknown>;
+      try { data = await call(url.toString(), { signal: AbortSignal.timeout(30_000) }); } catch (error) {
+        if (!(error instanceof GoogleError) || error.status !== 404 || pageToken) throw error;
+        const profile = await call('https://gmail.googleapis.com/gmail/v1/users/me/profile', { signal: AbortSignal.timeout(30_000) });
+        if (typeof profile.historyId !== 'string' || !/^\d{1,30}$/.test(profile.historyId)) throw new Error('invalid Gmail profile response');
+        return { state: 'rebased', history_id: profile.historyId };
+      }
+      if (typeof data.historyId !== 'string' || !/^\d{1,30}$/.test(data.historyId) || (data.history !== undefined && (!Array.isArray(data.history) || !data.history.every(validHistoryRecord))) || (data.nextPageToken !== undefined && !validProviderToken(data.nextPageToken))) throw new Error('invalid Gmail history response');
+      const added = newMailOf((data.history ?? []) as GmailHistoryRecord[]);
+      // Ten metadata reads at a time, so one page stays well inside Gmail's per-user rate. A message deleted since its
+      // history record answers 404: there is nothing to keep, so it is skipped rather than failing the page.
+      const items: MailFactItem[] = [];
+      for (let i = 0; i < added.length; i += 10) items.push(...(await Promise.all(added.slice(i, i + 10).map(async ({ message, history_id }): Promise<MailFactItem | null> => {
+        let found: { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
+        try { found = await call(`${GMAIL}/${message.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as typeof found; } catch (error) {
+          if (error instanceof GoogleError && error.status === 404) return null;
+          throw error;
+        }
+        const header = (name: string) => found.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
+        const labels = Array.isArray(found.labelIds) ? found.labelIds.filter((label): label is string => typeof label === 'string') : [...(message.labelIds ?? [])];
+        return { id: message.id, thread_id: found.threadId ?? message.threadId, from: header('From'), subject: header('Subject'), snippet: found.snippet ?? '', at: new Date(Number(found.internalDate ?? 0)).toISOString(), labels, history_id };
+      }))).filter((item): item is MailFactItem => item !== null));
+      // A message moved to spam or trash between the history record and this read is left out too.
+      return { state: 'page', items: items.filter(item => !item.labels.some(label => NOT_A_MAIL_FACT.includes(label))), next_page_token: (data.nextPageToken as string | undefined) ?? null, history_id: data.historyId };
+    },
     async calendarDelta(calendarId, syncToken, from) {
       if (!validGoogleId(calendarId) || (syncToken !== null && !validProviderToken(syncToken)) || !Number.isSafeInteger(from)) throw new Error('invalid Calendar delta request');
       const read = async (token: string | null): Promise<Readonly<{ events: GoogleEvent[]; syncToken: string }> | null> => {
@@ -1281,6 +1316,19 @@ const validHistoryRecord = (value: unknown): boolean => {
 };
 // Today's newMail scope: the inbox's primary tab. Sent mail, drafts, spam and the other tabs are not news.
 const NOT_NEWS = ['DRAFT', 'SENT', 'SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'];
+// The inbox writes every new mail as a fact except these (rulings: drop only Spam and Trash). No INBOX requirement: mail a
+// filter skipped past the inbox counts. Whether Drafts and Sent are facts is still open with the owner; this one constant
+// decides it for the push path and the backfill. Both stay readable by tool either way.
+export const NOT_A_MAIL_FACT: readonly string[] = ['SPAM', 'TRASH'];
+type HistoryRecordWithId = GmailHistoryRecord & Readonly<{ id?: string }>;
+export const newMailOf = (records: readonly HistoryRecordWithId[]): readonly Readonly<{ message: HistoryMessage; history_id: string }>[] => {
+  const added = new Map<string, Readonly<{ message: HistoryMessage; history_id: string }>>();
+  for (const record of records) for (const { message } of record.messagesAdded ?? []) {
+    if ((message.labelIds ?? []).some(label => NOT_A_MAIL_FACT.includes(label)) || added.has(message.id)) continue;
+    added.set(message.id, { message, history_id: typeof record.id === 'string' && /^\d{1,30}$/.test(record.id) ? record.id : '0' });
+  }
+  return [...added.values()];
+};
 // Label changes say what the owner did with a message: read it, archived it, starred it.
 const historyChanges = (records: readonly GmailHistoryRecord[]): Readonly<{ added: readonly HistoryMessage[]; labels: readonly MailLabelChange[] }> => {
   const added = new Map<string, HistoryMessage>();
