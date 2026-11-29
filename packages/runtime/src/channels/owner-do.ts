@@ -348,6 +348,7 @@ import type { LoopToolResult } from '../conversation/tool-loop';
 import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
 import { lifeModel } from '../memory/life-model';
+import { goalsFile, importClaims } from '../memory/life-model-import';
 import { loopJobs } from '../tasks/loop-jobs';
 import { oneLoopPass, quietEndsAt, type PassResult } from '../tasks/one-loop';
 import { runLease } from '../tasks/run-lease';
@@ -6873,7 +6874,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       jobs: loopJobs(storage.sql, Date.now), lease: loopLease, inbox: standInInbox, told: standInTold, life: lifeModel(storage.sql),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined); return { queued: true }; } },
       now: Date.now, zone: () => clock.timezone, localNow: at => localIso(at, clock.timezone),
-      goals: () => claimStore(storage.sql).claims().filter(claim => claim.kind === 'goal').slice(-12).map(claim => `- ${claim.text}`).join('\n'),
+      // The life model is the one store: claims come in once (keyed, so repeats change nothing) and goals are read from it.
+      goals: () => { const life = lifeModel(storage.sql); importClaims(life, memory.claims(), Date.now()); return goalsFile(life); },
       notes: () => notesSection(waldoNotesBook(storage.sql).read()),
       standingFacts: async () => [night ? (await night.prime(), nightLine(night.fact())) : '', proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
         finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),
