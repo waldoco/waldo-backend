@@ -92,6 +92,8 @@ These come after the core rebuild: the connector-suggestion card, `.md` memory i
   - iOS needs `NSLocationWhenInUseUsageDescription`. If background updates are turned on later, it also needs `NSLocationAlwaysAndWhenInUseUsageDescription` and the `location` background mode.
   - Android needs `ACCESS_COARSE_LOCATION`, plus `ACCESS_BACKGROUND_LOCATION` if background updates are used.
   - Send coarse places, not traces.
+- After any consent change, show only what a fresh `GET /app/v1/consent` says. A change that fails (a non-2xx answer, a timeout, or 409 `stale_epoch`) is an error the owner can retry. Never show it as "off" or "on".
+- A source in `never_asked` is shown as not asked. The UI copy does not pre-select or suggest on or off; what a never-asked owner sees is waiting on the owner's ruling.
 - Turning consent off stops collection. Delete removes what is held. Both are backend calls (section 6).
 
 ## 8. Open items
