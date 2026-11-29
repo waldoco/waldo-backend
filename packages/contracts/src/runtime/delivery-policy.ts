@@ -245,6 +245,7 @@ export const DELIVERY_POLICY: Readonly<Record<PushClass, DeliveryPolicyRow>> = {
 export const deliveryBudgetTierSchema = z.enum(['pro', 'pro_max']);
 export type DeliveryBudgetTier = z.infer<typeof deliveryBudgetTierSchema>;
 
+/** @deprecated the counted push budget is retired (one loop); nothing in the runtime reads it. Kept until no client imports it. */
 export const DAILY_PUSH_BUDGET: Readonly<Record<DeliveryBudgetTier, number>> = {
   pro: 3,
   pro_max: 5,
