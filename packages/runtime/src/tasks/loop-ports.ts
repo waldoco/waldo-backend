@@ -17,7 +17,7 @@ export type InboxFact = Readonly<{
 export type InboxPage = Readonly<{ facts: readonly InboxFact[]; next: string | null }>;
 export type InboxPort = Readonly<{
   // Every fact after the cursor, in arrival order, unfiltered; a long backlog comes in pages, never dropped.
-  since(cursor: string | null, limit: number): Promise<InboxPage>;
+  since(cursor: string | null, limit: number): Promise<InboxPage> | InboxPage;
 }>;
 
 export type ToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction' }>;

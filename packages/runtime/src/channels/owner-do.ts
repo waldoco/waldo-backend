@@ -1,3 +1,4 @@
+import PostalMime from 'postal-mime';
 import { appControlsRequest } from './app-controls';
 import { HEALTH_READ_TOOLS, healthSharedLately, loadedToolsBook, noteHealthShared, PHONE_TOOLS } from '../tools/loaded';
 import { deliveredLately } from './scheduled-run';
@@ -348,11 +349,15 @@ import type { LoopToolResult } from '../conversation/tool-loop';
 import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
 import { claimsLifeView } from '../memory/life-view';
+import { inboxStore } from '../inbox/store';
+import { loopInboxPort } from '../inbox/loop-port';
+import { inboundEmailFact } from '../ingress/email';
+import type { InboxFactInput } from '@waldo/contracts';
 import { onboardingArrived } from '../onboarding/core-set';
 import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps } from '../tasks/one-loop';
 import { runLease } from '../tasks/run-lease';
-import type { InboxPort, ToldTodayPort } from '../tasks/loop-ports';
+import type { ToldTodayPort } from '../tasks/loop-ports';
 
 const WEBHOOK_UPDATES = ['message', 'callback_query'];
 
@@ -608,6 +613,8 @@ const COMPACTION_PENDING_KEY = 'compaction_pending_v1';
 // The wake for pending compactions lands this long after it is armed, so the pass that asked for one finishes without
 // counting it as due, and the next pass takes it.
 const COMPACTION_WAKE_DELAY_MS = 2_000;
+
+export const ALARM_HEARTBEAT_KEY = 'alarm_heartbeat_v1';
 
 export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private readonly ownerBrowser: ReturnType<typeof ownerBrowserRuntime>;
@@ -3607,6 +3614,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // The work runs as one alarm pass, whose last re-arm is applied once it completes; a failed pass's re-arms are dropped,
   // and the next pass recomputes them from the persisted keys.
   override async alarm(): Promise<void> {
+    // The heartbeat the Cron fallback sweeper (ingress/sweeper.ts) reads to find owners whose alarm died.
+    this.ctx.storage.kv.put(ALARM_HEARTBEAT_KEY, Date.now());
     const kv = this.ctx.storage.kv, failed = kv.get<AlarmLane>(ALARM_FAILED_LANE_KEY), retryDue = kv.get<number>(ALARM_RETRY_DUE_KEY);
     const held = heldLane(retryDue, failed, Date.now());
     if (!held && retryDue !== undefined) kv.delete(ALARM_RETRY_DUE_KEY);
@@ -3646,6 +3655,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async loopFactsArrived(): Promise<void> {
     if (this.env.ONE_LOOP !== '1') return;
     await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived();
+  }
+  // ONE_LOOP: the inbox every writer appends to. Each new fact (never a duplicate) wakes the loop through its merge window.
+  private loopInbox() { return inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived()); }); }
+  // ONE_LOOP: the batch the ingress consumer and backfill deliver; returns how many were new.
+  async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
+    if (this.env.ONE_LOOP !== '1') return 0;
+    const inbox = this.loopInbox();
+    return inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
   }
   // ONE_LOOP: an owner's message fences a wake in flight; mail and health facts never do.
   private fenceWakeForOwner(): void { if (this.env.ONE_LOOP === '1') runLease(this.ctx.storage.sql, Date.now).fenceForOwner(); }
@@ -3963,7 +3980,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async admitAgentMail(doName: string, delivery: AgentMailDelivery): Promise<AgentMailAdmission | 'not_routed'> {
     if (!this.env.OWNER_DO || this.env.OWNER_DO.idFromName(doName).toString() !== this.ctx.id.toString()) return 'not_routed';
     const admitted = await agentMailInbox(this.ctx.storage).admit(delivery);
-    if (admitted === 'admitted') await this.rearmEveryWake();
+    if (admitted === 'admitted') {
+      await this.rearmEveryWake();
+      // ONE_LOOP: the brain also sees the message as an inbox fact; its body stays with the agent-mail store, read by tool.
+      if (this.env.ONE_LOOP === '1') {
+        const head = await PostalMime.parse(delivery.raw).catch(() => null);
+        this.loopInbox().append(inboundEmailFact({ handle: delivery.handle, messageId: delivery.messageId, from: delivery.from.join(', '), subject: head?.subject ?? '',
+          firstLines: (head?.text ?? '').trim().split('\n').slice(0, 3).join(' '), receivedAt: Date.now(), traceId: crypto.randomUUID().replaceAll('-', '') }));
+      }
+    }
     return admitted;
   }
   private readonly agentMailAttempts = new Set<string>();
@@ -6871,18 +6896,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       undoable: this.env.UNDOABLE_INWARD === '1', untold: wakeUntoldBook(storage.sql),
       made: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
     }) : null;
-    // ONE_LOOP: the loop book's due runs, each one plain run of the brain over the same context (tasks/one-loop.ts). Until
-    // ingress (InboxPort) and output (ToldTodayPort) land, stand-ins read the wake inbox and today's send outcomes.
-    const standInInbox: InboxPort = { async since(cursor, limit) {
-      const after = cursor === null ? 0 : Number(cursor);
-      const rows = wakeInbox.pending().filter(row => row.last_at > after).sort((a, b) => a.last_at - b.last_at);
-      const page = rows.slice(0, limit);
-      return { facts: page.map(row => ({ id: String(row.last_at), at: row.last_at, kind: row.kind === 'health' ? 'health' as const : 'other' as const, source: row.kind, summary: `${row.kind} changed (${row.count}×)` })), next: rows.length > limit ? String(page.at(-1)!.last_at) : null };
-    } };
+    // ONE_LOOP: the loop book's due runs, each one plain run of the brain over the same context (tasks/one-loop.ts). The inbox is
+    // lane A's store; until output (ToldTodayPort) lands, a stand-in reads today's send outcomes.
     const standInTold: ToldTodayPort = { async today() { return sendsToday(sendsDeps()).map(row => ({ at: row.at, surface: row.surface ?? 'unknown', words: `${row.kind}: ${row.outcome}`, kind: 'said' as const })); } };
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps | null = this.env.ONE_LOOP !== '1' ? null : {
-      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: standInInbox, told: standInTold, life: claimsLifeView(memory),
+      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql)), told: standInTold, life: claimsLifeView(memory),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined); return { queued: true }; } },
       now: Date.now, zone: () => clock.timezone, localNow: at => localIso(at, clock.timezone),
       notes: () => notesSection(waldoNotesBook(storage.sql).read()),

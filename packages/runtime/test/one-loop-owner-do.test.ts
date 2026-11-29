@@ -91,3 +91,18 @@ describe('ONE_LOOP through the owner object', () => {
     expect(outcome.hops.filter(row => row.hop === 'one_loop')).toHaveLength(0);
   });
 });
+
+describe('ONE_LOOP inbox from lane A', () => {
+  it('appendFacts stores each fact once and wakes the loop through the merge window', async () => {
+    const { inboundEmailFact } = await import('../src/ingress/email');
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-inbox')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const fact = inboundEmailFact({ handle: 'waldo', messageId: 'm-1', from: 'sam@example.com', subject: 'Offsite', firstLines: 'Dates?', receivedAt: NOW, traceId: 'trace00001' });
+      expect(await owner.appendFacts([fact, fact])).toBe(1);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const wakes = state.storage.sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed'").toArray();
+      expect(wakes).toHaveLength(1);
+    });
+  });
+});
