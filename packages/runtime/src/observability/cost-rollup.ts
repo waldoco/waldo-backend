@@ -61,7 +61,7 @@ export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow 
 };
 
 const SUMMED = ['calls', 'input', 'output', 'cached', 'cache_write', 'web_searches', 'browser_ms', 'sandbox_ms', 'broker_calls', 'usd'] as const;
-const sameBucket = (a: CostRollupRow, b: CostRollupRow) => a.day === b.day && a.kind === b.kind && a.model === b.model 
+const sameBucket = (a: CostRollupRow, b: CostRollupRow) => a.day === b.day && a.kind === b.kind && a.model === b.model
   // A row an earlier DO version left pending has no run_kind; it joins the bucket it would have joined before.
   && (a.run_kind === undefined || b.run_kind === undefined || a.run_kind === b.run_kind);
 
