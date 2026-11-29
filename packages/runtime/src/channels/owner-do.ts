@@ -3744,6 +3744,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await lane('mail', () => this.drainAgentMail(appWithTelegramCopy ? 'app' : channel, alarmEnd));
       await lane('jobs', () => this.drainJobs(channel, alarmEnd));
       if (oneLoop) await lane('loop', async () => {
+        // Like every app owner's scheduled job, the loop waits for a confirmed zone: its baseline is wall-clock time there.
+        if (channel === 'app' && !this.zoneSettled()) { await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, Date.now() + 60 * 60_000); return; }
         const { next } = await oneLoop();
         if (next === null) await this.ctx.storage.delete(LOOP_JOBS_DUE_KEY); else await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, next);
       });
@@ -3833,7 +3835,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         // ONE_LOOP: the loop book owns Waldo's own timed runs (the Brief, Check-in, Close and every follow-up), so the old
         // proactive kinds stand down and only one brain reaches out. The owner's own reminders and standing orders still fire.
         if (this.env.ONE_LOOP === '1') {
-          const heldForLoop = async (entry: ScheduleEntry) => { log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'schedule_entry', ms: 0, ok: true, code: 'held_one_loop' }); };
+          const heldForLoop = async (entry: ScheduleEntry) => { log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'schedule_entry', ms: 0, ok: true, code: 'held_one_loop', detail: 'held_one_loop' }); };
           executors = { ...executors, heartbeat: heldForLoop, pre_activity_spot: heldForLoop, brief: heldForLoop, patrol: heldForLoop };
         }
         // Watch upkeep reaches no responder, so it runs beside the owner jobs, not as one.
@@ -6896,7 +6898,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           return reply;
         } finally { wakeEnds.delete(trace); }
       },
-      record: row => log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `facts=${row.facts}` }),
+      record: row => log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}` }),
       newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     }) : null;
     // What's new: on the first wake of each release this owner's Waldo reads the team's announcements for its environment and

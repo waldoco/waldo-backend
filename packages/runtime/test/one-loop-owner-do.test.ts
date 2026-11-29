@@ -1,0 +1,93 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appSubjectFor } from '../src/channels/app-api';
+import { traceBook } from '../src/channels/harness';
+import { armHeartbeat, HEARTBEAT_ID } from '../src/channels/heartbeat';
+import { claimStore } from '../src/memory/claims';
+import { LOOP_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot';
+import { Scheduler } from '../src/scheduler/multiplexer';
+import { productionDeps } from '../src/seams/deps';
+import { loopJobs } from '../src/tasks/loop-jobs';
+import { ensureSchema } from '../src/tracer/schema';
+import { presenceAuthority } from './helpers/directory-presence';
+
+// The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
+// the old proactive kinds stand down, and the alarm re-arms for the loop book's next job.
+const model = vi.hoisted(() => ({ requests: [] as string[], reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
+vi.mock('../src/channels/telegram-turn', async load => {
+  const original = await load<typeof import('../src/channels/telegram-turn')>();
+  const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
+    const sent = JSON.stringify(request);
+    model.requests.push(sent);
+    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+  } };
+  return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
+});
+const { OwnerDO } = await import('../src/channels/owner-do');
+
+const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
+const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
+const NOW = Date.parse('2026-11-30T05:00:00Z');
+
+beforeEach(() => {
+  model.requests = [];
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
+    if (fn === 'owner_runtime_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string }; return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' }); }
+    if (fn === 'assert_channel_presence') return Response.json(true);
+    if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
+    if (fn === 'app_session_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string; p_session_hash: string }; return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 }); }
+    if (fn === 'health_context_read') return Response.json(null);
+    return new Response('unexpected', { status: 500 });
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+const drive = (name: string, oneLoop: boolean) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+  claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+  state.storage.kv.put('do_name', name);
+  state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+  state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+  await armHeartbeat(new Scheduler(state.storage.sql, state.storage, productionDeps()), NOW - 60 * 60_000);
+  loopJobs(state.storage.sql, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
+  await state.storage.put(LOOP_JOBS_DUE_KEY, NOW - 1_000);
+  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...(oneLoop ? { ONE_LOOP: '1' } : {}) });
+  try {
+    await state.storage.deleteAlarm();
+    await owner.alarm();
+    return {
+      alarm: await state.storage.getAlarm(),
+      loopDue: await state.storage.get<number>(LOOP_JOBS_DUE_KEY),
+      job: loopJobs(state.storage.sql, Date.now).get('follow_up:seed:0'),
+      nextBaseline: loopJobs(state.storage.sql, Date.now).get('baseline:brief:2026-11-30'),
+      hops: state.storage.sql.exec<{ hop: string; note: string | null }>("SELECT hop, note FROM trace_log WHERE hop IN ('one_loop', 'schedule_entry')").toArray(),
+      heartbeatRuns: state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?', HEARTBEAT_ID).one().n,
+    };
+  } finally { await state.storage.deleteAlarm(); }
+});
+
+describe('ONE_LOOP through the owner object', () => {
+  it('runs the due loop job once over the run context, stands the old look down, and re-arms for the next job', async () => {
+    const outcome = await drive('one-loop-on', true);
+    const loopRuns = model.requests.filter(text => text.includes('This run: Check whether the deck went out.'));
+    expect(loopRuns).toHaveLength(1);
+    expect(loopRuns[0]).toContain('New since the last run');
+    expect(outcome.job).toMatchObject({ status: 'done' });
+    expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
+    expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'held_one_loop' });
+    expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse('2026-11-30T07:30:00Z') });
+    expect(outcome.loopDue).toBe(Date.parse('2026-11-30T07:30:00Z'));
+    expect(outcome.alarm).not.toBeNull();
+    expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse('2026-11-30T07:30:00Z'));
+  });
+  it('with the switch off, the loop book is never read', async () => {
+    const outcome = await drive('one-loop-off', false);
+    expect(model.requests.filter(text => text.includes('This run:'))).toHaveLength(0);
+    expect(outcome.job).toMatchObject({ status: 'armed' });
+    expect(outcome.hops.filter(row => row.hop === 'one_loop')).toHaveLength(0);
+  });
+});
