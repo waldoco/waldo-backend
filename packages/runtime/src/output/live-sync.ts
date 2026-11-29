@@ -26,6 +26,12 @@ export type LiveSyncHost = Readonly<{
   now(): number;
 }>;
 export type SyncRoute = 'socket' | 'push' | 'coalesced' | 'none';
+// A suspended iOS app can leave its TCP connection open, so a send that succeeds proves nothing. A socket counts as live only
+// if the app pinged (or connected) within this window; the app pings every 30 s while in the foreground.
+export const SOCKET_LIVE_MS = 90_000;
+type Seen = Readonly<{ seenAt: number }>;
+const seen = (ws: WebSocket, at: number) => { try { ws.serializeAttachment({ seenAt: at } satisfies Seen); } catch { /* closed */ } };
+const seenAt = (ws: WebSocket): number => { try { return (ws.deserializeAttachment() as Seen | null)?.seenAt ?? 0; } catch { return 0; } };
 
 const send = (ws: WebSocket, message: AppSyncServerMessageV1): boolean => {
   try { ws.send(JSON.stringify(message)); return true; } catch { return false; }
@@ -51,6 +57,7 @@ export const liveSync = (host: LiveSyncHost) => {
       const pair = new WebSocketPair();
       const [client, server] = [pair[0], pair[1]];
       host.accept(server);
+      seen(server, host.now());
       send(server, { type: 'hello', handshake: appSyncHandshake(contractHeader, host.now()) });
       return new Response(null, { status: 101, webSocket: client });
     },
@@ -61,18 +68,20 @@ export const liveSync = (host: LiveSyncHost) => {
       try { parsed = JSON.parse(raw); } catch { return; }
       const message = appSyncClientMessageV1Schema.safeParse(parsed);
       if (!message.success) return;
+      seen(ws, host.now());
       if (message.data.type === 'ping') send(ws, { type: 'pong', at: host.now() });
     },
     // OwnerDO.webSocketClose delegates here.
     close(ws: WebSocket, code: number): void { try { ws.close(code === 1005 || code === 1006 ? 1000 : code, 'closed'); } catch { /* already closed */ } },
-    // Something the app shows changed. Sent over every open socket; with none open, a silent push (rate-limited, coalesced).
+    // Something the app shows changed. Sent over every open socket; unless one of them is live, a silent push too
+    // (rate-limited, coalesced).
     async requestSync(topics: readonly AppSyncTopicV1[]): Promise<SyncRoute> {
       if (!topics.length) return 'none';
       const waiting = pending();
       const merged = [...new Set([...(waiting?.topics ?? []), ...topics])].sort() as AppSyncTopicV1[];
       const seq = nextSeq();
-      const delivered = host.sockets().filter(ws => send(ws, { type: 'sync', topics: merged, at: host.now(), seq })).length;
-      if (delivered) { host.kv.delete(PENDING_KEY); return 'socket'; }
+      const live = host.sockets().filter(ws => send(ws, { type: 'sync', topics: merged, at: host.now(), seq }) && host.now() - seenAt(ws) <= SOCKET_LIVE_MS).length;
+      if (live) { host.kv.delete(PENDING_KEY); return 'socket'; }
       return pushNow(merged, seq);
     },
     // When a coalesced push may go: the owner object arms its alarm for this and calls flush then.

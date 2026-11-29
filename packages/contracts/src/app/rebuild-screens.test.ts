@@ -13,7 +13,7 @@ describe('activity log contract', () => {
   it('accepts did, said and declined items and a page', () => {
     expect(appActivityItemV1Schema.safeParse(item).success).toBe(true);
     expect(appActivityItemV1Schema.safeParse({ ...item, kind: 'said', surface: 'whatsapp', undo: null, reason: null }).success).toBe(true);
-    expect(appActivityPageV1Schema.safeParse({ items: [item], next_before: T - 1 }).success).toBe(true);
+    expect(appActivityPageV1Schema.safeParse({ items: [item], next_cursor: 'c1' }).success).toBe(true);
   });
   it.each([
     ['a declined item with no reason', { ...item, kind: 'declined', undo: null, reason: null }],

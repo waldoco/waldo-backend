@@ -19,7 +19,7 @@ export type ToldKind = (typeof TOLD_KINDS)[number];
 const WALDO_KINDS: ReadonlySet<ToldKind> = new Set(['said', 'did', 'declined']);
 
 export type ToldRow = Readonly<{
-  id: string; at: number; surface: ToldSurface | null; actor: 'waldo' | 'owner'; kind: ToldKind; text: string;
+  seq: number; id: string; at: number; surface: ToldSurface | null; actor: 'waldo' | 'owner'; kind: ToldKind; text: string;
   refersTo: string | null; providerIds: readonly string[]; reason: string | null; undoRef: string | null; undoUntil: number | null; runId: string | null;
 }>;
 
@@ -52,9 +52,9 @@ const DDL = [
 
 export const ensureToldToday = (sql: Sql): void => { for (const statement of DDL) sql.exec(statement); };
 
-type Raw = { id: string; at: number; surface: ToldSurface | null; actor: 'waldo' | 'owner'; kind: ToldKind; text: string; refers_to: string | null;
+type Raw = { seq: number; id: string; at: number; surface: ToldSurface | null; actor: 'waldo' | 'owner'; kind: ToldKind; text: string; refers_to: string | null;
   provider_ids: string; reason: string | null; undo_ref: string | null; undo_until: number | null; run_id: string | null };
-const row = (raw: Raw): ToldRow => ({ id: raw.id, at: raw.at, surface: raw.surface, actor: raw.actor, kind: raw.kind, text: raw.text, refersTo: raw.refers_to,
+const row = (raw: Raw): ToldRow => ({ seq: raw.seq, id: raw.id, at: raw.at, surface: raw.surface, actor: raw.actor, kind: raw.kind, text: raw.text, refersTo: raw.refers_to,
   providerIds: JSON.parse(raw.provider_ids) as string[], reason: raw.reason, undoRef: raw.undo_ref, undoUntil: raw.undo_until, runId: raw.run_id });
 const bounded = (text: string): string => text.length > TOLD_TEXT_MAX ? `${text.slice(0, TOLD_TEXT_MAX)}…` : text;
 
@@ -65,8 +65,9 @@ export type WaldoEntry = Readonly<{ id: string; at: number; surface: ToldSurface
 export type OwnerEntry = Readonly<{ id: string; at: number; surface: ToldSurface; kind: 'reply' | 'reaction' | 'edit' | 'undo'; text: string;
   refersTo?: Readonly<{ toldId: string }> | Readonly<{ providerId: string }> }>;
 
-// The port session B wires into the run context and the outbox; ingress uses recordOwner.
-export type ToldTodayPort = Readonly<{
+// The store the owner object holds; the outbox and the brain write it, ingress uses recordOwner. loopToldToday (below) adapts it
+// to the loop's ToldTodayStore.
+export type ToldTodayStore = Readonly<{
   recordWaldo(entry: WaldoEntry): boolean;
   recordOwner(entry: OwnerEntry): boolean;
   readDay(now: number, timezone: string): readonly ToldRow[];
@@ -76,9 +77,9 @@ export type ToldTodayPort = Readonly<{
   prune(now: number): number;
 }>;
 
-export const toldToday = (sql: Sql): ToldTodayPort => {
+export const toldToday = (sql: Sql): ToldTodayStore => {
   ensureToldToday(sql);
-  const insert = (entry: Omit<ToldRow, 'providerIds'> & { providerIds: readonly string[] }): boolean => {
+  const insert = (entry: Omit<ToldRow, 'providerIds' | 'seq'> & { providerIds: readonly string[] }): boolean => {
     if (!Number.isSafeInteger(entry.at) || entry.at <= 0) throw new Error('told-today entry needs a time');
     if (!entry.id) throw new Error('told-today entry needs an id');
     // Keyed by the caller's id, so a settlement replayed after a restart writes once. Checked first: workerd counts a conflicting
@@ -163,3 +164,15 @@ export const feedbackOn = (rows: readonly ToldRow[], now: number): readonly Mess
       ignored: sent.kind === 'said' && !spokeAfter && now - sent.at >= IGNORED_AFTER_MS };
   });
 };
+
+// The loop's read port (tasks/loop-ports.ts on the loop branch): today's rows as the loop's ToldEntry shape. Kept structural so
+// neither branch imports the other.
+export type LoopToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction' }>;
+const LOOP_KIND: Readonly<Record<ToldKind, LoopToldEntry['kind']>> = { said: 'said', did: 'did', declined: 'did', reply: 'owner_replied', edit: 'owner_replied', undo: 'owner_replied', reaction: 'reaction' };
+export const loopToldToday = (store: ToldTodayStore) => ({
+  async today(zone: string, now: number): Promise<readonly LoopToldEntry[]> {
+    return store.readDay(now, zone).map(entry => ({ at: entry.at, surface: entry.surface ?? 'none', kind: LOOP_KIND[entry.kind],
+      words: entry.kind === 'declined' ? `chose not to: ${entry.text}${entry.reason ? ` because ${entry.reason}` : ''}`
+        : entry.kind === 'edit' ? `edited to: ${entry.text}` : entry.kind === 'undo' ? 'undid it' : entry.text }));
+  },
+});

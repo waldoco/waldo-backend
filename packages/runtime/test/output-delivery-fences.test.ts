@@ -50,3 +50,12 @@ describe('legacy gates under ONE_LOOP', () => {
     expect(proactiveGate({ ...base, proactivity: { quiet_start: '11:00', quiet_end: '13:00', volume: 'normal' } })).toEqual({ open: false, reason: 'quiet_hours' });
   });
 });
+
+describe('once-ever classes under ONE_LOOP', () => {
+  it('a lifetime class already sent stays dropped: dedupe, not volume', () => {
+    const candidate = { event_id: 'e', trigger: 'constellation_first', push_class: 'constellation_first' } as never;
+    expect(computeAdmission({ candidate, classState: { constellation_first: { count: 1, last_sent_at: NOW - 1 } } as never, countedSends: 0, now: NOW, oneLoop: true }))
+      .toMatchObject({ verdict: 'drop', reason: 'once_ever_already_sent' });
+    expect(computeAdmission({ candidate, classState: {} as never, countedSends: 0, now: NOW, oneLoop: true }).verdict).toBe('send');
+  });
+});

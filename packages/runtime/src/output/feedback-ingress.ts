@@ -3,7 +3,7 @@ import { STANDARD_REACTION_EMOJI } from '../channels/reactions';
 import type { OwnerEntry } from './told-today';
 
 // What the owner did about one of Waldo's messages, from each surface, as told-today owner entries. Ingress (session A's queue
-// consumer) calls these after the webhook's signature is verified and writes the result with ToldTodayPort.recordOwner; nothing
+// consumer) calls these after the webhook's signature is verified and writes the result with ToldTodayStore.recordOwner; nothing
 // here trusts an unverified payload or decides what the reaction means. The weekly review reads them as feedback.
 
 export type WhatsAppReaction = Readonly<{ id: string; at: number; from: string; targetProviderId: string; emoji: string | null }>;

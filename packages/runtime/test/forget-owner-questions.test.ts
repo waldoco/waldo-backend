@@ -63,8 +63,19 @@ describe('activity log page', () => {
       told.recordOwner({ id: 'r', at: T + 4, surface: 'whatsapp', kind: 'reaction', text: '👍', refersTo: { providerId: 'wamid.1' } });
       const page = activityPage(told.since(T), T + 10);
       expect(page.items.map(i => [i.id, i.kind, i.undo?.token ?? null, i.feedback.reactions])).toEqual([['n', 'declined', null, []], ['x', 'did', null, []], ['d', 'did', 'u-d', []], ['s', 'said', null, ['👍']]]);
-      expect(page.next_before).toBeNull();
-      expect(activityPage(told.since(T), T + 10, T + 2).items.map(i => i.id)).toEqual(['d', 's']);
+      expect(page.next_cursor).toBeNull();
+    });
+  });
+  it('pages by (time, seq): rows written at the same instant are neither skipped nor repeated at a page boundary', async () => {
+    await inDo('activity-cursor', state => {
+      const told = toldToday(state.storage.sql);
+      for (let i = 0; i < 60; i += 1) told.recordWaldo({ id: `same:${i}`, at: T, surface: 'app', kind: 'said', text: `m${i}` });
+      const first = activityPage(told.since(T), T + 1);
+      expect(first.items).toHaveLength(50);
+      const second = activityPage(told.since(T), T + 1, first.next_cursor!);
+      expect(second.next_cursor).toBeNull();
+      expect(new Set([...first.items, ...second.items].map(i => i.id)).size).toBe(60);
+      expect(() => activityPage(told.since(T), T + 1, 'garbage')).toThrow('cursor');
     });
   });
 });

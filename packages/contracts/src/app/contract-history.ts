@@ -5,16 +5,20 @@ import { APP_AUTONOMY_CONTRACT_REVISION } from './autonomy';
 import { APP_CARDS_CONTRACT_REVISION } from './cards';
 import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_HEALTH_CHART_REVISION } from './core';
 import { HEALTH_PASSIVE_LOAD_REVISION_V1 } from './health-ingest';
+import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION } from './controls';
+import { APP_ONBOARDING_SETUP_GOAL_REVISION_V1 } from './onboarding';
 import { APP_SCREENS_CONTRACT_REVISION } from './screens';
 import { appContractHeaderV1Schema } from './core';
 import type { AppContractStandingV1, AppSyncHandshakeV1 } from './sync';
 import { APP_SYNC_CONTRACT_REVISION } from './sync';
 
-// What this backend serves for each app contract, and what each revision added, taken from the revision notes beside each
+// What this backend serves for each app contract (every name a route reads; a runtime test keeps this list whole), and what
+// each revision added, taken from the revision notes beside each
 // constant. A revision whose note was never written is null: the handshake says the shape is unknown rather than inventing it.
 export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
   health: HEALTH_PASSIVE_LOAD_REVISION_V1, chat: APP_CHAT_HEALTH_CHART_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
+  controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_SETUP_GOAL_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
 };
 

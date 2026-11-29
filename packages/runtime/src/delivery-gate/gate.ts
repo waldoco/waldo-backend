@@ -47,6 +47,11 @@ export function computeAdmission(input: GateDecisionInput): Admission {
   }
 
   if (input.oneLoop) {
+    // A once-ever class is dedupe, not volume: it stays sent once.
+    const once = input.classState[candidate.push_class];
+    if (policy.cap_scope === 'lifetime' && policy.daily_cap !== null && (once?.count ?? 0) >= policy.daily_cap) {
+      return dropAdmission(candidate.push_class, policy, candidate.expires_at ?? null, 'once_ever_already_sent');
+    }
     return { verdict: 'send', reason: null, channels: channelsFor(policy), collapse_id: collapseIdFor(candidate.push_class, candidate.event_id),
       budget_charged: false, stamped: stamp(candidate.push_class, policy, candidate.expires_at ?? null) };
   }

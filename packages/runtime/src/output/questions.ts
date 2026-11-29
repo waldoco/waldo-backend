@@ -1,4 +1,4 @@
-import type { ToldSurface, ToldTodayPort } from './told-today';
+import type { ToldSurface, ToldTodayStore } from './told-today';
 
 // Questions Waldo asks mid-run (ruling 20): the run records the question and what it is waiting in, the owner answers on any
 // surface, and the first answer resumes that same run. A task worker's run waits as a task job in awaiting_owner and resumes from
@@ -94,12 +94,12 @@ export type OwnerQuestions = ReturnType<typeof ownerQuestions>;
 // The answer path every surface calls (app card, a WhatsApp or iMessage reply the brain matched to the question). The answer is
 // stored and told (as the owner's reply to the question's told row) in the caller's transaction, then the run is resumed once.
 // ResumePort must be durable (enqueue the job's resume or the brain's next event), so a crash after the store still resumes.
-export const askQuestion = (deps: Readonly<{ questions: OwnerQuestions; told: ToldTodayPort }>, input: Parameters<OwnerQuestions['ask']>[0] & Readonly<{ surface: ToldSurface | null }>): QuestionRow => {
+export const askQuestion = (deps: Readonly<{ questions: OwnerQuestions; told: ToldTodayStore }>, input: Parameters<OwnerQuestions['ask']>[0] & Readonly<{ surface: ToldSurface | null }>): QuestionRow => {
   const row = deps.questions.ask(input);
   deps.told.recordWaldo({ id: `question:${row.id}`, at: row.askedAt, surface: input.surface, kind: 'said', text: row.question });
   return row;
 };
-export const answerQuestion = async (deps: Readonly<{ questions: OwnerQuestions; told: ToldTodayPort; resume: ResumePort; transaction<T>(work: () => T): T }>,
+export const answerQuestion = async (deps: Readonly<{ questions: OwnerQuestions; told: ToldTodayStore; resume: ResumePort; transaction<T>(work: () => T): T }>,
   input: Readonly<{ id: string; answer: QuestionAnswer; at: number; surface: ToldSurface }>): Promise<AnswerOutcome['state']> => {
   const outcome = deps.transaction(() => {
     const answered = deps.questions.answer(input.id, input.answer, input.at, input.surface);

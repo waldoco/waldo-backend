@@ -23,8 +23,8 @@ export const appActivityItemV1Schema = z.strictObject({
   .refine(item => item.kind === 'did' || item.undo === null, { error: 'only an action can be undone', path: ['undo'] });
 export const appActivityPageV1Schema = z.strictObject({
   items: z.array(appActivityItemV1Schema).max(APP_ACTIVITY_PAGE_MAX_V1),
-  // Pass back as ?before= for the next page; null at the end of what is kept (eight days).
-  next_before: epochMsV1Schema.nullable(),
+  // Opaque: pass back as ?cursor= for the next page; null at the end of what is kept (eight days).
+  next_cursor: z.string().min(1).max(200).nullable(),
 });
 export const appActivityUndoRequestV1Schema = z.strictObject({ token: z.string().min(1).max(200), request_id: z.uuid() });
 export const appActivityUndoResultV1Schema = z.strictObject({ state: z.enum(['undone', 'expired', 'unknown', 'not_found']) });

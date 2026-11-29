@@ -3,7 +3,11 @@ import { factAge, liveSync, SILENT_PUSH_DAILY_MAX, SILENT_PUSH_MIN_INTERVAL_MS, 
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
 const memoryKv = () => { const data = new Map<string, unknown>(); return { get: <V,>(k: string) => data.get(k) as V | undefined, put: (k: string, v: unknown) => { data.set(k, v); }, delete: (k: string) => data.delete(k) }; };
-const fakeSocket = (fails = false) => { const sent: unknown[] = []; return { sent, ws: { send: (m: string) => { if (fails) throw new Error('closed'); sent.push(JSON.parse(m)); }, close: vi.fn() } as unknown as WebSocket }; };
+const fakeSocket = (fails = false, seenAt: number | null = T) => {
+  const sent: unknown[] = []; let attachment: unknown = seenAt === null ? null : { seenAt };
+  return { sent, ws: { send: (m: string) => { if (fails) throw new Error('closed'); sent.push(JSON.parse(m)); }, close: vi.fn(),
+    serializeAttachment: (value: unknown) => { attachment = value; }, deserializeAttachment: () => attachment } as unknown as WebSocket };
+};
 const host = (sockets: WebSocket[], push = vi.fn(async (_topics: readonly string[], _seq: number): Promise<SilentPushResult> => 'sent')) => {
   let now = T;
   const h: Omit<LiveSyncHost, 'accept'> & { accept(ws: WebSocket): void; push: typeof push; at(ms: number): void } = { kv: memoryKv(), accept: vi.fn(), sockets: () => sockets, silentPush: push, now: () => now, push, at: (ms) => { now = ms; } };
@@ -31,6 +35,13 @@ describe('live sync', () => {
   it('a socket that throws on send counts as closed and the sync falls back to push', async () => {
     const dead = fakeSocket(true), h = host([dead.ws]);
     expect(await liveSync(h).requestSync(['today'])).toBe('push');
+  });
+  it('a socket with no ping in the live window (a suspended app) still gets the sync, and a silent push goes too; a ping makes it live', async () => {
+    const stale = fakeSocket(false, T - 91_000), h = host([stale.ws]), sync = liveSync(h);
+    expect(await sync.requestSync(['chat'])).toBe('push');
+    expect(stale.sent).toHaveLength(1);
+    sync.message(stale.ws, JSON.stringify({ type: 'ping' }));
+    expect(await sync.requestSync(['chat'])).toBe('socket');
   });
   it('answers ping with pong and ignores anything malformed', () => {
     const a = fakeSocket(), sync = liveSync(host([a.ws]));
