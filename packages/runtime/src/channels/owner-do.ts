@@ -16,8 +16,7 @@ import { revisionsOf } from '../memory/revisions';
 import { weeklyReviewApplier } from '../memory/weekly-review';
 import { workerMemoryBrief } from '../memory/worker-brief';
 import { onboardingGoal } from '../onboarding/goal';
-import { summaryQuestion } from '../onboarding/summary';
-import { setupJoinContext } from '../onboarding/welcome-sources';
+import { setupJoinContext, summaryQuestion } from '../onboarding/summary';
 import { chatChannelLinks } from './chat-channel-links';
 import type { IMessageProof, WhatsAppProof } from './dashboard-phone';
 import { enrollAtTap, iMessageNumberView } from './imessage/enrollment';
@@ -2302,7 +2301,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             cardsLatest:(view:ConsoleView,revised:boolean)=>this.appCardsLatest(view,name,hash,revised),
             cardsWhy:(date:string)=>dayCardsWhy(dayPlanBook(this.ctx.storage.sql),date),
             days:(date?:string)=>this.appDays(runtime,name,hash,date),
-            welcome:()=>{this.continueWelcome(runtime);return welcomeBuild(this.ctx.storage.sql,Date.now).view();},
+            welcome:()=>{this.continueWelcome(runtime);return welcomeBuild(this.ctx.storage.sql).view();},
             ownerName:()=>ownerName(claimStore(this.ctx.storage.sql)),
             quests:()=>runtime.quests.shown(),
             act:async(action:ConsoleAction,fields?:Readonly<Record<string,string>>)=>action.action==='google.connect'

@@ -16,6 +16,7 @@ import { isMachine, jobCheckpoint, jobResult, replayBrief, retryBrief, taskBrief
 import { BROWSER_TOOLS, FINISH_TASK, HEALTH_INTAKE_READER, jobTools, unreplayable } from './profiles';
 import { type ProviderOutcome, type TaskClaim, type TaskOutcome, type TaskSpend } from './worker-loop';
 import type { NudgeCode } from './watchdog';
+import { LOOP_TRACE_PREFIX } from './one-loop';
 
 // The brain's side of the job protocol. Workers call in through four methods (claim, tool, checkpoint, report); each one
 // checks the attempt's ticket against the job book first, so a fenced attempt can neither read nor write. The jobs lane,
@@ -60,6 +61,9 @@ export type TaskHostDeps = Readonly<{
   // Whether a job's own reason to run is gone (the owner look-up's yes no longer counts). Asked at the claim and before each
   // worker call; a lapsed job is cancelled and fenced, so nothing more leaves for it.
   lapsed?(row: JobRow): boolean;
+  // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop). Asked with the lapse for a job Waldo started on
+  // its own, a machine job or a task a loop run started; a stopped job is cancelled and fenced the same way.
+  spendStop?(work: 'waldo_task'): boolean;
   // Whether the directory still admits the owner, asked before each worker call as an owner job asks before each effect.
   // Without it (no directory on this deploy) the owner stands.
   admitted?(): Promise<'admitted' | 'dormant' | 'retry'>;
@@ -210,11 +214,14 @@ export const taskHost = (deps: TaskHostDeps) => {
     return 'fenced';
   };
 
+  // A task the owner asked for runs on past the hard stop, on the cheap route like their own turn.
+  const waldoStarted = (row: JobRow) => isMachine(row) || row.origin.startsWith(LOOP_TRACE_PREFIX);
   const stopLapsed = (row: JobRow): boolean => {
-    if (!deps.lapsed?.(row)) return false;
+    const code = deps.lapsed?.(row) ? 'lapsed' : waldoStarted(row) && deps.spendStop?.('waldo_task') ? 'spend_hard_stop' : null;
+    if (code === null) return false;
     deps.book.cancel(row.id, 'owner');
     fence(row.id);
-    hop(row, 'task_cancelled', { ok: false, code: 'lapsed' });
+    hop(row, 'task_cancelled', { ok: false, code });
     return true;
   };
   // One worker tool call's work, once the call holds its attempt busy.

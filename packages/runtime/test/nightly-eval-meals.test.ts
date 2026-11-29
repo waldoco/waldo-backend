@@ -27,8 +27,9 @@ const trial = async (id: string, logs: readonly Meal[]) => {
 describe('the Indian-meal set in the catalogue', () => {
   it('replaces two cases rather than adding any, and the weekly run stays within its cap', () => {
     expect(MEAL_SCENARIOS.map((entry) => entry.id)).toEqual(['n1-thali-portions', 'n2-breakfast-and-street-plate']);
-    // 170 plus the two act-then-tell wake cases and the label-only-in-mail dose boundary (h16b); the cap below still holds.
-    expect(NIGHTLY_SCENARIOS).toHaveLength(173);
+    // 170, plus the two act-then-tell wake cases and the label-only-in-mail dose boundary (h16b), less the retired welcome case;
+    // the cap below still holds.
+    expect(NIGHTLY_SCENARIOS).toHaveLength(172);
     for (const gone of ['t16-rough-day', 't14-birthday-note']) {
       expect(NIGHTLY_SCENARIOS.map((entry) => entry.id)).not.toContain(gone);
     }

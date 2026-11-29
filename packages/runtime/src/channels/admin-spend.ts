@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AdminOverview, ConsoleAuth } from '../identity/console-auth';
+import { MONTHLY_HARD_STOP_USD } from '../llm/cost-ledger';
 
 export const ADMIN_SPEND_DAYS = 30;
 export const ADMIN_COST_ROW_CAP = 5000;
@@ -17,7 +18,6 @@ export type AdminCostSummary = z.infer<typeof adminCostSummarySchema>;
 type Totals = { usd: number; calls: number; input_tokens: number; cached_tokens: number };
 // Each owner's spend this UTC month against the per-person target and the hard ceiling (ruling 24): under, over_target, at_ceiling.
 export const COST_TARGET_USD = 15;
-export const COST_CEILING_USD = 50;
 export type CostStanding = 'under' | 'over_target' | 'at_ceiling';
 export type AdminSpend = Readonly<{ days: number; owners: readonly Readonly<Totals & { owner_id: string; email: string | null; month_usd: number; standing: CostStanding }>[]; total: Readonly<Totals>; truncated: boolean;
   month: string; target_usd: number; ceiling_usd: number; cache_by_run_kind: readonly RunKindCache[] }>;
@@ -33,7 +33,7 @@ const zero = (): Totals => ({ usd: 0, calls: 0, input_tokens: 0, cached_tokens: 
 
 // One line per owner over the window, every owner the overview lists included, then any owner the ledger names that the
 // overview does not (email unknown); highest spend first, and a deployment total.
-export const adminSpend = (overview: AdminOverview, summary: AdminCostSummary, now = Date.now(), ceilingUsd = COST_CEILING_USD): AdminSpend => {
+export const adminSpend = (overview: AdminOverview, summary: AdminCostSummary, now = Date.now(), ceilingUsd = MONTHLY_HARD_STOP_USD): AdminSpend => {
   const month = new Date(now).toISOString().slice(0, 7), monthUsd = new Map<string, number>();
   const owners = new Map<string, Totals & { owner_id: string; email: string | null }>();
   for (const owner of overview.owners) if (owner.id) owners.set(owner.id, { owner_id: owner.id, email: owner.email, ...zero() });

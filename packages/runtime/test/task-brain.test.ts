@@ -48,6 +48,10 @@ type Harness = Readonly<{
   topics: string[];
   // Whether a job's own reason to run is gone.
   lapse: { now: boolean };
+  // Whether the monthly hard stop holds Waldo's own work.
+  stopped: { now: boolean };
+  // A job started by `origin`, its attempt begun.
+  ticketFrom(origin: string): TaskTicket;
 }>;
 let seq = 0;
 const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
@@ -66,6 +70,7 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     const admission: Harness['admission'] = { now: 'admitted' };
     const topics: string[] = [];
     const lapse = { now: false };
+    const stopped = { now: false };
     const handlers = [
       { name: 'search_communication', description: 'Search mail.', schema: z.object({ query: z.string() }), trigger_allowlist: allowlist('search_communication'), autonomy_gated: false, mutates_state: false,
         async handle(_args: unknown, ctx: ToolDispatcherContext) { ran.push('search_communication'); return { ok: true as const, data: await (handler.search?.(ctx) ?? { hits: 2 }), source_taint: 'external' as const }; } },
@@ -80,14 +85,15 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
       releaseBrowser: scope => { released.push(scope); }, log: entry => { log.push(entry); }, spend: () => { if (spend === 'throws') throw new Error('no runtime for the task channel'); return spend; }, wake: async () => undefined, withdrawCards: runRef => { withdrawn.push(runRef); },
       providerHealth: health,
       admitted: async () => { if (admission.waiting) await admission.waiting; if (admission.now === 'throws') throw new Error('directory unreachable'); return admission.now; },
-      heldTopics: () => topics, lapsed: () => lapse.now,
+      heldTopics: () => topics, lapsed: () => lapse.now, spendStop: () => stopped.now,
       replayApproval: async () => { throw new Error('no approval replays in this harness'); },
     });
-    const ticket = (profile: 'reader' | 'errand' = 'reader') => {
-      const { job } = book.create({ kind: 'task', profile, idempotencyKey: `k${n += 1}`, origin: 'tg-1', surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
+    const ticketFrom = (origin: string, profile: 'reader' | 'errand' = 'reader') => {
+      const { job } = book.create({ kind: 'task', profile, idempotencyKey: `k${n += 1}`, origin, surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
       return book.startAttempt(job.id)!;
     };
-    return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, setSpend: next => { spend = next; }, hold, handler, health, admission, topics, lapse });
+    const ticket = (profile: 'reader' | 'errand' = 'reader') => ticketFrom('tg-1', profile);
+    return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, setSpend: next => { spend = next; }, hold, handler, health, admission, topics, lapse, stopped, ticketFrom: origin => ticketFrom(origin) });
   });
 
 describe('the task brain host', () => {
@@ -806,6 +812,23 @@ describe('the task brain host', () => {
       release();
       expect(await slow).toBe('fenced');
       expect(book.get(t1.jobId)).toMatchObject({ status: 'running', attempt: 2, crashes: 1 });
+    });
+  });
+
+  it('at the monthly hard stop a machine job and a task a loop run started are cancelled and fenced; a task the owner asked for runs', async () => {
+    await withHost(async ({ host, ticket, ticketFrom, book, ran, log, stopped }) => {
+      const running = ticketFrom('loop_a1');
+      await host.claim(running);
+      stopped.now = true;
+      expect(await host.tool(running, call('search_communication'), CANARIES)).toBe('fenced');
+      expect(ran).toEqual([]);
+      const machine = ticketFrom('machine:health_intake');
+      expect(await host.claim(machine)).toBe('fenced');
+      for (const id of [running.jobId, machine.jobId]) expect(book.get(id)).toMatchObject({ status: 'cancelled', cancel_reason: 'owner' });
+      expect(log.filter(entry => entry.hop === 'task_cancelled').map(entry => entry.code)).toEqual(['spend_hard_stop', 'spend_hard_stop']);
+      const asked = ticket('reader');
+      expect(await host.claim(asked)).not.toBe('fenced');
+      expect(await host.tool(asked, call('search_communication'), CANARIES)).toMatchObject({ ok: true });
     });
   });
 
