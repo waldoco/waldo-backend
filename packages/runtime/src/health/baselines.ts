@@ -2,8 +2,9 @@ import { daysBetween, shiftDay } from './scores/time';
 
 // The owner's normal for a signal, how a day sits against it, and the same week last year, from per-day aggregates the
 // health plane returns (waldo.health_daily_read). Values live only in the turn that asked; nothing here stores or logs them.
-export type DailyRow = Readonly<{ source: string; signal: string; method?: string | null; day: string; n: number; mean: number | null; sum: number | null }>;
-export type Fold = 'sum' | 'mean';
+export type DailyRow = Readonly<{ source: string; signal: string; method?: string | null; day: string; n: number; mean: number | null; sum: number | null; newest?: number | null }>;
+export type Fold = 'sum' | 'mean' | 'newest';
+const valueOf = (row: DailyRow, fold: Fold): number | null => fold === 'sum' ? row.sum : fold === 'mean' ? row.mean : row.newest ?? null;
 export type Baseline = Readonly<{
   signal: string; source: string | null; method: string | null; day: string; value: number | null;
   // Median and median absolute deviation of the window before `day`; null below MIN_DAYS days with a value.
@@ -34,10 +35,10 @@ const pickSeries = (rows: readonly DailyRow[]): string | null => {
 };
 
 export const baselineFor = (rows: readonly DailyRow[], signal: string, fold: Fold, day: string, windowDays = BASELINE_WINDOW_DAYS): Baseline => {
-  const own = rows.filter(row => row.signal === signal && row.n > 0 && (fold === 'sum' ? row.sum : row.mean) !== null);
+  const own = rows.filter(row => row.signal === signal && row.n > 0 && valueOf(row, fold) !== null);
   const series = pickSeries(own);
   const [source, method] = series ? JSON.parse(series) as [string, string | null] : [null, null];
-  const byDay = new Map(own.filter(row => keyOf(row) === series).map(row => [row.day, (fold === 'sum' ? row.sum : row.mean)!] as const));
+  const byDay = new Map(own.filter(row => keyOf(row) === series).map(row => [row.day, valueOf(row, fold)!] as const));
   const value = byDay.get(day) ?? null;
   const window = [...byDay.entries()].filter(([d]) => { const back = daysBetween(d, day); return back >= 1 && back <= windowDays; }).map(([, v]) => v);
   const normal = window.length >= MIN_DAYS ? (() => { const m = median(window); return { median: round(m), mad: round(median(window.map(v => Math.abs(v - m)))), days: window.length, window_days: windowDays }; })() : null;

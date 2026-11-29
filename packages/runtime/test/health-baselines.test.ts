@@ -4,7 +4,7 @@ import { shiftDay } from '../src/health/scores/time';
 
 // Synthetic values only.
 const rows = (signal: string, source: string, start: string, values: readonly (number | null)[]): DailyRow[] =>
-  values.flatMap((value, i) => value === null ? [] : [{ source, signal, day: shiftDay(start, i), n: 1, mean: value, sum: value }]);
+  values.flatMap((value, i) => value === null ? [] : [{ source, signal, day: shiftDay(start, i), n: 1, mean: value, sum: value, newest: value }]);
 
 describe('health baselines', () => {
   it('finds the normal from the 28 days before, the robust deviation, and the same week last year', () => {
@@ -53,5 +53,15 @@ describe('readHealthBaselines', () => {
     expect(result).toMatchObject({ state: 'available', baselines: [{ signal: 'resting_hr', source: 'healthkit', value: 55 }] });
     expect(await readHealthBaselines({ ...book, consent: async () => ({ kind: 'consent_withdrawn' as const }) }, clock, ['resting_hr'])).toEqual({ state: 'unavailable', reason: 'consent_withdrawn' });
     expect(await readHealthBaselines(book, clock, ['food_energy' as never])).toEqual({ state: 'unavailable', reason: 'unsupported' });
+    expect(await readHealthBaselines(book, clock, ['sleep_deep', 'sleep_midpoint'])).toEqual({ state: 'unavailable', reason: 'unsupported' });
+  });
+});
+
+describe('newest-folded signals', () => {
+  it('reads the newest value of a day, as get_health does, not the mean of a night and a nap', () => {
+    const today = '2026-11-29';
+    const nights = rows('sleep_duration', 'healthkit', shiftDay(today, -8), Array(8).fill(420));
+    const withNap = [...nights, { source: 'healthkit', signal: 'sleep_duration', day: today, n: 2, mean: 240, sum: 480, newest: 420 }];
+    expect(baselineFor(withNap, 'sleep_duration', 'newest', today)).toMatchObject({ value: 420 });
   });
 });

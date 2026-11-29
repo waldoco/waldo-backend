@@ -15,6 +15,9 @@ describe('contacts and location contracts', () => {
     expect(locationUploadV1Schema.safeParse({ ...base, points: [point('2026-11-29T08:00:00Z'), point('2026-11-29T08:05:00Z')] }).success).toBe(true);
     expect(locationUploadV1Schema.safeParse({ ...base, points: [point('2026-11-29T08:00:00Z'), point('2026-11-29T08:01:00Z')] }).success).toBe(false);
     expect(locationUploadV1Schema.safeParse({ ...base, points: [] }).success).toBe(false);
+    const edge = (at: string, change: 'arrived' | 'left' | 'travel_started') => ({ ...point(at), change });
+    expect(locationUploadV1Schema.safeParse({ ...base, points: [edge('2026-11-29T08:00:00Z', 'arrived'), edge('2026-11-29T08:02:00Z', 'left'), edge('2026-11-29T08:02:30Z', 'travel_started')] }).success).toBe(true);
+    expect(locationUploadV1Schema.safeParse({ ...base, points: [edge('2026-11-29T08:02:00Z', 'left'), edge('2026-11-29T08:00:00Z', 'arrived')] }).success).toBe(false);
   });
 
   it('consent changes name a source, a purpose and the expected epoch', () => {

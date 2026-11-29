@@ -15,7 +15,8 @@ describe('a failed renewal keeps the live channel', () => {
     expect(book.admit('conn-1', '101')).toBe('conn-1');
     expect(gmailWatchDue(book.state('conn-1'), now + HOUR)).toBe(false);
     expect(gmailWatchDue(book.state('conn-1'), now + RETRY_AFTER_FAILURE_MS)).toBe(true);
-    expect(book.misses()).toEqual([{ account: 'conn-1', at: now, reason: 'failed' }]);
+    // Pushes still arrive, so the owner is not told mail is not pushed; expiring() carries the warning.
+    expect(book.misses()).toEqual([]);
     expect(book.expiring(now, DAY)).toEqual([]);
     expect(book.expiring(now + 1.5 * DAY, DAY)).toEqual([{ account: 'conn-1', expiration: now + 2 * DAY, failedAt: now }]);
     book.record('conn-1', { historyId: '120', expiration: now + 9 * DAY }, now + 7 * HOUR);
@@ -39,7 +40,7 @@ describe('a failed renewal keeps the live channel', () => {
     book.fail('a', 'primary', now);
     expect(book.admit('ch-1', 'exists', 1)).toEqual({ account: 'a', calendarId: 'primary' });
     expect(watchDue(book.state('a', 'primary'), now + HOUR)).toBe(false);
-    expect(book.failures()).toEqual([{ account: 'a', at: now }]);
+    expect(book.failures()).toEqual([]);
     expect(book.expiring(now, DAY)).toEqual([{ account: 'a', calendarId: 'primary', expiration: now + 12 * HOUR, failedAt: now }]);
     book.clearFailures('a');
     expect(book.failures()).toEqual([]);

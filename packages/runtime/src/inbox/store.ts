@@ -5,15 +5,17 @@ import { ftsQuery } from '../channels/episodes';
 // since its cursor, a page at a time, and the next pointer says where the following page starts. Duplicates by dedupe key
 // are refused at the table, so a queue or webhook redelivery is harmless.
 export type AppendResult = Readonly<{ state: 'inserted'; seq: number }> | Readonly<{ state: 'duplicate'; seq: number }>;
-export type InboxPage = Readonly<{ facts: readonly InboxFact[]; next: number | null; remaining: number }>;
+export type InboxPage = Readonly<{ facts: readonly (InboxFact | UnreadableFact)[]; next: number | null; remaining: number }>;
 // ref is 'fact:<seq>' (read with get) or 'note:<id>'.
 export type InboxSearchHit = Readonly<{ ref: string; kind: InboxFactBody['kind'] | 'note'; occurred_at: number; snippet: string }>;
 
+// A stored row a later, stricter schema no longer reads is shown as unreadable (never dropped, never fatal to the page).
+export type UnreadableFact = Readonly<{ seq: number; dedupe_key: string; occurred_at: number; received_at: number; age_ms: number; trace_id: string | null; body: null; unreadable: true }>;
 export type InboxPort = Readonly<{
   append(input: InboxFactInput): AppendResult;
   // Facts with seq > cursor, oldest first, at most pageSize; next is the cursor for the following page, null at the end.
   listSince(cursor: number, pageSize: number): InboxPage;
-  get(seq: number): InboxFact | null;
+  get(seq: number): InboxFact | UnreadableFact | null;
   latest(): number;
   // Full-text search over mail facts (sender, subject, first lines); notes are indexed with indexNote.
   search(query: string, limit: number): readonly InboxSearchHit[];
@@ -46,10 +48,13 @@ const searchText = (body: InboxFactBody): string | null =>
 
 export const inboxStore = (sql: SqlStorage, now: () => number = Date.now): InboxPort => {
   applyInboxSchema(sql);
-  const factOf = (row: Row): InboxFact => ({
-    seq: row.seq, dedupe_key: row.dedupe_key, occurred_at: row.occurred_at, received_at: row.received_at,
-    age_ms: Math.max(0, now() - row.occurred_at), trace_id: row.trace_id, body: inboxFactBodySchema.parse(JSON.parse(row.body)),
-  });
+  const factOf = (row: Row): InboxFact | UnreadableFact => {
+    const head = { seq: row.seq, dedupe_key: row.dedupe_key, occurred_at: row.occurred_at, received_at: row.received_at, age_ms: Math.max(0, now() - row.occurred_at), trace_id: row.trace_id };
+    let parsed: unknown;
+    try { parsed = JSON.parse(row.body); } catch { return { ...head, body: null, unreadable: true }; }
+    const body = inboxFactBodySchema.safeParse(parsed);
+    return body.success ? { ...head, body: body.data } : { ...head, body: null, unreadable: true };
+  };
   const COLUMNS = 'seq, dedupe_key, occurred_at, received_at, trace_id, body';
   return {
     append(raw) {

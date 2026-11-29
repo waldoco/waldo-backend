@@ -60,7 +60,7 @@ export const calendarChannelsBook = (kv: Kv) => {
     },
     // Each account with a calendar whose start failed, and the earliest such failure.
     failures: (): readonly Readonly<{ account: string; at: number }>[] => Object.entries(read()).flatMap(([account, entries]) => {
-      const failed = Object.values(entries).flatMap(entry => !live(entry) ? [entry.failedAt] : entry.lastFailedAt !== undefined ? [entry.lastFailedAt] : []);
+      const failed = Object.values(entries).filter((entry): entry is Readonly<{ failedAt: number }> => !live(entry)).map(entry => entry.failedAt);
       return failed.length ? [{ account, at: Math.min(...failed) }] : [];
     }),
     // The calendar a push is for. Message numbers only grow per channel: a repeat or an older number is a redelivery.

@@ -10,7 +10,7 @@ import { z } from 'zod';
 //   Kept while consent stands; a contact the phone removes is removed. They feed the People map as evidence, never as
 //   instructions, and a contact never grants anyone authority.
 // - Location: named places and coarse points the owner chose to share, kept 30 days (proposed), each with its accuracy.
-//   No continuous trace is accepted: at most one point per 5 minutes per device. Coordinates reach the model only through
+//   No continuous trace is accepted: at most one plain point per 5 minutes per device (place events may be closer). Coordinates reach the model only through
 //   a read tool in the owner's own turn; inbox facts carry the place name only.
 // - Egress: the owner's model context and their own read-back. Never logs, memory dumps or third parties.
 // - Every request is idempotent on request_id.
@@ -69,7 +69,9 @@ export const locationPointV1Schema = z.strictObject({
 export const locationUploadV1Schema = z.strictObject({
   request_id: requestId, device_id: deviceId, consent_epoch: epoch,
   points: z.array(locationPointV1Schema).min(1).max(LOCATION_UPLOAD_MAX_V1),
-}).refine(body => body.points.every((point, i) => i === 0 || Date.parse(point.at) - Date.parse(body.points[i - 1]!.at) >= 300_000), { error: 'points are oldest first, at least five minutes apart', path: ['points'] });
+}).refine(body => body.points.every((point, i) => i === 0 || Date.parse(point.at) >= Date.parse(body.points[i - 1]!.at)), { error: 'points are oldest first', path: ['points'] })
+  // Plain points are sparse (no continuous trace); arrivals, departures and travel edges may follow each other closely.
+  .refine(body => { const plain = body.points.filter(point => point.change === 'point'); return plain.every((point, i) => i === 0 || Date.parse(point.at) - Date.parse(plain[i - 1]!.at) >= 300_000); }, { error: 'plain points at least five minutes apart', path: ['points'] });
 
 export const phoneContextUploadResultV1Schema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('stored'), stored: z.int().min(0), removed: z.int().min(0), duplicate: z.boolean() }),

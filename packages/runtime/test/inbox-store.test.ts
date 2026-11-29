@@ -39,6 +39,8 @@ describe('inbox facts', () => {
       inbox.indexNote('n1', 'Owner prefers physio on Fridays', 10);
       const refs = inbox.search('physio', 10).map(hit => hit.ref).sort();
       expect(refs).toEqual(['fact:1', 'note:n1']);
+      state.storage.sql.exec("UPDATE inbox_facts SET body = '{\"kind\":\"retired\"}' WHERE seq = 1");
+      expect(inbox.listSince(0, 10).facts).toMatchObject([{ seq: 1, unreadable: true, body: null }]);
       inbox.removeNote('n1');
       expect(inbox.search('physio', 10).map(hit => hit.ref)).toEqual(['fact:1']);
       expect(inbox.search('?!', 10)).toEqual([]);

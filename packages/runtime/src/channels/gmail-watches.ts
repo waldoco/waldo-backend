@@ -42,8 +42,7 @@ export const gmailWatchesBook = (kv: Kv) => {
       else if (stored?.lastFailedAt !== undefined) { const { lastFailedAt: _at, lastReason: _reason, ...live } = stored; put(account, live); }
     },
     misses: (): readonly Readonly<{ account: string; at: number; reason: GmailWatchMiss }>[] =>
-      Object.entries(read()).flatMap(([account, stored]) => 'failedAt' in stored ? [{ account, at: stored.failedAt, reason: stored.reason }]
-        : stored.lastFailedAt !== undefined ? [{ account, at: stored.lastFailedAt, reason: stored.lastReason ?? 'failed' }] : []),
+      Object.entries(read()).flatMap(([account, stored]) => 'failedAt' in stored ? [{ account, at: stored.failedAt, reason: stored.reason }] : []),
     // The account a push is for. History ids only grow per mailbox: an equal or older one is a redelivery or out of order.
     admit: (connection: string, historyId: string): string | null => {
       const stored = read()[connection];

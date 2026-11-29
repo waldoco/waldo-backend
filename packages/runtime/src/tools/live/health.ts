@@ -290,12 +290,14 @@ const result = (data: GetHealthResult) => ({ ok: true as const, data, source_tai
 // the same week last year. Consent is checked as for get_health and the result is turn-only. Not yet a registered tool:
 // the catalogue wires it (as get_health's baseline reads or its own tool) when the loop moves over.
 // The stored signals waldo.health_daily_read answers for: numeric day values (no workouts, nutrition or bins).
-const BASELINE_STORED: ReadonlySet<string> = new Set(['sleep_duration','sleep_efficiency','sleep_midpoint','overnight_hrv','resting_heart_rate','daylight_duration','movement_duration','heart_rate_window','hrv_window','spo2','respiratory_rate','steps_window','active_energy_window',
+// sleep_midpoint is left out: a minute of day wraps at midnight, so its median needs a noon anchor first.
+const BASELINE_STORED: ReadonlySet<string> = new Set(['sleep_duration','sleep_efficiency','overnight_hrv','resting_heart_rate','daylight_duration','movement_duration','heart_rate_window','hrv_window','spo2','respiratory_rate','steps_window','active_energy_window',
   'wrist_temperature','walking_heart_rate_average','vo2_max','heart_rate_recovery','mindful_duration','body_mass','body_fat_percentage','lean_body_mass','stand_hour']);
 export type HealthBaselineRead = Readonly<{ state: 'available'; day: string; baselines: readonly Baseline[] }> | Readonly<{ state: 'unavailable'; reason: ConsentRefusal | 'unsupported' }>;
 export const readHealthBaselines = async (book: HealthReadBook, clock: OwnerClock, signals: readonly HealthReadSignal[]): Promise<HealthBaselineRead> => {
   if (!book.daily) return { state: 'unavailable', reason: 'unsupported' };
-  const wanted = [...new Set(signals)].filter(signal => BASELINE_STORED.has(SIGNALS[signal].stored)).slice(0, 8);
+  // A signal read through its own extractor (a sleep stage out of the night's record) is not the stored day value: left out.
+  const wanted = [...new Set(signals)].filter(signal => BASELINE_STORED.has(SIGNALS[signal].stored) && !SIGNALS[signal].value).slice(0, 8);
   if (!wanted.length) return { state: 'unavailable', reason: 'unsupported' };
   const consent = await book.consent();
   if (consent.kind !== 'granted') return { state: 'unavailable', reason: consent.kind };
@@ -309,7 +311,7 @@ export const readHealthBaselines = async (book: HealthReadBook, clock: OwnerCloc
   const rows = (body.days as unknown[]).flatMap((entry): DailyRow[] => {
     const row = entry as Partial<DailyRow> | null;
     if (!row || typeof row.source !== 'string' || !consent.sources.has(row.source) || typeof row.signal !== 'string' || typeof row.day !== 'string' || typeof row.n !== 'number') return [];
-    return [{ source: row.source, signal: row.signal, method: typeof row.method === 'string' ? row.method : null, day: row.day, n: row.n, mean: typeof row.mean === 'number' ? row.mean : null, sum: typeof row.sum === 'number' ? row.sum : null }];
+    return [{ source: row.source, signal: row.signal, method: typeof row.method === 'string' ? row.method : null, day: row.day, n: row.n, mean: typeof row.mean === 'number' ? row.mean : null, sum: typeof row.sum === 'number' ? row.sum : null, newest: typeof row.newest === 'number' ? row.newest : null }];
   });
-  return { state: 'available', day: today, baselines: wanted.map(signal => ({ ...baselineFor(rows, SIGNALS[signal].stored, SIGNALS[signal].fold === 'sum' ? 'sum' : 'mean', today), signal })) };
+  return { state: 'available', day: today, baselines: wanted.map(signal => ({ ...baselineFor(rows, SIGNALS[signal].stored, SIGNALS[signal].fold, today), signal })) };
 };

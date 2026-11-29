@@ -15,27 +15,30 @@ export const mailFactInput = (account: string, item: MailFactItem, traceId?: str
   },
 });
 
-export type MailCursorBook = Readonly<{ get(account: string): string | null; set(account: string, historyId: string): void }>;
+// history_id is where the account's read starts; page_token, when set, is a read stopped part way (at maxPages), so the
+// next call resumes on that page of the same read instead of starting over and never getting past a large backlog.
+export type MailCursor = Readonly<{ history_id: string; page_token?: string }>;
+export type MailCursorBook = Readonly<{ get(account: string): MailCursor | null; set(account: string, cursor: MailCursor): void }>;
 export type MailIngestOutcome = Readonly<{ state: 'read'; inserted: number; duplicates: number; pages: number }> | Readonly<{ state: 'rebased' | 'baseline'; history_id: string }>;
 
 // A fresh account has no cursor: the read starts at the mailbox's current point (the backfill covers the 15 days before).
-// Pages are bounded per call (maxPages) only to bound one invocation; the cursor stays where it was until the read ends, so
-// the next call continues rather than skipping.
+// Pages are bounded per call (maxPages, at most 100 history records and their metadata reads each, so a call stays far
+// inside the Workers subrequest limit); a read stopped there resumes on its next page at the next call.
 export const ingestMail = async (deps: Readonly<{
   account: string; google: Required<Pick<GoogleClient, 'mailFactsPage'>>; inbox: InboxPort; cursors: MailCursorBook;
   baseline(): Promise<string>; traceId?: string; maxPages?: number;
 }>): Promise<MailIngestOutcome> => {
   const held = deps.cursors.get(deps.account);
-  if (held === null) { const start = await deps.baseline(); deps.cursors.set(deps.account, start); return { state: 'baseline', history_id: start }; }
-  let inserted = 0, duplicates = 0, pages = 0, pageToken: string | undefined;
+  if (held === null) { const start = await deps.baseline(); deps.cursors.set(deps.account, { history_id: start }); return { state: 'baseline', history_id: start }; }
+  let inserted = 0, duplicates = 0, pages = 0, pageToken = held.page_token;
   for (;;) {
-    const page = await deps.google.mailFactsPage(held, pageToken);
-    if (page.state === 'rebased') { deps.cursors.set(deps.account, page.history_id); return { state: 'rebased', history_id: page.history_id }; }
+    const page = await deps.google.mailFactsPage(held.history_id, pageToken);
+    if (page.state === 'rebased') { deps.cursors.set(deps.account, { history_id: page.history_id }); return { state: 'rebased', history_id: page.history_id }; }
     pages += 1;
     for (const item of page.items) deps.inbox.append(mailFactInput(deps.account, item, deps.traceId)).state === 'inserted' ? inserted += 1 : duplicates += 1;
-    if (!page.next_page_token) { deps.cursors.set(deps.account, page.history_id); break; }
-    if (pages >= (deps.maxPages ?? 50)) break;
+    if (!page.next_page_token) { deps.cursors.set(deps.account, { history_id: page.history_id }); break; }
     pageToken = page.next_page_token;
+    if (pages >= (deps.maxPages ?? 5)) { deps.cursors.set(deps.account, { history_id: held.history_id, page_token: pageToken }); break; }
   }
   return { state: 'read', inserted, duplicates, pages };
 };

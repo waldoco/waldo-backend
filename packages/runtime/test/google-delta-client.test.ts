@@ -148,8 +148,9 @@ describe('mailFactsPage', () => {
         ? Response.json({ historyId: '130', history: [{ id: '125', messagesAdded: [{ message: message('late', ['Label_3']) }] }] })
         : Response.json({ historyId: '130', nextPageToken: 'p2', history: [
           { id: '121', messagesAdded: [{ message: message('promo', ['INBOX', 'CATEGORY_PROMOTIONS']) }, { message: message('spam', ['SPAM']) }, { message: message('sent', ['SENT']) }] },
-          { id: '122', messagesAdded: [{ message: message('moved', ['INBOX']) }] },
+          { id: '122', messagesAdded: [{ message: message('moved', ['INBOX']) }, { message: message('gone', ['INBOX']) }] },
         ] });
+      if (url.pathname.endsWith('/messages/gone')) return Response.json({ error: { code: 404, message: 'Requested entity was not found.' } }, { status: 404 });
       if (url.pathname.endsWith('/messages/moved')) return Response.json({ id: 'moved', threadId: 't-moved', labelIds: ['TRASH'], payload: { headers: [] } });
       if (url.pathname.includes('/messages/')) { const id = url.pathname.split('/').pop()!; return Response.json({ id, threadId: `t-${id}`, snippet: `snippet ${id}`, internalDate: '1793000000000', labelIds: id === 'promo' ? ['INBOX', 'CATEGORY_PROMOTIONS'] : ['Label_3'], payload: { headers: [{ name: 'From', value: `S <${id}@example.test>` }, { name: 'Subject', value: `Subject ${id}` }] } }); }
       return undefined;

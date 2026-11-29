@@ -1,7 +1,7 @@
 -- Long-history health reads for baselines (rebuild decision 6): the owner's normal, today's deviation from it, and the same
 -- week last year.
 -- - waldo.health_daily_read takes {from, to, signals}: at most 400 days ending no later than today, at most 8 signals. It
---   answers one row per source, signal, method and day: the count, mean and sum of that day's numeric values (HRV and wrist
+--   answers one row per source, signal, method and day: the count, mean, sum and newest (by end time, as get_health folds a night) of that day's numeric values (HRV and wrist
 --   temperature keep their method apart, never blended), from samples under a
 --   live storage_compute consent, as health_series_read does. No sample, time or method leaves; the runtime folds the day
 --   (sum or mean per signal) and the numbers stay in the turn that asked (ADR-0081, turn_only_output).
@@ -13,7 +13,7 @@ create or replace function waldo.health_daily_read(p_do_name text, p_payload tex
 language plpgsql security definer set search_path = '' as $$
 declare
   v_owner uuid; v_body jsonb; v_from date; v_to date; v_signals text[];
-  v_all constant text[] := array['sleep_duration','sleep_efficiency','sleep_midpoint','overnight_hrv','resting_heart_rate','daylight_duration','movement_duration','heart_rate_window','hrv_window','spo2','respiratory_rate','steps_window','active_energy_window',
+  v_all constant text[] := array['sleep_duration','sleep_efficiency','overnight_hrv','resting_heart_rate','daylight_duration','movement_duration','heart_rate_window','hrv_window','spo2','respiratory_rate','steps_window','active_energy_window',
     'wrist_temperature','walking_heart_rate_average','vo2_max','heart_rate_recovery','mindful_duration','body_mass','body_fat_percentage','lean_body_mass','stand_hour'];
 begin
   if p_do_name is null or length(p_do_name) not between 1 and 240 or p_payload is null
@@ -37,7 +37,8 @@ begin
       select s.source from waldo.health_scopes s join waldo.health_consents c on c.id = s.consent_id
       where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null
     ), days as (
-      select l.source, h.signal, h.payload->>'method' as method, h.day, count(*) as n, avg((h.payload->>'value')::double precision) as mean, sum((h.payload->>'value')::double precision) as total
+      select l.source, h.signal, h.payload->>'method' as method, h.day, count(*) as n, avg((h.payload->>'value')::double precision) as mean,
+        (array_agg((h.payload->>'value')::double precision order by h.end_at desc, h.sample_id desc))[1] as newest, sum((h.payload->>'value')::double precision) as total
       from live l join waldo.health_samples h on h.owner_id = v_owner and h.source = l.source
       where h.payload is not null and jsonb_typeof(h.payload->'value') = 'number' and h.day between v_from and v_to and h.signal = any (v_signals)
       group by l.source, h.signal, h.payload->>'method', h.day
@@ -47,7 +48,7 @@ begin
         when exists (select 1 from live) then 'granted'
         when exists (select 1 from waldo.health_consents c where c.owner_id = v_owner and c.purpose = 'storage_compute') then 'consent_withdrawn'
         else 'consent_required' end,
-      'days', coalesce((select jsonb_agg(jsonb_build_object('source', d.source, 'signal', d.signal, 'method', d.method, 'day', d.day, 'n', d.n, 'mean', d.mean, 'sum', d.total) order by d.source, d.signal, d.method, d.day) from days d), '[]'::jsonb))
+      'days', coalesce((select jsonb_agg(jsonb_build_object('source', d.source, 'signal', d.signal, 'method', d.method, 'day', d.day, 'n', d.n, 'mean', d.mean, 'sum', d.total, 'newest', d.newest) order by d.source, d.signal, d.method, d.day) from days d), '[]'::jsonb))
   );
 exception
   when data_exception then return '{"error":"invalid_request"}';

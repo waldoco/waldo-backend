@@ -1103,12 +1103,19 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       }
       if (typeof data.historyId !== 'string' || !/^\d{1,30}$/.test(data.historyId) || (data.history !== undefined && (!Array.isArray(data.history) || !data.history.every(validHistoryRecord))) || (data.nextPageToken !== undefined && !validProviderToken(data.nextPageToken))) throw new Error('invalid Gmail history response');
       const added = newMailOf((data.history ?? []) as GmailHistoryRecord[]);
-      const items = await Promise.all(added.map(async ({ message, history_id }) => {
-        const found = await call(`${GMAIL}/${message.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
+      // Ten metadata reads at a time, so one page stays well inside Gmail's per-user rate. A message deleted since its
+      // history record answers 404: there is nothing to keep, so it is skipped rather than failing the page.
+      const items: MailFactItem[] = [];
+      for (let i = 0; i < added.length; i += 10) items.push(...(await Promise.all(added.slice(i, i + 10).map(async ({ message, history_id }): Promise<MailFactItem | null> => {
+        let found: { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
+        try { found = await call(`${GMAIL}/${message.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as typeof found; } catch (error) {
+          if (error instanceof GoogleError && error.status === 404) return null;
+          throw error;
+        }
         const header = (name: string) => found.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
         const labels = Array.isArray(found.labelIds) ? found.labelIds.filter((label): label is string => typeof label === 'string') : [...(message.labelIds ?? [])];
         return { id: message.id, thread_id: found.threadId ?? message.threadId, from: header('From'), subject: header('Subject'), snippet: found.snippet ?? '', at: new Date(Number(found.internalDate ?? 0)).toISOString(), labels, history_id };
-      }));
+      }))).filter((item): item is MailFactItem => item !== null));
       // A message moved to spam or trash between the history record and this read is left out too.
       return { state: 'page', items: items.filter(item => !item.labels.some(label => NOT_A_MAIL_FACT.includes(label))), next_page_token: (data.nextPageToken as string | undefined) ?? null, history_id: data.historyId };
     },
