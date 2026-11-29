@@ -101,13 +101,18 @@ describe('calendarDelta', () => {
       event('invite', { organizer: { email: 'host@example.test' }, attendees: [{ self: true, responseStatus: 'needsAction' }, { email: 'host@example.test', responseStatus: 'accepted' }] }),
       event('series', { recurrence: ['RRULE:FREQ=WEEKLY'] }),
       { id: 'gone', status: 'cancelled', etag: '"gone-2"' },
+      event('block', { extendedProperties: { private: { waldoBlock: 'deep_work' } } }),
+      event('spoof', { extendedProperties: { private: { waldoBlock: 'meeting' } } }),
     ] }) : undefined);
     const delta = await google.calendarDelta!('team@group.example.test', 'sync-1', Date.parse('2026-11-02T00:00:00Z'));
     expect(delta.state).toBe('delta');
     if (delta.state !== 'delta') return;
     expect(delta.sync_token).toBe('sync-2');
     expect(delta.events.map(item => [item.id, item.status, item.invite ?? false, item.series ?? false, item.etag])).toEqual([
-      ['plain', 'confirmed', false, false, '"plain-1"'], ['invite', 'confirmed', true, false, '"invite-1"'], ['series', 'confirmed', false, true, '"series-1"'], ['gone', 'cancelled', false, false, '"gone-2"']]);
+      ['plain', 'confirmed', false, false, '"plain-1"'], ['invite', 'confirmed', true, false, '"invite-1"'], ['series', 'confirmed', false, true, '"series-1"'], ['gone', 'cancelled', false, false, '"gone-2"'],
+      ['block', 'confirmed', false, false, '"block-1"'], ['spoof', 'confirmed', false, false, '"spoof-1"']]);
+    expect(delta.events.map(item => item.waldo_block ?? null)).toEqual([null, null, null, null, 'deep_work', null]);
+    expect(delta.events[0]).toMatchObject({ updated: '2026-11-03T08:00:00Z' });
     const read = urls[0]!;
     expect(read.pathname).toBe('/calendar/v3/calendars/team%40group.example.test/events');
     expect(read.searchParams.get('syncToken')).toBe('sync-1');
@@ -116,7 +121,7 @@ describe('calendarDelta', () => {
     expect(read.searchParams.get('singleEvents')).toBe('false');
   });
 
-  it('re-baselines from the window start on an invalid token (410), keeping the new token and returning no changes', async () => {
+  it('re-baselines from the window start on an invalid token (410), keeping the new token and returning the full read as resync', async () => {
     const { urls, client: google } = client((url) => {
       if (url.searchParams.has('syncToken')) return Response.json({ error: { code: 410, message: 'Sync token is no longer valid, a full sync is required.' } }, { status: 410 });
       return url.searchParams.get('pageToken') === 'more'
@@ -124,7 +129,9 @@ describe('calendarDelta', () => {
         : Response.json({ kind: 'calendar#events', nextPageToken: 'more', items: [event('a')] });
     });
     const from = Date.parse('2026-11-02T00:00:00Z');
-    expect(await google.calendarDelta!('primary', 'stale', from)).toEqual({ state: 'rebased', sync_token: 'fresh' });
+    const found = await google.calendarDelta!('primary', 'stale', from);
+    expect(found).toMatchObject({ state: 'rebased', sync_token: 'fresh' });
+    expect(found.state === 'rebased' ? found.resync?.map(event => event.id) : null).toEqual(['a', 'b']);
     expect(urls[1]!.searchParams.get('timeMin')).toBe(new Date(from).toISOString());
     expect(urls[1]!.searchParams.has('syncToken')).toBe(false);
   });
