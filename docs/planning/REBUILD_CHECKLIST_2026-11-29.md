@@ -85,6 +85,7 @@ Everything in this section must exist before the cutover.
 - [x] B17. The cache marker sits before the per-owner text. Prefix guard test in PR #2267, still open.
 - [ ] B18. Measure the cache hit rate for each run kind.
 - [x] B19. Quiet hours and "follow-ups off" are the owner's fences. Night is context, not a code hold (d2).
+- [ ] B33. Owner-asked sends bound to the recipient the owner named, checked before dispatch, with tests (HEY-391).
 
 ### 1.3 Memory and the life model (B)
 
@@ -110,14 +111,14 @@ Everything in this section must exist before the cutover.
   - the WhatsApp window;
   - the breaker.
 - [x] C3. Live WebSocket with the version handshake, plus silent push (d8).
-- [~] C4. Cards and questions resume the same run (d20). Not checked: an owner's edit counts as feedback.
+- [x] C4. Cards and questions resume the same run (d20); a card edit is recorded in told-today as the owner's edit (ONE_LOOP, `5c46519aa`).
 - [x] C5. Reactions, including WhatsApp and iMessage tapbacks, count as feedback on one message (d17).
-- [~] C6. Activity log route (d18). A silent run's reason goes to the log line, not yet to the activity log.
+- [x] C6. Activity log route (d18); silent, defer and held outcomes go to the activity log with their reason (`5c46519aa`).
 - [x] C7. A consent screen per source: use, retention, on/off and delete (d22).
 - [x] C8. The Form day view route and the one-time `constellation_first` push (d23).
-- [?] C9. Backend for the summary, the tour and the first constellation screens (FC 5).
-- [~] C10. Cost per owner tracked (d24). Not yet measured against the $15 target and $50 ceiling.
-- [ ] C11. A pause the owner can reach, and a fixed recipient on owner-asked sends (HEY-390, 391).
+- [~] C9. Backend for the summary, the tour and the first constellation screens (FC 5). The first-report route and store exist (`output/first-report.ts`); B's trigger is being aligned to one store; the `constellation_first` sender is with C.
+- [x] C10. Cost per owner tracked (d24); the admin spend view shows each owner against the $15 target and $50 ceiling.
+- [x] C11. A pause the owner can reach: GET/POST `/app/v1/pause`, capped at one week (HEY-390).
 
 ### 1.5 Health and Form (B)
 
