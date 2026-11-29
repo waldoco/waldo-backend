@@ -140,3 +140,30 @@ describe('calendarDelta', () => {
     expect(GOOGLE_METHODS).toEqual(expect.arrayContaining(['mailDelta', 'calendarDelta']));
   });
 });
+
+describe('mailFactsPage', () => {
+  it('returns every new message on any label but spam, trash, drafts and sent, page by page, with labels and history id', async () => {
+    const { urls, client: google } = client((url) => {
+      if (url.pathname.endsWith('/history')) return url.searchParams.get('pageToken') === 'p2'
+        ? Response.json({ historyId: '130', history: [{ id: '125', messagesAdded: [{ message: message('late', ['Label_3']) }] }] })
+        : Response.json({ historyId: '130', nextPageToken: 'p2', history: [
+          { id: '121', messagesAdded: [{ message: message('promo', ['INBOX', 'CATEGORY_PROMOTIONS']) }, { message: message('spam', ['SPAM']) }, { message: message('sent', ['SENT']) }] },
+          { id: '122', messagesAdded: [{ message: message('moved', ['INBOX']) }] },
+        ] });
+      if (url.pathname.endsWith('/messages/moved')) return Response.json({ id: 'moved', threadId: 't-moved', labelIds: ['TRASH'], payload: { headers: [] } });
+      if (url.pathname.includes('/messages/')) { const id = url.pathname.split('/').pop()!; return Response.json({ id, threadId: `t-${id}`, snippet: `snippet ${id}`, internalDate: '1793000000000', labelIds: id === 'promo' ? ['INBOX', 'CATEGORY_PROMOTIONS'] : ['Label_3'], payload: { headers: [{ name: 'From', value: `S <${id}@example.test>` }, { name: 'Subject', value: `Subject ${id}` }] } }); }
+      return undefined;
+    });
+    const first = await google.mailFactsPage!('120');
+    expect(first).toMatchObject({ state: 'page', next_page_token: 'p2', history_id: '130', items: [{ id: 'promo', labels: ['INBOX', 'CATEGORY_PROMOTIONS'], history_id: '121', subject: 'Subject promo' }] });
+    const second = await google.mailFactsPage!('120', 'p2');
+    expect(second).toMatchObject({ state: 'page', next_page_token: null, items: [{ id: 'late', labels: ['Label_3'], history_id: '125' }] });
+    expect(urls.find(url => url.pathname.endsWith('/history'))!.searchParams.getAll('historyTypes')).toEqual(['messageAdded']);
+    expect(GOOGLE_METHODS).toContain('mailFactsPage');
+  });
+
+  it('rebases a cursor Google no longer knows', async () => {
+    const { client: google } = client((url) => url.pathname.endsWith('/history') ? Response.json({ error: { code: 404 } }, { status: 404 }) : url.pathname.endsWith('/profile') ? Response.json({ historyId: '900' }) : undefined);
+    expect(await google.mailFactsPage!('1')).toEqual({ state: 'rebased', history_id: '900' });
+  });
+});
