@@ -12,8 +12,8 @@
 --   their local start hour instead. A sleep midpoint is a minute of day, so a week or weekday mean across midnight is not
 --   meaningful: those grains are refused for it with reason sleep_midpoint_by_day_only. Sleep stages are not separated here (get_health reads those).
 -- - Grains: day (at most 400 days, a daily series), week (ISO week start), dow (ISO day 1-7), hour (local 0-23). Other
---   grains take the whole history in one call (from 1970 on), ending no later than tomorrow (UTC). Only samples under a live storage_compute consent
---   count, as the sibling health reads. Router-signed, anon execute only; the numbers stay in the turn that asked.
+--   grains take the whole history in one call (from 1970 on), ending no later than tomorrow (UTC). Only samples whose source has live storage_compute and
+--   model_processing consent count (every caller is a model tool), as the sibling health reads. Router-signed, anon execute only; the numbers stay in the turn that asked.
 create or replace function waldo.health_aggregate(p_do_name text, p_payload text, p_at bigint, p_sig text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -63,7 +63,8 @@ begin
   -- newest, the larger source's sum, or the mean; then the buckets, the trend and the comparison from them.
   with live as (
     select s.source from waldo.health_scopes s join waldo.health_consents c on c.id = s.consent_id
-    where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null
+    where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null and exists (select 1 from waldo.health_scopes m join waldo.health_consents mc on mc.id = m.consent_id
+        where m.owner_id = v_owner and m.source = s.source and m.purpose = 'model_processing' and mc.withdrawn_at is null)
   ), per as (
     select m.role, m.metric, h.source, h.day, sum((h.payload->>'value')::double precision) as total, avg((h.payload->>'value')::double precision) as mean,
       (array_agg((h.payload->>'value')::double precision order by h.end_at desc, h.sample_id desc))[1] as newest, max(h.end_at) as newest_at

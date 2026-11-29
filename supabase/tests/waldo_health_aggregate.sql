@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(23);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -13,8 +13,8 @@ begin
   execute format('select waldo.%I($1,$2,$3,$4)','health_'||op) into r using owner,t,a,pg_temp.sig('health.'||op||'.'||owner||'.'||md5(t),a);
   return r;
 end $$;
-create function pg_temp.grant_body(rid text,source text) returns jsonb language sql as $$
-  select jsonb_build_object('request_id',rid,'source',source,'purpose','storage_compute','version',2,'expected_epoch',0,'age_attested_18_plus',true) $$;
+create function pg_temp.grant_body(rid text,source text,purpose text default 'storage_compute') returns jsonb language sql as $$
+  select jsonb_build_object('request_id',rid,'source',source,'purpose',purpose,'version',2,'expected_epoch',0,'age_attested_18_plus',true) $$;
 -- A reading on a fixed day (2026-11-02 is a Monday) at a local hour.
 create function pg_temp.at(source text,signal text,id text,day date,hour int,value numeric,method text default null) returns void language sql as $$
   insert into waldo.health_samples(owner_id,source,signal,sample_id,revision,epoch,day,start_at,end_at,utc_offset_minutes,payload)
@@ -31,6 +31,8 @@ select throws_ok($$ select waldo.health_aggregate('agg-owner','{}',extract(epoch
 select is(pg_temp.q('{"metric":"steps_window"}')->>'access','consent_required','without consent nothing is read');
 select is(pg_temp.h('consent_grant','agg-owner',pg_temp.grant_body('agg-grant-apple','apple'))->'consent'->>'status','granted','apple storage granted');
 select is(pg_temp.h('consent_grant','agg-owner',pg_temp.grant_body('agg-grant-samsung','samsung'))->'consent'->>'status','granted','samsung storage granted');
+select is(pg_temp.h('consent_grant','agg-owner',pg_temp.grant_body('agg-model-apple1','apple','model_processing'))->'consent'->>'status','granted','apple model use granted; samsung stays storage only');
+select is(pg_temp.h('consent_grant','agg-owner',pg_temp.grant_body('agg-model-samsung','samsung','model_processing'))->'consent'->>'status','granted','samsung model use granted for the shared-day cases');
 
 -- Steps: two windows on Monday from the phone (sum 3000), the watch's 2500 the same day (the larger sum counts, never 5500);
 -- 1000 on Tuesday; 4000 on the next Monday.
@@ -55,6 +57,9 @@ select is((select count(*)::int from unnest(array[
     pg_temp.q('{"metric":"steps_window","stats":["max"]}'), pg_temp.q('{"metric":"steps_window","compare":{"metric":"spo2","lag_days":40}}'), pg_temp.q('{"metric":"steps_window","rows":true}')]) r where r->>'error' = 'invalid_request'),6,
   'out-of-range windows, unknown grains, stats, lags and keys are refused');
 select is((pg_temp.q('{"metric":"overnight_hrv","method":"rmssd","compare":{"metric":"overnight_hrv","method":"sdnn","lag_days":0}}')->'compare')-'r',jsonb_build_object('metric','overnight_hrv','lag_days',0,'n',1),'one metric compared across its two methods keeps each side to its own method');
+-- Samsung model use withdrawn: its readings leave model context, Apple's stay.
+select pg_temp.h('consent_withdraw','agg-owner',jsonb_build_object('request_id','agg-wd-samsung1','source','samsung','purpose','model_processing','expected_epoch',1));
+select is(pg_temp.q('{"metric":"steps_window","grain":"hour"}')->'buckets'->0,jsonb_build_object('key','8','n',3,'mean',2000),'a storage-only source is not read for a model: the watch''s hour-8 reading is gone, Apple''s three stay');
 -- Resting heart rate is a newest-reading signal: two readings on one day give the later one, not their mean.
 select pg_temp.at('apple','resting_heart_rate','r1','2026-11-05',6,50), pg_temp.at('apple','resting_heart_rate','r2','2026-11-05',20,60);
 select is(pg_temp.q('{"metric":"resting_heart_rate"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-05','n',1,'mean',60)),'a newest-reading signal takes the day''s latest reading, as get_health does');
