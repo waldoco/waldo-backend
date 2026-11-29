@@ -30,6 +30,9 @@ import { OUTSIDE_TEXT_JOB_TOOLS, reminderCheckBackText } from './check-back';
 import { inMemoryToolOutputStore } from '../conversation/tool-output-store';
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import { getContextHandler, type OwnerClock } from '../tools/live/get-context';
+import { dosingFence } from '../delivery-gate/dosing-fence';
+// What the owner hears when a reply still gave a dose after one rewrite: never the amount, always where to ask.
+export const DOSE_WITHHELD_REPLY = "I can't tell you how much of a medicine or supplement to take. Your doctor or pharmacist can, and I can help you get the question ready for them.";
 import { localTrustedBriefContextComposer, localTrustedBriefScheduleInput, localTrustedBriefTurnSnapshot, type LocalSystemSkillBinding } from '../llm/run-loop-adapters';
 import type { HealthRead } from '../context-composer/types';
 import { renderHealth } from '../context-composer/prompt';
@@ -837,8 +840,14 @@ export const createOwnerResponder = (
       const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ? { runScope: privateRunScope } : {}), ...(turnReads ? { turnReads } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
       turnLoopCtx = loopCtx;
       let contextHealthCheck: Readonly<{ key: string; holds: Promise<boolean> }> | undefined;
+      // The dosing fence on the reply itself (delivery-gate/dosing-fence.ts, the same check the loop's speak uses), on every
+      // surface: the first dosed reply goes back to the model with the reason, a second is withheld.
+      let fenceNote = '';
       return runToolLoop({
         handlers: turnHandlers,
+        replyFence: words => { const dose = dosingFence(words); return dose.blocked ? { reason: `${dose.reason} The sentence: ${dose.sentence}` } : null; },
+        noteForModel: note => { fenceNote += `\n\n${note}`; },
+        fencedReply: DOSE_WITHHELD_REPLY,
         ...(privateOwner?.oneLoop === true ? { showHandlerErrors: true } : {}),
         // The menu leads the provider's cache prefix, so the owner's turn offers the same one every round, with or without tool search.
         stableMenu: true,
@@ -859,7 +868,8 @@ export const createOwnerResponder = (
           const steered = await consumeRound();
           if (steered === null) return { text: STOPPED_REPLY };
           const newer = await newerOwnerMessages();
-          const added = steered + (newer?.note ?? '') + (ownerTurnActive ? privateOwner?.finishedTasks?.(ownerTurnStartedAt) ?? '' : '');
+          const added = steered + (newer?.note ?? '') + (ownerTurnActive ? privateOwner?.finishedTasks?.(ownerTurnStartedAt) ?? '' : '') + fenceNote;
+          fenceNote = '';
           const contextSteering = control.revision();
           const visibleOwnerTexts = new Set(request.messages.filter(message => message.role === 'user').map(message => message.content));
           for (const [id, turn] of recentOwnerTurns) if (!visibleOwnerTexts.has(turn.text)) recentOwnerTurns.delete(id);
