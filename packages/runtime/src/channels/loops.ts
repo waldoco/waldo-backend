@@ -19,13 +19,10 @@ export const DEFAULT_PROACTIVITY: Proactivity = { quiet_start: null, quiet_end: 
 // nothing; it keeps the taint of the run that set it and its place in a chain of such follow-ups.
 export type LoopOrigin = 'owner' | 'waldo';
 export type LoopAuthor = Readonly<{ origin: 'owner' }> | Readonly<{ origin: 'waldo'; taint: 'external' | null; chainDepth: number }>;
-// When and how often Waldo looks again is the model's call; a wake is a silent look, and speaking from it meets the owner's
-// limits at the heartbeat. Code holds one backstop that only a runaway loop reaches: one follow-up per heartbeat slot over a
-// rolling day. Each costs at most one check-back run, and past the owner's monthly spend ceiling runs move to the auxiliary
+// When and how often Waldo looks again is the model's call. Code holds one backstop that only a runaway loop reaches: one
+// follow-up per half hour over a rolling day. Each costs at most one check-back run, and past the owner's monthly spend ceiling runs move to the auxiliary
 // model, so a runaway is bounded in money as well as in count.
 export const SELF_LOOPS_PER_DAY = 48;
-// The one-shot heartbeat entry that wakes one follow-up at its due minute; its tick scans every due loop, as the grid's does.
-export const FOLLOWUP_WAKE_PREFIX = 'followup-wake:';
 const SELF_LOOP_AHEAD_MS = 366 * 86_400_000;
 // The owner's local due is read as if it were UTC, so a day of slack covers any zone.
 const ZONE_SLACK_MS = 86_400_000;
@@ -86,7 +83,6 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
       const due = sql.exec<{ due: string }>("SELECT due FROM loops WHERE id = ? AND status = 'open' AND due IS NOT NULL", id).toArray()[0]?.due;
       return due !== undefined && passedLocal(due, now, timezone) !== '';
     },
-    markWake(id: string, at: number): void { sql.exec('UPDATE loops SET wake_at = ? WHERE id = ?', at, id); },
     // A loop the mail follow-through opened from an observed source; an owner's loop, or an unknown id, is not.
     sourceBound: (id: string): boolean => sql.exec('SELECT 1 FROM loop_mail_sources WHERE loop_id = ?', id).toArray().length > 0,
     list: (status = 'open') => sql.exec<Loop>('SELECT l.*, s.source_ref FROM loops l LEFT JOIN loop_mail_sources s ON s.loop_id = l.id WHERE l.status = ? ORDER BY l.due IS NULL, l.due, l.created_at', status).toArray(),
@@ -210,9 +206,7 @@ const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger)
 // limits: PROACTIVE_GATE is on, so set_proactivity offers and takes the owner's daily number of unasked messages.
 // selfLoops (MODEL_SET_WAKES): a loop with no mail source opened by a run Waldo started is Waldo's own follow-up, under its
 // bounds; its chain is one deeper than the deepest own follow-up the run was given to check.
-// wake: arms the exact-time wake of one of Waldo's own follow-ups once it is recorded; it never fails the open.
-export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefined) => ReadonlySet<string> | null = () => null, limits = false, selfLoops = false,
-  wake?: (loop: Loop) => Promise<void>) => [
+export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefined) => ReadonlySet<string> | null = () => null, limits = false, selfLoops = false) => [
   {
     name: 'open_loop',
     description: "Record something you took on for the owner (a check-back, a thing to find out, a follow-up); it stays in their ledger until closed. Use it whenever you say you will do something later, never to store information. A mail follow-up takes the observed source_ref and a due time.",
@@ -232,7 +226,6 @@ export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefin
         if (error instanceof SelfLoopRefused) return { ok: false, code: 'rejected', error: error.message };
         throw error;
       }
-      if (loop.origin === 'waldo') await wake?.(loop);
       return { ok: true, data: loop, source_taint: null };
     },
   } satisfies ToolHandler<OpenLoopArgs, Loop, ToolDispatcherContext>,

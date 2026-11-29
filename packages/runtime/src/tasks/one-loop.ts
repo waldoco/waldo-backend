@@ -14,6 +14,8 @@ import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 // lease), the owner's own quiet hours (a message held until they end, never dropped), and a loop breaker on timers.
 
 export const INBOX_PAGE = 50;
+// A loop run's trace starts with this, and a task the run starts carries that trace as its origin (tasks/brain.ts).
+export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
 export const MIN_TIMER_MS = 5 * 60_000;
 
@@ -32,6 +34,8 @@ export type OneLoopDeps = Readonly<{
   // untold book and ride the next message.
   madeLines?: (trace: string) => readonly string[];
   untold?: Readonly<{ read(): readonly Readonly<{ seq: number; line: string }>[]; add(lines: readonly string[]): void; settle(through: number): void }>;
+  // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop): true holds this run.
+  spendStop?: (work: 'loop_run') => boolean;
   run: (trace: string, text: string, scope: RunEffectScope) => Promise<string>;
   record: (row: OutcomeRow) => void;
   newId: () => string;
@@ -39,9 +43,11 @@ export type OneLoopDeps = Readonly<{
   // A run the run or the ingress classifier judged to be about self-harm or a medical emergency gets one fixed safety line
   // with the owner's country number appended at delivery; locale is the phone's, used when the zone names no country.
   crisis?: CrisisPort;
+  // The owner's own stored medicine labels, which may be repeated as they said them (dosing-fence.ts); unread means none.
+  medicineLabels?: () => Promise<readonly string[]>;
   locale?: () => string | null;
 }>;
-export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[] }>;
+export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
 export const quietEndsAt = (start: string | null, end: string | null, now: number, zone: string): number | null => {
@@ -69,9 +75,11 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly Timer[] | undefin
 // Every key a run writes is the job's own, so a pass that dies after speaking and is claimed again sends nothing twice and
 // sets no timer twice: the outbox dedupes the message, and arm() keeps the first row of an id.
 export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRow['outcome']> => {
-  const trace = `loop_${deps.newId()}`;
+  const trace = `${LOOP_TRACE_PREFIX}${deps.newId()}`;
   const at = deps.now(), zone = deps.zone();
   const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
+  // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
+  if (deps.spendStop?.('loop_run')) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
   // The owner's off switch: nothing Waldo starts on its own runs while follow-ups are off.
   if (!deps.consent()) { deps.jobs.complete(job.id, 'follow-ups off'); deps.record(early('held_consent', 'follow-ups off')); return 'held_consent'; }
   // Quiet hours hold the run itself until they end: no model run is spent on a message that could not go.
@@ -119,7 +127,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     else if (quietEnds !== null) {
       await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
       settled = row('held_quiet', 'quiet hours');
-    } else if ((dose = dosingFence(words)).blocked) {
+    } else if ((dose = dosingFence(words, { ownerSources: await deps.medicineLabels?.().catch(() => []) ?? [] })).blocked) {
       // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');

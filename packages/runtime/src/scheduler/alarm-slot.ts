@@ -123,6 +123,8 @@ export async function armCompactionWake(storage: DurableObjectStorage, due: numb
   await armAlarm(storage, Math.max(Date.now() + 250, existing === null ? due : Math.min(existing, due)));
 }
 
+// A failed owner alarm pass retries no later than this.
+export const ALARM_RETRY_CAP_MS = 30 * 60_000;
 // How long a failed alarm pass waits before the next attempt: the platform's own retry curve (2 s, doubling) plus a fixed
 // share of up to a quarter more, taken from the object's id so owners that fail together retry apart, capped at capMs.
 export function alarmRetryDelay(streak: number, objectId: string, capMs: number): number {

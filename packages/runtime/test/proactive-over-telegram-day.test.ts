@@ -1,5 +1,5 @@
 // A whole day of Waldo's own sends (PROACTIVE_OVER_TELEGRAM) for an owner still linked on Telegram and bound on the app and
-// WhatsApp: the Brief, a reminder, a loop check-back, a task report, an update card and a Google reconnect notice each go where
+// WhatsApp: the Brief, a reminder, a task report, an update card and a Google reconnect notice each go where
 // the owner chose, and none reaches Telegram. With the switch off, the same scenario reaches Telegram, so each case discriminates.
 // The model is scripted per kind, the directory answers from fixtures, WhatsApp's Graph API is the wire and Telegram's sends are
 // recorded; a task worker is stood in for: its start is recorded and its report is written to the job book as the worker's would be.
@@ -10,8 +10,6 @@ import { appSubjectFor } from '../src/channels/app-api';
 import { dayPlanBook } from '../src/channels/day-cards';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { traceBook } from '../src/channels/harness';
-import { HEARTBEAT_ID } from '../src/channels/heartbeat';
-import { loopBook } from '../src/channels/loops';
 import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
 import { reminderBook } from '../src/channels/reminders';
 import { FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
@@ -28,7 +26,6 @@ import { presenceAuthority } from './helpers/directory-presence';
 // Each kind's model turn answers with its own text, so a delivery names the kind that made it.
 const REPLY = 'Fixture reply: two meetings, a free hour after lunch.';
 const REMINDER = 'Fixture reminder: the plants want water now.';
-const CHECK_BACK = 'Fixture check-back: the supplier call happened and the notes come tomorrow.';
 const REPORT = 'Fixture report: two vendors fit, vendor A is cheaper.';
 const UPDATE = 'Fixture update: the planning sync moved to two.';
 const EMAIL = 'owner@example.test';
@@ -39,7 +36,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const reply = (text: string) => ({ ok: true as const, data: { model: request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.response_format) return reply(request.response_format.name === 'task_source_scope' ? '{"decision":"retain","sources":[]}' : '{}');
     const last = JSON.stringify(request.messages.at(-1)?.content ?? '');
-    return reply(last.includes('[Reminder due now') ? REMINDER : last.includes('[Check-back due now') ? CHECK_BACK
+    return reply(last.includes('[Reminder due now') ? REMINDER
       : last.includes('A background task you started has finished') ? REPORT : last.includes('[Update check,') ? UPDATE : REPLY);
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -151,7 +148,7 @@ const booted = async (owner: Owner, surface: 'app' | 'whatsapp') => {
   await inner.serial(async () => undefined);
 };
 
-type Kind = 'brief' | 'reminder' | 'checkBack' | 'taskReport' | 'update' | 'reconnect';
+type Kind = 'brief' | 'reminder' | 'taskReport' | 'update' | 'reconnect';
 // Each kind sets itself up in a fresh owner object and runs the passes that take it to the owner.
 const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, state: DurableObjectState): Promise<void> }>>> = {
   brief: { text: REPLY, run: async (owner, state) => {
@@ -168,14 +165,6 @@ const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, st
       .set({ note: 'water the plants', at: new Date(Date.now() - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
     await passes(owner, state, 4);
     expect(state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE kind = 'reminder'").toArray().map(row => row.status)).not.toContain('armed');
-  } },
-  // A past-due loop: the heartbeat tick writes a reader job, its worker reports a finding, and the apply turn writes the check-back.
-  checkBack: { text: CHECK_BACK, run: async (owner, state) => {
-    loopBook(state.storage.sql, { now: Date.now, newId: () => 'supplier' }).open({ title: 'Check how the supplier call went', due: '2026-01-01T09:00' });
-    await schedulerOf(state).schedule({ id: HEARTBEAT_ID, kind: 'heartbeat', payloadRefs: { id: HEARTBEAT_ID }, occurrenceAt: Date.now() - 1, dueAt: Date.now() - 1 });
-    for (let pass = 0; pass < 4 && world.started.length === 0; pass++) await passes(owner, state, 1);
-    expect(await reportWorkers(state)).toBe(1);
-    await passes(owner, state, 5);
   } },
   // A background task the owner started, finished by its worker: the jobs lane tells the owner once.
   taskReport: { text: REPORT, run: async (owner, state) => {
@@ -212,18 +201,18 @@ const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, st
   } },
 };
 const ALL = Object.keys(KINDS) as Kind[];
-// Choice "both" copies to WhatsApp what the scheduled pass delivers and the outbox records it marks as copied: a check-back,
+// Choice "both" copies to WhatsApp what the scheduled pass delivers and the outbox records it marks as copied:
 // an update card, a task report and a reconnect notice. Meeting prep and pause notices stay in the app.
-const COPIED: ReadonlySet<Kind> = new Set(['brief', 'reminder', 'checkBack', 'update', 'taskReport', 'reconnect']);
+const COPIED: ReadonlySet<Kind> = new Set(['brief', 'reminder', 'update', 'taskReport', 'reconnect']);
 const inApp = (state: DurableObjectState, text: string) => appRows(state).includes(JSON.stringify(text).slice(1, -1));
 const onWhatsApp = (text: string) => world.texts.some(sent => sent.includes(text));
 
 describe('a day of Waldo\'s own sends for an owner still linked on Telegram, with the switch on', { timeout: 60_000 }, () => {
-  it('Brief, reminder, check-back, task report and reconnect notice all reach the app (and WhatsApp where copied) with choice both, and nothing reaches Telegram', async () => {
+  it('Brief, reminder, task report and reconnect notice all reach the app (and WhatsApp where copied) with choice both, and nothing reaches Telegram', async () => {
     const name = 'day-both-full';
     await ownerOn(name, linked(name, { ...withWhatsApp, [PROACTIVE_SURFACE_KEY]: 'both' }), ON, async (owner, state) => {
-      for (const kind of ['brief', 'reminder', 'checkBack', 'taskReport', 'reconnect'] as const) await KINDS[kind].run(owner, state);
-      for (const kind of ['brief', 'reminder', 'checkBack', 'taskReport', 'reconnect'] as const) {
+      for (const kind of ['brief', 'reminder', 'taskReport', 'reconnect'] as const) await KINDS[kind].run(owner, state);
+      for (const kind of ['brief', 'reminder', 'taskReport', 'reconnect'] as const) {
         expect(inApp(state, KINDS[kind].text), `${kind} in the app transcript`).toBe(true);
         if (COPIED.has(kind)) expect(onWhatsApp(KINDS[kind].text), `${kind} on WhatsApp`).toBe(true);
       }

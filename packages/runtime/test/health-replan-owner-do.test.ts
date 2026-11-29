@@ -265,8 +265,8 @@ describe('Weight follows the day', () => {
   });
 
   // Two evaluations on one day: the offsite added at 10:10 gives the first card, its cancellation at 10:40 moves Weight
-  // back, and the floor's run lands five seconds inside the cooldown of the first card and waits for it. The model takes
-  // five seconds, so each card is booked after its run started. `second` is what the model answers the second time.
+  // back, and the second evaluation runs at the hourly floor's re-check (the delivery gate no longer holds a card for a
+  // cooldown). The model takes five seconds, so each card is booked after its run started. `second` is what the model answers the second time.
   const twoEvaluations = async (o: { state: DurableObjectState; sweep(): Promise<void>; pass(): Promise<void>; upload(): Promise<void> }, second: string) => {
     const REVIEW: CalendarItem = { id: 'gcal-review-2', title: 'Quarterly board review', start: '2026-10-21T16:00:00+05:30', end: '2026-10-21T16:30:00+05:30', all_day: false, attendees: 6, etag: 'r2' };
     await morning(o);
@@ -290,11 +290,8 @@ describe('Weight follows the day', () => {
     await o.pass();
     expect(world.trace.filter(step => step.startsWith(`context_write:${TODAY}`)).at(-1)).toBe(`context_write:${TODAY}:weight`);
     expect(entry(o.state, HEALTH_TRIGGER_ID)).toEqual({ due_at: firstRun + 60 * 60_000 });
+    // No gate cooldown holds the second card: the second evaluation runs at the hourly floor's re-check.
     vi.setSystemTime(firstRun + 60 * 60_000);
-    await o.pass();
-    expect(runs(o.state).map(run => run.outcome)).toEqual(['proposed']);
-    expect(entry(o.state, HEALTH_TRIGGER_ID)).toEqual({ due_at: firstRun + 5_000 + 60 * 60_000 });
-    vi.setSystemTime(firstRun + 5_000 + 60 * 60_000);
     await o.pass();
     return world.requests.filter(r => r.request.response_format?.name === 'health_proposal').map(r => JSON.stringify(r.request));
   };
@@ -306,7 +303,7 @@ describe('Weight follows the day', () => {
     await run();
   };
 
-  it('puts up a second card the same day once the gate\'s cooldown ends, showing the model the first and that it is still waiting', sameDay(async () => {
+  it('puts up a second card the same day at the next re-check, showing the model the first and that it is still waiting', sameDay(async () => {
     await withOwner(async o => {
       const evaluations = await twoEvaluations(o, JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T15:00', end: '2026-10-21T15:30', title: 'Buffer', notify_guests: null, reason: 'The afternoon opened up; a short buffer before the review keeps it steady.' }));
       expect(runs(o.state)).toEqual([{ mode: 'live', outcome: 'proposed' }, { mode: 'live', outcome: 'proposed' }]);

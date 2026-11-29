@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { feedbackOn, IGNORED_AFTER_MS, TOLD_KEPT_MS, toldToday, toldTodaySection } from '../src/output/told-today';
-import { toldFromDelivered } from '../src/output/outbox-told';
+import { PARTLY_SENT, toldFromSettled } from '../src/output/outbox-told';
 import type { FinalRecord } from '../src/channels/telegram-final-outbox';
 
 const T0 = Date.UTC(2026, 10, 29, 8, 0, 0);
@@ -74,8 +74,22 @@ describe('told-today record', () => {
   });
   it('an outbox record that ended delivered becomes one said row with its provider ids; others are not told', () => {
     const base = { id: 'r1', trace: 't', payload: { chat_id: 1, text: 'hi' }, digest: 'd', ownerSubject: '1', doName: 'o', dueAt: 0, createdAt: T0, attempts: 1 } as const;
-    expect(toldFromDelivered({ ...base, status: 'blocked' } as FinalRecord, 'app')).toBeNull();
-    expect(toldFromDelivered({ ...base, status: 'delivered', deliveredAt: T0 + 5, parts: [{ text: 'one' }, { text: 'two' }], providerMessageIds: ['wamid.1', null] } as FinalRecord, 'whatsapp'))
+    expect(toldFromSettled({ ...base, status: 'blocked' } as FinalRecord, 'app')).toBeNull();
+    expect(toldFromSettled({ ...base, status: 'delivered', deliveredAt: T0 + 5, parts: [{ text: 'one' }, { text: 'two' }], providerMessageIds: ['wamid.1', null] } as FinalRecord, 'whatsapp'))
       .toEqual({ id: 'outbox:r1', at: T0 + 5, surface: 'whatsapp', kind: 'said', text: 'one\ntwo', providerIds: ['wamid.1'] });
+  });
+  it('a message that went out only partly is told as the parts that reached the owner, marked partly sent', () => {
+    const base = { id: 'r2', trace: 't', payload: { chat_id: 1, text: 'one\ntwo\nthree' }, digest: 'd', ownerSubject: '1', doName: 'o', dueAt: 0, createdAt: T0, attempts: 2,
+      parts: [{ text: 'one' }, { text: 'two' }, { text: 'three' }] };
+    // iMessage reports arrival per part: only the parts it said arrived count, wherever they sit.
+    expect(toldFromSettled({ ...base, status: 'blocked', failure: 'provider_failed', arrived: [true, false, true], deliveredParts: 3,
+      providerMessageIds: ['im.1', 'im.2', 'im.3'] } as FinalRecord, 'imessage'))
+      .toEqual({ id: 'outbox:r2', at: T0, surface: 'imessage', kind: 'said', text: 'one\nthree', providerIds: ['im.1', 'im.3'], reason: PARTLY_SENT });
+    // WhatsApp reports no arrival: the parts it took count, and the refused tail does not.
+    expect(toldFromSettled({ ...base, status: 'quarantined', deliveredParts: 1, providerMessageIds: ['wamid.1'] } as FinalRecord, 'whatsapp'))
+      .toEqual({ id: 'outbox:r2', at: T0, surface: 'whatsapp', kind: 'said', text: 'one', providerIds: ['wamid.1'], reason: PARTLY_SENT });
+    expect(toldFromSettled({ ...base, status: 'blocked', deliveredParts: 0 } as FinalRecord, 'whatsapp')).toBeNull();
+    expect(toldFromSettled({ ...base, status: 'blocked', arrived: [false, false, false] } as FinalRecord, 'imessage')).toBeNull();
+    expect(toldFromSettled({ ...base, status: 'attempting', deliveredParts: 1 } as FinalRecord, 'whatsapp')).toBeNull();
   });
 });

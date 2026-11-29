@@ -23,7 +23,7 @@ export type CancelReason = 'owner' | 'forgotten';
 
 // Reader jobs the brain starts on its own schedule, not because the owner asked. Their origin names the job.
 // owner_lookup is the one the owner's consent starts, not a schedule: it looks the owner up on the public web once per yes.
-// intervention is Waldo's own look across the owner's plate (PROACTIVE_INTERVENTIONS).
+// intervention was Waldo's retired look across the owner's plate; a queued one settles quietly (scheduler/retired-kinds.ts).
 // health_intake is the first read of the owner's health history, once per owner (onboarding/health-intake.ts).
 // get_to_know_you is the first-week read of the owner's own mail, calendar, files and contacts, once per owner.
 export type MachineJob = 'heartbeat' | 'update_sweep' | 'meeting_prep' | 'owner_lookup' | 'intervention' | 'get_to_know_you' | 'health_intake';

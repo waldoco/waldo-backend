@@ -5,7 +5,7 @@ import { googleClient, type CalendarChange, type GoogleClient, type MailItem } f
 import { updateBook } from '../src/channels/update-cards';
 import { collectChanges } from './helpers/collect-changes';
 import { updateCardPrompt } from '../src/prompt/update-cards';
-import { applyAndSend, reportMachineJobs } from './helpers/heartbeat-job';
+import { applyAndSend, reportMachineJobs } from './helpers/machine-jobs';
 
 const tz = 'Asia/Kolkata';
 const t0 = Date.parse('2026-09-23T04:00:00Z');

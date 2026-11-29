@@ -1,8 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
-import { alarmPass, alarmRetryDelay, armAlarm, rearmSharedAlarm, WAKE_DUE_KEYS } from '../src/scheduler/alarm-slot';
-import { HEARTBEAT_EVERY_MS } from '../src/channels/heartbeat';
+import { ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, rearmSharedAlarm, WAKE_DUE_KEYS } from '../src/scheduler/alarm-slot';
 
 // Every pass here is fired by workerd's own alarm scheduler at a real owner object. A wake armed or deleted during a pass
 // replaces or cancels the platform's retry, so the handler owns its retries: it counts the failure, arms its own backoff
@@ -61,7 +60,7 @@ it.each([
     await watchPasses(`alarm-retry-${shape}`, seed, async (stub, at) => {
       await untilPasses(at, 2, 4_000);
       expect(at.length, `passes at ${at.join(', ')} ms`).toBeGreaterThanOrEqual(2);
-      const step = alarmRetryDelay(1, stub.id.toString(), HEARTBEAT_EVERY_MS);
+      const step = alarmRetryDelay(1, stub.id.toString(), ALARM_RETRY_CAP_MS);
       expect(at[1]! - at[0]!, `passes at ${at.join(', ')} ms; first step ${step} ms`).toBeGreaterThanOrEqual(step - 50);
       expect(at[1]! - at[0]!, `passes at ${at.join(', ')} ms; first step ${step} ms`).toBeLessThanOrEqual(step + 1_000);
     });
@@ -130,7 +129,7 @@ it('while a retry is pending, a re-arm outside the handler arms the failing lane
       const kept = await rearmAfterFirstFailure(stub);
       expect(kept.armed, `armed ${kept.armed}, retry key ${kept.retryDue}`).toBe(kept.retryDue);
       await untilPasses(at, 2, 4_000);
-      const step = alarmRetryDelay(1, stub.id.toString(), HEARTBEAT_EVERY_MS);
+      const step = alarmRetryDelay(1, stub.id.toString(), ALARM_RETRY_CAP_MS);
       expect(at[1]! - at[0]!, `passes at ${at.join(', ')} ms; first step ${step} ms`).toBeGreaterThanOrEqual(step - 50);
     });
   } finally { fail.mockRestore(); lines.mockRestore(); }
@@ -185,15 +184,15 @@ it('a pass whose last re-arm holds the schedule leaves no wake from an earlier r
 it('the retry delay starts at 2 s, doubles, adds a fixed share of up to a quarter per owner, and never passes the cap', () => {
   const owners = ['5f2d9c0e7a1b4c3d8e6f0a9b2c4d6e8f1a3b5c7d9e0f2a4b6c8d0e1f3a5b7c9d', 'c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00'];
   for (const owner of owners) for (let streak = 1; streak <= 12; streak++) {
-    const floor = 2_000 * 2 ** (streak - 1), delay = alarmRetryDelay(streak, owner, HEARTBEAT_EVERY_MS);
-    expect(delay, `streak ${streak}`).toBe(alarmRetryDelay(streak, owner, HEARTBEAT_EVERY_MS));
+    const floor = 2_000 * 2 ** (streak - 1), delay = alarmRetryDelay(streak, owner, ALARM_RETRY_CAP_MS);
+    expect(delay, `streak ${streak}`).toBe(alarmRetryDelay(streak, owner, ALARM_RETRY_CAP_MS));
     expect(Number.isInteger(delay), `streak ${streak}: ${delay}`).toBe(true);
-    expect(delay, `streak ${streak}`).toBeLessThanOrEqual(HEARTBEAT_EVERY_MS);
-    if (floor < HEARTBEAT_EVERY_MS) {
+    expect(delay, `streak ${streak}`).toBeLessThanOrEqual(ALARM_RETRY_CAP_MS);
+    if (floor < ALARM_RETRY_CAP_MS) {
       expect(delay, `streak ${streak}`).toBeGreaterThanOrEqual(floor);
       expect(delay, `streak ${streak}`).toBeLessThan(floor * 1.25);
     }
   }
-  expect(alarmRetryDelay(1, owners[0]!, HEARTBEAT_EVERY_MS)).not.toBe(alarmRetryDelay(1, owners[1]!, HEARTBEAT_EVERY_MS));
-  expect(alarmRetryDelay(10_000, owners[0]!, HEARTBEAT_EVERY_MS)).toBe(HEARTBEAT_EVERY_MS);
+  expect(alarmRetryDelay(1, owners[0]!, ALARM_RETRY_CAP_MS)).not.toBe(alarmRetryDelay(1, owners[1]!, ALARM_RETRY_CAP_MS));
+  expect(alarmRetryDelay(10_000, owners[0]!, ALARM_RETRY_CAP_MS)).toBe(ALARM_RETRY_CAP_MS);
 });

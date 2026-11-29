@@ -17,7 +17,7 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
-import { applyAndSend, reportMachineJobs } from './helpers/heartbeat-job';
+import { applyAndSend, reportMachineJobs } from './helpers/machine-jobs';
 import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 
 const CARD = 'The Daily Brief\nOne call at 15:00; keep the morning clear.';

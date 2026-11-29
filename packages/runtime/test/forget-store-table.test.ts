@@ -17,10 +17,8 @@ const TEXT_JSON = 'text-bearing JSON or free text; no purge wired, contents not 
 const TABLES: Record<string, Row> = {
   // Memory and derived stores
   reminder_notes: purged('memory-forget-do-provider.test.ts'),
-  wake_outcomes: purged('forget-wake-outcomes.test.ts'),
   waldo_notes: purged('forget-waldo-notes.test.ts'),
   home_card: purged('forget-home-card.test.ts'),
-  wake_inbox: exempt('what came in since the last general wake, as kind and code (a health reason code, a place code, mail_calendar, app) with counts and times; no owner text or mail words'),
   wake_untold: purged('forget-wake-untold.test.ts'),
   told_today: purged('forget-told-today.test.ts'),
   first_report: purged('forget-first-report.test.ts'),

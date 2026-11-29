@@ -1,10 +1,10 @@
 export default {
-  // This mutation lane selects observable contract decisions: cap scope routing and the
-  // durable counter source. The retired TracerDO journal/outbox state mapping it also covered
-  // left with that pipeline; the gate and store are exercised directly.
+  // This mutation lane covers the admission left after the one loop (trigger fence, expiry, once-ever dedupe) and the
+  // once-ever counter it reads and writes.
   mutate: [
-    'src/delivery-gate/gate.ts:63:1-79:4',
-    'src/delivery-gate/store.ts:42:1-76:4',
+    'src/delivery-gate/gate.ts:33:1-46:2',
+    'src/delivery-gate/store.ts:11:1-17:4',
+    'src/delivery-gate/store.ts:28:1-35:4',
   ],
   plugins: ['@stryker-mutator/vitest-runner'],
   testRunner: 'vitest',

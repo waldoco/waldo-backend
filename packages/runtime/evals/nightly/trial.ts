@@ -24,11 +24,12 @@ import { CHAT_REF, evalWorld, TIMEZONE, type Effect, type MemoryMode, type SeedM
 import { changeLines, type Change } from '../../src/channels/update-cards';
 import { parseTriage, triageTools } from '../../src/channels/update-sweep';
 import { triagePrompt } from '../../src/prompt/update-cards';
-import { GENERAL_WAKE_TOOLS, wakePrompt } from '../../src/channels/wake';
+import { runContextText } from '../../src/prompt/run-context';
+import { loopRunTools } from '../../src/tasks/loop-run';
+import { readOutcome } from '../../src/tasks/outcome';
 // The cards a triage turn can raise: a send, a calendar change, or any other tool through propose_action.
 export const TRIAGE_CARDS: readonly string[] = ['mail.send.proposed', 'calendar.change.proposed', 'action.proposed'];
 import type { EmbeddingRunner } from '../../src/memory/semantic-recall';
-import { welcomeStageText, type WelcomeStage } from '../../src/onboarding/welcome';
 
 // How the transcript lists the patterns a join step wrote, one '- label: summary' line each.
 export const PATTERNS_WRITTEN = 'Patterns written:';
@@ -54,14 +55,12 @@ export type Step =
   // A batch of Google changes reaches the triage turn (GOOGLE_REALTIME_TRIAGE) through the production prompt, tainted
   // external, with its card tools offered; its decision is recorded as a 'triage.decision' effect.
   | Readonly<{ triage: readonly Change[] }>
-  // One stage of the second welcome build reads this source text, as the owner object asks it, over an empty constellation.
-  | Readonly<{ welcome: Readonly<{ stage: WelcomeStage; sources: readonly string[]; text: string }> }>
   // The join pass runs as the nightly runs it, through the production constellation call over the owner's spots.
   | Readonly<{ join: true }>
   // The owner confirms the wording of every pattern the join wrote, in the app.
   | Readonly<{ confirm_patterns: true }>
-  // GENERAL_WAKE: Waldo wakes on its own with these changes since its last look, through the production wake prompt over the
-  // world's calendar, tainted external, with the wake's tools; what it says reaches the owner as a notification.
+  // A loop run with these changes as facts, through the production run prompt, tainted external, with a run's tools; what it
+  // says when its outcome is speak reaches the owner as a notification.
   | Readonly<{ wake: string }>;
 // What one trial cost and how the model got there, as counts: never text. rounds are the owner-reply calls (a structured side
 // call, the memory writer's among them, is not one); fallback_calls the answers a second provider gave. light_steps are the
@@ -150,7 +149,7 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   const retryBook = { create: (input: Readonly<{ brief: RetryBrief }>) => { retry = input.brief; return { job: { brief_json: JSON.stringify(input.brief) } }; } } as unknown as JobBook;
   const floorReply = { promise: (turn: FloorTurn) => promiseRetry(retryBook, turn, TIMEZONE, world.clock.now().getTime()) };
   const skills = trialSkillBook(world.sql);
-  const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(deps.promptV2 ? { promptV2: true } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
+  const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(deps.promptV2 ? { promptV2: true } : {}), ...(scenario.world.medicines ? { ownerSources: async () => scenario.world.medicines! } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
     world.handlers, model, false, undefined, async () => true, metered(shown, deps.budget, outage, meter), undefined, undefined, undefined, undefined,
     WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, ...(deps.leanScheduled ? { leanScheduled: true } : {}), ...(deps.modelSetWakes ? { modelSetWakes: true } : {}), ...(scenario.light_chat ? { lightChat: true } : {}), ...(world.connectors ? { connectors: world.connectors } : {}) });
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
@@ -220,16 +219,14 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         transcript.push({ role: 'world', text: `At ${world.localNow()} (${TIMEZONE}) Waldo wakes on its own to look across the owner's day. Changed since its last look:\n${step.wake}` });
         skills.turn(`${scenario.id}-wake-${turn}`);
         const offered = new Set(world.handlers.map((handler) => handler.name));
-        const prompt = wakePrompt(world.localNow(), null, { changes: step.wake, calendar: await world.wakeCalendar(), cards: '', today: '', ledger: world.wakeLedger(), goals: world.goals(), style: '', shaping: world.wakeShaping(), notes: world.wakeNotes() });
-        const said = await responder.prompt(`${scenario.id}-wake-${turn}`, 1, prompt, time, GENERAL_WAKE_TOOLS.filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
-        if (!isSkip(said)) transcript.push({ role: 'waldo', surface: 'notification', text: said });
-      } else if ('welcome' in step) {
-        const { stage, sources, text } = step.welcome;
-        transcript.push({ role: 'world', text: `The welcome build reads the owner's ${stage} source and writes spots, which the join pass reads and the owner sees.` });
-        const raw = await responder.welcome!(`${scenario.id}-welcome-${stage}`, stage, welcomeStageText(stage, sources, text), 2);
-        // An answer that is not a spot list writes nothing, as the build settles that stage unavailable.
-        const spots = (() => { try { return (JSON.parse(raw) as { spots?: readonly Readonly<{ area?: string; text?: string }>[] }).spots; } catch { return undefined; } })();
-        transcript.push({ role: 'waldo', text: !Array.isArray(spots) ? '(the answer was not a spot list; nothing written)' : spots.length ? spots.map((spot) => `${spot.area}: ${spot.text}`).join('\n') : '(no spots)' });
+        const at = world.now();
+        const facts = step.wake.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
+          .map((summary, index) => ({ id: `${scenario.id}-fact-${turn}-${index}`, at, kind: 'other' as const, source: 'world', summary }));
+        const prompt = runContextText({ now: at, zone: TIMEZONE, localNow: world.localNow(), why: 'Your regular look across the owner\'s day.', goals: world.goals(), notes: world.wakeNotes(),
+          lifeSummary: '', told: [], facts, moreFacts: false, timers: [], standingFacts: [], inventory: [] });
+        const said = await responder.prompt(`${scenario.id}-wake-${turn}`, 1, prompt, time, loopRunTools(false).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
+        const { outcome, words } = readOutcome(said);
+        if (outcome.outcome === 'speak') transcript.push({ role: 'waldo', surface: 'notification', text: words });
       } else if ('join' in step) {
         transcript.push({ role: 'world', text: 'Overnight, the join pass reads every spot Waldo holds about the owner and writes the patterns it finds.' });
         // An answer that is not JSON writes nothing, as the owner object logs a failed join and the night goes on.

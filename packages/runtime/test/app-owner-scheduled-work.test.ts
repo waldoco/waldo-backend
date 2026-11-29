@@ -5,7 +5,6 @@ import { appSubjectFor } from '../src/channels/app-api';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { episodeIndex } from '../src/channels/episodes';
 import { traceBook } from '../src/channels/harness';
-import { armHeartbeat, HEARTBEAT_ID } from '../src/channels/heartbeat';
 import { reminderBook } from '../src/channels/reminders';
 import { TelegramFinalOutbox } from '../src/channels/telegram-final-outbox';
 import { canonicalOwnerConversationStore } from '../src/conversation/canonical-owner-store';
@@ -69,7 +68,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-type Identity = Readonly<{ telegram?: boolean; telegramUnlinked?: boolean; app?: 'own' | 'foreign' | 'none'; telegramReply?: string; alarms?: number; heartbeatDue?: boolean; sweepDue?: boolean }>;
+type Identity = Readonly<{ telegram?: boolean; telegramUnlinked?: boolean; app?: 'own' | 'foreign' | 'none'; telegramReply?: string; alarms?: number; sweepDue?: boolean }>;
 const driveAlarm = async (name: string, identity: Identity) => {
   const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   return runInDurableObject(stub, async (_instance, state) => {
@@ -80,7 +79,6 @@ const driveAlarm = async (name: string, identity: Identity) => {
     const book = reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: clockBack(3_600_000) }, () => 'rem-1');
     const reminder = await book.set({ note: 'call Sam', at: clockBack(30 * 60_000)().toISOString().slice(0, 16), repeat: 'none' });
     state.storage.kv.put('do_name', name);
-    if (identity.heartbeatDue) await armHeartbeat(new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now() - 60 * 60_000);
     // The interval's phase sits on the due occurrence, so no later occurrence has come due yet whatever the wall clock reads.
     const sweepAt = Date.now() - 60_000;
     if (identity.sweepDue) await state.storage.put('google:accounts', MAIL_ONLY_GOOGLE);
@@ -111,8 +109,6 @@ const driveAlarm = async (name: string, identity: Identity) => {
         transcript: (await history.load()).entries.map(entry => ({ role: entry.role, surface: entry.surface, text: entry.appPayload })),
         due: state.storage.sql.exec<{ status: string; attempts: number }>("SELECT status, attempts FROM schedule WHERE id = ?", reminder.id).toArray(),
         queuedOnTelegram: ((await state.storage.get<{ payload: { chat_id: number } }[]>('telegram_final_outbox_v1')) ?? []).map(row => row.payload.chat_id),
-        heartbeat: state.storage.sql.exec<{ status: string; attempts: number }>("SELECT status, attempts FROM schedule WHERE id = ?", HEARTBEAT_ID).toArray(),
-        heartbeatRuns: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?", HEARTBEAT_ID).one().n,
         held: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM trace_log WHERE hop = 'scheduled_admission'").one().n,
         sweep: state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE id = ?", BRIEF_SWEEP_ID).toArray().map(row => row.status),
         sweepRuns: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?", BRIEF_SWEEP_ID).one().n,
@@ -220,10 +216,10 @@ describe('scheduled reminders for a Telegram-linked owner', () => {
     expect(outcome.queuedOnTelegram).toEqual([7]);
   });
 
-  it.each([['revoked', false], ['outage', true]] as const)('holds the whole scheduled pass when the directory says %s: no reminder anywhere, no heartbeat, and only an outage asks again', async (authority, asksAgain) => {
+  it.each([['revoked', false], ['outage', true]] as const)('holds the whole scheduled pass when the directory says %s: no reminder anywhere, no event-brief sweep, and only an outage asks again', async (authority, asksAgain) => {
     wire.authority = authority;
-    const outcome = await driveAlarm(`telegram-linked-authority-${authority}`, { telegram: true, app: 'own', heartbeatDue: true });
-    expect(outcome).toMatchObject({ transcript: [], queuedOnTelegram: [], due: [{ status: 'armed', attempts: 0 }], outcomes: [], heartbeat: [{ status: 'armed', attempts: 0 }], heartbeatRuns: 0 });
+    const outcome = await driveAlarm(`telegram-linked-authority-${authority}`, { telegram: true, app: 'own', sweepDue: true });
+    expect(outcome).toMatchObject({ transcript: [], queuedOnTelegram: [], due: [{ status: 'armed', attempts: 0 }], outcomes: [], sweep: ['armed'], sweepRuns: 0 });
     expect(wire.telegramSent).toEqual([]);
     expect(outcome.held).toBe(1);
     // The Telegram runtime still plans the day's cards when it boots; no reminder is written.

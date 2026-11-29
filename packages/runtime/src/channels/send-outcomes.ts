@@ -1,3 +1,4 @@
+import { partsReached } from '../output/outbox-told';
 import { boundForWhatsApp, recordKind } from './proactive-surface';
 import { localIso } from './reminders';
 import type { FinalRecord } from './telegram-final-outbox';
@@ -27,14 +28,18 @@ const put = (kv: Kv, row: SendRow, now: number): void => {
 };
 const code = (reason: string | undefined): Readonly<{ code?: string }> => reason && CODE.test(reason) ? { code: reason } : {};
 
-// An outbox record that ended. delivered: the surface took every part (and, where it reports arrival, said so); blocked: nothing
-// reached the owner, for the record's reason; quarantined: some or all of it may have.
+// An outbox record that ended. delivered: the surface took every part (and, where it reports arrival, said so); blocked: the
+// whole message did not reach the owner, for the record's reason; quarantined: some or all of it may have. A blocked or
+// quarantined record some of whose parts did reach the owner is coded partly_delivered (with the reason after it), so neither the
+// next run nor the app reads a message that was half seen as never sent.
 // surface: where the record went (recordSurface), or null when that cannot be told.
 export const recordSendEnded = (kv: Kv, record: FinalRecord, surface: SendSurface | null, now: number): void => {
   if (!waldoFirst(record)) return;
   const outcome = record.status === 'delivered' ? 'delivered' : record.status === 'blocked' ? 'failed' : record.status === 'quarantined' ? 'unknown' : null;
   if (!outcome) return;
-  put(kv, { id: record.id, kind: recordKind(record), surface, at: record.createdAt, outcome, ...(outcome === 'delivered' ? {} : code(record.failure ?? record.reason)), endedAt: record.deliveredAt ?? now }, now);
+  const reason = record.failure ?? record.reason;
+  const ended = outcome === 'delivered' ? {} : partsReached(record).length ? code(reason ? `partly_delivered:${reason}` : 'partly_delivered') : code(reason);
+  put(kv, { id: record.id, kind: recordKind(record), surface, at: record.createdAt, outcome, ...ended, endedAt: record.deliveredAt ?? now }, now);
 };
 
 // A message Waldo wrote straight into the app chat outside a turn: the write is the delivery, recorded in the same transaction.
@@ -74,7 +79,8 @@ const SURFACE_NAME: Readonly<Record<SendSurface, string>> = { app: 'the app', wh
 const said = (row: SendRow, spokeSince?: (at: number) => boolean): string => row.outcome === 'delivered'
   ? `delivered${spokeSince ? spokeSince(row.endedAt ?? row.at) ? '; the owner has written since' : '; no word from the owner since' : ''}`
   : row.outcome === 'waiting' ? `waiting${row.code ? ` (${row.code})` : ''}`
-    : `${row.outcome === 'failed' ? 'failed' : 'unknown, it may not have arrived'}${row.code ? ` (${row.code})` : ''}`;
+    : row.code?.startsWith('partly_delivered') ? `partly delivered: part of it reached the owner, the rest ${row.outcome === 'failed' ? 'did not' : 'may not have'} (${row.code})`
+      : `${row.outcome === 'failed' ? 'failed' : 'unknown, it may not have arrived'}${row.code ? ` (${row.code})` : ''}`;
 // One host fact for the next run: what Waldo already sent today on its own, and what became of each: how it ended and, once
 // delivered, whether the owner has written since. With no daily count, this is what the
 // model judges the next unasked message by. Kinds, times, surfaces and codes only, never the words, which stay in their chat.

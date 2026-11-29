@@ -11,7 +11,7 @@ import {
 } from '@waldo/contracts';
 import { retryTurnText } from '../src/tasks/retry-turn';
 import { createOwnerResponder, spendHold, type OwnerSpend } from '../src/channels/owner-turn';
-import { MONTHLY_SPEND_CEILING_USD, ownerCeilingUsd } from '../src/llm/cost-ledger';
+import { MONTHLY_HARD_STOP_USD, MONTHLY_SPEND_CEILING_USD, ownerCeilingUsd } from '../src/llm/cost-ledger';
 import { openOwnerCeilingUsd } from '../src/identity/open-signup';
 import config from '../wrangler.jsonc?raw';
 import { parseJsonc } from '../../../scripts/jsonc.mjs';
@@ -105,6 +105,12 @@ it('under the ceiling an owner turn runs on the chat model, as before', async ()
 it('a capped owner turn still answers, on the auxiliary model', async () => {
   const { gateway, models } = scripted([{ text: 'Your day is clear.' }]);
   expect(await responder(gateway, at(25)).respond(turn('cap-answers'), time)).toBe('Your day is clear.');
+  expect(models()).toEqual([OPENAI_GPT_6_LUNA_MODEL]);
+});
+
+it('past the monthly hard stop the owner\'s own turn is still answered, on the auxiliary model', async () => {
+  const { gateway, models } = scripted([{ text: 'Your day is clear.' }]);
+  expect(await responder(gateway, at(MONTHLY_HARD_STOP_USD + 10)).respond(turn('hard-stop-answers'), time)).toBe('Your day is clear.');
   expect(models()).toEqual([OPENAI_GPT_6_LUNA_MODEL]);
 });
 

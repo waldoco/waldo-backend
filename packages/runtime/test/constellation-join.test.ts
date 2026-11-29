@@ -2,15 +2,13 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { applyPromotion, claimStore, memoryRevision, promotionInput, type Claim, type ClaimStore, type ConstellationNode } from '../src/memory/claims';
-import { NODE_STATEMENT, supportIds } from '../src/memory/node-sources';
-import { runWelcome, welcomeBuild, type WelcomeDeps, type WelcomeStage } from '../src/onboarding/welcome';
-import { healthStage, setupStage } from '../src/onboarding/welcome-sources';
+import { NODE_STATEMENT, sourceRef, supportIds } from '../src/memory/node-sources';
 import { numericHealthIn } from '../src/scribe/sanitiser';
 import { outsideView } from '../src/memory/outside-view';
 import { holdTopic } from './helpers/pending-topic';
 
-// Six setup answers, a month of health zone words and a calendar, through the first build and the join pass. The model's
-// answers stand in for its judgment; what this checks is what code owns. Every value is synthetic.
+// Six setup answers and the reads an earlier welcome build left from health zone words and a calendar, through the join pass.
+// The model's answers stand in for its judgment; what this checks is what code owns. Every value is synthetic.
 const T0 = Date.parse('2026-11-27T09:00:00Z');
 const ANSWERS = {
   day: 'Says most days are back-to-back calls, with the US team late in the evening',
@@ -21,12 +19,6 @@ const ANSWERS = {
   low: 'Says they feel flat the day after a late night',
 } as const;
 type Answer = keyof typeof ANSWERS;
-// A reading the health plane never sends in a zones answer: it must reach neither a prompt nor a row.
-const PLANTED = '47.3';
-const day = (offset: number) => new Date(T0 - offset * 86_400_000).toISOString().slice(0, 10);
-const tuesday = (iso: string) => new Date(`${iso}T12:00:00Z`).getUTCDay() === 2;
-const ZONES = { zones: { days: Array.from({ length: 30 }, (_, index) => day(29 - index)).map((iso) => ({ day: iso, recovery: tuesday(iso) ? 'low' : 'good', form: tuesday(iso) ? 'low' : 'good', hrv: Number(PLANTED) })) } };
-const CALENDAR = ['[evt_us] US team sync · Monday 21:30 · 6 people · repeats', '[evt_launch] Launch review · Thursday 10:00 · 4 people · repeats', '[evt_run] Long run · Sunday 06:30 · repeats'].join('\n');
 
 const seedAnswers = (claims: ClaimStore): Readonly<Record<Answer, Claim>> => {
   const at = new Date(T0).toISOString();
@@ -38,16 +30,16 @@ const observations = (all: readonly Claim[], node: ConstellationNode) => support
 // The spot ids the join pass was shown, by their words.
 const spotIds = (input: string): ReadonlyMap<string, number> => new Map([...input.matchAll(/<spot id="(\d+)"[^>]*>([^<]*)<\/spot>/g)].map((match) => [match[2]!, Number(match[1])]));
 
-const SPOTS: Partial<Record<WelcomeStage, unknown>> = {
-  health: { spots: [
-    { area: 'body', text: 'Recovery and Form read low on Tuesdays', source: 'apple_health', pointers: ['recovery', 'form'] },
-    { area: 'body', text: `HRV ${PLANTED} on Tuesdays`, source: 'apple_health', pointers: ['recovery'] },
-  ] },
-  calendar: { spots: [
-    { area: 'work', text: 'A late call with the US team every Monday evening', source: 'calendar', pointers: ['evt_us'] },
-    { area: 'work', text: 'A launch review every Thursday morning', source: 'calendar', pointers: ['evt_launch'] },
-    { area: 'goals', text: 'A long run every Sunday morning', source: 'calendar', pointers: ['evt_run'] },
-  ] },
+// What an earlier welcome build wrote: Waldo's reads, agent for health zone words and untrusted for the calendar.
+const SPOTS = [
+  { area: 'body', text: 'Recovery and Form read low on Tuesdays', source: 'apple_health', pointers: ['recovery', 'form'] },
+  { area: 'work', text: 'A late call with the US team every Monday evening', source: 'calendar', pointers: ['evt_us'] },
+  { area: 'work', text: 'A launch review every Thursday morning', source: 'calendar', pointers: ['evt_launch'] },
+  { area: 'goals', text: 'A long run every Sunday morning', source: 'calendar', pointers: ['evt_run'] },
+] as const;
+const seedSpots = (claims: ClaimStore) => {
+  for (const spot of SPOTS) claims.add({ kind: 'observation', text: spot.text, source: 'inferred', evidence: 'welcome build', origin: spot.source === 'apple_health' ? 'agent' : 'untrusted',
+    source_ref: sourceRef(spot.source, spot.pointers), area: spot.area }, new Date(T0).toISOString());
 };
 // The model's join: patterns across sources, with links across areas. One proposal tries to write a reading about the body,
 // which code refuses.
@@ -66,42 +58,21 @@ const joinReply = (input: string, answers: Readonly<Record<Answer, Claim>>) => {
   });
 };
 
-it('six answers, a month of zone words and a calendar join into a handful of linked constellations; a rerun, a pin, a dismissal and the body rules hold', async () => {
+it('six answers and the reads from health and a calendar join into a handful of linked constellations; a rerun, a pin, a dismissal and the body rules hold', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('constellation-join')), async (_instance, state) => {
     const transaction = <R>(work: () => R) => state.storage.transactionSync(work);
-    const claims = claimStore(state.storage.sql, transaction), build = welcomeBuild(state.storage.sql, () => T0);
+    const claims = claimStore(state.storage.sql, transaction);
     const answers = seedAnswers(claims);
+    seedSpots(claims);
     expect(claims.pin(answers.protect.id, 'facts', 0)).toBe(true);
     const pinned = JSON.stringify(claims.allClaims().find((claim) => claim.id === answers.protect.id));
-    const asked: string[] = [], joins: string[] = [], states: string[] = [];
-    const join = async () => {
-      const input = promotionInput(claims);
-      joins.push(input);
-      states.push(build.view().state);
-      return transaction(() => applyPromotion(claims, joinReply(input, answers), new Date(T0).toISOString()));
-    };
-    const deps: WelcomeDeps = {
-      build, claims, transaction, now: () => T0, join,
-      read: {
-        health: healthStage({ consent: async () => ({ kind: 'granted', sources: new Set(['apple']) }) }, async () => ZONES, () => 'UTC', () => T0, () => true),
-        setup: async () => (await setupStage(claims, () => true)()).kind === 'input' ? { kind: 'input', text: '', sources: ['setup'], pointers: new Set() } : { kind: 'settled', state: 'skipped' },
-        calendar: async () => ({ kind: 'input', text: CALENDAR, sources: ['calendar'], pointers: new Set(['evt_us', 'evt_launch', 'evt_run']) }),
-        mail: async () => ({ kind: 'settled', state: 'skipped' }),
-        web: async () => ({ kind: 'settled', state: 'skipped' }),
-      },
-      ask: async (stage, text) => { asked.push(text); return JSON.stringify(SPOTS[stage] ?? { spots: [] }); },
-    };
-    build.start();
-    await runWelcome(deps);
-
-    // The stages wrote spots only; one join read them all together, answers, zone words and calendar alike.
-    expect(asked).toHaveLength(2);
-    expect(joins).toHaveLength(1);
-    // The build reads building until its join has run, then done.
-    expect(states).toEqual(['building']);
-    expect(joins[0]).toContain(ANSWERS.slips);
-    expect(joins[0]).toContain('Recovery and Form read low on Tuesdays');
-    expect(joins[0]).toContain('A late call with the US team every Monday evening');
+    const join = async () => transaction(() => applyPromotion(claims, joinReply(promotionInput(claims), answers), new Date(T0).toISOString()));
+    // One join reads them all together, answers, zone words and calendar alike.
+    const input = promotionInput(claims);
+    expect(input).toContain(ANSWERS.slips);
+    expect(input).toContain('Recovery and Form read low on Tuesdays');
+    expect(input).toContain('A late call with the US team every Monday evening');
+    await join();
 
     // A handful of constellations, each resting on two or more spots, no two alike, linked across areas.
     const all = claims.allClaims(), active = claims.nodes().filter((row) => row.status === 'active');
@@ -110,7 +81,6 @@ it('six answers, a month of zone words and a calendar join into a handful of lin
     expect(new Set(active.map((row) => JSON.stringify(observations(all, row)))).size).toBe(active.length);
     const domain = new Map(active.map((row) => [row.id, row.domain]));
     expect(claims.edges().some((edge) => domain.get(edge.from_id) !== domain.get(edge.to_id))).toBe(true);
-    expect(build.view()).toMatchObject({ state: 'done', nodes: 4 });
 
     // A second run over the same spots changes nothing.
     const revision = memoryRevision(state.storage.sql), before = promotionInput(claims);
@@ -134,13 +104,7 @@ it('six answers, a month of zone words and a calendar join into a handful of lin
     expect(claims.nodes().map((row) => row.label)).not.toContain('Flat after late nights');
     expect(receipts.filter((reason) => reason === 'dismissed').length).toBeGreaterThanOrEqual(2);
 
-    // No raw health value reached a prompt or any stored row.
-    expect([...asked, ...joins].some((text) => text.includes(PLANTED))).toBe(false);
-    const tables = state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").toArray().map((row) => row.name);
-    for (const table of tables) {
-      const rows = state.storage.sql.exec(`SELECT * FROM "${table}"`).toArray();
-      expect(JSON.stringify(rows), table).not.toContain(PLANTED);
-    }
+    // A proposal that writes a number about the body is refused.
     for (const row of claims.nodes()) expect(numericHealthIn(`${row.label} ${row.summary}`), row.label).toBe(false);
   });
 });

@@ -17,7 +17,6 @@ import { CONTROLS_PATH } from '../src/channels/dashboard-controls';
 import { cardDeliveries, dayPlanBook } from '../src/channels/day-cards';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { traceBook } from '../src/channels/harness';
-import { armHeartbeat } from '../src/channels/heartbeat';
 import { loopBook } from '../src/channels/loops';
 import { HEALTH_MEMORY_KEY } from '../src/channels/health-memory';
 import { PROACTIVE_SURFACE_KEY, WHATSAPP_COPY_PREFIX } from '../src/channels/proactive-surface';
@@ -33,12 +32,11 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
-import { reportMachineJobs } from './helpers/heartbeat-job';
+import { reportMachineJobs } from './helpers/machine-jobs';
 
 const CARD_TEXT = 'Your morning is clear until noon.';
 const UPDATE_TEXT = 'Your 10:30 moved to 11:00.';
 const PREP_TEXT = 'Design review at 09:30. Bring the onboarding mocks; Pat is listed.';
-const CHECK_BACK_TEXT = 'I looked for the invoice in your sent mail and found nothing yet. Want me to draft it?';
 const REMINDER_TEXT = 'Time to call Sam.';
 const ORDER_TEXT = 'Rain after 4 pm; the forecast changed since this morning.';
 const fixture = vi.hoisted(() => ({ event: null as CalendarItem | null, changes: [] as CalendarChange[], reminderText: null as string | null }));
@@ -60,8 +58,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
       : content.includes('[Update check') ? UPDATE_TEXT
       : content.includes('[Scheduled card') ? CARD_TEXT
       : content.includes('[Reminder due now') ? fixture.reminderText ?? REMINDER_TEXT
-      : content.includes('[Standing order due now') ? ORDER_TEXT
-      : content.includes('[Check-back due now') ? CHECK_BACK_TEXT : 'SKIP';
+      : content.includes('[Standing order due now') ? ORDER_TEXT : 'SKIP';
     return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -179,10 +176,6 @@ const briefPlan = (state: DurableObjectState) => dayPlanBook(state.storage.sql).
 const briefLinked = (state: DurableObjectState) => cardDeliveries(dayPlanBook(state.storage.sql), state.storage.kv, DAY).has('card:brief');
 const orderRuns = (state: DurableObjectState) => state.storage.sql.exec<{ status: string; summary: string | null }>(
   "SELECT status, summary FROM background_runs WHERE kind = 'standing_order' ORDER BY started_at").toArray();
-const dueCheckBack = async (state: DurableObjectState) => {
-  loopBook(state.storage.sql, { newId: () => 'loop-1', now: () => AT }).open({ title: 'Send the invoice', due: `${DAY}T08:00` });
-  await armHeartbeat(scheduler(state), Date.now() - 60 * 60_000);
-};
 // One alarm pass over the scheduled work, then one over the delivery outbox.
 const schedulePass = async (owner: Owner, state: DurableObjectState) => { state.storage.kv.put('owner_alarm_last_v1', 1); await owner.alarm(); };
 const outboxPass = async (owner: Owner, state: DurableObjectState, ctx: Ctx) => { ctx.now += 1000; state.storage.kv.put('owner_alarm_last_v1', 0); await owner.alarm(); };
@@ -202,7 +195,6 @@ const arrived = async (owner: Owner, state: DurableObjectState) => {
   await (owner as unknown as { serial(work: () => Promise<void>): Promise<void> }).serial(async () => undefined);
 };
 const copies = (state: DurableObjectState) => outbox(state).filter(record => record.id.startsWith(WHATSAPP_COPY_PREFIX));
-const copyFailures = (state: DurableObjectState) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM trace_log WHERE hop = 'whatsapp_copy'").one().n;
 const reminderRuns = (state: DurableObjectState, id: string) => state.storage.sql.exec<{ outcome: string; delivery: string | null }>('SELECT outcome, delivery FROM schedule_runs WHERE schedule_id = ? ORDER BY id', id).toArray();
 const reminderNotes = (state: DurableObjectState) => state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM reminder_notes').one().n;
 // What the console's WhatsApp unlink and a confirmed relink do: bindWhatsAppNumber, the one writer of the bound number, clears
@@ -290,21 +282,6 @@ describe('WhatsApp only', { timeout: 20_000 }, () => {
     }, { surface: 'whatsapp' });
   });
 
-  it('a check-back queued for the app before the owner chose WhatsApp still reaches the app, and only there', async () => {
-    await withOwner('surface-whatsapp-switched', async (owner, state, ctx) => {
-      await dueCheckBack(state);
-      await schedulePass(owner, state);
-      reportMachineJobs(state.storage.sql);
-      await schedulePass(owner, state);
-      expect(outbox(state).map(record => [record.payload.chat_id, record.status])).toEqual([[ctx.appSubject, 'pending']]);
-      state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'whatsapp');
-      for (let pass = 0; pass < 2; pass += 1) await outboxPass(owner, state, ctx);
-      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: CHECK_BACK_TEXT }]);
-      expect(outbox(state).map(record => record.status)).toEqual(['delivered']);
-      expect(wire.whatsapp).toEqual([]);
-    });
-  });
-
   it('runs nothing while the directory cannot say whether WhatsApp is still bound, and goes to WhatsApp once it can', async () => {
     await withOwner('surface-whatsapp-outage', async (owner, state, ctx) => {
       await dueBrief(state);
@@ -335,32 +312,6 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
       await arrived(owner, state);
       expect(copies(state).map(record => record.status)).toEqual(['delivered']);
       expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: CARD_TEXT }]);
-    }, { surface: 'both' });
-  });
-
-  it('a check-back from the outbox reaches the app and WhatsApp gets one copy, which a repeated settlement does not queue again', async () => {
-    await withOwner('surface-both-check-back', async (owner, state, ctx) => {
-      await dueCheckBack(state);
-      await schedulePass(owner, state);
-      reportMachineJobs(state.storage.sql);
-      await schedulePass(owner, state);
-      const heartbeat = outbox(state).find(record => record.heartbeat)!;
-      expect(heartbeat.payload.chat_id).toBe(ctx.appSubject);
-      await outboxPass(owner, state, ctx);
-      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: CHECK_BACK_TEXT }]);
-      // The copy has no clock of its own: it waits until it goes out or a newer copy replaces it.
-      expect(copies(state).map(record => [record.id, record.expiresAt])).toEqual([[`${WHATSAPP_COPY_PREFIX}${heartbeat.id}`, undefined]]);
-      // A restart that lost the settled mark settles the check-back again; its copy is the same record, queued once.
-      const rows = outbox(state);
-      rows.find(record => record.id === heartbeat.id)!.settled = false;
-      state.storage.kv.put(FINAL_OUTBOX_KEY, rows);
-      for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
-      expect(wire.whatsapp).toEqual([`text:${CHECK_BACK_TEXT}`]);
-      expect(copies(state).map(record => record.status)).toEqual(['accepted']);
-      await arrived(owner, state);
-      expect(copies(state).map(record => record.status)).toEqual(['delivered']);
-      expect(copyFailures(state)).toBe(0);
-      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: CHECK_BACK_TEXT }]);
     }, { surface: 'both' });
   });
 
@@ -398,22 +349,6 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
       expect(copies(state)[0]!.payload.text).toBe(LOOKUP_TEXT);
       await settled({ ...record, id: 'welcome:job-1' });
       expect(copies(state)).toHaveLength(1);
-    }, { surface: 'both' });
-  });
-
-  it('a check-back the app could not write gets no WhatsApp copy', async () => {
-    await withOwner('surface-both-check-back-failed', async (owner, state, ctx) => {
-      await dueCheckBack(state);
-      await schedulePass(owner, state);
-      reportMachineJobs(state.storage.sql);
-      await schedulePass(owner, state);
-      const heartbeat = outbox(state).find(record => record.heartbeat)!;
-      vi.spyOn(OwnerDO.prototype as unknown as { appAssistantRow(): Promise<unknown> }, 'appAssistantRow').mockRejectedValueOnce(new Error('transcript write failed'));
-      for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
-      expect(outbox(state).find(record => record.id === heartbeat.id)).toMatchObject({ status: 'quarantined', reason: 'send_unknown', settled: true });
-      expect(copies(state)).toEqual([]);
-      expect(wire.whatsapp).toEqual([]);
-      expect(await said(owner, ctx)).toEqual([]);
     }, { surface: 'both' });
   });
 
@@ -511,22 +446,11 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
 });
 
 // What Waldo sends on its own knocks on a closed WhatsApp window with the unasked template, which says Waldo has an update; the
-// reply template says the owner asked for it, which a check-back or an event notice never was.
+// reply template says the owner asked for it, which an event notice never was.
 const event = (owner: Owner, id: string) => owner.fetch(new Request('https://telegram-owner/event', { method: 'POST', body: JSON.stringify({ subject: 'fixture', kind: 'incident', title: 'Deploy finished' }), headers: {
   'x-waldo-origin': 'https://waldo.fixture.invalid', 'x-waldo-event-source': 'uptime', 'x-waldo-event-notify': '1', 'x-waldo-event-delivery': `id:${id}`, 'x-waldo-event-digest': 'a'.repeat(64),
 } }));
 describe('the template a closed window is knocked with', { timeout: 20_000 }, () => {
-  it('a check-back knocks with the unasked template', async () => {
-    await withOwner('knock-check-back', async (owner, state, ctx) => {
-      await dueCheckBack(state);
-      await schedulePass(owner, state);
-      reportMachineJobs(state.storage.sql);
-      await schedulePass(owner, state);
-      await outboxPass(owner, state, ctx);
-      expect(wire.whatsapp).toEqual(['template:waldo_proactive_update']);
-    }, { app: false, surface: 'whatsapp', window: 'closed' });
-  });
-
   it('an event notice knocks with the unasked template', async () => {
     await withOwner('knock-event', async (owner) => {
       expect((await event(owner, 'knock-ev')).status).toBe(200);
