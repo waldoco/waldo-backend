@@ -3,7 +3,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
-import { armHeartbeat, HEARTBEAT_ID } from '../src/channels/heartbeat';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
@@ -55,8 +54,8 @@ const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDura
   state.storage.kv.put('do_name', name);
   state.storage.kv.put('app_subject', String(appSubjectFor(name)));
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
-  await armHeartbeat(new Scheduler(state.storage.sql, state.storage, productionDeps()), NOW - 60 * 60_000);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+  await scheduler.schedule({ id: 'brief-seed', kind: 'brief', payloadRefs: { id: 'brief-seed' }, occurrenceAt: NOW - 60 * 60_000, dueAt: NOW - 60 * 60_000 });
   const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
   await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
   const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...(oneLoop ? { ONE_LOOP: '1' } : {}) });
@@ -69,7 +68,6 @@ const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDura
       job: book().get('follow_up:seed:0'),
       nextBaseline: book().get('baseline:brief:2026-11-30'),
       hops: state.storage.sql.exec<{ hop: string; note: string | null }>("SELECT hop, note FROM trace_log WHERE hop IN ('one_loop', 'schedule_entry')").toArray(),
-      heartbeatRuns: state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?', HEARTBEAT_ID).one().n,
     };
   } finally { await state.storage.deleteAlarm(); }
 });

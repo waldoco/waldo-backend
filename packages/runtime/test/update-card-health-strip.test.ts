@@ -9,7 +9,7 @@ import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { updateBook } from '../src/channels/update-cards';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { presenceAuthority } from './helpers/directory-presence';
-import { applyAndSend, reportMachineJobs } from './helpers/heartbeat-job';
+import { applyAndSend, reportMachineJobs } from './helpers/machine-jobs';
 import { updateSweepTools } from '../src/channels/update-sweep';
 
 const UPDATE_TEXT = 'Synthetic update text.';

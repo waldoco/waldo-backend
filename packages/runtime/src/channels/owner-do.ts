@@ -100,7 +100,7 @@ import { oneTimelineEnabled, timelineSeed } from '../conversation/one-timeline';
 import { compactChatTimeline, whatsappTimelineContext, type ChatTimelineHost, type TimelineChat } from './whatsapp-timeline';
 import { TelegramOwnerInbox, OWNER_INBOX_KEY, TELEGRAM_TURN_DEADLINE_MS, needsRecoveryNotice, ownerInboxDue, type InboxRecord } from './telegram-owner-inbox';
 import { sameSecret } from './telegram-webhook';
-import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, APP_INBOX_DUE_KEY, COMPACTION_DUE_KEY, armCompactionWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
+import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, APP_INBOX_DUE_KEY, COMPACTION_DUE_KEY, armCompactionWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
 import { APP_COPY_OF, APP_NO_PUSH, APP_OUTBOX_RECORD, APP_REPLIES, APP_THREAD, SEND_NOW_ONLY, admittedRoute, routedDelivery, withPlainCopy, type OutboxRoute } from './delivery-routes';
 import { TelegramFinalOutbox, standingOrderFinalId, dayCardFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CalendarPrepReceipt, type CopyOf, type FinalRecord } from './telegram-final-outbox';
 import { computeAdmission } from '../delivery-gate/gate';
@@ -139,8 +139,7 @@ import { ownerName, ownerNameGap, recordSignupName } from '../onboarding/first-r
 import { LOOKUP_RECORD_PREFIX, lookupApplier, lookupPending, openLookup, startLookup } from '../onboarding/lookup';
 import { ownerAccountEmail } from '../identity/owner-account-email';
 import { DEFAULT_PROACTIVITY, isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine, storedProactivity, type Loop } from './loops';
-import { armFollowupWake, armHeartbeat, HEARTBEAT_EVERY_MS, HEARTBEAT_ID, heartbeatTick, heartbeatEligible, heartbeatWake, settleHeartbeat } from './heartbeat';
-import { heartbeatApplier, heartbeatJobSpec } from './heartbeat-job';
+import { RETIRED_MACHINE_JOB, retiredScheduleKind } from '../scheduler/retired-kinds';
 import { checkBackReply, DAY_CARD_TOOLS, LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS, outsideReminderCheckBackText, reminderFloorText } from './check-back';
 import { dueFailureNotices, failurePauseHolds, markFailureNoticed, pausedJobs } from '../scheduler/failure-notice';
 import { lastRunFailure, recordingFailures } from './run-failure';
@@ -452,7 +451,6 @@ type OwnerRuntime = Readonly<{
   // The app's push to the owner's devices, within its kind's daily ceiling and never in quiet hours (expo-push.ts).
   push: ReturnType<typeof ownerPush>;
   fire(entry: ScheduleEntry): Promise<void | 'delivery_pending'>;
-  beat(entry: ScheduleEntry): Promise<void | 'delivery_pending'>;
   noticeFailures(): Promise<void>;
   nightly(entry: ScheduleEntry): Promise<void>;
   briefs(entry: ScheduleEntry): Promise<void>;
@@ -562,8 +560,6 @@ const ALARM_FAILURES = 'owner_alarm_failures_v1';
 const ALARM_PASS_OPEN = 'owner_alarm_pass_open_v1';
 // The release whose boot work the last full pass ran.
 const ALARM_FULL_RELEASE = 'owner_alarm_full_release_v1';
-// Set while NEXT_DUE_ALARM has moved the heartbeat row off its next grid slot, so a deploy that turns the switch off puts it back.
-const HEARTBEAT_MOVED = 'owner_heartbeat_moved_v1';
 // The round-robin lanes of an owner alarm pass, by their index in owner_alarm_last_v1.
 const ROUND_ROBIN = ['inbox', 'transport', 'schedule', 'browser'] as const;
 type LaneRunner = (lane: Parameters<typeof runLane>[0], work: () => Promise<unknown>) => Promise<void>;
@@ -2473,7 +2469,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // The owner's phone calendars (DEVICE_CALENDAR): consent, the latest snapshot per phone and the changes waiting for the judge.
   private deviceCalendar(): DeviceCalendarBook { return deviceCalendarBook(this.ctx.storage.sql, Date.now); }
   override async fetch(request: Request): Promise<Response> {
-    try { return await this.route(request); } finally { await this.alignHeartbeat(false); }
+    return this.route(request);
   }
   // ONE_LOOP: lane C's told-today writes, output routes and live sync (output/owner-output.ts).
   private output() {
@@ -2808,60 +2804,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // schedule.
   private async rearmEveryWake(): Promise<void> {
     if (this.ctx.storage.kv.get(LINK_MODE)) await rearmSharedAlarm(this.ctx.storage, NO_SCHEDULE_WAKE, Date.now());
-    else { await this.alignHeartbeat(false); await this.rearmWithSchedule(); }
-  }
-  // With NEXT_DUE_ALARM on, the heartbeat row runs at its next tick worth running (heartbeatWake), on its own grid. An alarm
-  // pass moves it either way, before its due check and after its work; any other change (a request, a turn's re-arm) only
-  // pulls it earlier, so a loop, card, quiet-hours or zone change made there wakes it in time. Only a move earlier re-arms: a
-  // pass re-arms after a later one itself, and one that re-armed to hold its schedule keeps that hold. It reads before it writes and
-  // writes nothing but that row: an object without the heartbeat's tables, or without the row, is left as it is. A row
-  // retrying, paused or unreadable, a zone that is not valid or not yet confirmed on the app, or a due time that cannot be
-  // read puts the row on its grid slot, as with the switch off.
-  private async alignHeartbeat(later: boolean): Promise<void> {
-    if (this.env.NEXT_DUE_ALARM !== '1') return this.restoreHeartbeat();
-    if (this.ctx.storage.kv.get(LINK_MODE)) return;
-    try {
-      const sql = this.ctx.storage.sql, kv = this.ctx.storage.kv;
-      const has = (table: string) => sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).toArray().length > 0;
-      if (!['schedule', 'loops', 'loop_mail_sources', 'heartbeat_notified'].every(has)
-        || !sql.exec('SELECT 1 FROM schedule WHERE id = ?', HEARTBEAT_ID).toArray().length) return;
-      // While a delivery record is open the heartbeat keeps its grid, so its pass reaches that record as often as with the switch off.
-      if ((this.appBound() && !this.zoneSettled()) || this.outboxOpen()) return this.restoreHeartbeat();
-      const scheduler = new Scheduler(sql, this.ctx.storage, productionDeps());
-      const found = scheduler.lookup(HEARTBEAT_ID);
-      if (found.state !== 'entry') return;
-      const { entry } = found, recurrence = entry.recurrence;
-      if (entry.status !== 'armed' || entry.attempts !== 0 || recurrence?.type !== 'interval') return;
-      const timezone = kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC';
-      if (!validZone(timezone)) return this.restoreHeartbeat();
-      const now = Date.now();
-      // A held card counts whatever the owner's brief setting: a tick that then releases nothing is only a wake.
-      const wake = heartbeatWake({ sql, proactivity: has('proactivity') ? storedProactivity(sql) : DEFAULT_PROACTIVITY,
-        heldCards: day => has('day_plan') ? heldCardsOn(sql, day) : [], timezone, now,
-        lastTick: entry.last_fired_at ?? entry.created_at, every_ms: recurrence.every_ms, phase_ms: recurrence.phase_ms });
-      if (wake === null) return this.restoreHeartbeat();
-      if (wake <= now && entry.due_at <= now) return;
-      const at = wake <= now ? nextOccurrence(recurrence, now - 1) : wake;
-      if (!(later ? at !== entry.due_at : at < entry.due_at) || !scheduler.retime(HEARTBEAT_ID, at)) return;
-      if (at > nextOccurrence(recurrence, now)) kv.put(HEARTBEAT_MOVED, true); else kv.delete(HEARTBEAT_MOVED);
-      if (at < entry.due_at) await scheduler.rearm();
-    } catch { console.error(JSON.stringify({ hop: 'heartbeat_wake', ok: false, code: 'kept_slot' })); await this.restoreHeartbeat(); }
-  }
-  // With the switch off, or on a pass that cannot compute the bound, a heartbeat the switch moved past its next grid slot goes back to that slot and the alarm re-arms, so
-  // a rollback or a fallback ticks on the grid at once: a card held through quiet hours goes out when they end, and an open
-  // delivery record is reached every slot, not at the parked tick. Only an armed row with no attempts moves; one the switch
-  // never moved costs one key read.
-  private async restoreHeartbeat(): Promise<void> {
-    const kv = this.ctx.storage.kv;
-    if (kv.get<boolean>(HEARTBEAT_MOVED) !== true) return;
-    try {
-      const scheduler = new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), found = scheduler.lookup(HEARTBEAT_ID);
-      if (found.state === 'entry' && found.entry.status === 'armed' && found.entry.attempts === 0 && found.entry.recurrence?.type === 'interval') {
-        const slot = nextOccurrence(found.entry.recurrence, Date.now());
-        if (found.entry.due_at > slot && scheduler.retime(HEARTBEAT_ID, slot)) await scheduler.rearm();
-      }
-      kv.delete(HEARTBEAT_MOVED);
-    } catch { console.error(JSON.stringify({ hop: 'heartbeat_wake', ok: false, code: 'restore_deferred' })); }
+    else await this.rearmWithSchedule();
   }
 
   // WhatsApp turns, one inbox row at a time, under the alarm's own wall clock (whatsapp-inbox). A message that arrives while a
@@ -3688,7 +3631,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
 
   // The handler owns its retries. A wake the pass armed or deleted replaces or cancels the platform's retry, so a throw is
-  // counted and answered with the next attempt on a capped backoff, no later than one heartbeat away. The retry is the
+  // counted and answered with the next attempt on a capped backoff, no later than ALARM_RETRY_CAP_MS away. The retry is the
   // failing lane's: until it is due, a pass holds that lane and runs the others, whose wakes don't wait for it. The pass at
   // or after it is the retry, which consumes its key, runs that lane first and clears the count once it completes.
   // The work runs as one alarm pass, whose last re-arm is applied once it completes; a failed pass's re-arms are dropped,
@@ -3715,12 +3658,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (marking) kv.put(ALARM_PASS_OPEN, true);
     this.passOwed = false;
     // Expo's receipts for pushes sent at least a quarter of an hour ago, beside the pass: a failed read waits for the next one.
-    // Read without the turn runtime, whose build re-arms the heartbeat an idle wake must leave alone.
+    // Read without the turn runtime, whose build re-arms jobs an idle wake must leave alone.
     if (this.appBound()) this.ctx.waitUntil(this.readPushReceipts().catch(() => undefined));
     try {
       const alarmEnd = Date.now() + ALARM_TURN_BUDGET_MS;
       this.passEnd = alarmEnd;
-      try { await alarmPass(this.ctx.storage, async () => { await this.alignHeartbeat(true); await this.alarmWork(held, held ? null : failed ?? null, alarmEnd, resumed); await this.alignHeartbeat(true); }); }
+      try { await alarmPass(this.ctx.storage, () => this.alarmWork(held, held ? null : failed ?? null, alarmEnd, resumed)); }
       finally { this.passEnd = undefined; }
       if (!held) for (const key of [ALARM_FAILURES, ALARM_FAILED_LANE_KEY]) if (kv.get(key) !== undefined) kv.delete(key);
       if (marking && !this.passOwed) kv.delete(ALARM_PASS_OPEN);
@@ -3729,7 +3672,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // keeping either lane would let the two take turns at the floor. That hold lasts one step; its retry runs every lane.
       const thrown = error instanceof AlarmLaneFailure ? error.lane : 'pass', lane = held === null ? thrown : 'pass';
       const streak = (kv.get<number>(ALARM_FAILURES) ?? 0) + 1;
-      const due = Date.now() + alarmRetryDelay(streak, this.ctx.id.toString(), HEARTBEAT_EVERY_MS);
+      const due = Date.now() + alarmRetryDelay(streak, this.ctx.id.toString(), ALARM_RETRY_CAP_MS);
       kv.put(ALARM_FAILURES, streak); kv.put(ALARM_FAILED_LANE_KEY, lane); kv.put(ALARM_RETRY_DUE_KEY, due);
       await armAlarm(this.ctx.storage, due);
       console.error(JSON.stringify({ hop: 'alarm', ok: false, code: 'retry_scheduled', lane, streak }));
@@ -3951,7 +3894,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         }
       }
       const appWithTelegramCopy = this.appWithTelegramCopy(channel);
-      const { scheduler, fire, beat, nightly, briefs, healthTrigger, interventionReview, announcementPass, watches, cards, fireOrder, noticeFailures, ready, log, finalOutbox, settleFinal, runs, oneLoop } = this.setup(channel);
+      const { scheduler, fire, desk, nightly, briefs, healthTrigger, interventionReview, announcementPass, watches, cards, fireOrder, noticeFailures, ready, log, finalOutbox, settleFinal, runs, oneLoop } = this.setup(channel);
       await ready;
       // The release's boot work ran with `ready`; a pass that stopped before it (a directory retry) leaves the release unmarked.
       if (this.env.NEXT_DUE_ALARM === '1') this.ctx.storage.kv.put(ALARM_FULL_RELEASE, this.env.WALDO_RELEASE ?? 'unknown');
@@ -4047,11 +3990,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         // Telegram keeps it only for an owner with no app binding. On a directory-backed deploy every scheduled pass runs as the
         // owner the directory admits; a refusal holds the whole pass, never falling back to Telegram or the fixture owner: a
         // revoked account runs nothing, and an outage asks again without spending attempts.
-        let executors = { reminder: fire, heartbeat: beat, dreaming: nightly, pre_activity_spot: briefs, brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), interventionReview),
+        let executors = { reminder: fire, heartbeat: retiredScheduleKind({ cancel: id => scheduler.cancel(id), log, alsoDrop: () => { for (const id of this.jobs().cancelMachine('heartbeat')) this.tasks.cancelled(id); } }), dreaming: nightly, pre_activity_spot: briefs, brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), interventionReview),
           ...(oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await oneLoop.run(entry.payload_refs.id ?? ''); } } : {}),
           ...(this.env.ONE_LOOP === '1' ? { app_sync_push: async () => { await this.output().flushPush(); } } : {}) };
         // A paused job's notice goes out from the runtime that ran the jobs, so it lands where their messages do.
-        let notices = noticeFailures;
+        let notices = noticeFailures, grants = desk;
         if (consoleAuth(this.env)) {
           const owner = await this.scheduledOwner();
           if (owner.kind !== 'admitted') {
@@ -4061,16 +4004,16 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           }
           const app = await this.appRunsOwnerJobs(channel, owner);
           if (app) {
-            executors = { ...executors, reminder: app.fire, heartbeat: app.beat, pre_activity_spot: app.briefs, brief: app.cards, standing_order: app.fireOrder, patrol: patrolOf(recordedRun(app.runs, 'health_trigger', HEALTH_TRIGGER_RUN, app.healthTrigger), app.interventionReview),
+            executors = { ...executors, reminder: app.fire, pre_activity_spot: app.briefs, brief: app.cards, standing_order: app.fireOrder, patrol: patrolOf(recordedRun(app.runs, 'health_trigger', HEALTH_TRIGGER_RUN, app.healthTrigger), app.interventionReview),
               ...(app.oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await app.oneLoop!.run(entry.payload_refs.id ?? ''); } } : {}) };
-            notices = app.noticeFailures;
+            notices = app.noticeFailures; grants = app.desk;
           }
         }
         // ONE_LOOP: the loop book owns Waldo's own timed runs (the Brief, Check-in, Close and every follow-up), so the old
         // proactive kinds stand down and only one brain reaches out. The owner's own reminders and standing orders still fire.
         if (this.env.ONE_LOOP === '1') {
           const heldForLoop = async (entry: ScheduleEntry) => { log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'schedule_entry', ms: 0, ok: true, code: 'held_one_loop', detail: 'held_one_loop' }); };
-          executors = { ...executors, heartbeat: heldForLoop, pre_activity_spot: heldForLoop, brief: heldForLoop, patrol: heldForLoop };
+          executors = { ...executors, pre_activity_spot: heldForLoop, brief: heldForLoop, patrol: heldForLoop };
         }
         // Watch upkeep reaches no responder, so it runs beside the owner jobs, not as one.
         const jobs = { ...Object.fromEntries(Object.entries(executors).map(([kind, run]) =>
@@ -4080,7 +4023,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         try {
           // An app owner's jobs wait for a confirmed zone. The event-brief sweep, which a Telegram runtime build can arm, is
           // cancelled instead of held, so it does not wake every ten minutes; confirming the zone arms it again.
-          const held = (kind: ScheduleKind): ScheduleHold => channel !== 'app' || this.zoneSettled() ? false : kind === 'event_briefs' ? 'drop' : 'hold';
+          const held = (kind: ScheduleKind): ScheduleHold => channel !== 'app' || this.zoneSettled() ? false : kind === 'event_briefs' || kind === 'heartbeat' ? 'drop' : 'hold';
           const onHeld = (kind: ScheduleKind, outcome: 'hold' | 'drop') => {
             const code = `${kind}_timezone_unconfirmed`;
             log({ trace: `alarm:${started}`, hop: outcome === 'drop' ? 'scheduled_drop' : 'scheduled_hold', ms: 0, ok: true, code, detail: code });
@@ -4100,6 +4043,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           if (late > LATE_FIRE_MS) log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'late_fire', ms: late, ok: false, error: `${entry.kind} fired ${Math.round(late / 60_000)} min late` });
         }
         await notices();
+        // An owner who never opens the approvals list still has a granted change of unknown outcome settled.
+        await grants.settleUnknownGrants().catch(() => log({ trace: `alarm:${started}`, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }));
       });
     });
     if (!entered) await this.rearmWithSchedule();
@@ -4126,7 +4071,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         && (!r.scheduleNotice || failurePauseHolds(this.ctx.storage.sql, r.scheduleNotice))
         // Cancelling a reminder deletes its note, so a check-back queued before the cancel never goes out.
         && (!r.reminder || this.ctx.storage.sql.exec('SELECT 1 FROM reminder_notes WHERE id = ?', r.reminder.id).toArray().length > 0)
-        && heartbeatEligible(r, this.ctx.storage.sql, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC', Date.now()),
+        // A check-back an older release queued is never sent: the heartbeat that wrote it is retired.
+        && !r.heartbeat,
       defer: async r => {
         // A copy for WhatsApp keeps the owner's quiet hours as well: it may have waited for the window past the end of the source's own check.
         // So does news of a new capability, which may have waited for the window as long as three days.
@@ -5683,10 +5629,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     // App-only owners get no proactive work on a fallback zone: only the owner's own time-zone choice confirms one.
     const armable = (_kind: ScheduleKind) => channel !== 'app' || this.zoneSettled();
-    const followupWake = async (loop: Loop): Promise<void> => {
-      const code = await armFollowupWake({ scheduler, loops, timezone: clock.timezone, now: Date.now(), checkBacks: schedPrefs.enabled('heartbeat') && armable('heartbeat') }, loop);
-      log({ trace: loop.id, hop: 'followup_wake', ms: 0, ok: code !== 'arm_failed', code });
-    };
     // Turning a kind on arms it only where `armable` holds, and the brief sweep only while a Google grant exists.
     const armableNow = async () => { const sweeps = briefSweepRuns(watchGrants(await accounts())); return (kind: ScheduleKind) => armable(kind) && (kind !== 'event_briefs' || sweeps); };
     const armOwnJobs = (timezone: string, now: number, replanCards = false) => Promise.all([
@@ -5694,7 +5636,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       sweepWanted(schedPrefs.all(), sweepCarriesUpdates) && armable('event_briefs')
         ? accounts().then(all => briefSweepRuns(watchGrants(all)) ? armBriefSweep(scheduler, now) : scheduler.cancelReadable(BRIEF_SWEEP_ID).then(() => undefined)) : Promise.resolve(),
       schedPrefs.enabled('daily_brief') && armable('daily_brief') ? (replanCards ? replanDayCards(scheduler, plans, timezone, now).then(() => false) : armDayCards(scheduler, plans, timezone, now)) : Promise.resolve(false),
-      schedPrefs.enabled('heartbeat') && armable('heartbeat') ? armHeartbeat(scheduler, now) : Promise.resolve(),
       interventions && schedPrefs.enabled('heartbeat') && armable('heartbeat') ? armLook(now) : dropLook(),
     ]);
     // The owner's own time zone, from the console or from chat: the directory keeps it first, then this object applies it,
@@ -6023,7 +5964,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         context.runScope?.admit();
         if (!auth || auth.do_name !== doName || !auth.capabilities.includes(input.class) || identity.get<string>('do_name') !== doName) return { accepted: false, reason: 'unavailable' };
         return this.env.DEVICE_BRIDGE_DO.get(this.env.DEVICE_BRIDGE_DO.idFromName(device.device_id)).enqueueCommand({ ...input, owner_id: auth.owner_id, device_id: device.device_id });
-      } }), ...loopHandlers(loops, closableIn, this.env.PROACTIVE_GATE === '1', this.env.MODEL_SET_WAKES === '1', followupWake), ...waldoNotesHandlers(waldoNotesBook(storage.sql), () => localIso(Date.now(), clock.timezone)), homeCardHandler(homeCardBook(storage.sql), { now: Date.now, today: () => localIso(Date.now(), clock.timezone).slice(0, 10) }), ...schedulePreferenceHandlers(schedPrefs, async () => ({ scheduler, plans, timezone: clock.timezone, now: Date.now(), armable: await armableNow(), cancelMachine, alongHeartbeat: lookFollows, sweepCarriesUpdates }), (card, time) => ownerCardTime(cardTimeDeps(Date.now()), card, time, this.env.WAKE_BRIEF === '1'), (zone) => confirmZone(zone, Date.now(), undefined, true)), ...taskToolHandlers({ book: this.jobs(), now: Date.now, timezone: () => clock.timezone, surface: channel, wake: due => armTaskJobsWake(storage, due), fence: id => this.tasks.cancelled(id), log, steer: this.env.WALDO_TASK_STEER === '1',
+      } }), ...loopHandlers(loops, closableIn, this.env.PROACTIVE_GATE === '1', this.env.MODEL_SET_WAKES === '1'), ...waldoNotesHandlers(waldoNotesBook(storage.sql), () => localIso(Date.now(), clock.timezone)), homeCardHandler(homeCardBook(storage.sql), { now: Date.now, today: () => localIso(Date.now(), clock.timezone).slice(0, 10) }), ...schedulePreferenceHandlers(schedPrefs, async () => ({ scheduler, plans, timezone: clock.timezone, now: Date.now(), armable: await armableNow(), cancelMachine, alongHeartbeat: lookFollows, sweepCarriesUpdates }), (card, time) => ownerCardTime(cardTimeDeps(Date.now()), card, time, this.env.WAKE_BRIEF === '1'), (zone) => confirmZone(zone, Date.now(), undefined, true)), ...taskToolHandlers({ book: this.jobs(), now: Date.now, timezone: () => clock.timezone, surface: channel, wake: due => armTaskJobsWake(storage, due), fence: id => this.tasks.cancelled(id), log, steer: this.env.WALDO_TASK_STEER === '1',
         // A task started by an app thread's own turn (the call's run scope is that message's attempt) reports in that thread.
         conversationRef: ctx => { const record = this.activeApp; return record && ctx.runScope?.runId === record.id && ctx.runScope.attempt === record.attempt && threadOfChain(record.conversationRef) ? record.conversationRef : null; } })]), undefined, this.env.WALDO_TOOL_OFFLOAD !== '0', toolOutputLedger(storage, { proposalState: async id => { const [approval] = await desk.approvals(Date.now(), { id }); return approval ? { kind: approval.kind, state: approval.state } : null; }, approvableHere: () => desk.approvableHere() }), offerConnect, this.ownerBrowser.gateway(), (texts, scope) => redactConversationEntries(this.ctx.storage, texts, FORGOTTEN, scope).then(async (result) => { await redactToolOutputLedger(this.ctx.storage, texts, FORGOTTEN, scope); const mail = redactMailFollowupEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); const prep = redactCalendarPrepEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); const reports = redactJobReportEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); forgetHeldWhatsApp(this.ctx.storage.kv, texts); const cards = forgetWaitingCards(this.ctx.storage.sql, texts, Date.now()); const trails = forgetTrails(this.ctx.storage.sql, texts) + dayPlanBook(this.ctx.storage.sql).forgetWhy(texts) + forgetWakeReasons(this.ctx.storage.sql, texts) + forgetWaldoNotes(this.ctx.storage.sql, texts, this.notesAt()) + forgetWakeUntold(this.ctx.storage.sql, texts) + forgetHomeCard(this.ctx.storage.sql, texts); const titles = redactThreadTitles(this.ctx.storage.kv, texts, FORGOTTEN, scope); return { rewritten: result.rewritten, remaining: result.remaining + mail.remaining + prep.remaining + reports.remaining + cards.remaining + trails + titles.remaining }; }), undefined,
       (opt) => opt ? [openLoopsPrompt(loops, clock.timezone, opt.loopsRoom, false, Date.now()), runningTasksLine(this.jobs(), Date.now()),
@@ -6342,81 +6283,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const wakeToday = coalesced<string>(job => { void this.serial(job); }, trace => this.asOwnerJob('brief', trace, () => wakeCards(trace))
       .catch(() => log({ trace, hop: 'day_plan', ms: 0, ok: false, code: 'replan_failed' })));
-    // H1 heartbeat (HEARTBEAT_AND_CRON plan): quiet-by-default due-work scan. The scan is deterministic, so a scan failure
-    // lands in the schedule retry/quarantine policy unchanged. Past-due loops become a reader job written with the scan; the
-    // worker checks them off this pass, and the jobs lane applies what it found (heartbeatApply below).
-    const beat = async (entry: ScheduleEntry) => {
-      const trace = `${entry.id}:${entry.occurrence_at}`;
-      const started = Date.now();
-      const run = runs.start('heartbeat', entry.id);
-      let queued: string | null = null;
-      try {
-        await heartbeatTick({
-          scheduler, sql: storage.sql, loops, plans, timezone: clock.timezone, now: () => Date.now(), releaseHeldCards: schedPrefs.enabled('daily_brief'),
-          transaction: work => storage.transactionSync(work),
-          providerDown: () => workerRouteDown(modelAccess), outbox: () => finalOutbox.records(),
-          enqueue: (due, tick) => {
-            const made = enqueueMachine(this.jobs(), heartbeatJobSpec(due, { ...tick, surface: channel, timezone: clock.timezone }), heldTopicsOf(claimStore(storage.sql)));
-            if (made.code === 'enqueued') { holdTaskJobsDue(storage.kv, tick.now); queued = made.job.id; }
-            return made.code;
-          },
-          checked: (code, detail) => log({ trace, hop: 'machine_check', ms: Date.now() - started, ok: true, code, detail }),
-          ...(interrupts ? { checkBacksPerDay: () => interrupts.limits().perDay } : {}),
-        })(entry);
-        // An owner who never opens the app's approvals list still has a granted change of unknown outcome settled.
-        await desk.settleUnknownGrants().catch(() => log({ trace, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }));
-        if (queued) {
-          log({ trace, hop: 'machine_enqueued', ms: 0, ok: true, job_id: queued, job_profile: 'reader' });
-          await armTaskJobsWake(storage, Date.now());
-        }
-        runs.finish(run.id, 'completed', queued ? 'check-back handed to a reader job' : 'tick completed');
-        log({ trace, hop: 'heartbeat_tick', ms: Date.now() - started, ok: true });
-        log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: true, detail: 'heartbeat' });
-      } catch (error) {
-        runs.finish(run.id, 'failed', 'tick failed');
-        log({ trace, hop: 'heartbeat_tick', ms: Date.now() - started, ok: false, error: String(error), code: turnFailureCode(error) });
-        log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: false, detail: 'heartbeat' });
-        throw error;
-      }
-    };
-    // The heartbeat job's apply: the check-back turn on the loops the worker checked, with exactly the check-back tools,
-    // tainted, since the worker's result carries what it read. Its message goes through the final outbox under the job's key.
-    const heartbeatApply = heartbeatApplier({
-      sql: storage.sql, loops, timezone: clock.timezone, now: () => Date.now(), enabled: () => schedPrefs.enabled('heartbeat'),
-      transaction: work => storage.transactionSync(work),
-      turn: async (turn, due, text, current) => {
-        checkBackLoops.set(turn, new Set(due.map(loop => loop.id)));
-        try {
-          return await this.asOwnerJob('heartbeat', turn, () => responder.prompt(turn, owner, text, async (hop, work) => {
-            const hopAt = Date.now();
-            try {
-              const result = await work();
-              log({ trace: turn, hop, ms: Date.now() - hopAt, ok: true });
-              return result;
-            } catch (error) {
-              log({ trace: turn, hop, ms: Date.now() - hopAt, ok: false, error: String(error), code: turnFailureCode(error) });
-              throw error;
-            }
-          }, LOOP_CHECK_BACK_TOOLS, current, undefined, sendsTodaySection(sendsDeps()) || undefined, 'external', 'decides', undefined, undefined, true));
-        } finally { checkBackLoops.delete(turn); }
-      },
-      deliver: async (id, trace, text, heartbeat, commit) => {
-        if (finalOutbox.records().some(record => record.id === id)) { storage.transactionSync(commit); return; }
-        const run = runs.start('heartbeat', HEARTBEAT_ID);
-        try {
-          await finalOutbox.enqueueFenced({
-            id, trace, payload: { chat_id: owner, text: redactSecretUrls(text).text }, ownerSubject: String(owner),
-            doName: this.ctx.storage.kv.get<string>('do_name') ?? '', bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0],
-            heartbeat: { ...heartbeat, runId: run.id },
-          }, work => storage.transactionSync(() => { work(); commit(); }));
-        } catch (error) {
-          if (!finalOutbox.records().some(record => record.heartbeat?.runId === run.id)) runs.finish(run.id, 'stopped', 'heartbeat not sent');
-          throw error;
-        }
-      },
-    });
     // A job the scheduler paused after its runs failed three times in a row says so in its fixed line, through the final outbox
-    // addressed like the heartbeat's message. The notice lapses when the pause ends or is lifted. A record already queued
+    // addressed like any message Waldo starts. The notice lapses when the pause ends or is lifted. A record already queued
     // under the notice's id (a pass that died before marking it) is marked, never queued again.
     const noticeFailures = async () => {
       try {
@@ -7483,16 +7351,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       }
       if (!record.reminder && !record.dayCard && !record.standingOrder) log({ trace: record.trace, hop: 'turn', ms: 0, ok: delivered, detail: delivered ? 'delivered' : 'delivery_unconfirmed' });
       if (record.heartbeat) {
-        settleHeartbeat(record, this.ctx.storage.sql, scheduler);
-        if (record.heartbeat.runId && runs.byId(record.heartbeat.runId)?.status === 'running') {
-          // The heartbeat's schedule run settled when the tick wrote the job, so a send that failed is told here, on the run of
-          // the send and on its own hop.
-          const [status, summary]: [Parameters<typeof runs.finish>[1], string] = forgetCancelled ? ['stopped', 'heartbeat not sent: it named something you asked me to forget']
-            : lapsedUnsent ? ['stopped', 'heartbeat not sent; your WhatsApp window stayed closed for 30 days']
-              : [delivered ? 'completed' : 'failed', delivered ? 'heartbeat sent' : partlySent ? 'heartbeat partly sent; the rest was not sent' : record.reason === 'provider_failed' ? 'heartbeat could not be delivered' : 'heartbeat delivery unconfirmed'];
-          runs.finish(record.heartbeat.runId, status, summary);
-          log({ trace: record.trace, hop: 'heartbeat_delivery', ms: 0, ok: delivered, detail: summary, ...(record.reason ? { code: record.reason } : {}) });
-        }
+        const sent = record.status === 'delivered';
+        if (sent) scheduler.settleDelivery(record.heartbeat.schedulerRunId, true); else scheduler.settleCancelled(record.heartbeat.schedulerRunId);
+        if (record.heartbeat.runId && runs.byId(record.heartbeat.runId)?.status === 'running') runs.finish(record.heartbeat.runId, sent ? 'completed' : 'stopped', sent ? 'heartbeat sent' : 'check-back not sent: the heartbeat is retired');
       }
       if (record.reminder) {
         // Never sent: ended by forget, cancelled by the owner, or its WhatsApp number unlinked first. No delivery was attempted.
@@ -7641,7 +7502,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const client = await google.client('mail', undefined, undefined, account.email) ?? await google.client('calendar', undefined, undefined, account.email);
       return client?.mailFactsPage && client.calendarDelta ? client as never : null;
     };
-    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}), ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
+    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: RETIRED_MACHINE_JOB, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}), ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;

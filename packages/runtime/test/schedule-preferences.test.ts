@@ -3,11 +3,9 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { SCHEDULE_KINDS } from '@waldo/contracts';
-import { FOLLOWUP_WAKE_PREFIX } from '../src/channels/loops';
 import { applySchedulePreferences, gateScheduleExecutors, reconcileSchedulePreferences, schedulePreferenceHandlers, schedulePreferences, schedulePreferencesLine } from '../src/channels/schedule-preferences';
 import { armDayCards, dayPlanBook, ownerCardTime } from '../src/channels/day-cards';
 import { loopBook } from '../src/channels/loops';
-import { HEARTBEAT_ID } from '../src/channels/heartbeat';
 import { NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from '../src/channels/episodes';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { DAY_CARDS } from '../src/prompt/day-cards';
@@ -37,7 +35,7 @@ const build = (state: DurableObjectState) => {
     enabled: prefs.enabled('daily_brief'), quiet: () => false }, card, time, false);
   const [tool] = schedulePreferenceHandlers(prefs, () => ctx, cardTime);
   const call = (args: unknown) => (tool!.handle as (input: unknown) => Promise<unknown>)(tool!.schema.parse(args));
-  const ids = () => [NIGHTLY_ID, HEARTBEAT_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].filter((id) => scheduler.read(id) !== null);
+  const ids = () => [NIGHTLY_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].filter((id) => scheduler.read(id) !== null);
   return { scheduler, loops, prefs, plans, ctx, call, ids };
 };
 
@@ -47,15 +45,16 @@ describe('schedule preferences', () => {
       expect(Object.values(prefs.all()).every(Boolean)).toBe(true);
       expect(Object.keys(prefs.all())).toEqual([...SCHEDULE_KINDS]);
       await applySchedulePreferences(prefs.all(), ctx);
-      expect(ids().sort()).toEqual([NIGHTLY_ID, HEARTBEAT_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].sort());
+      expect(ids().sort()).toEqual([NIGHTLY_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].sort());
     });
   });
 
   it('turning each kind off cancels only its entries and shows in the ledger line', async () => {
     await withOwner(async ({ prefs, ctx, call, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
+      const armed = ids();
       await call({ action: 'off', kind: 'heartbeat' });
-      expect(ids()).not.toContain(HEARTBEAT_ID);
+      expect(ids()).toEqual(armed);
       expect(ids()).toContain(NIGHTLY_ID);
       await call({ action: 'off', kind: 'daily_brief' });
       expect(ids().some((id) => id.startsWith('card:'))).toBe(false);
@@ -86,9 +85,9 @@ describe('schedule preferences', () => {
       expect(ids()).toEqual([NIGHTLY_ID]);
       await call({ action: 'reset' });
       expect(Object.values(prefs.all()).every(Boolean)).toBe(true);
-      expect(ids().length).toBe(3 + DAY_CARDS.length);
+      expect(ids().length).toBe(2 + DAY_CARDS.length);
       await applySchedulePreferences(prefs.all(), ctx);
-      expect(ids().length).toBe(3 + DAY_CARDS.length);
+      expect(ids().length).toBe(2 + DAY_CARDS.length);
     });
   });
 
@@ -118,7 +117,6 @@ describe('schedule preferences survive an interrupt between the save and the can
   const KIND_CASES = [
     { kind: 'daily_brief', id: DAY_CARDS[1]!.id, sched: 'brief', recurrence: null },
     { kind: 'nightly', id: NIGHTLY_ID, sched: 'dreaming', recurrence: { type: 'interval', every_ms: 86_400_000, phase_ms: 0 } },
-    { kind: 'heartbeat', id: HEARTBEAT_ID, sched: 'heartbeat', recurrence: { type: 'interval', every_ms: 1_800_000, phase_ms: 0 } },
     { kind: 'event_briefs', id: BRIEF_SWEEP_ID, sched: 'pre_activity_spot', recurrence: { type: 'interval', every_ms: 600_000, phase_ms: 0 } },
   ] as const;
   for (const c of KIND_CASES) {
@@ -145,23 +143,6 @@ describe('schedule preferences survive an interrupt between the save and the can
     });
   }
 
-  it('a follow-up\'s own wake follows the check-back preference: off clears a due one unrun, on runs it on the heartbeat', async () => {
-    await withOwner(async ({ scheduler, prefs }) => {
-      const id = `${FOLLOWUP_WAKE_PREFIX}o1`;
-      const wake = () => scheduler.schedule({ id, kind: 'heartbeat', payloadRefs: { id: 'o1' }, occurrenceAt: NOW, dueAt: NOW, recurrence: null });
-      const ran: string[] = [];
-      const executors = gateScheduleExecutors({ heartbeat: async (entry: { id: string }) => { ran.push(entry.id); } } as ScheduleExecutors, prefs, scheduler);
-      await wake();
-      await scheduler.dispatchDue(executors);
-      expect(ran).toEqual([id]);
-      prefs.set('heartbeat', false);
-      await wake();
-      await scheduler.dispatchDue(executors);
-      expect(ran).toEqual([id]);
-      expect(scheduler.read(id)).toBeNull();
-    });
-  });
-
   it.each([['a nightly catch-up', NIGHTLY_CATCH_UP_ID], ['a daytime memory pass', MEMORY_DAYTIME_ID]])('%s follows the nightly preference: off clears a due one unrun, and turning nightly off cancels it', async (_label, id) => {
     await withOwner(async ({ scheduler, prefs, ctx }) => {
       const catchUp = () => scheduler.schedule({ id, kind: 'dreaming', payloadRefs: { id }, occurrenceAt: NOW, dueAt: NOW, recurrence: null });
@@ -186,10 +167,8 @@ describe('schedule preferences survive an interrupt between the save and the can
     await withOwner(async ({ scheduler, prefs, ctx, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       prefs.set('daily_brief', false);
-      prefs.set('heartbeat', false);
       await reconcileSchedulePreferences(prefs.all(), ctx);
       expect(ids().some((id) => id.startsWith('card:'))).toBe(false);
-      expect(ids()).not.toContain(HEARTBEAT_ID);
       expect(ids()).toContain(NIGHTLY_ID);
       expect(scheduler.read(BRIEF_SWEEP_ID)).not.toBeNull();
     });

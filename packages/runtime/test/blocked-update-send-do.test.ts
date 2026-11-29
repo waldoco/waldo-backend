@@ -8,7 +8,7 @@ import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { updateBook } from '../src/channels/update-cards';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { FINAL_OUTBOX_KEY } from '../src/channels/telegram-final-outbox';
-import { reportMachineJobs } from './helpers/heartbeat-job';
+import { reportMachineJobs } from './helpers/machine-jobs';
 
 // The update card is stored as pushed only once Telegram acknowledged the send, never when it was queued; a blocked send
 // (unlinked or rebound owner) returns no message.

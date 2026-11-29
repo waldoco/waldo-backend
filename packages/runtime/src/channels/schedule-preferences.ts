@@ -8,8 +8,7 @@ import { applyDayPlan, defaultPlan, type DayPlanBook } from './day-cards';
 import { localIso } from './reminders';
 import { armBriefSweep, BRIEF_SWEEP_ID } from './event-briefs';
 import { armNightly, NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from './episodes';
-import { armHeartbeat, HEARTBEAT_ID } from './heartbeat';
-import { FOLLOWUP_WAKE_PREFIX, type LoopBook } from './loops';
+import type { LoopBook } from './loops';
 import type { MachineJob } from '../tasks/jobs';
 import { HEALTH_TRIGGER_ID, type HealthTriggerSetting } from '../health/trigger';
 import { MEMORY_DAYTIME_ID } from '../memory/consolidator';
@@ -88,7 +87,7 @@ export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: 
   const { scheduler, plans, timezone, now } = ctx;
   const want = (kind: ScheduleKind) => (only === undefined || only === kind) && (!prefs[kind] || (ctx.armable?.(kind) ?? true));
   if (want('nightly')) { if (prefs.nightly) await armNightly(scheduler, timezone, now); else for (const id of [NIGHTLY_ID, NIGHTLY_CATCH_UP_ID, MEMORY_DAYTIME_ID]) await scheduler.cancelReadable(id); }
-  if (want('heartbeat')) { if (prefs.heartbeat) await armHeartbeat(scheduler, now); else { await scheduler.cancelReadable(HEARTBEAT_ID); ctx.cancelMachine?.('heartbeat'); } await ctx.alongHeartbeat?.(prefs.heartbeat); }
+  if (want('heartbeat')) await ctx.alongHeartbeat?.(prefs.heartbeat);
   if (want('event_briefs')) { if (prefs.event_briefs) await armBriefSweep(scheduler, now); else await briefsOff(ctx, prefs); }
   // Health proposals are armed by a zone change, never by the clock, so on arms nothing.
   if (want('health_proposals') && !prefs.health_proposals) await scheduler.cancelReadable(HEALTH_TRIGGER_ID);
@@ -113,7 +112,7 @@ export const reconcileSchedulePreferences = async (prefs: SchedulePreferences, c
   const { scheduler } = ctx;
   const cancelIf = (id: string) => scheduler.cancelReadable(id);
   if (!prefs.nightly) for (const id of [NIGHTLY_ID, NIGHTLY_CATCH_UP_ID, MEMORY_DAYTIME_ID]) await cancelIf(id);
-  if (!prefs.heartbeat) { await cancelIf(HEARTBEAT_ID); ctx.cancelMachine?.('heartbeat'); await ctx.alongHeartbeat?.(false); }
+  if (!prefs.heartbeat) await ctx.alongHeartbeat?.(false);
   if (!prefs.event_briefs) await briefsOff(ctx, prefs);
   if (!prefs.health_proposals) await cancelIf(HEALTH_TRIGGER_ID);
   if (!prefs.daily_brief) for (const card of DAY_CARDS) await cancelIf(card.id);
@@ -123,7 +122,6 @@ export const reconcileSchedulePreferences = async (prefs: SchedulePreferences, c
 const scheduleKindOf = (entry: ScheduleEntry): ScheduleKind | null => {
   // The daytime memory pass is part of the memory pass the owner can turn off.
   if (entry.kind === 'dreaming' && (entry.id === NIGHTLY_ID || entry.id === NIGHTLY_CATCH_UP_ID || entry.id === MEMORY_DAYTIME_ID)) return 'nightly';
-  if (entry.kind === 'heartbeat' && (entry.id === HEARTBEAT_ID || entry.id.startsWith(FOLLOWUP_WAKE_PREFIX))) return 'heartbeat';
   if (entry.kind === 'pre_activity_spot' && entry.id === BRIEF_SWEEP_ID) return 'event_briefs';
   if (entry.kind === 'patrol' && entry.id === HEALTH_TRIGGER_ID) return 'health_proposals';
   if (entry.kind === 'brief' && DAY_CARDS.some((card) => card.id === entry.id)) return 'daily_brief';
