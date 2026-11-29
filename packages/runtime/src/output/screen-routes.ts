@@ -70,7 +70,7 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
   if (path === APP_FORM_PATH && get) return formRoute({ ...ports.form(), now: ports.now() });
   if (path === APP_RUNNING_PATH && get) return answer(runningPage(ports.jobs().open()));
   if (path === APP_KNOWS_PATH && get) return answer(knowsPage(ports.claims(), ports.now()));
-  if (path === APP_FIRST_REPORT_PATH && get) { const report = ports.firstReport().read(ports.claims(), ports.onboarding(), ports.now()); return report ? answer(report) : answer({ error: 'onboarding_running' }, 404); }
+  if (path === APP_FIRST_REPORT_PATH && get) { const report = ports.firstReport().read(ports.claims(), ports.now()); return report ? answer(report) : answer({ error: 'not_taken_yet' }, 404); }
   if (path === APP_ONBOARDING_PROGRESS_PATH && get) return answer(onboardingPage(ports.onboarding()));
   if (path === APP_SKILLS_PATH && get) return answer(appSkillsPageV1Schema.parse({ skills: ports.skills().all().filter(skill => !skill.retired).slice(0, 100).map(skill => ({
     name: skill.name, title: skill.summary.slice(0, 120), body: skill.body, provenance: skill.set_by === 'owner' ? 'user' : 'agent_authored', editable: true,

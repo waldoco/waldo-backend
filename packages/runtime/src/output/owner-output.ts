@@ -35,6 +35,8 @@ export type OwnerOutputHost = Readonly<{
   // Puts the one coalesced silent push in the owner's job table (schedule) at its due time; its run calls flushPush.
   schedulePush(at: number): Promise<void>;
   // The stores the screen routes read (job book, claims, skills, onboarding inbox).
+  // Writes one message to the owner through the delivery outbox under a fixed id, so it goes once whatever retries.
+  announce(id: string, text: string): Promise<void>;
   screens: Omit<ScreenPorts, 'told' | 'kv' | 'wakeLoop' | 'now' | 'firstReport'>;
 }>;
 
@@ -73,6 +75,14 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     cardEdited(approvalId: string, summary: string): void {
       const at = host.now();
       told().recordOwner({ id: `card-edit:${approvalId}:${at}`, at, surface: 'app', kind: 'edit', text: `Asked to change the card: ${summary}` });
+    },
+    // B's trigger: the first loop run after every onboarding source ended has finished. The first successful take is the only
+    // one that announces the report (constellation_first: once ever, by the snapshot's slot and the outbox record's fixed id).
+    async takeFirstReport(claims: Parameters<ReturnType<typeof firstReport>['take']>[0]): Promise<boolean> {
+      if (!firstReport(sql).take(claims, host.now())) return false;
+      await host.announce('constellation-first', 'Your first map of what I know about you is ready. Open What Waldo knows to see it, and correct anything I got wrong.');
+      host.ctx.waitUntil(requestSync(['knows']).catch(() => undefined));
+      return true;
     },
     // A loop run that chose not to speak (silent, deferred, or held by a fence): the activity log shows it with its reason.
     loopOutcome(row: Readonly<{ trace: string; job: string; at: number; outcome: string; reason: string | null }>): void {

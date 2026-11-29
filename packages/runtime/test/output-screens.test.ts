@@ -20,7 +20,7 @@ const post = (path: string, body: unknown) => new Request(`https://owner${path}`
 
 const setup = (state: DurableObjectState, overrides: { jobs?: JobRow[]; cancel?: (id: string) => boolean; claims?: Claim[]; schedulePush?: (at: number) => Promise<void> } = {}) => {
   const wakeLoop = vi.fn(), cancel = vi.fn(overrides.cancel ?? (() => true));
-  const out = ownerOutput({ ctx: state, now: () => T, wakeLoop, schedulePush: overrides.schedulePush ?? (async () => undefined),
+  const out = ownerOutput({ ctx: state, now: () => T, wakeLoop, schedulePush: overrides.schedulePush ?? (async () => undefined), announce: async () => undefined,
     push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
     screens: { jobs: () => ({ open: () => overrides.jobs ?? [], cancel }), claims: () => overrides.claims ?? [], skills: () => ownerSkills(state.storage.sql, () => T),
       form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => ({ access: 'granted', read_at: '2026-11-29T09:00:00Z', sources: [] }) }),

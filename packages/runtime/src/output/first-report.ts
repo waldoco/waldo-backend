@@ -1,32 +1,31 @@
 import { appFirstReportV1Schema } from '../../../contracts/src/app/screens';
 import type { Claim } from '../memory/claims';
 import { setByOwner } from '../memory/life-view';
-import type { SourceProgress } from '../inbox/onboarding';
 import { knowsPage } from './screen-routes';
 
-// The first report (owner ruling, 29 Nov): a dated snapshot of what Waldo knew when onboarding ended. It is taken the first time
-// it is asked for once every onboarding source is done or skipped, and never retaken. Only the owner's corrections change it:
+// The first report (owner ruling, 29 Nov): a dated snapshot of what Waldo knew when onboarding ended. The loop takes it once, when
+// the first run that started after every onboarding source was done or skipped has finished (take); nothing else takes it, and
+// it is never retaken. Reading never takes it. Only the owner's corrections change it:
 // an entry the owner corrected since (a newer owner-set claim superseding it) shows the correction, marked corrected by you.
 type Sql = Pick<SqlStorage, 'exec'>;
 const DDL = 'CREATE TABLE IF NOT EXISTS first_report (slot INTEGER PRIMARY KEY CHECK (slot = 1), taken_at INTEGER NOT NULL, claims_json TEXT NOT NULL)';
 type Snap = Readonly<{ id: number; kind: string; text: string; source: string; last_seen_at: string; retired_at?: string | null }>;
 
-export const onboardingEnded = (progress: readonly SourceProgress[]): boolean =>
-  progress.length > 0 && progress.every(row => row.state === 'done' || row.state === 'skipped');
-
 export const firstReport = (sql: Sql) => {
   sql.exec(DDL);
   const held = () => sql.exec<{ taken_at: number; claims_json: string }>('SELECT taken_at, claims_json FROM first_report WHERE slot = 1').toArray()[0];
   return {
-    // The report, taking it now if onboarding has ended and none was taken; null while onboarding is still running.
-    read(claims: readonly Claim[], progress: readonly SourceProgress[], now: number) {
-      let row = held();
-      if (!row) {
-        if (!onboardingEnded(progress)) return null;
-        const snap: Snap[] = claims.filter(claim => !claim.retired_at).slice(0, 200).map(c => ({ id: c.id, kind: c.kind, text: c.text, source: c.source, last_seen_at: c.last_seen_at }));
-        sql.exec('INSERT INTO first_report (slot, taken_at, claims_json) VALUES (1, ?, ?) ON CONFLICT (slot) DO NOTHING', now, JSON.stringify(snap));
-        row = held()!;
-      }
+    // Takes the snapshot; true only the first time, so the caller announces it exactly once.
+    take(claims: readonly Claim[], now: number): boolean {
+      if (held()) return false;
+      const snap: Snap[] = claims.filter(claim => !claim.retired_at).slice(0, 200).map(c => ({ id: c.id, kind: c.kind, text: c.text, source: c.source, last_seen_at: c.last_seen_at }));
+      sql.exec('INSERT INTO first_report (slot, taken_at, claims_json) VALUES (1, ?, ?) ', now, JSON.stringify(snap));
+      return true;
+    },
+    // The report as the owner sees it now; null until it was taken.
+    read(claims: readonly Claim[], now: number) {
+      const row = held();
+      if (!row) return null;
       const snap = JSON.parse(row.claims_json) as Snap[];
       const correction = (id: number) => claims.find(claim => claim.supersedes_id === id && setByOwner(claim));
       const shown = snap.map(entry => { const fix = correction(entry.id); return { claim: (fix ?? entry) as Claim, corrected: fix !== undefined }; });
