@@ -146,3 +146,11 @@ Not adopted:
 - The Agents SDK as a base class: it would add a second brain. Copy its scheduler design and state-sync idea only.
 
 Verify each limit against current Cloudflare docs before relying on it; the research pass fetched them on 29 Nov 2026.
+
+## Later rulings, 29 November 2026 (supersede anything above that conflicts)
+
+- B/C: Form is ONE curve with no separate body, mind or cognition parts shown or stored as layers ("Form should encompass all things together"). Inputs still include body, daytime state and the feel tap; the output is a single number and a single curve with windows. Weight stays beside Form (design C). Any part-share structure (form.v11 parts) is internal at most and never a separate layer in contracts or the app.
+- A: Backfill and bulk reads run on the cheap model (Haiku); this supersedes the 28 Nov one-model-everywhere ruling for backfill only.
+- Linear: HEY-280, 281, 373 and 465 closed as Canceled.
+- Security checklist amended in waldo-brain (Pin4sf/waldo-brain#70) to match the health rulings; remirror into `.claude/rules/security-checklist.md` here once it merges.
+- Open: Drafts and Sent as new-mail facts; where the first constellation after onboarding lives (old welcome pipeline #2240-#2242 vs the life model's constellation kind; goal in the quest book vs projects and open loops). Do not build either until the owner rules.
