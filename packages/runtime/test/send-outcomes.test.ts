@@ -27,6 +27,21 @@ describe('every Waldo-first send ends with one recorded outcome', () => {
     expect(waldoFirst(record({ answersOwner: true }))).toBe(true);
   });
 
+  it('a send that reached the owner only in part is coded partly_delivered with its reason, and the next run is told so', () => {
+    const { kv } = kvOf();
+    const parts = [{ text: 'synthetic one' }, { text: 'synthetic two' }];
+    recordSendEnded(kv, record({ id: 'im', status: 'blocked', failure: 'provider_failed', parts, arrived: [true, false] }), 'imessage', NINE + 10);
+    recordSendEnded(kv, record({ id: 'wa', status: 'quarantined', parts, deliveredParts: 1 }), 'whatsapp', NINE + 20);
+    recordSendEnded(kv, record({ id: 'none', status: 'blocked', failure: 'provider_failed', parts, arrived: [false, false] }), 'imessage', NINE + 30);
+    expect(sendsToday(deps(kv)).map(({ id, outcome, code }) => ({ id, outcome, code }))).toEqual([
+      { id: 'im', outcome: 'failed', code: 'partly_delivered:provider_failed' }, { id: 'none', outcome: 'failed', code: 'provider_failed' },
+      { id: 'wa', outcome: 'unknown', code: 'partly_delivered' },
+    ]);
+    const section = sendsTodaySection(deps(kv));
+    expect(section).toContain('partly delivered: part of it reached the owner, the rest did not (partly_delivered:provider_failed)');
+    expect(section).toContain('partly delivered: part of it reached the owner, the rest may not have (partly_delivered)');
+  });
+
   it('records delivered, failed with its reason code, and unknown; a replayed ending writes once', () => {
     const { kv, map } = kvOf();
     recordSendEnded(kv, record({ id: 'card', status: 'delivered', deliveredAt: NINE + 60_000, dayCard: { day: '2026-11-27', card: 'card:brief', foldUpTo: 0 } }), 'app', NINE + 60_000);

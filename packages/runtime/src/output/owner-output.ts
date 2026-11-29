@@ -8,7 +8,7 @@ import { activityPage } from './activity-log';
 import { endpointLimit } from './endpoint-limits';
 import { ingressReactionEntry, undoEntry } from './feedback-ingress';
 import { LIVE_SYNC_TAG, liveSync, phoneSyncPort, silentSyncPush, type SilentPushDeps } from './live-sync';
-import { toldFromDelivered } from './outbox-told';
+import { toldFromSettled } from './outbox-told';
 import { answerQuestion, ownerQuestions } from './questions';
 import { screenRoute, type ScreenPorts } from './screen-routes';
 import { firstReport } from './first-report';
@@ -61,9 +61,9 @@ export const ownerOutput = (host: OwnerOutputHost) => {
   };
   const body = async (request: Request): Promise<unknown> => { try { return await request.json(); } catch { return undefined; } };
   return {
-    // The outbox settled a record: a delivered one becomes a told row, and the open app is asked to re-read its activity.
+    // The outbox settled a record: what of it reached the owner becomes a told row, and the open app is asked to re-read its activity.
     settled(record: FinalRecord, surface: string | null): void {
-      const entry = toldFromDelivered(record, toldSurface(surface));
+      const entry = toldFromSettled(record, toldSurface(surface));
       if (entry && told().recordWaldo(entry)) host.ctx.waitUntil(requestSync(['activity', 'chat']).catch(() => undefined));
     },
     // A message written straight into the app chat; its app message id is the provider id a thumb names.
