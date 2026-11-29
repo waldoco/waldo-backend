@@ -51,12 +51,12 @@ export const formC = (input: FormCInput): FormCResult => {
   const measured = !stale && (input.recoveryParts.length > 0 || input.strain !== null || input.daylightZ !== null || input.movementZ !== null);
   if (!measured && input.feel === null) return { state: 'unavailable', algorithm_version: FORM_C_ALGORITHM, reason: stale ? 'stale_inputs' : 'no_inputs' };
 
-  const daytime: { score: number; weight: number }[] = [];
-  if (measured && input.strain) daytime.push({ score: mean([lowerIsBetter(input.strain.heartRateZ), ...(input.strain.hrvZ === null ? [] : [higherIsBetter(input.strain.hrvZ)])]), weight: 1 });
-  if (measured && input.daylightZ !== null) daytime.push({ score: higherIsBetter(input.daylightZ), weight: 1 });
-  if (measured && input.movementZ !== null) daytime.push({ score: movementScore(input.movementZ), weight: 1 });
-  if (input.feel !== null) daytime.push({ score: feelScore(input.feel), weight: input.debtBuilding ? 0.5 : 1 });
-  const weighted = (parts: readonly { score: number; weight: number }[]) => parts.reduce((sum, part) => sum + part.score * part.weight, 0) / parts.reduce((sum, part) => sum + part.weight, 0);
+  const daytime: { score: number; share: number }[] = [];
+  if (measured && input.strain) daytime.push({ score: mean([lowerIsBetter(input.strain.heartRateZ), ...(input.strain.hrvZ === null ? [] : [higherIsBetter(input.strain.hrvZ)])]), share: 1 });
+  if (measured && input.daylightZ !== null) daytime.push({ score: higherIsBetter(input.daylightZ), share: 1 });
+  if (measured && input.movementZ !== null) daytime.push({ score: movementScore(input.movementZ), share: 1 });
+  if (input.feel !== null) daytime.push({ score: feelScore(input.feel), share: input.debtBuilding ? 0.5 : 1 });
+  const weighted = (parts: readonly { score: number; share: number }[]) => parts.reduce((sum, part) => sum + part.score * part.share, 0) / parts.reduce((sum, part) => sum + part.share, 0);
 
   const levels = [
     ...(measured && input.recoveryParts.length ? [mean(input.recoveryParts)] : []),
