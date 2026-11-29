@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gateHealthReads } from '../src/tools/health-gate';
 import { HEALTH_READ_TOOLS } from '../src/tools/loaded';
+import { harnessToolLoader, USE_TOOL } from '../src/tools/loader';
 
 const tool = (name: string, turnOnly = false) => ({ name, ...(turnOnly ? { turn_only_output: true as const } : {}), calls: 0, async handle() { this.calls += 1; return { ok: true, data: 'body', source_taint: null }; } });
 
@@ -20,5 +21,16 @@ describe('health model-use consent on every health read', () => {
     consent = { consent: 'on', readable: true };
     expect(await gated[0]!.handle(undefined as never, undefined as never)).toMatchObject({ ok: true });
     expect(reads[0]!.calls).toBe(1);
+  });
+  it('a health read called through use_tool reaches the same gated handler and is refused while consent is off', async () => {
+    const health = tool('get_health_baselines', true), other = tool('read_notes');
+    const gated = gateHealthReads([health, other], () => ({ consent: 'off', readable: false }));
+    const loader = harnessToolLoader([health, other].map(handler => ({ name: handler.name, description: handler.name, parameters: { type: 'object', properties: {} } })));
+    expect(loader.offered.some(offered => offered.name === USE_TOOL)).toBe(true);
+    const routed = loader.route({ call_id: 'c1', name: USE_TOOL, arguments: JSON.stringify({ name: 'get_health_baselines', arguments: { signals: ['hrv'] } }) });
+    expect(routed).toMatchObject({ via: USE_TOOL, call: { name: 'get_health_baselines' } });
+    const handler = gated.find(candidate => candidate.name === routed.call.name)!;
+    expect(await handler.handle(undefined as never, undefined as never)).toMatchObject({ ok: false, code: 'forbidden', error: expect.stringContaining('turned off health') });
+    expect(health.calls).toBe(0);
   });
 });
