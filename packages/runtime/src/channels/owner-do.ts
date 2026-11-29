@@ -2203,7 +2203,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');runtime.welcome.build().start();this.continueWelcome(runtime);this.reconcileLookup(runtime);this.reconcileGetToKnow(runtime);},
+            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');if(this.env.ONE_LOOP==='1')this.ctx.waitUntil(this.onboardingRun(runtime,true).catch(()=>undefined));else{runtime.welcome.build().start();this.continueWelcome(runtime);}this.reconcileLookup(runtime);this.reconcileGetToKnow(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -4204,9 +4204,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       });
     this.ctx.waitUntil(this.welcomeRun);
   }
-  private async onboardingRun(runtime: OwnerRuntime): Promise<void> {
+  private async onboardingRun(runtime: OwnerRuntime, finished = false): Promise<void> {
     const memory = claimStore(this.ctx.storage.sql), book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
-    await onboardingArrived(book, [...memory.claims(), ...memory.claims('promoted')], runtime.onboardingGoal(), Date.now());
+    await onboardingArrived(book, [...memory.claims(), ...memory.claims('promoted')], runtime.onboardingGoal(), Date.now(), finished);
   }
   // A fixed one-minute window per owner DO: 90 console reads, 20 console actions.
   private consoleRateLimited(kind: 'read' | 'action'): Response | null {

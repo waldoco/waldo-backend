@@ -12,19 +12,29 @@ export const CORE_SETUP_REFS = {
   breaks: `${SETUP_REF}slips`,
 } as const;
 
-export const coreSetAnswered = (claims: readonly Pick<Claim, 'source_ref' | 'status'>[], goal: string | null): boolean => {
-  const answered = new Set(claims.filter(claim => claim.status === 'active' || claim.status === 'promoted').map(claim => claim.source_ref));
-  return goal !== null && Object.values(CORE_SETUP_REFS).every(ref => answered.has(ref) || answered.has(`${ref}, health`));
+type SetupClaim = Pick<Claim, 'source_ref' | 'status' | 'evidence'>;
+const live = (claims: readonly SetupClaim[]) => claims.filter(claim => claim.status === 'active' || claim.status === 'promoted');
+// The app asks when the owner trains only when they picked training as something they want help with (the matters answer's
+// health part carries that pick, its evidence naming the picks). An owner who did not pick it has nothing to answer there.
+const pickedTraining = (claims: readonly SetupClaim[]) =>
+  live(claims).some(claim => claim.source_ref === `${CORE_SETUP_REFS.help}, health` && /(^|[:;]\s*)training(;|$)/.test(claim.evidence));
+
+export const coreSetAnswered = (claims: readonly SetupClaim[], goal: string | null): boolean => {
+  const answered = new Set(live(claims).map(claim => claim.source_ref));
+  const needed = Object.entries(CORE_SETUP_REFS).filter(([item]) => item !== 'training' || pickedTraining(claims)).map(([, ref]) => ref);
+  return goal !== null && needed.every(ref => answered.has(ref) || answered.has(`${ref}, health`));
 };
 
 export const FIRST_RUN_ID = 'onboarding:first';
 export const FIRST_RUN_NOTE = "The owner answered onboarding's core set. This is their first run: read what they told you and every fact that has landed, start the map of their life (spots and the patterns between them), and decide what to say. Later onboarding batches arrive as facts on later runs.";
 
 // Each onboarding answer or batch: before the core set is complete, nothing runs; the first complete set starts the first run
-// now; after that, every batch wakes a run through the merge window. Safe to call on every answer.
-export const onboardingArrived = async (book: Pick<LoopJobs, 'get' | 'arm' | 'factsArrived'>, claims: readonly Pick<Claim, 'source_ref' | 'status'>[], goal: string | null, now: number): Promise<'waiting' | 'first_run' | 'woke'> => {
+// now; after that, every batch wakes a run through the merge window. Reaching the end of onboarding (finished: setup done or
+// the tour started) starts the first run whatever is missing: no dead end on partial answers (16 Nov ruling); the run reads
+// which answers are there and may ask about the rest. Safe to call on every answer.
+export const onboardingArrived = async (book: Pick<LoopJobs, 'get' | 'arm' | 'factsArrived'>, claims: readonly SetupClaim[], goal: string | null, now: number, finished = false): Promise<'waiting' | 'first_run' | 'woke'> => {
   if (book.get(FIRST_RUN_ID) !== null) { await book.factsArrived(); return 'woke'; }
-  if (!coreSetAnswered(claims, goal)) return 'waiting';
+  if (!finished && !coreSetAnswered(claims, goal)) return 'waiting';
   await book.arm({ id: FIRST_RUN_ID, kind: 'facts', due_at: now, note: FIRST_RUN_NOTE, set_by: 'baseline' });
   return 'first_run';
 };
