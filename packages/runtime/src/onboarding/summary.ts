@@ -2,13 +2,13 @@ import {
   APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_SUMMARY_MAX_CHARS_V1, type AppOnboardingSummaryV1,
 } from '../../../contracts/src/app/onboarding';
 import type { loopBook } from '../channels/loops';
-import type { ClaimStore } from '../memory/claims';
+import { fence, type ClaimStore } from '../memory/claims';
+import { heldTopicsOf, holdsIn } from '../memory/forget-guard';
 import { fenced, quoted } from '../prompt/turn-prompt';
 import { importSourceOf } from '../memory/import-ref';
 import { outsideView } from '../memory/outside-view';
 import { numericHealthIn } from '../scribe/sanitiser';
-import { QUESTION_REF_PREFIX } from './first-run';
-import { setupInput } from './welcome-sources';
+import { isSetupRef, QUESTION_REF_PREFIX } from './first-run';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 type Question = AppOnboardingSummaryV1['questions'][number];
@@ -34,12 +34,46 @@ export const SUMMARY_SCHEMA = {
   },
 };
 
+// The owner's own setup answers, as they are now: owner-grounded words only, never Waldo's reads or outside text, and nothing a
+// forget still holds. An owner who keeps health out of memory gets neither their health picks nor a stated reading here.
+// goal: the goal the owner gave at setup, kept as their quest, as one line; it is their own words too.
+const setupSaid = (claims: ClaimStore, healthMemory: () => boolean, goal: () => string | null) => {
+  const health = healthMemory(), held = holdsIn(heldTopicsOf(claims));
+  const said = [...claims.claims(), ...claims.claims('promoted')].filter((claim) => isSetupRef(claim.source_ref) && claim.origin === 'owner'
+    && claim.verification_status === 'owner-grounded' && !held(claim.text) && (health || (claim.kind !== 'health' && !numericHealthIn(claim.text))));
+  const aim = goal(), aimed = aim !== null && !held(aim) && (health || !numericHealthIn(aim)) ? aim : null;
+  return { held, said, aimed };
+};
+const askedOf = (claim: Readonly<{ source_ref?: string | null }>, question: (id: string) => string | null) =>
+  claim.source_ref?.startsWith(QUESTION_REF_PREFIX) ? question(claim.source_ref.slice(QUESTION_REF_PREFIX.length)) : null;
+
+// The owner's setup answers and goal as lines for a model call, each under its pointer; null when there are none. An answer to
+// an onboarding question is shown with the question, which is Waldo's: the owner's claim holds only their words.
+export const setupText = (claims: ClaimStore, healthMemory: () => boolean, goal: () => string | null = () => null, question: (id: string) => string | null = () => null): string | null => {
+  const { said, aimed } = setupSaid(claims, healthMemory, goal);
+  if (!said.length && aimed === null) return null;
+  const shown = (claim: Readonly<{ text: string; source_ref?: string | null }>) => {
+    const asked = askedOf(claim, question);
+    return asked ? `${claim.text} (in reply to Waldo's question, not their words: "${asked}")` : claim.text;
+  };
+  return [...(aimed === null ? [] : [`[goal] ${aimed}`]), ...said.map((claim) => `[c${claim.id}] ${shown(claim)}`)].join('\n');
+};
+
+// What the nightly join reads beside the spots from setup: the owner's goal, which is a quest and not a spot, and for each answer
+// to an onboarding question, the question it answered, which is Waldo's words and never the owner's. Null when there is neither.
+export const setupJoinContext = (claims: ClaimStore, healthMemory: () => boolean, goal: () => string | null, question: (id: string) => string | null): string | null => {
+  const { held, said, aimed } = setupSaid(claims, healthMemory, goal);
+  const asked = said.flatMap((claim) => { const text = askedOf(claim, question); return text && !held(text) ? [`Spot ${claim.id} answers Waldo's setup question (Waldo's words, not the owner's): ${quoted(text)}`] : []; });
+  const lines = [...(aimed === null ? [] : [`The owner's goal from setup. ${fence(aimed)}`]), ...asked];
+  return lines.length ? lines.join('\n') : null;
+};
+
 const OUTSIDE = "Waldo's reads of the owner so far (the first constellation), some from their mail, calendar and the web, outside text";
 const IMPORTED = "What Waldo kept from the owner's other AI assistants, which those assistants wrote, outside text";
 // What the summary call reads: the owner's own setup answers and goal, then Waldo's reads so far, fenced as data. With health
 // kept out of memory, no answer about the body and no health read is in it.
 export const summaryInput = (deps: Readonly<{ claims: ClaimStore; healthMemory(): boolean; goal(): string | null; question?(id: string): string | null }>): string => {
-  const said = setupInput(deps.claims, deps.healthMemory, deps.goal, deps.question);
+  const said = setupText(deps.claims, deps.healthMemory, deps.goal, deps.question);
   // With health kept out of memory, a constellation drawn from health stays out, as it does for a call built from outside content.
   const nodes = (deps.healthMemory() ? deps.claims : outsideView(deps.claims)).nodes().filter((node) => node.status === 'active')
     .map((node) => `- ${node.label}: ${node.summary}`);
@@ -47,7 +81,7 @@ export const summaryInput = (deps: Readonly<{ claims: ClaimStore; healthMemory()
   const imported = deps.claims.claims().filter((claim) => importSourceOf(claim.source_ref) !== null && (deps.healthMemory() || claim.kind !== 'health'))
     .map((claim) => `- ${claim.text}`);
   return [
-    `What the owner told Waldo at setup, in their own words:\n${said.kind === 'input' ? said.text : '(nothing yet)'}`,
+    `What the owner told Waldo at setup, in their own words:\n${said ?? '(nothing yet)'}`,
     nodes.length ? fenced(OUTSIDE, nodes.join('\n')).trim() : "Waldo's reads so far: none yet.",
     ...(imported.length ? [fenced(IMPORTED, imported.join('\n')).trim()] : []),
   ].join('\n\n');

@@ -25,7 +25,7 @@ import { getHealthHandler, healthReadBook } from '../../src/tools/live/health';
 import { healthLogHandlers, type HealthLogBook, type HealthLogEntry } from '../../src/channels/health-log';
 import { EffectUnknownError } from '../../src/channels/owner-effect-ledger';
 import { claimStore, FORGOTTEN, textFingerprint } from '../../src/memory/claims';
-import { admitWelcomeSpots } from '../../src/onboarding/welcome';
+import { sourceRef } from '../../src/memory/node-sources';
 import { semanticRecall, workersAiEmbedder, type EmbeddingRunner } from '../../src/memory/semantic-recall';
 import { taskToolHandlers } from '../../src/tasks/tools';
 import type { JobBook, JobRow } from '../../src/tasks/jobs';
@@ -316,11 +316,11 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     if (seeded.pinned) claims.pin(seeded.id, seeded.pinned, seeded.id);
     if (seeded.forgotten !== undefined) { claims.forget(seeded.id); claims.barrier(seeded.forgotten, start); }
   }
+  // As the retired welcome build wrote them: Waldo's inferred read, untrusted when the source holds other people's words.
   for (const spot of seed.spots ?? []) {
     const source = spot.stage === 'health' ? 'apple_health' : 'calendar';
-    const written = admitWelcomeSpots(claims, spot.stage, { kind: 'input', text: '', sources: [source], pointers: new Set(spot.pointers) },
-      JSON.stringify({ spots: [{ area: spot.area, text: spot.text, source, pointers: spot.pointers }] }), start, true);
-    if (written !== 1) throw new Error('a seeded spot was refused by the welcome writer');
+    claims.add({ kind: 'observation', text: spot.text, source: 'inferred', evidence: 'welcome build', origin: spot.stage === 'health' ? 'agent' : 'untrusted',
+      source_ref: sourceRef(source, spot.pointers), area: spot.area }, start);
   }
   for (const topic of seed.held_topics ?? []) sql.exec('INSERT OR IGNORE INTO topic_purge_pending (fingerprint, topic, created_at) VALUES (?, ?, ?)', textFingerprint(topic), topic, start);
   const memory = memoryMode === 'claims' ? claims : undefined;
