@@ -624,9 +624,12 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
     },
     // A live claim the day showed is no longer true: it ends at this time and stays as history, never deleted. replacedBy is
     // the claim that now holds the fact, when there is one.
-    retire(id: number, at: string, replacedBy?: number): boolean {
+    // by: who ends it. The owner's entry (origin owner) ends only by the owner's own act: What Waldo knows, or their own words in
+    // chat grounded by the admission gate. Waldo's own passes (nightly, weekly review) cannot end it.
+    retire(id: number, at: string, by: 'owner' | 'waldo', replacedBy?: number): boolean {
       if (!transaction) return false;
       return transaction(() => {
+        if (by !== 'owner' && sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM claims WHERE id = ? AND origin = 'owner'", id).one().n > 0) return false;
         const ended = sql.exec(`UPDATE claims SET status = 'superseded', valid_to = ?, retired_at = ? WHERE id = ? AND status = 'active' AND kind != '${NODE_STATEMENT}' AND id != ? RETURNING id`, at, at, id, replacedBy ?? 0).toArray().length === 1;
         if (ended && replacedBy !== undefined) sql.exec('UPDATE claims SET supersedes_id = ? WHERE id = ? AND status IN (\'active\', \'promoted\') AND supersedes_id IS NULL AND origin = \'owner\'', id, replacedBy);
         return ended;
@@ -641,7 +644,8 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
       if (!transaction || !unique.length || !text || claim.kind === 'health' || numericHealthIn(text)) return null;
       return transaction(() => {
         const old = sql.exec<Claim>(`SELECT * FROM claims WHERE id IN (${marks(unique)}) AND status IN ('active', 'promoted') AND kind != '${NODE_STATEMENT}'`, ...unique).toArray();
-        if (old.length !== unique.length || old.some((note) => note.kind === 'health' || numericHealthIn(note.text) || note.pinned)) return null;
+        // A merge or rewrite is Waldo's own wording, so it never replaces an owner's entry.
+        if (old.length !== unique.length || old.some((note) => note.kind === 'health' || numericHealthIn(note.text) || note.pinned || note.origin === 'owner')) return null;
         const live = sql.exec<{ id: number; text: string }>(`SELECT id, text FROM claims WHERE status IN ('active', 'promoted') AND id NOT IN (${marks(unique)})`, ...unique).toArray();
         if (live.some((note) => normalizeForGrounding(note.text) === normalizeForGrounding(text))) return null;
         const outside = old.filter((note) => note.origin === 'untrusted');
@@ -1933,7 +1937,8 @@ export const applyClaimOps = (store: ClaimStore, raw: string, at: string, eviden
       if (!op || !Number.isSafeInteger(op.id) || !known.has(op.id) || correctionIds.has(op.id) || ownerPinned.has(op.id) || typeof op.evidence !== 'string' || ground(op.evidence, grounding) !== 'owner' || onlyAnswersOutside(op.evidence, grounding)) continue;
       const next = typeof op.replaced_by_text === 'string' && op.replaced_by_text.trim()
         ? store.claims().find((claim) => claim.id !== op.id && claim.origin === 'owner' && normalizeForGrounding(claim.text) === normalizeForGrounding(op.replaced_by_text!))?.id : undefined;
-      if (store.retire(op.id, at, next)) retired += 1;
+      // Grounded in the owner's own words (the check above), so this is the owner's act.
+      if (store.retire(op.id, at, 'owner', next)) retired += 1;
     }
   }
   // Merge and rewrite are Waldo's own tidying, so only the nightly pass that curates memory (the one that may pin) does

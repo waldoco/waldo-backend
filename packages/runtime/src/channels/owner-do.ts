@@ -369,6 +369,7 @@ import { counter } from '../observability/counters';
 import type { MailCursorBook } from '../inbox/mail';
 import { firstReport } from '../output/first-report';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
+import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
 import { inboundEmailFact } from '../ingress/email';
@@ -5957,7 +5958,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // owner who writes on iMessage alone meets it: every other surface a turn arrives on takes proactive work itself.
     // With WHY_TRAIL=1 the proposing tools take the steps behind their card; off, their definitions are as before.
     const surfaceHandlers = (list: DispatchToolOptions<ToolDispatcherContext>['handlers']) => {
-      const reachable = refusingUnreachableCheckBacks(list, () => this.proactiveReachable());
+      // ONE_LOOP: every health read checks the owner's health model-use consent on each call (tools/health-gate.ts).
+      const gated = this.env.ONE_LOOP === '1' ? gateHealthReads(list, () => healthModelUse(storage.kv, Date.now())) : list;
+      const reachable = refusingUnreachableCheckBacks(gated, () => this.proactiveReachable());
       return this.env.WHY_TRAIL === '1' ? withWhy(reachable, this.whyHolder) : reachable;
     };
     // The model access the owner's turns and workers share; read before a machine job is written.
