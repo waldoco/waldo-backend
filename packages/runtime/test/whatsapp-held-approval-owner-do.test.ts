@@ -5,7 +5,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CARD_SHOWN_IN_FULL } from '../src/channels/approvals';
+import { CARD_SHOWN_IN_FULL } from '../src/channels/approval-status';
 import { dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
 import { reminderBook } from '../src/channels/reminders';

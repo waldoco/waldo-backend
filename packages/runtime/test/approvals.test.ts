@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { approvalDesk, CARD_SHOWN_IN_FULL, PROPOSAL_TTL_MS, UNDO_WINDOW_MS, withdrawRunCards } from '../src/channels/approvals';
+import { approvalDesk, PROPOSAL_TTL_MS, UNDO_WINDOW_MS, withdrawRunCards } from '../src/channels/approvals';
+import { CARD_SHOWN_IN_FULL } from '../src/channels/approval-status';
 import { APP_REVIEW_MAX_CHARS } from '../src/channels/surfaces/app';
 import { GoogleError, type GoogleClient } from '../src/connectors/google';
 import { ProxyIntentError } from '../src/connectors/proxy-intent';
@@ -1301,7 +1302,7 @@ describe('decisions from any surface', () => {
       expect(fromApp).toBe('Only a summary card could be shown, so it cannot be approved yet. Nothing has run.');
       expect(fromApp).not.toMatch(/Do it/);
       telegramUp = true;
-      const { proposalStatus } = await import('../src/channels/approvals');
+      const { proposalStatus } = await import('../src/channels/approval-status');
       const { sha256Hex } = await import('../src/connectors/google');
       const long = await desk.proposeSendEmail(await emailProposal({ to: ['a@x.test'], subject: 'Long', body: 'x'.repeat(5000), message_id: '<status-long@waldo-send>' }));
       expect(desk.placement(long)).toEqual({ here: true, hereApprovable: false, app: true, appApprovable: true });
