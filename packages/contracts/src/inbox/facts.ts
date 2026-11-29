@@ -52,6 +52,9 @@ const calendar = z.object({
   title: text(1024),
   starts_at: z.string().max(40).nullable(),
   ends_at: z.string().max(40).nullable(),
+  // A kind the provider states (Google eventType: focusTime, outOfOffice, workingLocation) or one the brain set from its
+  // own judgment; never inferred from the title by code.
+  category: z.enum(['travel', 'training', 'focus', 'out_of_office', 'working_location']).optional(),
 }).strict();
 
 // Signal names and the local day only: no value, no free text, so no number can ride along.
