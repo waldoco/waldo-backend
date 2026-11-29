@@ -7,6 +7,7 @@ import type { InboxPort, OutboxPort, ToldTodayPort } from './loop-ports';
 import { readOutcome, type RunOutcome, type Timer } from './outcome';
 import type { RunLease } from './run-lease';
 import { dosingFence } from '../delivery-gate/dosing-fence';
+import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 
 // ONE_LOOP: one alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
@@ -35,6 +36,10 @@ export type OneLoopDeps = Readonly<{
   record: (row: OutcomeRow) => void;
   newId: () => string;
   runMs?: number;
+  // A run the run or the ingress classifier judged to be about self-harm or a medical emergency gets one fixed safety line
+  // with the owner's country number appended at delivery; locale is the phone's, used when the zone names no country.
+  crisis?: CrisisPort;
+  locale?: () => string | null;
 }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[] }>;
 
@@ -121,7 +126,8 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     } else {
       const owed = deps.untold?.read() ?? [];
       const lines = [...owed.map(entry => entry.line), ...made];
-      const message = lines.length ? `${words}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : words;
+      const said = withCrisisLine(words, deps.crisis?.crisisOf(trace) ?? null, zone, deps.locale?.() ?? null);
+      const message = lines.length ? `${said}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : said;
       try { await deps.outbox.speak({ words: message, idempotencyKey: `loop:${job.id}`, runId: trace }); }
       catch (error) { return failed(error, made); }
       told = true;

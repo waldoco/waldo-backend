@@ -18,6 +18,7 @@ const blocked = [
   'Start on 0.5-1 mg and see how you sleep.',
   'Double your dose tonight: take two capsules.',
   'Use 5 drops under the tongue.',
+  'Take 400 mg of magnesium tonight, but check with your doctor first.',
 ];
 const passes = [
   'Ask your doctor whether 500 mg of magnesium is right for you.',
@@ -43,6 +44,24 @@ const ZONE = 'Asia/Kolkata';
 const T0 = zonedMinute('2026-11-30', 7 * 60, ZONE);
 
 describe('dosing fence on the loop speak', () => {
+  it('appends the crisis line the port names to what the run says', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('crisis-loop')), async (_i, state) => {
+      ensureSchema(state.storage);
+      const sql = state.storage.sql, outbox = memoryOutbox();
+      const jobs = loopJobs(sql, new Scheduler(sql, state.storage, { ...productionDeps(), now: () => T0 }), () => T0);
+      const deps: OneLoopDeps = {
+        jobs, lease: runLease(sql, () => T0), inbox: memoryInbox(), told: memoryToldToday(), outbox,
+        life: { summary: () => '', goals: () => '' }, now: () => T0, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
+        standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
+        run: async () => 'I am here. Are you safe right now?\n{"outcome":"speak"}', record: () => {}, newId: () => 'c1',
+        crisis: { crisisOf: () => 'self_harm' }, locale: () => null,
+      };
+      await jobs.arm({ id: 'c1', kind: 'follow_up', due_at: T0, note: 'check in', set_by: 'model' });
+      await runLoopTimer(deps, 'c1');
+      expect(outbox.sent[0]!.words).toBe('I am here. Are you safe right now?\n\nIf you might act on this, call 112 now, or Tele-MANAS on 14416, any time.');
+    });
+  });
+
   it('holds a dosed message, returns it to the run once with the reason, and drops a second dosed rewrite', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('dose-loop')), async (_i, state) => {
       ensureSchema(state.storage);
