@@ -13,6 +13,10 @@ export { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, type Profile
 // attempt read.
 export const LOOKUP_READER: readonly ToolName[] = ['list_owner_findings', 'web_search', 'browse_page', 'record_owner_finding', 'read_tool_output'];
 export const LOOKUP_ORIGIN = `${MACHINE_ORIGIN}owner_lookup`;
+// The health intake's worker (onboarding/health-intake.ts): the turn-only health reads and nothing else, so it holds no way
+// out and no other private read. Their outputs are never kept in its checkpoint (brain.ts keptTurn).
+export const HEALTH_INTAKE_READER: readonly ToolName[] = ['query_health', 'get_health_baselines'];
+export const HEALTH_INTAKE_ORIGIN = `${MACHINE_ORIGIN}health_intake`;
 // The browser host serves one active run scope per owner, so these run in the brain's serial lane under the job's scope.
 export const BROWSER_TOOLS: ReadonlySet<ToolName> = new Set(['browse_page', 'browse_act']);
 
@@ -40,6 +44,7 @@ export const outsideInstructions = (row: Pick<JobRow, 'brief_json' | 'checkpoint
 // every call however the job came to hold both. The worker keeps the owner's data the brief was about.
 export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' | 'checkpoint_json'>): readonly ToolName[] => {
   if (row.origin === LOOKUP_ORIGIN) return LOOKUP_READER;
+  if (row.origin === HEALTH_INTAKE_ORIGIN) return HEALTH_INTAKE_READER;
   if (isMachine(row)) return MACHINE_READER;
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;

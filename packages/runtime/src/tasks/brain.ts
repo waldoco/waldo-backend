@@ -13,7 +13,7 @@ import { inMemoryToolOutputStore, type ToolOutputStore } from '../conversation/t
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import type { ReplayCardStatus } from '../channels/approvals';
 import { isMachine, jobCheckpoint, jobResult, replayBrief, retryBrief, taskBrief, type AskedStep, type JobBook, type JobRow, type ReplayBrief, type ReplayOutcome, type TaskTicket } from './jobs';
-import { BROWSER_TOOLS, FINISH_TASK, jobTools, unreplayable } from './profiles';
+import { BROWSER_TOOLS, FINISH_TASK, HEALTH_INTAKE_READER, jobTools, unreplayable } from './profiles';
 import { type ProviderOutcome, type TaskClaim, type TaskOutcome, type TaskSpend } from './worker-loop';
 import type { NudgeCode } from './watchdog';
 
@@ -89,7 +89,10 @@ const storableResult = (result: TaskResult): TaskResult => numericHealthInValue(
 // call or output the shared health floor (numericHealthIn, over each string as written) finds a reading in. A reading that check does not recognise (many
 // lab values) stays in the checkpoint until the job settles or is cancelled. A resumed
 // attempt reads it again if it still needs it, which a read allows; a step that cannot be replayed is told it already ran.
-const UNKEPT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read_mcp_tool']);
+const UNKEPT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read_mcp_tool', ...HEALTH_INTAKE_READER]);
+// A round that read health in words or numbers the floor may not recognise (a stats object, a reasoning summary restating
+// one) keeps none of its provider items either. The items name every call of the round, so the round is found by those names.
+const roundReadHealth = (items: readonly unknown[]): boolean => { const text = JSON.stringify(items); return HEALTH_INTAKE_READER.some(name => text.includes(`"${name}"`)); };
 export const UNKEPT_OUTPUT = 'Not kept across a restart. Call the tool again if you still need this.';
 export { UNKEPT_EFFECT };
 // The note on dropped steps rides on the first kept turn's output, so it survives when that output is not kept.
@@ -98,7 +101,7 @@ export { UNKEPT_EFFECT };
 // still marks where the round starts.
 const keptTurn = (turn: LLMToolTurn): LLMToolTurn => {
   const readingInCall = numericHealthInJsonText(turn.call.arguments);
-  const readingInItems = turn.prior_items !== undefined && numericHealthInValue(turn.prior_items);
+  const readingInItems = turn.prior_items !== undefined && (roundReadHealth(turn.prior_items) || numericHealthInValue(turn.prior_items));
   const unkeptOutput = UNKEPT_OUTPUT_TOOLS.has(turn.call.name) || readingInCall || numericHealthInJsonText(turn.output);
   if (!unkeptOutput && !readingInItems) return turn;
   return {

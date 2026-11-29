@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { requestPhoneSyncArgsSchema, deviceDayArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, whatsNewSinceArgsSchema } from './deep-reads';
+import { queryHealthArgsSchema, requestPhoneSyncArgsSchema, deviceDayArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, whatsNewSinceArgsSchema } from './deep-reads';
 
 describe('deep read args', () => {
   it('whats_new_since: defaults, narrows by kind, rejects bad input', () => {
@@ -27,6 +27,28 @@ describe('deep read args', () => {
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: [] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['mood'] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: Array(9).fill('hrv') }).success).toBe(false);
+  });
+  it('query_health: aggregate or daily, flat, within the stated limits', () => {
+    const aggregate = { view: 'aggregate', metric: 'steps_window', from: '2020-01-01', to: '2026-11-29', grain: 'week', stats: ['mean', 'trend'] };
+    const daily = { view: 'daily', from: '2026-01-01', to: '2026-11-29', signals: ['sleep_duration'] };
+    expect(queryHealthArgsSchema.safeParse(aggregate).success).toBe(true);
+    expect(queryHealthArgsSchema.safeParse({ ...aggregate, metric: 'overnight_hrv', method: 'rmssd', grain: 'dow', compare_metric: 'resting_heart_rate', lag_days: 1 }).success).toBe(true);
+    expect(queryHealthArgsSchema.safeParse(daily).success).toBe(true);
+    for (const bad of [
+      {},
+      { ...aggregate, signals: ['spo2'] },
+      { ...aggregate, grain: 'day' },
+      { ...aggregate, metric: 'sleep_midpoint' },
+      { ...aggregate, metric: 'overnight_hrv' },
+      { ...aggregate, compare_metric: 'spo2' },
+      { ...aggregate, compare_metric: 'spo2', lag_days: 31 },
+      { ...aggregate, stats: undefined },
+      { ...daily, from: '2024-01-01' },
+      { ...daily, signals: ['workout'] },
+      { ...daily, signals: Array(9).fill('spo2') },
+      { ...daily, metric: 'spo2' },
+      { ...daily, extra: 1 },
+    ]) expect(queryHealthArgsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });
   it('request_phone_sync: known topics and a reason', () => {
     expect(requestPhoneSyncArgsSchema.safeParse({ topics: ['health'], reason: 'owner asked about last night' }).success).toBe(true);

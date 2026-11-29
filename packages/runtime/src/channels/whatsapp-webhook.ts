@@ -266,7 +266,6 @@ export const handleWhatsAppWebhook = async (
       // link preview, and the link itself is never logged.
       deferred.push((async () => {
         const reply = await textFirstReply(sender, origin, env, textFirst);
-        console.log(JSON.stringify({ hop: 'whatsapp_text_first', ok: true, replied: reply !== null }));
         if (reply) await sendWhatsAppText(createWhatsAppCaller(env.WHATSAPP_ACCESS_TOKEN!, env.WHATSAPP_PHONE_NUMBER_ID!), sender, reply);
       })().catch((error: unknown) => console.log(JSON.stringify({ hop: 'whatsapp_text_first', ok: false, ...sendFailure(error, debug) }))));
       continue;

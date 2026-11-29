@@ -162,6 +162,7 @@ describe('toolName', () => {
       'person_view',
       'device_day',
       'get_health_baselines',
+      'query_health',
       'request_phone_sync',
     ]);
   });
@@ -348,6 +349,7 @@ describe('TOOL_PERMISSIONS', () => {
         'person_view',
         'device_day',
         'get_health_baselines',
+        'query_health',
         'request_phone_sync',
         'show_chart',
         'show_health_chart',

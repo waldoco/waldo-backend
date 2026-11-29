@@ -378,6 +378,23 @@ describe('the task brain host', () => {
     });
   });
 
+  it('a health read\'s output and every provider item of its round stay out of the checkpoint, whatever the floor sees', async () => {
+    await withHost(async ({ host, ticket, book }) => {
+      const t = ticket();
+      await host.claim(t);
+      const items = [{ type: 'reasoning', summary: 'synthetic stats look steady' }, { type: 'function_call', name: 'search_communication', arguments: '{}' }, { type: 'function_call', name: 'query_health', arguments: '{"view":"aggregate"}' }];
+      const turns = [
+        { call: call('search_communication'), output: '{"ok":true,"data":{"hits":2}}', prior_items: items },
+        { call: { call_id: 'q1', name: 'query_health', arguments: '{"view":"aggregate"}' }, output: '{"ok":true,"data":{"buckets":[{"key":"mon","n":3,"mean":1.5}]}}' },
+      ];
+      expect(await host.checkpoint(t, 1, turns, [], { rounds: 1, costUsd: 0 })).toBe('ok');
+      const kept = JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns as { output: string; prior_items?: unknown[] }[];
+      expect(kept.map(turn => turn.output)).toEqual(['{"ok":true,"data":{"hits":2}}', UNKEPT_OUTPUT]);
+      expect(kept[0]!.prior_items).toEqual([]);
+      expect(book.get(t.jobId)!.checkpoint_json).not.toContain('synthetic stats');
+    });
+  });
+
   it('an MCP read\'s output is not kept in the checkpoint, so whatever a connected server returned never persists', async () => {
     await withHost(async ({ host, ticket, book }) => {
       const t = ticket();
