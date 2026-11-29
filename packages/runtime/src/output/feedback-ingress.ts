@@ -54,3 +54,10 @@ export const undoEntry = (undo: Readonly<{ id: string; at: number; surface: Owne
 export const editEntry = (edit: Readonly<{ id: string; at: number; surface: OwnerEntry['surface']; toldId?: string; edited: string }>): OwnerEntry => ({
   id: `edit:${edit.id}`, at: edit.at, surface: edit.surface, kind: 'edit', text: edit.edited, ...(edit.toldId ? { refersTo: { toldId: edit.toldId } } : {}),
 });
+
+// The data lane's reaction port (Reaction from its ingress): an emoji on one of Waldo's messages, '' when taken back. Wire as
+// deps.reaction = async r => told.recordOwner(ingressReactionEntry(r)).
+export const ingressReactionEntry = (reaction: Readonly<{ surface: 'whatsapp' | 'imessage'; message_id: string; target_id: string; emoji: string; at: number }>): OwnerEntry => ({
+  id: `${reaction.surface}:reaction:${reaction.message_id}`, at: reaction.at, surface: reaction.surface, kind: 'reaction',
+  text: reaction.emoji.trim() || REMOVED, refersTo: { providerId: reaction.target_id },
+});
