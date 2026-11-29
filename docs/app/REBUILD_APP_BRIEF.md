@@ -16,7 +16,7 @@ The current build pins `health=5,chat=7`. The backend now answers that with a ha
 
 - Open one WebSocket to `/app/v1/sync/socket` (`APP_SYNC_SOCKET_PATH`) when the app comes to the foreground, with the same session auth and contract header as any app request. Close it on background.
 - First message from the server: `{ type: 'hello', handshake }` (`appSyncHandshakeV1Schema`).
-- Then `{ type: 'sync', topics, at, seq }`: repeat the reads those topics name (`appSyncTopicV1Schema`: chat, approvals, cards, today, health, form, activity, knows, skills, consent, settings). The socket never carries content, only "read this again".
+- Then `{ type: 'sync', topics, at, seq }`: repeat the reads those topics name (`appSyncTopicV1Schema`: chat, approvals, cards, today, health, form, activity, knows, skills, consent, settings). The topics device, location and screen_time ask the app to send what it holds now; it re-reads nothing for them. The socket never carries content, only "read this again".
 - Send `{ type: 'ping' }` every 30 s; the server answers `pong`. Reconnect with backoff (1 s, 2 s, 4 s, capped at 30 s) on close.
 - Send `{ type: 'ack', seq }` after finishing a sync's reads. It is optional now; later the server will use it to resend missed syncs.
 - On reconnect, do one full read of what is on screen. Seq gaps mean you missed a sync.

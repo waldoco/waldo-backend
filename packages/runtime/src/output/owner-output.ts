@@ -7,7 +7,7 @@ import type { FinalRecord } from '../channels/telegram-final-outbox';
 import { activityPage } from './activity-log';
 import { endpointLimit } from './endpoint-limits';
 import { ingressReactionEntry, undoEntry } from './feedback-ingress';
-import { LIVE_SYNC_TAG, liveSync, silentSyncPush, type SilentPushDeps } from './live-sync';
+import { LIVE_SYNC_TAG, liveSync, phoneSyncPort, silentSyncPush, type SilentPushDeps } from './live-sync';
 import { toldFromDelivered } from './outbox-told';
 import { answerQuestion, ownerQuestions } from './questions';
 import { screenRoute, type ScreenPorts } from './screen-routes';
@@ -159,5 +159,15 @@ export type OwnerOutput = ReturnType<typeof ownerOutput>;
 const tableExists = (sql: SqlStorage, name: string): boolean =>
   sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", name).one().n > 0;
 
-// The port lane B's "ask the phone to sync" tool calls (rate-limited, phoneSyncPort): wire as phoneSyncPort(output, kv, now).
-export { phoneSyncPort } from './live-sync';
+// The loop's PhoneSyncPort (tasks/loop-ports.ts) over the live sync: the brain's ask goes to the open app or a silent push,
+// at most PHONE_SYNC_PER_HOUR an hour. sent is true when it went or is queued for the next push window.
+export const loopPhoneSync = (output: Pick<OwnerOutput, 'requestSync'>, kv: Parameters<typeof phoneSyncPort>[1], now: () => number) => {
+  const port = phoneSyncPort(output, kv, now);
+  return {
+    async request(input: Readonly<{ kinds: readonly ('health' | 'device' | 'location' | 'screen_time')[]; reason: string; runId: string }>): Promise<Readonly<{ sent: boolean }>> {
+      if (!input.kinds.length) return { sent: false };
+      const route = await port.request([...new Set(input.kinds)]);
+      return { sent: route === 'socket' || route === 'push' || route === 'coalesced' };
+    },
+  };
+};
