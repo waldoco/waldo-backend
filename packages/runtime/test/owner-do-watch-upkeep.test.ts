@@ -126,7 +126,7 @@ type World = Readonly<{
   // A verified Gmail push for this owner: 'wake' when it was admitted and pulled the sweep.
   push(connection: string, history: string): Promise<'wake' | 'ignore'>;
 }>;
-type Setup = Readonly<{ surface?: 'telegram' | 'app'; accounts?: readonly unknown[]; off?: readonly string[]; pushProject?: string; realtime?: boolean }>;
+type Setup = Readonly<{ surface?: 'telegram' | 'app'; accounts?: readonly unknown[]; off?: readonly string[]; pushProject?: string; realtime?: boolean; oneLoop?: boolean }>;
 
 const world = async (name: string, setup: Setup, run: (world: World) => Promise<void>) => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
@@ -138,7 +138,7 @@ const world = async (name: string, setup: Setup, run: (world: World) => Promise<
     if (setup.accounts) await state.storage.put('google:accounts', setup.accounts);
     state.storage.sql.exec('CREATE TABLE IF NOT EXISTS schedule_preferences (kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
     for (const kind of setup.off ?? []) state.storage.sql.exec('INSERT INTO schedule_preferences (kind, enabled) VALUES (?, 0)', kind);
-    const owner = new OwnerDO(state, { ...env, ...CONFIG, WALDO_OWNER_TELEGRAM_ID: setup.surface === 'app' ? undefined : '7', ...(setup.pushProject === undefined ? {} : { GMAIL_PUSH_PROJECT: setup.pushProject }), ...(setup.realtime ? { WALDO_DAY_STATE: '1', GOOGLE_REALTIME_TRIAGE: '1' } : {}) }) as unknown as Owner;
+    const owner = new OwnerDO(state, { ...env, ...CONFIG, WALDO_OWNER_TELEGRAM_ID: setup.surface === 'app' ? undefined : '7', ...(setup.pushProject === undefined ? {} : { GMAIL_PUSH_PROJECT: setup.pushProject }), ...(setup.realtime ? { WALDO_DAY_STATE: '1', GOOGLE_REALTIME_TRIAGE: '1' } : {}), ...(setup.oneLoop ? { ONE_LOOP: '1' } : {}) }) as unknown as Owner;
     const logs: MockInstance = vi.spyOn(console, 'log');
     const connect = async (id: string, scopes: readonly string[], email = EMAIL) => {
       edge.exchange = { id, scopes: [...scopes], email };
@@ -466,6 +466,17 @@ describe('GOOGLE_REALTIME_TRIAGE: every calendar the owner reads', () => {
       expect(w.lines('calendar_push')).toHaveLength(1);
       expect((await push(String(team[0]!.channel_id), 1)).status).toBe(200);
       expect(w.lines('calendar_push'), 'a redelivery wakes nothing').toHaveLength(1);
+    });
+  });
+
+  it('ONE_LOOP with the triage switch off still keeps every account\'s Gmail and calendar watches', async () => {
+    edge.calendars = [listed(EMAIL, true)];
+    await world('upkeep-one-loop', { off: ['event_briefs'], oneLoop: true }, async w => {
+      await w.connect('conn-1', [...MAIL, CALENDAR]);
+      await w.connect('conn-2', [...MAIL, CALENDAR], 'second@example.test');
+      for (let n = 0; n < 2 && w.watches('gmail_watch').length < 2; n++) await w.pass();
+      expect(w.watches('calendar_watch')).toEqual(['conn-1', 'conn-2']);
+      expect(w.watches('gmail_watch')).toEqual(['conn-1', 'conn-2']);
     });
   });
 
