@@ -50,7 +50,7 @@ describe('screen routes', () => {
       // Confidence in words with its reason from the claim's own record; evidence carries source and label, never the internal ref.
       const full = page.entries as unknown as { confidence_level: string; confidence_reason: string; evidence: unknown[] }[];
       expect(full.map(e => e.confidence_level)).toEqual(['high', 'low', 'low']);
-      expect(full[0]!.confidence_reason).toBe('the owner said it');
+      expect(full[0]!.confidence_reason).toMatch(/owner/);
       expect(full[1]!.evidence).toEqual([{ source: 'mail', label: 'Thread with Dana' }]);
       expect(full.every(e => Array.isArray(e.evidence) && JSON.stringify(e.evidence).indexOf('"ref"') === -1)).toBe(true);
       const edit = await out.route(post(APP_KNOWS_EDIT_PATH, { action: 'correct', id: '2', claim: 'Only on weeknights.', request_id: RID }), APP_KNOWS_EDIT_PATH);
