@@ -40,3 +40,7 @@ export const deliveryFences = (input: FenceInput): FenceVerdict => {
   if (!input.ownerAsked && input.loopBreaker && input.loopBreaker.until > input.now) return { verdict: 'hold', reason: 'loop_breaker', until: input.loopBreaker.until };
   return { verdict: 'send' };
 };
+
+// The fences for one send, with the breaker read from the loop's port (runLease(sql, now) on the loop branch satisfies it).
+export const fencesWithBreaker = (port: LoopBreakerPort, input: Omit<FenceInput, 'loopBreaker'>): FenceVerdict =>
+  deliveryFences({ ...input, loopBreaker: port.tripped(input.now) });

@@ -59,3 +59,12 @@ describe('once-ever classes under ONE_LOOP', () => {
     expect(computeAdmission({ candidate, classState: {} as never, countedSends: 0, now: NOW, oneLoop: true }).verdict).toBe('send');
   });
 });
+
+describe('the loop breaker is read from the loop\'s port', () => {
+  it('holds while runLease-shaped tripped() answers, sends when it answers null', async () => {
+    const { fencesWithBreaker } = await import('../src/delivery-gate/fences');
+    const { loopBreaker: _drop, ...rest } = open;
+    expect(fencesWithBreaker({ tripped: at => ({ until: at + 1000 }) }, rest)).toEqual({ verdict: 'hold', reason: 'loop_breaker', until: NOW + 1000 });
+    expect(fencesWithBreaker({ tripped: () => null }, rest)).toEqual({ verdict: 'send' });
+  });
+});
