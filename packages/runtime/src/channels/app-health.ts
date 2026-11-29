@@ -9,7 +9,7 @@ import {
   healthSettingsV1Schema, HEALTH_PARTS_REVISION_V1, healthPartsV1Schema, HEALTH_BODY_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_DAY_LOAD_V2_VERSION_V1,
 } from '../../../contracts/src/app/health-ingest';
 import { healthHistoryView, historyWindowOf, partsOfShownPillars } from './app-health-history';
-import { healthHistoryChunkV1Schema, healthHistoryFinishV1Schema, healthHistoryProgressV1Schema, healthHistoryReceiptV1Schema } from '../../../contracts/src/app/health-history';
+import { healthHistoryChunkV1Schema, healthHistoryFinishV1Schema, healthHistoryProgressV1Schema, healthHistoryReceiptV1Schema, healthLongHistoryChangeV1Schema, healthLongHistoryStateV1Schema } from '../../../contracts/src/app/health-history';
 import { onboardingFact } from '../inbox/onboarding';
 import type { InboxFactInput } from '@waldo/contracts';
 import { rowFreshness } from './health-context';
@@ -386,6 +386,7 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     '/consents': ['consent_grant', healthConsentGrantV1Schema, healthConsentChangeV1Schema],
     '/consents/withdraw': ['consent_withdraw', healthConsentWithdrawV1Schema, healthConsentChangeV1Schema],
     '/ingest': ['ingest', healthIngestV1Schema, healthIngestReceiptV1Schema],
+    '/long-history': ['long_history_change', healthLongHistoryChangeV1Schema, healthLongHistoryStateV1Schema],
   };
   if (route === '/consents' && request.method === 'GET') {
     const listed = await invokeHealth(rpc, doName, 'consent_list', '{}');
