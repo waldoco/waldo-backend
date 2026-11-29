@@ -4,7 +4,7 @@ import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
 import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
-import type { InboxPort, OutboxPort, ToldTodayPort } from './loop-ports';
+import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { readOutcome, type RunOutcome, type Timer } from './outcome';
 import type { RunLease } from './run-lease';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
@@ -137,7 +137,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       const lines = [...owed.map(entry => entry.line), ...made];
       const said = withCrisisLine(words, outcome.safety ?? deps.crisis?.crisisOf(trace) ?? null, zone, deps.locale?.() ?? null);
       const message = lines.length ? `${said}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : said;
-      try { await deps.outbox.speak({ words: message, idempotencyKey: `loop:${job.id}`, runId: trace }); }
+      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace }); }
       catch (error) { return failed(error, made); }
       told = true;
       const through = owed.at(-1)?.seq;

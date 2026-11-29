@@ -18,6 +18,7 @@ import { cardDeliveries, dayPlanBook } from '../src/channels/day-cards';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { traceBook } from '../src/channels/harness';
 import { loopBook } from '../src/channels/loops';
+import { loopJobs } from '../src/tasks/loop-jobs';
 import { HEALTH_MEMORY_KEY } from '../src/channels/health-memory';
 import { PROACTIVE_SURFACE_KEY, WHATSAPP_COPY_PREFIX } from '../src/channels/proactive-surface';
 import { reminderBook } from '../src/channels/reminders';
@@ -39,6 +40,7 @@ const UPDATE_TEXT = 'Your 10:30 moved to 11:00.';
 const PREP_TEXT = 'Design review at 09:30. Bring the onboarding mocks; Pat is listed.';
 const REMINDER_TEXT = 'Time to call Sam.';
 const ORDER_TEXT = 'Rain after 4 pm; the forecast changed since this morning.';
+const LOOP_TEXT = 'The invoice has not gone out yet. Want me to draft it?';
 const fixture = vi.hoisted(() => ({ event: null as CalendarItem | null, changes: [] as CalendarChange[], reminderText: null as string | null }));
 vi.mock('../src/connectors/google', async load => {
   const original = await load<typeof import('../src/connectors/google')>();
@@ -58,7 +60,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
       : content.includes('[Update check') ? UPDATE_TEXT
       : content.includes('[Scheduled card') ? CARD_TEXT
       : content.includes('[Reminder due now') ? fixture.reminderText ?? REMINDER_TEXT
-      : content.includes('[Standing order due now') ? ORDER_TEXT : 'SKIP';
+      : content.includes('[Standing order due now') ? ORDER_TEXT
+      : content.includes('This run: Check whether the invoice went out.') ? `${LOOP_TEXT}\n{"outcome":"speak"}` : 'SKIP';
     return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -172,6 +175,10 @@ const dueReminder = (state: DurableObjectState) => reminderBook(state.storage.sq
 // A daily order set an hour ago for half an hour ago, so its first run is due now.
 const dueOrder = (state: DurableObjectState) => standingOrderBook(state.storage.sql, scheduler(state), { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'ord1')
   .set({ scope: 'check the forecast', trigger: 'daily', at: new Date(Date.now() - 30 * 60_000).toISOString().slice(11, 16), gate: 'act_and_report', escalation: 'log_only' });
+// ONE_LOOP: a follow-up the loop set, due now. Its run speaks, and what it says is queued as `loop:<job>` (lookDeliver).
+const dueLoopRun = (state: DurableObjectState) => loopJobs(state.storage.sql, scheduler(state), Date.now)
+  .arm({ id: 'follow_up:invoice:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check whether the invoice went out.', set_by: 'model' });
+const loopMessage = (state: DurableObjectState) => outbox(state).find(record => record.id === 'loop:follow_up:invoice:0');
 const briefPlan = (state: DurableObjectState) => dayPlanBook(state.storage.sql).read(DAY).find(row => row.card === 'card:brief');
 const briefLinked = (state: DurableObjectState) => cardDeliveries(dayPlanBook(state.storage.sql), state.storage.kv, DAY).has('card:brief');
 const orderRuns = (state: DurableObjectState) => state.storage.sql.exec<{ status: string; summary: string | null }>(
@@ -337,6 +344,51 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
     }, { surface: 'both' });
   });
 
+  it('a loop run\'s message reaches the app and WhatsApp gets one copy, which a repeated settlement does not queue again', async () => {
+    await withOwner('surface-both-loop', async (owner, state, ctx) => {
+      await dueLoopRun(state);
+      await schedulePass(owner, state);
+      const message = loopMessage(state)!;
+      expect(message.payload.chat_id).toBe(ctx.appSubject);
+      await outboxPass(owner, state, ctx);
+      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: LOOP_TEXT }]);
+      expect(copies(state).map(record => record.id)).toEqual([`${WHATSAPP_COPY_PREFIX}${message.id}`]);
+      // A restart that lost the settled mark settles the message again; its copy is the same record, queued once.
+      const rows = outbox(state);
+      rows.find(record => record.id === message.id)!.settled = false;
+      state.storage.kv.put(FINAL_OUTBOX_KEY, rows);
+      for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
+      expect(wire.whatsapp).toEqual([`text:${LOOP_TEXT}`]);
+      expect(copies(state)).toHaveLength(1);
+    }, { surface: 'both', env: { ONE_LOOP: '1' } });
+  });
+
+  it('a loop run\'s message the app could not write gets no WhatsApp copy', async () => {
+    await withOwner('surface-both-loop-failed', async (owner, state, ctx) => {
+      await dueLoopRun(state);
+      await schedulePass(owner, state);
+      const message = loopMessage(state)!;
+      vi.spyOn(OwnerDO.prototype as unknown as { appAssistantRow(): Promise<unknown> }, 'appAssistantRow').mockRejectedValueOnce(new Error('transcript write failed'));
+      for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
+      expect(outbox(state).find(record => record.id === message.id)).toMatchObject({ status: 'quarantined', reason: 'send_unknown', settled: true });
+      expect(copies(state)).toEqual([]);
+      expect(wire.whatsapp).toEqual([]);
+    }, { surface: 'both', env: { ONE_LOOP: '1' } });
+  });
+
+  it('a loop run\'s message queued for the app before the owner chose WhatsApp still reaches the app, and only there', async () => {
+    await withOwner('surface-loop-switched', async (owner, state, ctx) => {
+      await dueLoopRun(state);
+      await schedulePass(owner, state);
+      expect(outbox(state).map(record => [record.payload.chat_id, record.status])).toEqual([[ctx.appSubject, 'pending']]);
+      state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'whatsapp');
+      for (let pass = 0; pass < 2; pass += 1) await outboxPass(owner, state, ctx);
+      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: LOOP_TEXT }]);
+      expect(outbox(state).map(record => record.status)).toEqual(['delivered']);
+      expect(wire.whatsapp).toEqual([]);
+    }, { env: { ONE_LOOP: '1' } });
+  });
+
   it('the look-up\'s end card, once delivered to the app, gets one WhatsApp copy under its own id, as the other owner records do', async () => {
     await withOwner('surface-both-lookup-card', async (owner, state, ctx) => {
       const LOOKUP_TEXT = 'I finished looking you up on the public web and found one thing that looks like you, from example.org.';
@@ -456,6 +508,29 @@ describe('the template a closed window is knocked with', { timeout: 20_000 }, ()
       expect((await event(owner, 'knock-ev')).status).toBe(200);
       expect(wire.whatsapp).toEqual(['template:waldo_proactive_update']);
     }, { app: false, surface: 'whatsapp', window: 'closed', env: { OWNER_SURFACE_DEFAULT: '1' } });
+  });
+
+  it('a loop run\'s message knocks with the unasked template', async () => {
+    await withOwner('knock-loop', async (owner, state, ctx) => {
+      await dueLoopRun(state);
+      await schedulePass(owner, state);
+      await outboxPass(owner, state, ctx);
+      expect(loopMessage(state)).toBeDefined();
+      expect(wire.whatsapp).toEqual(['template:waldo_proactive_update']);
+    }, { app: false, surface: 'whatsapp', window: 'closed', env: { ONE_LOOP: '1' } });
+  });
+
+  it('a loop run\'s message held for WhatsApp\'s closed window goes to the app once the owner switches there', async () => {
+    await withOwner('loop-fallback-setting', async (owner, state, ctx) => {
+      await dueLoopRun(state);
+      await schedulePass(owner, state);
+      await outboxPass(owner, state, ctx);
+      expect(outbox(state).map(record => record.status)).toEqual(['pending']);
+      state.storage.kv.put(PROACTIVE_SURFACE_KEY, 'app');
+      for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
+      expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: LOOP_TEXT }]);
+      expect(outbox(state).map(record => record.status)).toEqual(['delivered']);
+    }, { surface: 'whatsapp', window: 'closed', env: { ONE_LOOP: '1' } });
   });
 });
 
