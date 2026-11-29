@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { homeCardAnswer, homeCardBook, homeCardHandler } from '../src/channels/home-card';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 
-// GENERAL_WAKE: the one card the owner sees first on Home. The wake writes it whole; the app reads it for today, or none.
+// The one card the owner sees first on Home. A loop run writes it whole; the app reads it for today, or none.
 const NOW = Date.parse('2026-11-28T10:00:00Z');
 const TODAY = '2026-11-28';
 const LINE = 'Board prep moved to 4. Your deep work block this morning is safe; the gym is still at 6.';

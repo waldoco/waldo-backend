@@ -3,7 +3,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NIGHTLY_ID } from '../src/channels/episodes';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
-import { HEARTBEAT_ID } from '../src/channels/heartbeat';
 import { DAY_CARDS } from '../src/prompt/day-cards';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
@@ -59,7 +58,7 @@ const send = async (owner: Owner, state: DurableObjectState, name: string, text:
 };
 
 describe('a fixed-id schedule row this Worker cannot read, on an app owner with a confirmed zone', () => {
-  const cases = [['heartbeat', HEARTBEAT_ID, 'heartbeat'], ['nightly', NIGHTLY_ID, 'dreaming'], ['brief sweep', BRIEF_SWEEP_ID, 'pre_activity_spot'], ['day card', DAY_CARDS[0]!.id, 'brief']] as const;
+  const cases = [['nightly', NIGHTLY_ID, 'dreaming'], ['brief sweep', BRIEF_SWEEP_ID, 'pre_activity_spot'], ['day card', DAY_CARDS[0]!.id, 'brief']] as const;
   const boot = (name: string, plant: (sql: SqlStorage) => void, work: (owner: Owner, state: DurableObjectState) => Promise<void>) =>
     runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
       claimStore(state.storage.sql);
@@ -78,7 +77,7 @@ describe('a fixed-id schedule row this Worker cannot read, on an app owner with 
     await boot(name, () => undefined, async (owner, state) => {
       expect(await send(owner, state, name, 'What is on today?')).toBe('completed');
       await owner.alarm();
-      expect(state.storage.sql.exec<{ id: string }>("SELECT id FROM schedule WHERE status = 'armed' AND id IN (?, ?, ?)", HEARTBEAT_ID, NIGHTLY_ID, BRIEF_SWEEP_ID).toArray().map(row => row.id).sort()).toEqual([BRIEF_SWEEP_ID, HEARTBEAT_ID, NIGHTLY_ID].sort());
+      expect(state.storage.sql.exec<{ id: string }>("SELECT id FROM schedule WHERE status = 'armed' AND id IN (?, ?)", NIGHTLY_ID, BRIEF_SWEEP_ID).toArray().map(row => row.id).sort()).toEqual([BRIEF_SWEEP_ID, NIGHTLY_ID].sort());
     });
     expect(model.calls).toBeGreaterThan(0);
   });
@@ -92,8 +91,8 @@ describe('a fixed-id schedule row this Worker cannot read, on an app owner with 
         await owner.alarm();
         expect([label, rowOf(state.storage.sql, id)]).toEqual([label, before]);
         // The owner's other fixed jobs are still armed around it.
-        const armed = state.storage.sql.exec<{ id: string }>("SELECT id FROM schedule WHERE status = 'armed' AND id IN (?, ?, ?)", HEARTBEAT_ID, NIGHTLY_ID, BRIEF_SWEEP_ID).toArray().map(row => row.id).sort();
-        expect([label, armed]).toEqual([label, [BRIEF_SWEEP_ID, HEARTBEAT_ID, NIGHTLY_ID].sort()]);
+        const armed = state.storage.sql.exec<{ id: string }>("SELECT id FROM schedule WHERE status = 'armed' AND id IN (?, ?)", NIGHTLY_ID, BRIEF_SWEEP_ID).toArray().map(row => row.id).sort();
+        expect([label, armed]).toEqual([label, [BRIEF_SWEEP_ID, NIGHTLY_ID].sort()]);
       });
       expect(model.calls).toBeGreaterThan(0);
     });

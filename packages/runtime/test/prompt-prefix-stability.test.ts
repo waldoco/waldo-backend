@@ -12,7 +12,7 @@ import { ensureSchema } from '../src/tracer/schema';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, OPENAI_PROVIDER, TOOL_PERMISSIONS, triggerTypeSchema, WALDO_CHAT_MODEL, type ConversationEntry, type LLMRequest, type ToolName } from '@waldo/contracts';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { ConversationStore } from '../src/channels/conversation-store';
-import { GENERAL_WAKE_TOOLS } from '../src/channels/wake';
+import { loopRunTools } from '../src/tasks/loop-run';
 import { ownerJobAdmission } from '../src/identity/surface-owner-admission';
 import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
 import { OpenAIResponsesAdapter, type OpenAIResponsesClient } from '../src/llm/openai';
@@ -86,7 +86,7 @@ const allowed = (name: string) => triggerTypeSchema.options.filter((trigger) => 
 const responder = () => {
   const fake = (name: string) => ({ name: name as ToolName, description: `The ${name} tool.`, schema: z.object({}).passthrough(), trigger_allowlist: allowed(name),
     handle: async () => ({ ok: true as const, data: { done: name }, source_taint: null }) });
-  const tools = [...GENERAL_WAKE_TOOLS.filter((name) => name !== 'get_context').map(fake), endRunHandler];
+  const tools = [...loopRunTools(false).filter((name) => name !== 'get_context').map(fake), endRunHandler];
   const requests: LLMRequest[] = [];
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
     requests.push(request);
@@ -103,7 +103,7 @@ const responder = () => {
   const wake = async (id: string, at: string, changed: string): Promise<LLMRequest> => {
     vi.setSystemTime(Date.parse(at));
     const from = requests.length;
-    await owner.prompt(id, 'telegram-9', `[Waldo's own wake, ${at}.]\n\nWhat changed since the last look:\n${changed}`, time, 'telegram', GENERAL_WAKE_TOOLS, undefined, undefined, '', 'external', 'plans', undefined, undefined, true);
+    await owner.prompt(id, 'telegram-9', `[Waldo's own wake, ${at}.]\n\nWhat changed since the last look:\n${changed}`, time, 'telegram', loopRunTools(false), undefined, undefined, '', 'external', 'plans', undefined, undefined, true);
     const first = requests.slice(from).find((request) => !request.response_format);
     expect(first).toBeDefined();
     return first!;

@@ -8,8 +8,7 @@ import { dayPlanBook } from '../src/channels/day-cards';
 import { episodeIndex } from '../src/channels/episodes';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { traceBook } from '../src/channels/harness';
-import { armHeartbeat } from '../src/channels/heartbeat';
-import { reportMachineJobs } from './helpers/heartbeat-job';
+import { reportMachineJobs } from './helpers/machine-jobs';
 import { loopBook } from '../src/channels/loops';
 import { standingOrderBook } from '../src/channels/standing-orders';
 import { FINAL_OUTBOX_KEY, TelegramFinalOutbox, type FinalRecord } from '../src/channels/telegram-final-outbox';
@@ -27,7 +26,6 @@ const UPDATE_TEXT = 'Your 10:30 moved to 11:00.';
 const FOLLOWUP_TEXT = 'Have you handled the deck review? Pat asked for it by 10.';
 const PREP_TEXT = 'Design review at 09:30. Bring the onboarding mocks; Pat is listed.';
 const ORDER_TEXT = 'Inbox triage done: two threads need you.';
-const CHECK_BACK_TEXT = 'I looked for the invoice in your sent mail and found nothing yet. Want me to draft it?';
 const NUDGE_TEXT = 'A nudge queued for the app.';
 const REPLY_TEXT = 'Here is your answer.';
 const fixture = vi.hoisted(() => ({ event: null as CalendarItem | null, changes: [] as CalendarChange[], requests: [] as string[], deadGrant: false }));
@@ -53,8 +51,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
       : content.includes('[Mail follow-up check') ? FOLLOWUP_TEXT
       : content.includes('[Update check') ? UPDATE_TEXT
       : content.includes('[Scheduled card') ? CARD_TEXT
-      : content.includes('[Standing order due now') ? ORDER_TEXT
-      : content.includes('[Check-back due now') ? CHECK_BACK_TEXT : 'SKIP';
+      : content.includes('[Standing order due now') ? ORDER_TEXT : 'SKIP';
     return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -231,21 +228,6 @@ describe('proactive work for an owner on Telegram who also uses the app', () => 
       expect(await appChat(owner, ctx)).toEqual([{ role: 'assistant', text: PREP_TEXT, channel: 'app' }]);
       expect(outbox(state).find(record => record.calendarPrep)?.status).toBe('delivered');
       expect(wire.telegramSent).toEqual([{ chat_id: 7, text: PREP_TEXT }]);
-    });
-  });
-
-  it('the check-back of a due loop is queued for the app, reaches the app chat, and Telegram gets one plain copy', async () => {
-    await withOwner('routing-heartbeat', async (owner, state, ctx) => {
-      loopBook(state.storage.sql, { newId: () => 'loop-1', now: () => AT }).open({ title: 'Send the invoice', due: `${DAY}T08:00` });
-      await armHeartbeat(new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now() - 60 * 60_000);
-      await schedulePass(owner, state);
-      // The tick wrote a check-back job; its worker reports, and the next pass applies it on the app.
-      reportMachineJobs(state.storage.sql);
-      await schedulePass(owner, state);
-      expect(outbox(state).filter(record => record.heartbeat).map(record => record.payload.chat_id)).toEqual([ctx.appSubject]);
-      await outboxPass(owner, state, ctx);
-      expect(await appChat(owner, ctx)).toEqual([{ role: 'assistant', text: CHECK_BACK_TEXT, channel: 'app' }]);
-      expect(wire.telegramSent).toEqual([{ chat_id: 7, text: CHECK_BACK_TEXT }]);
     });
   });
 

@@ -9,7 +9,6 @@ import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
 import { ownerClockLine, ZONE_UNCONFIRMED } from '../src/prompt/messaging-behavior';
 import { NIGHTLY_ID } from '../src/channels/episodes';
-import { HEARTBEAT_ID } from '../src/channels/heartbeat';
 
 const OWNER_ID = '4c9e1a7b-2d3f-4e85-b6a0-8f1d3c5e7a92';
 const world = vi.hoisted(() => ({ requests: [] as LLMGatewayRequest['request'][], call: null as { name: string; args: object } | null, saved: [] as Record<string, string>[], directory: true }));
@@ -76,7 +75,6 @@ it('a zone confirmed in chat arms the owner\'s own jobs in that zone', async () 
   world.call = { name: 'set_schedule_preference', args: { action: 'timezone', timezone: 'Asia/Kolkata' } };
   await appTurn('chat-timezone-arms', 'I live in Bengaluru');
   expect(JSON.parse(jobs[NIGHTLY_ID]?.recurrence ?? '{}')).toMatchObject({ type: 'daily_local', timezone: 'Asia/Kolkata' });
-  expect(jobs[HEARTBEAT_ID]?.status).toBe('armed');
 });
 
 it('a zone written in the wrong case is saved by its IANA name', async () => {

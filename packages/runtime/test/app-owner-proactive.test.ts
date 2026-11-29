@@ -6,7 +6,6 @@ import { dayPlanBook } from '../src/channels/day-cards';
 import { NIGHTLY_ID } from '../src/channels/episodes';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { traceBook } from '../src/channels/harness';
-import { armHeartbeat, HEARTBEAT_ID } from '../src/channels/heartbeat';
 import { localIso, localToEpoch } from '../src/channels/reminders';
 import { DAY_CARDS } from '../src/prompt/day-cards';
 import { claimStore } from '../src/memory/claims';
@@ -80,7 +79,7 @@ const withAppOwner = async <T>(name: string, stored: Stored, run: (owner: Owner,
 type Row = Readonly<{ id: string; status: string; due_at: number; recurrence: string | null }>;
 const schedule = (state: DurableObjectState) => Object.fromEntries(state.storage.sql
   .exec<Row>('SELECT id, status, due_at, recurrence_json AS recurrence FROM schedule').toArray().map(row => [row.id, row]));
-const OWN_JOBS = [NIGHTLY_ID, HEARTBEAT_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map(card => card.id)];
+const OWN_JOBS = [NIGHTLY_ID, BRIEF_SWEEP_ID, ...DAY_CARDS.map(card => card.id)];
 const ownJobs = (state: DurableObjectState) => Object.keys(schedule(state)).filter(id => OWN_JOBS.includes(id)).sort();
 // Today's cards in `zone` that are still ahead, at their pinned or default local time.
 const cardsAhead = (zone: string, pins: Record<string, string> = {}) => {
@@ -104,12 +103,11 @@ describe('proactive work for an owner who only uses the app', () => {
     expect(model.calls).toBe(0);
   });
 
-  it('arms nightly, heartbeat, the event-brief sweep and today\'s day cards in a confirmed zone on first app use', async () => {
+  it('arms nightly, the event-brief sweep and today\'s day cards in a confirmed zone on first app use', async () => {
     await withAppOwner('proactive-confirmed-boot', { zone: 'Europe/London', confirmed: true }, async (owner, state) => {
       await owner.setup('app').ready;
       const rows = schedule(state);
       expect(JSON.parse(rows[NIGHTLY_ID]!.recurrence!)).toMatchObject({ type: 'daily_local', timezone: 'Europe/London' });
-      expect(rows[HEARTBEAT_ID]?.status).toBe('armed');
       expect(rows[BRIEF_SWEEP_ID]?.status).toBe('armed');
       for (const [card, at] of Object.entries(cardsAhead('Europe/London'))) expect(rows[card]?.due_at).toBe(at);
     });
@@ -126,7 +124,6 @@ describe('proactive work for an owner who only uses the app', () => {
       expect((await owner.setup('app').view({ token: 't', csrf: 't', expires: Date.now() + 60_000 }, null)).timezoneConfirmed).toBe(true);
       const rows = schedule(state);
       expect(JSON.parse(rows[NIGHTLY_ID]!.recurrence!)).toMatchObject({ timezone: 'Asia/Kolkata' });
-      expect(rows[HEARTBEAT_ID]?.status).toBe('armed');
       expect(rows[BRIEF_SWEEP_ID]?.status).toBe('armed');
       for (const [card, at] of Object.entries(cardsAhead('Asia/Kolkata'))) expect(rows[card]?.due_at).toBe(at);
       expect(owner.setup('app').timezone).toBe('Asia/Kolkata');
@@ -171,18 +168,16 @@ describe('proactive work for an owner who only uses the app', () => {
     expect(wire.saved).toEqual(['UTC', 'Europe/London']);
   });
 
-  it.each([false, true])('while no zone is confirmed, a due heartbeat or day card delivers nothing and the heartbeat stays scheduled (text capture %s)', async capture => {
+  it.each([false, true])('while no zone is confirmed, a due day card delivers nothing (text capture %s)', async capture => {
     await withAppOwner(`proactive-held-fire-${capture}`, { capture }, async (owner, state) => {
       const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-      await armHeartbeat(scheduler, Date.now() - 60 * 60_000);
       await scheduler.schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: null });
       await owner.alarm(); await owner.alarm();
       expect(model.calls).toBe(0);
       expect(await appChat(owner, `proactive-held-fire-${capture}`)).toEqual([]);
-      expect(schedule(state)[HEARTBEAT_ID]?.status).toBe('armed');
       // Each hold leaves one fixed code naming the kind and the reason, never an id or text.
       expect(state.storage.sql.exec<{ hop: string; note: string; ok: number }>("SELECT DISTINCT hop, note, ok FROM trace_log WHERE hop = 'scheduled_hold' ORDER BY note").toArray())
-        .toEqual([{ hop: 'scheduled_hold', note: 'daily_brief_timezone_unconfirmed', ok: 1 }, { hop: 'scheduled_hold', note: 'heartbeat_timezone_unconfirmed', ok: 1 }]);
+        .toEqual([{ hop: 'scheduled_hold', note: 'daily_brief_timezone_unconfirmed', ok: 1 }]);
     });
     expect(wire.telegramSent).toBe(0);
   });
@@ -317,11 +312,11 @@ describe('Weight\'s calendar demand route on the owner object', () => {
       await withAppOwner(name, { zone: 'Europe/London', confirmed: true }, async (owner, state) => {
         const rows = () => state.storage.sql.exec('SELECT * FROM schedule ORDER BY id').toArray();
         // A job part-way through its life, which has fired and failed twice: a boot must not hand it a fresh start.
-        if (pass > 0) state.storage.sql.exec('UPDATE schedule SET attempts = 2, last_fired_at = due_at - 60000 WHERE id = ?', HEARTBEAT_ID);
+        if (pass > 0) state.storage.sql.exec('UPDATE schedule SET attempts = 2, last_fired_at = due_at - 60000 WHERE id = ?', NIGHTLY_ID);
         const before = rows();
         const owners = { idFromName: (n: string) => n as never, get: () => ({ fetch: (request: Request) => owner.fetch(request) }) };
         expect(await readOwnerDemand(owners, directory.WALDO_ROUTER_HMAC_SECRET, name, range)).toEqual({ state: 'unavailable', reason: 'not_connected' });
-        expect(ownJobs(state)).toEqual(expect.arrayContaining([NIGHTLY_ID, HEARTBEAT_ID, BRIEF_SWEEP_ID]));
+        expect(ownJobs(state)).toEqual(expect.arrayContaining([NIGHTLY_ID, BRIEF_SWEEP_ID]));
         if (pass > 0) changed.push(rows().filter((row, i) => JSON.stringify(row) !== JSON.stringify(before[i])).map(row => row.id));
       });
     }

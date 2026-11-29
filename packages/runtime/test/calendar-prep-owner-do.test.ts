@@ -13,7 +13,7 @@ import { claimStore, textFingerprint } from '../src/memory/claims';
 import { FORGET_PURGE_ID } from '../src/memory/forget-purge';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
-import { reportMachineJobs } from './helpers/heartbeat-job';
+import { reportMachineJobs } from './helpers/machine-jobs';
 
 const fixture = vi.hoisted(() => ({ event: null as CalendarItem | null, sent: [] as string[], requests: [] as LLMGatewayRequest[], decision: 'notify', changes: [] as CalendarChange[], mutate: null as (() => void) | null, ack: true }));
 vi.mock('../src/connectors/google', async load => {

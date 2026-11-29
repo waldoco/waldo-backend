@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BRIEF_WINDOWS, COVERAGE_NOT_HERE, coverageSection, dayShapingContext, FREE_WINDOW_INSTRUCTION, PROTOCOL_INSTRUCTION, COVERAGE_INSTRUCTION, protocolMovesAllowed, type CoverageFacts } from '../src/prompt/day-shaping';
 import { triagePrompt } from '../src/prompt/update-cards';
-import { interventionPrompt } from '../src/channels/interventions';
 
 // How Waldo plans the real day reaches the model as intent and facts; code makes no judgment of its own. Synthetic owner.
 const thin: CoverageFacts = {
@@ -98,13 +97,6 @@ describe('where it reaches the model', () => {
     expect(triage()).not.toContain(FREE_WINDOW_INSTRUCTION);
   });
 
-  it('the intervention look carries them too', () => {
-    const shaping = dayShapingContext({ coverage: thin, offers: true, protocols: false });
-    const prompt = interventionPrompt('2026-11-09T14:40', { goals: '', cards: '', limits: 'Waldo can reach the owner unasked 2 more times today.', style: '', shaping });
-    expect(prompt).toContain(FREE_WINDOW_INSTRUCTION);
-    expect(prompt).toContain('Phone calendar: not shared.');
-    expect(interventionPrompt('2026-11-09T14:40', { goals: '', cards: '', limits: '', style: '' })).not.toContain(FREE_WINDOW_INSTRUCTION);
-  });
   // Act, then tell: every run places the block and reports what its result says, never "Offer, never take".
   it('every run, the general wake included, reads the same act-then-tell window lines', () => {
     const wake = dayShapingContext({ coverage: null, offers: true, protocols: false, wake: true });
