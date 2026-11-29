@@ -16,7 +16,7 @@ The current build pins `health=5,chat=7`. The backend now answers that with a ha
 
 - Open one WebSocket to `/app/v1/sync/socket` (`APP_SYNC_SOCKET_PATH`) when the app comes to the foreground, with the same session auth and contract header as any app request. Close it on background.
 - First message from the server: `{ type: 'hello', handshake }` (`appSyncHandshakeV1Schema`).
-- Then `{ type: 'sync', topics, at, seq }`: repeat the reads those topics name (`appSyncTopicV1Schema`: chat, approvals, cards, today, health, form, activity, knows, skills, consent, settings). The socket never carries content, only "read this again".
+- Then `{ type: 'sync', topics, at, seq }`: repeat the reads those topics name (`appSyncTopicV1Schema`: chat, approvals, cards, today, health, form, activity, knows, skills, consent, settings). The topics device, location and screen_time ask the app to send what it holds now; it re-reads nothing for them. The socket never carries content, only "read this again".
 - Send `{ type: 'ping' }` every 30 s; the server answers `pong`. Reconnect with backoff (1 s, 2 s, 4 s, capped at 30 s) on close.
 - Send `{ type: 'ack', seq }` after finishing a sync's reads. It is optional now; later the server will use it to resend missed syncs.
 - On reconnect, do one full read of what is on screen. Seq gaps mean you missed a sync.
@@ -56,7 +56,7 @@ Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. 
 | Cards | the approval cards as today, plus `appQuestionCardV1Schema` (Waldo asked a question; the same run resumes with the answer) | `appQuestionAnswerRequestV1Schema`, `appCardReplyRequestV1Schema` (reply in words to any card). Editing an approval's draft is the existing approvals edit; the backend now records the edit as feedback |
 | What Waldo knows | `appKnowsPageV1Schema`: life-model entries, with health entries by department | `appKnowsEditRequestV1Schema` (correct, confirm, retire, add). The owner's correction wins |
 | Skills | `appSkillsPageV1Schema`, with Waldo's proposed edit beside the current text | `appSkillEditRequestV1Schema` |
-| Consent | `appConsentPageV1Schema`: one onboarding step per source (contacts, location, screen time, long health history), each stating use and retention | `appConsentSetRequestV1Schema`, `appConsentDeleteRequestV1Schema` |
+| Consent | `appConsentPageV1Schema`: one onboarding step per source (contacts, location, screen time, long health history), each stating use and retention | `GET /app/v1/consent` (contacts and location for now). To turn a source on or off, `POST /app/v1/phone-context/consent` (`phoneContextConsentChangeV1Schema`, with `phone_context.storage_epoch` or `phone_context.model_epoch` as `expected_epoch`, matching the purpose; re-read after withdrawing storage). Turning storage off deletes that source's data |
 
 Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep sending them.
 

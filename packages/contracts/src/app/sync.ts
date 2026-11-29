@@ -10,7 +10,8 @@ export const APP_SYNC_CONTRACT_REVISION = 1;
 export const APP_SYNC_SOCKET_PATH = '/app/v1/sync/socket' as const;
 
 // What a sync request asks the app to read again. Each topic names an existing read; the app repeats that read.
-export const appSyncTopicV1Schema = z.enum(['chat', 'approvals', 'cards', 'today', 'health', 'form', 'activity', 'knows', 'skills', 'consent', 'settings']);
+// device, location and screen_time ask the phone to send what it holds now (the brain asked for it), rather than to re-read.
+export const appSyncTopicV1Schema = z.enum(['chat', 'approvals', 'cards', 'today', 'health', 'form', 'activity', 'knows', 'skills', 'consent', 'settings', 'device', 'location', 'screen_time']);
 export type AppSyncTopicV1 = z.infer<typeof appSyncTopicV1Schema>;
 
 // One contract's standing between app and backend. changes lists, for each revision the app is missing, what it added; a
@@ -30,7 +31,7 @@ export const appSyncHandshakeV1Schema = z.strictObject({
 // Server → app over the socket.
 export const appSyncServerMessageV1Schema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('hello'), handshake: appSyncHandshakeV1Schema }),
-  z.strictObject({ type: z.literal('sync'), topics: z.array(appSyncTopicV1Schema).min(1).max(11), at: epochMsV1Schema, seq: z.int().min(1) }),
+  z.strictObject({ type: z.literal('sync'), topics: z.array(appSyncTopicV1Schema).min(1).max(14), at: epochMsV1Schema, seq: z.int().min(1) }),
   z.strictObject({ type: z.literal('pong'), at: epochMsV1Schema }),
 ]);
 // App → server over the socket: a ping keeps NAT alive; ack names the last sync seq the app finished reading.
@@ -40,7 +41,7 @@ export const appSyncClientMessageV1Schema = z.discriminatedUnion('type', [
 ]);
 
 // A silent push's data (content-available on iOS, a data-only message on Android): no text, only what to read again.
-export const appSyncPushDataV1Schema = z.strictObject({ waldo_sync: z.literal(1), topics: z.array(appSyncTopicV1Schema).min(1).max(11), seq: z.int().min(1) });
+export const appSyncPushDataV1Schema = z.strictObject({ waldo_sync: z.literal(1), topics: z.array(appSyncTopicV1Schema).min(1).max(14), seq: z.int().min(1) });
 
 // How old a synced fact is, beside the fact: when the source last produced it and when the backend received it.
 export const appFactAgeV1Schema = z.strictObject({ observed_at: epochMsV1Schema.nullable(), synced_at: epochMsV1Schema, age_ms: z.int().min(0) });

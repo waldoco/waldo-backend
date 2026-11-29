@@ -11,13 +11,13 @@ import { rateLimited, type Limiter, type NewEndpoint } from './rate-limit';
 type Rpc = (fn: string, message: string, args: Record<string, string>) => Promise<unknown>;
 export type PhoneContextDeps = Readonly<{ rpc: Rpc; doName: string; ownerId: string; limiter: Limiter | undefined; facts(inputs: readonly InboxFactInput[]): Promise<void>; now(): number }>;
 export const APP_PHONE_CONTEXT_PATH = '/app/v1/phone-context';
-export type PhoneContextOp = 'consent' | 'contacts' | 'location';
+export type PhoneContextOp = 'consents' | 'consent' | 'contacts' | 'location';
 
 const call = (deps: PhoneContextDeps, op: 'consent' | 'upload' | 'read', body: unknown) => {
   const payload = JSON.stringify(body);
   return deps.rpc(`phone_context_${op}`, `phone_context.${op}.${deps.doName}.${md5Hex(payload)}`, { p_do_name: deps.doName, p_payload: payload });
 };
-const ENDPOINT: Readonly<Record<PhoneContextOp, NewEndpoint>> = { consent: 'phone_context_consent', contacts: 'contacts_upload', location: 'location_upload' };
+const ENDPOINT: Readonly<Record<PhoneContextOp, NewEndpoint>> = { consents: 'phone_context_consent', consent: 'phone_context_consent', contacts: 'contacts_upload', location: 'location_upload' };
 
 export const handlePhoneContext = async (op: PhoneContextOp, raw: unknown, deps: PhoneContextDeps): Promise<Response> => {
   const limited = await rateLimited(deps.limiter, ENDPOINT[op], deps.ownerId);
@@ -25,7 +25,9 @@ export const handlePhoneContext = async (op: PhoneContextOp, raw: unknown, deps:
   const refuse = () => Response.json({ status: 'refused', reason: 'invalid_request' }, { status: 400 });
   let answer: unknown;
   try {
-    if (op === 'consent') {
+    if (op === 'consents') {
+      answer = await call(deps, 'consent', {});
+    } else if (op === 'consent') {
       const body = phoneContextConsentChangeV1Schema.safeParse(raw);
       if (!body.success) return refuse();
       answer = await call(deps, 'consent', body.data);

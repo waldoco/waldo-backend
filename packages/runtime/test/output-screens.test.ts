@@ -94,3 +94,17 @@ describe('reaction facts and the scheduled push', () => {
     });
   });
 });
+
+describe('the loop\'s phone-sync port', () => {
+  it('asks the open app through the socket, refuses an empty ask, and is rate-limited', async () => {
+    const { loopPhoneSync } = await import('../src/output/owner-output');
+    const { PHONE_SYNC_PER_HOUR } = await import('../src/output/live-sync');
+    const requestSync = vi.fn(async () => 'socket' as const);
+    const store = new Map<string, unknown>(), kv = { get: <V,>(k: string) => store.get(k) as V | undefined, put: (k: string, v: unknown) => { store.set(k, v); }, delete: (k: string) => store.delete(k) };
+    const port = loopPhoneSync({ requestSync }, kv, () => T);
+    expect(await port.request({ kinds: [], reason: 'x', runId: 'r' })).toEqual({ sent: false });
+    for (let i = 0; i < PHONE_SYNC_PER_HOUR; i += 1) expect(await port.request({ kinds: ['health', 'health', 'screen_time'], reason: 'stale', runId: 'r' })).toEqual({ sent: true });
+    expect(await port.request({ kinds: ['health'], reason: 'stale', runId: 'r' })).toEqual({ sent: false });
+    expect(requestSync).toHaveBeenLastCalledWith(['health', 'screen_time']);
+  });
+});
