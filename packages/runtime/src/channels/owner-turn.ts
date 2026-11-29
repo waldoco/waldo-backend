@@ -31,6 +31,7 @@ import { inMemoryToolOutputStore } from '../conversation/tool-output-store';
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import { getContextHandler, type OwnerClock } from '../tools/live/get-context';
 import { dosingFence } from '../delivery-gate/dosing-fence';
+import { CHAT_SAFETY_INSTRUCTION, withChatSafety } from '../conversation/safety-flag';
 // What the owner hears when a reply still gave a dose after one rewrite: never the amount, always where to ask.
 export const DOSE_WITHHELD_REPLY = "I can't tell you how much of a medicine or supplement to take. Your doctor or pharmacist can, and I can help you get the question ready for them.";
 import { localTrustedBriefContextComposer, localTrustedBriefScheduleInput, localTrustedBriefTurnSnapshot, type LocalSystemSkillBinding } from '../llm/run-loop-adapters';
@@ -843,6 +844,8 @@ export const createOwnerResponder = (
       // The dosing fence on the reply itself (delivery-gate/dosing-fence.ts, the same check the loop's speak uses), on every
       // surface: the first dosed reply goes back to the model with the reason, a second is withheld.
       let fenceNote = '';
+      // ONE_LOOP: a reply the model flagged as about self-harm or a medical emergency carries the owner's country line.
+      const oneLoopSafety = (reply: string) => privateOwner?.oneLoop === true ? withChatSafety(reply, clock.timezone, null) : reply;
       return runToolLoop({
         handlers: turnHandlers,
         replyFence: words => { const dose = dosingFence(words); return dose.blocked ? { reason: `${dose.reason} The sentence: ${dose.sentence}` } : null; },
@@ -912,7 +915,8 @@ export const createOwnerResponder = (
             };
             // What this message recalled changes with every message and can quote text someone else wrote, so it follows the
             // message's own words as fenced data, in the model's view only; the system prompt keeps the stable pinned blocks.
-            const recall = memory ? await recallFor(promptMemory()!, ownerCurrentText, RECALL_MAX_CHARS, ownerTurnActive ? trace : undefined, turnHandlers.some((handler) => handler.name === 'read_memory')) : undefined;
+            // ONE_LOOP: no code picks memory by the message; the model reads what it needs with read_memory.
+            const recall = memory && privateOwner?.oneLoop !== true ? await recallFor(promptMemory()!, ownerCurrentText, RECALL_MAX_CHARS, ownerTurnActive ? trace : undefined, turnHandlers.some((handler) => handler.name === 'read_memory')) : undefined;
             const recalled = recall?.text ?? '';
             if (recall?.outside) (loopCtx as { carriedOutside?: boolean }).carriedOutside = true;
             // The owner's earlier turns' tool results, newest kept whole within the gate's size, as they stood when this turn
@@ -968,7 +972,7 @@ export const createOwnerResponder = (
             behavior: messagingSystemPrompt(turnHandlers.map((handler) => handler.name), surfacePresentation, {
               toolSearch: harnessLoader ? 'harness' : providerSearch, direct: backgroundDirect,
               background: asyncTools() && turnHandlers.some((handler) => handler.name === 'start_task'), v2: promptV2,
-            }),
+            }) + (privateOwner?.oneLoop === true ? `\n\n${CHAT_SAFETY_INSTRUCTION}` : ''),
             skillCatalog: skillMetadata, orders: cut.orders, reasons: reasons?.instructions,
             procedure: skillPrompt || (privateSystemSkills ? request.skillPrompt : undefined),
           };
@@ -1077,7 +1081,7 @@ export const createOwnerResponder = (
           privateOwner?.runEnded?.(trace, { reason: end.reason, ...(end.why ? { why: end.why } : {}), tools: [...ranTools], ...(spent ? { spend: spent } : {}), ...(end.inward?.length ? { inward: end.inward } : {}) });
         },
         ...(offerConnect ? { onConnect: offerConnect } : {}),
-      });
+      }).then(oneLoopSafety);
     },
   }, tree, undefined, pathObservers, compaction);
   const conversationLeaves = new Map<string, string>();
@@ -1488,7 +1492,7 @@ export const createOwnerResponder = (
           const blocks = view ? (privateOwner?.memorySelection ? selectedCore : turnMemoryPrompt)(view, said, room) : '';
           // No byte cliff: dropping ALL owner context past a size made a decision with more known about the owner worse than
           // one with less. The profile is short owner sentences; the owner-direction is full context.
-          const recalled = view ? (await recallFor(view, said, room - blocks.length - 2)).text : '';
+          const recalled = view && privateOwner?.oneLoop !== true ? (await recallFor(view, said, room - blocks.length - 2)).text : '';
           const decisionContext = [TURN_CONTEXT_HEADER, clockLine, blocks].filter(Boolean).join('\n\n') + (recalled ? fenced('memory recalled for this message', recalled) : '');
           return await time('background_decision', () => ask(id, 'background_decision', system, `${said}\n\n${decisionContext}`, decision, undefined, undefined, undefined, backgroundOwnerModel ? undefined : auxiliaryModel));
         }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { safetySchema } from '../conversation/safety-flag';
 
 // ONE_LOOP: the model's outcome for a run, read from its last line and validated by schema. Code checks shape only; which
 // outcome to choose is the model's. A run whose last line is not a valid outcome is treated as silent with that reason,
@@ -12,11 +13,12 @@ const timerSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('skip'), id: z.string().min(1).max(200), reason: note }),
 ]);
 const timers = z.array(timerSchema).max(10).optional();
+const safety = safetySchema.optional();
 export const outcomeSchema = z.discriminatedUnion('outcome', [
-  z.strictObject({ outcome: z.literal('speak'), timers }),
-  z.strictObject({ outcome: z.literal('act'), timers }),
-  z.strictObject({ outcome: z.literal('defer'), until: localTime, note, timers }),
-  z.strictObject({ outcome: z.literal('silent'), reason: note, timers }),
+  z.strictObject({ outcome: z.literal('speak'), timers, safety }),
+  z.strictObject({ outcome: z.literal('act'), timers, safety }),
+  z.strictObject({ outcome: z.literal('defer'), until: localTime, note, timers, safety }),
+  z.strictObject({ outcome: z.literal('silent'), reason: note, timers, safety }),
 ]);
 export type RunOutcome = z.infer<typeof outcomeSchema>;
 export type Timer = z.infer<typeof timerSchema>;

@@ -126,7 +126,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     } else {
       const owed = deps.untold?.read() ?? [];
       const lines = [...owed.map(entry => entry.line), ...made];
-      const said = withCrisisLine(words, deps.crisis?.crisisOf(trace) ?? null, zone, deps.locale?.() ?? null);
+      const said = withCrisisLine(words, outcome.safety ?? deps.crisis?.crisisOf(trace) ?? null, zone, deps.locale?.() ?? null);
       const message = lines.length ? `${said}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : said;
       try { await deps.outbox.speak({ words: message, idempotencyKey: `loop:${job.id}`, runId: trace }); }
       catch (error) { return failed(error, made); }

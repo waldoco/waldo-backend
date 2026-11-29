@@ -531,6 +531,28 @@ const healthChartKey = (chart: ConversationHealthChart): string => `${chart.heal
 // The look-up consent grant time the owner look-up was last started for (onboarding/lookup.ts).
 const LOOKUP_STARTED_KEY = 'owner_lookup_started';
 const GET_TO_KNOW_STARTED_KEY = 'get_to_know_started';
+// PROACTIVE_GATE's owner limits on unasked messages (the interrupt book). ONE_LOOP keeps no counts or caps on what Waldo says,
+// so the book is off with that switch: the model judges, and the fences stay.
+// ONE_LOOP's console: failed hops print as they happen, and each run prints one run_end line with its composer phases folded
+// in. A successful hop prints nothing; it stays in the trace table and the OTLP export. Off the switch every hop prints.
+const COMPOSER_TRACES_KEPT = 64;
+export const consoleEntry = (entry: TurnLogEntry, phases: Map<string, Record<string, number>>, oneLoop: boolean): Readonly<Record<string, unknown>> | null => {
+  if (!oneLoop) return entry;
+  if (entry.hop === 'composer_phase' && entry.ok) {
+    const folded = phases.get(entry.trace) ?? {};
+    folded[entry.detail ?? 'phase'] = entry.ms;
+    phases.set(entry.trace, folded);
+    if (phases.size > COMPOSER_TRACES_KEPT) phases.delete(phases.keys().next().value!);
+    return null;
+  }
+  if (entry.hop === 'run_end') {
+    const folded = phases.get(entry.trace);
+    phases.delete(entry.trace);
+    return folded ? { ...entry, composer_phase: folded } : entry;
+  }
+  return entry.ok ? null : entry;
+};
+export const ownerLimitsOn = (env: Readonly<{ PROACTIVE_GATE?: string; ONE_LOOP?: string }>): boolean => env.PROACTIVE_GATE === '1' && env.ONE_LOOP !== '1';
 const LOOKUP_TRACE = 'owner-lookup';
 // The last message row of one chain. Every chain of an owner shares one history store, so the store's own leaf can sit in another chain.
 const chainLeaf = (entries: readonly ConversationEntry[], chatId: string): string | null =>
@@ -3890,7 +3912,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await lane('app', () => this.drainApp(alarmEnd));
       await lane('imessage', () => this.drainIMessage(alarmEnd));
       await lane('compaction', () => this.compactDue(passStart, alarmEnd));
-      if (await this.nothingDue(retrying, resumed)) { console.log(JSON.stringify({ hop: 'alarm', ok: true, code: 'nothing_due' })); await this.rearmEveryWake(); return; }
+      if (await this.nothingDue(retrying, resumed)) { if (this.env.ONE_LOOP !== '1') console.log(JSON.stringify({ hop: 'alarm', ok: true, code: 'nothing_due' })); await this.rearmEveryWake(); return; }
       // Directory-backed owner alarms require the same physical binding as owner ingress.
       // Keep retained work and transport recovery wakes; do not boot provider work on an orphan.
       // An owner with no Telegram link runs on the app when the directory still admits their account, and an owner whose only
@@ -4808,6 +4830,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
     }) : null;
     const turnReceiptUrls = new Map<string, Set<string>>();
+    const composerPhases = new Map<string, Record<string, number>>();
     const log = (entry: TurnLogEntry) => {
       // A progress note may name the steps the running iMessage turn has taken: their tool names, nothing they returned.
       const step = this.iMessageProgress && entry.trace === ownerTurnTrace('imessage', this.activeIMessage?.updateId ?? -1) ? toolNameSchema.safeParse(/^(?:subagent_)?tool_(.+)$/.exec(entry.hop)?.[1]) : undefined;
@@ -4826,7 +4849,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         channel === 'telegram' ? identity.get<InboxRecord[]>(OWNER_INBOX_KEY) ?? [] : [],
         identity.get<string>('do_name') ?? '', String(owner)), captureText);
       traces.record(enriched, deps.now());
-      console.log(JSON.stringify({ ...enriched, text: undefined }));
+      const shown = consoleEntry(enriched, composerPhases, this.env.ONE_LOOP === '1');
+      if (shown) console.log(JSON.stringify({ ...shown, text: undefined }));
       if (costs?.record(enriched, deps.now())) this.ctx.waitUntil(costs.flush());
       if (exportTurn) this.ctx.waitUntil(exportTurn(enriched).catch((error: unknown) => {
         const note = String(error);
@@ -5559,7 +5583,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const nightKnown = () => night !== null && night.fact().source !== 'none';
     const dayReopens = () => reopensAt(Date.now(), clock.timezone, day => plans.window(day, clock.timezone));
     // PROACTIVE_GATE: one set of owner limits on every unasked message. The owner speaking anywhere answers a waiting question.
-    const interrupts = this.env.PROACTIVE_GATE === '1' ? {
+    const interrupts = ownerLimitsOn(this.env) ? {
       book: interruptBook(storage.kv, { now: () => Date.now(), timezone: () => clock.timezone,
         ownerSpokeSince: at => ownerSpokeSince(storage.sql, at), ...(night ? { night: () => night.fact().night } : {}) }),
       limits: () => interruptLimits(this.env, loops.proactivity()),
@@ -6654,7 +6678,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (generalWakeOn) { await scheduler.cancelReadable(HEALTH_TRIGGER_ID); log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'health_trigger', ms: 0, ok: true, code: 'by_wake' }); return 'idle' as const; }
       const trace = `${entry.id}:${entry.occurrence_at}`, doName = identity.get<string>('do_name'), rpc = signedRpc(this.env), timezone = clock.timezone;
       const current = async () => { if (!schedPrefs.enabled('health_proposals')) throw new Error('health proposals turned off'); };
-      const gateBudget = healthCardBudget(calendarGate, String(owner), timezone, Date.now);
+      const gateBudget = healthCardBudget(calendarGate, String(owner), timezone, Date.now, this.env.ONE_LOOP === '1');
       const budget = interrupts ? drawingOn(gateBudget, interrupts.book, interrupts.limits, interrupts.reopens, () => loops.proactivity().volume !== 'low') : gateBudget;
       const healthActions = this.env.HEALTH_ACTIONS === '1' ? CURATED_PACK_SKILLS.find(skill => skill.name === 'health-protocols')?.body_markdown ?? null : null;
       // The run and its model call each close their own trace with a machine_turn root, so the trace exporter flushes both.
@@ -7609,6 +7633,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const getToKnow: OwnerRuntime['getToKnow'] = {
       reconcile: async () => {
         if (!getToKnowOn) return;
+        // ONE_LOOP: onboarding is the loop's own first run (onboardingRun); this read never starts. Its applier stays, so a read
+        // started before the switch still lands.
+        if (this.env.ONE_LOOP === '1') { log({ trace: 'get_to_know', hop: 'get_to_know_skipped', ms: 0, ok: true, code: 'held_one_loop' }); return; }
         const connected = ((await google.state?.().catch(() => [])) ?? []).some(account => account.error === null && (account.mail || account.calendar));
         const made = storage.transactionSync(() => startGetToKnow({ book: this.jobs(), now: Date.now, surface: 'app', build: welcomeBuild(storage.sql, Date.now), held: heldTopicsOf(memory),
           started: () => identity.get<number>(GET_TO_KNOW_STARTED_KEY) ?? null, markStarted: at => identity.put(GET_TO_KNOW_STARTED_KEY, at) }, connected));
