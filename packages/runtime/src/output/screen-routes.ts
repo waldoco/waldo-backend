@@ -7,6 +7,7 @@ import type { OwnerSkills } from '../skills/owner-skills';
 import type { JobRow } from '../tasks/jobs';
 import { isMachine, taskBrief } from '../tasks/jobs';
 import { endpointLimit } from './endpoint-limits';
+import { APP_FORM_PATH, formRoute, type FormRouteDeps } from './form-route';
 import type { ToldTodayStore } from './told-today';
 
 // The rebuild's app screens over the stores other lanes own: background work (the job book), the life model (claims), the owner's
@@ -19,13 +20,14 @@ export const APP_KNOWS_EDIT_PATH = '/app/v1/knows/edit';
 export const APP_SKILLS_PATH = '/app/v1/skills';
 export const APP_SKILLS_EDIT_PATH = '/app/v1/skills/edit';
 export const APP_ONBOARDING_PROGRESS_PATH = '/app/v1/onboarding/progress';
-export const SCREEN_APP_PATHS: readonly string[] = [APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH];
+export const SCREEN_APP_PATHS: readonly string[] = [APP_FORM_PATH, APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH];
 
 export type ScreenPorts = Readonly<{
   jobs(): Readonly<{ open(): readonly JobRow[]; cancel(id: string, reason: 'owner'): boolean }>;
   claims(): readonly Claim[];
   skills(): OwnerSkills;
   onboarding(): readonly SourceProgress[];
+  form(): Omit<FormRouteDeps, 'now'>;
   told(): ToldTodayStore;
   kv: Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
   wakeLoop(): void;
@@ -61,6 +63,7 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
     const verdict = endpointLimit(ports.kv, endpoint, ports.now());
     return verdict.ok ? null : Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': String(verdict.retryAfterS), 'cache-control': 'no-store' } });
   };
+  if (path === APP_FORM_PATH && get) return formRoute({ ...ports.form(), now: ports.now() });
   if (path === APP_RUNNING_PATH && get) return answer(runningPage(ports.jobs().open()));
   if (path === APP_KNOWS_PATH && get) return answer(knowsPage(ports.claims(), ports.now()));
   if (path === APP_ONBOARDING_PROGRESS_PATH && get) return answer(onboardingPage(ports.onboarding()));

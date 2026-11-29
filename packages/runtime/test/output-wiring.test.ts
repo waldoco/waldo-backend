@@ -17,7 +17,7 @@ const inDo = (name: string, work: (state: DurableObjectState) => Promise<void>) 
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_i, state) => work(state));
 const host = (state: DurableObjectState, wakeLoop = vi.fn()) => ownerOutput({ ctx: state, now: () => T, wakeLoop,
   push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
-  schedulePush: async () => undefined, screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => [], skills: () => ownerSkills(state.storage.sql, () => T), onboarding: () => [] } });
+  schedulePush: async () => undefined, screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => [], skills: () => ownerSkills(state.storage.sql, () => T), onboarding: () => [], form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => null }) } });
 const post = (path: string, body: unknown) => new Request(`https://owner${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 
 describe('a tripped loop breaker holds a message Waldo starts, through the real run lease and outbox', () => {

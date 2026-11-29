@@ -2450,7 +2450,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         log: (code, count) => { console.log(JSON.stringify({ hop: 'app_sync_push', code, count })); } },
       schedulePush: async at => { await new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()).schedule({ id: `app-sync-push:${at}`, kind: 'app_sync_push', payloadRefs: {}, occurrenceAt: at, dueAt: at }); },
       screens: { jobs: () => this.jobs(), claims: () => claimStore(this.ctx.storage.sql).claims(), skills: () => ownerSkills(this.ctx.storage.sql, Date.now),
-        onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)) } });
+        onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)),
+        // Weight needs today's busy spans by the hour; the calendar read gives day totals only, so Weight is empty until it does.
+        form: () => ({ timezone: this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC', busy: async () => null,
+          readSeries: range => invokeHealth(signedRpc(this.env), this.ctx.storage.kv.get<string>('do_name') ?? '', 'series_read', JSON.stringify(range)) }) } });
   }
   // Only ONE_LOOP's sync route accepts sockets, so with the switch off these never run.
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> { this.output().webSocketMessage(ws, message); }

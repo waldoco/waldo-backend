@@ -23,6 +23,7 @@ const setup = (state: DurableObjectState, overrides: { jobs?: JobRow[]; cancel?:
   const out = ownerOutput({ ctx: state, now: () => T, wakeLoop, schedulePush: overrides.schedulePush ?? (async () => undefined),
     push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
     screens: { jobs: () => ({ open: () => overrides.jobs ?? [], cancel }), claims: () => overrides.claims ?? [], skills: () => ownerSkills(state.storage.sql, () => T),
+      form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => ({ access: 'granted', read_at: '2026-11-29T09:00:00Z', sources: [] }) }),
       onboarding: () => [{ source: 'mail', state: 'reading', events: 3, items: 120 }, { source: 'setup', state: 'done', events: 1, items: 1 }, { source: 'lookup', state: 'skipped', events: 0, items: 0 }] } });
   return { out, wakeLoop, cancel };
 };
