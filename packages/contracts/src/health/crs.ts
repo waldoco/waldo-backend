@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { iso8601Schema } from '../core/error';
+import { HEALTH_SIGNAL_GRAINS } from './signals';
+import { healthSignalV1Schema } from '../app/health-ingest';
 
 // The canonical Form/CRS zone vocabulary — this file is its single owner; memory/sanitise
 // and every egress shape consume it from here. The top band is 'energized', never 'peak'
@@ -48,18 +50,172 @@ export type DerivedHealthDestinationEligibility = z.infer<
   typeof derivedHealthDestinationEligibilitySchema
 >;
 
-export const derivedHealthDestinationViewSchema = z.strictObject({
+// Whether a pillar's score leans on the owner's own history yet, in the words the model is given.
+export const derivedBaselineStateSchema = z.enum(['provisional', 'personal']);
+export type DerivedBaselineState = z.infer<typeof derivedBaselineStateSchema>;
+
+// Sleep debt reaches the model as words, never as minutes: how much is owed, and only when the stored row itself names one,
+// which way it is going. The direction words are the stored row's vocabulary and mean the same to every reader.
+export const derivedSleepDebtAmountSchema = z.enum(['little', 'some', 'partial', 'unknown']);
+export const derivedSleepDebtTrendSchema = z.enum(['building', 'easing', 'steady']);
+export const derivedSleepDebtSchema = z.strictObject({
+  amount: derivedSleepDebtAmountSchema,
+  trend: derivedSleepDebtTrendSchema.optional(),
+});
+export type DerivedSleepDebtTrend = z.infer<typeof derivedSleepDebtTrendSchema>;
+export type DerivedSleepDebt = z.infer<typeof derivedSleepDebtSchema>;
+
+// A stretch of the owner's local day as clock times. A time of day is not a reading, and this is the only shape in which a
+// digit reaches the derived view, so the format is fixed here and never taken from free text.
+const clockTimeSchema = z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/);
+export const derivedEnergyWindowSchema = z.strictObject({
+  start: clockTimeSchema,
+  end: clockTimeSchema,
+  kind: z.enum(['peak', 'dip']),
+});
+export type DerivedEnergyWindow = z.infer<typeof derivedEnergyWindowSchema>;
+export const derivedEnergyWindowsSchema = z.array(derivedEnergyWindowSchema).max(4);
+
+// Why the stored row could not compute a pillar, in the score engine's own reason words. A link or consent reason is never
+// here: without a live consent there is no view at all.
+export const derivedMissingPillarReasonSchema = z.enum([
+  'no_readings', 'baseline_immature', 'missing_sleep', 'missing_resting_signal', 'stale_inputs', 'conflicting_inputs',
+  'intraday_inputs_unavailable', 'calendar_demand_unavailable',
+]);
+export type DerivedMissingPillarReason = z.infer<typeof derivedMissingPillarReasonSchema>;
+export const derivedMissingPillarsSchema = z.strictObject({
+  recovery: derivedMissingPillarReasonSchema.optional(),
+  form: derivedMissingPillarReasonSchema.optional(),
+  load: derivedMissingPillarReasonSchema.optional(),
+  sleep_debt: derivedMissingPillarReasonSchema.optional(),
+});
+export type DerivedMissingPillars = z.infer<typeof derivedMissingPillarsSchema>;
+
+// How fresh a reading is by its age: fresh within a day and a half, stale within three days, expired after. get_health and the
+// model's health block label readings on this one scale, so the same word means the same age in both.
+const READING_HOUR_MS = 3_600_000;
+export const readingFreshnessSchema = z.enum(['fresh', 'stale', 'expired']);
+export type ReadingFreshness = z.infer<typeof readingFreshnessSchema>;
+export const readingFreshness = (ageMs: number): ReadingFreshness => (ageMs <= 36 * READING_HOUR_MS ? 'fresh' : ageMs <= 72 * READING_HOUR_MS ? 'stale' : 'expired');
+// A row's or reading's local day against the owner's local today.
+export const healthAsOfDaySchema = z.enum(['today', 'yesterday', 'earlier']);
+
+// One kind of body data the owner's sources sent in the last thirty days, in words: how often it carries a value, how recent
+// its newest reading is, on how many of the thirty days it arrived, and from which sources. Never a value.
+export const healthInventoryEntrySchema = z.strictObject({
+  signal: healthSignalV1Schema,
+  grain: z.enum(HEALTH_SIGNAL_GRAINS),
+  newest: z.enum(['within_hours', 'today', 'yesterday', 'this_week', 'this_month']),
+  regularity: z.enum(['nearly_every_day', 'most_days', 'some_days', 'a_few_days']),
+  // The newest reading's age on the reading scale. Absent on an inventory read before it existed.
+  freshness: readingFreshnessSchema.optional(),
+  sources: z.array(z.enum(['apple', 'oura', 'whoop', 'samsung', 'health_connect'])).min(1).max(5),
+});
+export type HealthInventoryEntry = z.infer<typeof healthInventoryEntrySchema>;
+export const healthInventorySchema = z.array(healthInventoryEntrySchema).max(healthSignalV1Schema.options.length);
+
+const derivedViewShared = {
   authority: z.literal('backend'),
-  algorithm_version: z.literal('form.safte-fast.v1'),
-  form_zone: formZoneSchema,
-  trend: z.enum(['improving', 'steady', 'declining', 'insufficient']),
-  freshness: z.enum(['fresh', 'stale']),
-  missing_components: z.array(crsPillarSchema),
-  confidence_band: z.enum(['high', 'medium', 'low']),
   provenance_refs: z.array(opaqueHealthProvenanceRefSchema).min(1).max(4),
   destination_eligibility: z.array(derivedHealthDestinationEligibilitySchema).min(1),
+  // Each pillar the view tells the model about, by its own baseline state; a pillar the row did not label is absent.
+  baseline_state: z
+    .strictObject({
+      recovery: derivedBaselineStateSchema.optional(),
+      form: derivedBaselineStateSchema.optional(),
+      load: derivedBaselineStateSchema.optional(),
+    })
+    .optional(),
+  sleep_debt: derivedSleepDebtSchema.optional(),
+  energy_windows: derivedEnergyWindowsSchema.optional(),
+  // The pillars the row could not compute and the reason it stored for each. Absent on a view written before it existed.
+  missing_pillars: derivedMissingPillarsSchema.optional(),
+  // What body data exists for the owner, whatever any score could make of it. Absent when it was not read.
+  inventory: healthInventorySchema.optional(),
+} as const;
+
+const derivedViewCommon = {
+  ...derivedViewShared,
+  trend: z.enum(['improving', 'steady', 'declining', 'insufficient']),
+  freshness: z.enum(['fresh', 'stale']),
+  confidence_band: z.enum(['high', 'medium', 'low']),
+  // The day the scores are for. Absent on a view built before it existed.
+  as_of_day: healthAsOfDaySchema.optional(),
+} as const;
+
+// A version name as a stored row carries it, e.g. form.v9 or recovery.candidate.v4: the pillar's own name, optional middle
+// parts that are words and a numbered revision. The pillar prefix stops a Form view naming a Recovery version, and digits only
+// in the last part stop a measurement from riding in a name.
+const versionOf = (pillar: 'form' | 'recovery') =>
+  z.string().max(64).regex(new RegExp(`^${pillar}(?:\\.[a-z][a-z-]*)*\\.v[0-9]+$`));
+
+export const formHealthViewSchema = z.strictObject({
+  ...derivedViewCommon,
+  algorithm_version: versionOf('form'),
+  form_zone: formZoneSchema,
+  missing_components: z.array(crsPillarSchema),
 });
+export type FormHealthView = z.infer<typeof formHealthViewSchema>;
+
+// Recovery is built from sleep and HRV, so those are the only components that can be reported missing.
+export const recoveryComponentSchema = z.enum(['sleep', 'hrv']);
+export const recoveryHealthViewSchema = z.strictObject({
+  ...derivedViewCommon,
+  algorithm_version: versionOf('recovery'),
+  recovery_zone: recoveryZoneSchema,
+  missing_components: z.array(recoveryComponentSchema),
+});
+export type RecoveryHealthView = z.infer<typeof recoveryHealthViewSchema>;
+
+// The view for a day whose body data could not make a Recovery score, or whose newest row is more than three days old. It
+// carries no Recovery or Form zone and no readiness word, only what the row records in words: which sources it was computed
+// from, which inputs it shows arrived, which pillars it could not compute and why, and any pillar honest on its own (Load,
+// sleep debt, energy windows). An expired view carries nothing from that old day but its age and sources.
+export const partialHealthSourceSchema = healthInventoryEntrySchema.shape.sources.element;
+export type PartialHealthSource = z.infer<typeof partialHealthSourceSchema>;
+// Inputs a stored row shows arrived. A signal the row does not record (steps, heart rate through the day) is never named.
+// last_night_sleep is the row's own night, the one that ended on the row's day: last night only for today's row.
+export const partialHealthPresentSchema = z.enum(['last_night_sleep', 'recent_sleep', 'calendar', 'activity', 'workouts']);
+export type PartialHealthPresent = z.infer<typeof partialHealthPresentSchema>;
+export const partialHealthViewSchema = z.strictObject({
+  ...derivedViewShared,
+  availability: z.literal('partial'),
+  freshness: z.enum(['fresh', 'stale', 'expired']),
+  // The row's day against the owner's local today.
+  as_of_day: healthAsOfDaySchema,
+  sources: z.array(partialHealthSourceSchema).max(5),
+  present: z.array(partialHealthPresentSchema).max(5),
+  missing_pillars: derivedMissingPillarsSchema,
+  load_zone: loadZoneSchema.optional(),
+  // No score row is stored for the owner at all: the view stands on the inventory alone, and its day and freshness are those of
+  // the newest reading.
+  no_score_row: z.literal(true).optional(),
+});
+export type PartialHealthView = z.infer<typeof partialHealthViewSchema>;
+
+// The narrative beside a partial view: no Form zone and no Recovery descriptor, since neither was computed.
+export const partialHealthNarrativeSchema = z.strictObject({
+  day_summary: z.string().max(2000),
+  active_goals: z.array(z.string().min(1)).default([]),
+  upcoming_high_stakes: z.array(z.string().min(1)).default([]),
+  compiled_at: iso8601Schema,
+});
+export type PartialHealthNarrative = z.infer<typeof partialHealthNarrativeSchema>;
+
+// Which pillar a view is about is which zone it carries; no version name is read to decide it. A partial view carries
+// neither zone and says so by its availability.
+export const derivedHealthDestinationViewSchema = z.union([formHealthViewSchema, recoveryHealthViewSchema, partialHealthViewSchema]);
 export type DerivedHealthDestinationView = z.infer<typeof derivedHealthDestinationViewSchema>;
+
+// How large a derived health view can be, read from its own closed schemas: the most fields any view carries, its longest list
+// (the inventory, one entry per kind Waldo stores) and how deep it nests. A health view is the only structured payload the
+// system prompt accepts, so the Scribe's caps for that destination are these: the schema is the bound, and a view the schema
+// admits is never refused for its size. A test builds the largest view the schemas admit and checks it fits.
+export const DERIVED_HEALTH_VIEW_BOUNDS = {
+  fields: Math.max(...[formHealthViewSchema, recoveryHealthViewSchema, partialHealthViewSchema].map((schema) => Object.keys(schema.shape).length)),
+  items: healthSignalV1Schema.options.length,
+  depth: 4,
+} as const;
 
 // The sensor-named pillar key must never sit directly against a numeric literal in non-test
 // code (health-data firewall), so its coefficient lives behind a module const.

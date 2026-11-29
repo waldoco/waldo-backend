@@ -1,10 +1,13 @@
 import type {
   CanaryTokens,
-  DerivedHealthDestinationView,
+  FormHealthView,
   InvocationInputReference,
   NarrativeContext,
+  PartialHealthNarrative,
+  PartialHealthView,
   RecallKey,
   RecallResult,
+  RecoveryHealthView,
   RuntimeContextCheckpoint,
   RuntimeContextFailureReason,
   RuntimeContextSource,
@@ -72,11 +75,15 @@ export type LocalOwnerBinding = Readonly<{
   source: ContextSource;
 }>;
 
-export type ContextHealthMaterial = Readonly<{
-  view: DerivedHealthDestinationView;
-  narrative: NarrativeContext;
-  source: ContextSource;
-}>;
+// A Form or Recovery view rides with the zone narrative; a partial view, which carries neither zone, with its own.
+// patterns: the owner's confirmed patterns about their body, each in its confirmed wording and never a reading, carried with
+// the health they rest on into a run Waldo starts (memory/outside-view.ts confirmedBodyPatterns).
+export type ZoneHealthMaterial = Readonly<{ view: FormHealthView | RecoveryHealthView; narrative: NarrativeContext; source: ContextSource; patterns?: readonly string[] }>;
+export type PartialHealthMaterial = Readonly<{ view: PartialHealthView; narrative: PartialHealthNarrative; source: ContextSource; patterns?: readonly string[] }>;
+export type ContextHealthMaterial = ZoneHealthMaterial | PartialHealthMaterial;
+// What a health source answers: the material, none (no row, or health not shared), or a read that failed. A failed read is
+// never none, so the model is not led to tell an owner who shares health that they share nothing.
+export type HealthRead = ContextHealthMaterial | null | 'unreadable';
 
 export type RuntimeContextMaterials = Readonly<{
   principal_ref: string;
@@ -89,7 +96,14 @@ export type RuntimeContextMaterials = Readonly<{
   soul_base: ContextFragment;
   safety_rules: ContextFragment;
   health: ContextHealthMaterial | null;
+  // The health read failed: health is null and the prompt says the read failed, not that nothing is shared.
+  health_unreadable?: true;
   workspace: readonly ContextFragment[];
+  // Recent tool outputs, staged as tool_result sources. Each fragment carries its own taint.
+  tool_outputs: readonly ContextFragment[];
+  // Count of tool_outputs fragments omitted by the fragment budget (0 = nothing omitted).
+  // Loaders always set 0; prepareMaterials computes the actual count during preparation.
+  tool_outputs_omitted: number;
 }>;
 
 export type StagedInputResolver = Readonly<{
@@ -210,6 +224,8 @@ export type ContextComposerDependencies = Readonly<{
   skill_budget: ResolvedSkillBudget;
   recall: ContextRecallGateway;
   unexpected_error_observer?: ContextComposerUnexpectedErrorObserver;
+  // Receives each phase name with the milliseconds the previous phase took. Content-free.
+  phase_observer?: (phase: string, previousMs: number) => void;
 }>;
 
 export type ContextCompositionEvidence = Readonly<{
@@ -252,6 +268,17 @@ export type ContextCompositionResult =
   | Readonly<{
       ok: true;
       prompt: string;
+      // The same verified layers as prompt, split for a caller that keeps a byte-stable system prompt and sends the
+      // invocation's inputs as the message itself: the layers that hold for every turn of an owner and trigger, and the
+      // operations material (recall, health, workspace, tool results).
+      instructions: string;
+      operations: string;
+      // Provider-ready admitted skill section, never parsed back out of prompt text.
+      skillPrompt?: string;
+      // The admitted health rendering inside prompt, for callers that build their own system prompt.
+      healthPrompt?: string;
+      // The owner's health view was left out of this run for its size; the prompt says so in words. The caller logs it.
+      health_withheld?: 'oversize';
       checkpoint: RuntimeContextCheckpoint;
       evidence: ContextCompositionEvidence;
     }>
