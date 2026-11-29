@@ -211,7 +211,7 @@ import { recallChain, recallChainOn } from '../history/recall-chain';
 import { searchHistoryHandler } from '../tools/live/search-history';
 import { archiveMode, historyArchive, historyArchiveForgetStore, sweepScheduleRuns, type ArchiveDeps, type HistoryArchive } from '../history/archive';
 import { memoryHandlers } from '../tools/live/memory';
-import { LIFE_AREAS, PERSON_RINGS, SURFACE_CAPABILITIES_V1, toolNameSchema } from '@waldo/contracts';
+import { inboxDedupeKey, LIFE_AREAS, PERSON_RINGS, SURFACE_CAPABILITIES_V1, toolNameSchema } from '@waldo/contracts';
 import { browserOwnerHost, BROWSER_TASK_KEY, type BrowserOwnerConfiguration } from './browser-owner-host';
 import { browserProductionConfiguration, browserOwnerBindingReader } from './browser-production-factory';
 import { browserTrialConsent, BROWSER_TRIAL_PATH, BROWSER_TRIAL_PENDING_KEY, BROWSER_TRIAL_REVOCATION_KEY, type BrowserTrialPreparation } from './browser-trial-consent';
@@ -330,7 +330,7 @@ import { armWatchUpkeep, endWatchUpkeep, watchGrants, watchStatusLine, watchUpke
 import { gmailPush, stopChannel } from '../connectors/google-push';
 import type { TelegramWebhookEnv } from './telegram-webhook';
 import type { LLMToolCall, LLMToolTurn, StandingGrantRecord, ToolName } from '@waldo/contracts';
-import { jobBook, jobsKept, REPLAY_DEADLINE_MS, replayKey, taskBrief, taskJobsForgetStore, type JobBook, type MachineJob, type ReplayBrief, type ReplayOutcome, type TaskTicket } from '../tasks/jobs';
+import { isMachine, jobBook, jobsKept, REPLAY_DEADLINE_MS, replayKey, taskBrief, taskJobsForgetStore, type JobBook, type MachineJob, type ReplayBrief, type ReplayOutcome, type TaskTicket } from '../tasks/jobs';
 import { BROWSER_TOOLS, jobTools, LOOKUP_ORIGIN } from '../tasks/profiles';
 import { taskAsks } from '../tasks/asks';
 import { taskHost, type TaskHost } from '../tasks/brain';
@@ -358,7 +358,7 @@ import { backfillInstanceId, type CalendarBackfillItem } from '../inbox/backfill
 import type { GoogleClient, MailItem } from '../connectors/google';
 type BackfillPage<T> = Readonly<{ items: readonly T[]; next: string | null }>;
 import { reportHeartbeat } from '../ingress/sweeper';
-import type { IngressMessage } from '../ingress/queue';
+import { newTraceId, type IngressMessage } from '../ingress/queue';
 import { applyIngress } from '../ingress/convert';
 import type { MailCursorBook } from '../inbox/mail';
 import { deepReadHandlers } from '../tools/live/deep-reads';
@@ -992,7 +992,19 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return jobsKept(this.ctx.storage.sql) ? this.tasks.checkpoint(ticket, seq, turns, events, spend, outcomes) : 'fenced';
   }
   async taskReport(ticket: TaskTicket, outcome: TaskOutcome, events: readonly TurnLogEntry[], spend: TaskSpend, outcomes?: readonly ProviderOutcome[]): ReturnType<OwnerTaskRpc['taskReport']> {
-    return jobsKept(this.ctx.storage.sql) ? this.tasks.report(ticket, outcome, events, spend, outcomes) : 'fenced';
+    if (!jobsKept(this.ctx.storage.sql)) return 'fenced';
+    const answer = await this.tasks.report(ticket, outcome, events, spend, outcomes);
+    if (answer === 'accepted' || answer === 'parked') this.taskEndedFact(ticket.jobId, outcome);
+    return answer;
+  }
+  // ONE_LOOP: a background task the brain started comes back as an inbox fact, which wakes the loop through its merge
+  // window; the run reads the result with check_task. Machine jobs report to their own appliers instead.
+  private taskEndedFact(jobId: string, outcome: TaskOutcome): void {
+    if (this.env.ONE_LOOP !== '1') return;
+    const row = this.jobs().get(jobId);
+    if (!row || row.kind !== 'task' || isMachine(row)) return;
+    const state = outcome.kind === 'result' ? (row.park_reason ? 'stopped' : 'finished') : 'failed';
+    this.loopInbox().append({ dedupe_key: inboxDedupeKey.task(jobId, state), occurred_at: Date.now(), body: { kind: 'task', job_id: jobId, state, title: taskBrief(row).title.slice(0, 200) } });
   }
   async taskHeartbeat(ticket: TaskTicket): Promise<boolean> { return jobsKept(this.ctx.storage.sql) && this.tasks.heartbeat(ticket); }
   // Spend is recorded even where the job book is gone: the calls were paid for.
@@ -2071,7 +2083,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private async placeMoved(request: Request): Promise<Response> {
     const headers={'cache-control':'no-store'};
     if(!await verifiedPlaceMoved(request,this.env.WALDO_ROUTER_HMAC_SECRET,name=>this.env.OWNER_DO?.idFromName(name).toString()===this.ctx.id.toString()&&this.ctx.storage.kv.get<string>('do_name')===name))return Response.json({error:'unavailable'},{status:403,headers});
-    await this.setup('app').placeMoved();
+    if(this.env.ONE_LOOP==='1'){const at=Date.now();this.loopInbox().append({dedupe_key:`zone_changed:${Math.floor(at/60_000)}`,occurred_at:at,body:{kind:'device',device_id:'phone',event:'zone_changed'}});}
+    else await this.setup('app').placeMoved();
     return Response.json({ok:true},{headers});
   }
   // Worker-to-DO only (ARRIVAL_LOOK): the owner's phone just arrived home or at the gym. It carries that word, and brings the next look forward.
@@ -2079,7 +2092,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const headers={'cache-control':'no-store'};
     const place=await verifiedPlaceArrived(request,this.env.WALDO_ROUTER_HMAC_SECRET,name=>this.env.OWNER_DO?.idFromName(name).toString()===this.ctx.id.toString()&&this.ctx.storage.kv.get<string>('do_name')===name);
     if(!place)return Response.json({error:'unavailable'},{status:403,headers});
-    if(this.env.ARRIVAL_LOOK==='1')await this.setup('app').placeArrived(place);
+    if(this.env.ONE_LOOP==='1'){const at=Date.now();this.loopInbox().append({dedupe_key:`place:${place}:${Math.floor(at/60_000)}`,occurred_at:at,body:{kind:'location',place,change:'arrived'}});}
+    else if(this.env.ARRIVAL_LOOK==='1')await this.setup('app').placeArrived(place);
     return Response.json({ok:true},{headers});
   }
   // Worker-to-DO only: a cloud wearable's connect, callback, status, disconnect and webhook hint. Verified like the zone notice.
@@ -3104,6 +3118,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const state = request.headers.get('x-waldo-gcal-state');
     const number = Number(request.headers.get('x-waldo-gcal-number'));
     if (!channel || (state !== 'sync' && state !== 'exists' && state !== 'not_exists') || !Number.isSafeInteger(number)) return new Response('ok');
+    if (this.env.ONE_LOOP === '1') return this.pushToInbox('gcal', `gcal:${channel}:${number}`, { channel_id: channel, message_number: number }, state === 'sync');
     // A channel per read calendar on each account (GOOGLE_REALTIME_TRIAGE) marks that calendar to be read, else the older
     // primary-only channel; until upkeep hands that one over, it marks the primary calendar of the account it was started on.
     const kv = this.ctx.storage.kv, legacy = calendarPushBook(kv), legacyConnection = legacy.connection(), realtime = realtimeTriage(this.env);
@@ -3121,11 +3136,21 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return new Response('ok');
   }
 
+  // ONE_LOOP: a push that reached this object directly (no ingress queue bound) goes through the same converters a queued
+  // one does, so mail and calendar reach the loop as inbox facts and nothing pulls the old triage sweep forward.
+  private async pushToInbox(source: 'gmail' | 'gcal', dedupeKey: string, payload: Record<string, unknown>, ignore: boolean): Promise<Response> {
+    if (ignore) return new Response('ok');
+    const doName = this.ctx.storage.kv.get<string>('do_name') ?? '';
+    const outcome = await this.appendIngress([{ v: 1, trace_id: newTraceId(), do_name: doName, source, dedupe_key: dedupeKey, received_at: Date.now(), payload }]);
+    console.log(JSON.stringify({ hop: `${source}_push`, ok: true, code: outcome.state }));
+    return new Response('ok');
+  }
   // A verified Gmail push for this owner's watched mailbox: the same sweep pull-forward as a Calendar push.
   private async gmailPush(request: Request): Promise<Response> {
     const connection = request.headers.get('x-waldo-gmail-connection') ?? '';
     const history = request.headers.get('x-waldo-gmail-history') ?? '';
     if (!connection) return new Response('ok');
+    if (this.env.ONE_LOOP === '1') return this.pushToInbox('gmail', `gmail:${connection}:${history}`, { account: connection, history_id: history }, !/^\d{1,30}$/.test(history));
     const kv = this.ctx.storage.kv;
     let source: string | null = null;
     if (realtimeTriage(this.env)) {
@@ -3750,6 +3775,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     });
     return { state: 'applied', ...outcome };
   }
+  // An answered owner question resumes whoever asked it (decision 20): a task continues its own run with the answer as the
+  // owner's steer, queued now if it waited; a loop run's answer is already in told-today and wakes the loop.
+  async answerWaiter(waiter: Readonly<{ kind: 'task'; jobId: string } | { kind: 'run'; runId: string }>, questionId: string, answer: string): Promise<'resumed' | 'steered' | 'closed' | 'woke'> {
+    if (waiter.kind === 'run') { await this.loopFactsArrived(); return 'woke'; }
+    const state = this.jobs().answered(waiter.jobId, questionId, answer);
+    if (state === 'resumed') await armTaskJobsWake(this.ctx.storage, Date.now());
+    return state;
+  }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
     return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
@@ -3843,7 +3876,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (this.env.NEXT_DUE_ALARM === '1') this.ctx.storage.kv.put(ALARM_FULL_RELEASE, this.env.WALDO_RELEASE ?? 'unknown');
       // What's new runs once per release, on the owner's chain after this pass, on each owner's own first wake: a deploy's
       // decisions spread over the owners' natural wakes instead of all at once.
-      if (this.env.WHATS_NEW === '1' && this.ctx.storage.kv.get<string>(ANNOUNCEMENTS_CHECKED_KEY) !== announcementPassKey(this.env.WALDO_RELEASE, Date.now())
+      // ONE_LOOP: announcements need their own inbox fact before the loop can judge them; until then they stand down.
+      if (this.env.WHATS_NEW === '1' && this.env.ONE_LOOP !== '1' && this.ctx.storage.kv.get<string>(ANNOUNCEMENTS_CHECKED_KEY) !== announcementPassKey(this.env.WALDO_RELEASE, Date.now())
         && (this.ctx.storage.kv.get<number>(ANNOUNCEMENTS_RETRY_KEY) ?? 0) <= Date.now())
         void this.serial(() => announcementPass()).catch(error => {
           // Whatever stopped the pass (the model, the outbox, a read), it is tried again in an hour, not on every wake.
@@ -7051,7 +7085,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         scope.admit();
         wakeEnds.set(trace, null); wakeMade.set(trace, []);
         try {
-          const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), [...wakeTools(this.env.UNDOABLE_INWARD === '1'), 'start_task', 'cancel_task'], undefined, undefined,
+          const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), [...wakeTools(this.env.UNDOABLE_INWARD === '1'), 'start_task', 'check_task', 'cancel_task'], undefined, undefined,
             await healthLogLines(), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
           scope.admit();
           return reply;
