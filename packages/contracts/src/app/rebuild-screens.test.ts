@@ -92,6 +92,12 @@ describe('screen contracts', () => {
     expect(appKnowsEntryV1Schema.safeParse(entry).success).toBe(true);
     expect(appKnowsEntryV1Schema.safeParse({ ...entry, department: null }).success).toBe(true);
     expect(appKnowsEntryV1Schema.safeParse({ ...entry, kind: 'people' }).success).toBe(false);
+    // Confidence in words is additive: an entry without it still parses, and only the three levels with a short reason do.
+    expect(appKnowsEntryV1Schema.safeParse({ ...entry, confidence: null, confidence_level: 'medium', confidence_reason: 'inferred, seen 3 times' }).success).toBe(true);
+    expect(appKnowsEntryV1Schema.safeParse({ ...entry, confidence_level: null, confidence_reason: null }).success).toBe(true);
+    expect(appKnowsEntryV1Schema.safeParse({ ...entry, confidence_level: 'certain' }).success).toBe(false);
+    expect(appKnowsEntryV1Schema.safeParse({ ...entry, confidence_reason: 'x'.repeat(201) }).success).toBe(false);
+    expect(appKnowsEntryV1Schema.safeParse({ ...entry, evidence: [{ source: 'health', label: 'Sleep onset', ref: 'claim:42' }] }).success).toBe(false);
     expect(appKnowsEditRequestV1Schema.safeParse({ action: 'correct', id: 'c1', claim: 'Only on weeknights.', request_id: RID }).success).toBe(true);
     expect(appKnowsEditRequestV1Schema.safeParse({ action: 'delete_all', request_id: RID }).success).toBe(false);
   });
