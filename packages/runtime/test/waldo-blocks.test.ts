@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { approvalDesk } from '../src/channels/approvals';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
 import { appCaller } from '../src/channels/surfaces/app';
-import { blockOutcomes, blocksSection, noteOwnerEdits, waldoBlocks } from '../src/channels/waldo-blocks';
+import { blockOutcomes, blocksSection, changesOfCalendarFacts, noteOwnerEdits, waldoBlocks } from '../src/channels/waldo-blocks';
 import type { Change } from '../src/channels/update-cards';
 import type { GoogleClient } from '../src/connectors/google';
 import { BLOCK_LIFECYCLE_INSTRUCTION, CAPACITY_CALIBRATION_INSTRUCTION, CLOSE_CALIBRATION_INSTRUCTION } from '../src/prompt/day-shaping';
@@ -54,6 +54,23 @@ describe('Waldo\'s blocks', () => {
     expect(noteOwnerEdits(state.storage.sql, [changed(NOW + 8 * HOUR, NOW + 9 * HOUR)], NOW)).toBe(0);
     await desk.decide(await desk.propose({ action: 'cancel', event_id: 'evt-block', title: 'Finish the deck', reason: 'done early' }), 'a', 'test');
     expect(waldoBlocks(state.storage.sql, NOW, NOW + 24 * HOUR)).toEqual([]);
+  }));
+
+  it('read from calendar change facts: Waldo\'s own move is not the owner\'s edit, the owner\'s move or rename of it is', () => inObject(async (state) => {
+    const { desk } = deskIn(state);
+    await desk.decide(await desk.propose(deepWork), 'a', 'test');
+    const fact = (change: 'moved' | 'updated' | 'cancelled', start: number, end: number) => ({ kind: 'calendar' as const, account: 'owner@example.test', calendar_id: 'primary', event_id: 'evt-block',
+      change, title: 'Finish the deck', starts_at: at(start), ends_at: at(end), waldo_block: 'deep_work' as const });
+    expect(noteOwnerEdits(state.storage.sql, changesOfCalendarFacts([fact('updated', NOW + 6 * HOUR, NOW + 7 * HOUR)].map(f => ({ ...f, change: 'moved' as const }))), NOW)).toBe(0);
+    expect(noteOwnerEdits(state.storage.sql, changesOfCalendarFacts([fact('moved', NOW + 10 * HOUR, NOW + 11 * HOUR)]), NOW)).toBe(1);
+    expect(waldoBlocks(state.storage.sql, NOW, NOW + 24 * HOUR)[0]!.owner_edited).toBe(true);
+  }));
+
+  it('a renamed block read from a calendar fact is the owner\'s', () => inObject(async (state) => {
+    const { desk } = deskIn(state);
+    await desk.decide(await desk.propose(deepWork), 'a', 'test');
+    const renamed = { kind: 'calendar' as const, account: 'owner@example.test', calendar_id: 'primary', event_id: 'evt-block', change: 'updated' as const, title: 'Deck, by me', starts_at: deepWork.start as string, ends_at: deepWork.end as string };
+    expect(noteOwnerEdits(state.storage.sql, changesOfCalendarFacts([renamed]), NOW)).toBe(1);
   }));
 
   it('a block the owner moved or renamed is theirs from then on, and the list says to leave it alone', () => inObject(async (state) => {

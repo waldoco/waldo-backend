@@ -11,7 +11,7 @@ import { armNightly, NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from './episodes';
 import type { LoopBook } from './loops';
 import type { MachineJob } from '../tasks/jobs';
 import { HEALTH_TRIGGER_ID, type HealthTriggerSetting } from '../health/trigger';
-import { MEMORY_DAYTIME_ID } from '../memory/consolidator';
+import { MEMORY_DAYTIME_ID } from '../scheduler/retired-kinds';
 
 export type ScheduleKind = (typeof SCHEDULE_KINDS)[number];
 export type SchedulePreferences = Readonly<Record<ScheduleKind, boolean>>;

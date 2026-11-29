@@ -3,7 +3,8 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TaskResult } from '@waldo/contracts';
 import { Scheduler } from '../src/scheduler/multiplexer';
-import { RETIRED_MACHINE_JOB, retiredScheduleKind } from '../src/scheduler/retired-kinds';
+import { NIGHTLY_ID } from '../src/channels/episodes';
+import { MEMORY_DAYTIME_ID, RETIRED_MACHINE_JOB, retiredScheduleKind } from '../src/scheduler/retired-kinds';
 import type { Deps } from '../src/seams/deps';
 import { jobBook } from '../src/tasks/jobs';
 import { enqueueMachine } from '../src/tasks/machine';
@@ -100,6 +101,28 @@ describe('an owner object an older release left a heartbeat in', () => {
         expect((state.storage.kv.get<FinalRecord[]>(FINAL_OUTBOX_KEY) ?? []).filter(record => record.heartbeat)).toEqual([]);
         await owner.alarm();
         expect(state.storage.sql.exec("SELECT id FROM schedule WHERE kind = 'heartbeat'").toArray()).toEqual([]);
+      } finally { await state.storage.deleteAlarm(); }
+    });
+  });
+
+  it('a daytime memory pass an older release armed is removed when it comes due, with no model call; the nightly row stays', async () => {
+    const name = 'retired-daytime-memory';
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+      claimStore(state.storage.sql);
+      ensureSchema(state.storage);
+      state.storage.kv.put('do_name', name);
+      state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC');
+      state.storage.kv.put('timezone_confirmed', true);
+      const now = Date.now();
+      await new Scheduler(state.storage.sql, state.storage, deps(now)).schedule({ id: MEMORY_DAYTIME_ID, kind: 'dreaming', payloadRefs: { id: MEMORY_DAYTIME_ID }, occurrenceAt: now - 1, dueAt: now - 1, recurrence: null });
+      const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, MEMORY_NIGHTLY_SOURCE_UPDATES: '1' });
+      try {
+        await owner.alarm();
+        expect(state.storage.sql.exec('SELECT id FROM schedule WHERE id = ?', MEMORY_DAYTIME_ID).toArray()).toEqual([]);
+        expect(state.storage.sql.exec("SELECT id FROM schedule WHERE kind = 'dreaming'").toArray()).toEqual([{ id: NIGHTLY_ID }]);
+        const runsTable = state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'background_runs'").one().n > 0;
+        expect(runsTable ? state.storage.sql.exec("SELECT kind FROM background_runs WHERE kind IN ('nightly', 'memory_daytime')").toArray() : []).toEqual([]);
       } finally { await state.storage.deleteAlarm(); }
     });
   });

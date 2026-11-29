@@ -80,8 +80,8 @@ const CHANGED_SINCE = {
 };
 // Open sign-up has no join cap (owner ruling, 27 Nov 2026): the Worker no longer reads either cap. The daily count and gap of
 // Waldo's own unasked messages were never read after the 27 Nov ruling, and were removed. Memory selection went with turn
-// recall (stream E5). Waldo's own look went with the general wake (stream E1).
-const REMOVED_SINCE = ['OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP', 'PROACTIVE_INTERRUPTS_PER_DAY', 'PROACTIVE_GAP_MIN', 'MEMORY_SELECTION', 'PROACTIVE_INTERVENTIONS', 'WELCOME_V2', 'PROACTIVE_REVIEW_EVERY_MIN'];
+// recall (stream E5). Waldo's own look went with the general wake (stream E1). The daytime memory pass went with the update sweep.
+const REMOVED_SINCE = ['OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP', 'PROACTIVE_INTERRUPTS_PER_DAY', 'PROACTIVE_GAP_MIN', 'MEMORY_SELECTION', 'PROACTIVE_INTERVENTIONS', 'WELCOME_V2', 'PROACTIVE_REVIEW_EVERY_MIN', 'MEMORY_DAYTIME_CONSOLIDATOR'];
 test('the move kept every var the Worker reads, by name and value, in both environments', (t) => {
   const old = spawnSync('git', ['show', `${BEFORE_MOVE}:packages/runtime/wrangler.jsonc`], { cwd: root, encoding: 'utf8' });
   if (old.status !== 0) { t.skip(`${BEFORE_MOVE} is not in this clone's history`); return; }

@@ -7,6 +7,8 @@ import type { MachineHandler } from '../tasks/machine';
 
 // The patrol row of Waldo's retired look across the owner's plate; the health trigger's patrol row stays live.
 export const INTERVENTION_REVIEW_ID = 'intervention-review';
+// The retired daytime memory pass's one-shot row (kind dreaming); the nightly rows of that kind stay live.
+export const MEMORY_DAYTIME_ID = 'memory:daytime';
 
 type Line = (entry: Readonly<{ trace: string; hop: string; ms: number; ok: boolean; code: string; detail: string }>) => void;
 

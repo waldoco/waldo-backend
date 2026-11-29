@@ -9,7 +9,7 @@ import { loopBook } from '../src/channels/loops';
 import { NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from '../src/channels/episodes';
 import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { DAY_CARDS } from '../src/prompt/day-cards';
-import { MEMORY_DAYTIME_ID } from '../src/memory/consolidator';
+import { MEMORY_DAYTIME_ID } from '../src/scheduler/retired-kinds';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { ensureSchema } from '../src/tracer/schema';
 import type { Deps } from '../src/seams/deps';

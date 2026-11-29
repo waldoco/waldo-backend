@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { CalendarChange, CalendarItem, GoogleClient } from '../src/connectors/google';
 import { titleDigester, touchesDay, updateBook, type Change, type UpdateBook } from '../src/channels/update-cards';
 import { sha256Hex } from '../src/connectors/google';
-import { emitObserved, observedEvents, updateSweepCheck } from '../src/channels/update-sweep';
+import { updateSweepCheck } from '../src/channels/update-sweep';
 import { jobBook } from '../src/tasks/jobs';
 
 // The day state: the sweep keeps what each calendar event last looked like, so a change says what it was as well as what it
@@ -284,48 +284,6 @@ describe('the day state: one judge pass per five minutes', () => {
       h.settle();
       expect((await h.tick()).code).toBe('enqueued');
       expect(h.jobs().at(-1)!.refs).toEqual(['event:e-b']);
-    });
-  });
-});
-
-// The harness's wake hint, in the shape agreed with memory (§6.3): after a sweep commits a record with changes, one event per
-// source it saw, naming the record by id. A rolled-back write or a tick that recorded nothing emits none.
-describe('the observed event', () => {
-  it('names the committed record, once per source, with the owner\'s day and outside taint', async () => {
-    await withDay(async (h) => {
-      h.listed.push(SYNC);
-      await h.check(true);
-      h.clock.at += 10 * 60_000;
-      h.changed.push(moved({ start: '2026-10-20T15:00:00Z', end: '2026-10-20T15:30:00Z' }));
-      const checked = await h.check(true);
-      const id = h.sql.exec<{ id: number }>('SELECT id FROM update_cards ORDER BY id DESC LIMIT 1').one().id;
-      expect(observedEvents(checked, '2026-10-20', h.clock.at)).toEqual([{ kind: 'calendar', refs: [`update:${id}`], taint: 'external', at: h.clock.at, localDay: '2026-10-20' }]);
-      expect(JSON.stringify(observedEvents(checked, '2026-10-20', h.clock.at))).not.toContain('Krati');
-    });
-  });
-
-  it('carries ids and kinds only, and reaches each subscriber; with none, emitting does nothing', async () => {
-    await withDay(async (h) => {
-      h.listed.push(SYNC);
-      await h.check(true);
-      h.clock.at += 10 * 60_000;
-      h.changed.push(moved({ title: 'Therapy with Dr Rao', description: 'IVF consult' } as Partial<CalendarChange>));
-      const events = observedEvents(await h.check(true), '2026-10-20', h.clock.at);
-      for (const event of events) {
-        expect(Object.keys(event).sort()).toEqual(['at', 'kind', 'localDay', 'refs', 'taint']);
-        for (const ref of event.refs) expect(ref).toMatch(/^update:\d+$/);
-      }
-      for (const text of ['Therapy', 'Rao', 'IVF']) expect(JSON.stringify(events)).not.toContain(text);
-      const seen: unknown[] = [];
-      emitObserved([event => seen.push(event)], events);
-      expect(seen).toEqual(events);
-      expect(() => emitObserved([], events)).not.toThrow();
-    });
-  });
-
-  it('emits nothing for a tick that recorded nothing', async () => {
-    await withDay(async (h) => {
-      expect(observedEvents(await h.check(true), '2026-10-20', h.clock.at)).toEqual([]);
     });
   });
 });

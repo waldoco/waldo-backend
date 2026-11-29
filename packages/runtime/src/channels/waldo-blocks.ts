@@ -1,5 +1,6 @@
 import { fenced } from '../prompt/turn-prompt';
 import { localIso } from './reminders';
+import type { InboxFactBody } from '@waldo/contracts';
 import type { Change } from './update-cards';
 
 // Waldo's own blocks (BLOCK_LIFECYCLE): the protected time Waldo placed on the owner's calendar with their approval, read from
@@ -48,6 +49,14 @@ export const waldoBlocks = (sql: Sql, from: number, to: number): readonly WaldoB
 // deleted the block, renamed it, or put it at times that are neither where Waldo made it nor where any Waldo move that may
 // have applied put it; the block is theirs from then on. An event first seen in this read counts as added, so an edit made
 // right after approving is caught too.
+// Calendar change facts (ingress) as the changes noteOwnerEdits reads: a move carries its new times, and an update that kept
+// the times changed something else about the event (its title among them).
+type CalendarFact = Extract<InboxFactBody, { kind: 'calendar' }>;
+export const changesOfCalendarFacts = (facts: readonly CalendarFact[]): readonly Change[] => facts.map(fact => ({
+  source: 'calendar', kind: fact.change === 'created' ? 'added' : fact.change === 'cancelled' ? 'cancelled' : 'changed', ref: `event:${fact.event_id}`,
+  detail: JSON.stringify({ start: fact.starts_at ?? undefined, end: fact.ends_at ?? undefined }),
+  ...(fact.change === 'updated' ? { before: { start: fact.starts_at ?? '', end: fact.ends_at ?? '', all_day: false, title_changed: true } } : {}),
+}));
 export const noteOwnerEdits = (sql: Sql, changes: readonly Change[], now: number): number => {
   const touched = changes.filter(change => change.source === 'calendar' && ['added', 'changed', 'cancelled'].includes(change.kind) && change.ref?.startsWith('event:'));
   if (!touched.length || !ledgerExists(sql)) return 0;
