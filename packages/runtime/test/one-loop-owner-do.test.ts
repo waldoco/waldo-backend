@@ -128,3 +128,26 @@ describe('ONE_LOOP ingress queue delivery', () => {
     });
   });
 });
+
+describe('ONE_LOOP background task results', () => {
+  it('a task the brain started comes back as one inbox fact and one wake, read with check_task', async () => {
+    const { jobBook } = await import('../src/tasks/jobs');
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-task')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      let n = 0;
+      const book = jobBook(state.storage.sql, { now: Date.now, newId: () => `job${(n += 1).toString().padStart(9, '0')}`, newToken: () => `tok-${n += 1}` });
+      const { job } = book.create({ kind: 'task', profile: 'reader', idempotencyKey: 'loop-task-1', origin: 'loop', surface: 'app', brief: { title: 'Compare the two offsite venues', instructions: 'Read both quotes.' } as never, dueAt: Date.now(), deadlineAt: Date.now() + 3_600_000 });
+      const ended = (owner as unknown as { taskEndedFact(id: string, outcome: unknown): void }).taskEndedFact.bind(owner);
+      ended(job.id, { kind: 'result', result: {} });
+      ended(job.id, { kind: 'result', result: {} });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const facts = state.storage.sql.exec<{ dedupe_key: string }>('SELECT dedupe_key FROM inbox_facts').toArray();
+      expect(facts.map(row => row.dedupe_key)).toEqual([`task:${job.id}:finished`]);
+      expect(state.storage.sql.exec("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed'").toArray()).toHaveLength(1);
+      const { loopInboxPort } = await import('../src/inbox/loop-port');
+      const { inboxStore } = await import('../src/inbox/store');
+      expect(loopInboxPort(inboxStore(state.storage.sql)).since(null, 10).facts[0]).toMatchObject({ source: 'task', read_with: `check_task ${job.id}` });
+    });
+  });
+});

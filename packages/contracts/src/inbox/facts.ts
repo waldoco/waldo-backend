@@ -5,7 +5,7 @@ import { z } from 'zod';
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'task'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
@@ -94,8 +94,10 @@ const onboarding = z.object({
   .refine(body => (body.event === 'finished') === (body.outcome !== undefined), { error: 'outcome is set exactly on finished', path: ['outcome'] });
 
 const timer = z.object({ kind: z.literal('timer'), timer_id: id, note: text(500) }).strict();
+// A background task Waldo started ended: its result is read with check_task. The title is the model's own, kept as data.
+const task = z.object({ kind: z.literal('task'), job_id: id, state: z.enum(['finished', 'stopped', 'failed']), title: text(200) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -120,4 +122,5 @@ export const inboxDedupeKey = {
   weather: (place: string, forHour: string) => `weather:${place.toLowerCase()}:${forHour}`,
   onboarding: (source: string, step: string) => `onboarding:${source}:${step}`,
   timer: (timerId: string, dueAt: number) => `timer:${timerId}:${dueAt}`,
+  task: (jobId: string, state: string) => `task:${jobId}:${state}`,
 } as const;
