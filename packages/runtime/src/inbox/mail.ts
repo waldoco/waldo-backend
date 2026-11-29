@@ -1,5 +1,5 @@
 import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
-import type { GoogleClient, MailFactItem } from '../connectors/google';
+import type { GoogleClient, MailFactItem, MailStateItem } from '../connectors/google';
 import type { InboxPort } from './store';
 
 // Every new mail on one account becomes an inbox fact. The per-mail ledger is the inbox itself: a fact keyed on
@@ -17,6 +17,13 @@ export const mailFactInput = (account: string, item: MailFactItem, traceId?: str
 
 // history_id is where the account's read starts; page_token, when set, is a read stopped part way (at maxPages), so the
 // next call resumes on that page of the same read instead of starting over and never getting past a large backlog.
+export const mailStateInput = (account: string, state: MailStateItem, traceId?: string): InboxFactInput => ({
+  dedupe_key: inboxDedupeKey.mailState(account, state.message_id, state.history_id, state.change),
+  occurred_at: 0,
+  ...(traceId ? { trace_id: traceId } : {}),
+  body: { kind: 'mail_state', account: account.toLowerCase(), message_id: state.message_id, thread_id: state.thread_id || state.message_id, history_id: state.history_id, change: state.change },
+});
+
 export type MailCursor = Readonly<{ history_id: string; page_token?: string }>;
 export type MailCursorBook = Readonly<{ get(account: string): MailCursor | null; set(account: string, cursor: MailCursor): void }>;
 export type MailIngestOutcome = Readonly<{ state: 'read'; inserted: number; duplicates: number; pages: number }> | Readonly<{ state: 'rebased' | 'baseline'; history_id: string }>;
@@ -36,6 +43,7 @@ export const ingestMail = async (deps: Readonly<{
     if (page.state === 'rebased') { deps.cursors.set(deps.account, { history_id: page.history_id }); return { state: 'rebased', history_id: page.history_id }; }
     pages += 1;
     for (const item of page.items) deps.inbox.append(mailFactInput(deps.account, item, deps.traceId)).state === 'inserted' ? inserted += 1 : duplicates += 1;
+    for (const state of page.states) deps.inbox.append(mailStateInput(deps.account, state, deps.traceId)).state === 'inserted' ? inserted += 1 : duplicates += 1;
     if (!page.next_page_token) { deps.cursors.set(deps.account, { history_id: page.history_id }); break; }
     pageToken = page.next_page_token;
     if (pages >= (deps.maxPages ?? 5)) { deps.cursors.set(deps.account, { history_id: held.history_id, page_token: pageToken }); break; }

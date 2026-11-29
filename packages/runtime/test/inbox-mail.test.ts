@@ -25,21 +25,21 @@ describe('mail facts', () => {
       const book = { get: (account: string) => cursors.get(account) ?? null, set: (account: string, cursor: MailCursor) => { cursors.set(account, cursor); } };
       const tokens: (string | undefined)[] = [];
       const pages: Record<string, MailFactsPage> = {
-        first: { state: 'page', items: [item('m1', ['INBOX']), item('m2', ['CATEGORY_UPDATES'])], next_page_token: 'p2', history_id: '210' },
-        p2: { state: 'page', items: [item('m3', ['Label_1'])], next_page_token: null, history_id: '210' },
+        first: { state: 'page', items: [item('m1', ['INBOX']), item('m2', ['CATEGORY_UPDATES'])], states: [], next_page_token: 'p2', history_id: '210' },
+        p2: { state: 'page', items: [item('m3', ['Label_1'])], states: [{ message_id: 'm1', thread_id: 't-m1', change: 'read', history_id: '209' }], next_page_token: null, history_id: '210' },
       };
       const google = { mailFactsPage: async (_start: string, token?: string) => { tokens.push(token); return pages[token ?? 'first']!; } };
       const deps = { account: 'owner@example.com', google, inbox, cursors: book, baseline: async () => '999', traceId: 'trace-mail-1' };
       expect(await ingestMail({ ...deps, maxPages: 1 })).toEqual({ state: 'read', inserted: 2, duplicates: 0, pages: 1 });
       // Stopped at maxPages: the next call resumes on page two of the same read, not from the start.
       expect(cursors.get('owner@example.com')).toEqual({ history_id: '200', page_token: 'p2' });
-      expect(await ingestMail(deps)).toEqual({ state: 'read', inserted: 1, duplicates: 0, pages: 1 });
+      expect(await ingestMail(deps)).toEqual({ state: 'read', inserted: 2, duplicates: 0, pages: 1 });
       expect(tokens).toEqual([undefined, 'p2']);
       expect(cursors.get('owner@example.com')).toEqual({ history_id: '210' });
       cursors.set('owner@example.com', { history_id: '200' });
-      expect(await ingestMail(deps)).toEqual({ state: 'read', inserted: 0, duplicates: 3, pages: 2 });
+      expect(await ingestMail(deps)).toEqual({ state: 'read', inserted: 0, duplicates: 4, pages: 2 });
       const facts = inbox.listSince(0, 10).facts;
-      expect(facts.map(fact => fact.body?.kind === 'mail' && fact.body.message_id)).toEqual(['m1', 'm2', 'm3']);
+      expect(facts.map(fact => fact.body?.kind === 'mail' ? fact.body.message_id : fact.body?.kind)).toEqual(['m1', 'm2', 'm3', 'mail_state']);
       expect(facts[0]).toMatchObject({ trace_id: 'trace-mail-1', dedupe_key: 'mail:owner@example.com:m1' });
       expect(await ingestMail({ ...deps, account: 'second@example.com' })).toEqual({ state: 'baseline', history_id: '999' });
     });

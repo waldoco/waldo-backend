@@ -159,7 +159,7 @@ describe('mailFactsPage', () => {
     expect(first).toMatchObject({ state: 'page', next_page_token: 'p2', history_id: '130', items: [{ id: 'promo', labels: ['INBOX', 'CATEGORY_PROMOTIONS'], history_id: '121', subject: 'Subject promo' }, { id: 'sent' }] });
     const second = await google.mailFactsPage!('120', 'p2');
     expect(second).toMatchObject({ state: 'page', next_page_token: null, items: [{ id: 'late', labels: ['Label_3'], history_id: '125' }] });
-    expect(urls.find(url => url.pathname.endsWith('/history'))!.searchParams.getAll('historyTypes')).toEqual(['messageAdded']);
+    expect(urls.find(url => url.pathname.endsWith('/history'))!.searchParams.getAll('historyTypes').sort()).toEqual(['labelAdded', 'labelRemoved', 'messageAdded']);
     expect(GOOGLE_METHODS).toContain('mailFactsPage');
   });
 

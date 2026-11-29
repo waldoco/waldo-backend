@@ -20,3 +20,16 @@ export const phoneContactFacts = (upserts: readonly PhoneContactV1[], removed: r
 ];
 export const googleContactFacts = (contacts: readonly GoogleContact[], at: number): readonly InboxFactInput[] =>
   contacts.map(contact => fact('google', 'updated', contact.resource_name, contact.name, contact.emails, contact.phones, contact.organisation, at));
+
+// The Google contacts seeding caller: every page of the owner's saved contacts, delivered as contact facts.
+export const seedGoogleContacts = async (google: Readonly<{ contactsPage(pageToken?: string): Promise<Readonly<{ contacts: readonly GoogleContact[]; next: string | null }>> }>, deliver: (facts: readonly InboxFactInput[]) => Promise<unknown>, now: number, maxPages = 25): Promise<number> => {
+  let token: string | undefined, seen = 0;
+  for (let page = 0; page < maxPages; page += 1) {
+    const found = await google.contactsPage(token);
+    seen += found.contacts.length;
+    if (found.contacts.length) await deliver(googleContactFacts(found.contacts, now));
+    if (!found.next) break;
+    token = found.next;
+  }
+  return seen;
+};
