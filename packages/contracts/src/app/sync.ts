@@ -3,11 +3,11 @@ import { epochMsV1Schema } from './parts';
 
 // App sync (rebuild ruling 8). While the app is open it holds one WebSocket to the backend, which says when something changed
 // and which read to repeat; while it is closed the backend sends a silent push asking it to sync. On connect, and on every
-// /v1/app/sync/handshake, the backend compares the app's declared contract revisions (x-waldo-app-contract) with its own and
+// /app/v1/sync/handshake, the backend compares the app's declared contract revisions (x-waldo-app-contract) with its own and
 // answers what changed for each contract the app is behind on, instead of silently serving the old shapes. Every synced fact
 // carries how old it is. `sync=1` in the app contract header.
 export const APP_SYNC_CONTRACT_REVISION = 1;
-export const APP_SYNC_SOCKET_PATH = '/v1/app/sync/socket' as const;
+export const APP_SYNC_SOCKET_PATH = '/app/v1/sync/socket' as const;
 
 // What a sync request asks the app to read again. Each topic names an existing read; the app repeats that read.
 export const appSyncTopicV1Schema = z.enum(['chat', 'approvals', 'cards', 'today', 'health', 'form', 'activity', 'knows', 'skills', 'consent', 'settings']);

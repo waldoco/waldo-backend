@@ -14,7 +14,7 @@ The current build pins `health=5,chat=7`. The backend now answers that with a ha
 
 ## 2. Live sync while the app is open
 
-- Open one WebSocket to `/v1/app/sync/socket` (`APP_SYNC_SOCKET_PATH`) when the app comes to the foreground, with the same session auth and contract header as any app request. Close it on background.
+- Open one WebSocket to `/app/v1/sync/socket` (`APP_SYNC_SOCKET_PATH`) when the app comes to the foreground, with the same session auth and contract header as any app request. Close it on background.
 - First message from the server: `{ type: 'hello', handshake }` (`appSyncHandshakeV1Schema`).
 - Then `{ type: 'sync', topics, at, seq }`: repeat the reads those topics name (`appSyncTopicV1Schema`: chat, approvals, cards, today, health, form, activity, knows, skills, consent, settings). The socket never carries content, only "read this again".
 - Send `{ type: 'ping' }` every 30 s; the server answers `pong`. Reconnect with backoff (1 s, 2 s, 4 s, capped at 30 s) on close.
@@ -23,7 +23,7 @@ The current build pins `health=5,chat=7`. The backend now answers that with a ha
 
 ## 3. Version handshake
 
-`hello.handshake.contracts[]` lists each contract with `app`, `server`, `state` (current, behind, ahead, unknown_to_server) and, when behind, `changes[]` with one line per missing revision. A `summary` of `null` means the backend has no record of what that revision changed. Treat that shape as unknown. When `update_recommended` is true, show an update prompt. The same handshake will be served at `GET /v1/app/sync/handshake` for builds without the socket.
+`hello.handshake.contracts[]` lists each contract with `app`, `server`, `state` (current, behind, ahead, unknown_to_server) and, when behind, `changes[]` with one line per missing revision. A `summary` of `null` means the backend has no record of what that revision changed. Treat that shape as unknown. When `update_recommended` is true, show an update prompt. The same handshake will be served at `GET /app/v1/sync/handshake` for builds without the socket.
 
 ## 4. Silent push while the app is closed
 
