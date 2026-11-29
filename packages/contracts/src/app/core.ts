@@ -242,6 +242,16 @@ export const appAuthErrorV1Schema = z.strictObject({ error: z.enum(['invalid_req
 export const APP_DEVICE_TIMEZONE_PATH = '/app/v1/device/timezone' as const;
 export const appDeviceTimezoneRequestV1Schema = z.strictObject({ timezone: z.string().min(1).max(64).regex(/^[A-Za-z0-9_+\-/]+$/) });
 export const appDeviceTimezoneResultV1Schema = z.strictObject({ timezone: z.string().min(1).max(64), source: z.enum(['device', 'owner']), changed: z.boolean() });
+// The phone's focus, sent when it changes and when the app opens: sleeping (the phone's sleep focus is on), focused (another
+// focus or do-not-disturb is on) or off, with the moment the phone saw it, as an ISO time with its offset. Waldo reads it as
+// a fact about the owner's night; it is device state, not a sleep reading, and keeps no history and no report time: each
+// report replaces the one in force, and one that arrives more than 15 minutes after the phone saw it is not taken and is
+// answered with the state in force (off when none) and changed false. A Worker without the route, or with it off, answers
+// 404; the app may stop sending for the session and try again on its next open, and Waldo keeps reading the owner's day.
+export const APP_DEVICE_FOCUS_PATH = '/app/v1/device/focus' as const;
+export const appDeviceFocusStateV1Schema = z.enum(['sleeping', 'focused', 'off']);
+export const appDeviceFocusRequestV1Schema = z.strictObject({ state: appDeviceFocusStateV1Schema, at: z.iso.datetime({ offset: true }) });
+export const appDeviceFocusResultV1Schema = z.strictObject({ state: appDeviceFocusStateV1Schema, changed: z.boolean() });
 export const appCoreRoutesV1 = [
   { method: 'GET', path: '/app/v1/auth/options', response: appAuthOptionsV1Schema, authenticated: false, success_status: 200 },
   { method: 'POST', path: '/app/v1/auth/code', request: appCodeRequestSchema, response: appCodeResultSchema, authenticated: false, success_status: 200 },
@@ -250,6 +260,7 @@ export const appCoreRoutesV1 = [
   { method: 'POST', path: '/app/v1/auth/id_token', request: appIdTokenRequestV1Schema, response: appIdTokenResultV1Schema, authenticated: false, success_status: 200 },
   { method: 'POST', path: '/app/v1/auth/join', request: appJoinRequestV1Schema, response: appJoinResultV1Schema, authenticated: false, success_status: 200 },
   { method: 'POST', path: APP_DEVICE_TIMEZONE_PATH, request: appDeviceTimezoneRequestV1Schema, response: appDeviceTimezoneResultV1Schema, authenticated: true, success_status: 200 },
+  { method: 'POST', path: APP_DEVICE_FOCUS_PATH, request: appDeviceFocusRequestV1Schema, response: appDeviceFocusResultV1Schema, authenticated: true, success_status: 200 },
   { method: 'GET', path: '/app/v1/session', response: appSessionV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/auth/signout', response: appSignoutResultV1Schema, authenticated: true, success_status: 200 },
   // A Worker without this route answers 404; the app then keeps its credential.

@@ -198,6 +198,9 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" with DEVICE_PLACE "1": a place upload that says the phone just arrived home or at the gym (places the owner named on the
   // phone) brings Waldo's next look forward, as a move to another city does. Off unless "1".
   ARRIVAL_LOOK?: string;
+  // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
+  // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
+  NIGHT_RULE?: string;
   // "1" with DEVICE_PLACE "1" and the four WeatherKit secrets set offers get_weather: today's and tomorrow's weather where the
   // owner's phones last were, from WeatherKit asked with the cell's centre only. Off unless "1".
   DEVICE_WEATHER?: string;
