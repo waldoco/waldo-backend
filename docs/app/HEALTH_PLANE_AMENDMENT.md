@@ -64,3 +64,21 @@ Ruling on #1379 (comment 6343869643): what the owner tells Waldo about their own
 - **What stays in the health plane.** Synced wearable readings are never copied into memory. They are read live with `get_health`, which wins for anything current.
 - **What stays blocked, keyed on source.** A health number that arrives in externally tainted content (mail, web, MCP output) is not written to memory from that path: `remember` refuses one in a turn that read outside content, and the background writers hold one whose evidence is not the owner's own words, stated. A held reading keeps no fingerprint of its words. Lab values from those sources wait for the health-plane contract review. Logs, production traces, R2, metric labels and third-party sends or drafts still never carry the value.
 - **Deletion.** These are ordinary claims: per-claim forget, topic forget and account deletion cover them in the owner's Durable Object.
+
+## Egress: where health goes, under which consent and agreement (HEY-504, 30 November 2026)
+Each kind of health data, the outside services it can reach, the consent that gates it and the agreement that covers it. Model provider is set by `WALDO_MODEL_PROVIDER` (Anthropic or OpenAI, the other as fallback when its key is deployed). "Owner to confirm" means this repository holds no signed data processing agreement or zero-retention arrangement for that row; until the owner confirms one, the row's provider sees the data under its standard API terms. Requests never ask a provider to retain data.
+
+| Health kind | Reaches | Consent that gates it | Agreement |
+|---|---|---|---|
+| Synced wearable readings (phone, WHOOP), read live by `get_health` and the aggregate read | The turn's model provider (Anthropic or OpenAI), inside the owner's own turn | Per source: health `storage_compute` and `model_processing` both granted, checked on every read; the owner object's model-use copy (`healthModelUse`) for the inventory and per-tool gate | Owner to confirm (Anthropic DPA / OpenAI DPA, zero retention) |
+| Derived scores and Form (Recovery, Strain, Weight series) | The turn's model provider, in the owner's turn | Same as the readings they are computed from | Owner to confirm |
+| Health inbox facts (data landed, onboarding counts) | The turn's model provider | None needed: they carry no values, only that data arrived and counts | Owner to confirm |
+| What the owner tells Waldo about their health (stated readings, goals; ruling of 22 October) | The turn's model provider; kept in the owner's memory | The owner's own words in their chat; the health notes setting turns off background writers | Owner to confirm |
+| Meal and workout logs (`log_meal`, `log_workout`) | The turn's model provider when listed back | Health `storage_compute` live (HEY-487), else nothing is written | Owner to confirm |
+| Long health history (onboarding upload) | Health plane only; aggregates to the model provider in the owner's turn | `long_history` plus storage and model use | Owner to confirm |
+| Trace text in staging Langfuse (opted-in testers, ruling of 10 October) | Langfuse (staging project only; production captures no text, enforced in code) | Tester opt-in | Owner to confirm (Langfuse DPA) |
+| Voice replies that speak health (ElevenLabs, Smallest) | The voice provider, when the owner asks for a spoken reply | The same per-turn health consent as the reply's text | Owner to confirm |
+| Web search queries (Brave), browser jobs (Browserbase, Browser Use), third-party sends, drafts, logs, R2, metric labels | Never carry health values (CLAUDE.md, sensitive chat at ingress) | Not applicable: blocked | Not applicable |
+| Oura readings | Not taken in bulk: Oura's terms allow AI use only through its own connector, with no caching. Oura readings the phone copied into Apple Health arrive as `apple` with their `origin` kept, for the owner to rule on | Owner to rule | Oura terms |
+
+Withdrawal: withdrawing `model_processing` in the app turns the owner object's copy off before the database records it (fail closed), and the next turn's health read refuses (`test/health-withdrawal-next-turn.test.ts`).
