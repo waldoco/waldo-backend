@@ -32,10 +32,10 @@ Everything in this section must exist before the cutover.
 ### 1.1 Events in (A)
 
 - [x] A1. Every webhook is verified and queued with the provider's dedupe key. A dead-letter queue has its own consumer (d13).
-- [~] A2. Alerts on queue backlog, dead-letter depth and watch expiry, plus batching per owner (CF). The dead-letter consumer and a counter exist; no alerts were seen.
+- [~] A2. Alerts on queue backlog, dead-letter depth and watch expiry, plus batching per owner (CF). Per-owner batching, a backlog alert and counter, and dead-letter alerts are built (`b368f00e8`). Open: the watch counters are never written; the Cloudflare notification rule is an owner item (O5).
 - [x] A3. Every mail on every account is a fact; only Spam and Trash are dropped. Gmail push becomes a fact. Mail state is keyed on historyId (d7).
-- [?] A4. A slow mail safety sweep under `ONE_LOOP`. The old sweep stands down.
-- [~] A5. A calendar watch failure logs Google's reason (done). Not verified: that a failed renewal leaves the live channel record in place (d12).
+- [x] A4. A slow mail safety sweep under `ONE_LOOP`, at most once every 6 hours; the old sweep stands down (`f685a5fcb`, `65f11902c`).
+- [x] A5. A calendar watch failure logs Google's reason, and a failed renewal keeps the live channel record (d12, `9bb5b9f51`).
 - [x] A6. Inbound email through Email Workers. WhatsApp, iMessage and app health notices go through the queue.
 - [x] A7. A health fact, with no numbers, when data lands (d6).
 - [x] A8. Backfill Workflow: mail 30 days, calendar 15 days back and 365 ahead, on the cheap-model role (FC 3, d24).
@@ -43,10 +43,10 @@ Everything in this section must exist before the cutover.
 - [x] A10. Contacts and location storage and endpoints, behind `PHONE_CONTEXT` (off). People seeded from contacts.
 - [x] A11. Onboarding facts and progress per source (FC 3, 5).
 - [x] A12. Owner heartbeats and a Cron sweeper that restarts dead alarms. The migration is **not applied**.
-- [~] A13. One trace ID from webhook to brain to delivery (d12). Not traced end to end.
-- [~] A14. Deletion across stores (d12). Inbox and outside storage are done. Not checked: dead-letter queue, Workflow state, R2.
+- [x] A13. One trace ID from webhook to brain to delivery (d12): on the fact, the run outcome and the log line; the delivery carries the run's trace (`0ee22cea8`, `65f11902c`).
+- [~] A14. Deletion across stores (d12). Inbox, R2, Workflow state and outside storage are erased; a spill is deleted once delivered. Open: a dead letter or spill arriving after erasure is written again.
 - [x] A15. Full-text search over the inbox (d14).
-- [ ] A16. A model-use purpose for health in the consent ledger (A with C). Until it exists, the run inventory uses "shared body data lately" as a stand-in.
+- [~] A16. A model-use purpose for health in the consent ledger (A with C): `model_processing` is in the ledger (5 pgTAP tests). Open: the withdraw copy fails open, and the tools do not check it (B34).
 
 ### 1.2 The run (B)
 
@@ -86,6 +86,7 @@ Everything in this section must exist before the cutover.
 - [ ] B18. Measure the cache hit rate for each run kind.
 - [x] B19. Quiet hours and "follow-ups off" are the owner's fences. Night is context, not a code hold (d2).
 - [ ] B33. Owner-asked sends bound to the recipient the owner named, checked before dispatch, with tests (HEY-391).
+- [ ] B34. Every health read tool refuses when health model-use consent is off or withdrawn, including through `use_tool` (fence).
 
 ### 1.3 Memory and the life model (B)
 
@@ -199,6 +200,7 @@ No lane owns these, and they block real users.
   - a WhatsApp payment method, because every proactive WhatsApp send fails with 131042;
   - Google OAuth verification;
   - Android signing.
+  - the Cloudflare notification rule for queue backlog and dead-letter alerts (A2).
 
 ## 6. Open owner rulings
 
@@ -206,6 +208,8 @@ No lane owns these, and they block real users.
 - How does Form relate to the cognitive-readiness score?
 - Explicit acceptance of decisions 22–24.
 - The Form research doc's section 6.2.
+- Health model-use for an owner never asked: on with body data shared, or off until asked?
+- Health history horizon with long-history consent: 36 months (lane A's proposal) or no limit while granted?
 
 ## 7. After the foundation
 
