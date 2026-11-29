@@ -8,6 +8,10 @@ import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scop
 type Sql = Pick<SqlStorage, 'exec'>;
 export type RunKind = 'owner' | 'wake';
 export const RUN_LEASE_MS = 5 * 60_000;
+// The loop breaker: runs started in the last hour per owner. Set high so it only catches a run re-waking itself; while it is
+// tripped no run starts, and the delivery gate reads it (LoopBreakerPort) instead of keeping a counter of its own.
+export const BREAKER_RUNS_PER_HOUR = 60;
+const HOUR_MS = 3_600_000;
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS loop_runs (
   slot INTEGER PRIMARY KEY CHECK (slot = 1),
@@ -20,11 +24,17 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS loop_runs (
 )`;
 
 type Row = { run_id: string | null; kind: RunKind | null; lease_until: number | null; fence_requested: number; inbox_cursor: string | null; last_run_at: number | null };
-export type Acquire = Readonly<{ ok: true; runId: string }> | Readonly<{ ok: false; held: RunKind; fenced: boolean }>;
+export type Acquire = Readonly<{ ok: true; runId: string }> | Readonly<{ ok: false; held: RunKind | 'breaker'; fenced: boolean }>;
 
 export const runLease = (sql: Sql, now: () => number) => {
   sql.exec(SCHEMA);
   sql.exec('INSERT OR IGNORE INTO loop_runs (slot) VALUES (1)');
+  sql.exec('CREATE TABLE IF NOT EXISTS loop_run_starts (at INTEGER NOT NULL)');
+  const tripped = (at: number): Readonly<{ until: number }> | null => {
+    sql.exec('DELETE FROM loop_run_starts WHERE at <= ?', at - HOUR_MS);
+    const window = sql.exec<{ n: number; first: number | null }>('SELECT COUNT(*) AS n, MIN(at) AS first FROM loop_run_starts WHERE at > ?', at - HOUR_MS).one();
+    return window.n >= BREAKER_RUNS_PER_HOUR ? { until: window.first! + HOUR_MS } : null;
+  };
   const row = (): Row => sql.exec<Row>('SELECT run_id, kind, lease_until, fence_requested, inbox_cursor, last_run_at FROM loop_runs WHERE slot = 1').one();
   const free = (current: Row) => current.run_id === null || (current.lease_until ?? 0) <= now();
   const holds = (runId: string) => { const current = row(); return current.run_id === runId && (current.lease_until ?? 0) > now() && current.fence_requested === 0; };
@@ -32,6 +42,8 @@ export const runLease = (sql: Sql, now: () => number) => {
   const acquire = (kind: RunKind, runId: string): Acquire => {
     const current = row();
     if (free(current)) {
+      if (tripped(now()) !== null) return { ok: false, held: 'breaker', fenced: false };
+      sql.exec('INSERT INTO loop_run_starts (at) VALUES (?)', now());
       sql.exec('UPDATE loop_runs SET run_id = ?, kind = ?, lease_until = ?, fence_requested = 0 WHERE slot = 1', runId, kind, now() + RUN_LEASE_MS);
       return { ok: true, runId };
     }
@@ -68,7 +80,7 @@ export const runLease = (sql: Sql, now: () => number) => {
     return { runId, attempt: runId, deadline, signal: controller.signal, admit, commit: work => commit(() => { admit(); return work(); }) };
   };
   return {
-    acquire, fenceForOwner, release, renew, scope, holds,
+    acquire, fenceForOwner, tripped, release, renew, scope, holds,
     cursor: () => row().inbox_cursor,
     lastRunAt: () => row().last_run_at,
     state: () => row(),

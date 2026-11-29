@@ -1,13 +1,16 @@
 # ADR-0081 amendment (draft): Form design C, `form.v11`
 
-Status: **draft, not accepted.** Owner ruled design C on 29 November 2026 (`docs/planning/REBUILD_RULINGS_2026-11-29.md`, Form). The other Form rulings in the research doc §6.2 remain open, and the literature citations still need a verification pass before acceptance.
+Status: **draft, not accepted.** Before acceptance: verify the literature citations, read the current CRS and Form code to keep what holds, and fold in per-person fitting, ln rMSSD baseline with ±0.5 SD bands (never mixing HRV methods), circadian phase from the owner's own sleep midpoint (MCTQ), no ACWR, and skin temperature as a flag only. Owner ruled design C on 29 November 2026 (`docs/planning/REBUILD_RULINGS_2026-11-29.md`, Form). The other Form rulings in the research doc §6.2 remain open, and the literature citations still need a verification pass before acceptance.
 
 Evidence base: `docs/research/FORM_TIERED_METRIC_RESEARCH_2026-11-28.md` (branch `claude/form-tiered-metric-research`).
 
 ## What changes
 
+**One curve (owner ruling, 29 Nov).** Form is a single number and a single curve to bedtime. Body, mind and cognition signals all feed it. No part scores, part shares or part layers appear in the contract, the stored row or the view. The equal weighting below describes how inputs combine inside the engine, not parts anyone sees.
+
+
 1. **A new algorithm version, `form.v11`, beside `form.v10`.** v10 stays the served Form until this amendment is accepted and the app reads v11. Code: `packages/runtime/src/health/scores/form-c.ts`. Deterministic, computed without a model, versioned (ADR-0081 §1 holds).
-2. **Level now** is the equal-weighted mean of the two body parts present: Recovery (the night) and the daytime state. Equal weights apply level by level (research §4.9):
+2. **Level now** (internal combination) is the equal-weighted mean of two input groups present: Recovery (the night) and the daytime state. Equal weights apply level by level (research §4.9):
    - within Recovery, its parts present weigh equally (replacing sleep 0.5 / HRV 0.3 / resting HR 0.2 inside Form);
    - within the daytime state, its parts present weigh equally: awake strain (resting HR and HRV against the same hours of earlier days), daylight, light activity, the feel tap.
    No weight is hand-tuned. Learned per-person weights are a later step (below).

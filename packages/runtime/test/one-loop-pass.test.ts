@@ -236,3 +236,20 @@ describe('time across zones and DST', () => {
     expect(new Date(zonedMinute('2026-10-31', 450, NY)).toISOString()).toBe('2026-10-31T11:30:00.000Z');
   });
 });
+
+describe('loop breaker', () => {
+  it('trips at 60 runs in an hour, refuses new runs, and clears an hour after the first', async () => {
+    await inObject('breaker-1', sql => {
+      let now = 1_000_000;
+      const lease = runLease(sql, () => now);
+      // The shape the delivery gate reads (delivery-gate/fences.ts LoopBreakerPort).
+      const port: Readonly<{ tripped(now: number): Readonly<{ until: number }> | null }> = lease;
+      for (let i = 0; i < 60; i++) { expect(lease.acquire('wake', `w${i}`).ok).toBe(true); lease.release(`w${i}`); now += 1_000; }
+      expect(port.tripped(now)).toEqual({ until: 1_000_000 + 3_600_000 });
+      expect(lease.acquire('wake', 'w60')).toEqual({ ok: false, held: 'breaker', fenced: false });
+      now = 1_000_000 + 3_600_001;
+      expect(port.tripped(now)).toBeNull();
+      expect(lease.acquire('wake', 'w61').ok).toBe(true);
+    });
+  });
+});
