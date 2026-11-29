@@ -39,10 +39,8 @@ describe('legacy gates under ONE_LOOP', () => {
   it('computeAdmission no longer caps or cools down a class, but still drops an expired candidate', () => {
     const candidate = { event_id: 'e', trigger: 'pre_activity_spot', push_class: 'pre_activity_spot', expires_at: NOW + 1 } as never;
     const exhausted = { pre_activity_spot: { count: 99, last_sent_at: NOW - 1 } } as never;
-    const legacy = computeAdmission({ candidate, classState: exhausted, countedSends: 99, now: NOW });
-    expect(legacy.verdict).not.toBe('send');
-    expect(computeAdmission({ candidate, classState: exhausted, countedSends: 99, now: NOW, oneLoop: true }).verdict).toBe('send');
-    expect(computeAdmission({ candidate: { ...(candidate as object), expires_at: NOW } as never, classState: exhausted, countedSends: 0, now: NOW, oneLoop: true }).verdict).toBe('drop');
+    expect(computeAdmission({ candidate, classState: exhausted, now: NOW }).verdict).toBe('send');
+    expect(computeAdmission({ candidate: { ...(candidate as object), expires_at: NOW } as never, classState: exhausted, now: NOW }).verdict).toBe('drop');
   });
   it('proactiveGate drops the volume setting but keeps quiet hours', () => {
     const base = { kind: 'mail_followup' as const, flag: '1', ownerEnabled: true, googleConnected: true, now: NOW, timezone: 'UTC', oneLoop: true };

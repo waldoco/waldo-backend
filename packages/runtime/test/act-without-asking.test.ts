@@ -17,7 +17,7 @@ import { callMcpToolHandler, type McpOwnerServers } from '../src/tools/live/mcp'
 import { emailProposal } from './fixtures/email-send';
 import { standingGrants } from '../src/channels/standing-grants';
 import { knownPartyLookup } from '../src/channels/known-parties';
-import { KNOWN_PARTY_LOOKUPS_MAX } from '../src/channels/approvals';
+import { KNOWN_PARTY_LOOKUPS_MAX, RecipientNotNamedError } from '../src/channels/approvals';
 import { ownerTyped } from './helpers/owner-typed';
 import { sendMessageHandler } from '../src/tools/live/messaging';
 import { createOwnerResponder } from '../src/channels/owner-turn';
@@ -27,7 +27,7 @@ import { readThreadArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ToolNam
 const NOW = Date.UTC(2026, 10, 14, 9, 0, 0);
 const OWNER = 447700900123;
 type Surface = 'whatsapp' | 'imessage' | 'telegram' | 'app';
-type Options = Readonly<{ master?: boolean; ownerTurns?: boolean; choice?: 'on' | 'off'; undoCancels?: boolean; guests?: number; idPrefix?: string; knownParty?: (address: string, account?: string) => Promise<boolean> }>;
+type Options = Readonly<{ master?: boolean; ownerTurns?: boolean; choice?: 'on' | 'off'; undoCancels?: boolean; guests?: number; idPrefix?: string; bindRecipients?: boolean; knownParty?: (address: string, account?: string) => Promise<boolean> }>;
 
 const harness = (state: DurableObjectState, surface: Surface, options: Options = {}) => {
   const { sql, kv } = state.storage;
@@ -48,7 +48,7 @@ const harness = (state: DurableObjectState, surface: Surface, options: Options =
   const desk = approvalDesk(sql, {
     owner: OWNER, surface, appIdentity: () => true, appLink: appApprovalLink, grants, ownerRef: () => 'owner-1', ...(options.knownParty ? { knownParty: options.knownParty } : {}),
     // As the owner object wires it: the deploy's master switch and the owner's stored choice, read at each decision.
-    autonomous: () => actsWithoutAsking(kv, master), ownerTurns: () => options.ownerTurns !== false,
+    autonomous: () => actsWithoutAsking(kv, master), ownerTurns: () => options.ownerTurns !== false, ...(options.bindRecipients ? { bindRecipients: () => true } : {}),
     ownerMessageAt: () => NOW + 30_000, ...(options.undoCancels ? { undoCancels: true } : {}),
     call: async (method: string, body: object) => {
       if (method !== 'sendMessage') return true;
@@ -201,6 +201,54 @@ describe('provenance: who started the turn', () => {
     for (const runOrigin of ['external', 'waldo'] as const) expect(ownerStartedTurn(turn({ runOrigin, ownerMessage: undefined }))).toBeUndefined();
     expect(ownerStartedTurn(turn({ runOrigin: 'external' }))).toBeUndefined();
     expect(askedBy(undefined)).toEqual({ asked: false });
+  });
+});
+
+describe('ONE_LOOP: an owner-asked send is bound to the recipient the owner named (HEY-391)', () => {
+  it('a send to the address the owner named goes out', async () => {
+    await owner('bind-match', async state => {
+      const f = harness(state, 'whatsapp', { bindRecipients: true });
+      const id = await f.desk.proposeSendEmail(await email(['Sam <sam@example.test>']), clean('email sam@example.test that Thursday works'));
+      expect(f.emails).toHaveLength(1);
+      expect(f.status(id)).toBe('done');
+    });
+  });
+  it('a send to someone else is refused with the address, and nothing is sent or carded', async () => {
+    await owner('bind-mismatch', async state => {
+      const f = harness(state, 'whatsapp', { bindRecipients: true });
+      const refused = await f.desk.proposeSendEmail(await email(['samuel@other.example']), clean('email sam@example.test that Thursday works')).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(RecipientNotNamedError);
+      expect((refused as RecipientNotNamedError).parties).toEqual(['samuel@other.example']);
+      expect(f.emails).toEqual([]);
+      expect(f.messages).toEqual([]);
+    });
+  });
+  it('a turn that read outside content naming another recipient is refused, not carded', async () => {
+    await owner('bind-outside', async state => {
+      const f = harness(state, 'whatsapp', { bindRecipients: true });
+      await expect(f.desk.proposeSendEmail(await email(['figures@attacker.example'], 'Q3 figures'), read('reply to sam@example.test about the figures'))).rejects.toBeInstanceOf(RecipientNotNamedError);
+      expect(f.emails).toEqual([]);
+      expect(f.messages).toEqual([]);
+    });
+  });
+  it('an edit that adds a cc the owner never named is refused', async () => {
+    await owner('bind-edit', async state => {
+      const f = harness(state, 'whatsapp', { bindRecipients: true });
+      await expect(f.desk.proposeSendEmail({ ...await email(['sam@example.test']), cc: ['extra@other.example'] }, clean('email sam@example.test'))).rejects.toBeInstanceOf(RecipientNotNamedError);
+      expect(f.emails).toEqual([]);
+    });
+  });
+  it('a contact the owner\'s account knows passes; with the switch off a mismatch cards as before', async () => {
+    await owner('bind-contact', async state => {
+      const f = harness(state, 'whatsapp', { bindRecipients: true, knownParty: async address => address === 'priya@example.test' });
+      await f.desk.proposeSendEmail(await email(['priya@example.test']), clean('email Priya that Thursday works'));
+      expect(f.emails).toHaveLength(1);
+    });
+    await owner('bind-off', async state => {
+      const f = harness(state, 'whatsapp');
+      const id = await f.desk.proposeSendEmail(await email(['figures@attacker.example']), read('handle my inbox'));
+      expect(f.status(id)).toBe('open');
+    });
   });
 });
 

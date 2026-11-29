@@ -1,8 +1,6 @@
 import {
-  DAILY_PUSH_BUDGET,
   DELIVERY_POLICY,
   type ClassState,
-  type DeliveryBudgetTier,
   type DeliveryCandidate,
   type PushClass,
 } from '@waldo/contracts';
@@ -121,182 +119,22 @@ function candidateFor(action: PolicyAction, index: number): DeliveryCandidate {
   }
 }
 
-function admit(
-  candidate: DeliveryCandidate,
-  tier: DeliveryBudgetTier,
-  countedSends: number,
-  classCount = 0,
-  lastSentAt: number | null = null,
-  subKindState?: { count: number; last_sent_at: number | null },
-) {
-  return computeAdmission({
-    candidate,
-    classState: stateFor(candidate.push_class, classCount, lastSentAt),
-    subKindState,
-    countedSends,
-    tier,
-    now: BASE_DAY,
-  });
-}
-
-function admitSequence(tier: DeliveryBudgetTier, actions: readonly PolicyAction[]) {
-  let countedSends = 0;
-  let adjustmentCount = 0;
-  let adjustmentLastSentAt: number | null = null;
-  const classCounts: Partial<Record<PushClass, number>> = {};
-  const classLastSentAt: Partial<Record<PushClass, number>> = {};
-  const eventLastSentAt = new Map<string, number>();
-
-  const admissions = actions.map((action, index) => {
-    const candidate = candidateFor(action, index);
-    const policy = DELIVERY_POLICY[candidate.push_class];
-    const lastSentAt =
-      policy.cooldown_scope === 'event'
-        ? (eventLastSentAt.get(candidate.event_id) ?? null)
-        : (classLastSentAt[candidate.push_class] ?? null);
-    const admission = admit(
-      candidate,
-      tier,
-      countedSends,
-      classCounts[candidate.push_class] ?? 0,
-      lastSentAt,
-      candidate.push_class === ADJUSTMENT
-        ? { count: adjustmentCount, last_sent_at: adjustmentLastSentAt }
-        : undefined,
-    );
-
-    if (admission.verdict === 'send' || admission.verdict === 'degrade') {
-      classCounts[candidate.push_class] = (classCounts[candidate.push_class] ?? 0) + 1;
-      classLastSentAt[candidate.push_class] = BASE_DAY;
-      if (policy.cooldown_scope === 'event') {
-        eventLastSentAt.set(candidate.event_id, BASE_DAY);
-      }
-      if (candidate.push_class === ADJUSTMENT) {
-        adjustmentCount += 1;
-        adjustmentLastSentAt = BASE_DAY;
-      }
-      if (admission.budget_charged) countedSends += 1;
-    }
-    return admission;
-  });
-
-  return { admissions, countedSends };
-}
-
+// After the one loop: no cap, cooldown or budget holds a candidate. Whatever classes arrive and however often, each one a trigger
+// may emit is sent uncharged, except a once-ever class already sent, which drops.
 describe('DeliveryGate fast-check properties', () => {
-  it(`caps arbitrary in-day policy sequences at their tier budget (seed ${SEEDS.countedBudget})`, () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom<DeliveryBudgetTier>('pro', 'pro_max'),
-        fc.array(
-          fc.constantFrom<PolicyAction>(
-            'adjustment',
-            'brief',
-            'constellation_first',
-            'constellation_update',
-            'fetch_alert',
-            'intervention_knock',
-            'pre_activity_spot',
-            'spot_digest',
-            'sync_error',
-            'system_consent',
-          ),
-          { maxLength: 40 },
-        ),
-        (tier, arbitraryActions) => {
-          const cap = DAILY_PUSH_BUDGET[tier];
-          const boundaryActions = Array.from(
-            { length: cap + 1 },
-            () => 'adjustment' as const,
-          );
-          const { admissions, countedSends } = admitSequence(tier, [
-            ...arbitraryActions,
-            ...boundaryActions,
-          ]);
-          const boundaryAdmissions = admissions.slice(arbitraryActions.length);
-
-          expect(countedSends).toBe(cap);
-          expect(countedSends).toBeLessThanOrEqual(cap);
-          // The arbitrary prefix can consume any part of the budget. cap + 1 eligible counted
-          // candidates must still fill the remaining capacity and leave the final one degraded.
-          expect(boundaryAdmissions.at(-1)).toMatchObject({
-            verdict: 'degrade',
-            reason: 'budget_cap_exhausted',
-            budget_charged: false,
-          });
-        },
-      ),
-      { seed: SEEDS.countedBudget, numRuns: PURE_PROPERTY_RUNS },
-    );
-  });
-
-  it('admits five eligible Pro Max candidates and degrades the sixth', () => {
-    let countedSends = 0;
-    const admissions = Array.from({ length: 6 }, (_unused, index) => {
-      const admission = admit(
-        executedAdjustment(alphabeticId('pro-max', index)),
-        'pro_max',
-        countedSends,
-      );
-      if (admission.budget_charged) countedSends += 1;
-      return admission;
-    });
-
-    expect(
-      admissions
-        .slice(0, 5)
-        .every((admission) => admission.verdict === 'send' && admission.budget_charged),
-    ).toBe(true);
-    expect(admissions[5]).toMatchObject({
-      verdict: 'degrade',
-      reason: 'budget_cap_exhausted',
-      budget_charged: false,
-    });
-    expect(countedSends).toBe(5);
-  });
-
-  it('leaves pre_activity_spot uncapped and uncooled: whether a meeting gets a note is the model\'s call', () => {
-    const admissions = [0, 1, 2, 5].map((classCount) =>
-      admit(
-        {
-          push_class: PRE_ACTIVITY_SPOT,
-          trigger: PRE_ACTIVITY_SPOT,
-          event_id: alphabeticId('pro-max-spot', classCount),
-          expires_at: null,
-        },
-        'pro_max',
-        0,
-        classCount,
-      ),
-    );
-
-    expect(admissions.every((admission) => admission.verdict === 'send')).toBe(true);
-  });
-
-  it('preserves the candidate expiration in lifetime-drop and daily-cap-hold stamps', () => {
-    const expiresAt = BASE_DAY + 24 * 60 * MS_PER_MINUTE;
-    const onceEver = admit(
-      { ...candidateFor('constellation_first', 0), expires_at: expiresAt },
-      'pro',
-      0,
-      1,
-    );
-    const dailyCap = admit(
-      { ...candidateFor('intervention_knock', 0), expires_at: expiresAt },
-      'pro_max',
-      0,
-      2,
-    );
-
-    expect(onceEver).toMatchObject({
-      verdict: 'drop',
-      reason: 'once_ever_already_sent',
-      stamped: { expires_at: expiresAt },
-    });
-    expect(dailyCap).toMatchObject({
-      verdict: 'hold',
-      reason: 'class_cap_exhausted',
-      stamped: { expires_at: expiresAt },
-    });
+  it(`sends every eligible candidate uncharged, any sequence, and a once-ever class only once (seed ${SEEDS.countedBudget})`, () => {
+    const actions: PolicyAction[] = ['adjustment', 'brief', 'constellation_first', 'constellation_update', 'fetch_alert', 'intervention_knock', 'pre_activity_spot', 'spot_digest', 'sync_error', 'system_consent'];
+    fc.assert(fc.property(fc.array(fc.constantFrom(...actions), { maxLength: 60 }), sequence => {
+      const sent: Partial<Record<PushClass, number>> = {};
+      sequence.forEach((action, index) => {
+        const candidate = candidateFor(action, index);
+        const classState: ClassState = { [candidate.push_class]: { count: sent[candidate.push_class] ?? 0, last_sent_at: BASE_DAY + index * MS_PER_MINUTE } };
+        const admission = computeAdmission({ candidate, classState, now: BASE_DAY + index * MS_PER_MINUTE });
+        const policy = DELIVERY_POLICY[candidate.push_class];
+        const onceSpent = policy.cap_scope === 'lifetime' && policy.daily_cap !== null && (sent[candidate.push_class] ?? 0) >= policy.daily_cap;
+        expect(admission).toMatchObject(onceSpent ? { verdict: 'drop', reason: 'once_ever_already_sent' } : { verdict: 'send', reason: null, budget_charged: false });
+        if (admission.verdict === 'send') sent[candidate.push_class] = (sent[candidate.push_class] ?? 0) + 1;
+      });
+    }), { seed: SEEDS.countedBudget, numRuns: PURE_PROPERTY_RUNS });
   });
 });

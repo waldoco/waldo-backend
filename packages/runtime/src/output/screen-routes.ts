@@ -2,7 +2,7 @@ import { appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Sc
 import { appRunningPageV1Schema, appRunningStopRequestV1Schema } from '../../../contracts/src/app/activity';
 import type { SourceProgress } from '../inbox/onboarding';
 import { healthHistoryProgressV1Schema } from '../../../contracts/src/app/health-history';
-import type { Claim } from '../memory/claims';
+import { claimConfidence, evidenceRefsOf, type Claim } from '../memory/claims';
 import { setByOwner } from '../memory/life-view';
 import type { OwnerSkills } from '../skills/owner-skills';
 import type { JobRow } from '../tasks/jobs';
@@ -54,9 +54,15 @@ export const runningPage = (rows: readonly JobRow[]) => appRunningPageV1Schema.p
   .map(row => { const brief = taskBrief(row); return { id: row.id, title: brief.outside_text ? 'A background task' : (brief.title.slice(0, 200) || 'A background task'),
     started_at: row.created_at, state: STATE[row.status as keyof typeof STATE], progress: null, stoppable: true }; }) });
 
+// B's words for how sure Waldo is, and where it learned the claim. The evidence ref is an internal id and stays out of the app.
+const knowsConfidence = (claim: Claim) => {
+  const { level, reason } = claimConfidence(claim as Parameters<typeof claimConfidence>[0]);
+  return { confidence_level: level, confidence_reason: reason.slice(0, 200),
+    evidence: evidenceRefsOf(claim as Parameters<typeof evidenceRefsOf>[0]).map(ref => ({ source: ref.kind, label: ref.label })) };
+};
 export const knowsPage = (claims: readonly Claim[], now: number) => appKnowsPageV1Schema.parse({ next_cursor: null, entries: claims
   .filter(claim => KIND[claim.kind] !== undefined).slice(0, 200)
-  .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: null, claim: claim.text.slice(0, 2_000) || '(empty)', evidence: [], confidence: null,
+  .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: null, claim: claim.text.slice(0, 2_000) || '(empty)', ...knowsConfidence(claim), confidence: null,
     last_checked: time(claim.last_seen_at, now), status: claim.retired_at ? 'retired' : 'active', set_by: setByOwner(claim) ? 'owner' : 'waldo', revisions: null })) });
 
 // A progress row as the data lane reports it; kinds is the health upload per kind (A18) when it is reported.

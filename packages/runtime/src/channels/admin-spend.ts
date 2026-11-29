@@ -9,6 +9,8 @@ const tally = z.number().int().nonnegative();
 export const adminCostSummarySchema = z.strictObject({
   rows: z.array(z.strictObject({ owner_id: z.uuid(), day: z.iso.date(), usd: z.number().nonnegative(), calls: tally, input_tokens: tally, cached_tokens: tally })).max(ADMIN_COST_ROW_CAP),
   truncated: z.boolean(),
+  // Prompt-cache use per run kind over the window, across every owner: no owner id. Absent from a database without it.
+  run_kinds: z.array(z.strictObject({ run_kind: z.enum(['chat', 'loop', 'worker', 'intake', 'other']), calls: tally, input_tokens: tally, cached_tokens: tally, cache_write_tokens: tally })).max(5).optional(),
 });
 export type AdminCostSummary = z.infer<typeof adminCostSummarySchema>;
 
@@ -18,7 +20,8 @@ export const COST_TARGET_USD = 15;
 export const COST_CEILING_USD = 50;
 export type CostStanding = 'under' | 'over_target' | 'at_ceiling';
 export type AdminSpend = Readonly<{ days: number; owners: readonly Readonly<Totals & { owner_id: string; email: string | null; month_usd: number; standing: CostStanding }>[]; total: Readonly<Totals>; truncated: boolean;
-  month: string; target_usd: number; ceiling_usd: number }>;
+  month: string; target_usd: number; ceiling_usd: number; cache_by_run_kind: readonly RunKindCache[] }>;
+export type RunKindCache = Readonly<{ run_kind: string; calls: number; input_tokens: number; cached_tokens: number; cache_write_tokens: number; hit_rate: number | null }>;
 export type AdminSpendSection = AdminSpend | Readonly<{ error: 'unavailable' }>;
 
 // The ledger keeps USD at 8 decimal places; summing floats must not invent digits past that.
@@ -45,7 +48,10 @@ export const adminSpend = (overview: AdminOverview, summary: AdminCostSummary, n
   return { days: ADMIN_SPEND_DAYS, owners: [...owners.values()].sort((a, b) => b.usd - a.usd).map(owner => {
     const spent = monthUsd.get(owner.owner_id) ?? 0;
     return { ...owner, month_usd: spent, standing: standing(spent) };
-  }), total, truncated: summary.truncated, month, target_usd: COST_TARGET_USD, ceiling_usd: ceilingUsd };
+  }), total, truncated: summary.truncated, month, target_usd: COST_TARGET_USD, ceiling_usd: ceilingUsd,
+    // input_tokens is the whole prompt for both providers (Anthropic's reads and writes are added back in; OpenAI's cached_tokens
+    // is part of it), so the hit rate is cached over input.
+    cache_by_run_kind: (summary.run_kinds ?? []).map(row => ({ ...row, hit_rate: row.input_tokens > 0 ? row.cached_tokens / row.input_tokens : null })) };
 };
 
 // Read after the overview admitted the caller as admin. A failed read is reported as unavailable, without its cause.

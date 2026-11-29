@@ -151,38 +151,7 @@ describe('the health trigger', () => {
       }, ...over }));
   };
 
-  it('lets the delivery gate\'s budget govern: three proposed changes a day, then none until the owner\'s next day, counted in the zone they are in now', async () => {
-    await withTrigger(async h => {
-      ensureSchema(h.storage);
-      const hour = HEALTH_TRIGGER_FLOOR_MS;
-      for (const at of [NOW, NOW + hour + 5_000, NOW + 2 * hour + 10_000]) expect(await gatedRun(h, at, TZ)).toBe('proposed');
-      expect(h.proposals).toHaveLength(3);
-      expect(await gatedRun(h, NOW + 3 * hour + 15_000, TZ)).toBe('budget_gate');
-      expect(h.deps().book.pending(NOW + 3 * hour + 15_000)).toBeNull();
-      // The owner flies to New York: 16:00 UTC is still 21 October there, so the day's budget is spent.
-      expect(await gatedRun(h, Date.parse('2026-10-21T16:00:00Z'), 'America/New_York')).toBe('budget_gate');
-      // 05:00 UTC on the 22nd is 01:00 on the 22nd in New York: a new day.
-      expect(await gatedRun(h, Date.parse('2026-10-22T05:00:00Z'), 'America/New_York')).toBe('proposed');
-      expect(h.proposals).toHaveLength(4);
-      expect(h.prompts).toHaveLength(4);
-    });
-  });
 
-  it('holds a card the gate\'s cooldown still covers and keeps the change for when it ends, though the hourly floor came first', async () => {
-    await withTrigger(async h => {
-      ensureSchema(h.storage);
-      expect(await gatedRun(h, NOW, TZ)).toBe('proposed');
-      // The next evaluation is armed an hour after the last one started; the card was booked five seconds later.
-      const next = healthTriggerDueAt(NOW + 30 * 60_000, h.deps().book.lastRunAt());
-      expect(next).toBe(NOW + HEALTH_TRIGGER_FLOOR_MS);
-      expect(await gatedRun(h, next, TZ)).toBe('held_cooldown');
-      expect(h.prompts).toHaveLength(1);
-      expect(h.reschedules).toEqual([NOW + 5_000 + HEALTH_TRIGGER_FLOOR_MS]);
-      expect(h.deps().book.pending(next)).not.toBeNull();
-      expect(await gatedRun(h, h.reschedules[0]!, TZ)).toBe('proposed');
-      expect(h.proposals).toHaveLength(2);
-    });
-  });
 
   it('respects the per-owner interrupt budget of the delivery gate', async () => {
     await withTrigger(async ({ deps, prompts }) => {
@@ -673,17 +642,13 @@ describe('coming decisions', () => {
   });
 });
 
-describe('the health card budget', () => {
-  it('admits a card on a day with interruptions left, charges it once, and has the next wait out the cooldown', async () => {
+describe('the health card admission', () => {
+  it('admits every card with per-class caps and cooldowns retired; whether to raise it is the run\'s judgment', async () => {
     await runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`health-budget-${sequence++}`)), async (_instance, state) => {
       ensureSchema(state.storage);
       let now = NOW;
       const budget = healthCardBudget(new DeliveryGateStore(state.storage.sql), 'owner-1', TZ, () => now);
-      expect(budget.admit('health:2026-10-21')).toEqual({ verdict: 'send' });
-      budget.charge('health:2026-10-21');
-      const booked = now;
-      now += 10 * 60_000;
-      expect(budget.admit('health:2026-10-21')).toEqual({ verdict: 'wait', until: booked + 60 * 60_000 });
+      for (let i = 0; i < 5; i++) { expect(budget.admit('health:2026-10-21')).toEqual({ verdict: 'send' }); budget.charge('health:2026-10-21'); now += 60_000; }
     });
   });
 });

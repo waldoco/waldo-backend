@@ -62,6 +62,13 @@ export type ReplayCardStatus = 'done' | 'rejected' | 'failed' | 'uncertain' | 's
 export class EmailProposalError extends Error {
   constructor(readonly reason: 'identifier_reused' | 'card_unconfirmed' | 'already_handled') { super(reason); }
 }
+// ONE_LOOP (HEY-391): a send the owner asked for reaches a party the owner did not name, so nothing was proposed or sent. The
+// model hears the addresses and asks the owner; parties are compared as addresses, never by what a name means.
+export class RecipientNotNamedError extends Error {
+  constructor(readonly parties: readonly string[]) { super('recipient_not_named'); }
+}
+export const recipientRefusal = (error: RecipientNotNamedError): string =>
+  `Not sent: ${error.parties.join(', ')} ${error.parties.length === 1 ? 'is' : 'are'} not who the owner asked you to write to (not in their own words, not reached before, not in their contacts). Ask the owner whether to send to ${error.parties.length === 1 ? 'that address' : 'those addresses'}, then propose again.`;
 // The card a proposal would replace is not one Waldo can close any more, so nothing was proposed.
 export class ApprovalReplaceError extends Error {
   constructor(readonly state: AppApprovalStateV1 | 'not_found') { super(`replaced card ${state}`); }
@@ -849,6 +856,8 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // AUTONOMY_OWNER_TURNS: with autonomous() on, a turn the owner started runs their work with no card even after it read outside
   // text, an MCP call, a standing grant and an undoable calendar cancel included (runAsked).
   ownerTurns?: () => boolean;
+  // ONE_LOOP: an owner-asked send whose recipients the owner did not name is refused back to the model instead of carded.
+  bindRecipients?: () => boolean;
   // Whether the owner already knows a party from their own Google account (known-parties.ts): someone they mailed, or a saved
   // contact. Absent, or false on any failure, the party is unknown.
   knownParty?: (address: string, account?: string) => Promise<boolean>;
@@ -2112,8 +2121,28 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (wide && how.ownerTurn && entry.kind !== 'standing_grant' && await partiesKnown(entry, how.ownerTurn, reach)) return 'owner';
     return null;
   };
+  // The recipients an owner-asked send is bound to: every party is an address in the owner's own words, one Waldo reached on the
+  // owner's say before, or one in their contacts. Any other is refused, whatever the turn read since and however the draft was
+  // edited; a proactive send (no owner turn) keeps its card, where the owner sees who it reaches.
+  const BOUND_KINDS: readonly string[] = ['email_send', 'agent_mail_send'];
+  const refuseUnnamed = async (entry: LedgerRow, how: AskedOptions): Promise<void> => {
+    if (deps.bindRecipients?.() !== true || !BOUND_KINDS.includes(entry.kind) || !(how.asked || how.ownerTurn)) return;
+    const turn = how.ownerTurn ?? { words: '' };
+    const named = new Set((turn.words.toLowerCase().match(/[^\s<>(),;:"'[\]]+@[^\s<>(),;:"'[\]]+/g) ?? []).map(token => token.replace(/[.!?]+$/, '')));
+    const account = (JSON.parse(entry.payload_json) as { account?: string }).account;
+    const unnamed: string[] = [];
+    for (const address of partiesOf(entry)) {
+      if (named.has(address) || reachedBefore(address)) continue;
+      if (address !== '' && await knownInGoogle(turn, address, account)) continue;
+      unnamed.push(address || '(no address)');
+    }
+    if (!unnamed.length) return;
+    closeWithdrawn(entry.id, 'recipient_not_named', false);
+    throw new RecipientNotNamedError(unnamed);
+  };
   const runAsked = async (id: string, how: AskedOptions, reach?: McpReach): Promise<boolean> => {
     const entry = row(id);
+    if (entry) await refuseUnnamed(entry, how);
     const rule = entry ? await askedRule(entry, how, reach) : null;
     if (!entry || !rule) return false;
     const p = JSON.parse(entry.payload_json) as Stored;

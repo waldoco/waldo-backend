@@ -31,7 +31,7 @@ describe('costRollupDelta', () => {
   it('turns a model call into a per-day, per-kind, per-model row priced by pricing.ts', () => {
     const usage = llm().usage!;
     expect(costRollupDelta(llm(), DAY)).toEqual({
-      day: '2026-10-20', kind: 'turn', model: OPENAI_GPT_6_LUNA_MODEL, calls: 1, input: 1000, output: 200, cached: 600, cache_write: 0,
+      day: '2026-10-20', kind: 'turn', model: OPENAI_GPT_6_LUNA_MODEL, run_kind: 'chat', calls: 1, input: 1000, output: 200, cached: 600, cache_write: 0,
       web_searches: 1, browser_ms: 0, sandbox_ms: 0, broker_calls: 0, usd: modelCost(usage)!.total,
     });
   });
@@ -48,7 +48,7 @@ describe('costRollupDelta', () => {
 
   it('counts a spend-ceiling hold as one call on held:<tool>, costing nothing, and ignores a malformed hold', () => {
     expect(costRollupDelta({ trace: 't', hop: 'spend_hold', ms: 0, ok: false, code: 'spend_ceiling_reached:browse_act' }, DAY))
-      .toEqual({ day: '2026-10-20', kind: 'turn', model: 'held:browse_act', calls: 1, input: 0, output: 0, cached: 0, cache_write: 0, web_searches: 0, browser_ms: 0, sandbox_ms: 0, broker_calls: 0, usd: 0 });
+      .toEqual({ day: '2026-10-20', kind: 'turn', model: 'held:browse_act', run_kind: 'other', calls: 1, input: 0, output: 0, cached: 0, cache_write: 0, web_searches: 0, browser_ms: 0, sandbox_ms: 0, broker_calls: 0, usd: 0 });
     expect(costRollupDelta({ trace: 't', hop: 'spend_hold', ms: 0, ok: false, code: 'spend_ceiling_reached' }, DAY)).toBeNull();
     expect(costRollupDelta({ trace: 't', hop: 'spend_hold', ms: 0, ok: false, code: 'spend_ceiling_reached:Browse Page' }, DAY)).toBeNull();
   });
