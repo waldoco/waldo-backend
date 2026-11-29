@@ -6,6 +6,7 @@ import { localDay, seedBaseline, zonedMinute, type BaselineTimes, type LoopJob, 
 import type { InboxPort, OutboxPort, ToldTodayPort } from './loop-ports';
 import { readOutcome, type RunOutcome, type Timer } from './outcome';
 import type { RunLease } from './run-lease';
+import { dosingFence } from '../delivery-gate/dosing-fence';
 
 // ONE_LOOP: one alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
@@ -104,6 +105,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   await applyTimers(deps, outcome.timers, job.id);
   let settled: OutcomeRow = row(outcome.outcome, outcome.outcome === 'silent' ? outcome.reason : outcome.outcome === 'defer' ? outcome.note : null);
   let told = false;
+  let dose: ReturnType<typeof dosingFence>;
   if (outcome.outcome === 'defer') {
     await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: Math.max(deps.now() + MIN_TIMER_MS, epochOf(outcome.until, zone)), note: outcome.note, set_by: 'model' });
   } else if (outcome.outcome === 'speak') {
@@ -112,6 +114,10 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     else if (quietEnds !== null) {
       await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
       settled = row('held_quiet', 'quiet hours');
+    } else if ((dose = dosingFence(words)).blocked) {
+      // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
+      if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
+      settled = row('fenced', 'dosing');
     } else {
       const owed = deps.untold?.read() ?? [];
       const lines = [...owed.map(entry => entry.line), ...made];
