@@ -1,6 +1,6 @@
 ---
 name: meeting-prep
-description: Prepare for an identified meeting using its event and source threads.
+description: Load when a meeting is coming up and the owner should walk in prepared: its event and the threads behind it.
 tools: ["query_calendar", "read_thread", "workspace_read"]
 ---
 

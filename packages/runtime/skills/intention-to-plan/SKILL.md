@@ -1,6 +1,6 @@
 ---
 name: intention-to-plan
-description: Turn a captured to-do, intention or open loop into a when-then plan with a cue the owner will meet.
+description: Load when a to-do, intention or open loop needs a when and a cue the owner will meet before it can happen.
 tools: ["get_context", "query_calendar", "set_reminder", "open_loop"]
 ---
 

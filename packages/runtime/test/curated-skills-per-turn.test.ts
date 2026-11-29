@@ -6,8 +6,8 @@ import { provisionDoSchema } from '../src/do-schema';
 import { BUNDLED_SKILL_MAX_BYTES } from '../src/skills/bundled-file';
 import { CURATED_SKILLS, CuratedOwnerSkills } from '../src/skills/curated-owner';
 
-// A turn may load more than one reviewed skill while their instructions together fit the turn's skill budget; the budget,
-// not a count, is the bound.
+// A turn loads every reviewed skill the model picks: each brings its own allowance, so the turn has no cap of its own, and
+// only a procedure larger than one reviewed procedure may be is refused.
 const canaries = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const owner = 'owner-a';
 const turn = (turnId: string) => ({ owner, turnId, trigger: 'user_message' as const, ownerText: 'plan my week', assertCurrent: async () => {} });
@@ -36,19 +36,42 @@ it('two skills that fit together both load in one turn, and both join its instru
   });
 });
 
-it('a skill that would take the turn past its skill budget is refused, and the ones already loaded stay', async () => {
+it('two skills that together pass one procedure\'s cap both load and both join the turn\'s instructions', async () => {
   const a = sized('plan-a', 5_000), b = sized('plan-b', 5_000);
-  expect(blockBytes([a])).toBeLessThanOrEqual(BUNDLED_SKILL_MAX_BYTES);
   expect(blockBytes([a, b])).toBeGreaterThan(BUNDLED_SKILL_MAX_BYTES);
   await withBook('skills-over', [a, b], async (book) => {
     expect(book.load(a.name, a.version, turn('t1')).ok).toBe(true);
-    const refused = book.load(b.name, b.version, turn('t1'));
-    expect(refused.ok).toBe(false);
+    expect(book.load(b.name, b.version, turn('t1')).ok).toBe(true);
     const prompt = await book.prompt(turn('t1'), canaries);
     expect(prompt).toContain(a.body_markdown);
-    expect(prompt).not.toContain(b.body_markdown);
-    // Another turn starts with nothing loaded.
-    expect(book.load(b.name, b.version, turn('t2')).ok).toBe(true);
+    expect(prompt).toContain(b.body_markdown);
+  });
+});
+
+it('the shipped health protocols and day shaping load together in one turn, as a wake reading body and day needs', async () => {
+  const { curatedSkills } = await import('../src/skills/curated-owner');
+  const catalog = curatedSkills(true, true);
+  const health = catalog.find((skill) => skill.name === 'health-protocols')!, shaping = catalog.find((skill) => skill.name === 'day-shaping')!;
+  expect(blockBytes([shaping, health])).toBeGreaterThan(BUNDLED_SKILL_MAX_BYTES);
+  await withBook('skills-health-shaping', catalog, async (book) => {
+    expect(book.load(shaping.name, shaping.version, turn('t1')).ok).toBe(true);
+    expect(book.load(health.name, health.version, turn('t1')).ok).toBe(true);
+    const prompt = await book.prompt(turn('t1'), canaries);
+    expect(prompt).toContain(shaping.body_markdown);
+    expect(prompt).toContain(health.body_markdown);
+  });
+});
+
+it('a procedure larger than one reviewed procedure may be is refused, and the ones already loaded stay', async () => {
+  const a = sized('plan-a', 1_000), big = sized('plan-big', BUNDLED_SKILL_MAX_BYTES - 20);
+  expect(new TextEncoder().encode(renderSkill(big)).length).toBeGreaterThan(BUNDLED_SKILL_MAX_BYTES);
+  await withBook('skills-too-big', [a, big], async (book) => {
+    expect(book.load(a.name, a.version, turn('t1')).ok).toBe(true);
+    const refused = book.load(big.name, big.version, turn('t1'));
+    expect(refused).toMatchObject({ ok: false, code: 'rejected' });
+    const prompt = await book.prompt(turn('t1'), canaries);
+    expect(prompt).toContain(a.body_markdown);
+    expect(prompt).not.toContain(big.body_markdown);
   });
 });
 
