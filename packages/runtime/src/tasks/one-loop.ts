@@ -1,3 +1,4 @@
+import { armWeeklyReview } from '../memory/weekly-review';
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
@@ -42,6 +43,9 @@ export type OneLoopDeps = Readonly<{
   // The owner's own stored medicine labels, which may be repeated as they said them (dosing-fence.ts); unread means none.
   medicineLabels?: () => Promise<readonly string[]>;
   locale?: () => string | null;
+  // Starts the weekly review of the life model (memory/weekly-review.ts) when its life_review row comes due; absent, no
+  // review is armed.
+  lifeReview?: () => Promise<void>;
 }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[] }>;
 
@@ -149,10 +153,18 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
 export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<OutcomeRow['outcome'] | null> => {
   const job = deps.jobs.get(id);
   if (job === null || job.status !== 'armed') return null;
+  // The weekly review is a worker's, not a run of the brain: it starts the job and arms the next week.
+  if (job.kind === 'life_review') {
+    if (deps.lifeReview) await deps.lifeReview();
+    deps.jobs.complete(job.id);
+    if (deps.lifeReview) await armWeeklyReview(deps.jobs, deps.now());
+    return null;
+  }
   return runJob(deps, job);
 };
 
 // Seeds the day's baseline; called on every alarm pass with the switch on, and idempotent.
-export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline'>): Promise<void> => {
+export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview'>): Promise<void> => {
   await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+  if (deps.lifeReview) await armWeeklyReview(deps.jobs, deps.now());
 };
