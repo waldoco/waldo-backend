@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL } from '@waldo/contracts';
 import { adminCostSummarySchema, adminSpend } from '../src/channels/admin-spend';
 import { renderAdmin } from '../src/channels/console-admin';
 import { costRollupDelta, runKindOf } from '../src/observability/cost-rollup';
@@ -9,7 +10,7 @@ describe('cache hit rate per run kind (B18)', () => {
       .map(runKindOf)).toEqual(['chat', 'chat', 'chat', 'loop', 'worker', 'intake', 'other', 'other']);
   });
   it('carries the cached and cache-write tokens of a model call into its run kind bucket', () => {
-    const row = costRollupDelta({ trace: 'loop_1', hop: 'llm_reply', ms: 1, ok: true, usage: { model: 'claude-sonnet-5-5', input: 1200, output: 50, cached: 900, cache_write: 200 } }, Date.UTC(2026, 10, 30));
+    const row = costRollupDelta({ trace: 'loop_1', hop: 'llm_reply', ms: 1, ok: true, usage: { model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, input: 1200, output: 50, cached: 900, cache_write: 200 } }, Date.UTC(2026, 10, 30));
     expect(row).toMatchObject({ run_kind: 'loop', input: 1200, cached: 900, cache_write: 200 });
   });
   it('shows the hit rate per run kind beside cost per owner, cached over input, with no owner in the label', () => {
