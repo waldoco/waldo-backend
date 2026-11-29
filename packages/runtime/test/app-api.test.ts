@@ -108,20 +108,18 @@ describe('app sign-in and main chat routes', () => {
     expect(forwards).toHaveLength(1);
     expect((await handleApp(new Request('https://w.test/app/v1/device/timezone', { method: 'POST', body: '{}' }), counted, fakeAuth().auth))!.status).toBe(401);
   });
-  it('the phone\'s focus is there only with NIGHT_RULE on: then forwarded with the session in its own rate bucket; off, 404', async () => {
+  it('the phone\'s focus is always there (night is information, never a hold): forwarded with the session in its own rate bucket', async () => {
     forwards.length = 0;
     const keys: string[] = [];
-    const counted = (night: string) => ({ ...(env() as object), NIGHT_RULE: night, RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: true }; } } }) as never;
+    const counted = () => ({ ...(env() as object), RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: true }; } } }) as never;
     const report = (method: string, headers: Record<string, string> = { authorization: `Bearer ${CREDENTIAL}` }) => new Request('https://w.test/app/v1/device/focus', { method, headers: { ...headers, 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify({ state: 'sleeping', at: '2026-11-28T23:10:00+05:30' }) } : {}) });
-    expect((await handleApp(report('POST'), counted('0'), fakeAuth().auth))!.status).toBe(404);
-    expect(forwards).toHaveLength(0);
-    const response = await handleApp(report('POST'), counted('1'), fakeAuth().auth);
+    const response = await handleApp(report('POST'), counted(), fakeAuth().auth);
     expect(await response!.json()).toEqual({ forwarded: true });
     expect([forwards[0]!.method, new URL(forwards[0]!.url).pathname, forwards[0]!.headers.get('x-waldo-do-name'), await forwards[0]!.json()]).toEqual(['POST', '/app/v1/device/focus', 'owner-1', { state: 'sleeping', at: '2026-11-28T23:10:00+05:30' }]);
     expect(forwards[0]!.headers.get('x-waldo-app-session-hash')).toMatch(/^[0-9a-f]{64}$/);
     expect(keys).toEqual(['app-device-focus:owner-1']);
-    expect((await handleApp(report('GET'), counted('1'), fakeAuth().auth))!.status).toBe(404);
-    expect((await handleApp(report('POST', {}), counted('1'), fakeAuth().auth))!.status).toBe(401);
+    expect((await handleApp(report('GET'), counted(), fakeAuth().auth))!.status).toBe(404);
+    expect((await handleApp(report('POST', {}), counted(), fakeAuth().auth))!.status).toBe(401);
     expect(forwards).toHaveLength(1);
   });
   it('forwards a rating PUT with its body to the owner DO as a read, and answers PUT anywhere else with 405', async () => {

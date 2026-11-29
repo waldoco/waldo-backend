@@ -390,8 +390,6 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     });
     try { return await owners.get(owners.idFromName(who.doName)).fetch(forwarded); } catch { return fail(503); }
   }
-  // The phone's focus is there only with NIGHT_RULE on.
-  if (url.pathname === APP_DEVICE_FOCUS_PATH && env.NIGHT_RULE !== '1') return fail(404);
   // A stop is a control on a message already paid for, so it counts as a read, not a send. Anything but a POST already does.
   const stop = url.pathname.startsWith(`${APP_CHAT_SEND_PATH}/`) && url.pathname.endsWith('/cancel');
   const rating = url.pathname.startsWith(`${APP_CHAT_SEND_PATH}/`) && url.pathname.endsWith(APP_RATING_SUFFIX);
