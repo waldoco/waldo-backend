@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { TaskResult } from '@waldo/contracts';
 import { episodeIndex, NIGHTLY_THROUGH_KEY, OWNER_SAID } from '../src/channels/episodes';
 import { claimStore } from '../src/memory/claims';
-import { MEMORY_PASS_PROPOSAL, memoryPassApplier, startMemoryPass } from '../src/memory/memory-pass';
+import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_CHUNKS_PER_NIGHT, MEMORY_PASS_PROPOSAL, memoryPassApplier, startMemoryPass } from '../src/memory/memory-pass';
 import { memoryBriefFor } from '../src/memory/worker-brief';
 import { jobBook } from '../src/tasks/jobs';
 import { jobTools, MEMORY_PASS_ORIGIN, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
@@ -31,7 +31,7 @@ const setup = (state: DurableObjectState, heldWords: string[] = []) => {
   const after: boolean[] = [];
   const applier = memoryPassApplier({ claims, kv, episodes, held, now: () => NOW, transaction: work => state.storage.transactionSync(work), health: () => true, validity: false,
     after: more => { after.push(more); }, log: (detail, refused) => { logs.push({ detail, refused }); } });
-  const start = () => startMemoryPass({ book, kv, episodes, now: NOW, surface: 'app', held: [], validity: false });
+  const start = (night = '2026-11-30') => startMemoryPass({ book, kv, episodes, now: NOW, night, surface: 'app', held: [], validity: false });
   const view = { episodes, held, timezone: 'UTC', visible: () => claims, health: true };
   return { claims, episodes, book, kv, applier, start, view, logs, after };
 };
@@ -106,4 +106,26 @@ describe('the nightly memory pass is a worker\'s job', () => {
       expect(after).toEqual([true]);
     });
   });
+
+  it('a chunk no worker can digest is retried a bounded number of times, then skipped past; a night starts a bounded number of jobs', async () => {
+    await inDo(async state => {
+      const { episodes, book, kv, start } = setup(state);
+      episodes.add('app-1', OWNER_SAID, 'A turn the worker always fails on', NOW - 5 * HOUR);
+      episodes.add('app-2', OWNER_SAID, 'The next day', NOW - 2 * HOUR);
+      // Each night one job for the chunk; it ends without an apply (deadline, failure), so the mark stays.
+      const nights = ['2026-11-27', '2026-11-28', '2026-11-29'];
+      expect(nights.length).toBe(MEMORY_PASS_CHUNK_ATTEMPTS);
+      const jobs = nights.map(night => { const made = start(night); if (made.code !== 'enqueued') throw new Error(made.code); book.cancel(made.job.id, 'owner'); return made.job.id; });
+      expect(new Set(jobs).size).toBe(MEMORY_PASS_CHUNK_ATTEMPTS);
+      expect(start('2026-11-30')).toEqual({ code: 'skipped', turns: 2 });
+      expect(kv.get(NIGHTLY_THROUGH_KEY)).toBe(NOW - 2 * HOUR);
+      expect(start('2026-11-30')).toEqual({ code: 'quiet' });
+      // A night's jobs are capped whatever happens to them.
+      for (let i = 0; i < MEMORY_PASS_CHUNKS_PER_NIGHT + 1; i += 1) episodes.add(`app-${10 + i}`, OWNER_SAID, `Later turn ${i}`, NOW - HOUR + i);
+      const codes: string[] = [];
+      for (let i = 0; i < MEMORY_PASS_CHUNKS_PER_NIGHT + 1; i += 1) { const made = start('2026-12-01'); codes.push(made.code); if (made.code === 'enqueued') book.cancel(made.job.id, 'owner'); }
+      expect(codes).toEqual([...Array(MEMORY_PASS_CHUNKS_PER_NIGHT).fill('enqueued'), 'night_capped']);
+    });
+  });
+
 });
