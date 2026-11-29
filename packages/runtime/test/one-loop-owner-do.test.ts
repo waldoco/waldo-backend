@@ -13,14 +13,14 @@ import { presenceAuthority } from './helpers/directory-presence';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // the old proactive kinds stand down, and the alarm re-arms for the loop book's next job.
-const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     const sent = JSON.stringify(request);
     model.requests.push(sent);
     model.onCall?.(sent);
-    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, ...(model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1 ? { tool_calls: [{ call_id: 'c1', name: 'read_notes', arguments: '{}' }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, ...(model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1 ? { tool_calls: [{ call_id: 'c1', name: model.toolName, arguments: '{}' }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -32,7 +32,7 @@ const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', S
 const NOW = Date.parse('2026-11-30T05:00:00Z');
 
 beforeEach(() => {
-  model.requests = []; model.onCall = null; model.toolFirst = false;
+  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes';
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -101,6 +101,30 @@ describe('ONE_LOOP through the owner object', () => {
     expect(outcome.job).toMatchObject({ status: 'armed' });
     expect(outcome.nextBaseline).toBeNull();
     expect(outcome.hops.filter(row => row.hop === 'one_loop')).toHaveLength(0);
+  });
+});
+
+describe('ONE_LOOP console lines', () => {
+  const printed = async (name: string, failingTool: boolean) => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    if (failingTool) { model.toolFirst = true; model.toolName = 'no_such_tool'; }
+    try { await drive(name, true); } finally { spy.mockRestore(); }
+    return lines.flatMap(line => { try { return [JSON.parse(line) as Record<string, unknown>]; } catch { return []; } });
+  };
+  it('a successful run prints one run_end line with its composer phases, and no hop that succeeded', async () => {
+    const lines = await printed('one-loop-console-ok', false);
+    const run = lines.filter(line => String(line.trace).startsWith('loop_'));
+    expect(run.map(line => line.hop)).toEqual(['run_end']);
+    expect(Object.keys(run[0]!.composer_phase as object).length).toBeGreaterThan(0);
+    expect(lines.filter(line => line.ok === true && line.hop !== 'run_end' && line.hop !== undefined && 'trace' in line && line.hop !== 'alarm')).toEqual([]);
+    expect(lines.some(line => line.hop === 'alarm' && line.code === 'nothing_due')).toBe(false);
+  });
+  it('a failing hop prints with its error', async () => {
+    const lines = await printed('one-loop-console-failed', true);
+    const failed = lines.find(line => line.hop === 'tool_no_such_tool');
+    expect(failed).toMatchObject({ ok: false });
+    expect(failed!.error ?? failed!.code).toBeTruthy();
   });
 });
 
