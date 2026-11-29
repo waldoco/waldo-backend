@@ -12,6 +12,7 @@ import { confirmedBodyPatterns, outsideSafe } from '../memory/outside-view';
 import { requestBook } from '../onboarding/request-book';
 import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds, type WelcomeStage } from '../onboarding/welcome';
 import { getToKnowApplier, startGetToKnow } from '../onboarding/get-to-know';
+import { healthIntakeApplier, healthIntakePending, startHealthIntake } from '../onboarding/health-intake';
 import { onboardingGoal } from '../onboarding/goal';
 import { summaryQuestion } from '../onboarding/summary';
 import { ownerWelcome, setupJoinContext, type OwnerWelcome } from '../onboarding/welcome-sources';
@@ -531,6 +532,8 @@ const healthChartKey = (chart: ConversationHealthChart): string => `${chart.heal
 // The look-up consent grant time the owner look-up was last started for (onboarding/lookup.ts).
 const LOOKUP_STARTED_KEY = 'owner_lookup_started';
 const GET_TO_KNOW_STARTED_KEY = 'get_to_know_started';
+const HEALTH_INTAKE_STARTED_KEY = 'health_intake_started';
+const HEALTH_HISTORY_FINISHED = inboxDedupeKey.onboarding('health', 'finished:history');
 const LOOKUP_TRACE = 'owner-lookup';
 // The last message row of one chain. Every chain of an owner shares one history store, so the store's own leaf can sit in another chain.
 const chainLeaf = (entries: readonly ConversationEntry[], chatId: string): string | null =>
@@ -3762,7 +3765,19 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     if (this.env.ONE_LOOP !== '1') return 0;
     const inbox = this.loopInbox();
-    return inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
+    const added = inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
+    if (inputs.some(input => input.dedupe_key === HEALTH_HISTORY_FINISHED)) await this.startHealthIntake();
+    return added;
+  }
+  // ONE_LOOP: the first read of the owner's health history (onboarding/health-intake.ts), once, when the history upload is
+  // done or skipped and the owner lets a model read their health.
+  private async startHealthIntake(): Promise<void> {
+    const storage = this.ctx.storage, memory = claimStore(storage.sql);
+    const made = storage.transactionSync(() => startHealthIntake({ book: this.jobs(), now: Date.now, surface: 'app', held: heldTopicsOf(memory),
+      readable: () => healthModelUse(storage.kv, Date.now()).readable,
+      started: () => storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, markStarted: at => storage.kv.put(HEALTH_INTAKE_STARTED_KEY, at) }));
+    console.log(JSON.stringify({ hop: 'health_intake_start', ok: true, code: made.code }));
+    if (made.code === 'enqueued') await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
   }
   // The health model-use consent (the consent ledger's health row, contract app/contacts-location.ts), copied here whenever
   // the ledger answers so the run inventory can read it without a round trip.
@@ -3855,6 +3870,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const sql = this.ctx.storage.sql;
     const progress = onboardingProgress(inboxStore(sql, Date.now));
     if (!progress.length || progress.some(row => row.state !== 'done' && row.state !== 'skipped')) return;
+    // The health intake is part of onboarding: the report waits until its job left the lane, however it ended.
+    if (healthIntakePending(this.jobs(), this.ctx.storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null)) return;
     const lastFinished = sql.exec<{ at: number | null }>("SELECT MAX(occurred_at) AS at FROM inbox_facts WHERE kind = 'onboarding' AND json_extract(body, '$.event') = 'finished'").one().at;
     if (lastFinished === null || lastFinished >= runStartedAt) return;
     const memory = claimStore(sql);
@@ -5980,7 +5997,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const modelAccess: OwnerModelAccess = { openaiApiKey: key ?? '', ...(this.env.ANTHROPIC_API_KEY === undefined ? {} : { anthropicApiKey: this.env.ANTHROPIC_API_KEY }), primary: modelProviderSetting(this.env.WALDO_MODEL_PROVIDER), health: this.providerHealth, onAttempts, held: () => this.openHold().held() };
     const responder = createTelegramResponder(
       { ...modelAccess, floorReply: retryFloor, ...(this.env.WALDO_TOOL_LOADER === 'harness' ? { toolLoader: 'harness' as const } : this.env.WALDO_TOOL_SEARCH === 'on' ? { toolSearch: true } : {}), ...(this.env.WALDO_PROMPT_V2 === '1' ? { promptV2: true } : {}), ...(this.env.WALDO_THINKING_REPLAY === '1' ? { thinkingReplay: true } : {}), ...(this.env.WALDO_STRONG_ROLES === '1' ? { strongRoles: true } : {}), ...(contextCaps ? { contextCaps: budget } : {}), ...(callCeilings ? { callCeilings: budget } : {}) }, legacyStore, memory, log,
-      { download, transcribe: selectTranscriber(this.env)?.transcribe, ...(this.env.WALDO_FILE_TOOLS === '1' ? { keeper: (runScope: RunEffectScope) => uploadKeeper(() => openWorkspace({ runScope }), identity.get<string>('do_name') ?? String(owner)) } : {}) }, clock, replayHandlers = surfaceHandlers([...workspaceTools, ...reminderHandlers(book), ...(meds ? medicationHandlers(meds) : []), ...healthLogHandlers(healthLogs), ...(this.env.HEALTH_COACHING === '1' ? [sleepNeedHandler(payload => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'settings_write', payload), () => this.setup('app').healthSamples('settings'))] : []), getHealthHandler(healthRead, clock), ...deepReadHandlers(() => inboxStore(storage.sql), clock, healthRead).filter(handler => this.env.ONE_LOOP === '1' || handler.name === 'get_health_baselines' || handler.name === 'query_health'), ...(this.env.ONE_LOOP === '1' ? [requestPhoneSyncHandler(phoneSyncPort(this.output(), storage.kv, Date.now))] : []), ...(this.env.SCREEN_TIME === '1' ? [getScreenTimeHandler(screenTimeReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_PLACE === '1' ? [getDeviceContextHandler(deviceContextReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_CALENDAR === '1' ? [queryPhoneCalendarHandler(phoneCalendarReader(this.deviceCalendar(), google), clock)] : []), ...weatherTools(this.env, signedRpc(this.env), identity.get<string>('do_name') ?? null, clock, typeof caches === 'undefined' ? null : cacheApiWeatherCache(caches.default)), ...standingOrderHandlers(orders), questHandler(quests), ...experimentHandlers(quests, readZones), ...(this.env.AUTONOMY_OWN_CALENDAR === '1' ? autonomyHandlers(grants, desk, { now: () => deps.now(), timezone: () => clock.timezone, surface: channel,
+      { download, transcribe: selectTranscriber(this.env)?.transcribe, ...(this.env.WALDO_FILE_TOOLS === '1' ? { keeper: (runScope: RunEffectScope) => uploadKeeper(() => openWorkspace({ runScope }), identity.get<string>('do_name') ?? String(owner)) } : {}) }, clock, replayHandlers = surfaceHandlers([...workspaceTools, ...reminderHandlers(book), ...(meds ? medicationHandlers(meds) : []), ...healthLogHandlers(healthLogs), ...(this.env.HEALTH_COACHING === '1' ? [sleepNeedHandler(payload => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'settings_write', payload), () => this.setup('app').healthSamples('settings'))] : []), getHealthHandler(healthRead, clock), ...deepReadHandlers(() => inboxStore(storage.sql), clock, healthRead).filter(handler => this.env.ONE_LOOP === '1' || handler.name === 'get_health_baselines'), ...(this.env.ONE_LOOP === '1' ? [requestPhoneSyncHandler(phoneSyncPort(this.output(), storage.kv, Date.now))] : []), ...(this.env.SCREEN_TIME === '1' ? [getScreenTimeHandler(screenTimeReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_PLACE === '1' ? [getDeviceContextHandler(deviceContextReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_CALENDAR === '1' ? [queryPhoneCalendarHandler(phoneCalendarReader(this.deviceCalendar(), google), clock)] : []), ...weatherTools(this.env, signedRpc(this.env), identity.get<string>('do_name') ?? null, clock, typeof caches === 'undefined' ? null : cacheApiWeatherCache(caches.default)), ...standingOrderHandlers(orders), questHandler(quests), ...experimentHandlers(quests, readZones), ...(this.env.AUTONOMY_OWN_CALENDAR === '1' ? autonomyHandlers(grants, desk, { now: () => deps.now(), timezone: () => clock.timezone, surface: channel,
         account: async requested => (await google.client('calendar', undefined, undefined, requested).catch(() => null))?.account?.email ?? null }) : []), ...exportTool, ...artifactHandlers(artifacts, artifactDelivery(artifacts, async () => await storage.get<string>('origin') ?? null, Boolean(this.env.ARTIFACTS && this.env.RESPONSIBILITY_RATE_LIMITER))), ...googleTaskHandlers(desk), ...approvalHandlers(desk), ...(this.env.APPROVE_IN_CHAT === '1' || this.env.AUTONOMOUS_BY_DEFAULT === '1' ? [approveShownHandler(desk)] : []), ...googleHandlers(google, desk, clock, async (from, artifacts) => {
         // Owner-ruled OTP parity (September 27, 2026): the extracted artifact goes to the owner
         // as a direct message - fixed copy, no model involvement, and the send is never logged
@@ -7640,7 +7657,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const client = await google.client('mail', undefined, undefined, account.email) ?? await google.client('calendar', undefined, undefined, account.email);
       return client?.mailFactsPage && client.calendarDelta ? client as never : null;
     };
-    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
+    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}), ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;
