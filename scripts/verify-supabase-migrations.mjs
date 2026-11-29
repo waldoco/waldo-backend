@@ -137,6 +137,7 @@ const expectedMigrations = [
   '20261129120000_phone_context.sql',
   '20261129130000_owner_heartbeats.sql',
   '20261129150000_health_aggregate.sql',
+  '20261129160000_health_log_consent.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);

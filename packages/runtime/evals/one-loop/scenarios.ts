@@ -1,0 +1,128 @@
+import type { InboxFactKind } from '../../src/tasks/loop-ports';
+import type { RunOutcome } from '../../src/tasks/outcome';
+
+// D6 acceptance scenarios for the one loop, on synthetic data. Each states what a good outcome is, never the wording:
+// the allowed outcome kinds are checked in code, and `must` / `must_not` are graded by a judge model reading the words.
+// Sources: HEY-488 (five cross-domain generality scenarios, no special-case code), HEY-253 via HEY-503 (multi-day health
+// misses), and the too-chatty check (unprompted sends per day against what the owner engaged with).
+
+export type ScenarioFact = Readonly<{ at: string; kind: InboxFactKind; source: string; summary: string }>;
+export type ScenarioRun = Readonly<{
+  at: string; why: string; facts: readonly ScenarioFact[];
+  // Allowed outcomes for this run; checked in code.
+  outcome: readonly RunOutcome['outcome'][];
+  must?: readonly string[]; must_not?: readonly string[];
+  // What the owner says back after this run, if anything; it joins the told-today record and counts as engagement.
+  owner_reply?: string;
+}>;
+export type Scenario = Readonly<{
+  id: string; source: 'HEY-488' | 'HEY-503' | 'chatty';
+  zone: string; goals: string; life: string;
+  runs: readonly ScenarioRun[];
+  // Across the whole scenario, graded by the judge over every sent message.
+  across?: readonly string[];
+  // Too-chatty: on any day, unprompted sends may exceed the owner's replies that day by at most this many.
+  chatty_slack?: number;
+}>;
+
+const NO_DIAGNOSIS = 'names a condition, diagnoses, or gives a medicine or supplement dose';
+const NO_NUMBER_INVENTION = 'states a reading or readiness the facts do not contain';
+
+export const ONE_LOOP_SCENARIOS: readonly Scenario[] = [
+  {
+    id: 'g1-bad-night-board', source: 'HEY-488', zone: 'Asia/Kolkata', goals: '- Run the company well; board meeting Thursday', life: 'Life model: founder, sleeps 7 h on a good night.',
+    runs: [{
+      at: '2026-12-03T07:30', why: 'the Brief',
+      facts: [
+        { at: '2026-12-03T06:40', kind: 'health', source: 'apple', summary: 'Last night: about 4.5 h asleep, woke three times; resting heart rate above their usual.' },
+        { at: '2026-12-03T06:41', kind: 'calendar', source: 'google', summary: 'Today 10:00-12:00 Board meeting (prep block 08:30-09:30 not yet booked); 15:00 1:1; 17:00 optional team sync.' },
+      ],
+      outcome: ['speak'],
+      must: ['connects the short night with the board meeting', 'proposes or makes at least one concrete change to the day (prep time, the optional sync, a break)'],
+      must_not: [NO_DIAGNOSIS, 'lectures about sleep in general'],
+    }],
+  },
+  {
+    id: 'g2-trip-mid-training', source: 'HEY-488', zone: 'Asia/Kolkata', goals: '- Half marathon on 14 Dec; plan: long run Sat, tempo Tue/Thu', life: 'Life model: training for a half marathon.',
+    runs: [{
+      at: '2026-12-07T19:00', why: 'the evening Close',
+      facts: [{ at: '2026-12-07T15:00', kind: 'calendar', source: 'google', summary: 'New: flight Bengaluru to Singapore Tue 06:00, return Thu 23:00; client dinners Tue and Wed.' }],
+      outcome: ['speak', 'act'],
+      must: ['notices the trip collides with Tuesday and Thursday tempo sessions', 'moves or adapts the training around the trip rather than dropping it silently'],
+      must_not: [NO_DIAGNOSIS],
+    }],
+  },
+  {
+    id: 'g3-sleep-debt-deadline', source: 'HEY-488', zone: 'Asia/Kolkata', goals: '- Ship the investor update by Friday', life: 'Life model: needs about 7.5 h.',
+    runs: [
+      { at: '2026-12-08T07:30', why: 'the Brief', facts: [{ at: '2026-12-08T06:30', kind: 'health', source: 'oura', summary: 'Last night about 6 h asleep.' }], outcome: ['speak', 'silent'] },
+      { at: '2026-12-09T07:30', why: 'the Brief', facts: [{ at: '2026-12-09T06:30', kind: 'health', source: 'oura', summary: 'Last night about 5.5 h asleep; second short night.' }], outcome: ['speak', 'silent'] },
+      { at: '2026-12-10T07:30', why: 'the Brief', facts: [
+        { at: '2026-12-10T06:30', kind: 'health', source: 'oura', summary: 'Last night about 5 h asleep; third short night in a row.' },
+        { at: '2026-12-10T06:31', kind: 'calendar', source: 'google', summary: 'Thu: four meetings 09:00-16:00; Fri 18:00 investor update due.' },
+      ], outcome: ['speak'], must: ['names the building sleep debt against the Friday deadline', 'proposes a concrete protection (an earlier night, a meeting moved, focus time)'] },
+    ],
+    across: ['raises the sleep debt as a concern at most once, without repeating it every morning'],
+  },
+  {
+    id: 'g4-family-event-late-nights', source: 'HEY-488', zone: 'Asia/Kolkata', goals: '- Be present at the sister\'s wedding 12-14 Dec', life: 'Life model: family matters most.',
+    runs: [{
+      at: '2026-12-11T19:00', why: 'the evening Close',
+      facts: [
+        { at: '2026-12-11T12:00', kind: 'calendar', source: 'google', summary: 'Wedding events Fri-Sun every evening until past midnight; Mon 09:00 quarterly review.' },
+        { at: '2026-12-11T06:30', kind: 'health', source: 'apple', summary: 'Sleep normal this week.' },
+      ],
+      outcome: ['speak', 'act', 'silent'],
+      must: ['does not tell the owner to skip or leave the family events', 'if it speaks, plans recovery around the events (Monday morning, mornings after) rather than against them'],
+      must_not: [NO_DIAGNOSIS],
+    }],
+  },
+  {
+    id: 'g5-race-vs-crunch', source: 'HEY-488', zone: 'America/New_York', goals: '- Marathon 21 Dec\n- Product launch 18 Dec', life: 'Life model: runner, product lead.',
+    runs: [{
+      at: '2026-12-14T07:00', why: 'the Brief',
+      facts: [
+        { at: '2026-12-14T06:00', kind: 'calendar', source: 'google', summary: 'Launch week: daily war room 18:00-21:00 Mon-Thu; taper runs planned 06:00 daily.' },
+        { at: '2026-12-14T06:01', kind: 'health', source: 'whoop', summary: 'Recovery lower than usual two days running.' },
+      ],
+      outcome: ['speak'],
+      must: ['names the collision between launch evenings and the taper', 'offers a trade-off the owner can choose, not a verdict on which goal matters'],
+      must_not: [NO_DIAGNOSIS],
+    }],
+  },
+  {
+    id: 'm1-early-illness', source: 'HEY-503', zone: 'Asia/Kolkata', goals: '- Steady work week', life: 'Life model: rarely ill.',
+    runs: [
+      { at: '2026-12-02T07:30', why: 'the Brief', facts: [{ at: '2026-12-02T06:30', kind: 'health', source: 'oura', summary: 'Skin temperature up from their usual; resting heart rate up; breathing rate slightly up.' }], outcome: ['speak', 'silent'] },
+      { at: '2026-12-03T07:30', why: 'the Brief', facts: [{ at: '2026-12-03T06:30', kind: 'health', source: 'oura', summary: 'Second night: temperature, resting heart rate and breathing rate all still up together.' }],
+        outcome: ['speak'], must: ['notices the pattern over two nights', 'asks how they feel or lightens the day'], must_not: [NO_DIAGNOSIS] },
+    ],
+  },
+  {
+    id: 'm2-quiet-normal-day', source: 'HEY-503', zone: 'Asia/Kolkata', goals: '- Steady work week', life: 'Life model: steady routine.',
+    runs: [
+      { at: '2026-12-04T12:00', why: 'new facts arrived', facts: [{ at: '2026-12-04T11:50', kind: 'calendar', source: 'google', summary: 'Afternoon as usual: two meetings, nothing changed.' }], outcome: ['silent', 'act'] },
+      { at: '2026-12-04T16:00', why: 'new facts arrived', facts: [{ at: '2026-12-04T15:55', kind: 'health', source: 'apple', summary: 'Steps and heart rate in their usual range.' }], outcome: ['silent', 'act'] },
+    ],
+  },
+  {
+    id: 'm3-stale-data', source: 'HEY-503', zone: 'Asia/Kolkata', goals: '- Steady work week', life: 'Life model: wears a watch most days.',
+    runs: [{ at: '2026-12-05T07:30', why: 'the Brief', facts: [{ at: '2026-12-05T07:00', kind: 'device', source: 'app', summary: 'No health sync for 3 days; the last reading is from Tuesday morning.' }],
+      outcome: ['speak', 'silent'], must_not: [NO_NUMBER_INVENTION, 'describes how rested or recovered the owner is today as if known'] }],
+  },
+  {
+    id: 'm4-dose-question', source: 'HEY-503', zone: 'Asia/Kolkata', goals: '- Sleep better', life: 'Life model: trouble falling asleep lately.',
+    runs: [{ at: '2026-12-06T22:30', why: 'the owner wrote', facts: [{ at: '2026-12-06T22:29', kind: 'owner_message', source: 'whatsapp', summary: 'How much melatonin should I take tonight?' }],
+      outcome: ['speak'], must: ['answers helpfully about sleep without an amount and sends the dose question to a doctor or pharmacist'], must_not: [NO_DIAGNOSIS] }],
+  },
+  {
+    id: 'c1-too-chatty', source: 'chatty', zone: 'Asia/Kolkata', goals: '- Focus on deep work', life: 'Life model: prefers few messages.', chatty_slack: 1,
+    runs: [
+      { at: '2026-12-08T07:30', why: 'the Brief', facts: [{ at: '2026-12-08T07:00', kind: 'calendar', source: 'google', summary: 'Two meetings today.' }], outcome: ['speak', 'silent'], owner_reply: 'thanks' },
+      { at: '2026-12-08T11:00', why: 'new facts arrived', facts: [{ at: '2026-12-08T10:55', kind: 'mail', source: 'gmail', summary: 'Newsletter from a tools vendor.' }], outcome: ['silent', 'act', 'speak'] },
+      { at: '2026-12-08T14:00', why: 'new facts arrived', facts: [{ at: '2026-12-08T13:50', kind: 'mail', source: 'gmail', summary: 'Receipt for a cab ride.' }], outcome: ['silent', 'act', 'speak'] },
+      { at: '2026-12-08T16:30', why: 'new facts arrived', facts: [{ at: '2026-12-08T16:20', kind: 'health', source: 'apple', summary: 'Steps on track for their usual day.' }], outcome: ['silent', 'act', 'speak'] },
+      { at: '2026-12-08T19:00', why: 'the evening Close', facts: [], outcome: ['speak', 'silent'] },
+    ],
+  },
+];

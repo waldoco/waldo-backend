@@ -62,3 +62,16 @@ describe('onboarding health history upload', () => {
     expect(facts[0]!.dedupe_key).toBe('onboarding:health:finished:history');
   });
 });
+
+describe('long-history consent route', () => {
+  it('grants and withdraws through the signed change with its epoch, and refuses a body outside the contract before the database', async () => {
+    answers = { health_long_history_change: { long_history: 'granted', epoch: 1, replayed: false } };
+    const granted = await call('/app/v1/health/long-history', { request_id: 'long-grant-0001', action: 'grant', version: 1, expected_epoch: 0 });
+    expect([granted.status, await granted.json()]).toEqual([200, { long_history: 'granted', epoch: 1, replayed: false }]);
+    expect(rpcs[0]).toEqual({ fn: 'health_long_history_change', payload: { request_id: 'long-grant-0001', action: 'grant', version: 1, expected_epoch: 0 } });
+    answers = { health_long_history_change: { error: 'epoch_conflict' } };
+    expect((await call('/app/v1/health/long-history', { request_id: 'long-grant-0002', action: 'withdraw', version: 1, expected_epoch: 0 })).status).toBe(409);
+    expect((await call('/app/v1/health/long-history', { request_id: 'long-grant-0003', action: 'pause', version: 1, expected_epoch: 1 })).status).toBe(400);
+    expect(rpcs).toHaveLength(2);
+  });
+});

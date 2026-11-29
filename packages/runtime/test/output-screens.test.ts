@@ -24,6 +24,7 @@ const setup = (state: DurableObjectState, overrides: { jobs?: JobRow[]; cancel?:
     push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
     screens: { jobs: () => ({ open: () => overrides.jobs ?? [], cancel }), claims: () => overrides.claims ?? [], skills: () => ownerSkills(state.storage.sql, () => T),
       form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => ({ access: 'granted', read_at: '2026-11-29T09:00:00Z', sources: [] }) }),
+      healthHistory: async () => null,
       onboarding: () => [{ source: 'mail', state: 'reading', events: 3, items: 120 }, { source: 'setup', state: 'done', events: 1, items: 1 }, { source: 'lookup', state: 'skipped', events: 0, items: 0 }] } });
   return { out, wakeLoop, cancel };
 };
@@ -126,5 +127,21 @@ describe('the owner\'s pause', () => {
       expect(fence.tripped(T)).toBeNull();
       expect(await (await out.route(get(APP_PAUSE_PATH), APP_PAUSE_PATH))!.json()).toEqual({ paused_until: null });
     });
+  });
+});
+
+describe('health first in onboarding (C12)', () => {
+  it('orders health history, then intake, then the rest; per-kind counts and long_history come from the health plane', async () => {
+    const { onboardingPage } = await import('../src/output/screen-routes');
+    const rows = [{ source: 'mail', state: 'reading' as const, events: 1, items: 10 }, { source: 'intake', state: 'pending' as const, events: 0, items: 0 },
+      { source: 'health', state: 'reading' as const, events: 3, items: 900 }];
+    const history = { horizon: '2026-09-01', long_history: false, kinds: [
+      { source: 'apple', kind: 'sleep_duration', cursor: 'c1', chunks: 3, samples: 300 }, { source: 'health_connect', kind: 'sleep_duration', cursor: 'c2', chunks: 1, samples: 20 },
+      { source: 'apple', kind: 'resting_heart_rate', cursor: 'c3', chunks: 0, samples: 0 }] };
+    const page = onboardingPage(rows, history);
+    expect(page.sources.map(s => s.source)).toEqual(['health_history', 'intake', 'mail']);
+    expect(page.sources[0]).toMatchObject({ long_history: false, kinds: [{ kind: 'sleep_duration', read: 320, state: 'reading' }, { kind: 'resting_heart_rate', read: 0, state: 'pending' }] });
+    expect(onboardingPage(rows, null).sources[0]).not.toHaveProperty('kinds');
+    expect(onboardingPage(rows, { nonsense: true }).sources[0]).not.toHaveProperty('long_history');
   });
 });

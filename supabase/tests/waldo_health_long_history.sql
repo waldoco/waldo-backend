@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(29);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -23,6 +23,11 @@ create function pg_temp.batch(rid text,before_anchor text,after_anchor text,samp
   select jsonb_build_object('request_id',rid,'source','apple','consent_epoch',1,'timezone','UTC','anchor_before',before_anchor,'anchor_after',after_anchor,'samples',samples,'deletions','[]'::jsonb) $$;
 create function pg_temp.hist(rid text,cur text,samples jsonb) returns jsonb language sql as $$
   select jsonb_build_object('request_id',rid,'source','apple','consent_epoch',1,'timezone','UTC','history',jsonb_build_object('kind','resting_heart_rate','cursor',cur),'samples',samples,'deletions','[]'::jsonb) $$;
+create sequence pg_temp.lh_n;
+-- A long-history change at the server's current epoch, each with its own request id.
+create function pg_temp.lh(action text) returns jsonb language sql as $$
+  select pg_temp.h('long_history_change','long-owner',jsonb_build_object('request_id','long-req-'||nextval('pg_temp.lh_n'),'action',action,'version',1,
+    'expected_epoch',coalesce((select epoch from waldo.health_long_history where owner_id='a8000000-0000-0000-0000-0000000000a8'),0))) $$;
 create function pg_temp.kept(owner uuid) returns int language sql as $$ select count(*)::int from waldo.health_samples where owner_id=owner and payload is not null $$;
 
 insert into auth.users(id,email) values ('a7000000-0000-0000-0000-0000000000a7','long@example.invalid');
@@ -30,8 +35,8 @@ insert into waldo.owners(id,auth_user_id,do_name,email) values ('a8000000-0000-0
 
 select ok(has_function_privilege('anon','waldo.health_long_history_change(text,text,bigint,text)','execute'),'the Worker reaches the consent change as its siblings are reached');
 select ok(not has_function_privilege('authenticated','waldo.health_long_history_change(text,text,bigint,text)','execute'),'a signed-in client cannot call it directly');
-select throws_ok($$ select waldo.health_long_history_change('long-owner','{"action":"grant","version":1}',extract(epoch from now())::bigint,'0') $$,'42501',null,'an unsigned call is refused');
-select is(pg_temp.h('long_history_change','long-owner','{"action":"grant","version":1}')->>'error','storage_consent_required','long history needs live storage consent first');
+select throws_ok($$ select waldo.health_long_history_change('long-owner','{"request_id":"long-req-x1","action":"grant","version":1,"expected_epoch":0}',extract(epoch from now())::bigint,'0') $$,'42501',null,'an unsigned call is refused');
+select is(pg_temp.lh('grant')->>'error','consent_required','long history needs live storage consent first');
 select is(pg_temp.h('consent_grant','long-owner',pg_temp.grant_body('grant-l-storage1','storage_compute'))->'consent'->>'status','granted','the owner grants storage');
 
 -- Not granted: 90 days holds at ingest.
@@ -39,7 +44,7 @@ select is(pg_temp.h('ingest','long-owner',pg_temp.batch('long-0001',null,'l1',js
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),1,'only the recent reading is kept');
 
 -- Granted: older readings are stored, however old (a reading from ten years back included).
-select is(pg_temp.h('long_history_change','long-owner','{"action":"grant","version":1}')->>'long_history','granted','the owner grants long history');
+select is(pg_temp.lh('grant')->>'long_history','granted','the owner grants long history');
 select is(pg_temp.h('ingest','long-owner',pg_temp.batch('long-0002',null,'l2',jsonb_build_array(pg_temp.rhr('r-200b',200),pg_temp.rhr('r-700',700),pg_temp.rhr('r-3650',3650))))->>'accepted','3','with the grant readings of any age are stored');
 select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,0,'the sweep keeps them while the grant is live');
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),4,'all four readings are kept');
@@ -56,7 +61,7 @@ select is(pg_temp.h('ingest','long-owner',jsonb_set(pg_temp.hist('hist-0004','x'
 select throws_ok($$ select waldo.health_history_progress('long-owner','{}',extract(epoch from now())::bigint,'0') $$,'42501',null,'an unsigned progress read is refused');
 
 -- Withdrawn: back to 90 days at the next sweep.
-select is(pg_temp.h('long_history_change','long-owner','{"action":"withdraw","version":1}')->>'long_history','withdrawn','the owner withdraws long history');
+select is(pg_temp.lh('withdraw')->>'long_history','withdrawn','the owner withdraws long history');
 select is(pg_temp.h('history_progress','long-owner'),jsonb_build_object('horizon',to_char((now() - interval '90 days') at time zone 'UTC','YYYY-MM-DD'),'long_history',false,'kinds','[]'::jsonb),'withdrawing long history drops the resume cursors, so a new grant sends the history again');
 select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,6,'the next sweep deletes readings older than 90 days');
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),1,'the recent reading stays');
@@ -65,5 +70,8 @@ select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),1,'the recent rea
 select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0009','2026-10',jsonb_build_array(pg_temp.rhr('h-10',10))))->>'accepted','1','a recent history chunk after the long-history withdrawal');
 select pg_temp.h('consent_withdraw','long-owner',jsonb_build_object('request_id','long-withdraw-01','source','apple','purpose','storage_compute','expected_epoch',1));
 select is(pg_temp.h('history_progress','long-owner')->'kinds','[]'::jsonb,'withdrawing storage consent drops that source''s resume cursor');
+select is(pg_temp.h('long_history_change','long-owner',jsonb_build_object('request_id','long-req-stale','action','grant','version',1,'expected_epoch',0))->>'error','epoch_conflict','a stale epoch is refused');
+select is(pg_temp.h('long_history_change','long-owner',jsonb_build_object('request_id','long-req-2','action','grant','version',1,'expected_epoch',0))->>'replayed','true','a request id seen before answers its first response');
+select is(pg_temp.h('long_history_change','long-owner',jsonb_build_object('request_id','long-req-2','action','withdraw','version',1,'expected_epoch',0))->>'error','idempotency_conflict','the same request id with another body is refused');
 select * from finish();
 rollback;

@@ -3,7 +3,8 @@
 -- - waldo.health_daily_read takes {from, to, signals}: at most 400 days ending no later than today, at most 8 signals. It
 --   answers one row per source, signal, method and day: the count, mean, sum and newest (by end time, as get_health folds a night) of that day's numeric values (HRV and wrist
 --   temperature keep their method apart, never blended), from samples under a
---   live storage_compute consent, as health_series_read does. No sample, time or method leaves; the runtime folds the day
+--   live storage_compute and model_processing consent for that source (health_plane.sql's rule for rows going to a model;
+--   every caller is a model tool), as health_series_read does. No sample, time or method leaves; the runtime folds the day
 --   (sum or mean per signal) and the numbers stay in the turn that asked (ADR-0081, turn_only_output).
 -- - History may be longer than one call reads (no limit with long-history consent). A caller pages by window: a range over
 --   400 days is refused whole with reason window_over_400_days and max_days, never cut short. Aggregates over the whole
@@ -37,7 +38,8 @@ begin
   return (
     with live as (
       select s.source from waldo.health_scopes s join waldo.health_consents c on c.id = s.consent_id
-      where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null
+      where s.owner_id = v_owner and s.purpose = 'storage_compute' and c.withdrawn_at is null and exists (select 1 from waldo.health_scopes m join waldo.health_consents mc on mc.id = m.consent_id
+        where m.owner_id = v_owner and m.source = s.source and m.purpose = 'model_processing' and mc.withdrawn_at is null)
     ), days as (
       select l.source, h.signal, h.payload->>'method' as method, h.day, count(*) as n, avg((h.payload->>'value')::double precision) as mean,
         (array_agg((h.payload->>'value')::double precision order by h.end_at desc, h.sample_id desc))[1] as newest, sum((h.payload->>'value')::double precision) as total

@@ -45,9 +45,22 @@ export const healthHistoryProgressV1Schema = z.strictObject({
 // done: every kind the phone holds was sent. skipped: the owner declined. no_data: the phone holds no history. The first
 // finish is the one kept: the onboarding fact is written once, so the app finishes once, after its last chunk.
 export const healthHistoryFinishV1Schema = z.strictObject({ request_id: healthRequestIdV1Schema, outcome: z.enum(['done', 'skipped', 'no_data']) });
+// The long-history consent (HEALTH_PLANE_AMENDMENT.md): an optional choice of its own in the onboarding health step. With it,
+// raw readings are kept with no age limit; withdrawing it returns the owner to 90 days at the next sweep and drops the
+// upload's resume cursors. The server owns the epoch (0 before any change); a grant needs live storage consent
+// (consent_required otherwise); a stale epoch is epoch_conflict; a request_id is answered once (idempotency_conflict if its
+// body differs).
+export const healthLongHistoryChangeV1Schema = z.strictObject({
+  request_id: healthRequestIdV1Schema,
+  action: z.enum(['grant', 'withdraw']),
+  version: z.int().min(1).max(9999),
+  expected_epoch: z.int().nonnegative(),
+});
+export const healthLongHistoryStateV1Schema = z.strictObject({ long_history: z.enum(['granted', 'withdrawn']), epoch: z.int().nonnegative(), replayed: z.boolean() });
 export type HealthHistoryChunkV1 = z.infer<typeof healthHistoryChunkV1Schema>;
 export const appHealthHistoryRoutesV1 = [
   { method: 'GET', path: '/app/v1/health/history', response: healthHistoryProgressV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/health/history/chunk', request: healthHistoryChunkV1Schema, response: healthHistoryReceiptV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id' },
+  { method: 'POST', path: '/app/v1/health/long-history', request: healthLongHistoryChangeV1Schema, response: healthLongHistoryStateV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id' },
   { method: 'POST', path: '/app/v1/health/history/finish', request: healthHistoryFinishV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id' },
 ] as const;

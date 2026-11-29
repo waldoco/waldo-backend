@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(15);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 -- Phone contacts and location: consent per source and purpose, idempotent uploads, 30-day location, deletion on
@@ -32,10 +32,6 @@ select is(pg_temp.p('upload','pc-owner',jsonb_build_object('request_id','req-loc
   jsonb_build_object('at',now()-interval '40 days','latitude',18.5,'longitude',73.8,'accuracy_m',50,'change','point'))))->>'stored','1','a point older than 30 days is not stored');
 select is(pg_temp.c('contacts','storage_compute','withdraw',1)->>'status','withdrawn','withdrawing storage');
 select is((select count(*)::int from waldo.phone_contacts),0,'withdrawing storage deletes every stored contact');
-select is(pg_temp.c('health','model_processing','grant',0)->>'status','granted','health model use needs no storage row here');
-select is(pg_temp.c('health','storage_compute','grant',0)->>'error','invalid_request','health has no storage purpose in this ledger');
-select is((select count(*)::int from waldo.phone_context_consents where source='health'),1,'one health row, model use only');
-select is(pg_temp.c('health','model_processing','withdraw',1)->>'status','withdrawn','the owner withdraws health model use');
-select is(pg_temp.p('upload','pc-owner',jsonb_build_object('request_id','req-health-001','source','health','device_id','device-0001','consent_epoch',1,'points','[]'::jsonb))->>'reason','invalid_request','nothing is uploaded under health');
+select is(pg_temp.c('health','model_processing','grant',0)->>'error','invalid_request','health is not in this ledger: its consents are the health plane''s');
 select * from finish();
 rollback;

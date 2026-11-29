@@ -31,6 +31,7 @@ export const OUTCOME_INSTRUCTION = [
   '{"outcome":"defer","until":"YYYY-MM-DDTHH:MM","note":"..."} to run again then (local time) and decide what to say;',
   '{"outcome":"silent","reason":"..."} to say nothing, with why.',
   'Add "timers":[{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] to set follow-ups or move or skip the Brief, Check-in or Close.',
+  'Add "safety":"self_harm" or "safety":"medical_emergency" when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
 ].join('\n');
 
 export const runContextText = (input: RunContextInput): string => {

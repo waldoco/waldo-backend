@@ -47,10 +47,15 @@ export const appKnowsEditRequestV1Schema = z.discriminatedUnion('action', [
 
 // Onboarding, in order: progress per source, the summary with open questions (the onboarding contract's summary paths), the tour,
 // then the first report. Progress is one row per source with a state and counts only, never content; the data lane supplies it.
-export const appOnboardingSourceV1Schema = z.enum(['health_history', 'mail', 'calendar', 'look_up', 'contacts', 'memory_import']);
+// intake: Waldo's run over the uploaded health history that learns the owner's baseline; it follows the upload, before the summary.
+export const appOnboardingSourceV1Schema = z.enum(['health_history', 'mail', 'calendar', 'look_up', 'contacts', 'memory_import', 'intake']);
 export const appOnboardingProgressV1Schema = z.strictObject({
   sources: z.array(z.strictObject({ source: appOnboardingSourceV1Schema, state: z.enum(['pending', 'reading', 'done', 'skipped']),
-    read: z.int().min(0), total: z.int().min(0).nullable() })).max(6)
+    read: z.int().min(0), total: z.int().min(0).nullable(),
+    // health_history only: whether readings older than 90 days are kept (long-history consent), and the upload per kind of
+    // reading (sleep, heart rate, workouts...) as the health plane counts it, counts only.
+    long_history: z.boolean().optional(),
+    kinds: z.array(z.strictObject({ kind: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), state: z.enum(['pending', 'reading', 'done', 'skipped']), read: z.int().min(0) })).max(40).optional() })).max(7)
     .refine(rows => new Set(rows.map(row => row.source)).size === rows.length, { error: 'one row per source' }),
 });
 // The first report: a dated snapshot of the life model taken when onboarding ends. Only the owner's corrections change it; a
@@ -95,6 +100,8 @@ export const appConsentStateV1Schema = z.strictObject({
   // What is held now from this source can be deleted, whatever the state.
   deletable: z.boolean(),
   copy_version: z.int().min(1),
+  // What Waldo cannot do while this is off, in plain words (health: no body-based planning; the check-in is used instead).
+  without_it: line(400).nullable().optional(),
   // Contacts and location (the data lane's contacts-location.ts): each purpose keeps its own epoch, sent as expected_epoch with a
   // change of that purpose (0 when never set); model use is its own consent beneath storage. Re-read after withdrawing storage, which
   // also moves model use. null for a source not served there.
