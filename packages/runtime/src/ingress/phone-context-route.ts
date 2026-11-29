@@ -10,7 +10,8 @@ import { rateLimited, type Limiter, type NewEndpoint } from './rate-limit';
 // location fact per named place event. Coordinates never enter a fact.
 type Rpc = (fn: string, message: string, args: Record<string, string>) => Promise<unknown>;
 export type PhoneContextDeps = Readonly<{ rpc: Rpc; doName: string; ownerId: string; limiter: Limiter | undefined; facts(inputs: readonly InboxFactInput[]): Promise<void>; now(): number;
-  // The owner object's copy of the health model-use consent, refreshed whenever the ledger answers about it.
+  // The owner object's copy of the health model-use consent (ingress/health-consent.ts). Off is written before the ledger
+  // withdraws and must succeed; on is written after the ledger grants, best effort.
   healthModelUse?(on: boolean): Promise<void> }>;
 export const APP_PHONE_CONTEXT_PATH = '/app/v1/phone-context';
 export type PhoneContextOp = 'consents' | 'consent' | 'contacts' | 'location';
@@ -21,7 +22,6 @@ const call = (deps: PhoneContextDeps, op: 'consent' | 'upload' | 'read', body: u
 };
 const ENDPOINT: Readonly<Record<PhoneContextOp, NewEndpoint>> = { consents: 'phone_context_consent', consent: 'phone_context_consent', contacts: 'contacts_upload', location: 'location_upload' };
 
-export const HEALTH_MODEL_USE_KEY = 'consent_health_model_use_v1';
 // Whether the ledger's answer says health model use is on or off: a consent list, or a change to the health row. null when
 // the owner has never answered (no health row, or not granted yet), so whatever stands in for an unasked owner holds.
 export const healthModelUseIn = (answer: unknown): boolean | null => {
@@ -44,6 +44,12 @@ export const handlePhoneContext = async (op: PhoneContextOp, raw: unknown, deps:
     } else if (op === 'consent') {
       const body = phoneContextConsentChangeV1Schema.safeParse(raw);
       if (!body.success) return refuse();
+      // Fail closed: the owner object stops reading health before the ledger records the withdrawal. If it cannot, nothing
+      // is withdrawn and the app retries; if the ledger then fails, health stays off until a consent read copies it back.
+      if (body.data.source === 'health' && body.data.action === 'withdraw') {
+        if (!deps.healthModelUse) return Response.json({ status: 'refused', reason: 'unavailable' }, { status: 503 });
+        await deps.healthModelUse(false);
+      }
       answer = await call(deps, 'consent', body.data);
     } else if (op === 'contacts') {
       const body = contactsUploadV1Schema.safeParse(raw);
@@ -62,9 +68,10 @@ export const handlePhoneContext = async (op: PhoneContextOp, raw: unknown, deps:
       }
     }
     const health = op === 'consents' || op === 'consent' ? healthModelUseIn(answer) : null;
-    // Best effort: the ledger has already committed, so a failed copy must not turn its answer into a 503 the app retries
-    // into stale_epoch. The next consent read copies it again.
-    if (health !== null && deps.healthModelUse) await deps.healthModelUse(health).catch(() => console.error(JSON.stringify({ event: 'health_model_use_copy_failed' })));
+    // A grant is copied best effort (a failed copy only keeps health off, and the next consent read copies it again). An off
+    // the ledger reports on a read must land, or the read fails and the app retries.
+    if (health === true && deps.healthModelUse) await deps.healthModelUse(true).catch(() => console.error(JSON.stringify({ event: 'health_model_use_copy_failed' })));
+    else if (health === false && op === 'consents') { if (!deps.healthModelUse) throw new Error('owner object unavailable'); await deps.healthModelUse(false); }
   } catch {
     return Response.json({ status: 'refused', reason: 'unavailable' }, { status: 503 });
   }

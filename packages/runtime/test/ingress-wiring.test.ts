@@ -25,6 +25,23 @@ describe('queue handler', () => {
     expect([kept, d.seen]).toEqual([['deadletter/o1/9.json'], ['ack']]);
   });
 
+  it('keeps nothing for an erased owner: a dead letter is not written and its spill is deleted; a spill refused at delivery is deleted too', async () => {
+    const bucket = new Map<string, string>([['ingress/gone/t.json', '{"big":true}'], ['ingress/gone/u.json', '{"big":true}']]);
+    const r2 = { put: async (k: string, v: string) => { bucket.set(k, v); }, get: async (k: string) => bucket.has(k) ? { text: async () => bucket.get(k)! } : null, delete: async (keys: string | string[]) => { for (const k of [keys].flat()) bucket.delete(k); } };
+    const erased = { holdsOwner: async () => false, appendIngress: async () => ({ state: 'refused', reason: 'erased' }) };
+    const live = { holdsOwner: async () => true };
+    const error = console.error; console.error = () => undefined;
+    try {
+      const d = msg('9', body('gone', { r2_key: 'ingress/gone/t.json' })), k = msg('10', body('here'));
+      await handleQueueBatch({ queue: INGRESS_DLQ, messages: [d.m, k.m] }, { ARTIFACTS: r2, OWNER_DO: ownerDo({ gone: erased, here: live }) });
+      expect([d.seen, k.seen]).toEqual([['ack'], ['ack']]);
+      expect([...bucket.keys()].sort()).toEqual(['deadletter/here/10.json', 'ingress/gone/u.json']);
+      const late = msg('11', body('gone', { r2_key: 'ingress/gone/u.json' }));
+      await handleQueueBatch({ queue: INGRESS_QUEUE, messages: [late.m] }, { ARTIFACTS: r2, OWNER_DO: ownerDo({ gone: erased }) });
+      expect([late.seen, bucket.has('ingress/gone/u.json')]).toEqual([['ack'], false]);
+    } finally { console.error = error; }
+  });
+
   it('counts and logs a backlog when the oldest message waited past the threshold, with no owner or payload in the line', async () => {
     const points: unknown[] = [], lines: string[] = [];
     const error = console.error;

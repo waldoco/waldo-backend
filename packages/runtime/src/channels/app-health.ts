@@ -9,6 +9,9 @@ import {
   healthSettingsV1Schema, HEALTH_PARTS_REVISION_V1, healthPartsV1Schema, HEALTH_BODY_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_DAY_LOAD_V2_VERSION_V1,
 } from '../../../contracts/src/app/health-ingest';
 import { healthHistoryView, historyWindowOf, partsOfShownPillars } from './app-health-history';
+import { healthHistoryChunkV1Schema, healthHistoryFinishV1Schema, healthHistoryProgressV1Schema, healthHistoryReceiptV1Schema } from '../../../contracts/src/app/health-history';
+import { onboardingFact } from '../inbox/onboarding';
+import type { InboxFactInput } from '@waldo/contracts';
 import { rowFreshness } from './health-context';
 import { md5Hex } from './md5';
 import { produceHealthScores, type ProducerDeps } from '../health/producer';
@@ -22,6 +25,8 @@ type Rpc = (fn: string, message: string, args: Record<string, string | number>) 
 type ErrorCode = (typeof healthApiErrorV1Schema.shape.error.options)[number];
 export type AppHealthInput = Readonly<{
   request: Request; url: URL; doName: string; rpc: Rpc | null;
+  // The owner object's inbox, for the onboarding history upload's progress and finish facts (counts only, never readings).
+  onboardingFacts?: (facts: readonly InboxFactInput[]) => Promise<void>;
   readBody: (request: Request, max: number) => Promise<Uint8Array | null>;
   // After a committed ingest the owner's derived rows are recomputed off the request path. The owner's Durable Object does
   // it, once for a run of uploads, in the owner's own zone; without a way to tell it, or when it cannot take the notice, the
@@ -314,6 +319,47 @@ const logRefusal = async (input: AppHealthInput, response: Response): Promise<Re
   return response;
 };
 
+// The onboarding history upload (contract app/health-history.ts): chunks go through the ordinary ingest in history mode, which
+// keeps the live anchor and records progress per kind; each new chunk and the finish are onboarding facts with counts only.
+const history = async (input: AppHealthInput, route: string): Promise<Response> => {
+  const { request, rpc, doName, readBody } = input;
+  if (route === '/history') return request.method === 'GET' ? settle(await invokeHealth(rpc, doName, 'history_progress', '{}'), healthHistoryProgressV1Schema) : refuse('unavailable', 405);
+  if (request.method !== 'POST') return refuse('unavailable', 405);
+  if (route === '/history/finish') {
+    const body = await readJson(request, healthHistoryFinishV1Schema, readBody);
+    if ('response' in body) return body.response;
+    let count: number | undefined;
+    if (body.data.outcome === 'done') {
+      const progress = healthHistoryProgressV1Schema.safeParse(await invokeHealth(rpc, doName, 'history_progress', '{}'));
+      if (!progress.success) return refuse('unavailable');
+      count = progress.data.kinds.reduce((sum, kind) => sum + kind.samples, 0);
+    }
+    if (!input.onboardingFacts) return refuse('unavailable');
+    try {
+      await input.onboardingFacts([onboardingFact('health', 'history', Date.now(), { event: 'finished', outcome: body.data.outcome === 'done' ? 'done' : 'skipped', ...(count !== undefined ? { count } : {}) })]);
+    } catch { return refuse('unavailable'); }
+    return reply({ outcome: body.data.outcome, ...(count !== undefined ? { samples: count } : {}) });
+  }
+  if (route !== '/history/chunk') return refuse('unavailable', 404);
+  const body = await readJson(request, healthHistoryChunkV1Schema, readBody);
+  if ('response' in body) return logRefusal(input, body.response);
+  if (!knownZone(body.data.timezone) || isHealthProviderSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
+  const { kind, cursor, last: _last, ...rest } = body.data;
+  const payload = JSON.stringify({ ...rest, history: { kind, cursor }, ...perSamplePayload({ samples: rest.samples, deletions: [] }) });
+  if (new TextEncoder().encode(payload).byteLength > HEALTH_INGEST_MAX_REQUEST_BYTES_V1) return logRefusal(input, refuse('invalid_request', 413));
+  const result = await invokeHealth(rpc, doName, 'ingest', payload);
+  const receipt = healthHistoryReceiptV1Schema.safeParse(result);
+  if (receipt.success && body.data.last && input.onboardingFacts) {
+    const progress = healthHistoryProgressV1Schema.safeParse(await invokeHealth(rpc, doName, 'history_progress', '{}'));
+    const total = progress.success ? progress.data.kinds.find(row => row.source === body.data.source && row.kind === kind)?.samples : undefined;
+    const fact = onboardingFact('health', `history:${body.data.source}:${kind}`, Date.now(), { event: 'chunk', ...(total !== undefined ? { count: total } : {}) });
+    const written = input.onboardingFacts([fact]).catch(() => { console.error('health history progress fact failed'); });
+    if (input.defer) input.defer(written); else await written;
+  }
+  // Scores are not recomputed per chunk: years of history change baselines, which the intake run reads once it is done.
+  return logRefusal(input, settle(result, healthHistoryReceiptV1Schema));
+};
+
 export const handleAppHealth = async (input: AppHealthInput): Promise<Response> => {
   const { request, url, doName, rpc, readBody } = input;
   const route = url.pathname.slice(APP_HEALTH_PATH.length);
@@ -326,6 +372,7 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     return answer(healthConsentView(await invokeHealth(rpc, doName, 'consent_list', '{}'), appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health')));
   }
   if (route === '/scores/history') return scoresHistory(input);
+  if (route === '/history' || route.startsWith('/history/')) return history(input, route);
   // The stated need is stored only while the coaching switch is on; off, the route is not served.
   if (route === '/settings') return input.coaching === true ? settings(input) : refuse('unavailable', 404);
   if (route === '/scores') return request.method === 'GET' ? scores(input) : refuse('unavailable', 405);
