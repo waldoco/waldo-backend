@@ -30,6 +30,9 @@ export type AppHealthInput = Readonly<{
   // The owner object's copy of health model use (ingress/health-consent.ts), fed from this plane's consents, the only record
   // of them. Off is written before a model-use withdrawal reaches the database and must land; on is copied after, best effort.
   healthModelUse?: (on: boolean) => Promise<void>;
+  // A provider whose storage consent was withdrawn is disconnected (its tokens revoked) by the owner object; its sync already
+  // stops on the missing consent. Best effort after the database answers: the owner can disconnect again from the app.
+  providerConsentWithdrawn?: (source: string) => Promise<void>;
   readBody: (request: Request, max: number) => Promise<Uint8Array | null>;
   // After a committed ingest the owner's derived rows are recomputed off the request path. The owner's Durable Object does
   // it, once for a run of uploads, in the owner's own zone; without a way to tell it, or when it cannot take the notice, the
@@ -414,7 +417,11 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     }
     const result = await invokeHealth(rpc, doName, operation, JSON.stringify(body.data));
     // Model use is owner-wide while consent is per source: the copy follows the whole list after any model-use change.
-    if (modelUse && healthConsentChangeV1Schema.safeParse(result).success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    const changed = healthConsentChangeV1Schema.safeParse(result);
+    if (modelUse && changed.success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    if (operation === 'consent_withdraw' && changed.success && changed.data.consent.purpose === 'storage_compute' && isHealthProviderSourceV1(changed.data.consent.source) && input.providerConsentWithdrawn) {
+      await input.providerConsentWithdrawn(changed.data.consent.source).catch(() => { console.error(JSON.stringify({ event: 'provider_disconnect_failed', source: changed.data.consent.source })); });
+    }
     return settle(result, responseSchema);
   }
   // A build that does not name health revision 3 keeps the all-or-nothing batch exactly.

@@ -3758,6 +3758,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => account.refresh_token).map(account => account.id);
     await mailSafetySweep({ doName, accounts, lastSweptAt: kv.get<number>(MAIL_SWEEP_KEY) ?? null, now: Date.now(), append: messages => this.appendIngress(messages), markSwept: at => kv.put(MAIL_SWEEP_KEY, at) });
   }
+  // Health storage consent withdrawn for a cloud provider: disconnect it (revoke its tokens) so nothing more is pulled. Its
+  // sync already refuses on the missing consent; a source with no provider here is a no-op.
+  async providerConsentWithdrawn(source: string): Promise<'disconnected' | 'not_a_provider'> {
+    if (source !== 'whoop') return 'not_a_provider';
+    await this.providerOwner().disconnect();
+    return 'disconnected';
+  }
   // The erased-owner check the dead-letter consumer makes before keeping anything for this owner.
   async holdsOwner(): Promise<boolean> { return Boolean(this.ctx.storage.kv.get<string>('do_name')); }
   // The Cron sweeper's poke for an owner whose heartbeat went stale: an alarm that died is armed to fire now, and that

@@ -16,10 +16,12 @@ let limiterAllows = true;
 let coaching: string | undefined;
 let ownerDown = false;
 const modelUse: string[] = [];
+const disconnected: string[] = [];
 const env = () => ({
   ...(coaching === undefined ? {} : { HEALTH_COACHING: coaching }),
   OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
-    setHealthModelUse: async (on: boolean) => { if (ownerDown) throw new Error('owner object down'); modelUse.push(`${on}@${rpcs.length}`); } }) },
+    setHealthModelUse: async (on: boolean) => { if (ownerDown) throw new Error('owner object down'); modelUse.push(`${on}@${rpcs.length}`); },
+    providerConsentWithdrawn: async (source: string) => { disconnected.push(source); } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: limiterAllows }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;
@@ -28,7 +30,7 @@ type Rpc = { fn: string; body: Record<string, unknown> };
 const rpcs: Rpc[] = [];
 let rpcResult: unknown = {};
 beforeEach(() => {
-  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined; ownerDown = false; modelUse.length = 0;
+  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined; ownerDown = false; modelUse.length = 0; disconnected.length = 0;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     rpcs.push({ fn: url.split('/rpc/')[1]!, body: JSON.parse(String(init.body)) });
     if (rpcResult instanceof Error) throw rpcResult;
@@ -144,6 +146,14 @@ describe('app health routes: signed database calls', () => {
     expect(rpcs[0]!.fn).toBe('health_consent_withdraw');
     // The owner object stopped reading health before the database was called.
     expect(modelUse[0]).toBe('false@0');
+  });
+  it('withdrawing a provider\'s storage consent disconnects that provider; a phone source or a model-use withdrawal does not', async () => {
+    const stored = (source: string, purpose: string) => ({ consent: { ...consent, source, purpose, status: 'withdrawn', epoch: 2, withdrawn_at: '2026-10-10T09:00:00.000Z' }, replayed: false, deletion_routed: true });
+    for (const [source, purpose] of [['whoop', 'storage_compute'], ['apple', 'storage_compute'], ['whoop', 'model_processing']] as const) {
+      rpcResult = stored(source, purpose);
+      expect((await post('/app/v1/health/consents/withdraw', { ...withdraw, source, purpose })).status).toBe(200);
+    }
+    expect(disconnected).toEqual(['whoop']);
   });
   it('a model-use withdrawal fails closed: if the owner object cannot stop reading health, nothing is withdrawn', async () => {
     ownerDown = true;
