@@ -13,6 +13,8 @@ export type InboxFact = Readonly<{
   // True when the words came from someone outside the owner's people (a stranger's mail): actions after reading it that add
   // or contact a third party need a card.
   external?: boolean;
+  // The ingress trace id the fact arrived under (webhook to queue to inbox), so a run's outcome names what woke it.
+  trace_id?: string;
 }>;
 export type InboxPage = Readonly<{ facts: readonly InboxFact[]; next: string | null }>;
 export type InboxPort = Readonly<{
