@@ -201,7 +201,7 @@ import { nowFrameSections, todaysCalendar } from './now-frame';
 import { consoleHealth, DASHBOARD_ADMIN_HEALTH_PATH, DASHBOARD_HEALTH_PATH } from './dashboard-health';
 import { DASHBOARD_ACCESS_LOG_PATH, readAccessLog, readAccessLogQuery } from './dashboard-access-log';
 import { DASHBOARD_HELD_CHANGES_PATH, readHeldChanges } from './dashboard-held-changes';
-import { calendarSource, mailSource, reviewMailFollowup, titleDigester, updateBook, type DeltaAccount, type UpdateBook } from './update-cards';
+import { calendarSource, reviewMailFollowup, titleDigester, updateBook, type DeltaAccount, type UpdateBook } from './update-cards';
 import { meetingPrepApplier, meetingPrepSpec } from './meeting-prep';
 import { prepGranola } from './meeting-prep-granola';
 import { prepFireflies } from './meeting-prep-fireflies';
@@ -3165,26 +3165,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const state = request.headers.get('x-waldo-gcal-state');
     const number = Number(request.headers.get('x-waldo-gcal-number'));
     if (!channel || (state !== 'sync' && state !== 'exists' && state !== 'not_exists') || !Number.isSafeInteger(number)) return new Response('ok');
-    if (this.env.ONE_LOOP === '1') return this.pushToInbox('gcal', `gcal:${channel}:${number}`, { channel_id: channel, message_number: number }, state === 'sync');
-    // A channel per read calendar on each account (GOOGLE_REALTIME_TRIAGE) marks that calendar to be read, else the older
-    // primary-only channel; until upkeep hands that one over, it marks the primary calendar of the account it was started on.
-    const kv = this.ctx.storage.kv, legacy = calendarPushBook(kv), legacyConnection = legacy.connection(), realtime = realtimeTriage(this.env);
-    // With the switch back off the per-account channels wake nothing and lapse on their own; the poll and the older channel serve.
-    const admitted = realtime ? calendarChannelsBook(kv).admit(channel, state, number) : null;
-    if (!admitted && legacy.admit(channel, state, number) !== 'wake') return new Response('ok');
-    ensureSchema(this.ctx.storage);
-    const heirs = admitted || !realtime ? []
-      : ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => legacyConnection === null ? account.refresh_token : account.id === legacyConnection);
-    const heir = heirs.length === 1 ? heirs[0] : undefined;
-    const source = admitted ? calendarSource(admitted.account, admitted.calendarId) : heir ? calendarSource(heir.id, 'primary') : null;
-    if (source) updateBook(this.ctx.storage.sql).pend(source, Date.now());
-    const woke = await wakeBriefSweep(new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now());
-    console.log(JSON.stringify({ hop: 'calendar_push', ok: true, code: woke ? 'sweep_pulled_forward' : 'sweep_unchanged' }));
-    return new Response('ok');
+    return this.pushToInbox('gcal', `gcal:${channel}:${number}`, { channel_id: channel, message_number: number }, state === 'sync');
   }
 
-  // ONE_LOOP: a push that reached this object directly (no ingress queue bound) goes through the same converters a queued
-  // one does, so mail and calendar reach the loop as inbox facts and nothing pulls the old triage sweep forward.
+  // A push that reached this object directly (no ingress queue bound) goes through the same converters a queued one does,
+  // so mail and calendar reach the loop as inbox facts.
   private async pushToInbox(source: 'gmail' | 'gcal', dedupeKey: string, payload: Record<string, unknown>, ignore: boolean): Promise<Response> {
     if (ignore) return new Response('ok');
     const doName = this.ctx.storage.kv.get<string>('do_name') ?? '';
@@ -3192,30 +3177,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     console.log(JSON.stringify({ hop: `${source}_push`, ok: true, code: outcome.state }));
     return new Response('ok');
   }
-  // A verified Gmail push for this owner's watched mailbox: the same sweep pull-forward as a Calendar push.
+  // A verified Gmail push for this owner's watched mailbox.
   private async gmailPush(request: Request): Promise<Response> {
     const connection = request.headers.get('x-waldo-gmail-connection') ?? '';
     const history = request.headers.get('x-waldo-gmail-history') ?? '';
     if (!connection) return new Response('ok');
-    if (this.env.ONE_LOOP === '1') return this.pushToInbox('gmail', `gmail:${connection}:${history}`, { account: connection, history_id: history }, !/^\d{1,30}$/.test(history));
-    const kv = this.ctx.storage.kv;
-    let source: string | null = null;
-    if (realtimeTriage(this.env)) {
-      // The ingress routed the push by its mailbox to this connection. A mailbox no connected account holds is dropped; a
-      // watched one marks that mailbox to be read. Until upkeep starts its own watch, the older watch's pushes still count.
-      if (!((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).some(account => account.id === connection)) {
-        console.log(JSON.stringify({ hop: 'gmail_push', ok: false, code: 'unknown_account' }));
-        return new Response('ok');
-      }
-      const watches = gmailWatchesBook(kv);
-      if (watches.state(connection) ? watches.admit(connection, history) === null : gmailPushBook(kv).admit(connection, history) !== 'wake') return new Response('ok');
-      source = mailSource(connection);
-    } else if (gmailPushBook(kv).admit(connection, history) !== 'wake') return new Response('ok');
-    ensureSchema(this.ctx.storage);
-    if (source) updateBook(this.ctx.storage.sql).pend(source, Date.now());
-    const woke = await wakeBriefSweep(new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now());
-    console.log(JSON.stringify({ hop: 'gmail_push', ok: true, code: woke ? 'sweep_pulled_forward' : 'sweep_unchanged' }));
-    return new Response('ok');
+    return this.pushToInbox('gmail', `gmail:${connection}:${history}`, { account: connection, history_id: history }, !/^\d{1,30}$/.test(history));
   }
 
   private async recordEvent(request: Request, body: string): Promise<Response> {
