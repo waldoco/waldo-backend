@@ -99,7 +99,7 @@ import { oneTimelineEnabled, timelineSeed } from '../conversation/one-timeline';
 import { compactChatTimeline, whatsappTimelineContext, type ChatTimelineHost, type TimelineChat } from './whatsapp-timeline';
 import { TelegramOwnerInbox, OWNER_INBOX_KEY, TELEGRAM_TURN_DEADLINE_MS, needsRecoveryNotice, ownerInboxDue, type InboxRecord } from './telegram-owner-inbox';
 import { sameSecret } from './telegram-webhook';
-import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, APP_INBOX_DUE_KEY, COMPACTION_DUE_KEY, armCompactionWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
+import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, APP_INBOX_DUE_KEY, COMPACTION_DUE_KEY, GRANT_SETTLE_DUE_KEY, armCompactionWake, armGrantSettleWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
 import { APP_COPY_OF, APP_NO_PUSH, APP_OUTBOX_RECORD, APP_REPLIES, APP_THREAD, SEND_NOW_ONLY, admittedRoute, routedDelivery, withPlainCopy, type OutboxRoute } from './delivery-routes';
 import { TelegramFinalOutbox, standingOrderFinalId, dayCardFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CalendarPrepReceipt, type CopyOf, type FinalRecord } from './telegram-final-outbox';
 import { computeAdmission } from '../delivery-gate/gate';
@@ -4022,7 +4022,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         }
         await notices();
         // An owner who never opens the approvals list still has a granted change of unknown outcome settled.
-        await grants.settleUnknownGrants().catch(() => log({ trace: `alarm:${started}`, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }));
+        const nextSettle = await grants.settleUnknownGrants().catch(() => { log({ trace: `alarm:${started}`, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }); return null; });
+        if (nextSettle === null) this.ctx.storage.kv.delete(GRANT_SETTLE_DUE_KEY); else this.ctx.storage.kv.put(GRANT_SETTLE_DUE_KEY, nextSettle);
       });
     });
     if (!entered) await this.rearmWithSchedule();
@@ -5327,7 +5328,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       knownParty: knownPartyLookup({ mail: account => google.client('mail', undefined, undefined, account), contacts: account => google.client('contacts', undefined, undefined, account) }),
       conversationRef: () => this.activeApp?.conversationRef,
       ownerMessageAt: () => this.activeApp?.admittedAt ?? this.activeWhatsApp?.admittedAt ?? this.activeIMessage?.admittedAt,
-      surface: channel, appLink: appApprovalLink, commit: work => storage.transactionSync(work), writesFirstNow, renames: this.env.HEALTH_EASE_WORKOUT === '1', undoCancels: this.env.CALENDAR_UNDO_CANCEL === '1',
+      surface: channel, appLink: appApprovalLink, commit: work => storage.transactionSync(work), settleBy: at => { this.ctx.waitUntil(armGrantSettleWake(storage, at)); }, writesFirstNow, renames: this.env.HEALTH_EASE_WORKOUT === '1', undoCancels: this.env.CALENDAR_UNDO_CANCEL === '1',
       // A card closed in a turn that read outside text: the desk's own words reach the owner's main chat once, through the outbox.
       notice: (key, text) => finalOutbox.enqueue({ id: key, trace: key, payload: { chat_id: owner, text }, notice: true, ownerSubject: String(owner),
         doName: storage.kv.get<string>('do_name') ?? '', expiresAt: deps.now() + 86_400_000 }),
@@ -5449,9 +5450,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const sendsDeps = () => ({ kv: storage.kv, records: finalOutbox.records(), whatsappSubject: storage.kv.get<string>('whatsapp_subject'),
       windowOpen: whatsappWindowOpen(storage.kv, Date.now()), knock: whatsappKnockFailure(storage.kv), timezone: clock.timezone, now: Date.now(),
       spokeSince: (at: number) => ownerSpokeSince(storage.sql, at) });
-    // The general wake reads the ledger without the proactivity line: it neither reads nor branches on the owner's volume.
-    const promptLedger = async (proactivity = true) =>
-      [loopsSection(loops, clock.timezone, Date.now()), sendsTodaySection(sendsDeps()), desk.ledger(book.list()), mcpWaiting(), unreadableRemindersLine(book.unreadable()), proactivity ? proactivityLine(loops.proactivity(), this.env.PROACTIVE_GATE === '1') : '', schedulePreferencesLine(schedPrefs.all(), schedPrefs.healthMode())]
+    const promptLedger = async () =>
+      [loopsSection(loops, clock.timezone, Date.now()), sendsTodaySection(sendsDeps()), desk.ledger(book.list()), mcpWaiting(), unreadableRemindersLine(book.unreadable()), proactivityLine(loops.proactivity(), this.env.PROACTIVE_GATE === '1'), schedulePreferencesLine(schedPrefs.all(), schedPrefs.healthMode())]
         .filter((section) => section !== '')
         .join('\n\n');
     const ledger = async () => [await promptLedger(), await healthLogLines()].filter((section) => section !== '').join('\n\n');
@@ -6343,7 +6343,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await scheduler.schedule({ id: HEALTH_TRIGGER_ID, kind: 'patrol', occurrenceAt: due, dueAt: due, payloadRefs: { id: HEALTH_TRIGGER_ID } });
     };
     const healthChanged = async (day: string) => {
-      // With the general wake on, a body fact the code computed always brings a wake; the separate health trigger is not armed.
       healthBook.mark(day, Date.now());
       await armHealthTrigger();
     };
@@ -6438,7 +6437,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await nightWake(started);
     };
     const healthTrigger = async (entry: ScheduleEntry) => {
-      // With the general wake on, body facts go to its inbox; a health-trigger entry armed before the switch never runs beside it.
       const trace = `${entry.id}:${entry.occurrence_at}`, doName = identity.get<string>('do_name'), rpc = signedRpc(this.env), timezone = clock.timezone;
       const current = async () => { if (!schedPrefs.enabled('health_proposals')) throw new Error('health proposals turned off'); };
       const gateBudget = healthCardBudget(calendarGate, String(owner), timezone, Date.now);
@@ -6770,7 +6768,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const day = localIso(now, clock.timezone).slice(0, 10);
         const check = await updateSweepCheck({ updates, jobs: this.jobs(), google: client, now, day, timezone: clock.timezone, surface: channel, sourceFollowups, ...(this.env.BLOCK_LIFECYCLE === '1' ? { blocks: { observe: changes => { noteOwnerEdits(storage.sql, changes, now); } } } : {}), ...(this.env.DEVICE_CALENDAR === '1' ? { phone: this.deviceCalendar() } : {}), ...(actAhead ? { actAhead } : {}), ...(dayState ? { dayState: { titleDigest: titleDigester(storage.kv) } } : {}),
           ...(realtime ? { delta: { accounts: await deltaAccounts(), followups: (await google.client('mail'))?.account?.email } } : {}),
-          // With the general wake on, the sweep records changes for it and starts no job of its own; every other path keeps its gate.
           gate: () => sweepGate(day), providerDown: () => workerRouteDown(modelAccess), transaction: work => storage.transactionSync(work), ...(heldRaise ? { raise: mayRaise } : {}),
           enqueued: () => holdTaskJobsDue(storage.kv, now), held: () => heldTopicsOf(claimStore(storage.sql)),
           dayChanged: () => { if (dayState) replanToday(`${trace}:replan`); return recompute.calendarChanged().then(
@@ -7153,7 +7150,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (record.heartbeat) {
         const sent = record.status === 'delivered';
         if (sent) scheduler.settleDelivery(record.heartbeat.schedulerRunId, true); else scheduler.settleCancelled(record.heartbeat.schedulerRunId);
-        if (record.heartbeat.runId && runs.byId(record.heartbeat.runId)?.status === 'running') runs.finish(record.heartbeat.runId, sent ? 'completed' : 'stopped', sent ? 'heartbeat sent' : 'check-back not sent: the heartbeat is retired');
+        // Part of one an older release queued may already be on the owner's phone: that run says so, not "not sent".
+        const part = !sent && (partlySent || (record.deliveredParts ?? 0) > 0 || tookPart(record));
+        if (record.heartbeat.runId && runs.byId(record.heartbeat.runId)?.status === 'running') runs.finish(record.heartbeat.runId, sent ? 'completed' : part ? 'failed' : 'stopped', sent ? 'heartbeat sent' : part ? 'heartbeat partly sent; the rest was not sent' : 'check-back not sent: the heartbeat is retired');
       }
       if (record.reminder) {
         // Never sent: ended by forget, cancelled by the owner, or its WhatsApp number unlinked first. No delivery was attempted.

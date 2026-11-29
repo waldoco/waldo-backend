@@ -3,8 +3,7 @@ import { APP_CLAIM_TEXT_MAX_V1 } from '../../../contracts/src/app/controls';
 import { PROFILE_KINDS } from '../memory/claims';
 import { calendarInviteDetails, DRAFT_SEND_KINDS, type ApprovalItem, type ApprovalReview } from './approvals';
 import type { CardLatest, CardViewState } from './day-cards';
-import { SCHEDULE_KINDS } from '@waldo/contracts';
-import { SCHEDULE_LABELS, type SchedulePreferences } from './schedule-preferences';
+import { LIVE_KINDS, SCHEDULE_LABELS, type SchedulePreferences } from './schedule-preferences';
 import { awaitsOwnerConfirm, type Claim, type ConstellationEdge, type ConstellationNode, type profile } from '../memory/claims';
 import type { ForgetHold } from '../memory/forget-purge';
 import type { Proactivity } from './loops';
@@ -494,7 +493,7 @@ const timezone = (view: ConsoleView) => `<form class="card-edit" method="post" a
 
 const proactivity = (view: ConsoleView) => `<form class="card-edit" method="post" action="${CONSOLE_ACTION_PATH}"><input type="hidden" name="csrf" value="${view.csrf}"><input type="hidden" name="action" value="proactivity.set"><label>Quiet from <input type="time" name="quiet_start" value="${esc(view.proactivity.quiet_start ?? '')}"></label><label>until <input type="time" name="quiet_end" value="${esc(view.proactivity.quiet_end ?? '')}"></label><select name="volume">${VOLUMES.map(([value, label]) => `<option value="${value}"${view.proactivity.volume === value ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select><button class="btn quiet">Save</button></form><div class="sub">During quiet hours Waldo holds cards, updates and event briefs. Reminders you set still fire. Leave both times empty for no quiet hours.</div>`;
 
-const scheduleRows = (view: ConsoleView) => SCHEDULE_KINDS.map((kind) => `<form class="card-edit" method="post" action="${CONSOLE_ACTION_PATH}"><input type="hidden" name="csrf" value="${view.csrf}"><input type="hidden" name="action" value="schedule.set"><input type="hidden" name="id" value="${kind}"><input type="hidden" name="value" value="${view.schedules[kind] ? 'off' : 'on'}"><span>${esc(SCHEDULE_LABELS[kind])}: <b>${view.schedules[kind] ? 'on' : 'off'}</b></span><button class="btn quiet">${view.schedules[kind] ? 'Turn off' : 'Turn on'}</button></form>`).join('');
+const scheduleRows = (view: ConsoleView) => LIVE_KINDS.map((kind) => `<form class="card-edit" method="post" action="${CONSOLE_ACTION_PATH}"><input type="hidden" name="csrf" value="${view.csrf}"><input type="hidden" name="action" value="schedule.set"><input type="hidden" name="id" value="${kind}"><input type="hidden" name="value" value="${view.schedules[kind] ? 'off' : 'on'}"><span>${esc(SCHEDULE_LABELS[kind])}: <b>${view.schedules[kind] ? 'on' : 'off'}</b></span><button class="btn quiet">${view.schedules[kind] ? 'Turn off' : 'Turn on'}</button></form>`).join('');
 const paused = (view: ConsoleView) => view.pausedJobs.map((job) => `<div class="row"><div class="main"><div class="line"><b>${esc(job.name)}</b> ${chip('Paused')}</div><div class="sub">It failed several times in a row. Waldo tries again around ${esc(job.until)}.</div></div><div class="act">${form(view.csrf, 'schedule.resume', 'Resume', { id: job.id })}</div></div>`).join('');
 const schedules = (view: ConsoleView) => `${paused(view)}${scheduleRows(view)}<form class="card-edit" method="post" action="${CONSOLE_ACTION_PATH}"><input type="hidden" name="csrf" value="${view.csrf}"><input type="hidden" name="action" value="schedule.reset"><button class="btn quiet">Reset to defaults</button></form><div class="sub">Nothing here is forced on you. You can also tell Waldo in chat, and both places stay in sync. Reset turns everything back on.</div>`;
 

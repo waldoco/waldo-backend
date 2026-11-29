@@ -2,7 +2,6 @@
 // tap, the owner's answer is an ordinary turn that puts a change on an approval card, and the calendar changes only on yes.
 // The model is scripted, so these prove the path (tools offered, cards raised, what reaches the owner and when), not the
 // judgment; whether a live model plans well is the judged eval's. Every reading and event is synthetic.
-import { OUTSIDE_REMINDERS_PER_DAY } from '../src/channels/reminders';
 import { APP_SCHEDULE_RECEIPTS_V1 } from '../../contracts/src/app/controls';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';

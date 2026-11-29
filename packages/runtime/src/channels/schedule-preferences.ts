@@ -61,7 +61,7 @@ export const schedulePreferences = (sql: Sql, loops: LoopBook) => {
 export type SchedulePreferenceBook = ReturnType<typeof schedulePreferences>;
 
 // heartbeat is retired: the tool still takes it, so an old value is kept and ignored, but the owner is not offered it.
-const LIVE_KINDS = SCHEDULE_KINDS.filter((kind) => kind !== 'heartbeat');
+export const LIVE_KINDS = SCHEDULE_KINDS.filter((kind) => kind !== 'heartbeat');
 export const schedulePreferencesLine = (prefs: SchedulePreferences, healthMode: HealthTriggerSetting = 'auto'): string =>
   `Scheduled behaviors (owner can change any with set_schedule_preference): ${LIVE_KINDS.map((kind) => `${kind} (${SCHEDULE_LABELS[kind]}) ${prefs[kind] ? (kind === 'health_proposals' ? `on, ${healthMode}` : 'on') : 'off'}`).join('; ')}`;
 
@@ -169,6 +169,7 @@ export const schedulePreferenceHandlers = (book: SchedulePreferenceBook, context
         return { ok: true, data: { preferences: book.all(), said: receipt.message }, source_taint: null };
       }
       if (args.action !== 'reset' && args.kind === undefined) return { ok: false, code: 'invalid_args', error: 'kind is required for on and off', source_taint: null };
+      if (args.action !== 'reset' && args.kind === 'heartbeat') return { ok: true, data: { preferences: book.all(), said: 'That one is retired; nothing changed.' }, source_taint: null };
       if (args.action === 'reset') book.reset(); else book.set(args.kind!, args.action === 'on');
       if (args.mode) book.setHealthMode(args.mode);
       await applySchedulePreferences(book.all(), await context(), args.action === 'reset' ? undefined : args.kind);

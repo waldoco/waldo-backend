@@ -53,7 +53,8 @@ describe('schedule preferences', () => {
     await withOwner(async ({ prefs, ctx, call, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       const armed = ids();
-      await call({ action: 'off', kind: 'heartbeat' });
+      // heartbeat is retired: turning it off answers so and changes nothing.
+      expect(await call({ action: 'off', kind: 'heartbeat' })).toMatchObject({ ok: true, data: { said: 'That one is retired; nothing changed.' } });
       expect(ids()).toEqual(armed);
       expect(ids()).toContain(NIGHTLY_ID);
       await call({ action: 'off', kind: 'daily_brief' });

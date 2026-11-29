@@ -9,7 +9,7 @@ import { jobBook } from '../src/tasks/jobs';
 import { enqueueMachine } from '../src/tasks/machine';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
-import { FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
+import { FINAL_OUTBOX_DUE_KEY, FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
 import { appSubjectFor } from '../src/channels/app-api';
 import type { TestStorageDO } from './support/worker-entry';
 
@@ -100,6 +100,32 @@ describe('an owner object an older release left a heartbeat in', () => {
         expect((state.storage.kv.get<FinalRecord[]>(FINAL_OUTBOX_KEY) ?? []).filter(record => record.heartbeat)).toEqual([]);
         await owner.alarm();
         expect(state.storage.sql.exec("SELECT id FROM schedule WHERE kind = 'heartbeat'").toArray()).toEqual([]);
+      } finally { await state.storage.deleteAlarm(); }
+    });
+  });
+
+  it('a check-back an older release queued, part of which already went, ends its run as partly sent, not "not sent"', async () => {
+    const name = 'retired-heartbeat-partly-sent';
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+      claimStore(state.storage.sql);
+      ensureSchema(state.storage);
+      state.storage.kv.put('do_name', name);
+      state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC');
+      state.storage.kv.put('timezone_confirmed', true);
+      const now = Date.now();
+      state.storage.sql.exec('CREATE TABLE IF NOT EXISTS background_runs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT, parent_id TEXT, started_at INTEGER NOT NULL, ended_at INTEGER)');
+      state.storage.sql.exec("INSERT INTO background_runs (id, kind, status, summary, parent_id, started_at, ended_at) VALUES ('run-hb', 'heartbeat', 'running', NULL, NULL, ?, NULL)", now - 60_000);
+      const record = { id: 'hb-partly', trace: 'hb-partly', payload: { chat_id: appSubjectFor(name), text: 'First part.\n\nSecond part.' }, ownerSubject: String(appSubjectFor(name)), doName: name,
+        status: 'pending', dueAt: now - 1, createdAt: now - 60_000, attempts: 1, deliveredParts: 1,
+        heartbeat: { id: 'heartbeat-tick', occurrence: now - 60_000, schedulerRunId: 'sr-1', runId: 'run-hb', loops: [] } } as unknown as FinalRecord;
+      state.storage.kv.put(FINAL_OUTBOX_KEY, [record]);
+      state.storage.kv.put(FINAL_OUTBOX_DUE_KEY, now - 1);
+      const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+      try {
+        await owner.alarm();
+        await vi.waitFor(() => expect(state.storage.sql.exec<{ status: string; summary: string | null }>("SELECT status, summary FROM background_runs WHERE id = 'run-hb'").toArray())
+          .toEqual([{ status: 'failed', summary: 'heartbeat partly sent; the rest was not sent' }]), { timeout: 5_000, interval: 25 });
       } finally { await state.storage.deleteAlarm(); }
     });
   });

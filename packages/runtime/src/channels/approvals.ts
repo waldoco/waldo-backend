@@ -302,8 +302,8 @@ export type ApprovalDesk = Readonly<{
   approveShown(id: string, said: OwnerSaid, trace: string): Promise<ApproveShownOutcome>;
   pending(now: number): readonly ApprovalItem[];
   approvals(now: number, filter?: Readonly<{ state?: AppApprovalStateV1; id?: string }>): Promise<readonly AppApprovalV1[]>;
-  // Settles the granted changes of unknown outcome that are due, as a list read does, for the heartbeat.
-  settleUnknownGrants(): Promise<void>;
+  // Settles the due granted changes of unknown outcome, as a list read does; answers when the next one still ahead is read back.
+  settleUnknownGrants(): Promise<number | null>;
   // Waldo's unexpired cards the owner has not settled, oldest first, with the ones they put off marked.
   waiting(): readonly WaitingApproval[];
   // The conversations where a card the owner can approve in words waits on this surface, as each card was shown (null where the
@@ -794,6 +794,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   appIdentity?: () => boolean;
   appLink?: (approvalId: string) => string;
   commit?: <T>(work: () => T) => T;
+  settleBy?: (at: number) => void; // when a granted change of unknown outcome is next read back, so the object wakes by then
   // Posts the desk's own fixed message to the owner's main chat under a key, once; best effort.
   notice?: (key: string, text: string) => Promise<void>;
   // Clears a messaging card's decision buttons once another surface decided; best effort.
@@ -1419,14 +1420,12 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     return { toast: 'Outcome unknown', message: `Part of the plan failed and I could not confirm it was all removed: ${blocksNamed(outcome.left)} may still be on your calendar. Check your calendar and remove any you don't want; approving again won't redo this.` };
   };
   const GRANT_UNKNOWN: ApprovalDecision = { toast: 'Outcome unknown', message: 'Whether that change under your standing grant landed is still unknown. Nothing was run again; check your calendar.' };
-  // A granted change whose outcome is unknown settles from its effect record and never runs again: a recorded outcome is
-  // applied, one in flight is read back, and an intent that never reached Google is refused rather than resumed, since the
-  // grant's full recheck (the run's origin, the lead) cannot be rebuilt here. The intent carries the quota it was reserved
-  // with, so it is the same intent.
-  // A row left unknown is tried again only after a wait that doubles each time, so a list read never re-reads it on every look.
+  // A granted change whose outcome is unknown settles from its effect record and never runs again: a recorded outcome is applied,
+  // one in flight is read back, and an intent that never reached Google is refused, not resumed, since the grant's full recheck
+  // cannot be rebuilt here. A row left unknown is read back only after a wait that doubles each time, and the object wakes for it.
   const stillUnknown = (entry: LedgerRow, trace: string, code: string): ApprovalDecision => {
-    const tries = entry.settle_tries ?? 0;
-    sql.exec('UPDATE ledger SET settle_tries = ?, settle_after = ? WHERE id = ?', tries + 1, deps.now() + Math.min(SETTLE_RETRY_FIRST_MS * 2 ** tries, SETTLE_RETRY_MAX_MS), entry.id);
+    const tries = entry.settle_tries ?? 0, after = deps.now() + Math.min(SETTLE_RETRY_FIRST_MS * 2 ** tries, SETTLE_RETRY_MAX_MS);
+    sql.exec('UPDATE ledger SET settle_tries = ?, settle_after = ? WHERE id = ?', tries + 1, after, entry.id); deps.settleBy?.(after);
     deps.log({ trace, hop: 'grant_settle', ms: 0, ok: false, code });
     return GRANT_UNKNOWN;
   };
@@ -1460,9 +1459,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     }
   };
   // The due rows, the longest waiting first, a few at a time; each outside any transaction, and a failure never stops the rest.
-  const settleUnknownGrants = async () => {
+  const settleUnknownGrants = async (): Promise<number | null> => {
     const due = sql.exec<{ id: string }>("SELECT id FROM ledger WHERE grant_json IS NOT NULL AND status = 'uncertain' AND COALESCE(settle_after, 0) <= ? ORDER BY COALESCE(settle_after, 0), created_at LIMIT 10", deps.now()).toArray();
     for (const { id } of due) await settleGranted(id, id).catch(() => deps.log({ trace: id, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }));
+    return sql.exec<{ at: number | null }>("SELECT MIN(settle_after) AS at FROM ledger WHERE grant_json IS NOT NULL AND status = 'uncertain' AND settle_after > ?", deps.now()).one().at;
   };
   const CHANGED_SINCE_SHOWN: ApprovalDecision = { toast: 'Card changed', message: 'That card changed after you saw it, so nothing was done.' };
   const replayAccepted = (entry: LedgerRow): ApprovalDecision =>
