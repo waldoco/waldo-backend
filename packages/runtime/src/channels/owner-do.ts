@@ -352,7 +352,9 @@ import { claimsLifeView } from '../memory/life-view';
 import { inboxStore } from '../inbox/store';
 import { eraseOwnerEverywhere } from '../inbox/erase';
 import { eventLog } from '../inbox/event-log';
-import { backfillInstanceId } from '../inbox/backfill';
+import { backfillInstanceId, type CalendarBackfillItem } from '../inbox/backfill';
+import type { MailItem } from '../connectors/google';
+type BackfillPage<T> = Readonly<{ items: readonly T[]; next: string | null }>;
 import { reportHeartbeat } from '../ingress/sweeper';
 import type { IngressMessage } from '../ingress/queue';
 import { deepReadHandlers } from '../tools/live/deep-reads';
@@ -391,6 +393,11 @@ type OwnerRuntime = Readonly<{
   owner: number;
   // ONE_LOOP: one pass of the loop book's due runs; null with the switch off.
   oneLoop: Readonly<{ seed(): Promise<void>; run(id: string): Promise<unknown> }> | null;
+  // Pages the BackfillWorkflow asks for, read with the named account's own access; the Workflow holds no credentials.
+  backfill: Readonly<{
+    mailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>>;
+    calendarPage(account: string, from: number, to: number, pageToken?: string): Promise<BackfillPage<CalendarBackfillItem>>;
+  }>;
   // The goal the owner gave at setup, as its quest's one line; null before they gave one.
   onboardingGoal(): string | null;
   listener: TelegramOwnerListener | null;
@@ -3687,6 +3694,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async appendIngress(messages: readonly IngressMessage[]): Promise<Readonly<{ state: 'refused'; reason: 'erased'; dropped: number }>> {
     if (!this.ctx.storage.kv.get<string>('do_name')) return { state: 'refused', reason: 'erased', dropped: messages.length };
     throw new Error(`no fact converter for ingress source ${[...new Set(messages.map(message => message.source))].join(',')}`);
+  }
+  // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
+  async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
+    return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
+  }
+  async backfillCalendarPage(account: string, from: number, to: number, pageToken?: string): Promise<BackfillPage<CalendarBackfillItem>> {
+    return this.setup(this.taskChannel()).backfill.calendarPage(account, from, to, pageToken);
   }
   // ONE_LOOP: an owner's message fences a wake in flight; mail and health facts never do.
   private fenceWakeForOwner(): void { if (this.env.ONE_LOOP === '1') runLease(this.ctx.storage.sql, Date.now).fenceForOwner(); }
@@ -7424,7 +7438,24 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
       },
     };
-    const runtime: OwnerRuntime = { oneLoop, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
+    const backfillClient = async (feature: 'mail' | 'calendar', account: string) => {
+      const client = await google.client(feature, undefined, undefined, account);
+      if (!client) throw new Error(`no ${feature} access for the backfill account`);
+      return client;
+    };
+    const backfill: OwnerRuntime['backfill'] = {
+      async mailPage(account, query, limit, pageToken) {
+        const page = await (await backfillClient('mail', account)).mailPage(query, limit, pageToken);
+        return { items: page.messages, next: page.next_page_token };
+      },
+      async calendarPage(account, from, to, pageToken) {
+        const client = await backfillClient('calendar', account);
+        if (!client.calendarPage) throw new Error('calendar paging unavailable on this connection');
+        const page = await client.calendarPage('primary', new Date(from).toISOString(), new Date(to).toISOString(), 250, false, pageToken);
+        return { items: page.events.map(event => ({ calendar_id: 'primary', event_id: event.id, etag: event.etag ?? '', title: event.title, starts_at: event.start || null, ends_at: event.end || null, cancelled: event.status === 'cancelled' })), next: page.next_page_token };
+      },
+    };
+    const runtime: OwnerRuntime = { oneLoop, backfill, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;
