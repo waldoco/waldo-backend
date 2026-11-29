@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviceDayArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, whatsNewSinceArgsSchema } from './deep-reads';
+import { requestPhoneSyncArgsSchema, deviceDayArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, whatsNewSinceArgsSchema } from './deep-reads';
 
 describe('deep read args', () => {
   it('whats_new_since: defaults, narrows by kind, rejects bad input', () => {
@@ -27,5 +27,11 @@ describe('deep read args', () => {
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: [] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['mood'] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: Array(9).fill('hrv') }).success).toBe(false);
+  });
+  it('request_phone_sync: known topics and a reason', () => {
+    expect(requestPhoneSyncArgsSchema.safeParse({ topics: ['health'], reason: 'owner asked about last night' }).success).toBe(true);
+    expect(requestPhoneSyncArgsSchema.safeParse({ topics: [], reason: 'x' }).success).toBe(false);
+    expect(requestPhoneSyncArgsSchema.safeParse({ topics: ['mail'], reason: 'x' }).success).toBe(false);
+    expect(requestPhoneSyncArgsSchema.safeParse({ topics: ['health'] }).success).toBe(false);
   });
 });

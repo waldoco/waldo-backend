@@ -757,6 +757,8 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
       return transaction(() => {
         const old = sql.exec<Claim>("SELECT * FROM claims WHERE id = ? AND status = 'active'", id).one();
         if (!old) return false;
+        // The owner's entry is the owner's: only the owner's own correction replaces it, never Waldo's inference.
+        if (old.origin === 'owner' && claim.origin !== 'owner') return false;
         // A prior independent mention may already have created the replacement. Do not
         // retire one row only to insert a second active copy of that same fact.
         // Same fact already active. Only an owner-origin, stated row (origin 'owner' is written by the grounding gate) means the owner's change is already

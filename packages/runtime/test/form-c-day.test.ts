@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formCInputOf, formDay } from '../src/health/scores/form-c-day';
+import { formView } from '../src/health/scores/form-view';
+import { appFormViewV1Schema } from '../../contracts/src/app/screens';
 import type { DayRecord, HourlyBucket } from '../src/health/scores/types';
 
 // form.v11 from synthetic days. Every value is synthetic.
@@ -39,5 +41,35 @@ describe('form.v11 from the owner\'s days', () => {
   it('reads HRV against the same method only', () => {
     const mixed = day(0, 18, () => ({ hrvReadings: [{ value: 30, method: 'sdnn' }] }));
     expect(formCInputOf({ today: mixed, earlier, sleepNeedMinutes: null, asOf: at(TARGET, 17), feel: null, debtBuilding: false }).strain).toMatchObject({ hrvZ: null });
+  });
+});
+
+describe('the Form screen day view', () => {
+  const now = Date.parse(at(TARGET, 10));
+  const view = (today: DayRecord, busy: readonly { start: number; end: number }[] | null = [{ start: Date.parse(at(TARGET, 14)), end: Date.parse(at(TARGET, 15)) + 1_800_000 }]) =>
+    formView({ today, earlier, sleepNeedMinutes: null, asOf: at(TARGET, 10), feel: null, debtBuilding: false, now, busy, syncedAt: now - 60_000 });
+  it('gives Form now, a curve to the usual bedtime, peak and trough windows and Weight, in the served shape', () => {
+    const out = view(day(0, 10));
+    expect(appFormViewV1Schema.safeParse(out).success).toBe(true);
+    expect(out.form).not.toBeNull();
+    expect(out.curve[0]).toEqual({ at: now, value: out.form });
+    expect(out.curve.at(-1)!.at).toBeLessThanOrEqual(Date.parse(at(TARGET, 22)));
+    expect(out.windows.map(w => w.kind)).toEqual(['peak', 'trough', 'peak']);
+    expect(out.weight_by_hour.find(point => point.at === Date.parse(at(TARGET, 14)))?.value).toBe(100);
+    expect(out.weight_by_hour.find(point => point.at === Date.parse(at(TARGET, 15)))?.value).toBe(50);
+  });
+  it('a stale day has no Form and no curve, Weight still beside it, and an unread calendar has no Weight', () => {
+    const out = view(day(0, 3), null);
+    expect(appFormViewV1Schema.safeParse(out).success).toBe(true);
+    expect(out).toMatchObject({ form: null, curve: [], windows: [], weight_by_hour: [] });
+  });
+});
+
+
+describe('days for the Form screen from a series read', () => {
+  it('refuses a series it cannot read and one with no readings', async () => {
+    const { daysFromSeries } = await import('../src/health/producer');
+    expect(daysFromSeries({ nonsense: true }, 'UTC')).toBeNull();
+    expect(daysFromSeries({ read_at: '2026-03-20T10:00:00Z', sources: [] }, 'UTC')).toBeNull();
   });
 });

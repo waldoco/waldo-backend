@@ -1,7 +1,8 @@
 import {
-  deviceDayArgsSchema, EXTERNAL_SOURCE_TAINT, getHealthBaselinesArgsSchema, personViewArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, whatsNewSinceArgsSchema,
-  type DeviceDayArgs, type GetHealthBaselinesArgs, type PersonViewArgs, type ToolHandler, type ToolName, type WhatsNewSinceArgs,
+  deviceDayArgsSchema, EXTERNAL_SOURCE_TAINT, requestPhoneSyncArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, whatsNewSinceArgsSchema,
+  type DeviceDayArgs, type RequestPhoneSyncArgs, type GetHealthBaselinesArgs, type PersonViewArgs, type ToolHandler, type ToolName, type WhatsNewSinceArgs,
 } from '@waldo/contracts';
+import type { AppSyncTopicV1 } from '../../../../contracts/src/app/sync';
 import type { InboxPort } from '../../inbox/store';
 import { deviceDay, personView, whatsNewSince } from '../../inbox/views';
 import type { ToolDispatcherContext } from '../dispatcher';
@@ -43,3 +44,12 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
   };
   return [whatsNew, person, device, baselines] as never;
 };
+
+// The phone sync port (output/live-sync.ts phoneSyncPort): socket when the app is open, else a coalesced silent push; rate-limited.
+export type PhoneSync = Readonly<{ request(topics: readonly AppSyncTopicV1[]): Promise<string> }>;
+export const requestPhoneSyncHandler = (sync: PhoneSync): ToolHandler<RequestPhoneSyncArgs, unknown, ToolDispatcherContext> => ({
+  name: 'request_phone_sync',
+  description: "Ask the owner's phone to send what it holds now for some topics (health, today, form...), when a fact you need looks stale. It answers how the ask went (socket, push, coalesced, none, rate_limited); new data arrives later as facts, never in this result.",
+  schema: requestPhoneSyncArgsSchema, trigger_allowlist: allowlist('request_phone_sync'), autonomy_gated: false,
+  async handle(args) { return { ok: true, data: { route: await sync.request(args.topics) }, source_taint: null }; },
+});

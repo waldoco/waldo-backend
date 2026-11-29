@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { appSyncTopicV1Schema } from '../../app/sync';
 import { healthReadSignalSchema } from './reads';
 
 // Deep reads over what already arrived: the inbox (every fact Waldo was told, in arrival order) and the owner's health
@@ -22,3 +23,9 @@ export type DeviceDayArgs = z.infer<typeof deviceDayArgsSchema>;
 
 export const getHealthBaselinesArgsSchema = z.strictObject({ signals: z.array(healthReadSignalSchema).min(1).max(8) });
 export type GetHealthBaselinesArgs = z.infer<typeof getHealthBaselinesArgsSchema>;
+
+export const requestPhoneSyncArgsSchema = z.strictObject({
+  topics: z.array(appSyncTopicV1Schema).min(1).max(5),
+  reason: z.string().trim().min(1).max(200),
+});
+export type RequestPhoneSyncArgs = z.infer<typeof requestPhoneSyncArgsSchema>;
