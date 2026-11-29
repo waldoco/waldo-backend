@@ -112,3 +112,37 @@ Flags found in source to resolve in the build (owner's go needed for any staging
 - The removed volume setting is still read in prep, check-backs and the outbox.
 - Three switches are never read: `EVENT_PUSH_PER_DAY`, `PROACTIVE_INTERRUPTS_PER_DAY`, `PROACTIVE_GAP_MIN`.
 - 57 of 152 staging switches gate the 26 entry paths; the old path keeps them until retirement.
+
+## The Claude Code pattern: the owner can always talk to Waldo (decision 1, binding)
+
+- B: One brain run at a time per owner in `OwnerDO`; it is the only writer of memory, chats and approvals.
+- B: The brain never does long work inside its own run. Research, reading many mails, drafting, backfills and reviews are handed to a task worker (`TaskWorkerDO`) or a Workflow, and the brain run ends at once, saying what it started.
+- B/C: The owner's chat keeps going while that work runs, on every surface, exactly as Claude Code lets the user talk while a background agent works. A worker's result lands in the inbox as a fact; the brain picks it up on its next run and tells the owner, like "the background task finished".
+- B: An owner message never waits behind Waldo's own background thinking: during a wake it fences the wake at its next safe point and goes first; during a chat turn it joins that turn.
+- B: Workers hold no memory and have no send or approve tools; they return results or proposals, and the brain applies each once. The owner can ask what is running and stop it.
+- B: Today only owner chat uses workers (`start_task`, `WALDO_ASYNC_TOOLS` on in staging); wakes, Brief, triage, prep and check-backs run inside `OwnerDO` and block chat. Moving all of them out is part of workstream B.
+
+## Cloudflare feature set for the harness (decisions 8, 12-15, binding)
+
+Adopt now:
+- A: Queues for every webhook (Gmail, Calendar, WhatsApp, iMessage, app sync), at-least-once, dedupe key from the provider, dead-letter queue with its own consumer and alert on every queue, batching per owner.
+- A/B: Workflows for long fixed pipelines (mail/calendar 15-day backfill, deep health backfill, weekly spot review); instance ID from owner + job + window as the idempotency key; `step.sleep` and `waitForEvent` for long waits; results go to the brain as proposals.
+- B: Durable Objects: one alarm per object, so one job table with a self-re-arming alarm; every handler safe to run twice; re-arm after failures (alarms stop after 6 retries).
+- B: `TaskWorkerDO` for model work in the background (existing; 5 profiles: reader, errand, web, private, code-disabled).
+- C: Hibernatable WebSockets on the owner's Durable Object for the live app channel, plus APNs/FCM silent push when the app is closed.
+- A: Email Workers for inbound email to Waldo.
+- A: Cron Triggers only as a fallback sweeper that restarts owners whose alarm died.
+- A/B: DO SQLite FTS5 for search over mail facts, notes and the life model.
+- Existing and kept: R2 for artifacts, Browser Rendering for errands.
+- A: Observability: one trace ID from webhook to brain to delivery; alerts on queue backlog, DLQ depth and watch expiry. Workers Analytics Engine for bounded counters only, no health values, if verified.
+
+Later:
+- Vectorize (owner-ID metadata filter, not namespace per user; 50k namespace cap), when evals show keyword search misses.
+- AI Gateway (provider fallback, per-owner cost), when off direct-API credits.
+- Containers / Sandbox for the code worker profile.
+- Hyperdrive for Supabase reads, if health-plane reads are slow.
+
+Not adopted:
+- The Agents SDK as a base class: it would add a second brain. Copy its scheduler design and state-sync idea only.
+
+Verify each limit against current Cloudflare docs before relying on it; the research pass fetched them on 29 Nov 2026.
