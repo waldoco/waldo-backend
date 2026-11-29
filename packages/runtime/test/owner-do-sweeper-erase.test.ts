@@ -7,7 +7,8 @@ const message = { v: 1 as const, trace_id: 'trace-0001', do_name: 'x', source: '
 describe('owner object: sweeper poke and erased-owner ingress', () => {
   it('ensureAlarm arms a dead alarm once and leaves an empty object alone', async () => {
     const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName('sweep-owner'));
-    await runInDurableObject(stub, async (instance: OwnerDO, state) => {
+    await runInDurableObject(stub, async (raw, state) => {
+      const instance = raw as unknown as OwnerDO;
       expect(await instance.ensureAlarm()).toBe('no_owner');
       expect(await state.storage.getAlarm()).toBeNull();
       state.storage.kv.put('do_name', 'sweep-owner');
@@ -19,7 +20,8 @@ describe('owner object: sweeper poke and erased-owner ingress', () => {
   });
   it('appendIngress drops messages for an erased owner and refuses to guess for a live one', async () => {
     const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName('erased-owner'));
-    await runInDurableObject(stub, async (instance: OwnerDO, state) => {
+    await runInDurableObject(stub, async (raw, state) => {
+      const instance = raw as unknown as OwnerDO;
       expect(await instance.appendIngress([message])).toEqual({ state: 'refused', reason: 'erased', dropped: 1 });
       state.storage.kv.put('do_name', 'erased-owner');
       await expect(instance.appendIngress([message])).rejects.toThrow(/no fact converter/);

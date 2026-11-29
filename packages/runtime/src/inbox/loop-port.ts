@@ -11,6 +11,7 @@ const loopFact = (fact: InboxFact | UnreadableFact): LoopInboxFact => {
   const body = fact.body;
   if (body === null) return { id, at, kind: 'other', source: 'inbox', summary: 'A stored event this build cannot read.' };
   switch (body.kind) {
+    case 'mail_state': return { id, at, kind: 'mail', source: body.account, summary: `Owner ${body.change === 'read' ? 'read' : body.change === 'archived' ? 'archived' : 'starred'} a mail`, read_with: `read_mail_thread ${body.thread_id}` };
     case 'mail': return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`, read_with: `read_mail_thread ${body.thread_id}`, external: true };
     case 'calendar': return { id, at, kind: 'calendar', source: body.account, summary: `Calendar ${body.change}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}`, read_with: `get_calendar ${body.event_id}` };
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };

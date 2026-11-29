@@ -265,7 +265,8 @@ export type MailDelta = Readonly<{ state: 'delta'; history_id: string; added: re
 // One page of new mail for the inbox: every message added since the cursor, on any label but those in NOT_A_MAIL_FACT. Nothing is capped: next_page_token continues the same history read, and
 // history_id is the cursor once the last page is read. A cursor Google no longer knows is rebased; the sweep covers the gap.
 export type MailFactItem = MailItem & Readonly<{ labels: readonly string[]; history_id: string }>;
-export type MailFactsPage = Readonly<{ state: 'page'; items: readonly MailFactItem[]; next_page_token: string | null; history_id: string }>
+export type MailStateItem = MailLabelChange & Readonly<{ history_id: string }>;
+export type MailFactsPage = Readonly<{ state: 'page'; items: readonly MailFactItem[]; states: readonly MailStateItem[]; next_page_token: string | null; history_id: string }>
   | Readonly<{ state: 'rebased'; history_id: string }>;
 // What changed on one calendar since a sync token, in no time window. A recurring series is one change, its exceptions are
 // their own. An invalid token is re-based from the window start with no changes; a baseline past the page cap gives up.
@@ -383,6 +384,7 @@ export type GoogleTaskPatch = GoogleTaskChanges & Readonly<{ status?: 'todo' | '
 const validPageLimit = (value: number, max: number) => Number.isSafeInteger(value) && value >= 1 && value <= max;
 
 // The edge imports this file, so the shape is checked here by hand; the tool checks it again against the contract.
+export type GoogleContactEntry = Readonly<{ resource_name: string; name: string; emails: readonly string[]; phones: readonly string[]; organisation?: string }>;
 export type ContactMatch = Readonly<{ name: string | null; emails: readonly string[]; source: 'contacts' | 'other_contacts' }>;
 // One row per person, saved contacts first; a person already listed by an address is not repeated.
 // One row per person as Google lists them, saved contacts first, with every address the person has. The Worker applies
@@ -485,13 +487,15 @@ export type GoogleClient = Readonly<{
   readThread(threadId: string, limit: number): Promise<readonly ThreadMessage[]>;
   threadPage?(threadId: string, limit: number, cursor?: string, read?: ThreadRead): Promise<Readonly<{messages: readonly ThreadMessage[]; cursor: string | null}>>;
   searchContacts?(query: string, limit: number): Promise<readonly ContactMatch[]>;
+  // The owner's saved Google contacts, a page at a time, for seeding People.
+  contactsPage?(pageToken?: string): Promise<Readonly<{ contacts: readonly GoogleContactEntry[]; next: string | null }>>;
   tasks(status: TaskStatusFilter, limit: number): Promise<readonly TaskItem[]>;
 }>;
 
 // Single source for the connector-proxy allowlist: the runtime's vault client and the Supabase
 // connector-proxy Edge Function both build from this list, so a method added to GoogleClient but
 // missed here fails `satisfies` / the parity test instead of breaking live calls on Vault installs.
-export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts'] as const satisfies readonly (keyof GoogleClient)[];
+export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts','contactsPage'] as const satisfies readonly (keyof GoogleClient)[];
 export type GoogleMethod = (typeof GOOGLE_METHODS)[number];
 
 const b64urlDecode = (data: string): string => {
@@ -948,6 +952,21 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       await call(url, { method: 'DELETE', headers: match(etag) });
     },
     restoreEvent: async (id, etag, operationMarker, options) => send(events(options?.calendarId, id, { sendUpdates: options?.sendUpdates }), 'PATCH', { status: 'confirmed', ...calendarMarker(operationMarker) }, etag),
+    async contactsPage(pageToken) {
+      if (pageToken !== undefined && !validProviderToken(pageToken)) throw new Error('invalid contacts page request');
+      const url = `https://people.googleapis.com/v1/people/me/connections?${new URLSearchParams({ personFields: 'names,emailAddresses,phoneNumbers,organizations', pageSize: '200', ...(pageToken ? { pageToken } : {}) })}`;
+      const data = await call(url, { signal: AbortSignal.timeout(15_000) }) as { connections?: unknown; nextPageToken?: unknown };
+      const values = (list: unknown, key: string) => Array.isArray(list) ? list.flatMap(entry => entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>)[key] === 'string' ? [String((entry as Record<string, unknown>)[key])] : []) : [];
+      const contacts = (Array.isArray(data.connections) ? data.connections : []).flatMap((person: Record<string, unknown>) => {
+        if (!person || typeof person.resourceName !== 'string') return [];
+        const name = values(person.names, 'displayName')[0] ?? '';
+        const emails = values(person.emailAddresses, 'value').slice(0, 10), phones = values(person.phoneNumbers, 'value').slice(0, 10);
+        if (!name && !emails.length) return [];
+        const organisation = values(person.organizations, 'name')[0];
+        return [{ resource_name: person.resourceName, name: name || emails[0]!, emails, phones, ...(organisation ? { organisation } : {}) }];
+      });
+      return { contacts, next: validProviderToken(data.nextPageToken) ? data.nextPageToken as string : null };
+    },
     async searchContacts(query, limit) {
       if (typeof query !== 'string' || !query || query.length > 100 || !validPageLimit(limit, 10)) throw new Error('invalid contacts search');
       // Google asks for an empty-query request before each search so the contact cache is current.
@@ -1092,7 +1111,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
     async mailFactsPage(startHistoryId, pageToken) {
       if (!/^\d{1,30}$/.test(startHistoryId) || (pageToken !== undefined && !validProviderToken(pageToken))) throw new Error('invalid Gmail history request');
       const url = new URL('https://gmail.googleapis.com/gmail/v1/users/me/history');
-      url.search = new URLSearchParams([['startHistoryId', startHistoryId], ['maxResults', '100'], ['historyTypes', 'messageAdded'], ...(pageToken ? [['pageToken', pageToken] as [string, string]] : [])]).toString();
+      url.search = new URLSearchParams([['startHistoryId', startHistoryId], ['maxResults', '100'], ...DELTA_HISTORY_TYPES.map((type): [string, string] => ['historyTypes', type]), ...(pageToken ? [['pageToken', pageToken] as [string, string]] : [])]).toString();
       let data: Record<string, unknown>;
       try { data = await call(url.toString(), { signal: AbortSignal.timeout(30_000) }); } catch (error) {
         if (!(error instanceof GoogleError) || error.status !== 404 || pageToken) throw error;
@@ -1116,7 +1135,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
         return { id: message.id, thread_id: found.threadId ?? message.threadId, from: header('From'), subject: header('Subject'), snippet: found.snippet ?? '', at: new Date(Number(found.internalDate ?? 0)).toISOString(), labels, history_id };
       }))).filter((item): item is MailFactItem => item !== null));
       // A message moved to spam or trash between the history record and this read is left out too.
-      return { state: 'page', items: items.filter(item => !item.labels.some(label => NOT_A_MAIL_FACT.includes(label))), next_page_token: (data.nextPageToken as string | undefined) ?? null, history_id: data.historyId };
+      return { state: 'page', items: items.filter(item => !item.labels.some(label => NOT_A_MAIL_FACT.includes(label))), states: mailStatesOf((data.history ?? []) as HistoryRecordWithId[]), next_page_token: (data.nextPageToken as string | undefined) ?? null, history_id: data.historyId };
     },
     async calendarDelta(calendarId, syncToken, from) {
       if (!validGoogleId(calendarId) || (syncToken !== null && !validProviderToken(syncToken)) || !Number.isSafeInteger(from)) throw new Error('invalid Calendar delta request');
@@ -1329,6 +1348,11 @@ export const newMailOf = (records: readonly HistoryRecordWithId[]): readonly Rea
   }
   return [...added.values()];
 };
+// What the owner did with messages, each with the history record it came from (read, archived, starred).
+export const mailStatesOf = (records: readonly HistoryRecordWithId[]): readonly MailStateItem[] => records.flatMap(record => {
+  const at = typeof record.id === 'string' && /^\d{1,30}$/.test(record.id) ? record.id : '0';
+  return historyChanges([record]).labels.map(change => ({ ...change, history_id: at }));
+});
 // Label changes say what the owner did with a message: read it, archived it, starred it.
 const historyChanges = (records: readonly GmailHistoryRecord[]): Readonly<{ added: readonly HistoryMessage[]; labels: readonly MailLabelChange[] }> => {
   const added = new Map<string, HistoryMessage>();
