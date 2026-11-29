@@ -1,0 +1,100 @@
+import { appKnowsEditRequestV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
+import { appRunningPageV1Schema, appRunningStopRequestV1Schema } from '../../../contracts/src/app/activity';
+import type { SourceProgress } from '../inbox/onboarding';
+import type { Claim } from '../memory/claims';
+import { setByOwner } from '../memory/life-view';
+import type { OwnerSkills } from '../skills/owner-skills';
+import type { JobRow } from '../tasks/jobs';
+import { isMachine, taskBrief } from '../tasks/jobs';
+import { endpointLimit } from './endpoint-limits';
+import type { ToldTodayStore } from './told-today';
+
+// The rebuild's app screens over the stores other lanes own: background work (the job book), the life model (claims), the owner's
+// skills and onboarding progress (the inbox). Reads are served here; a change to the life model is the brain's to apply (it is the
+// only writer), so a "What Waldo knows" edit is told as the owner's words and wakes the loop. The owner edits their own skills directly.
+export const APP_RUNNING_PATH = '/app/v1/running';
+export const APP_RUNNING_STOP_PATH = '/app/v1/running/stop';
+export const APP_KNOWS_PATH = '/app/v1/knows';
+export const APP_KNOWS_EDIT_PATH = '/app/v1/knows/edit';
+export const APP_SKILLS_PATH = '/app/v1/skills';
+export const APP_SKILLS_EDIT_PATH = '/app/v1/skills/edit';
+export const APP_ONBOARDING_PROGRESS_PATH = '/app/v1/onboarding/progress';
+export const SCREEN_APP_PATHS: readonly string[] = [APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH];
+
+export type ScreenPorts = Readonly<{
+  jobs(): Readonly<{ open(): readonly JobRow[]; cancel(id: string, reason: 'owner'): boolean }>;
+  claims(): readonly Claim[];
+  skills(): OwnerSkills;
+  onboarding(): readonly SourceProgress[];
+  told(): ToldTodayStore;
+  kv: Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
+  wakeLoop(): void;
+  now(): number;
+}>;
+
+const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+const read = async (request: Request): Promise<unknown> => { try { return await request.json(); } catch { return undefined; } };
+const STATE = { queued: 'queued', running: 'running', awaiting_owner: 'waiting_on_owner', reported: 'running' } as const;
+const KIND: Readonly<Record<string, 'profile' | 'projects' | 'spots' | 'constellation' | 'health'>> = {
+  fact: 'profile', preference: 'profile', routine: 'profile', goal: 'projects', followup: 'projects', health: 'health', event: 'spots', observation: 'spots', pattern: 'constellation',
+};
+const ONBOARDING = { health: 'health_history', mail: 'mail', calendar: 'calendar', lookup: 'look_up', contacts: 'contacts', memory_import: 'memory_import' } as const;
+const time = (iso: string | null | undefined, fallback: number) => { const at = iso ? Date.parse(iso) : NaN; return Number.isFinite(at) ? at : fallback; };
+
+export const runningPage = (rows: readonly JobRow[]) => appRunningPageV1Schema.parse({ items: rows
+  .filter(row => row.kind === 'task' && !isMachine(row) && row.status in STATE).slice(0, 20)
+  .map(row => { const brief = taskBrief(row); return { id: row.id, title: brief.outside_text ? 'A background task' : (brief.title.slice(0, 200) || 'A background task'),
+    started_at: row.created_at, state: STATE[row.status as keyof typeof STATE], progress: null, stoppable: true }; }) });
+
+export const knowsPage = (claims: readonly Claim[], now: number) => appKnowsPageV1Schema.parse({ next_cursor: null, entries: claims
+  .filter(claim => KIND[claim.kind] !== undefined).slice(0, 200)
+  .map(claim => ({ id: String(claim.id), kind: KIND[claim.kind]!, department: null, claim: claim.text.slice(0, 2_000) || '(empty)', evidence: [], confidence: null,
+    last_checked: time(claim.last_seen_at, now), status: claim.retired_at ? 'retired' : 'active', set_by: setByOwner(claim) ? 'owner' : 'waldo', revisions: null })) });
+
+export const onboardingPage = (rows: readonly SourceProgress[]) => appOnboardingProgressV1Schema.parse({ sources: rows
+  .flatMap(row => row.source in ONBOARDING ? [{ source: ONBOARDING[row.source as keyof typeof ONBOARDING], state: row.state, read: row.items, total: null }] : []) });
+
+export const screenRoute = async (ports: ScreenPorts, request: Request, path: string): Promise<Response | null> => {
+  if (!SCREEN_APP_PATHS.includes(path)) return null;
+  const get = request.method === 'GET', post = request.method === 'POST';
+  const limited = (endpoint: Parameters<typeof endpointLimit>[1]) => {
+    const verdict = endpointLimit(ports.kv, endpoint, ports.now());
+    return verdict.ok ? null : Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': String(verdict.retryAfterS), 'cache-control': 'no-store' } });
+  };
+  if (path === APP_RUNNING_PATH && get) return answer(runningPage(ports.jobs().open()));
+  if (path === APP_KNOWS_PATH && get) return answer(knowsPage(ports.claims(), ports.now()));
+  if (path === APP_ONBOARDING_PROGRESS_PATH && get) return answer(onboardingPage(ports.onboarding()));
+  if (path === APP_SKILLS_PATH && get) return answer(appSkillsPageV1Schema.parse({ skills: ports.skills().all().filter(skill => !skill.retired).slice(0, 100).map(skill => ({
+    name: skill.name, title: skill.summary.slice(0, 120), body: skill.body, provenance: skill.set_by === 'owner' ? 'user' : 'agent_authored', editable: true,
+    proposed: skill.proposal ? { body: skill.proposal, why: 'Waldo proposed this edit.', at: ports.now() } : null, updated_at: ports.now() })) }));
+  if (!post) return answer({ error: 'method' }, 405);
+  if (path === APP_RUNNING_STOP_PATH) {
+    const refused = limited('running_stop'); if (refused) return refused;
+    const parsed = appRunningStopRequestV1Schema.safeParse(await read(request));
+    if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+    const row = ports.jobs().open().find(job => job.id === parsed.data.id && job.kind === 'task' && !isMachine(job));
+    if (!row) return answer({ state: 'not_found' });
+    return answer({ state: ports.jobs().cancel(row.id, 'owner') ? 'stopping' : 'already_finished' });
+  }
+  if (path === APP_KNOWS_EDIT_PATH) {
+    const refused = limited('card_action'); if (refused) return refused;
+    const parsed = appKnowsEditRequestV1Schema.safeParse(await read(request));
+    if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+    const edit = parsed.data;
+    const words = edit.action === 'correct' ? `Correct what you know (spot ${edit.id}) to: ${edit.claim}`
+      : edit.action === 'confirm' ? `That is right (spot ${edit.id}).` : edit.action === 'retire' ? `That is no longer true; retire it (spot ${edit.id}).`
+        : edit.action === 'undo_revision' ? `Undo your revision ${edit.revision} of spot ${edit.id}.` : `Add to what you know (${edit.kind}): ${edit.claim}`;
+    ports.told().recordOwner({ id: `knows-edit:${edit.request_id}`, at: ports.now(), surface: 'app', kind: 'edit', text: words });
+    ports.wakeLoop();
+    return answer({ state: 'accepted' }, 202);
+  }
+  const refused = limited('card_action'); if (refused) return refused;
+  const parsed = appSkillEditRequestV1Schema.safeParse(await read(request));
+  if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+  const skills = ports.skills(), edit = parsed.data;
+  if (edit.action === 'reject_proposal') return answer({ state: skills.drop(edit.name) ? 'rejected' : 'not_found' });
+  if (edit.action === 'accept_proposal') { const result = skills.accept(edit.name); return answer({ state: result.ok ? 'accepted' : result.reason }); }
+  const current = skills.load(edit.name);
+  const result = skills.write(edit.name, current?.summary ?? edit.name, edit.body, 'owner');
+  return answer({ state: result.ok ? 'saved' : result.reason });
+};

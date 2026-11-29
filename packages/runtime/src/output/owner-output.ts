@@ -10,6 +10,8 @@ import { ingressReactionEntry, undoEntry } from './feedback-ingress';
 import { LIVE_SYNC_TAG, liveSync, silentSyncPush, type SilentPushDeps } from './live-sync';
 import { toldFromDelivered } from './outbox-told';
 import { answerQuestion, ownerQuestions } from './questions';
+import { screenRoute, type ScreenPorts } from './screen-routes';
+import type { InboxPort } from '../inbox/store';
 import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
 
 // Lane C inside the owner object, under ONE_LOOP: the one place OwnerDO calls for told-today writes, the app's output routes and
@@ -29,6 +31,10 @@ export type OwnerOutputHost = Readonly<{
   // The loop reads told-today each run; an answer or reply wakes it so it runs with the owner's words.
   wakeLoop(): void;
   now(): number;
+  // Puts the one coalesced silent push in the owner's job table (schedule) at its due time; its run calls flushPush.
+  schedulePush(at: number): Promise<void>;
+  // The stores the screen routes read (job book, claims, skills, onboarding inbox).
+  screens: Omit<ScreenPorts, 'told' | 'kv' | 'wakeLoop' | 'now'>;
 }>;
 
 const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -45,28 +51,50 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     const verdict = endpointLimit(kv, endpoint, host.now());
     return verdict.ok ? null : Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': String(verdict.retryAfterS), 'cache-control': 'no-store' } });
   };
+  const requestSync = async (topics: readonly AppSyncTopicV1[]) => {
+    const live = sync(), route = await live.requestSync(topics), due = live.pendingDueAt();
+    if (route === 'coalesced' && due !== null) await host.schedulePush(due);
+    return route;
+  };
   const body = async (request: Request): Promise<unknown> => { try { return await request.json(); } catch { return undefined; } };
   return {
     // The outbox settled a record: a delivered one becomes a told row, and the open app is asked to re-read its activity.
     settled(record: FinalRecord, surface: string | null): void {
       const entry = toldFromDelivered(record, toldSurface(surface));
-      if (entry && told().recordWaldo(entry)) host.ctx.waitUntil(sync().requestSync(['activity']).catch(() => undefined));
+      if (entry && told().recordWaldo(entry)) host.ctx.waitUntil(requestSync(['activity', 'chat']).catch(() => undefined));
     },
     // A message written straight into the app chat; its app message id is the provider id a thumb names.
     appWritten(id: string, text: string, at: number): void {
-      told().recordWaldo({ id: `app:${id}`, at, surface: 'app', kind: 'said', text, providerIds: [id] });
+      if (told().recordWaldo({ id: `app:${id}`, at, surface: 'app', kind: 'said', text, providerIds: [id] })) host.ctx.waitUntil(requestSync(['chat', 'activity']).catch(() => undefined));
     },
     reaction(reaction: Parameters<typeof ingressReactionEntry>[0]): void { told().recordOwner(ingressReactionEntry(reaction)); },
     appRated(messageId: string, rating: 'up' | 'down' | null): void {
       const at = host.now();
       told().recordOwner({ id: `app:rating:${messageId}:${at}`, at, surface: 'app', kind: 'reaction', text: rating === 'up' ? '👍' : rating === 'down' ? '👎' : 'took back their reaction', refersTo: { providerId: messageId } });
     },
-    requestSync: (topics: readonly AppSyncTopicV1[]) => sync().requestSync(topics),
+    requestSync,
+    // The schedule row's run: the coalesced push goes now.
+    flushPush: () => sync().flush(),
+    // The inbox every writer appends to, seen by lane C: a reaction fact becomes the owner's feedback on the message it names.
+    observed(inbox: InboxPort): InboxPort {
+      return { ...inbox, append(input) {
+        const result = inbox.append(input);
+        // New body data makes the app's health and Form views stale.
+        if (result.state === 'inserted' && input.body.kind === 'health_landed') host.ctx.waitUntil(requestSync(['health', 'form']).catch(() => undefined));
+        if (result.state === 'inserted' && input.body.kind === 'reaction') {
+          const body = input.body;
+          told().recordOwner({ id: `fact:${input.dedupe_key}`, at: input.occurred_at, surface: body.surface, kind: 'reaction',
+            text: body.removed ? 'took back their reaction' : body.emoji, refersTo: { providerId: body.target_id } });
+        }
+        return result;
+      } };
+    },
     // The alarm pass: a coalesced silent push that is due goes now; told rows and answered questions past their keep go.
     async tick(): Promise<number | null> {
       const live = sync();
       const due = live.pendingDueAt();
       if (due !== null && due <= host.now()) await live.flush();
+      else if (due !== null) await host.schedulePush(due);
       if (tableExists(sql, 'told_today')) told().prune(host.now());
       if (tableExists(sql, 'owner_questions')) ownerQuestions(sql).prune(host.now());
       return live.pendingDueAt();
@@ -75,7 +103,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     webSocketClose: (ws: WebSocket, code: number) => sync().close(ws, code),
     // The app routes OwnerDO's appRoute hands over after it authenticated the session. Null when the path is not one of these.
     async route(request: Request, path: string): Promise<Response | null> {
-      if (!OUTPUT_APP_PATHS.includes(path)) return null;
+      if (!OUTPUT_APP_PATHS.includes(path)) return screenRoute({ ...host.screens, told, kv, wakeLoop: host.wakeLoop, now: host.now }, request, path);
       if (path === APP_SOCKET_PATH) {
         if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return answer({ error: 'upgrade_required' }, 426);
         return limited('sync_connect') ?? sync().connect(request.headers.get(APP_CONTRACT_HEADER));
@@ -130,3 +158,6 @@ export type OwnerOutput = ReturnType<typeof ownerOutput>;
 
 const tableExists = (sql: SqlStorage, name: string): boolean =>
   sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", name).one().n > 0;
+
+// The port lane B's "ask the phone to sync" tool calls (rate-limited, phoneSyncPort): wire as phoneSyncPort(output, kv, now).
+export { phoneSyncPort } from './live-sync';

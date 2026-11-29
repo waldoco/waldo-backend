@@ -1,3 +1,4 @@
+import { enqueueAtEdge, queuedEdge, toBase64, type EdgeQueueEnv } from '../../ingress/edge';
 import { agentMailRoute, type OwnerDirectoryEnv } from '../../identity/owner-directory';
 import type { OwnerDO } from '../owner-do';
 import { AGENT_MAIL_HANDLE } from './handles';
@@ -8,7 +9,7 @@ import { AGENT_MAIL_RAW_MAX, AGENT_MAIL_REFERENCES_MAX, type AgentMailAdmission,
 // which decides whether it is read; this returns once that write is done. Nothing here replies or bounces: a dropped
 // message is accepted and discarded, so a forged sender never gets backscatter.
 
-export type AgentMailEnv = OwnerDirectoryEnv & Readonly<{ AGENT_MAIL_INBOUND?: string; AGENT_MAIL_DOMAIN?: string; OWNER_DO?: DurableObjectNamespace }>;
+export type AgentMailEnv = OwnerDirectoryEnv & EdgeQueueEnv & Readonly<{ AGENT_MAIL_INBOUND?: string; AGENT_MAIL_DOMAIN?: string; OWNER_DO?: DurableObjectNamespace }>;
 // off: the flag or domain is not set. not_routed: another domain, not a handle, or no live handle. oversize: over the
 // inbound limit. unavailable: the directory, the message body or the owner's object could not be read or reached.
 //
@@ -60,6 +61,15 @@ export async function receiveAgentMail(message: InboundEmail, env: AgentMailEnv)
     references: messageIds(headers.get('references')).slice(-AGENT_MAIL_REFERENCES_MAX), from: fromAddresses(headers.get('from')),
     ownerEmail: route.ownerEmail, raw,
   };
+  // ONE_LOOP with the ingress queue: the same delivery through the queue (raw as base64; a large message spills to R2).
+  if (queuedEdge(env)) {
+    const { raw: bytes, ...rest } = delivery;
+    try {
+      await enqueueAtEdge(env, { do_name: route.doName, source: 'inbound_email', dedupe_key: `inbound_email:${handle}:${delivery.messageId ?? crypto.randomUUID()}`,
+        payload: { handle, message_id: delivery.messageId, from: delivery.from[0] ?? '', subject: (headers.get('subject') ?? '').slice(0, 998), first_lines: '', at: Date.now(), delivery: { ...rest, raw_b64: toBase64(bytes) } } });
+    } catch { logged('unavailable'); throw new Error('agent mail queue unavailable'); }
+    return logged('admitted');
+  }
   const owner = env.OWNER_DO.get(env.OWNER_DO.idFromName(route.doName)) as unknown as DurableObjectStub<OwnerDO>;
   let code: AgentMailAdmission | 'not_routed';
   try { code = await owner.admitAgentMail(route.doName, delivery); }

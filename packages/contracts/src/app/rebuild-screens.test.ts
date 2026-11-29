@@ -90,7 +90,7 @@ describe('screen contracts', () => {
   it('What Waldo knows: a health entry names its department; edits', () => {
     const entry = { id: 'c1', kind: 'health', department: 'sleep', claim: 'Sleeps later after late screen time.', evidence: [{ source: 'health', label: 'Sleep onset, last two weeks' }], confidence: 0.6, last_checked: T, status: 'active', set_by: 'waldo', revisions: 2 };
     expect(appKnowsEntryV1Schema.safeParse(entry).success).toBe(true);
-    expect(appKnowsEntryV1Schema.safeParse({ ...entry, department: null }).success).toBe(false);
+    expect(appKnowsEntryV1Schema.safeParse({ ...entry, department: null }).success).toBe(true);
     expect(appKnowsEntryV1Schema.safeParse({ ...entry, kind: 'people' }).success).toBe(false);
     expect(appKnowsEditRequestV1Schema.safeParse({ action: 'correct', id: 'c1', claim: 'Only on weeknights.', request_id: RID }).success).toBe(true);
     expect(appKnowsEditRequestV1Schema.safeParse({ action: 'delete_all', request_id: RID }).success).toBe(false);

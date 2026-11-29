@@ -5,7 +5,7 @@ import { z } from 'zod';
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'task'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
@@ -32,6 +32,15 @@ const mailState = z.object({
   thread_id: id,
   history_id: z.string().regex(/^\d{1,30}$/),
   change: z.enum(['read', 'archived', 'starred']),
+}).strict();
+
+// The owner's reaction (emoji, tapback) on one of Waldo's messages: feedback lane C reads, a fact, not a judgment.
+const reaction = z.object({
+  kind: z.literal('reaction'),
+  surface: z.enum(['whatsapp', 'imessage', 'app']),
+  target_id: id,
+  emoji: text(32),
+  removed: z.boolean().optional(),
 }).strict();
 
 const calendar = z.object({
@@ -97,7 +106,7 @@ const timer = z.object({ kind: z.literal('timer'), timer_id: id, note: text(500)
 // A background task Waldo started ended: its result is read with check_task. The title is the model's own, kept as data.
 const task = z.object({ kind: z.literal('task'), job_id: id, state: z.enum(['finished', 'stopped', 'failed']), title: text(200) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -114,6 +123,7 @@ export type InboxFact = Readonly<{ seq: number; dedupe_key: string; occurred_at:
 // The dedupe key for each provider, so every writer derives it the same way.
 export const inboxDedupeKey = {
   mailState: (account: string, messageId: string, historyId: string, change: string) => `mail_state:${account.toLowerCase()}:${messageId}:${historyId}:${change}`,
+  reaction: (surface: string, reactionId: string) => `reaction:${surface}:${reactionId}`,
   mail: (account: string, messageId: string) => `mail:${account.toLowerCase()}:${messageId}`,
   calendar: (account: string, calendarId: string, eventId: string, etag: string) => `calendar:${account.toLowerCase()}:${calendarId}:${eventId}:${etag}`,
   health: (source: string, day: string, batchId: string) => `health:${source}:${day}:${batchId}`,

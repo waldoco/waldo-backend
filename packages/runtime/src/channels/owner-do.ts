@@ -350,6 +350,8 @@ import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
 import { claimsLifeView } from '../memory/life-view';
 import { inboxStore } from '../inbox/store';
+import { onboardingProgress } from '../inbox/onboarding';
+import { ownerSkills } from '../skills/owner-skills';
 import { eraseOwnerEverywhere } from '../inbox/erase';
 import { eventLog } from '../inbox/event-log';
 import { backfillInstanceId, type CalendarBackfillItem } from '../inbox/backfill';
@@ -2442,7 +2444,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       push: { accessToken: this.env.EXPO_ACCESS_TOKEN, send: fetch, today: () => new Date().toISOString().slice(0, 10),
         targets: async () => { const { call, doName } = this.pushDirectory(); return call('app_push_targets', `app.push.targets.${doName}`, { p_do_name: doName }); },
         retire: target => this.retirePushTarget(target),
-        log: (code, count) => { console.log(JSON.stringify({ hop: 'app_sync_push', code, count })); } } });
+        log: (code, count) => { console.log(JSON.stringify({ hop: 'app_sync_push', code, count })); } },
+      schedulePush: async at => { await new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()).schedule({ id: `app-sync-push:${at}`, kind: 'app_sync_push', payloadRefs: {}, occurrenceAt: at, dueAt: at }); },
+      screens: { jobs: () => this.jobs(), claims: () => claimStore(this.ctx.storage.sql).claims(), skills: () => ownerSkills(this.ctx.storage.sql, Date.now),
+        onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)) } });
   }
   // Only ONE_LOOP's sync route accepts sockets, so with the switch off these never run.
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> { this.output().webSocketMessage(ws, message); }
@@ -3724,7 +3729,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived();
   }
   // ONE_LOOP: the inbox every writer appends to. Each new fact (never a duplicate) wakes the loop through its merge window.
-  private loopInbox() { return inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived()); }); }
+  private loopInbox() { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived()); })); }
   // ONE_LOOP: the batch the ingress consumer and backfill deliver; returns how many were new.
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     if (this.env.ONE_LOOP !== '1') return 0;
@@ -3762,8 +3767,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
       calendarFrom: () => Date.now() - 15 * 86_400_000,
       calendarChannel: (channel, number) => calendarChannelsBook(kv).admit(channel, 'exists', number),
-      ownerMessage: async () => { throw new Error('owner chat on the ingress queue is not wired yet'); },
-      reaction: async (reaction) => { this.output().reaction(reaction); },
+      // Lane A's admissions on the queue: not wired on this merge yet, so such a message fails and the queue retries it.
+      admitWhatsApp: async () => { throw new Error('whatsapp admission on the ingress queue is not wired yet'); },
+      admitIMessageTurn: async () => { throw new Error('iMessage admission on the ingress queue is not wired yet'); },
+      admitAgentMail: async () => { throw new Error('agent mail admission on the ingress queue is not wired yet'); },
+      healthSamples: async () => { throw new Error('health notices on the ingress queue are not wired yet'); },
     });
     return { state: 'applied', ...outcome };
   }
@@ -3959,7 +3967,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         // owner the directory admits; a refusal holds the whole pass, never falling back to Telegram or the fixture owner: a
         // revoked account runs nothing, and an outage asks again without spending attempts.
         let executors = { reminder: fire, heartbeat: beat, dreaming: nightly, pre_activity_spot: briefs, brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), interventionReview),
-          ...(oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await oneLoop.run(entry.payload_refs.id ?? ''); } } : {}) };
+          ...(oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await oneLoop.run(entry.payload_refs.id ?? ''); } } : {}),
+          ...(this.env.ONE_LOOP === '1' ? { app_sync_push: async () => { await this.output().flushPush(); } } : {}) };
         // A paused job's notice goes out from the runtime that ran the jobs, so it lands where their messages do.
         let notices = noticeFailures;
         if (consoleAuth(this.env)) {

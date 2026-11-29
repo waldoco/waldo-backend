@@ -9,13 +9,15 @@ import { ownerOutput, APP_ACTIVITY_PATH, APP_CARD_ANSWER_PATH, APP_CARD_REPLY_PA
 import { askQuestion, ownerQuestions } from '../src/output/questions';
 import { toldToday } from '../src/output/told-today';
 import { ENDPOINT_LIMITS_PER_MINUTE } from '../src/output/endpoint-limits';
+import { ownerSkills } from '../src/skills/owner-skills';
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
 const RID = '6f1c8a4e-1b2d-4c3e-9f80-0a1b2c3d4e5f';
 const inDo = (name: string, work: (state: DurableObjectState) => Promise<void>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_i, state) => work(state));
 const host = (state: DurableObjectState, wakeLoop = vi.fn()) => ownerOutput({ ctx: state, now: () => T, wakeLoop,
-  push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined } });
+  push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
+  schedulePush: async () => undefined, screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => [], skills: () => ownerSkills(state.storage.sql, () => T), onboarding: () => [] } });
 const post = (path: string, body: unknown) => new Request(`https://owner${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 
 describe('a tripped loop breaker holds a message Waldo starts, through the real run lease and outbox', () => {

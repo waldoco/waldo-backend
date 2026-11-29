@@ -22,16 +22,17 @@ export const appFormViewV1Schema = z.strictObject({
   age: appFactAgeV1Schema,
 });
 
-// "What Waldo knows": the life model, one entry per claim, editable by the owner. An owner's correction wins over Waldo's
+// "What Waldo knows": the life model (a health entry names its department when Waldo has filed it under one), one entry per claim, editable by the owner. An owner's correction wins over Waldo's
 // inference and every revision keeps its history (revisions counts them).
 export const appKnowsKindV1Schema = z.enum(['profile', 'people', 'projects', 'spots', 'constellation', 'health']);
 export const appKnowsHealthDepartmentV1Schema = z.enum(['sleep', 'recovery_autonomic', 'load_training', 'circadian_light', 'mind_cognition', 'nutrition_body', 'conditions_goals']);
 export const appKnowsEntryV1Schema = z.strictObject({
   id: z.string().min(1).max(120), kind: appKnowsKindV1Schema, department: appKnowsHealthDepartmentV1Schema.nullable(),
   claim: line(2_000), evidence: z.array(z.strictObject({ source: z.enum(['mail', 'calendar', 'chat', 'health', 'contacts', 'location', 'owner']), label: line(200) })).max(10),
-  confidence: z.number().min(0).max(1), last_checked: epochMsV1Schema, status: z.enum(['active', 'retired', 'disputed']),
-  set_by: z.enum(['waldo', 'owner']), revisions: z.int().min(1),
-}).refine(entry => (entry.kind === 'health') === (entry.department !== null), { error: 'a health entry names its department, others none', path: ['department'] });
+  // null where the store keeps no confidence or revision count for the entry.
+  confidence: z.number().min(0).max(1).nullable(), last_checked: epochMsV1Schema, status: z.enum(['active', 'retired', 'disputed']),
+  set_by: z.enum(['waldo', 'owner']), revisions: z.int().min(1).nullable(),
+}).refine(entry => entry.kind === 'health' || entry.department === null, { error: 'only a health entry names a department', path: ['department'] });
 export const appKnowsPageV1Schema = z.strictObject({ entries: z.array(appKnowsEntryV1Schema).max(200), next_cursor: z.string().max(200).nullable() });
 export const appKnowsEditRequestV1Schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('correct'), id: z.string().min(1).max(120), claim: line(2_000), request_id: z.uuid() }),
