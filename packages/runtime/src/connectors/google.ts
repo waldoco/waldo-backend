@@ -269,10 +269,11 @@ export type MailStateItem = MailLabelChange & Readonly<{ history_id: string }>;
 export type MailFactsPage = Readonly<{ state: 'page'; items: readonly MailFactItem[]; states: readonly MailStateItem[]; next_page_token: string | null; history_id: string }>
   | Readonly<{ state: 'rebased'; history_id: string }>;
 // What changed on one calendar since a sync token, in no time window. A recurring series is one change, its exceptions are
-// their own. An invalid token is re-based from the window start with no changes; a baseline past the page cap gives up.
-export type CalendarDeltaEvent = CalendarChange & Readonly<{ invite?: true; series?: true }>;
+// their own. An invalid token (410) is re-based from the window start, and that full read is returned as resync for the caller
+// to compare with what it already holds; a first baseline returns no events. A baseline past the page cap gives up.
+export type CalendarDeltaEvent = CalendarChange & Readonly<{ invite?: true; series?: true; waldo_block?: 'deep_work' | 'rest' }>;
 export type CalendarDelta = Readonly<{ state: 'delta'; sync_token: string; events: readonly CalendarDeltaEvent[] }>
-  | Readonly<{ state: 'rebased'; sync_token: string }> | Readonly<{ state: 'capped' }>;
+  | Readonly<{ state: 'rebased'; sync_token: string; resync?: readonly CalendarDeltaEvent[] }> | Readonly<{ state: 'capped' }>;
 // A1: a thread-read message carries the decoded body; the list projection (MailItem) stays
 // snippet-only so 'what is new' scans never pull bodies into a turn.
 // body_source says what the body was read from; 'snippet' means only Gmail's preview rendered.
@@ -1155,19 +1156,24 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
         }
         return null;
       };
+      const project = (event: GoogleEvent): CalendarDeltaEvent => {
+        const block = event.extendedProperties?.private?.waldoBlock;
+        return {
+          ...item({ ...event, start: event.start ?? {}, end: event.end ?? {} }), status: event.status ?? 'confirmed', created: event.created ?? '',
+          ...(event.status !== 'cancelled' && event.organizer?.self !== true && event.attendees?.find(a => a.self)?.responseStatus === 'needsAction' ? { invite: true as const } : {}),
+          ...(Array.isArray(event.recurrence) && event.recurrence.length ? { series: true as const } : {}),
+          ...(block === 'deep_work' || block === 'rest' ? { waldo_block: block } : {}),
+        };
+      };
       let found: Awaited<ReturnType<typeof read>>;
       try { found = await read(syncToken); } catch (error) {
         if (!(error instanceof GoogleError) || error.status !== 410 || syncToken === null) throw error;
         const baseline = await read(null);
-        return baseline ? { state: 'rebased', sync_token: baseline.syncToken } : { state: 'capped' };
+        return baseline ? { state: 'rebased', sync_token: baseline.syncToken, resync: baseline.events.map(project) } : { state: 'capped' };
       }
       if (!found) return { state: 'capped' };
       if (syncToken === null) return { state: 'rebased', sync_token: found.syncToken };
-      return { state: 'delta', sync_token: found.syncToken, events: found.events.map((event): CalendarDeltaEvent => ({
-        ...item({ ...event, start: event.start ?? {}, end: event.end ?? {} }), status: event.status ?? 'confirmed', created: event.created ?? '',
-        ...(event.status !== 'cancelled' && event.organizer?.self !== true && event.attendees?.find(a => a.self)?.responseStatus === 'needsAction' ? { invite: true as const } : {}),
-        ...(Array.isArray(event.recurrence) && event.recurrence.length ? { series: true as const } : {}),
-      })) };
+      return { state: 'delta', sync_token: found.syncToken, events: found.events.map(project) };
     },
     // A1: arbitrary Gmail search - the model builds q clauses (from:, subject:, words) and the
     // handler appends after:/before: from the date range. Same metadata projection as newMail.

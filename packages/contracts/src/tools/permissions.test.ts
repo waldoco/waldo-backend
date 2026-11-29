@@ -163,6 +163,7 @@ describe('toolName', () => {
       'device_day',
       'get_health_baselines',
       'query_health',
+      'set_health_baseline',
       'request_phone_sync',
     ]);
   });
@@ -350,6 +351,7 @@ describe('TOOL_PERMISSIONS', () => {
         'device_day',
         'get_health_baselines',
         'query_health',
+        'set_health_baseline',
         'request_phone_sync',
         'show_chart',
         'show_health_chart',

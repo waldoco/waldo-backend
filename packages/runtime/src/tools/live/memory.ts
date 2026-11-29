@@ -1,8 +1,9 @@
-import { PERSON_RINGS, rememberArgsSchema, forgetMemoryArgsSchema, readMemoryArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ToolHandler, type ToolName, type ReadMemoryArgs, type RememberArgs, type ForgetMemoryArgs } from '@waldo/contracts';
+import { PERSON_RINGS, rememberArgsSchema, setHealthBaselineArgsSchema, type SetHealthBaselineArgs, forgetMemoryArgsSchema, readMemoryArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ToolHandler, type ToolName, type ReadMemoryArgs, type RememberArgs, type ForgetMemoryArgs } from '@waldo/contracts';
 import { claimConfidence, evidenceRefsOf, FORGOTTEN, ground, normalizeForGrounding, OUTSIDE_REF, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
 import { carriesTopic, forgettableTopic, hidesTopic } from '../../memory/forget-guard';
 import { NODE_STATEMENT } from '../../memory/node-sources';
 import { HEALTH_MEMORY_RULES } from '../../memory/health-rules';
+import { setHealthBaseline } from '../../memory/health-baselines';
 import { ftsQuery } from '../../channels/episodes';
 import { jobsCarry } from '../../tasks/jobs';
 import { archiveCarries } from '../../history/archive';
@@ -394,6 +395,19 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         return success({ removed_ids: removed, scope_note: args.scope_note, history_swept: swept ? 'topic_literal' : 'saved_wording_only', cleanup: cleaned ? 'done' : 'running',
           scope: `removed from memory and recall now; ${history} ${cleaned ? 'now' : 'in the background, and hidden from Waldo until that finishes'}; not removed: an earlier message that put the fact in other words, and messages already delivered to the owner's chat apps, which Waldo cannot delete; backups expire per retention`,
           reply: `Confirm briefly without repeating the forgotten words; your saved reply shows them as ${FORGOTTEN}. Say what was removed and what was not, from scope.` });
+      } },
+    { ...base('set_health_baseline', 'One health department\'s standing baseline in words: what is usual for the owner and how steady. Replaces your earlier one, keeping history; the owner\'s own stands. Never a reading.'),
+      schema: setHealthBaselineArgsSchema, mutates_state: true,
+      async handle(args: SetHealthBaselineArgs, ctx) {
+        // A baseline is the owner's health in Waldo's words; a run that read outside content may carry someone else's.
+        if (ctx.toolArgSourceTaint === 'external') return fail('This run read outside content (mail, a web page or a connected tool), so it keeps no health baseline from it.');
+        await ready(ctx);
+        const write = () => setHealthBaseline(store, { department: args.department, text: args.text, confidence: args.confidence, confidenceReason: args.confidence_reason, evidence: args.evidence, source: 'Waldo\'s read of the owner\'s health history' }, now());
+        const outcome = ctx.runScope ? ctx.runScope.commit(write) : deps.transaction ? deps.transaction(write) : write();
+        if (outcome.status === 'refused') return fail(outcome.reason === 'reading' ? 'A baseline is in words: no reading, range or average of the owner\'s body. Say "steady", "shorter on Sundays", "lower than their usual".'
+          : outcome.reason === 'health_off' ? 'The owner has turned off keeping health in memory, so no baseline is kept. Use what you read in this turn only.' : 'Unknown health department.');
+        if (outcome.status === 'owner_holds') return success({ ...outcome, note: 'The owner set this department\'s baseline themselves, so it stands. If what you read differs, say so to them rather than replacing it.' });
+        return success(outcome);
       } },
   ];
 };

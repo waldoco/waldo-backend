@@ -48,10 +48,15 @@ const calendar = z.object({
   account: z.string().min(3).max(320),
   calendar_id: id,
   event_id: id,
-  change: z.enum(['created', 'updated', 'cancelled']),
+  // moved: the start or end differs from the event's last fact, whose times ride along as previous_*.
+  change: z.enum(['created', 'updated', 'moved', 'cancelled']),
   title: text(1024),
   starts_at: z.string().max(40).nullable(),
   ends_at: z.string().max(40).nullable(),
+  previous_starts_at: z.string().max(40).nullable().optional(),
+  previous_ends_at: z.string().max(40).nullable().optional(),
+  // A block Waldo placed (its private waldoBlock key on the event), so a change to it can be read as the owner's edit.
+  waldo_block: z.enum(['deep_work', 'rest']).optional(),
   // A kind the provider states (Google eventType: focusTime, outOfOffice, workingLocation) or one the brain set from its
   // own judgment; never inferred from the title by code.
   category: z.enum(['travel', 'training', 'focus', 'out_of_office', 'working_location']).optional(),

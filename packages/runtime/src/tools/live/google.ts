@@ -137,7 +137,7 @@ const accountFix = (email: string, feature: GoogleFeature, failed: Failed): stri
     : failed.connect?.reason === 'reauth_needed' ? `Reconnect ${email}: Google no longer accepts its sign-in.`
       : failed.connect ? `Connect ${email} again.`
         : failed.code === 'transient' ? 'Try this account again.' : failed.fix;
-const NOT_READ = 'An account that was not read is unknown, not empty.';
+export const NOT_READ = 'An account that was not read is unknown, not empty.';
 const ACCOUNT_ERROR_CHARS = 300;
 
 // The first MAX_ACCOUNTS_PER_READ accounts are read at once. Each result keeps its own account receipt, and an account that
