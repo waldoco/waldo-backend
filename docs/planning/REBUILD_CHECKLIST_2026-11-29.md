@@ -1,0 +1,222 @@
+# Rebuild checklist, 29 November 2026
+
+This is the one list for the one-loop rebuild. Each session ticks its own items here in the same commit as the work. The rulings are in [REBUILD_RULINGS_2026-11-29.md](REBUILD_RULINGS_2026-11-29.md): "d7" means decision 7, "FC" the first-constellation section, "CF" the Cloudflare section.
+
+How the status was taken:
+- Read in source at `e7c4b92c5`, which holds all three lanes' work, on 29 Nov at 16:45Z.
+- `[x]` built and read in code, `[~]` partly built, `[ ]` not started, `[?]` not checked yet.
+- Built is not verified. Nothing has been integrated, passed the full wall or run on staging.
+
+**Done means:**
+1. `ONE_LOOP` is on in staging.
+2. The acceptance scenarios pass.
+3. One clean week has passed.
+4. The old path is deleted (section 3).
+
+## Who builds what
+
+| Stream | Owns | Session | Branch |
+| --- | --- | --- | --- |
+| A | Data and ingress | Rebuild A (`local_c38d5c56`) | `claude/rebuild-data-f60491` |
+| B | Loop, reasoning, life model, Form | Rebuild B (`local_39e21389`) | `claude/rebuild-loop-523a28` |
+| C | Output and app sync | Rebuild C (`local_965999a3`) | `claude/rebuild-output-bef594` |
+| D | Integration and cutover | Integration (`local_87e77d4c`) | `claude/rebuild-integration` |
+| E | Retire the old path | Not assigned; starts after the cutover week | new branch from integration |
+| App | Sync client (Ashish), screens (Suyash) | App sessions | waldo-app |
+| Ops | Safety and accounts that block real users | Shivansh and the owner | not a lane |
+
+## 1. Foundation: the always-on loop
+
+Everything in this section must exist before the cutover.
+
+### 1.1 Events in (A)
+
+- [x] A1. Every webhook is verified and queued with the provider's dedupe key. A dead-letter queue has its own consumer (d13).
+- [~] A2. Alerts on queue backlog, dead-letter depth and watch expiry, plus batching per owner (CF). The dead-letter consumer and a counter exist; no alerts were seen.
+- [x] A3. Every mail on every account is a fact; only Spam and Trash are dropped. Gmail push becomes a fact. Mail state is keyed on historyId (d7).
+- [?] A4. A slow mail safety sweep under `ONE_LOOP`. The old sweep stands down.
+- [~] A5. A calendar watch failure logs Google's reason (done). Not verified: that a failed renewal leaves the live channel record in place (d12).
+- [x] A6. Inbound email through Email Workers. WhatsApp, iMessage and app health notices go through the queue.
+- [x] A7. A health fact, with no numbers, when data lands (d6).
+- [x] A8. Backfill Workflow: mail 30 days, calendar 15 days back and 365 ahead, on the cheap-model role (FC 3, d24).
+- [~] A9. Long health history: the migration is written (36 months with consent, 90 without). **Not applied; needs the owner's go.** Update `HEALTH_PLANE_AMENDMENT.md` before the longer retention ships (d6).
+- [x] A10. Contacts and location storage and endpoints, behind `PHONE_CONTEXT` (off). People seeded from contacts.
+- [x] A11. Onboarding facts and progress per source (FC 3, 5).
+- [x] A12. Owner heartbeats and a Cron sweeper that restarts dead alarms. The migration is **not applied**.
+- [~] A13. One trace ID from webhook to brain to delivery (d12). Not traced end to end.
+- [~] A14. Deletion across stores (d12). Inbox and outside storage are done. Not checked: dead-letter queue, Workflow state, R2.
+- [x] A15. Full-text search over the inbox (d14).
+- [ ] A16. A model-use purpose for health in the consent ledger (A with C). Until it exists, the run inventory uses "shared body data lately" as a stand-in.
+
+### 1.2 The run (B)
+
+- [x] B1. One schedule table with a self-re-arming alarm. Brief, Check-in and Close are seeded as a baseline the model can move, skip or add to (d2, d12).
+- [x] B2. A run lease, so one run per owner at a time. Loop breaker at 60 runs an hour, read by delivery (d2).
+- [x] B3. The run context (d3):
+  - standing files;
+  - every new fact, unfiltered, paged at 50;
+  - an inventory naming the tool that reads each thing.
+- [x] B4. Outcomes: speak, act, defer, or silent with a reason, checked by schema. Plus timers (d19).
+- [x] B5. A merge window, so a burst of events makes one wake.
+- [x] B6. Under `ONE_LOOP` the old proactive jobs stand down: the general wake, the heartbeat tick with its sweep, check-backs and prep, the Brief, and the health patrol.
+- [~] B7. An owner message fences a wake between tool calls (d1). `777de760a` is local and not pushed.
+- [x] B8. Background task results come back as inbox facts. Loop runs can start, check and cancel tasks (d1).
+- [ ] B9. Long work leaves `OwnerDO` (d1, d7):
+  - the nightly memory pass and the constellation join still run inside it;
+  - stranger mail goes to a reader worker (in flight, local only).
+- [ ] B10. Rewrite the behaviour prompt (HEY-331, 332, 334–338, 424, 425):
+  - a short cached base;
+  - the lens, already in from #2263;
+  - fences stated as facts, with dosing, credentials, egress and cards kept;
+  - act-then-tell;
+  - skill index lines;
+  - "Form", not "Readiness".
+
+  Delete the judgment rules rather than rewording them. Scenario tests on outcomes, not wording.
+- [ ] B11. A frozen RunSpec replaces the 16-argument `prompt()` and the mutable closure fields (harness review P1).
+- [ ] B12. Tool results persist across turns, with a pointer to re-read when a result is too long. Never a silent drop (HEY-418).
+- [ ] B13. Context ceilings enforced, and compaction on every surface (HEY-329, 330, 428, 524).
+- [ ] B14. Thinking and effort where planning happens (the Brief, the weekly review, the first constellation), with reasoning kept across tool calls (HEY-343).
+- [ ] B15. One tool catalogue for every run, with authority checked on each call, including calls through `use_tool` (d4):
+  - an authority table in the PR;
+  - a security review people can see;
+  - no self-merge.
+- [x] B16. Tool promotion is stopped under `ONE_LOOP`, and the model sees a thrown handler's real error (d4, HEY-440).
+- [x] B17. The cache marker sits before the per-owner text. Prefix guard test in PR #2267, still open.
+- [ ] B18. Measure the cache hit rate for each run kind.
+- [x] B19. Quiet hours and "follow-ups off" are the owner's fences. Night is context, not a code hold (d2).
+
+### 1.3 Memory and the life model (B)
+
+- [x] B20. The life model lives on the existing claims and constellation tables. `life_entries` is dropped (FC 2).
+- [~] B21. Waldo can't overwrite what the owner set (d11). `correct()` is guarded; `retire()` and `combine()` are not, and B has been asked to fix both.
+- [ ] B22. Revision history can be read and restored from "What Waldo knows".
+- [?] B23. Every entry has: claim, evidence pointers, confidence, last checked, status, and who set it (d11).
+- [ ] B24. Health departments as kinds, each with a baseline in words. Synced readings stay out (d11).
+- [ ] B25. Workers get a compact brief with the relevant claims. The brain rejects proposals that conflict with stronger evidence.
+- [ ] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17).
+- [~] B27. The first constellation is the first loop run on `complete` (done). The dated first-report snapshot is in flight, local only (FC 1, 4).
+- [ ] B28. Joining spots into the map is a brain step, not the nightly code pass.
+- [x] B29. Owner edits from "What Waldo knows" are applied as owner entries.
+
+### 1.4 Output (C)
+
+- [x] C1. Told-today: one table, written by the outbox and by ingress, read on every run (d5).
+- [x] C2. Delivery keeps only fences, with no cap (d2):
+  - auth;
+  - egress after outside content;
+  - opt-out;
+  - quiet hours;
+  - the WhatsApp window;
+  - the breaker.
+- [x] C3. Live WebSocket with the version handshake, plus silent push (d8).
+- [~] C4. Cards and questions resume the same run (d20). Not checked: an owner's edit counts as feedback.
+- [x] C5. Reactions, including WhatsApp and iMessage tapbacks, count as feedback on one message (d17).
+- [~] C6. Activity log route (d18). A silent run's reason goes to the log line, not yet to the activity log.
+- [x] C7. A consent screen per source: use, retention, on/off and delete (d22).
+- [x] C8. The Form day view route and the one-time `constellation_first` push (d23).
+- [?] C9. Backend for the summary, the tour and the first constellation screens (FC 5).
+- [~] C10. Cost per owner tracked (d24). Not yet measured against the $15 target and $50 ceiling.
+- [ ] C11. A pause the owner can reach, and a fixed recipient on owner-asked sends (HEY-390, 391).
+
+### 1.5 Health and Form (B)
+
+- [x] B30. Form design C: one curve, Weight drawn beside it.
+- [ ] B31. Check the Form literature's citations, then amend ADR-0081 (HEY-359).
+- [ ] B32. The open Form rulings in research doc section 6.2. These wait on the owner.
+
+## 2. Integration and cutover (D)
+
+- [ ] D1. Merge A, then B, then C into `claude/rebuild-integration`.
+- [ ] D2. The loop-breaker test across B and C, at merge.
+- [ ] D3. Fast gate at the exact SHA: typecheck, guards, one smoke owner turn.
+- [ ] D4. Run the full wall once and classify every failure. It doesn't block, but it is read.
+- [ ] D5. The owner's go on the four migrations, the deploy, and `ONE_LOOP` on in staging.
+- [ ] D6. Run and report the acceptance scenarios: the five in HEY-488, the multi-day misses in HEY-253, and the too-chatty eval.
+- [ ] D7. One clean staging week, with the old path kept for rollback.
+- [ ] D8. Remirror `security-checklist.md` once Pin4sf/waldo-brain#70 merges.
+- [ ] D9. Close the 20 `close-at-cutover` tickets, each against an observed staging result.
+
+## 3. Retire the old path (E, after D7)
+
+- [ ] E1. Delete the old executors:
+  - the general wake;
+  - the heartbeat tick, with the sweep's prep and triage;
+  - the health trigger;
+  - Brief revision;
+  - announcements;
+  - failure, pause and event notices.
+- [ ] E2. Delete the two-stage jobs: the reader worker plus apply turn.
+- [ ] E3. Delete the per-job prompt modules: day cards, update cards, machine-job briefs, capacity, and day shaping.
+- [ ] E4. Delete the duplicated checks:
+  - `NIGHT_RULE`;
+  - the volume branches;
+  - the class caps and send budget;
+  - the interrupt book's holds.
+- [ ] E5. Delete relevance selection, so nothing in code chooses what a run sees:
+  - the composer's selection and recall scoring;
+  - the 3-day health-tool window;
+  - the per-path "what changed" text.
+- [ ] E6. Retire the 57 path switches and the 3 that are never read. `ONE_LOOP` becomes the only path, then the switch itself goes.
+- [ ] E7. Cut the welcome pipeline's caps (#2240–#2242) down to cost backstops.
+- [ ] E8. A shrink-only size guard on `owner-do.ts`, `owner-turn.ts`, `approvals.ts` and `provider.ts`.
+- [ ] E9. Replace the wording-pinned tests (about 990) with scenario tests and one prompt snapshot.
+- [ ] E10. Close the 9 `retire-at-cleanup` tickets.
+
+## 4. App (waldo-app)
+
+- [ ] P1. Re-pin to health 15 and chat 11 (app #319, HEY-490).
+- [ ] P2. Answer the backend's sync request. Background sync on iOS and Android (#291, #310, HEY-479).
+- [ ] P3. The live socket client and handshake.
+- [ ] P4. Screens:
+  - Form;
+  - the activity log;
+  - "What Waldo knows", with edit and restore;
+  - skills;
+  - editable cards;
+  - consent per source;
+  - onboarding progress, then summary, then tour, then first constellation.
+
+## 5. Ops and safety
+
+No lane owns these, and they block real users.
+
+- [ ] O1. Every Anthropic call fails on staging (HEY-525). Until it's fixed, the Sonnet ruling and the cache work change nothing there.
+- [ ] O2. Cloudflare log volume before log billing starts on 1 Dec (HEY-291).
+- [ ] O3. Safety and privacy (HEY-296, 297, 299, 413, 487, 504, 505):
+  - `MEDICATIONS=1` with no dosing check;
+  - the staging egress allowlist is `*`;
+  - staging shares the production file bucket;
+  - health logs are written without a consent check;
+  - withdrawing health consent disconnects the provider;
+  - per-kind model consent and a provider DPA;
+  - a crisis protocol.
+- [ ] O4. Tests that read the real clock (HEY-284). The Supabase SQL token returns 401 (HEY-506).
+- [ ] O5. Owner accounts (HEY-410–417):
+  - Langfuse plan;
+  - the APNs key, which silent push needs;
+  - a WhatsApp payment method, because every proactive WhatsApp send fails with 131042;
+  - Google OAuth verification;
+  - Android signing.
+
+## 6. Open owner rulings
+
+- Do Drafts and Sent become new-mail facts?
+- How does Form relate to the cognitive-readiness score?
+- Explicit acceptance of decisions 22–24.
+- The Form research doc's section 6.2.
+
+## 7. After the foundation
+
+These are the pillar deep dives, not part of the cutover.
+
+- Connector suggestions in onboarding, the `.md` memory import, the contacts permission step (HEY-486).
+- Each pillar against how other agents do it: mail, calendar, health, memory, reasoning, delivery.
+- Health depth (HEY-499, 501, 502, 463):
+  - baselines that know the menstrual cycle;
+  - which day a night belongs to after a flight;
+  - a health outcome metric;
+  - quest experiments.
+- Phone signals and the Android Health Connect gaps (HEY-344–346, 350–352, 467, 473, 479, 481, 491–493).
+- Existing app screen bugs (HEY-400, 468–478, 480).
+- Later Cloudflare pieces: Vectorize, AI Gateway, a code sandbox, Hyperdrive.
