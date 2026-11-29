@@ -52,7 +52,11 @@ const device = z.object({
 
 const appOpen = z.object({ kind: z.literal('app_open'), device_id: id, screen: text(64).optional() }).strict();
 
-const contact = z.object({ kind: z.literal('contact'), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200) }).strict();
+// From the phone's address book or Google contacts; seeds the People map as evidence the brain weighs, never authority.
+const contact = z.object({
+  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200),
+  emails: z.array(z.string().max(320)).max(10).optional(), phones: z.array(z.string().max(32)).max(10).optional(), organisation: text(200).optional(),
+}).strict();
 
 const location = z.object({
   kind: z.literal('location'),
@@ -85,6 +89,7 @@ export const inboxDedupeKey = {
   mail: (account: string, messageId: string) => `mail:${account.toLowerCase()}:${messageId}`,
   calendar: (account: string, calendarId: string, eventId: string, etag: string) => `calendar:${account.toLowerCase()}:${calendarId}:${eventId}:${etag}`,
   health: (source: string, day: string, batchId: string) => `health:${source}:${day}:${batchId}`,
+  contact: (origin: string, contactRef: string, version: string) => `contact:${origin}:${contactRef}:${version}`,
   app: (deviceId: string, eventId: string) => `app:${deviceId}:${eventId}`,
   weather: (place: string, forHour: string) => `weather:${place.toLowerCase()}:${forHour}`,
   timer: (timerId: string, dueAt: number) => `timer:${timerId}:${dueAt}`,
