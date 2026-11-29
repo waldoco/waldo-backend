@@ -16,11 +16,13 @@ const HOW_TO_DELETE = 'Turn this off: Waldo deletes everything it holds from thi
 export const consentPage = (raw: unknown) => {
   const list = phoneContextConsentListV1Schema.parse(raw);
   const sources: AppConsentStateV1[] = (['contacts', 'location'] as const).map(source => {
-    const storage = list.consents.find(row => row.source === source && row.purpose === 'storage_compute');
-    const state = !storage || storage.status === 'not_granted' ? 'never_asked' : storage.status === 'granted' ? 'on' : 'off';
+    const row = (purpose: 'storage_compute' | 'model_processing') => list.consents.find(entry => entry.source === source && entry.purpose === purpose);
+    const stateOf = (entry: ReturnType<typeof row>) => !entry || entry.status === 'not_granted' ? 'never_asked' as const : entry.status === 'granted' ? 'on' as const : 'off' as const;
+    const storage = row('storage_compute'), model = row('model_processing'), state = stateOf(storage);
     const changed = storage?.withdrawn_at ?? storage?.granted_at ?? null;
     return { source, state, use: COPY[source].use, retention: COPY[source].retention, how_to_delete: HOW_TO_DELETE,
-      changed_at: changed ? Date.parse(changed) : null, deletable: state === 'on', copy_version: PHONE_CONTEXT_CONSENT_VERSION_V1, epoch: storage?.epoch ?? 0 };
+      changed_at: changed ? Date.parse(changed) : null, deletable: state === 'on', copy_version: PHONE_CONTEXT_CONSENT_VERSION_V1,
+      phone_context: { storage_epoch: storage?.epoch ?? 0, model_use: stateOf(model), model_epoch: model?.epoch ?? 0 } };
   });
   return appConsentPageV1Schema.parse({ sources });
 };
