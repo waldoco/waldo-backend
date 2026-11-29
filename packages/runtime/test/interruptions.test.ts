@@ -58,8 +58,8 @@ describe('interruptHold', () => {
 
 describe('interruptLimits: no count of Waldo\'s own; the owner\'s own number holds', () => {
   const at = (volume: 'low' | 'normal' | 'high', interruptions_per_day?: number) => ({ quiet_start: null, quiet_end: null, volume, ...(interruptions_per_day === undefined ? {} : { interruptions_per_day }) });
-  // What staging still sets; none of it is a count Waldo holds any more.
-  const deployed = { PROACTIVE_INTERRUPTS_PER_DAY: '2', PROACTIVE_URGENT_PER_DAY: '1', PROACTIVE_GAP_MIN: '60' };
+  // What staging sets; it is not a count Waldo holds.
+  const deployed = { PROACTIVE_URGENT_PER_DAY: '1' };
 
   it('at every volume, without a number of the owner\'s, there is no daily count and no gap', () => {
     for (const volume of ['low', 'normal', 'high'] as const) {

@@ -4,12 +4,7 @@ import type { CalendarListItem } from '../connectors/google';
 export const realtimeTriage = (env: Readonly<{ WALDO_DAY_STATE?: string; GOOGLE_REALTIME_TRIAGE?: string }>): boolean =>
   env.WALDO_DAY_STATE === '1' && env.GOOGLE_REALTIME_TRIAGE === '1';
 
-// Whether every account's Gmail and every read calendar keep their own push watch. The triage turn needs them, and so does
-// ONE_LOOP, whose mail and calendar facts arrive by push whatever the triage switch says.
-export const watchesPerAccount = (env: Readonly<{ WALDO_DAY_STATE?: string; GOOGLE_REALTIME_TRIAGE?: string; ONE_LOOP?: string }>): boolean =>
-  realtimeTriage(env) || env.ONE_LOOP === '1';
-
-// The calendars the owner reads on each connected account, for GOOGLE_REALTIME_TRIAGE: the same set Weight reads (selected and
+// The calendars the owner reads on each connected account, each watched on its own channel: the same set Weight reads (selected and
 // not hidden), less the ones whose events cannot be listed (free/busy only). Each primary calendar is kept by its 'primary'
 // alias, so its cursor and channel stay one through a reconnect. Watch upkeep refreshes the set; until it has, an account's
 // primary calendar alone is read.

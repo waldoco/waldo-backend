@@ -78,8 +78,10 @@ const CHANGED_SINCE = {
   staging: { OPEN_SIGNUP: '1', PHONE_SMS_VERIFY: '1', WHATSAPP_REENGAGE_TEMPLATE: 'waldo_update_ready', WHATSAPP_REENGAGE_TEMPLATE_LANGUAGE: 'en', MEDICATIONS: '1',
     WHATSAPP_PROACTIVE_TEMPLATE: 'waldo_proactive_update', WHATSAPP_PROACTIVE_TEMPLATE_LANGUAGE: 'en', OPEN_SIGNUP_SPEND_CEILING_USD: '50' },
 };
-// Open sign-up has no join cap (owner ruling, 27 Nov 2026): the Worker no longer reads either cap.
-const REMOVED_SINCE = ['OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP'];
+// Open sign-up has no join cap (owner ruling, 27 Nov 2026): the Worker no longer reads either cap. The daily count and gap of
+// Waldo's own unasked messages were never read after the 27 Nov ruling, and were removed. Memory selection went with turn
+// recall (stream E5).
+const REMOVED_SINCE = ['OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP', 'PROACTIVE_INTERRUPTS_PER_DAY', 'PROACTIVE_GAP_MIN', 'MEMORY_SELECTION'];
 test('the move kept every var the Worker reads, by name and value, in both environments', (t) => {
   const old = spawnSync('git', ['show', `${BEFORE_MOVE}:packages/runtime/wrangler.jsonc`], { cwd: root, encoding: 'utf8' });
   if (old.status !== 0) { t.skip(`${BEFORE_MOVE} is not in this clone's history`); return; }
@@ -92,4 +94,9 @@ test('the move kept every var the Worker reads, by name and value, in both envir
     }
   }
   for (const name of REMOVED_SINCE) assert.ok(Object.hasOwn(before.vars, name), `${name} is not a var ${BEFORE_MOVE} declared, so it cannot be listed as removed`);
+});
+
+test('switches added after the move and then removed stay absent in both environments', () => {
+  const now = flatConfig(config);
+  for (const vars of [now.vars, now.env.staging.vars]) assert.ok(!Object.hasOwn(vars, 'EVENT_PUSH_PER_DAY'));
 });

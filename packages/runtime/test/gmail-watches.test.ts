@@ -77,7 +77,7 @@ describe('the host fact names each account not watched', () => {
   const AT = Date.parse('2026-11-03T09:00:00Z');
 
   it('names the accounts whose mail or calendar push failed, and the older-way account, and no other', () => {
-    const line = watchStatusLine({ accounts, gmail: null, calendar: null, timezone: 'UTC', perAccount: {
+    const line = watchStatusLine({ accounts, timezone: 'UTC', perAccount: {
       gmail: [{ account: 'conn-1', at: AT, reason: 'failed' }, { account: 'local:old@example.test', at: AT, reason: 'local_rail' }],
       calendar: [{ account: 'conn-2', at: AT }] } });
     expect(line).toContain('Waldo is not getting new email pushed from "work@example.test" right now');
@@ -87,6 +87,6 @@ describe('the host fact names each account not watched', () => {
   });
 
   it('says nothing when every account is watched, or for an account no longer connected', () => {
-    expect(watchStatusLine({ accounts, gmail: null, calendar: null, timezone: 'UTC', perAccount: { gmail: [], calendar: [{ account: 'conn-gone', at: AT }] } })).toBe('');
+    expect(watchStatusLine({ accounts, timezone: 'UTC', perAccount: { gmail: [], calendar: [{ account: 'conn-gone', at: AT }] } })).toBe('');
   });
 });

@@ -4,7 +4,8 @@ import { EGRESS_READ_TOOLS } from '../tools/records';
 // What each worker profile may call. The brain enforces this on every call a worker sends; the worker never holds a
 // handler or a credential. No profile carries memory, send, approve, delegation or start_task (a worker cannot act for
 // the owner or spawn more work), and none carries a turn-only health tool: a worker's checkpoints persist, and the owner's
-// health values must never be stored. A reader reads public pages (browse_page) as well as searching for them: research needs
+// health values must never be stored. The one exception is the health intake's own origin (profiles.ts), whose health reads
+// are never kept in its checkpoint. A reader reads public pages (browse_page) as well as searching for them: research needs
 // the page, not the snippet. Acting on a page (browse_act) is the errand's. A read too large for one result is stored for the
 // attempt and paged with read_tool_output, which reads that attempt's store and nothing else (brain.ts).
 const READER: readonly ToolName[] = [

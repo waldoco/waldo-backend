@@ -2,7 +2,8 @@ import {
   sendAgentMailArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema,
   type SendAgentMailArgs, type ToolEligibility, type ToolHandler, type ToolName, type ToolResult,
 } from '@waldo/contracts';
-import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, recipientRefusal, askedStatus, askedBy, proposalStatus, type ApprovalDesk, replaceRefusal, replacementStatus, turnReadOutside, callWhy, type CardPlacement, type ProposeOptions, type Replacement } from '../../channels/approvals';
+import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, askedStatus, askedBy, type ApprovalDesk, turnReadOutside, callWhy, type CardPlacement, type ProposeOptions, type Replacement } from '../../channels/approvals';
+import { recipientRefusal, proposalStatus, replaceRefusal, replacementStatus } from '../../channels/approval-status';
 import { ownerEffectOperationRef } from '../../channels/owner-effect-ledger';
 import { agentMailDirectory, agentMailFirstName } from '../../channels/agent-mail/handles';
 import { agentMailInbox } from '../../channels/agent-mail/inbox';

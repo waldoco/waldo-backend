@@ -7,7 +7,6 @@ import { costRollupDelta } from '../src/observability/cost-rollup';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { claimStore, turnMemoryPrompt } from '../src/memory/claims';
 import { MEMORY_DAYTIME_ID } from '../src/memory/consolidator';
-import { recallForTurn } from '../src/memory/turn-recall';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
@@ -99,7 +98,7 @@ it('a 09:00 mail is an untrusted candidate the same morning; the hint only armed
     expect(JSON.stringify(claimStore(state.storage.sql).allClaims())).not.toContain('48');
     // A candidate is not the owner's word: it is in no turn's core and no recall.
     expect(turnMemoryPrompt(claimStore(state.storage.sql), 'design review Asha Friday')).not.toContain('design review with Asha');
-    expect((await recallForTurn({ claims: claimStore(state.storage.sql), question: 'design review Asha Friday', room: 100_000, holds: () => false })).text).not.toContain('design review with Asha');
+    expect(claimStore(state.storage.sql).recall('design review Asha Friday', 20).map((claim) => claim.text).join('\n')).not.toContain('design review with Asha');
     expect(runs(state)).toEqual([{ kind: 'memory_daytime', status: 'completed', summary: 'read the new mail and calendar changes' }]);
     expect(armedAt(scheduler)).toBeNull();
   });

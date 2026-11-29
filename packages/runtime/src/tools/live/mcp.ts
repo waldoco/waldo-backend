@@ -16,7 +16,8 @@ import { McpRefusal, type McpConnections } from '../../connectors/mcp-connection
 import { checkArgs } from '../../connectors/mcp-tools';
 import { egressTarget } from '../../connectors/egress';
 import { connectNeededText } from './connect-text';
-import { askedBy, askedStatus, proposalStatus, type ApprovalDesk, type AskedOptions, type CardPlacement, type McpCallProposal, type McpReach } from '../../channels/approvals';
+import { askedBy, askedStatus, type ApprovalDesk, type AskedOptions, type CardPlacement, type McpCallProposal, type McpReach } from '../../channels/approvals';
+import { proposalStatus } from '../../channels/approval-status';
 import { callMcpTransport, McpAuthError, McpHttpError, McpToolError, type McpTransportServer } from '../../connectors/mcp-transport';
 import type { ToolDispatcherContext } from '../dispatcher';
 

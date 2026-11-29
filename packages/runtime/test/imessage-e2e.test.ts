@@ -11,7 +11,7 @@ import { IMessageOwnerInbox } from '../src/channels/imessage/owner-inbox';
 import { IMESSAGE_MEDIA_REPLIES } from '../src/channels/imessage/photon-media';
 import { ProgressPacer } from '../src/channels/progress-pacer';
 import { BridgeStore } from '../src/channels/imessage/bridge-store';
-import { gmailPushBook } from '../src/channels/gmail-push';
+import { gmailWatchesBook } from '../src/channels/gmail-watches';
 import { PROPOSED_LOCAL_TEST_POLICY } from '../src/channels/imessage/policy';
 import { fixtureDirectory, type FixtureOwner } from './helpers/imessage-fixture-directory';
 import { SimulatedHost, type Delivery } from './helpers/imessage-sim-host';
@@ -992,20 +992,18 @@ it('an iMessage owner turn carries the host fact about a Gmail watch that failed
   await w.pairAndActivate();
   await runInDurableObject(w.ownerStub, async (_i, state) => {
     await state.storage.put('google:accounts', [{ id: 'conn-1', email: 'mail-owner@example.invalid', scopes: ['gmail.readonly', 'gmail.send', 'gmail.compose'].map(scope => `https://www.googleapis.com/auth/${scope}`) }]);
-    gmailPushBook(state.storage.kv).fail(Date.now());
+    gmailWatchesBook(state.storage.kv).fail('conn-1', Date.now());
   });
   await replyFor(w, 'Did my new email come in?');
   expect(proof.systems).toHaveLength(1);
   // The fact is current for this message, so it rides the owner's message as turn context, never the system prompt.
-  expect(proof.systems[0]).not.toContain('New emails are not pushed to Waldo');
-  expect(proof.turns[0]!.split('New emails are not pushed to Waldo').length - 1).toBe(1);
-  // The model is told which accounts the owner connected, by address; the watch fact itself names no
-  // address it has no need of.
-  expect(proof.systems[0]).not.toContain('mail-owner@example.invalid');
+  const FACT = 'Google push status, from the host:';
+  expect(proof.systems[0]).not.toContain(FACT);
+  expect(proof.turns[0]!.split(FACT).length - 1).toBe(1);
+  // The fact names the account whose push is not running, so the owner knows which to reconnect.
   const turn = proof.turns[0]!.startsWith('"') ? JSON.parse(proof.turns[0]!) as string : proof.turns[0]!;
-  const watchFact = turn.split('\n\n').find(part => part.includes('New emails are not pushed to Waldo')) ?? '';
-  expect(watchFact).toContain('New emails are not pushed to Waldo');
-  expect(watchFact).not.toContain('mail-owner@example.invalid');
+  const watchFact = turn.split('\n\n').find(part => part.includes(FACT)) ?? '';
+  expect(watchFact).toContain('"mail-owner@example.invalid"');
   expect(forbiddenEgress).toEqual([]);
 });
 

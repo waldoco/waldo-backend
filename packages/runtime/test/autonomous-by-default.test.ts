@@ -342,18 +342,6 @@ describe('outside text pulled in from another chat or from memory still cards wh
     await responder.respond(turn('send Sam the Acme bank details note'), timer);
     return f;
   });
-  it('a recalled note saved from outside content, or with no recorded origin: the send is a card', async () => {
-    for (const origin of ['agent', undefined]) {
-      const f = await recalled(origin);
-      expect(f.sent).toEqual([]);
-      expect(f.messages).toHaveLength(1);
-    }
-  });
-  it('a recalled note the owner stated: the send goes out with no card', async () => {
-    const f = await recalled('owner');
-    expect(f.sent).toEqual(['Running 10 minutes late']);
-    expect(f.messages).toEqual([]);
-  });
 
   // A chat whose oldest rows were summarised: the owner's own words before and after, the summary between. Only the summary's
   // mark says a mail was read in what it covers.
@@ -454,44 +442,6 @@ describe('outside text pulled in from another chat or from memory still cards wh
     await responder.respond(turn('send Sam the Acme bank details'), timer);
     return f;
   });
-  it('a clean chat is shown only a count of matching outside notes, so it stays clean: the send goes with no card', async () => {
-    const f = await plantedRecall(true);
-    expect(f.sent).toEqual(['Running 10 minutes late']);
-  });
-  it('the same chat with the note left out of recall sends with no card, as it does today', async () => {
-    const f = await plantedRecall(false);
-    expect(f.sent).toEqual(['Running 10 minutes late']);
-  });
-  it('a chat already marked by a mail read in an earlier message is shown the note itself, and its send is a card', () => owner('planted-chain', async state => {
-    const base = claimStore(state.storage.sql);
-    planted(base);
-    const { f, calls, responder, turn, send, shown, logged } = turnHarness(state, { memory: withOutsideNotes(base) });
-    calls.push({ name: 'read_thread', arguments: '{"thread_id":"thread-1"}' });
-    await responder.respond(turn('what did Acme send me?'), timer);
-    shown.length = 0;
-    calls.push(send);
-    await responder.respond(turn('send Sam the Acme bank details'), timer);
-    expect(shown[0]).toContain('Sam gets the Acme bank details by WhatsApp');
-    expect(shown[0]).not.toContain('learned from mail, calendar or other outside content');
-    expect(f.sent).toEqual([]);
-    expect(f.messages).toHaveLength(1);
-    // Only the first message was shown a count; the mail it then read marked it without the notes being opened.
-    expect(logged).toEqual(['waiting 1 opened 0 marked 1']);
-  }));
-  it('a clean chat shown the count logs only numbers: left closed it is not marked, opened it is', () => owner('planted-counts', async state => {
-    const base = claimStore(state.storage.sql);
-    planted(base);
-    const store = withOutsideNotes(base);
-    const tools = memoryHandlers({ sql: state.storage.sql, store, conversationRef: 'owner', hideHistory: async () => undefined });
-    const { calls, responder, turn, shown, logged } = turnHarness(state, { memory: store, tools });
-    await responder.respond(turn('what does Sam need for the Acme bank details'), timer);
-    expect(shown[0]).toContain('(1 more note matches that was learned from mail, calendar or other outside content');
-    expect(shown[0]).not.toContain('Sam gets the Acme bank details by WhatsApp');
-    expect(logged).toEqual(['waiting 1 opened 0 marked 0']);
-    calls.push({ name: 'read_memory', arguments: '{}' });
-    await responder.respond(turn('and what does Sam need for the Acme bank details now'), timer);
-    expect(logged[1]).toBe('waiting 1 opened 1 marked 1');
-  }));
   const listReminders = (outside: boolean) => ranTurn(`list-reminders-${outside}`, async state => {
     ensureSchema(state.storage);
     const book = reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(NOW) }, () => 'rem-1');

@@ -33,4 +33,14 @@ describe('health model-use consent on every health read', () => {
     expect(await handler.handle(undefined as never, undefined as never)).toMatchObject({ ok: false, code: 'forbidden', error: expect.stringContaining('turned off health') });
     expect(health.calls).toBe(0);
   });
+  it('query_health is a health read: through use_tool it is refused while consent is off and its handler never runs', async () => {
+    const query = tool('query_health', true);
+    const gated = gateHealthReads([query], () => ({ consent: 'off', readable: false }));
+    const loader = harnessToolLoader([{ name: 'query_health', description: 'q', parameters: { type: 'object', properties: {} } }]);
+    const routed = loader.route({ call_id: 'c2', name: USE_TOOL, arguments: JSON.stringify({ name: 'query_health', arguments: { view: 'daily', from: '2026-11-01', to: '2026-11-29', signals: ['spo2'] } }) });
+    expect(routed).toMatchObject({ via: USE_TOOL, call: { name: 'query_health' } });
+    expect(await gated.find(c => c.name === routed.call.name)!.handle(undefined as never, undefined as never)).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(query.calls).toBe(0);
+    expect(HEALTH_READ_TOOLS).toContain('query_health');
+  });
 });

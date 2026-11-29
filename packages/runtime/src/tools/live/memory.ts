@@ -1,5 +1,5 @@
 import { PERSON_RINGS, rememberArgsSchema, forgetMemoryArgsSchema, readMemoryArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ToolHandler, type ToolName, type ReadMemoryArgs, type RememberArgs, type ForgetMemoryArgs } from '@waldo/contracts';
-import { FORGOTTEN, ground, normalizeForGrounding, OUTSIDE_REF, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
+import { claimConfidence, evidenceRefsOf, FORGOTTEN, ground, normalizeForGrounding, OUTSIDE_REF, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
 import { carriesTopic, forgettableTopic, hidesTopic } from '../../memory/forget-guard';
 import { NODE_STATEMENT } from '../../memory/node-sources';
 import { HEALTH_MEMORY_RULES } from '../../memory/health-rules';
@@ -75,8 +75,10 @@ const quotesWords = (part: string, quote: string): boolean => {
 };
 const hallKinds = { facts: ['fact', 'health'], events: ['event', 'followup'], discoveries: ['observation', 'pattern'], preferences: ['preference', 'routine'], advice: ['goal'] } as const;
 const READ_BUDGET_BYTES = 65_536;
-// What a read shows of a claim: the statement and its provenance. Aliases are search keys and stay out.
-const provenance = (claim: Claim, validity: boolean) => ({ id: claim.id, kind: claim.kind, text: claim.text, evidence: claim.evidence, source: claim.source, origin: claim.origin,
+// What a read shows of a claim: the statement, how sure Waldo is of it and why (the words "What Waldo knows" shows), and where
+// it was learned. Aliases are search keys and stay out.
+const provenance = (claim: Claim, validity: boolean) => ({ id: claim.id, kind: claim.kind, text: claim.text, confidence: claimConfidence(claim), learned_from: evidenceRefsOf(claim),
+  evidence: claim.evidence, source: claim.source, origin: claim.origin,
   source_ref: claim.source_ref ?? null, verification_status: claim.verification_status ?? 'unverified', supersedes_id: claim.supersedes_id ?? null,
   last_seen_at: claim.last_seen_at, area: claim.area ?? 'unsorted', ...(validity ? { valid_from: claim.valid_from ?? null, valid_to: claim.valid_to ?? null } : {}) });
 const overlapsEvidence = (text: string, evidence: string, start: number, end: number): boolean => {

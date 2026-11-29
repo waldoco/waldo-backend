@@ -27,7 +27,7 @@ const count = (raw: string | undefined, fallback: number): number => {
 };
 // The only daily count is the owner's own number (set_proactivity), at every volume; without one there is none (low volume
 // already holds everything but the day cards, as consent). Past their number the deployment's urgent allowance applies; their
-// 0 means no unasked message at all, so it leaves none. PROACTIVE_INTERRUPTS_PER_DAY and PROACTIVE_GAP_MIN are no longer read.
+// 0 means no unasked message at all, so it leaves none.
 export const interruptLimits = (env: InterruptEnv, proactivity: Proactivity): InterruptLimits => {
   const own = proactivity.interruptions_per_day;
   return own === undefined ? { perDay: Number.POSITIVE_INFINITY, urgentPerDay: 0 } : { perDay: own, urgentPerDay: own === 0 ? 0 : count(env.PROACTIVE_URGENT_PER_DAY, 1) };

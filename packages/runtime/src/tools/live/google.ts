@@ -13,7 +13,8 @@ import {
 import { PEOPLE_UNREADABLE, UNKNOWN_THREAD_MESSAGE, b64url, validMessageId, validFreeBusyCalendar, GoogleError, sha256Hex, type CalendarPage, type FreeBusyResult, type GoogleClient, type GoogleFeature, type ThreadMessage } from '../../connectors/google';
 import { agentMailFirstName } from '../../channels/agent-mail/handles';
 import { renderOwnerMail } from '../../channels/agent-mail/render';
-import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, recipientRefusal, askedStatus, askedBy, proposalStatus, replaceRefusal, replacementStatus, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type EmailSendProposal, type ProposeOptions, type RecordedLedgerKind, type Replacement } from '../../channels/approvals';
+import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, askedStatus, askedBy, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type EmailSendProposal, type ProposeOptions, type RecordedLedgerKind, type Replacement } from '../../channels/approvals';
+import { recipientRefusal, proposalStatus, replaceRefusal, replacementStatus } from '../../channels/approval-status';
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { CalendarEgressScreen } from '../../health/trigger';
 import type { OwnerClock } from './get-context';
@@ -153,8 +154,9 @@ export const readEveryAccount = async <T>(tool: ToolName, feature: GoogleFeature
     return { email: known.email, read: 'failed' as const, code: result.code, ...(result.connect ? { reason: result.connect.reason } : {}), error: result.error.slice(0, ACCOUNT_ERROR_CHARS), ...(fix ? { fix } : {}) };
   }), ...leftOut.map((known) => ({ email: known.email, read: 'not_read' as const, fix: `One call reads at most ${MAX_ACCOUNTS_PER_READ} accounts. Pass account ${known.email} to read this one.` }))];
   const failed = results.filter((result): result is Failed => !result.ok);
-  // Content-free: how many accounts were read and how each failure failed, never an address.
-  console.log(JSON.stringify({ hop: 'google_read_accounts', ok: failed.length === 0 && leftOut.length === 0, code: `${tool}:read_${results.length - failed.length}_of_${accounts.length}${failed.map((result) => `:${result.code}${result.connect ? `_${result.connect.reason}` : ''}`).join('')}`.slice(0, 64) }));
+  // Content-free, and only when something was not read: how many accounts were read and how each failure failed, never an
+  // address. A read of every account logs nothing.
+  if (failed.length > 0 || leftOut.length > 0) console.log(JSON.stringify({ hop: 'google_read_accounts', ok: false, code: `${tool}:read_${results.length - failed.length}_of_${accounts.length}${failed.map((result) => `:${result.code}${result.connect ? `_${result.connect.reason}` : ''}`).join('')}`.slice(0, 64) }));
   if (failed.length === results.length) {
     const auth = failed.every((result) => result.connect);
     return {
@@ -517,7 +519,6 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
       // id is the account address, so a read by that id counts as primary. The code stays within [a-z0-9_:]{1,64}, so a
       // log viewer that whitelists hop codes by that charset keeps it.
       const primary = calendar_id === 'primary' || calendar_id.toLowerCase() === client.account?.email?.toLowerCase();
-      console.log(JSON.stringify({ hop: 'calendar_read', ok: true, code: `window_${date_range ? 'date_range' : 'default'}:calendar_${primary ? 'primary' : 'other'}:page_${page_token ? 'next' : 'first'}`, count: events.length }));
       return {
         timezone: clock.timezone, from, to, events,
         observed_at: page?.observed_at ?? clock.now().toISOString(), next_page_token: page?.next_page_token ?? null,
