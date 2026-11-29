@@ -14,9 +14,12 @@ const auth = { readAppCredential: async (credential: string) => (credential === 
 const limiterKeys: string[] = [];
 let limiterAllows = true;
 let coaching: string | undefined;
+let ownerDown = false;
+const modelUse: string[] = [];
 const env = () => ({
   ...(coaching === undefined ? {} : { HEALTH_COACHING: coaching }),
-  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }) }) },
+  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
+    setHealthModelUse: async (on: boolean) => { if (ownerDown) throw new Error('owner object down'); modelUse.push(`${on}@${rpcs.length}`); } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: limiterAllows }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;
@@ -25,7 +28,7 @@ type Rpc = { fn: string; body: Record<string, unknown> };
 const rpcs: Rpc[] = [];
 let rpcResult: unknown = {};
 beforeEach(() => {
-  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined;
+  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined; ownerDown = false; modelUse.length = 0;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     rpcs.push({ fn: url.split('/rpc/')[1]!, body: JSON.parse(String(init.body)) });
     if (rpcResult instanceof Error) throw rpcResult;
@@ -139,6 +142,27 @@ describe('app health routes: signed database calls', () => {
     const response = await post('/app/v1/health/consents/withdraw', withdraw);
     expect([response.status, (await response.json() as { deletion_routed: boolean }).deletion_routed]).toEqual([200, false]);
     expect(rpcs[0]!.fn).toBe('health_consent_withdraw');
+    // The owner object stopped reading health before the database was called.
+    expect(modelUse[0]).toBe('false@0');
+  });
+  it('a model-use withdrawal fails closed: if the owner object cannot stop reading health, nothing is withdrawn', async () => {
+    ownerDown = true;
+    const response = await post('/app/v1/health/consents/withdraw', withdraw);
+    expect([response.status, rpcs.length]).toEqual([503, 0]);
+  });
+  it('the consent list feeds the owner object: on when any source allows model use, off when none does, nothing when never asked', async () => {
+    const row = (source: string, purpose: string, status: string) => ({ ...consent, source, purpose, status });
+    rpcResult = { consents: [row('apple', 'model_processing', 'withdrawn'), row('samsung', 'model_processing', 'granted')] };
+    await get('/app/v1/health/consents');
+    rpcResult = { consents: [row('apple', 'model_processing', 'withdrawn'), row('apple', 'storage_compute', 'granted')] };
+    await get('/app/v1/health/consents');
+    rpcResult = { consents: [row('apple', 'storage_compute', 'granted')] };
+    await get('/app/v1/health/consents');
+    expect(modelUse.map(entry => entry.split('@')[0])).toEqual(['true', 'false']);
+    // An off the list reports must land, or the read fails.
+    ownerDown = true;
+    rpcResult = { consents: [row('apple', 'model_processing', 'withdrawn')] };
+    expect((await get('/app/v1/health/consents')).status).toBe(503);
   });
   it('ingests a valid batch and returns the receipt', async () => {
     rpcResult = receipt;

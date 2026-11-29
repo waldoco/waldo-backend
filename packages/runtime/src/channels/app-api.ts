@@ -319,7 +319,8 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (url.pathname === APP_PROVIDERS_PATH || url.pathname.startsWith(`${APP_PROVIDERS_PATH}/`)) return handleAppHealthProviders({ request, url, doName, owners, secret, mayConnect: async () => (await import('./console-step-up')).APP_STEP_UP_ROUTES[`${APP_PROVIDERS_PATH}/connect`]?.gated === false || await signedIn() });
     const ownerFacts = env.OWNER_DO?.get(env.OWNER_DO.idFromName(doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
     return handleAppHealth({ request, url, doName, rpc: signedRpc(env), readBody: readBoundedBody, defer,
-      onboardingFacts: async facts => { if (!ownerFacts?.appendFacts) throw new Error('owner object unavailable'); await ownerFacts.appendFacts(facts); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1',
+      onboardingFacts: async facts => { if (!ownerFacts?.appendFacts) throw new Error('owner object unavailable'); await ownerFacts.appendFacts(facts); },
+      healthModelUse: async on => { const owner = ownerFacts as { setHealthModelUse?(on: boolean): Promise<void> } | undefined; if (!owner?.setHealthModelUse) throw new Error('owner object unavailable'); await owner.setHealthModelUse(on); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1',
       ...(env.WAKE_BRIEF === '1' ? { wakeFreshMs: wakeFreshMs(env.WAKE_BRIEF_FRESH_MIN) } : {}),
       ...(env.WORKOUT_WAKE === '1' ? { workoutWake: true } : {}),
       ...(secret ? { readDemand: (range: { from: string; to: string; timezone: string }) => readOwnerDemand(owners, secret, doName, range),
@@ -343,9 +344,7 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (request.method !== 'GET') return fail(405);
     const rpc = signedRpc(env);
     if (!rpc) return fail(503);
-    const owner = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { setHealthModelUse?(on: boolean): Promise<void> } | undefined;
-    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined,
-      healthModelUse: async on => { await owner?.setHealthModelUse?.(on); } });
+    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined });
     if (!listed.ok) return listed;
     try { return Response.json(consentPage(await listed.json()), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
   }
@@ -359,10 +358,9 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     try { body = raw ? JSON.parse(new TextDecoder().decode(raw)) as unknown : null; } catch { body = null; }
     const rpc = signedRpc(env);
     if (!rpc) return fail(503);
-    const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number>; setHealthModelUse?(on: boolean): Promise<void> } | undefined;
+    const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
     return handlePhoneContext(op, body, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now,
-      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); },
-      healthModelUse: async on => { await stub?.setHealthModelUse?.(on); } });
+      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); } });
   }
   // Device context spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_DEVICE_CONTEXT_PATH || url.pathname.startsWith(`${APP_DEVICE_CONTEXT_PATH}/`)) {

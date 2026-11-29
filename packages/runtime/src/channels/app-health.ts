@@ -27,6 +27,9 @@ export type AppHealthInput = Readonly<{
   request: Request; url: URL; doName: string; rpc: Rpc | null;
   // The owner object's inbox, for the onboarding history upload's progress and finish facts (counts only, never readings).
   onboardingFacts?: (facts: readonly InboxFactInput[]) => Promise<void>;
+  // The owner object's copy of health model use (ingress/health-consent.ts), fed from this plane's consents, the only record
+  // of them. Off is written before a model-use withdrawal reaches the database and must land; on is copied after, best effort.
+  healthModelUse?: (on: boolean) => Promise<void>;
   readBody: (request: Request, max: number) => Promise<Uint8Array | null>;
   // After a committed ingest the owner's derived rows are recomputed off the request path. The owner's Durable Object does
   // it, once for a run of uploads, in the owner's own zone; without a way to tell it, or when it cannot take the notice, the
@@ -360,6 +363,22 @@ const history = async (input: AppHealthInput, route: string): Promise<Response> 
   return logRefusal(input, settle(result, healthHistoryReceiptV1Schema));
 };
 
+// Whether the plane's consent list says model use is on (any source's model_processing granted), off (asked, none granted),
+// or nothing (never asked), so an unasked owner keeps the stand-in.
+export const healthModelUseIn = (listed: unknown): boolean | null => {
+  const rows = (listed as { consents?: unknown } | null)?.consents;
+  if (!Array.isArray(rows)) return null;
+  const model = rows.filter((row: { purpose?: unknown }) => row?.purpose === 'model_processing') as { status?: unknown }[];
+  return model.length === 0 ? null : model.some(row => row.status === 'granted');
+};
+// Copies what the plane now says. An off that cannot land fails the request; an on is best effort (it only keeps health off).
+const copyModelUse = async (input: AppHealthInput, listed: unknown): Promise<boolean> => {
+  const on = healthModelUseIn(listed);
+  if (on === null) return true;
+  if (!input.healthModelUse) return on;
+  try { await input.healthModelUse(on); return true; } catch { console.error(JSON.stringify({ event: 'health_model_use_copy_failed' })); return on; }
+};
+
 export const handleAppHealth = async (input: AppHealthInput): Promise<Response> => {
   const { request, url, doName, rpc, readBody } = input;
   const route = url.pathname.slice(APP_HEALTH_PATH.length);
@@ -369,7 +388,9 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     '/ingest': ['ingest', healthIngestV1Schema, healthIngestReceiptV1Schema],
   };
   if (route === '/consents' && request.method === 'GET') {
-    return answer(healthConsentView(await invokeHealth(rpc, doName, 'consent_list', '{}'), appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health')));
+    const listed = await invokeHealth(rpc, doName, 'consent_list', '{}');
+    if (!(await copyModelUse(input, listed))) return refuse('unavailable');
+    return answer(healthConsentView(listed, appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health')));
   }
   if (route === '/scores/history') return scoresHistory(input);
   if (route === '/history' || route.startsWith('/history/')) return history(input, route);
@@ -382,7 +403,18 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
   const [operation, requestSchema, responseSchema] = write;
   if (operation !== 'ingest') {
     const body = await readJson(request, requestSchema, readBody);
-    return 'response' in body ? body.response : settle(await invokeHealth(rpc, doName, operation, JSON.stringify(body.data)), responseSchema);
+    if ('response' in body) return body.response;
+    const modelUse = (body.data as { purpose?: unknown }).purpose === 'model_processing';
+    // Fail closed: the owner object stops reading health before the plane records a model-use withdrawal. If it cannot,
+    // nothing is withdrawn and the app retries; if the database then fails, health stays off until a consent read.
+    if (modelUse && operation === 'consent_withdraw') {
+      if (!input.healthModelUse) return refuse('unavailable');
+      try { await input.healthModelUse(false); } catch { return refuse('unavailable'); }
+    }
+    const result = await invokeHealth(rpc, doName, operation, JSON.stringify(body.data));
+    // Model use is owner-wide while consent is per source: the copy follows the whole list after any model-use change.
+    if (modelUse && healthConsentChangeV1Schema.safeParse(result).success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    return settle(result, responseSchema);
   }
   // A build that does not name health revision 3 keeps the all-or-nothing batch exactly.
   const perSample = appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health') >= HEALTH_PER_SAMPLE_REVISION_V1;
