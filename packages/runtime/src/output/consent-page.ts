@@ -16,7 +16,10 @@ const COPY = {
 } as const;
 const HOW_TO_DELETE = 'Turn this off: Waldo deletes everything it holds from this source.';
 
-export const consentPage = (raw: unknown) => {
+// health: the health plane's model-use row for the owner (health_consent_list), which is the only record of it; the caller
+// reads it there. Absent, the row shows never asked.
+export type HealthModelRow = Readonly<{ status: 'granted' | 'withdrawn' | 'not_granted'; epoch: number; granted_at: string | null; withdrawn_at: string | null }>;
+export const consentPage = (raw: unknown, health?: HealthModelRow) => {
   const list = phoneContextConsentListV1Schema.parse(raw);
   const sources: AppConsentStateV1[] = (['contacts', 'location'] as const).map(source => {
     const row = (purpose: 'storage_compute' | 'model_processing') => list.consents.find(entry => entry.source === source && entry.purpose === purpose);
@@ -27,7 +30,6 @@ export const consentPage = (raw: unknown) => {
       changed_at: changed ? Date.parse(changed) : null, deletable: state === 'on', copy_version: PHONE_CONTEXT_CONSENT_VERSION_V1,
       phone_context: { storage_epoch: storage?.epoch ?? 0, model_use: stateOf(model), model_epoch: model?.epoch ?? 0 } };
   });
-  const health = list.consents.find(entry => entry.source === 'health' && entry.purpose === 'model_processing');
   const healthState = !health || health.status === 'not_granted' ? 'never_asked' as const : health.status === 'granted' ? 'on' as const : 'off' as const;
   sources.push({ source: 'health', state: healthState, use: HEALTH_COPY.use, retention: HEALTH_COPY.retention,
     how_to_delete: 'Turning this off stops model use; it deletes nothing.', changed_at: (() => { const at = health?.withdrawn_at ?? health?.granted_at; return at ? Date.parse(at) : null; })(),

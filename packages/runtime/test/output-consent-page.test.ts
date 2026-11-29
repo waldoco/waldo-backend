@@ -12,7 +12,7 @@ describe('consent screen from the data lane\'s consent list', () => {
       ['location', 'never_asked', { storage_epoch: 0, model_use: 'never_asked', model_epoch: 0 }, false]]);
     expect(page.sources[1]!.retention).toContain('30 days');
     expect(page.sources[2]).toMatchObject({ source: 'health', state: 'never_asked', deletable: false, phone_context: { storage_epoch: null, model_use: 'never_asked', model_epoch: 0 } });
-    const granted = consentPage({ consents: [{ source: 'health', purpose: 'model_processing', version: 1, status: 'granted', epoch: 4, granted_at: '2026-11-29T09:00:00Z', withdrawn_at: null }] });
+    const granted = consentPage({ consents: [] }, { status: 'granted', epoch: 4, granted_at: '2026-11-29T09:00:00Z', withdrawn_at: null });
     expect(granted.sources[2]).toMatchObject({ state: 'on', phone_context: { model_epoch: 4 } });
     expect(page.sources.every(s => s.how_to_delete.length > 0)).toBe(true);
     expect(consentPage({ consents: [{ source: 'location', purpose: 'storage_compute', version: 1, status: 'withdrawn', epoch: 2, granted_at: null, withdrawn_at: '2026-11-29T09:00:00Z' }] }).sources[1]!.state).toBe('off');
