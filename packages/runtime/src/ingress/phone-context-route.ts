@@ -10,6 +10,7 @@ import { rateLimited, type Limiter, type NewEndpoint } from './rate-limit';
 // location fact per named place event. Coordinates never enter a fact.
 type Rpc = (fn: string, message: string, args: Record<string, string>) => Promise<unknown>;
 export type PhoneContextDeps = Readonly<{ rpc: Rpc; doName: string; ownerId: string; limiter: Limiter | undefined; facts(inputs: readonly InboxFactInput[]): Promise<void>; now(): number }>;
+export const APP_PHONE_CONTEXT_PATH = '/app/v1/phone-context';
 export type PhoneContextOp = 'consent' | 'contacts' | 'location';
 
 const call = (deps: PhoneContextDeps, op: 'consent' | 'upload' | 'read', body: unknown) => {
