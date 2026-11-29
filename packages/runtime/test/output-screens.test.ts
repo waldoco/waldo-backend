@@ -128,3 +128,17 @@ describe('the owner\'s pause', () => {
     });
   });
 });
+
+describe('health first in onboarding (C12)', () => {
+  it('orders health history, then the intake run, then the rest; carries the per-kind upload when reported', async () => {
+    const { onboardingPage } = await import('../src/output/screen-routes');
+    const page = onboardingPage([
+      { source: 'mail', state: 'reading', events: 1, items: 10 },
+      { source: 'intake', state: 'pending', events: 0, items: 0 },
+      { source: 'health', state: 'reading', events: 3, items: 900, kinds: [{ kind: 'sleep', state: 'done', items: 600 }, { kind: 'heart_rate', state: 'reading', items: 300 }] },
+    ]);
+    expect(page.sources.map(s => s.source)).toEqual(['health_history', 'intake', 'mail']);
+    expect(page.sources[0]!.kinds).toEqual([{ kind: 'sleep', state: 'done', read: 600 }, { kind: 'heart_rate', state: 'reading', read: 300 }]);
+    expect(page.sources[1]).not.toHaveProperty('kinds');
+  });
+});

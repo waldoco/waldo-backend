@@ -1,8 +1,12 @@
 import { appConsentPageV1Schema, type AppConsentStateV1 } from '../../../contracts/src/app/screens';
 import { LOCATION_RETENTION_DAYS_V1, PHONE_CONTEXT_CONSENT_VERSION_V1, phoneContextConsentListV1Schema } from '../../../contracts/src/app/contacts-location';
 
-const HEALTH_COPY = { use: 'Waldo reads your health data (sleep, recovery, heart rate, activity) to plan your day around how you are.',
-  retention: 'Readings stay in your health store; turning this off stops Waldo using them and deletes nothing.' } as const;
+// Health is core (owner ruling, 29 Nov): at onboarding Waldo reads the full history once to learn the owner's baseline, and raw
+// history is kept with no cap while long-history consent stands. Declining never blocks: Waldo plans from the daily check-in and
+// says what it cannot do, and never makes up a readiness score.
+const HEALTH_COPY = { use: 'Waldo reads your health history once to learn your normal, then your new readings each day (sleep, recovery, heart rate, activity), to plan your day around how you actually are.',
+  retention: 'Your readings are kept, with no time limit, while long-history sharing is on.',
+  without: 'Without body data Waldo plans from your daily check-in instead. It cannot see your sleep or recovery, so it will not give you a readiness number.' } as const;
 
 // The consent screen (ruling 22) for the sources the data lane serves: contacts and location, read from its consent list. A
 // source is on when its storage consent is granted. Turning it off withdraws storage, which deletes what is held from it; the
@@ -30,7 +34,7 @@ export const consentPage = (raw: unknown) => {
   const health = list.consents.find(entry => entry.source === 'health' && entry.purpose === 'model_processing');
   const healthState = !health || health.status === 'not_granted' ? 'never_asked' as const : health.status === 'granted' ? 'on' as const : 'off' as const;
   sources.push({ source: 'health', state: healthState, use: HEALTH_COPY.use, retention: HEALTH_COPY.retention,
-    how_to_delete: 'Turning this off stops model use; it deletes nothing.', changed_at: (() => { const at = health?.withdrawn_at ?? health?.granted_at; return at ? Date.parse(at) : null; })(),
+    how_to_delete: 'Turning this off stops Waldo using your readings. To delete them, turn off long-history sharing; Waldo then deletes the history it holds.', without_it: HEALTH_COPY.without, changed_at: (() => { const at = health?.withdrawn_at ?? health?.granted_at; return at ? Date.parse(at) : null; })(),
     deletable: false, copy_version: PHONE_CONTEXT_CONSENT_VERSION_V1, phone_context: { storage_epoch: null, model_use: healthState, model_epoch: health?.epoch ?? 0 } });
   return appConsentPageV1Schema.parse({ sources });
 };

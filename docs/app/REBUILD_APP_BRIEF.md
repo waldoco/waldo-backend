@@ -60,16 +60,28 @@ Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. 
 
 Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep sending them.
 
-## 6b. Onboarding order and the first report
+## 6b. Onboarding order, health first, and the first report
 
-The onboarding steps, in order:
+Health is core to Waldo (owner ruling, 29 Nov). The onboarding steps, in order:
 
-1. Progress per source (`appOnboardingProgressV1Schema`): health history, mail, calendar, look-up, contacts and memory import. Each shows its state and counts, never content.
-2. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
-3. The tour.
-4. The first report (`appFirstReportV1Schema`): a dated snapshot of what Waldo knows at the end of onboarding.
+1. **Health, asked in plain words.** Ask for the phone's health permission and for Waldo's use of it, with the consent row's own copy: what Waldo uses, what is kept and for how long, and how to delete it. Waldo reads the full health history once to learn the owner's baseline. The raw history is kept with no time limit while long-history sharing is on.
+   - **If the owner declines:** never block onboarding. Show the row's `without_it` copy. Waldo plans from the daily check-in instead and never shows a readiness number it cannot know.
+2. **Progress per source** (`appOnboardingProgressV1Schema`):
+   - health history first, with one line per kind of reading (`kinds`: state and count);
+   - then `intake`, Waldo's run that learns the baseline;
+   - then mail, calendar, contacts, look-up and memory import.
+   
+   Each row shows its state and counts, never content.
+3. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
+4. The tour.
+5. The first report (`GET /app/v1/onboarding/first-report`): a dated snapshot of what Waldo knows at the end of onboarding. It returns 404 until Waldo has taken it.
 
-Only the owner's corrections change the first report. Each corrected entry shows "corrected by you". "What Waldo knows" shows the live map, which keeps growing. The existing `constellation_first` push announces the first report.
+The first report:
+- The loop takes it once and sends one notice (the one-time first-report notice).
+- Only the owner's corrections change it, and each corrected entry shows "corrected by you".
+- "What Waldo knows" shows the live map, which keeps growing.
+
+**Owners who were never asked:** new owners are always asked at onboarding. Existing owners who were never asked see "not asked" and are asked the next time they open the app. The UI never pre-selects on or off, and a failed change is an error the owner can retry, never shown as on or off.
 
 These come after the core rebuild: the connector-suggestion card, `.md` memory import and the app's contacts permission step.
 
