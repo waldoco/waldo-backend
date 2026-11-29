@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-type Flags = Readonly<{ ONBOARDING_LOOKUP?: string; OWNER_LOOKUP?: string; WELCOME_V2?: string; BRAVE_SEARCH_API_KEY?: string }>;
+type Flags = Readonly<{ ONBOARDING_LOOKUP?: string; OWNER_LOOKUP?: string; WELCOME_V2?: string; BRAVE_SEARCH_API_KEY?: string; ONE_LOOP?: string }>;
 type Owner = InstanceType<typeof OwnerDO>;
 const ownerWith = async (flags: Flags, run: (h: Readonly<{ state: DurableObjectState; owner: Owner; book(): JobBook; app(path: string, body: unknown): Promise<Response>; jobs(): { id: string; status: string; brief_json: string; due_at: number | null }[]; hops(prefix: string): string[]; skipped(): string[] }>) => Promise<void>) => {
   const name = `lookup-owner-${crypto.randomUUID()}`;
@@ -151,6 +151,17 @@ it('setup done with Google connected writes the first-week read once: a reader o
     expect(reads()).toHaveLength(1);
     const skipped = state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'get_to_know_skipped'").toArray().map(row => row.note);
     expect(skipped).toContain('started');
+  });
+});
+
+it('ONE_LOOP: the first-week read stands down, since onboarding is the loop\'s own first run', async () => {
+  await ownerWith({ WELCOME_V2: '1', ONE_LOOP: '1' }, async ({ state, app }) => {
+    await state.storage.put('google:accounts', [{ id: 'acct-1', email: 'asha@example.com', scopes: ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly'] }]);
+    await consents(app, false);
+    expect((await app('/app/v1/onboarding/answers', { request_id: 'gtk-one-loop-1', name: 'Asha' })).status).toBe(200);
+    const skipped = () => state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'get_to_know_skipped'").toArray().map(row => row.note);
+    await vi.waitFor(() => expect(skipped()).toContain('held_one_loop'), { timeout: 10_000, interval: 25 });
+    expect(state.storage.sql.exec("SELECT 1 FROM task_jobs WHERE origin = 'machine:get_to_know_you'").toArray()).toEqual([]);
   });
 });
 

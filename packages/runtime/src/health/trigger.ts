@@ -246,13 +246,13 @@ export const comingItemsFrom = async (sources: Readonly<{
 
 // The delivery gate's per-owner budget for one proposed adjustment from this trigger. A health card waits out the
 // cooldown after the last proposed adjustment, and waits for a day the owner still has interruptions left; it never
-// degrades into one that skips the budget.
-export const healthCardBudget = (store: DeliveryGateStore, owner: string, timezone: string, now: () => number) => {
+// degrades into one that skips the budget. Under ONE_LOOP the gate keeps fences only, so no count or cooldown holds a card.
+export const healthCardBudget = (store: DeliveryGateStore, owner: string, timezone: string, now: () => number, oneLoop = false) => {
   const candidate = (eventId: string): DeliveryCandidate => ({ push_class: 'adjustment', sub_kind: 'proposed', trigger: 'patrol', event_id: eventId });
   const admission = (eventId: string) => {
     const at = now(), c = candidate(eventId);
     return computeAdmission({ candidate: c, classState: store.readClassState(owner, c, at, timezone), subKindState: store.readSubKindState(owner, 'adjustment', 'proposed', at, timezone),
-      countedSends: store.readBudget(owner, at, timezone).sends_total, now: at, timezone });
+      countedSends: store.readBudget(owner, at, timezone).sends_total, now: at, timezone, oneLoop });
   };
   return {
     admit: (eventId: string): HealthCardAdmission => {
