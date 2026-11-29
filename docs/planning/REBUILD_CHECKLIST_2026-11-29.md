@@ -46,7 +46,7 @@ Everything in this section must exist before the cutover.
 - [x] A13. One trace ID from webhook to brain to delivery (d12): on the fact, the run outcome and the log line; the delivery carries the run's trace (`0ee22cea8`, `65f11902c`).
 - [~] A14. Deletion across stores (d12). Inbox, R2, Workflow state and outside storage are erased; a spill is deleted once delivered. Open: a dead letter or spill arriving after erasure is written again.
 - [x] A15. Full-text search over the inbox (d14).
-- [~] A16. A model-use purpose for health in the consent ledger (A with C): `model_processing` is in the ledger (5 pgTAP tests). C's consent screen shows the health model-use toggle (`GET /app/v1/consent`, health row with its model epoch). Open: the withdraw copy fails open, and the tools do not check it (B34).
+- [~] A16. A model-use purpose for health in the consent ledger (A with C): `model_processing` is in the ledger (5 pgTAP tests). Open: the withdraw copy fails open, and the tools do not check it (B34).
 
 ### 1.2 The run (B)
 
