@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { appActivityItemV1Schema, appActivityPageV1Schema, appRunningPageV1Schema, appRunningStopRequestV1Schema } from './activity';
 import { appQuestionAnswerRequestV1Schema, appQuestionCardV1Schema, appCardReplyRequestV1Schema } from './cards';
 import { appSyncHandshake, APP_CONTRACT_CHANGES } from './contract-history';
-import { appProgressViewV1Schema, appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillV1Schema } from './screens';
+import { appFirstReportV1Schema, appOnboardingProgressV1Schema, appProgressViewV1Schema, appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillV1Schema } from './screens';
 import { appSyncClientMessageV1Schema, appSyncHandshakeV1Schema, appSyncPushDataV1Schema, appSyncServerMessageV1Schema } from './sync';
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
@@ -114,5 +114,15 @@ describe('ruling nuances', () => {
     const series = { subject: 'sleep', weeks: [{ week_start: '2026-11-23', band: 'better' }], words: 'Earlier nights this month.', spot_ids: ['s1'] };
     expect(appProgressViewV1Schema.safeParse({ series: [series], age }).success).toBe(true);
     expect(appProgressViewV1Schema.safeParse({ series: [{ ...series, words: 'HRV up 12 ms' }], age }).success).toBe(false);
+  });
+});
+
+describe('onboarding progress and first report', () => {
+  it('progress is one row per source with counts only; the report is dated and marks corrections', () => {
+    expect(appOnboardingProgressV1Schema.safeParse({ sources: [{ source: 'mail', state: 'reading', read: 120, total: 400 }, { source: 'contacts', state: 'skipped', read: 0, total: null }] }).success).toBe(true);
+    expect(appOnboardingProgressV1Schema.safeParse({ sources: [{ source: 'mail', state: 'done', read: 1, total: 1 }, { source: 'mail', state: 'done', read: 1, total: 1 }] }).success).toBe(false);
+    expect(appOnboardingProgressV1Schema.safeParse({ sources: [{ source: 'mail', state: 'done', read: 1, total: 1, subject: 'x' }] }).success).toBe(false);
+    const entry = { id: 'c1', kind: 'people', department: null, claim: 'Works with Leon.', evidence: [], confidence: 0.7, last_checked: T, status: 'active', set_by: 'owner', revisions: 2 };
+    expect(appFirstReportV1Schema.safeParse({ taken_at: T, entries: [{ entry, corrected_by_owner: true }] }).success).toBe(true);
   });
 });

@@ -60,6 +60,19 @@ Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. 
 
 Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep sending them.
 
+## 6b. Onboarding order and the first report
+
+The onboarding steps, in order:
+
+1. Progress per source (`appOnboardingProgressV1Schema`): health history, mail, calendar, look-up, contacts and memory import. Each shows its state and counts, never content.
+2. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
+3. The tour.
+4. The first report (`appFirstReportV1Schema`): a dated snapshot of what Waldo knows at the end of onboarding.
+
+Only the owner's corrections change the first report. Each corrected entry shows "corrected by you". "What Waldo knows" shows the live map, which keeps growing. The existing `constellation_first` push announces the first report.
+
+These come after the core rebuild: the connector-suggestion card, `.md` memory import and the app's contacts permission step.
+
 ## 6a. Talk while it works
 
 - The chat stays open and sendable on every surface while background work runs. Nothing blocks on a running task.

@@ -42,6 +42,21 @@ export const appKnowsEditRequestV1Schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('add'), kind: appKnowsKindV1Schema, department: appKnowsHealthDepartmentV1Schema.nullable(), claim: line(2_000), request_id: z.uuid() }),
 ]);
 
+// Onboarding, in order: progress per source, the summary with open questions (the onboarding contract's summary paths), the tour,
+// then the first report. Progress is one row per source with a state and counts only, never content; the data lane supplies it.
+export const appOnboardingSourceV1Schema = z.enum(['health_history', 'mail', 'calendar', 'look_up', 'contacts', 'memory_import']);
+export const appOnboardingProgressV1Schema = z.strictObject({
+  sources: z.array(z.strictObject({ source: appOnboardingSourceV1Schema, state: z.enum(['pending', 'reading', 'done', 'skipped']),
+    read: z.int().min(0), total: z.int().min(0).nullable() })).max(6)
+    .refine(rows => new Set(rows.map(row => row.source)).size === rows.length, { error: 'one row per source' }),
+});
+// The first report: a dated snapshot of the life model taken when onboarding ends. Only the owner's corrections change it; a
+// corrected entry says so and keeps its history. The live map keeps growing and is read through "What Waldo knows".
+export const appFirstReportV1Schema = z.strictObject({
+  taken_at: epochMsV1Schema,
+  entries: z.array(z.strictObject({ entry: appKnowsEntryV1Schema, corrected_by_owner: z.boolean() })).max(200),
+});
+
 // Skills: loadable how-tos. Waldo may propose an edit; the owner sees it beside the current text and accepts, edits or rejects.
 export const appSkillV1Schema = z.strictObject({
   name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/), title: line(120), body: z.string().min(1).max(20_000),
