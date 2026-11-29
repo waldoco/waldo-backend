@@ -734,6 +734,16 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
       if (claim.department || claim.baseline) sql.exec('UPDATE claims SET department = ?, baseline = ? WHERE id = last_insert_rowid()', healthDepartment(claim.department), claim.baseline ? 1 : null);
     },
     // The model's own word on how sure it is of a claim, with why. The owner's entry is the owner's: its confidence is theirs.
+    // The fence a worker's proposal about one entry must pass before the brain applies it: never over the owner's entry, and
+    // never over an entry held with more confidence on evidence newer than the brief the worker read (since). A reason, or null.
+    proposalRefusal(id: number, confidence: ConfidenceLevel, since: number): 'not_found' | 'owner_entry' | 'stronger_newer_evidence' | null {
+      const held = sql.exec<Claim>("SELECT * FROM claims WHERE id = ? AND status IN ('active', 'promoted')", id).toArray()[0];
+      if (!held) return 'not_found';
+      if (held.origin === 'owner' || held.source === 'stated' || held.source === 'confirmed' || held.verification_status === 'owner-grounded') return 'owner_entry';
+      const rank = (level: string | null | undefined) => { const at = CONFIDENCE_LEVELS.indexOf(level as ConfidenceLevel); return at < 0 ? 0 : CONFIDENCE_LEVELS.length - at; };
+      const seen = Date.parse(held.last_seen_at);
+      return rank(held.confidence) > rank(confidence) && Number.isFinite(seen) && seen > since ? 'stronger_newer_evidence' : null;
+    },
     setConfidence(id: number, level: ConfidenceLevel, reason: string): boolean {
       const why = reason.trim().slice(0, CONFIDENCE_REASON_MAX);
       if (!CONFIDENCE_LEVELS.includes(level) || !why || numericHealthIn(why)) return false;

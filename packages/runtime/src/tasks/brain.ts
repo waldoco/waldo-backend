@@ -68,6 +68,8 @@ export type TaskHostDeps = Readonly<{
   providerHealth?: Pick<InMemoryCircuitBreaker, 'snapshot' | 'recordSuccess' | 'recordFailure'>;
   // The progress watchdog's waiting nudge for a job, taken once by the claim at the round it reached (WALDO_WATCHDOG).
   nudge?(jobId: string, seq: number): NudgeCode | null;
+  // What Waldo knows, for a worker that may read memory (memory/worker-brief.ts), built from the brief's own words at each claim.
+  memoryBrief?(taskText: string): string;
 }>;
 
 // After a provider outage a task waits before its next attempt: 2, 5, 10, then every 20 minutes until its deadline.
@@ -89,7 +91,7 @@ const storableResult = (result: TaskResult): TaskResult => numericHealthInValue(
 // call or output the shared health floor (numericHealthIn, over each string as written) finds a reading in. A reading that check does not recognise (many
 // lab values) stays in the checkpoint until the job settles or is cancelled. A resumed
 // attempt reads it again if it still needs it, which a read allows; a step that cannot be replayed is told it already ran.
-const UNKEPT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read_mcp_tool', ...HEALTH_INTAKE_READER]);
+const UNKEPT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read_mcp_tool', 'read_memory', ...HEALTH_INTAKE_READER]);
 // A round that read health in words or numbers the floor may not recognise (a stats object, a reasoning summary restating
 // one) keeps none of its provider items either. The items name every call of the round, so the round is found by those names.
 const roundReadHealth = (items: readonly unknown[]): boolean => { const text = JSON.stringify(items); return HEALTH_INTAKE_READER.some(name => text.includes(`"${name}"`)); };
@@ -436,6 +438,8 @@ export const taskHost = (deps: TaskHostDeps) => {
       const { conversation_ref: _replyChain, asked_in: _askedIn, owner_approved: _approved, ...brief } = taskBrief(resumed);
       const nudge = deps.nudge?.(row.id, resumed.checkpoint_seq) ?? null;
       const { steers, draft } = jobCheckpoint(resumed);
+      const memory = deps.memoryBrief && jobTools(resumed).includes('read_memory')
+        ? deps.memoryBrief([brief.title, brief.goal, brief.context, brief.done_when, ...(steers ?? []).map(steer => steer.text)].join('\n')) : null;
       return {
         jobId: row.id, profile: row.profile, brief, tools: toolDefinitions(handlers),
         mutations: handlers.filter((handler) => handler.mutates_state || handler.autonomy_gated).map((handler) => handler.name),
@@ -446,6 +450,7 @@ export const taskHost = (deps: TaskHostDeps) => {
         ...(nudge ? { nudge } : {}),
         ...(steers?.length ? { steers: steers.map(({ text, mode, at }) => ({ text, mode, at })) } : {}),
         ...(draft ? { draft } : {}),
+        ...(memory ? { memory } : {}),
       };
     },
     // One worker tool call, run by the brain with the job's own scope. The profile's allowlist is enforced here, not trusted
