@@ -154,3 +154,12 @@ Verify each limit against current Cloudflare docs before relying on it; the rese
 - Linear: HEY-280, 281, 373 and 465 closed as Canceled.
 - Security checklist amended in waldo-brain (Pin4sf/waldo-brain#70) to match the health rulings; remirror into `.claude/rules/security-checklist.md` here once it merges.
 - Open: Drafts and Sent as new-mail facts; where the first constellation after onboarding lives (old welcome pipeline #2240-#2242 vs the life model's constellation kind; goal in the quest book vs projects and open loops). Do not build either until the owner rules.
+
+## First constellation and life-model storage (owner ruling, 29 November 2026; supersedes conflicting lines above)
+
+1. B: One living map per owner, growing with new data and nightly. The first report is a dated snapshot at the end of onboarding; only owner corrections change it.
+2. B: The life model lives on the existing tables (claims, constellation_nodes and edges) with additive fields. `life_entries` is dropped; the hold on B's storage work is lifted.
+3. A: Backfill windows: mail 30 days, full text read by a cheap-model worker, keeping only what Waldo learned (supersedes decision 11's 15 days for mail); calendar 15 days back plus everything ahead; health as far back as exists with `long_history` consent. The 90-day ingest cut is lifted by a new migration from A, written but not applied.
+4. B: The first constellation is the first loop run, triggered when the onboarding core set is answered; each later onboarding batch starts another run. Workers extract spots; the brain joins them into the map. Welcome caps become cost backstops only.
+5. C: What the owner sees, in order: progress per source, then the summary with open questions, then the tour, then the first constellation and first report.
+6. After the core rebuild (filed in Linear): connector suggestions during onboarding, `.md` memory import, the app's contacts permission step.

@@ -23,7 +23,7 @@ const TABLES: Record<string, Row> = {
   wake_inbox: exempt('what came in since the last general wake, as kind and code (a health reason code, a place code, mail_calendar, app) with counts and times; no owner text or mail words'),
   wake_untold: purged('forget-wake-untold.test.ts'),
   told_today: purged('forget-told-today.test.ts'),
-  owner_cost: exempt('a day, a model role name, a dollar amount and a call count; no owner text'),
+  first_report: purged('forget-first-report.test.ts'),
   owner_questions: purged('forget-owner-questions.test.ts'),
   reminder_outside: exempt('a reminder id, kept while that reminder\'s note was written after outside text; no owner text'),
   reminder_outside_set: exempt('the times reminders were set after outside text, for UNDOABLE_INWARD\'s runaway backstop; times only, kept a day'),

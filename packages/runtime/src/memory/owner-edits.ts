@@ -26,6 +26,6 @@ export const applyOwnerKnowsEdit = (claims: Pick<ClaimStore, 'claims' | 'correct
   const old = Number.isSafeInteger(id) ? [...claims.claims(), ...claims.claims('promoted')].find(claim => claim.id === id) : undefined;
   if (!old) return 'not_found';
   if (edit.action === 'confirm') return claims.ownerGround(id, at, ref) ? 'applied' : 'not_found';
-  if (edit.action === 'retire') return claims.retire(id, at) ? 'applied' : 'not_found';
+  if (edit.action === 'retire') return claims.retire(id, at, 'owner') ? 'applied' : 'not_found';
   return claims.correct(id, { kind: old.kind, text: edit.claim, source: 'stated', evidence: `The owner corrected this in What Waldo knows: ${edit.claim}`, origin: 'owner', source_ref: ref }, at) ? 'applied' : 'not_found';
 };

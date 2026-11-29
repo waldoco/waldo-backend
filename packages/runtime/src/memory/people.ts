@@ -151,3 +151,13 @@ export const personCard = (row: Person, claims: readonly (Claim & Readonly<{ rel
   last_contact: row.last_contact_at ? { at: row.last_contact_at, via: row.last_contact_via } : null,
   claims: claims.length,
 });
+
+// Whether a mail sender is one of the owner's people: an address on a person in the People map, or on a contact the phone or
+// Google shared. Read fresh on each call, so a person added mid-day counts at once.
+export const knownSenders = (sql: Sql) => (from: string): boolean => {
+  const address = fromAddress(from);
+  if (!address) return false;
+  const tableExists = (name: string) => sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", name).one().n > 0;
+  if (tableExists('entities') && sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM entities, json_each(entities.addresses) WHERE entities.addresses IS NOT NULL AND lower(json_each.value) = ?', address).one().n > 0) return true;
+  return tableExists('inbox_facts') && sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM inbox_facts, json_each(json_extract(inbox_facts.body, '$.emails')) WHERE inbox_facts.kind = 'contact' AND lower(json_each.value) = ?", address).one().n > 0;
+};

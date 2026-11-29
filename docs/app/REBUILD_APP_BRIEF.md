@@ -56,7 +56,7 @@ Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. 
 | Cards | the approval cards as today, plus `appQuestionCardV1Schema` (Waldo asked a question; the same run resumes with the answer) | `appQuestionAnswerRequestV1Schema`, `appCardReplyRequestV1Schema` (reply in words to any card). Editing an approval's draft is the existing approvals edit; the backend now records the edit as feedback |
 | What Waldo knows | `appKnowsPageV1Schema`: life-model entries, with health entries by department | `appKnowsEditRequestV1Schema` (correct, confirm, retire, add). The owner's correction wins |
 | Skills | `appSkillsPageV1Schema`, with Waldo's proposed edit beside the current text | `appSkillEditRequestV1Schema` |
-| Consent | `appConsentPageV1Schema`: one onboarding step per source (contacts, location, screen time, long health history), each stating use and retention | `GET /app/v1/consent` (contacts and location for now). To turn a source on or off, `POST /app/v1/phone-context/consent` (`phoneContextConsentChangeV1Schema`, with `phone_context.storage_epoch` or `phone_context.model_epoch` as `expected_epoch`, matching the purpose; re-read after withdrawing storage). Turning storage off deletes that source's data |
+| Consent | `appConsentPageV1Schema`: one onboarding step per source (contacts, location, screen time, long health history), each stating use and retention | `GET /app/v1/consent` (contacts, location, and health model use). To turn a source on or off, `POST /app/v1/phone-context/consent` (`phoneContextConsentChangeV1Schema`, with `phone_context.storage_epoch` or `phone_context.model_epoch` as `expected_epoch`, matching the purpose; re-read after withdrawing storage). Turning storage off deletes that source's data |
 
 Reactions count as feedback. The thumbs on a reply already go to `/rating`; keep sending them.
 
@@ -92,6 +92,8 @@ These come after the core rebuild: the connector-suggestion card, `.md` memory i
   - iOS needs `NSLocationWhenInUseUsageDescription`. If background updates are turned on later, it also needs `NSLocationAlwaysAndWhenInUseUsageDescription` and the `location` background mode.
   - Android needs `ACCESS_COARSE_LOCATION`, plus `ACCESS_BACKGROUND_LOCATION` if background updates are used.
   - Send coarse places, not traces.
+- After any consent change, show only what a fresh `GET /app/v1/consent` says. A change that fails (a non-2xx answer, a timeout, or 409 `stale_epoch`) is an error the owner can retry. Never show it as "off" or "on".
+- A source in `never_asked` is shown as not asked. The UI copy does not pre-select or suggest on or off; what a never-asked owner sees is waiting on the owner's ruling.
 - Turning consent off stops collection. Delete removes what is held. Both are backend calls (section 6).
 
 ## 8. Open items

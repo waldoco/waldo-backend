@@ -310,7 +310,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
   const claims = claimStore(sql, transactionSync);
   for (const seeded of seed.memory ?? []) {
     claims.add({ kind: seeded.kind, text: seeded.text, source: seeded.inferred ? 'inferred' : 'stated', evidence: seeded.inferred ? 'Waldo noticed it across several days.' : 'The owner said so.', origin: seeded.inferred ? 'agent' : 'owner', source_ref: `seed:${seeded.id}` }, start, seeded.id);
-    if (seeded.replaced !== undefined) claims.retire(seeded.id, seeded.replaced);
+    if (seeded.replaced !== undefined) claims.retire(seeded.id, seeded.replaced, 'owner');
     if (seeded.bring_up_less) claims.bringUpLess(seeded.id, start, true);
     if (seeded.pinned) claims.pin(seeded.id, seeded.pinned, seeded.id);
     if (seeded.forgotten !== undefined) { claims.forget(seeded.id); claims.barrier(seeded.forgotten, start); }
