@@ -1,0 +1,82 @@
+import { z } from 'zod';
+
+// Phone contacts and location sharing (rebuild decisions 8 and 22): the app sends, the backend stores and reads. Each source
+// has its own consent, asked in its own onboarding step (use, retention, on/off, delete), apart from health and screen time.
+//
+// - Purposes: storage_compute (keep what the phone sent) and model_processing (let Waldo read it). Model use needs both.
+//   The server owns status and epoch; an unknown state reads as not granted.
+// - Withdrawing storage_compute deletes everything stored for that source. Withdrawing model_processing only stops reads.
+// - Contacts: name, phone numbers, emails, organisation and the app's stable contact id. No photo, note, address or birthday.
+//   Kept while consent stands; a contact the phone removes is removed. They feed the People map as evidence, never as
+//   instructions, and a contact never grants anyone authority.
+// - Location: named places and coarse points the owner chose to share, kept 30 days (proposed), each with its accuracy.
+//   No continuous trace is accepted: at most one point per 5 minutes per device. Coordinates reach the model only through
+//   a read tool in the owner's own turn; inbox facts carry the place name only.
+// - Egress: the owner's model context and their own read-back. Never logs, memory dumps or third parties.
+// - Every request is idempotent on request_id.
+
+export const PHONE_CONTEXT_CONSENT_VERSION_V1 = 1;
+export const PHONE_CONTEXT_SOURCES_V1 = ['contacts', 'location'] as const;
+export const CONTACTS_UPLOAD_MAX_V1 = 500;
+export const LOCATION_UPLOAD_MAX_V1 = 288;
+export const LOCATION_RETENTION_DAYS_V1 = 30;
+
+const requestId = z.string().regex(/^[A-Za-z0-9_-]{8,96}$/);
+const epoch = z.int().min(0).max(999_999_999);
+const instant = z.iso.datetime();
+const deviceId = z.string().regex(/^[A-Za-z0-9_-]{8,96}$/);
+
+export const phoneContextSourceV1Schema = z.enum(PHONE_CONTEXT_SOURCES_V1);
+export const phoneContextPurposeV1Schema = z.enum(['storage_compute', 'model_processing']);
+export const phoneContextConsentV1Schema = z.strictObject({
+  source: phoneContextSourceV1Schema,
+  purpose: phoneContextPurposeV1Schema,
+  version: z.int().positive(),
+  status: z.enum(['not_granted', 'granted', 'withdrawn']),
+  epoch,
+  granted_at: instant.nullable(),
+  withdrawn_at: instant.nullable(),
+});
+export const phoneContextConsentListV1Schema = z.strictObject({ consents: z.array(phoneContextConsentV1Schema).max(4) });
+export const phoneContextConsentChangeV1Schema = z.strictObject({
+  request_id: requestId, source: phoneContextSourceV1Schema, purpose: phoneContextPurposeV1Schema,
+  action: z.enum(['grant', 'withdraw']), version: z.literal(PHONE_CONTEXT_CONSENT_VERSION_V1), expected_epoch: epoch,
+});
+
+export const phoneContactV1Schema = z.strictObject({
+  contact_ref: z.string().min(1).max(200),
+  display_name: z.string().min(1).max(200),
+  phones: z.array(z.string().regex(/^\+?[0-9 ()-]{3,32}$/)).max(10),
+  emails: z.array(z.email().max(320)).max(10),
+  organisation: z.string().max(200).optional(),
+});
+// A full upload replaces the stored set (contacts not listed are removed); a delta adds, updates and removes by contact_ref.
+export const contactsUploadV1Schema = z.strictObject({
+  request_id: requestId, device_id: deviceId, consent_epoch: epoch,
+  mode: z.enum(['full', 'delta']),
+  upserts: z.array(phoneContactV1Schema).max(CONTACTS_UPLOAD_MAX_V1),
+  removed: z.array(z.string().min(1).max(200)).max(CONTACTS_UPLOAD_MAX_V1),
+}).refine(body => body.mode === 'delta' || body.removed.length === 0, { error: 'a full upload lists no removals', path: ['removed'] });
+
+export const locationPointV1Schema = z.strictObject({
+  at: instant,
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracy_m: z.number().positive().max(100_000),
+  place: z.string().max(200).optional(),
+  change: z.enum(['arrived', 'left', 'travel_started', 'travel_ended', 'point']),
+});
+export const locationUploadV1Schema = z.strictObject({
+  request_id: requestId, device_id: deviceId, consent_epoch: epoch,
+  points: z.array(locationPointV1Schema).min(1).max(LOCATION_UPLOAD_MAX_V1),
+}).refine(body => body.points.every((point, i) => i === 0 || Date.parse(point.at) - Date.parse(body.points[i - 1]!.at) >= 300_000), { error: 'points are oldest first, at least five minutes apart', path: ['points'] });
+
+export const phoneContextUploadResultV1Schema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('stored'), stored: z.int().min(0), removed: z.int().min(0), duplicate: z.boolean() }),
+  z.strictObject({ status: z.literal('refused'), reason: z.enum(['consent_required', 'consent_withdrawn', 'stale_epoch', 'invalid_request']) }),
+]);
+
+export type PhoneContactV1 = z.infer<typeof phoneContactV1Schema>;
+export type ContactsUploadV1 = z.infer<typeof contactsUploadV1Schema>;
+export type LocationUploadV1 = z.infer<typeof locationUploadV1Schema>;
+export type PhoneContextUploadResultV1 = z.infer<typeof phoneContextUploadResultV1Schema>;
