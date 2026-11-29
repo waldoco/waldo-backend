@@ -22,7 +22,8 @@ const eventPrefix = (account: string, calendarId: string, eventId: string) => in
 type Prior = Readonly<{ change: string; starts_at: string | null; ends_at: string | null }> | null;
 
 const changeOf = (event: CalendarDeltaEvent, prior: Prior): Readonly<{ change: 'created' | 'updated' | 'moved' | 'cancelled'; previous?: Prior }> => {
-  if (event.status === 'cancelled') return { change: 'cancelled' };
+  // A cancelled event carries the times it last had, since a cancellation's own times may be empty.
+  if (event.status === 'cancelled') return prior && prior.change !== 'cancelled' ? { change: 'cancelled', previous: prior } : { change: 'cancelled' };
   if (prior && prior.change !== 'cancelled') {
     const moved = prior.starts_at !== (event.start ? event.start.slice(0, 40) : null) || prior.ends_at !== (event.end ? event.end.slice(0, 40) : null);
     return moved ? { change: 'moved', previous: prior } : { change: 'updated' };

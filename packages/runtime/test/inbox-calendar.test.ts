@@ -58,10 +58,15 @@ describe('calendar change facts', () => {
         version('old', '"7"', '2026-12-01T09:00:00Z', '2026-12-01T09:30:00Z', { status: 'cancelled', created: '2026-10-01T08:00:00Z', updated: '2026-11-29T08:40:00Z' }),
       ] });
       expect(await ingestCalendar(deps)).toEqual({ state: 'read', inserted: 2, duplicates: 0 });
+      // A cancelled event Waldo held a fact for carries the times it had, whatever the cancellation itself says.
+      deps.answer({ state: 'delta', sync_token: 's3', events: [version('new', '"3"', '', '', { status: 'cancelled', updated: '2026-11-29T08:45:00Z' })] });
+      await ingestCalendar(deps);
+      expect(inbox.listSince(0, 50).facts.at(-1)!.body).toMatchObject({ change: 'cancelled', previous_starts_at: '2026-11-30T14:00:00Z', previous_ends_at: '2026-11-30T15:00:00Z' });
       expect(changes(inbox)).toEqual([
         { id: 'new', change: 'created', starts: '2026-11-30T10:00:00Z', was: null, block: null },
         { id: 'new', change: 'moved', starts: '2026-11-30T14:00:00Z', was: '2026-11-30T10:00:00Z', block: null },
         { id: 'old', change: 'cancelled', starts: '2026-12-01T09:00:00Z', was: null, block: null },
+        { id: 'new', change: 'cancelled', starts: null, was: '2026-11-30T14:00:00Z', block: null },
       ]);
       const moved = inbox.listSince(0, 50).facts[1]!;
       expect(moved.body).toMatchObject({ calendar_id: 'primary', previous_ends_at: '2026-11-30T11:00:00Z', ends_at: '2026-11-30T15:00:00Z' });
