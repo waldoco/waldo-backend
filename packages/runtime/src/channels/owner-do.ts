@@ -2210,7 +2210,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');if(this.env.ONE_LOOP==='1')this.ctx.waitUntil(this.onboardingRun(runtime,true).catch(()=>undefined));else{runtime.welcome.build().start();this.continueWelcome(runtime);}this.reconcileLookup(runtime);this.reconcileGetToKnow(runtime);},
+            setupDone:(finished=false)=>{this.bindAppSubject(name);const runtime=this.setup('app');if(this.env.ONE_LOOP==='1')this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));else{runtime.welcome.build().start();this.continueWelcome(runtime);}this.reconcileLookup(runtime);this.reconcileGetToKnow(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
