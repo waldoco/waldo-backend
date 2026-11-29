@@ -312,7 +312,9 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
   const signedIn = async () => { const hash = await linkCodeHash(sessionIdOf(who.credential) ?? ''); return signedInRecently((await auth.listSessions(who.doName)).find(row => row.session === hash)?.signed_in_at, Date.now()); };
   // Health uploads can arrive in long runs, so they spend their own per-owner budget and never the chat one.
   if (url.pathname === APP_HEALTH_PATH || url.pathname.startsWith(`${APP_HEALTH_PATH}/`)) {
-    try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-health:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
+    // The onboarding history upload can run thousands of chunks, so it spends its own budget and never starves live sync.
+    const healthKey = url.pathname.startsWith(`${APP_HEALTH_PATH}/history`) ? `app-health-history:${who.doName}` : `app-health:${who.doName}`;
+    try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: healthKey })).success) return fail(429); } catch { return fail(503); }
     const secret = env.WALDO_ROUTER_HMAC_SECRET, doName = who.doName;
     if (url.pathname === APP_PROVIDERS_PATH || url.pathname.startsWith(`${APP_PROVIDERS_PATH}/`)) return handleAppHealthProviders({ request, url, doName, owners, secret, mayConnect: async () => (await import('./console-step-up')).APP_STEP_UP_ROUTES[`${APP_PROVIDERS_PATH}/connect`]?.gated === false || await signedIn() });
     const ownerFacts = env.OWNER_DO?.get(env.OWNER_DO.idFromName(doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;

@@ -10,7 +10,10 @@
 -- - The onboarding history upload (owner ruling 29 Nov): health_ingest takes an optional history {kind, cursor} in place of
 --   the anchors. A history chunk skips the live sync's anchor (so years of upload never move it) and records progress per
 --   source and kind in waldo.health_history_kinds (cursor, chunks, samples); a replay changes nothing. The app resumes from
---   health_history_progress (router-signed, anon execute only), which returns counts and cursors, never readings.
+--   health_history_progress (router-signed, anon execute only), which returns counts and cursors, never readings, and
+--   whether long history is granted. A cursor older than a withdrawal (storage consent for its source, which deleted the
+--   readings, or long history, which deleted those past 90 days) is dropped there and by the long-history withdrawal, so
+--   the app sends that history again after a new grant instead of resuming past it.
 -- - health_ingest, health_retention_apply and health_retention_sweep are re-created from their latest definitions
 --   (20261116110200, 20261105180000) with the 90-day raw-reading cut replaced by the horizon; nothing else changes.
 create table if not exists waldo.health_long_history (
@@ -35,7 +38,7 @@ alter table waldo.health_history_kinds enable row level security;
 revoke all on table waldo.health_history_kinds from public, anon, authenticated;
 
 create or replace function waldo.health_history_progress(p_do_name text, p_payload text, p_at bigint, p_sig text) returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+language plpgsql security definer set search_path = '' as $$
 declare v_owner uuid;
 begin
   if p_do_name is null or length(p_do_name) not between 1 and 240 or p_payload is null
@@ -44,7 +47,10 @@ begin
   end if;
   select o.id into v_owner from waldo.owners o join auth.users u on u.id = o.auth_user_id where o.do_name = p_do_name and o.state = 'active';
   if v_owner is null then return '{"error":"not_linked"}'; end if;
-  return jsonb_build_object('kinds', coalesce((select jsonb_agg(jsonb_build_object('source', source, 'kind', kind, 'cursor', cursor, 'chunks', chunks, 'samples', samples)
+  delete from waldo.health_history_kinds k where k.owner_id = v_owner and k.updated_at <= (
+    select max(c.withdrawn_at) from waldo.health_consents c where c.owner_id = v_owner and c.source = k.source and c.purpose = 'storage_compute');
+  return jsonb_build_object('long_history', exists (select 1 from waldo.health_long_history l where l.owner_id = v_owner and l.granted_at is not null and l.withdrawn_at is null),
+    'kinds', coalesce((select jsonb_agg(jsonb_build_object('source', source, 'kind', kind, 'cursor', cursor, 'chunks', chunks, 'samples', samples)
     order by source, kind) from waldo.health_history_kinds where owner_id = v_owner), '[]'::jsonb));
 end $$;
 revoke all on function waldo.health_history_progress(text, text, bigint, text) from public, anon, authenticated, service_role;
@@ -79,6 +85,7 @@ begin
       on conflict (owner_id) do update set version = excluded.version, granted_at = now(), withdrawn_at = null;
   else
     update waldo.health_long_history set withdrawn_at = now() where owner_id = v_owner and withdrawn_at is null;
+    delete from waldo.health_history_kinds where owner_id = v_owner;
   end if;
   return jsonb_build_object('long_history', case when v_action = 'grant' then 'granted' else 'withdrawn' end);
 end $$;

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(18);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -54,6 +54,10 @@ select is((select count(*)::int from unnest(array[
     pg_temp.q('{"metric":"steps_window","from":"2010-01-01"}'), pg_temp.q('{"metric":"steps_window","to":"2026-11-01"}'), pg_temp.q('{"metric":"steps_window","grain":"minute"}'),
     pg_temp.q('{"metric":"steps_window","stats":["max"]}'), pg_temp.q('{"metric":"steps_window","compare":{"metric":"spo2","lag_days":40}}'), pg_temp.q('{"metric":"steps_window","rows":true}')]) r where r->>'error' = 'invalid_request'),6,
   'out-of-range windows, unknown grains, stats, lags and keys are refused');
+select is((pg_temp.q('{"metric":"overnight_hrv","method":"rmssd","compare":{"metric":"overnight_hrv","method":"sdnn","lag_days":0}}')->'compare')-'r',jsonb_build_object('metric','overnight_hrv','lag_days',0,'n',1),'one metric compared across its two methods keeps each side to its own method');
+-- Resting heart rate is a newest-reading signal: two readings on one day give the later one, not their mean.
+select pg_temp.at('apple','resting_heart_rate','r1','2026-11-05',6,50), pg_temp.at('apple','resting_heart_rate','r2','2026-11-05',20,60);
+select is(pg_temp.q('{"metric":"resting_heart_rate"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-05','n',1,'mean',60)),'a newest-reading signal takes the day''s latest reading, as get_health does');
 select ok(pg_temp.q('{"metric":"steps_window","grain":"week","from":"2020-01-01","to":"2026-11-15"}') ? 'buckets','week buckets may span years');
 select * from finish();
 rollback;

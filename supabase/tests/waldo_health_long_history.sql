@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(22);
+select plan(26);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -48,6 +48,7 @@ select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),4,'all four readi
 select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0001','2019-01',jsonb_build_array(pg_temp.rhr('h-2000',2000),pg_temp.rhr('h-2001',2001))))->>'accepted','2','a history chunk stores years-old readings');
 select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0001','2019-01',jsonb_build_array(pg_temp.rhr('h-2000',2000),pg_temp.rhr('h-2001',2001))))->>'replayed','true','the same chunk again is a replay');
 select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0002','2018-06',jsonb_build_array(pg_temp.rhr('h-2200',2200))))->>'cursor','2018-06','the next chunk answers with its cursor');
+select is((pg_temp.h('history_progress','long-owner')->>'long_history')::boolean,true,'progress says long history is granted');
 select is(pg_temp.h('history_progress','long-owner')->'kinds',jsonb_build_array(jsonb_build_object('source','apple','kind','resting_heart_rate','cursor','2018-06','chunks',2,'samples',3)),'progress per kind: the last cursor, chunks and samples, the replay not counted');
 select is((select anchor from waldo.health_anchors where owner_id='a8000000-0000-0000-0000-0000000000a8' and source='apple'),'l2','the live sync anchor is untouched');
 select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0003','x',jsonb_build_array()) || '{"anchor_after":"z"}')->>'error','invalid_request','a history chunk carries no anchor');
@@ -56,8 +57,13 @@ select throws_ok($$ select waldo.health_history_progress('long-owner','{}',extra
 
 -- Withdrawn: back to 90 days at the next sweep.
 select is(pg_temp.h('long_history_change','long-owner','{"action":"withdraw","version":1}')->>'long_history','withdrawn','the owner withdraws long history');
+select is(pg_temp.h('history_progress','long-owner'),'{"long_history":false,"kinds":[]}'::jsonb,'withdrawing long history drops the resume cursors, so a new grant sends the history again');
 select is((waldo.health_retention_apply('a8000000-0000-0000-0000-0000000000a8','a7000000-0000-0000-0000-0000000000a7')->>'raw_deleted')::int,6,'the next sweep deletes readings older than 90 days');
 select is(pg_temp.kept('a8000000-0000-0000-0000-0000000000a8'),1,'the recent reading stays');
 
+-- Storage withdrawal deletes the source's readings, so its resume cursor goes too.
+select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0009','2026-10',jsonb_build_array(pg_temp.rhr('h-10',10))))->>'accepted','1','a recent history chunk after the long-history withdrawal');
+select pg_temp.h('consent_withdraw','long-owner',jsonb_build_object('request_id','long-withdraw-01','source','apple','purpose','storage_compute','expected_epoch',1));
+select is(pg_temp.h('history_progress','long-owner')->'kinds','[]'::jsonb,'withdrawing storage consent drops that source''s resume cursor');
 select * from finish();
 rollback;

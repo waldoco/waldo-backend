@@ -344,13 +344,15 @@ const history = async (input: AppHealthInput, route: string): Promise<Response> 
   const body = await readJson(request, healthHistoryChunkV1Schema, readBody);
   if ('response' in body) return logRefusal(input, body.response);
   if (!knownZone(body.data.timezone) || isHealthProviderSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
-  const { kind, cursor, ...rest } = body.data;
+  const { kind, cursor, last: _last, ...rest } = body.data;
   const payload = JSON.stringify({ ...rest, history: { kind, cursor }, ...perSamplePayload({ samples: rest.samples, deletions: [] }) });
   if (new TextEncoder().encode(payload).byteLength > HEALTH_INGEST_MAX_REQUEST_BYTES_V1) return logRefusal(input, refuse('invalid_request', 413));
   const result = await invokeHealth(rpc, doName, 'ingest', payload);
   const receipt = healthHistoryReceiptV1Schema.safeParse(result);
-  if (receipt.success && !receipt.data.replayed && input.onboardingFacts) {
-    const fact = onboardingFact('health', `history:${kind}:${body.data.request_id}`, Date.now(), { event: 'chunk', count: receipt.data.accepted });
+  if (receipt.success && body.data.last && input.onboardingFacts) {
+    const progress = healthHistoryProgressV1Schema.safeParse(await invokeHealth(rpc, doName, 'history_progress', '{}'));
+    const total = progress.success ? progress.data.kinds.find(row => row.source === body.data.source && row.kind === kind)?.samples : undefined;
+    const fact = onboardingFact('health', `history:${body.data.source}:${kind}`, Date.now(), { event: 'chunk', ...(total !== undefined ? { count: total } : {}) });
     const written = input.onboardingFacts([fact]).catch(() => { console.error('health history progress fact failed'); });
     if (input.defer) input.defer(written); else await written;
   }

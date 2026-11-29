@@ -19,6 +19,8 @@ export const healthHistoryChunkV1Schema = z.strictObject({
   cursor: z.string().min(1).max(HEALTH_HISTORY_CURSOR_MAX_V1),
   // Each reading is checked on its own as in health revision 3; a bad one comes back on the receipt, never fails the chunk.
   samples: z.array(z.unknown()).max(HEALTH_INGEST_MAX_CHANGES_V1),
+  // The kind's last chunk: the owner's inbox gets one progress fact per kind, with the kind's total, never one per chunk.
+  last: z.boolean().optional(),
 });
 export const healthHistoryReceiptV1Schema = z.strictObject({
   request_id: healthRequestIdV1Schema,
@@ -31,10 +33,14 @@ export const healthHistoryReceiptV1Schema = z.strictObject({
   replayed: z.boolean(),
   rejected: z.array(healthChangeRejectionV1Schema).max(HEALTH_INGEST_MAX_CHANGES_V1).optional(),
 });
+// long_history: whether readings older than 90 days are kept. Without it a chunk stores only the last 90 days and counts
+// the rest as ignored, so the app asks for long-history consent before it uploads.
 export const healthHistoryProgressV1Schema = z.strictObject({
+  long_history: z.boolean(),
   kinds: z.array(z.strictObject({ source: healthSourceV1Schema, kind: healthSignalV1Schema, cursor: z.string().min(1).max(HEALTH_HISTORY_CURSOR_MAX_V1), chunks: z.int().nonnegative(), samples: z.int().nonnegative() })).max(400),
 });
-// done: every kind the phone holds was sent. skipped: the owner declined. no_data: the phone holds no history.
+// done: every kind the phone holds was sent. skipped: the owner declined. no_data: the phone holds no history. The first
+// finish is the one kept: the onboarding fact is written once, so the app finishes once, after its last chunk.
 export const healthHistoryFinishV1Schema = z.strictObject({ request_id: healthRequestIdV1Schema, outcome: z.enum(['done', 'skipped', 'no_data']) });
 export type HealthHistoryChunkV1 = z.infer<typeof healthHistoryChunkV1Schema>;
 export const appHealthHistoryRoutesV1 = [

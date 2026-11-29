@@ -6,7 +6,7 @@ const CREDENTIAL = `owner-1.${'a'.repeat(32)}.sig`;
 const auth = { readAppCredential: async (credential: string) => (credential === CREDENTIAL ? 'owner-1' : null) } as unknown as ConsoleAuth;
 const facts: { dedupe_key: string; body: Record<string, unknown> }[] = [];
 const env = () => ({
-  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ appendFacts: async (f: typeof facts) => { facts.push(...f); return f.length; } }) },
+  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ appendFacts: async (f: typeof facts) => { const fresh = f.filter(x => !facts.some(y => y.dedupe_key === x.dedupe_key)); facts.push(...fresh); return fresh.length; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async () => ({ success: true }) },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: 'fictional-router-secret-00000000000000000',
 }) as never;
@@ -29,36 +29,36 @@ const chunk = { request_id: 'hist-chunk-0001', source: 'apple', consent_epoch: 1
 const receipt = { request_id: 'hist-chunk-0001', source: 'apple', consent_epoch: 1, accepted: 1, deleted: 0, ignored: 0, cursor: '2019-01', replayed: false, rejected: [{ change: 'sample', index: 1, signal: 'resting_heart_rate', reason: 'invalid_sample' }] };
 
 describe('onboarding health history upload', () => {
-  it('a chunk is a history-mode ingest with no anchor, each reading checked alone, and a progress fact with its count only', async () => {
-    answers = { health_ingest: receipt };
-    const res = await call('/app/v1/health/history/chunk', chunk);
+  it('a chunk is a history-mode ingest with no anchor, each reading checked alone; only a kind\'s last chunk writes a fact, with its total', async () => {
+    answers = { health_ingest: receipt, health_history_progress: { long_history: true, kinds: [{ source: 'apple', kind: 'resting_heart_rate', cursor: '2019-01', chunks: 40, samples: 5000 }] } };
+    expect((await call('/app/v1/health/history/chunk', chunk)).status).toBe(200);
+    expect(facts).toEqual([]);
+    const res = await call('/app/v1/health/history/chunk', { ...chunk, last: true });
     expect([res.status, await res.json()]).toEqual([200, receipt]);
     expect(rpcs[0]!.fn).toBe('health_ingest');
     expect(rpcs[0]!.payload).toMatchObject({ history: { kind: 'resting_heart_rate', cursor: '2019-01' }, deletions: [], rejection: 'per_sample' });
     expect(rpcs[0]!.payload).not.toHaveProperty('anchor_after');
+    expect(rpcs[1]!.payload).not.toHaveProperty('last');
     expect((rpcs[0]!.payload.samples as unknown[])[1]).toEqual({ rejected: 'invalid_sample', signal: 'resting_heart_rate' });
-    await vi.waitFor(() => expect(facts).toHaveLength(1));
-    expect(facts[0]).toMatchObject({ dedupe_key: 'onboarding:health:history:resting_heart_rate:hist-chunk-0001', body: { kind: 'onboarding', source: 'health', event: 'chunk', count: 1 } });
+    expect(facts).toEqual([{ dedupe_key: 'onboarding:health:history:apple:resting_heart_rate', occurred_at: expect.any(Number), body: { kind: 'onboarding', source: 'health', event: 'chunk', count: 5000 } }]);
     expect(JSON.stringify(facts)).not.toContain('55');
   });
 
-  it('a replayed chunk writes no second fact, and a provider source is refused before the database', async () => {
+  it('a replayed last chunk rewrites the same kind fact only (deduped), and a provider source is refused before the database', async () => {
     answers = { health_ingest: { ...receipt, replayed: true } };
-    expect((await call('/app/v1/health/history/chunk', chunk)).status).toBe(200);
+    expect((await call('/app/v1/health/history/chunk', { ...chunk, last: true })).status).toBe(200);
     expect((await call('/app/v1/health/history/chunk', { ...chunk, source: 'whoop' })).status).toBe(400);
-    expect([rpcs.length, facts]).toEqual([1, []]);
+    expect(rpcs.map(rpc => rpc.fn)).toEqual(['health_ingest', 'health_history_progress']);
   });
 
   it('progress reads back per kind, and finishing writes the done fact with the total, or skipped when declined or empty', async () => {
-    answers = { health_history_progress: { kinds: [{ source: 'apple', kind: 'resting_heart_rate', cursor: '2018-06', chunks: 2, samples: 300 }, { source: 'apple', kind: 'steps_window', cursor: '2020-01', chunks: 1, samples: 20 }] } };
+    answers = { health_history_progress: { long_history: true, kinds: [{ source: 'apple', kind: 'resting_heart_rate', cursor: '2018-06', chunks: 2, samples: 300 }, { source: 'apple', kind: 'steps_window', cursor: '2020-01', chunks: 1, samples: 20 }] } };
     expect(await (await call('/app/v1/health/history')).json()).toEqual(answers.health_history_progress);
     const done = await call('/app/v1/health/history/finish', { request_id: 'hist-finish-01', outcome: 'done' });
     expect([done.status, await done.json()]).toEqual([200, { outcome: 'done', samples: 320 }]);
+    // The first finish is kept: a later one is a duplicate in the owner's inbox.
     await call('/app/v1/health/history/finish', { request_id: 'hist-finish-02', outcome: 'no_data' });
-    expect(facts.map(fact => fact.body)).toEqual([
-      { kind: 'onboarding', source: 'health', event: 'finished', outcome: 'done', count: 320 },
-      { kind: 'onboarding', source: 'health', event: 'finished', outcome: 'skipped' },
-    ]);
+    expect(facts.map(fact => fact.body)).toEqual([{ kind: 'onboarding', source: 'health', event: 'finished', outcome: 'done', count: 320 }]);
     expect(facts[0]!.dedupe_key).toBe('onboarding:health:finished:history');
   });
 });

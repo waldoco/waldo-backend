@@ -3,10 +3,14 @@
 -- - waldo.health_aggregate takes {metric, method?, from, to, grain, stats, compare?} and answers aggregates only, never
 --   readings: per bucket the count and the asked statistics (mean, median, p10, p90), a trend slope per day over the
 --   window, and optionally Pearson's r between this metric and another, the other shifted by lag_days.
--- - Each day is folded first, per source: a sum for signals counted through the day (steps, energy, minutes of daylight,
---   movement, mindfulness and workouts, stood hours), a mean otherwise. Two sources on one day give the larger sum, or
---   the mean of their means, so a phone and a watch never double a day's steps. HRV and wrist temperature need their
---   method and never blend methods. The hour grain folds readings by their local start hour instead.
+-- - Each day is folded first, with the same fold per signal as the get_health tool (tools/live/health.ts SIGNALS): the
+--   newest reading for a night or a body reading (sleep, its midpoint and efficiency, overnight HRV, resting and walking
+--   heart rate, VO2 max, temperature, body mass and composition), a sum for what is counted through the day (steps,
+--   energy, daylight, movement, mindfulness, workouts, stood hours, food energy), a mean otherwise. A sum is taken per
+--   source and the larger source counts, so a phone and a watch never double a day's steps. HRV and wrist temperature need
+--   their method, and each side of a comparison keeps its own, so methods never blend. The hour grain folds readings by
+--   their local start hour instead. A sleep midpoint is a minute of day, so a week or weekday mean across midnight is not
+--   meaningful; ask for it by day. Sleep stages are not separated here (get_health reads those).
 -- - Grains: day (at most 400 days, a daily series), week (ISO week start), dow (ISO day 1-7), hour (local 0-23). The
 --   window is at most 3660 days ending no later than tomorrow (UTC). Only samples under a live storage_compute consent
 --   count, as the sibling health reads. Router-signed, anon execute only; the numbers stay in the turn that asked.
@@ -18,6 +22,7 @@ declare
   v_all constant text[] := array['sleep_duration','sleep_efficiency','sleep_midpoint','overnight_hrv','resting_heart_rate','daylight_duration','movement_duration','heart_rate_window','hrv_window','spo2','respiratory_rate','steps_window','active_energy_window','workout',
     'wrist_temperature','walking_heart_rate_average','vo2_max','heart_rate_recovery','mindful_duration','body_mass','body_fat_percentage','lean_body_mass','stand_hour','nutrition'];
   v_summed constant text[] := array['steps_window','active_energy_window','daylight_duration','movement_duration','mindful_duration','workout','stand_hour','nutrition'];
+  v_newest constant text[] := array['sleep_duration','sleep_midpoint','sleep_efficiency','overnight_hrv','resting_heart_rate','wrist_temperature','walking_heart_rate_average','vo2_max','body_mass','body_fat_percentage','lean_body_mass'];
   v_methoded constant text[] := array['overnight_hrv','hrv_window','wrist_temperature'];
 begin
   if p_do_name is null or length(p_do_name) not between 1 and 240 or p_payload is null
@@ -58,25 +63,27 @@ begin
   v_access := case when exists (select 1 from pg_temp.agg_live) then 'granted'
     when exists (select 1 from waldo.health_consents c where c.owner_id = v_owner and c.purpose = 'storage_compute') then 'consent_withdrawn' else 'consent_required' end;
 
-  -- The day value of a metric: per source a sum or a mean, then across sources the larger sum or the mean.
-  create temp table if not exists pg_temp.agg_days(metric text, day date, value double precision) on commit drop;
+  -- The day value of each side ('a' the metric, 'b' the comparison): newest, the larger source's sum, or the mean.
+  create temp table if not exists pg_temp.agg_days(role text, day date, value double precision) on commit drop;
   truncate pg_temp.agg_days;
   insert into pg_temp.agg_days
-    select m.metric, per.day, case when m.metric = any (v_summed) then max(per.v) else avg(per.v) end
-    from (values (v_metric, v_method), (v_other, v_other_method)) m(metric, method)
+    select m.role, per.day,
+      case when m.metric = any (v_newest) then (array_agg(per.newest order by per.newest_at desc))[1] when m.metric = any (v_summed) then max(per.total) else avg(per.mean) end
+    from (values ('a', v_metric, v_method), ('b', v_other, v_other_method)) m(role, metric, method)
     join lateral (
-      select h.source, h.day, case when m.metric = any (v_summed) then sum((h.payload->>'value')::double precision) else avg((h.payload->>'value')::double precision) end as v
+      select h.source, h.day, sum((h.payload->>'value')::double precision) as total, avg((h.payload->>'value')::double precision) as mean,
+        (array_agg((h.payload->>'value')::double precision order by h.end_at desc, h.sample_id desc))[1] as newest, max(h.end_at) as newest_at
       from waldo.health_samples h join pg_temp.agg_live l on l.source = h.source
       where h.owner_id = v_owner and h.signal = m.metric and h.payload is not null and jsonb_typeof(h.payload->'value') = 'number'
         and h.day between v_from - 31 and v_to + 31 and (m.method is null or h.payload->>'method' = m.method)
       group by h.source, h.day
     ) per on true
     where m.metric is not null
-    group by m.metric, per.day;
+    group by m.role, m.metric, per.day;
 
   with points as (
     select case v_grain when 'day' then d.day::text when 'week' then date_trunc('week', d.day)::date::text else extract(isodow from d.day)::int::text end as key, d.value
-    from pg_temp.agg_days d where d.metric = v_metric and d.day between v_from and v_to and v_grain <> 'hour'
+    from pg_temp.agg_days d where d.role = 'a' and d.day between v_from and v_to and v_grain <> 'hour'
     union all
     select extract(hour from (h.start_at at time zone 'UTC') + make_interval(mins => h.utc_offset_minutes))::int::text, (h.payload->>'value')::double precision
     from waldo.health_samples h join pg_temp.agg_live l on l.source = h.source
@@ -95,12 +102,12 @@ begin
 
   if 'trend' = any (v_stats) then
     select jsonb_build_object('slope_per_day', regr_slope(d.value, (d.day - v_from)::double precision), 'n', count(*))
-    into v_trend from pg_temp.agg_days d where d.metric = v_metric and d.day between v_from and v_to;
+    into v_trend from pg_temp.agg_days d where d.role = 'a' and d.day between v_from and v_to;
   end if;
   if v_other is not null then
     select jsonb_build_object('metric', v_other, 'lag_days', v_lag, 'r', corr(a.value, b.value), 'n', count(*))
-    into v_compare from pg_temp.agg_days a join pg_temp.agg_days b on b.metric = v_other and b.day = a.day + v_lag
-    where a.metric = v_metric and a.day between v_from and v_to;
+    into v_compare from pg_temp.agg_days a join pg_temp.agg_days b on b.role = 'b' and b.day = a.day + v_lag
+    where a.role = 'a' and a.day between v_from and v_to;
   end if;
   return jsonb_strip_nulls(jsonb_build_object('access', v_access, 'metric', v_metric, 'grain', v_grain, 'from', v_from, 'to', v_to,
     'buckets', v_buckets, 'trend', v_trend, 'compare', v_compare));
