@@ -25,6 +25,8 @@ export const WEEKLY_REVIEW_ORIGIN = `${MACHINE_ORIGIN}weekly_review`;
 export const CONSTELLATION_JOIN_ORIGIN = `${MACHINE_ORIGIN}constellation_join`;
 // So does the nightly memory pass (memory/memory-pass.ts): the day's turns are in its brief at each attempt.
 export const MEMORY_PASS_ORIGIN = `${MACHINE_ORIGIN}memory_pass`;
+// And the night's read of mail and calendar (memory/memory-sources.ts): the facts are in its brief at each attempt.
+export const MEMORY_SOURCES_ORIGIN = `${MACHINE_ORIGIN}memory_sources`;
 // The browser host serves one active run scope per owner, so these run in the brain's serial lane under the job's scope.
 export const BROWSER_TOOLS: ReadonlySet<ToolName> = new Set(['browse_page', 'browse_act']);
 
@@ -53,7 +55,7 @@ export const outsideInstructions = (row: Pick<JobRow, 'brief_json' | 'checkpoint
 export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' | 'checkpoint_json'>): readonly ToolName[] => {
   if (row.origin === LOOKUP_ORIGIN) return LOOKUP_READER;
   if (row.origin === HEALTH_INTAKE_ORIGIN) return HEALTH_INTAKE_READER;
-  if (row.origin === WEEKLY_REVIEW_ORIGIN || row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN) return WEEKLY_REVIEW_READER;
+  if (row.origin === WEEKLY_REVIEW_ORIGIN || row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return WEEKLY_REVIEW_READER;
   if (isMachine(row)) return MACHINE_READER;
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;

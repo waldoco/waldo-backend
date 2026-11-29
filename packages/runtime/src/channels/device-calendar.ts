@@ -236,7 +236,9 @@ export const phoneCalendarFacts = (snapshot: DeviceCalendarSnapshotV1, before: R
     const was = before.get(event.device_event_id);
     if (!was) { facts.push(fact(event.device_event_id, event, 'created')); continue; }
     const moved = time(was.start_at) !== time(event.start) || time(was.end_at) !== time(event.end) || (was.all_day === 1) !== event.all_day;
-    const other = (event.title ?? null) !== was.title || (event.location ?? null) !== was.location || event.availability !== was.availability;
+    // A phone sharing times only sends no title or location: a text missing on either side is the sharing mode, not a change.
+    const differs = (now: string | null, then: string | null) => now !== null && then !== null && now !== then;
+    const other = differs(event.title ?? null, was.title) || differs(event.location ?? null, was.location) || event.availability !== was.availability;
     if (moved) facts.push(fact(event.device_event_id, event, 'moved', was));
     else if (other) facts.push(fact(event.device_event_id, event, 'updated'));
   }

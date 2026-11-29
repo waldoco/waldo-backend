@@ -22,11 +22,11 @@ const run = async (over: Partial<Parameters<typeof calendarSafetyPoll>[0]> = {})
 };
 
 describe('calendar safety poll', () => {
-  it('hands only the calendars whose watch failed or lapsed to the calendar converter, once per window', async () => {
+  it('hands only the calendars whose watch failed, lapsed or never started to the calendar converter, once per window', async () => {
     const first = await run();
-    expect(first.count).toBe(2);
+    expect(first.count).toBe(3);
     expect(first.sent.every(message => ingressMessageSchema.safeParse(message).success)).toBe(true);
-    expect(first.sent.map(message => message.payload)).toEqual([{ poll: true, account: 'a@example.com', calendar_id: 'team' }, { poll: true, account: 'b@example.com', calendar_id: 'primary' }]);
+    expect(first.sent.map(message => message.payload)).toEqual([{ poll: true, account: 'a@example.com', calendar_id: 'team' }, { poll: true, account: 'b@example.com', calendar_id: 'primary' }, { poll: true, account: 'b@example.com', calendar_id: 'never' }]);
     expect(first.marks).toEqual([NOW]);
     expect((await run({ lastPolledAt: NOW - 60_000 })).sent).toEqual([]);
     expect((await run({ lastPolledAt: NOW - CALENDAR_POLL_EVERY_MS })).sent.map(m => m.dedupe_key)).toEqual(first.sent.map(m => m.dedupe_key));

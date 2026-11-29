@@ -42,6 +42,12 @@ describe('a phone calendar change is a per-event fact', () => {
       // An event gone from a complete snapshot is cancelled, with the times it had.
       expect(book.ingest(snap({ events: [{ ...meeting, start: '2026-11-09T11:00:00Z', end: '2026-11-09T12:00:00Z' }, { ...lunch, title: 'Lunch with Dana' }] }), 'd4')).toMatchObject({ status: 'accepted' });
       expect(facts().at(-1)).toMatchObject({ event_id: phoneEventRef(DEVICE, '1044'), change: 'cancelled', previous_starts_at: '2026-11-09T15:00:00Z' });
+      // Switching the phone to times only (no titles, no places) is the sharing mode, not a change to every event.
+      const kept = inbox.latest();
+      const timesOnly = (events: DeviceCalendarSnapshotV1['events']) => events.map(({ title: _t, location: _l, ...rest }) => rest);
+      expect(book.ingest(snap({ times_only: true, events: timesOnly([{ ...meeting, start: '2026-11-09T11:00:00Z', end: '2026-11-09T12:00:00Z' }]) }), 'd4b')).toMatchObject({ status: 'accepted' });
+      expect(inbox.latest()).toBe(kept + 1);
+      expect(facts().at(-1)).toMatchObject({ event_id: phoneEventRef(DEVICE, '1043'), change: 'cancelled' });
       // A calendar the owner stopped sharing is not a cancellation.
       const before = inbox.latest();
       expect(book.ingest(snap({ calendars: [], events: [] }), 'd5')).toMatchObject({ status: 'accepted' });
