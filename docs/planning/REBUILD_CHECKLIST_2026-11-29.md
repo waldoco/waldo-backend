@@ -117,7 +117,7 @@ Everything in this section must exist before the cutover.
 - [x] C6. Activity log route (d18); silent, defer and held outcomes go to the activity log with their reason (`5c46519aa`).
 - [x] C7. A consent screen per source: use, retention, on/off and delete (d22).
 - [x] C8. The Form day view route and the one-time `constellation_first` push (d23).
-- [~] C9. Backend for the summary, the tour and the first constellation screens (FC 5). The first-report route and store exist (`output/first-report.ts`); B's trigger is being aligned to one store; the `constellation_first` sender is with C.
+- [~] C9. Backend for the summary, the tour and the first constellation screens (FC 5). The first-report route and store exist (`output/first-report.ts`); `dd221f7ab` makes `takeFirstReport` the only snapshot trigger and sends the one-time constellation-first notice through the outbox. Goes to [x] with B27 once B's trigger lands.
 - [x] C10. Cost per owner tracked (d24); the admin spend view shows each owner against the $15 target and $50 ceiling.
 - [x] C11. A pause the owner can reach: GET/POST `/app/v1/pause`, capped at one week (HEY-390).
 
