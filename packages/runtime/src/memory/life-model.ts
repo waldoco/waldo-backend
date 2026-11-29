@@ -27,7 +27,7 @@ export type LifeProposal =
 export type ApplyContext = Readonly<{ by: SetBy; external: boolean; now: number; newId: () => string }>;
 export type ApplyResult =
   | Readonly<{ ok: true; id: string; revision: number }>
-  | Readonly<{ ok: false; reason: 'not_found' | 'locked' | 'invalid' | 'external_health_number' }>;
+  | Readonly<{ ok: false; reason: 'not_found' | 'locked' | 'invalid' | 'health_number' }>;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS life_entries (
@@ -65,9 +65,11 @@ const MAX_CLAIM = 1_000;
 const validClaim = (claim: string) => claim.trim().length > 0 && claim.length <= MAX_CLAIM;
 const validConfidence = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
 
-// The one deterministic rule here is a safety fence, not a judgment: a health number that arrived in outside content is
-// never written to memory from that path (CLAUDE.md, sensitive chat).
+// The one deterministic rule here is a safety fence, not a judgment: a health entry carries a number only when the owner said it
+// themself (a stated reading or goal, CLAUDE.md sensitive chat). Waldo never writes one, so a synced reading paraphrased from a
+// health read never lands in memory, and nothing from outside content does.
 const carriesNumber = (text: string) => /\p{Nd}/u.test(text);
+const numberRefused = (ctx: ApplyContext, claim: string) => (ctx.by !== 'owner' || ctx.external) && carriesNumber(claim);
 
 export const lifeModel = (sql: Sql) => {
   for (const statement of SCHEMA) sql.exec(statement);
@@ -93,7 +95,7 @@ export const lifeModel = (sql: Sql) => {
     if (proposal.op === 'add') {
       if (!validClaim(proposal.claim) || !validConfidence(proposal.confidence)) return { ok: false, reason: 'invalid' };
       if ((proposal.kind === 'health') !== (proposal.department !== undefined)) return { ok: false, reason: 'invalid' };
-      if (proposal.kind === 'health' && ctx.external && carriesNumber(proposal.claim)) return { ok: false, reason: 'external_health_number' };
+      if (proposal.kind === 'health' && numberRefused(ctx, proposal.claim)) return { ok: false, reason: 'health_number' };
       return write({
         id: ctx.newId(), kind: proposal.kind, department: proposal.department ?? null, claim: proposal.claim, evidence: proposal.evidence,
         confidence: proposal.confidence, last_checked_at: ctx.now, status: 'active', set_by: ctx.by, locked: ctx.by === 'owner', revision: 1,
@@ -109,7 +111,7 @@ export const lifeModel = (sql: Sql) => {
     const claim = proposal.claim ?? current.claim;
     const confidence = proposal.confidence ?? current.confidence;
     if (!validClaim(claim) || !validConfidence(confidence)) return { ok: false, reason: 'invalid' };
-    if (current.kind === 'health' && ctx.external && proposal.claim !== undefined && carriesNumber(proposal.claim)) return { ok: false, reason: 'external_health_number' };
+    if (current.kind === 'health' && proposal.claim !== undefined && numberRefused(ctx, proposal.claim)) return { ok: false, reason: 'health_number' };
     return write({ ...next, claim, confidence, evidence: proposal.evidence ?? current.evidence, status: 'active' }, 'revise', ctx.now);
   };
 

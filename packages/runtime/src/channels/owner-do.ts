@@ -349,7 +349,7 @@ import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
 import { lifeModel } from '../memory/life-model';
 import { loopJobs } from '../tasks/loop-jobs';
-import { oneLoopPass, type PassResult } from '../tasks/one-loop';
+import { oneLoopPass, quietEndsAt, type PassResult } from '../tasks/one-loop';
 import { runLease } from '../tasks/run-lease';
 import type { InboxPort, ToldTodayPort } from '../tasks/loop-ports';
 
@@ -3709,6 +3709,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           if (owing().length) await this.settleRetiredWhatsApp(owing(), 'whatsapp');
           const jobsDue = await this.ctx.storage.get<number | null>(TASK_JOBS_DUE_KEY);
           if (typeof jobsDue === 'number' && jobsDue <= Date.now()) await this.ctx.storage.put(TASK_JOBS_DUE_KEY, await this.holdJobs(directoryRetry ? 'retry' : 'dormant'));
+          // The loop book waits with the jobs: a past-due loop wake would otherwise re-arm this pass at the floor, forever.
+          const loopDue = await this.ctx.storage.get<number | null>(LOOP_JOBS_DUE_KEY);
+          if (typeof loopDue === 'number' && loopDue <= Date.now()) await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, Date.now() + APP_ADMISSION_RETRY_MS);
           if (Math.min(this.ctx.storage.kv.get<number>('browser_owner_task_due_v1') ?? Infinity, this.ctx.storage.kv.get<number>(COMMON_BROWSER_DUE) ?? Infinity,
             this.ctx.storage.kv.get<number>(COMMON_BROWSER_LEASE_DUE) ?? Infinity) <= Date.now()) this.ctx.waitUntil(Promise.all([this.browserTasks.maintain(), this.ownerBrowser.maintain()]));
           // A directory retry leaves a cut-off pass open: its wake is no kept key, so only the mark makes it a full pass.
@@ -3826,6 +3829,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             executors = { ...executors, reminder: app.fire, heartbeat: app.beat, pre_activity_spot: app.briefs, brief: app.cards, standing_order: app.fireOrder, patrol: patrolOf(recordedRun(app.runs, 'health_trigger', HEALTH_TRIGGER_RUN, app.healthTrigger), app.interventionReview) };
             notices = app.noticeFailures;
           }
+        }
+        // ONE_LOOP: the loop book owns Waldo's own timed runs (the Brief, Check-in, Close and every follow-up), so the old
+        // proactive kinds stand down and only one brain reaches out. The owner's own reminders and standing orders still fire.
+        if (this.env.ONE_LOOP === '1') {
+          const heldForLoop = async (entry: ScheduleEntry) => { log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'schedule_entry', ms: 0, ok: true, code: 'held_one_loop' }); };
+          executors = { ...executors, heartbeat: heldForLoop, pre_activity_spot: heldForLoop, brief: heldForLoop, patrol: heldForLoop };
         }
         // Watch upkeep reaches no responder, so it runs beside the owner jobs, not as one.
         const jobs = { ...Object.fromEntries(Object.entries(executors).map(([kind, run]) =>
@@ -5633,9 +5642,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // Tools offered in the function list per owner: what the model loaded lately, the phone tools when the app is bound (it is
     // their source), and the health reads while the owner shares body data.
     const loadedTools = loadedToolsBook(storage.kv);
-    // ONE_LOOP: no tool moves into the function list by owner, history or a recent health read; the list is fixed and every
-    // other tool is in the catalogue, reached through find_tools and use_tool, so the cached tool prefix never shifts.
-    const promotedTools = () => this.env.ONE_LOOP === '1' ? [] : [...loadedTools.names(Date.now()), ...(this.appBound() ? PHONE_TOOLS : []), ...(healthSharedLately(storage.kv, Date.now()) ? HEALTH_READ_TOOLS : [])];
+    // ONE_LOOP: no tool moves into the function list by what the model loaded lately or by a recent health read. The list is the
+    // core, the phone tools for an owner with the app and every health read; everything else is in the catalogue, reached
+    // through find_tools and use_tool, so the cached tool prefix does not shift from run to run.
+    const promotedTools = () => this.env.ONE_LOOP === '1' ? [...(this.appBound() ? PHONE_TOOLS : []), ...HEALTH_READ_TOOLS] : [...loadedTools.names(Date.now()), ...(this.appBound() ? PHONE_TOOLS : []), ...(healthSharedLately(storage.kv, Date.now()) ? HEALTH_READ_TOOLS : [])];
     const router = { asyncTools: asyncToolsEnabled(this.env), lightChat: lightChatEnabled(this.env), lightRoles: lightChatRoles(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), leanScheduled: this.env.WALDO_LEAN_SCHEDULED === '1', modelSetWakes: this.env.MODEL_SET_WAKES === '1', undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
       promotedTools, noteLoaded: (names: readonly string[]) => loadedTools.note(names, Date.now()), oneLoop: this.env.ONE_LOOP === '1',
       waldoSent: () => deliveredLately(finalOutbox.records(), Date.now()),
@@ -6806,7 +6816,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // does. It keeps no daily count and never reads the owner's volume: a message waits only for the owner's no to follow-ups
     // or their quiet hours, checked when it decides to speak, never before it looks. Off, the look runs as before.
     let inboxReadAt: number | null = null, inboxRecord = 0, inboxKinds: readonly string[] = [];
-    const runGeneralWake = generalWakeOn ? generalWake({
+    const runGeneralWake = generalWakeOn && this.env.ONE_LOOP !== '1' ? generalWake({
       now: () => Date.now(), localNow: () => localIso(Date.now(), clock.timezone),
       consent: () => loops.proactivity().followups !== false, quiet, transaction: work => storage.transactionSync(work),
       context: async () => {
@@ -6870,11 +6880,22 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         { what: 'memory and the life model', count: null, read_with: 'search_memory' },
         { what: 'open loops and reminders', count: loops.list().length, read_with: 'read_notes' },
       ],
-      quietUntil: () => quiet() ? Date.now() + 60 * 60_000 : null,
+      consent: () => loops.proactivity().followups !== false,
+      quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
+      madeLines: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
+      untold: wakeUntoldBook(storage.sql),
       // The lease is checked before the run and again before anything it decided goes out; a per-call fence inside the run
       // needs the responder built with this scope (owner-turn runScope), which is not wired yet.
-      run: async (trace, text, scope) => { scope.admit(); const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), wakeTools(this.env.UNDOABLE_INWARD === '1'), undefined, undefined,
-        await healthLogLines(), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true)); scope.admit(); return reply; },
+      run: async (trace, text, scope) => {
+        scope.admit();
+        wakeEnds.set(trace, null); wakeMade.set(trace, []);
+        try {
+          const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), wakeTools(this.env.UNDOABLE_INWARD === '1'), undefined, undefined,
+            await healthLogLines(), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
+          scope.admit();
+          return reply;
+        } finally { wakeEnds.delete(trace); }
+      },
       record: row => log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `facts=${row.facts}` }),
       newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     }) : null;

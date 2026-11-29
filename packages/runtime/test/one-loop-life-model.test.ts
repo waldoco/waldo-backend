@@ -44,7 +44,8 @@ describe('life model', () => {
   it('never writes a health number drawn from outside content', async () => {
     await inObject('life-4', sql => {
       const model = lifeModel(sql);
-      expect(model.apply({ op: 'add', kind: 'health', department: 'recovery', claim: 'Resting heart rate is 99', evidence: ['mail:x'], confidence: 0.5 }, { ...waldo, external: true })).toEqual({ ok: false, reason: 'external_health_number' });
+      expect(model.apply({ op: 'add', kind: 'health', department: 'recovery', claim: 'Resting heart rate is 99', evidence: ['mail:x'], confidence: 0.5 }, { ...waldo, external: true })).toEqual({ ok: false, reason: 'health_number' });
+      expect(model.apply({ op: 'add', kind: 'health', department: 'recovery', claim: 'Resting heart rate ran 61 this week', evidence: ['get_health'], confidence: 0.5 }, waldo)).toEqual({ ok: false, reason: 'health_number' });
       expect(model.apply({ op: 'add', kind: 'health', department: 'conditions_goals', claim: 'Goal: run 10 km', evidence: [], confidence: 1 }, owner).ok).toBe(true);
     });
   });

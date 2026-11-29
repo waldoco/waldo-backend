@@ -30,6 +30,11 @@ describe('ONE_LOOP: a thrown handler error reaches the model', () => {
   it('never shows a canary the message carries', async () => {
     expect(await errorOf(`upstream echoed ${canary}`, true)).not.toContain(canary);
   });
+  it('never shows a credential the message carries', async () => {
+    const shown = await errorOf('401 for https://api.example.com/v1?access_token=sk-live-abcdefghijklmnop1234 with Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456', true);
+    expect(shown).not.toContain('sk-live-abcdefghijklmnop1234');
+    expect(shown).not.toContain('abcdefghijklmnopqrstuvwxyz123456');
+  });
   it('cuts a long message', async () => {
     const shown = await errorOf('x'.repeat(5_000), true);
     expect(shown.match(/x+/)![0].length).toBeLessThanOrEqual(500);

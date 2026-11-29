@@ -5,7 +5,7 @@ import { ClosedRunError } from '../src/channels/run-effect-scope';
 import { lifeModel } from '../src/memory/life-model';
 import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
-import { oneLoopPass, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
+import { oneLoopPass, quietEndsAt, runJob, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { readOutcome } from '../src/tasks/outcome';
 import { runLease } from '../src/tasks/run-lease';
 
@@ -23,7 +23,7 @@ const harness = (sql: SqlStorage, reply: (text: string) => string | Promise<stri
     jobs: loopJobs(sql, () => clock.now), lease: runLease(sql, () => clock.now), inbox, told, outbox, life: lifeModel(sql),
     now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30', goals: () => '- ship the rebuild', notes: () => '',
     standingFacts: async () => ['Not night.'], inventory: () => [{ what: 'mail', count: null, read_with: 'search_mail' }],
-    quietUntil: () => null, run: async (_t, text) => { prompts.push(text); return reply(text); }, record: row => { rows.push(row); }, newId: () => String(++id),
+    consent: () => true, quietUntil: () => null, run: async (_t, text) => { prompts.push(text); return reply(text); }, record: row => { rows.push(row); }, newId: () => String(++id),
     ...over,
   };
   return { deps, clock, rows, prompts, outbox, inbox, told };
@@ -107,15 +107,43 @@ describe('one loop pass', () => {
       expect(h.outbox.sent).toHaveLength(0);
     });
   });
-  it('holds speech for the owner\'s quiet hours instead of dropping it', async () => {
+  it('quiet hours hold the run itself until they end, with no model run', async () => {
     await inObject('pass-3', async sql => {
       const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
       const h = harness(sql, () => 'A thing\n{"outcome":"speak"}', { quietUntil: () => quietEnd });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await oneLoopPass(h.deps);
-      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.prompts).toHaveLength(0);
       expect(h.rows[0]!.outcome).toBe('held_quiet');
-      expect(h.deps.jobs.upcoming().find(j => j.kind === 'defer')).toMatchObject({ due_at: quietEnd });
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'armed', due_at: quietEnd, attempts: 0 });
+    });
+  });
+  it('speech that meets quiet hours begun during the run waits for their end', async () => {
+    await inObject('pass-3b', async sql => {
+      const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
+      let quiet = false;
+      const h = harness(sql, () => { quiet = true; return 'A thing\n{"outcome":"speak"}'; }, { quietUntil: () => (quiet ? quietEnd : null) });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await oneLoopPass(h.deps);
+      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.deps.jobs.get('defer:baseline:brief:2026-11-30')).toMatchObject({ due_at: quietEnd });
+    });
+  });
+  it('follow-ups off: nothing Waldo starts runs, and speech decided while they turned off stays unsent', async () => {
+    await inObject('pass-3c', async sql => {
+      const off = harness(sql, () => 'x\n{"outcome":"speak"}', { consent: () => false });
+      off.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await oneLoopPass(off.deps);
+      expect(off.prompts).toHaveLength(0);
+      expect(off.rows[0]!.outcome).toBe('held_consent');
+    });
+    await inObject('pass-3d', async sql => {
+      let on = true;
+      const h = harness(sql, () => { on = false; return 'x\n{"outcome":"speak"}'; }, { consent: () => on });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await oneLoopPass(h.deps);
+      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.rows[0]!.outcome).toBe('held_consent');
     });
   });
   it('a fenced run puts its job back and leaves the cursor for the next run', async () => {
@@ -152,5 +180,59 @@ describe('owner fence from ingress', () => {
       lease.release('w');
       expect(lease.acquire('wake', 'w2').ok).toBe(true);
     });
+  });
+});
+
+describe('safe to run twice', () => {
+  it('a pass that dies after speaking sends nothing twice and sets no timer twice when reclaimed', async () => {
+    await inObject('twice-1', async sql => {
+      const reply = 'Morning\n{"outcome":"speak","timers":[{"op":"add","at":"2026-11-30T12:00","note":"check in on the deck"}]}';
+      const h = harness(sql, () => reply);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      seedBaseline(h.deps.jobs, h.clock.now, ZONE);
+      const [job] = h.deps.jobs.claimDue();
+      // The first pass speaks, then dies before settling: emulate by running and then putting the row back to running.
+      await runJob(h.deps, job!);
+      sql.exec("UPDATE loop_jobs SET status = 'running', lease_until = ? WHERE id = ?", h.clock.now, job!.id);
+      h.clock.now += 1;
+      const [again] = h.deps.jobs.claimDue();
+      expect(again!.id).toBe(job!.id);
+      await runJob(h.deps, again!);
+      expect(new Set(h.outbox.sent.map(s => s.idempotencyKey)).size).toBe(1);
+      expect(h.deps.jobs.upcoming().filter(j => j.kind === 'follow_up')).toHaveLength(1);
+    });
+  });
+  it('changes made with no card are told: carried into the next message, or kept when the run says nothing', async () => {
+    await inObject('untold-1', async sql => {
+      const kept: { seq: number; line: string }[] = [];
+      const untold = { read: () => kept, add: (lines: readonly string[]) => { for (const line of lines) kept.push({ seq: kept.length + 1, line }); }, settle: (through: number) => { kept.splice(0, kept.filter(k => k.seq <= through).length); } };
+      let reply = '{"outcome":"silent","reason":"nothing worth saying"}';
+      const h = harness(sql, () => reply, { madeLines: () => ['Moved the gym block to 18:00'], untold });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await oneLoopPass(h.deps);
+      expect(kept.map(k => k.line)).toEqual(['Moved the gym block to 18:00']);
+      reply = 'Heads up\n{"outcome":"speak"}';
+      h.clock.now = zonedMinute('2026-11-30', 13 * 60 + 1, ZONE);
+      await oneLoopPass({ ...h.deps, madeLines: () => [] });
+      expect(h.outbox.sent.at(-1)!.words).toContain('Moved the gym block to 18:00');
+      expect(kept).toHaveLength(0);
+    });
+  });
+});
+
+describe('time across zones and DST', () => {
+  it('finds quiet hours that cross midnight and their end', () => {
+    const at = zonedMinute('2026-11-30', 23 * 60, ZONE);
+    expect(quietEndsAt('22:00', '07:00', at, ZONE)).toBe(zonedMinute('2026-12-01', 7 * 60, ZONE));
+    expect(quietEndsAt('22:00', '07:00', zonedMinute('2026-11-30', 6 * 60, ZONE), ZONE)).toBe(zonedMinute('2026-11-30', 7 * 60, ZONE));
+    expect(quietEndsAt('22:00', '07:00', zonedMinute('2026-11-30', 12 * 60, ZONE), ZONE)).toBeNull();
+    expect(quietEndsAt(null, null, at, ZONE)).toBeNull();
+  });
+  it('places the baseline on the wall clock across both New York DST changes', () => {
+    const NY = 'America/New_York';
+    expect(new Date(zonedMinute('2026-03-08', 450, NY)).toISOString()).toBe('2026-03-08T11:30:00.000Z');
+    expect(new Date(zonedMinute('2026-03-07', 450, NY)).toISOString()).toBe('2026-03-07T12:30:00.000Z');
+    expect(new Date(zonedMinute('2026-11-01', 450, NY)).toISOString()).toBe('2026-11-01T12:30:00.000Z');
+    expect(new Date(zonedMinute('2026-10-31', 450, NY)).toISOString()).toBe('2026-10-31T11:30:00.000Z');
   });
 });
