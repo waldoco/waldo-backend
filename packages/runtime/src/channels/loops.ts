@@ -31,7 +31,8 @@ const LOOP_COLUMNS: readonly (readonly [string, string])[] = [
   ['note', 'TEXT'], ['wake_at', 'INTEGER'], ['origin', "TEXT NOT NULL DEFAULT 'owner'"], ['taint', 'TEXT'], ['chain_depth', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
-export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): number }>) => {
+// `changed` hears every open, re-date or close this book writes, after the write.
+export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): number; changed?(): void }>) => {
   sql.exec(`CREATE TABLE IF NOT EXISTS loops (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, due TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, closed_at INTEGER)`);
   sql.exec('CREATE TABLE IF NOT EXISTS observed_mail (source_ref TEXT PRIMARY KEY, thread_id TEXT NOT NULL, observed_at INTEGER NOT NULL, message_id TEXT NOT NULL, judged INTEGER NOT NULL DEFAULT 0, update_id INTEGER, attached INTEGER NOT NULL DEFAULT 0)');
@@ -56,6 +57,7 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
         if (existing) {
           if (existing.status === 'open' && (existing.due !== args.due || existing.title !== args.title)) {
             sql.exec("UPDATE loops SET title = ?, due = ? WHERE id = ? AND status = 'open'", args.title, args.due, existing.id);
+            deps.changed?.();
             return { ...existing, title: args.title, due: args.due };
           }
           return existing;
@@ -69,11 +71,12 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
         sql.exec('INSERT INTO loop_mail_sources (loop_id, source_ref) VALUES (?, ?)', loop.id, args.source_ref);
         sql.exec('UPDATE observed_mail SET attached = 1 WHERE source_ref = ?', args.source_ref);
       }
+      deps.changed?.();
       return { ...loop, ...(args.source_ref ? { source_ref: args.source_ref } : {}) };
     },
     close(id: string, outcome: CloseLoopArgs['outcome']): boolean {
       const closed = sql.exec("UPDATE loops SET status = ?, closed_at = ? WHERE id = ? AND status = 'open' RETURNING id", outcome, deps.now(), id).toArray().length > 0;
-      if (closed) sql.exec('UPDATE observed_mail SET attached = 0 WHERE source_ref IN (SELECT source_ref FROM loop_mail_sources WHERE loop_id = ?)', id);
+      if (closed) { sql.exec('UPDATE observed_mail SET attached = 0 WHERE source_ref IN (SELECT source_ref FROM loop_mail_sources WHERE loop_id = ?)', id); deps.changed?.(); }
       return closed;
     },
     get: (id: string): Loop | undefined => sql.exec<Loop>('SELECT * FROM loops WHERE id = ?', id).toArray()[0],
@@ -201,12 +204,10 @@ export const openLoopsPrompt = (book: LoopBook, timezone: string, room: number, 
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 
-// closable names the loops a turn may close: a check-back turn holds only the ones it was given. null leaves every loop open
-// to the turn, as in an owner's own turn.
 // limits: PROACTIVE_GATE is on, so set_proactivity offers and takes the owner's daily number of unasked messages.
 // selfLoops (MODEL_SET_WAKES): a loop with no mail source opened by a run Waldo started is Waldo's own follow-up, under its
-// bounds; its chain is one deeper than the deepest own follow-up the run was given to check.
-export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefined) => ReadonlySet<string> | null = () => null, limits = false, selfLoops = false) => [
+// bounds.
+export const loopHandlers = (book: LoopBook, limits = false, selfLoops = false) => [
   {
     name: 'open_loop',
     description: "Record something you took on for the owner (a check-back, a thing to find out, a follow-up); it stays in their ledger until closed. Use it whenever you say you will do something later, never to store information. A mail follow-up takes the observed source_ref and a due time.",
@@ -217,11 +218,10 @@ export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefin
     async handle(args, ctx) {
       const origin = ctx?.runOrigin;
       if (!selfLoops || origin === undefined || origin === 'owner') return { ok: true, data: book.open(args), source_taint: null };
-      const given = [...closable(ctx?.turnId) ?? []].map((id) => book.get(id)).filter((loop) => loop?.origin === 'waldo');
       let loop: Loop;
       try {
         // The follow-up carries what the run had read when it set it, not how the run started.
-        loop = book.open(args, { origin: 'waldo', taint: ctx?.toolArgSourceTaint === 'external' ? 'external' : null, chainDepth: 1 + Math.max(0, ...given.map((loop) => loop!.chain_depth ?? 0)) });
+        loop = book.open(args, { origin: 'waldo', taint: ctx?.toolArgSourceTaint === 'external' ? 'external' : null, chainDepth: 1 });
       } catch (error) {
         if (error instanceof SelfLoopRefused) return { ok: false, code: 'rejected', error: error.message };
         throw error;
@@ -237,7 +237,6 @@ export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefin
     autonomy_gated: false,
     mutates_state: true,
     async handle({ id, outcome }, ctx) {
-      if (closable(ctx?.turnId)?.has(id) === false) return { ok: false, code: 'rejected', error: 'This check-back can close only the loops it was given.' };
       // An owner's loop answers with its title and due time, which the reply lists when the turn had read outside content.
       const owned = book.sourceBound(id) ? undefined : book.get(id);
       if (book.close(id, outcome)) return { ok: true, data: { id, closed: true, ...(owned ? { title: owned.title, ...(owned.due ? { due: owned.due } : {}) } : {}) }, source_taint: null };

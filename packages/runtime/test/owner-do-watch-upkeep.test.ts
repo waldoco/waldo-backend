@@ -432,7 +432,6 @@ describe('the brief sweep follows the Google grant', () => {
       const bare = wakesPerDay(w);
       // The ten-minute sweep and the hourly watch upkeep are gone; the rest of the owner's own jobs stay.
       expect(granted - bare).toBe(144 + 24);
-      expect(w.row('heartbeat-tick')?.status).toBe('armed');
       await w.connect('conn-1', MAIL);
       expect(w.row(BRIEF_SWEEP_ID)?.status).toBe('armed');
       expect(wakesPerDay(w)).toBe(granted);

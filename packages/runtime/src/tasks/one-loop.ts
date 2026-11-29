@@ -2,7 +2,7 @@ import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scop
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
-import { localDay, seedBaseline, zonedMinute, type BaselineTimes, type LoopJob, type LoopJobs } from './loop-jobs';
+import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import type { InboxPort, OutboxPort, ToldTodayPort } from './loop-ports';
 import { readOutcome, type RunOutcome, type Timer } from './outcome';
 import type { RunLease } from './run-lease';
@@ -20,6 +20,8 @@ export const MIN_TIMER_MS = 5 * 60_000;
 export type OneLoopDeps = Readonly<{
   jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
   now: () => number; zone: () => string; baseline?: () => BaselineTimes;
+  // The owner's open loops, whose due times wake runs (loop-jobs.ts syncLoopDueWakes).
+  openLoops?: () => readonly DueLoop[];
   localNow: (at: number) => string;
   notes: () => string;
   standingFacts: () => Promise<readonly string[]>;
@@ -150,10 +152,20 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
 export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<OutcomeRow['outcome'] | null> => {
   const job = deps.jobs.get(id);
   if (job === null || job.status !== 'armed') return null;
+  // A loop closed or re-dated since its wake was armed has no due moment left here; the wake is skipped, not run.
+  if (id.startsWith(LOOP_DUE_PREFIX) && deps.openLoops && !deps.openLoops().some(loop => loop.due !== null && loopDueId({ id: loop.id, due: loop.due }) === id)) {
+    await deps.jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
+    return null;
+  }
   return runJob(deps, job);
 };
 
-// Seeds the day's baseline; called on every alarm pass with the switch on, and idempotent.
-export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline'>): Promise<void> => {
+export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops'>): Promise<void> => {
+  if (deps.openLoops) await syncLoopDueWakes(deps.jobs, deps.openLoops(), deps.now(), deps.zone(), deps.baseline?.());
+};
+
+// Seeds the day's baseline and the open loops' due wakes; called on every alarm pass with the switch on, and idempotent.
+export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops'>): Promise<void> => {
   await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+  await syncLoopDue(deps);
 };
