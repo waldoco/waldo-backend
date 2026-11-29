@@ -32,7 +32,7 @@ describe('owner edits from What Waldo knows', () => {
       expect(applyOwnerKnowsEdit(claims, { action: 'retire', id: String(read.id), request_id: REQ }, AT)).toBe('applied');
       expect(claims.claims().some(claim => claim.id === read.id)).toBe(false);
       expect(applyOwnerKnowsEdit(claims, { action: 'retire', id: '99999', request_id: REQ }, AT)).toBe('not_found');
-      expect(applyOwnerKnowsEdit(claims, { action: 'undo_revision', id: String(read.id), revision: 1, request_id: REQ }, AT)).toBe('unsupported');
+      expect(applyOwnerKnowsEdit(claims, { action: 'undo_revision', id: String(read.id), revision: 1, request_id: REQ }, AT)).toBe('not_found');
     });
   });
   it('the owner lock holds in the store: Waldo cannot retire or merge an owner entry, the owner can retire it', async () => {

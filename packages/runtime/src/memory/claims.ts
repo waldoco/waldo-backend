@@ -660,6 +660,17 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
     // These claims and every earlier version each one replaced, oldest last. Read before a claim is deleted, since a deleted
     // row no longer says what it replaced.
     lineage: (from: readonly number[]): number[] => lineageOf(sql, from),
+    // One entry's versions through its supersedes chain, oldest first, ending at id; empty when id is no claim.
+    versions(id: number): Claim[] {
+      const chain: Claim[] = [];
+      for (let next: number | null | undefined = id; next !== null && next !== undefined;) {
+        const row: Claim | undefined = sql.exec<Claim>('SELECT * FROM claims WHERE id = ?', next).toArray()[0];
+        if (!row || chain.some(seen => seen.id === row.id)) break;
+        chain.unshift(row);
+        next = row.supersedes_id;
+      }
+      return chain;
+    },
     // The most recently replaced claims, for a question about what changed.
     replacedClaims(limit = 5): Claim[] {
       if (!Number.isFinite(limit) || limit < 1) return [];

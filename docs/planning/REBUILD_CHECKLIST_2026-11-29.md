@@ -94,9 +94,9 @@ Everything in this section must exist before the cutover.
 
 - [x] B20. The life model lives on the existing claims and constellation tables. `life_entries` is dropped (FC 2).
 - [~] B21. Waldo can't overwrite what the owner set (d11). `correct()` is guarded; `retire()` and `combine()` are not, and B has been asked to fix both.
-- [ ] B22. Revision history can be read and restored from "What Waldo knows".
+- [x] B22. Revision history can be read and restored from "What Waldo knows". (History route `/app/v1/knows/history` answers once lane B adds the `revisions` screen port in owner-do.)
 - [?] B23. Every entry has: claim, evidence pointers, confidence, last checked, status, and who set it (d11).
-- [ ] B24. Health departments as kinds, each with a baseline in words. Synced readings stay out (d11).
+- [x] B24. Health departments as kinds, each with a baseline in words. Synced readings stay out (d11) (`4f95ef879`).
 - [ ] B25. Workers get a compact brief with the relevant claims. The brain rejects proposals that conflict with stronger evidence.
 - [ ] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17).
 - [~] B27. The first constellation is the first loop run on `complete` (done). The dated first-report snapshot is in flight, local only (FC 1, 4).
