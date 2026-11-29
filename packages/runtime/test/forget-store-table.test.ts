@@ -63,6 +63,7 @@ const TABLES: Record<string, Row> = {
   loop_timer_notes: gap('the model\'s own note for each loop timer it set, which can quote the owner; owner deletion clears it, a literal forget does not reach it yet'),
   owner_skills: gap('the owner\'s skills in words, written by the owner or proposed by Waldo; owner deletion clears it, a literal forget does not reach it yet'),
   owner_skill_versions: gap('every past version of an owner skill, the same words; owner deletion clears it, a literal forget does not reach it yet'),
+  first_report: gap('the dated first-report snapshot: the life model\'s words as the first run left them, changed only by the owner\'s edits; owner deletion clears it, a literal forget does not reach it yet'),
   schedule_preferences: exempt('a scheduled-behavior kind enum and an on/off flag; no owner text'),
   schedule_settings: exempt('a setting key and an enum value (the health proposal mode); no owner text'),
   health_trigger_pending: exempt('an owner-local day and the time it was marked; no owner text, zone word or reading'),

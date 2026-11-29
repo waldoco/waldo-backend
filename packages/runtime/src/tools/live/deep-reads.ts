@@ -12,7 +12,7 @@ import { readHealthBaselines, type HealthReadBook } from './health';
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 const localDay = (at: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
 
-// Mail and contact entries carry other people's words, so a result that may hold them is external.
+// The inbox reads are registered only under ONE_LOOP, where the inbox is written. Mail and contact entries carry other people's words, so a result that may hold them is external.
 export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, health: HealthReadBook): readonly ToolHandler<never, unknown, ToolDispatcherContext>[] => {
   const whatsNew: ToolHandler<WhatsNewSinceArgs, unknown, ToolDispatcherContext> = {
     name: 'whats_new_since',

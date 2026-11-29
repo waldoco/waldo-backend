@@ -6,14 +6,20 @@ import type { InboxPort, UnreadableFact } from './store';
 // health reading; external marks content from outside the owner (mail, inbound email).
 export type LoopInboxFact = Readonly<{ id: string; at: number; kind: 'mail' | 'calendar' | 'health' | 'owner_message' | 'device' | 'other'; source: string; summary: string; read_with?: string; external?: boolean }>;
 
-const loopFact = (fact: InboxFact | UnreadableFact): LoopInboxFact => {
+const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean): LoopInboxFact => {
   const id = String(fact.seq), at = fact.occurred_at || fact.received_at;
   const body = fact.body;
   if (body === null) return { id, at, kind: 'other', source: 'inbox', summary: 'A stored event this build cannot read.' };
   switch (body.kind) {
     case 'reaction': return { id, at, kind: 'other', source: body.surface, summary: `Owner ${body.removed ? 'removed' : 'reacted'} ${body.emoji} on Waldo's message ${body.target_id}` };
     case 'mail_state': return { id, at, kind: 'mail', source: body.account, summary: `Owner ${body.change === 'read' ? 'read' : body.change === 'archived' ? 'archived' : 'starred'} a mail`, read_with: `read_mail_thread ${body.thread_id}` };
-    case 'mail': return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`, read_with: `read_mail_thread ${body.thread_id}`, external: true };
+    case 'mail': {
+      // A stranger's mail (a sender not among the owner's people) is read in a worker, which returns a summary as a task fact,
+      // so the stranger's words never steer the brain's own run; third-party actions after it still go through the taint card.
+      const stranger = known !== undefined && !known(body.from);
+      return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}${stranger ? ' (not one of the owner\'s people)' : ''}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`,
+        read_with: stranger ? `start_task (profile reader) to read thread ${body.thread_id} and summarise it; the summary returns as a task fact` : `read_mail_thread ${body.thread_id}`, external: true };
+    }
     case 'calendar': return { id, at, kind: 'calendar', source: body.account, summary: `Calendar ${body.change}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}`, read_with: `get_calendar ${body.event_id}` };
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
     case 'device': return { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
@@ -27,11 +33,12 @@ const loopFact = (fact: InboxFact | UnreadableFact): LoopInboxFact => {
   }
 };
 
-export const loopInboxPort = (inbox: InboxPort) => ({
+// known: whether a mail sender is one of the owner's people (People map addresses, contacts); absent, no mail is marked a stranger's.
+export const loopInboxPort = (inbox: InboxPort, known?: (from: string) => boolean) => ({
   since(cursor: string | null, limit: number): Readonly<{ facts: readonly LoopInboxFact[]; next: string | null }> {
     const from = cursor === null ? 0 : Number(cursor);
     if (!Number.isSafeInteger(from) || from < 0) throw new RangeError('invalid inbox cursor');
     const page = inbox.listSince(from, Math.min(Math.max(1, limit), 200));
-    return { facts: page.facts.map(loopFact), next: page.next === null ? null : String(page.next) };
+    return { facts: page.facts.map(fact => loopFact(fact, known)), next: page.next === null ? null : String(page.next) };
   },
 });
