@@ -3,7 +3,7 @@ import { gateHealthReads } from '../src/tools/health-gate';
 import { HEALTH_READ_TOOLS } from '../src/tools/loaded';
 import { harnessToolLoader, USE_TOOL } from '../src/tools/loader';
 
-const tool = (name: string, turnOnly = false) => ({ name, ...(turnOnly ? { turn_only_output: true as const } : {}), calls: 0, async handle() { this.calls += 1; return { ok: true, data: 'body', source_taint: null }; } });
+const tool = (name: string, turnOnly = false) => ({ name, ...(turnOnly ? { turn_only_output: true as const } : {}), calls: 0, async handle(_args?: unknown, _ctx?: unknown) { this.calls += 1; return { ok: true, data: 'body', source_taint: null }; } });
 
 describe('health model-use consent on every health read', () => {
   it('withdrawn: every health read refuses in plain words and never runs; other tools are untouched', async () => {
