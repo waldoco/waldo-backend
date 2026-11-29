@@ -92,6 +92,9 @@ export const appConsentStateV1Schema = z.strictObject({
   // What is held now from this source can be deleted, whatever the state.
   deletable: z.boolean(),
   copy_version: z.int().min(1),
+  // Contacts and location: the storage consent's epoch, passed as expected_epoch to the data lane's consent change
+  // (contacts-location.ts, POST /app/v1/phone-context/consent). null for a source not served there.
+  epoch: z.int().min(0).nullable(),
 });
 export const appConsentPageV1Schema = z.strictObject({ sources: z.array(appConsentStateV1Schema).max(8) });
 export const appConsentSetRequestV1Schema = z.strictObject({ source: appConsentSourceV1Schema, on: z.boolean(), copy_version: z.int().min(1), request_id: z.uuid() });

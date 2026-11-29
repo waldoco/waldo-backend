@@ -17,6 +17,9 @@ import { APP_HEALTH_PATH, handleAppHealth } from './app-health';
 import { APP_DEVICE_CONTEXT_PATH, handleAppDeviceContext } from './app-device-context';
 import { APP_SCREEN_TIME_PATH, handleAppScreenTime } from './app-screen-time';
 import { APP_PHONE_CONTEXT_PATH, handlePhoneContext } from '../ingress/phone-context-route';
+import { consentPage } from '../output/consent-page';
+
+export const APP_CONSENT_PATH = '/app/v1/consent';
 import { APP_CALENDAR_DAY_PATH } from './app-calendar-day';
 import { APP_HOME_CARD_PATH } from '../../../contracts/src/app/home-card';
 import { APP_CALENDAR_PROPOSALS_PATH } from './app-calendar-proposal';
@@ -329,6 +332,17 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
   }
   // Phone contacts and location sharing (contract app/contacts-location.ts). Off, the routes are not there. New contacts and
   // named places become inbox facts through the owner object once it takes them (appendFacts); stored data stays either way.
+  // The consent screen (contract app/screens.ts) for contacts and location, composed from the data lane's consent list. Changes
+  // go to that lane's own consent endpoint. Off with PHONE_CONTEXT, like the routes it reads.
+  if (url.pathname === APP_CONSENT_PATH) {
+    if (env.PHONE_CONTEXT !== '1') return fail(404);
+    if (request.method !== 'GET') return fail(405);
+    const rpc = signedRpc(env);
+    if (!rpc) return fail(503);
+    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined });
+    if (!listed.ok) return listed;
+    try { return Response.json(consentPage(await listed.json()), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
+  }
   if (url.pathname.startsWith(`${APP_PHONE_CONTEXT_PATH}/`)) {
     if (env.PHONE_CONTEXT !== '1') return fail(404);
     const op = url.pathname.slice(APP_PHONE_CONTEXT_PATH.length + 1);

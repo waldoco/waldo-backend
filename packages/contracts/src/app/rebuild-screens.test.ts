@@ -98,7 +98,7 @@ describe('screen contracts', () => {
   it('skills and consent', () => {
     expect(appSkillV1Schema.safeParse({ name: 'morning-brief', title: 'Morning Brief', body: 'How to write it.', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(true);
     expect(appSkillV1Schema.safeParse({ name: 'Bad Name', title: 'x', body: 'x', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(false);
-    const consent = { source: 'contacts', state: 'on', use: 'To know who people in your mail are.', retention: 'Until you turn it off.', how_to_delete: 'Settings, Contacts, Delete.', changed_at: T, deletable: true, copy_version: 1 };
+    const consent = { source: 'contacts', state: 'on', use: 'To know who people in your mail are.', retention: 'Until you turn it off.', how_to_delete: 'Settings, Contacts, Delete.', changed_at: T, deletable: true, copy_version: 1, epoch: 2 };
     expect(appConsentStateV1Schema.safeParse(consent).success).toBe(true);
     expect(appConsentStateV1Schema.safeParse({ ...consent, source: 'microphone' }).success).toBe(false);
     expect(appConsentSetRequestV1Schema.safeParse({ source: 'health_history_long', on: true, copy_version: 1, request_id: RID }).success).toBe(true);
