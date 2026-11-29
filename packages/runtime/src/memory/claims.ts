@@ -719,13 +719,6 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
       if (!CONFIDENCE_LEVELS.includes(level) || !why || numericHealthIn(why)) return false;
       return sql.exec("UPDATE claims SET confidence = ?, confidence_reason = ? WHERE id = ? AND status IN ('active', 'promoted') AND COALESCE(origin, '') != 'owner'", level, why, id).rowsWritten === 1;
     },
-    // Where a claim was learned, added to what it already points at (deduped by kind and ref, at most EVIDENCE_REFS_MAX).
-    addEvidence(id: number, refs: readonly EvidenceRef[]): boolean {
-      const row = sql.exec<{ evidence_refs: string | null }>("SELECT evidence_refs FROM claims WHERE id = ? AND status IN ('active', 'promoted')", id).toArray()[0];
-      if (!row) return false;
-      const merged = evidenceJson([...evidenceRefsOf(row), ...refs]);
-      return sql.exec('UPDATE claims SET evidence_refs = ? WHERE id = ?', merged, id).rowsWritten === 1;
-    },
     // The people claims are about. Written only here, beside the claims they hang on.
     people,
     lastClaimId: (): number => sql.exec<{ id: number }>('SELECT last_insert_rowid() AS id').one().id,
@@ -1599,7 +1592,7 @@ const CLAIM_RULES = [
   'Mark an added claim touches_forgotten when it is about anything the owner asked to forget.',
   ...PASS_HEALTH_MEMORY_RULES,
   RESTORES_DRAINS_MEMORY_RULE,
-  'area: the part of the owner\'s life the claim mainly belongs to. body: sleep, movement, food, illness, appointments, recovery. mind: energy, focus, mood, stress, rest. home: household, errands, travel, admin. work: the job, meetings, projects, colleagues. people: family, friends, what each person cares about. goals: ambitions, learning, long projects. money: bills, budgets, subscriptions, purchases. unsorted when it is unclear. File energy, mood, stress, focus and sleep patterns as kind health. Under areas, refile an existing claim by id when it sits in the wrong area; an area the owner chose stays theirs. Under confidence, give high, medium or low and why for an existing claim whose evidence changed; the owner\'s own entries keep theirs.',
+  'area: the part of the owner\'s life the claim mainly belongs to. body: sleep, movement, food, illness, appointments, recovery. mind: energy, focus, mood, stress, rest. home: household, errands, travel, admin. work: the job, meetings, projects, colleagues. people: family, friends, what each person cares about. goals: ambitions, learning, long projects. money: bills, budgets, subscriptions, purchases. unsorted when it is unclear. File energy, mood, stress, focus and sleep patterns as kind health. Under areas, refile an existing claim by id when it sits in the wrong area; an area the owner chose stays theirs. Under confidence, give high, medium or low and why for an existing claim whose evidence changed; the owner\'s own entries keep theirs. Under evidence_refs on an add, point to where you learned it, using only ids shown in the input (a mail or thread id, an event id, a chat turn), each with a short label and never a reading; leave it empty when none was shown.',
   'aliases: up to 5 short words or phrases the owner might use later for the same thing in different words (for example "bedtime" for a claim about sleeping at 11:30). They are only used to find the claim again, are not facts and not evidence. Leave empty when the claim\'s own words are enough. Set aliases_touch_forgotten true when any alias mentions something the owner asked to forget; those aliases are then dropped.',
 ];
 
@@ -1697,8 +1690,9 @@ export const MIGRATION_INSTRUCTION = [
 export const CLAIM_OPS_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['add', 'corrections', 'retire', 'merge', 'rewrite', 'seen', 'confirm', 'dismiss', 'forget_claims', 'forget_nodes', 'forget_topic', 'pin', 'unpin', 'areas', 'confidence'],
   properties: {
-    add: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'text', 'source', 'evidence', 'touches_forgotten', 'aliases', 'aliases_touch_forgotten', 'area'],
-      properties: { kind: { type: 'string', enum: [...CLAIM_KINDS] }, text: { type: 'string' }, source: { type: 'string', enum: ['stated', 'inferred'] }, evidence: { type: 'string' }, touches_forgotten: { type: 'boolean' }, aliases_touch_forgotten: { type: 'boolean' }, aliases: { type: 'array', maxItems: MAX_ALIASES, items: { type: 'string' } }, area: { type: 'string', enum: [...LIFE_AREAS] } } } },
+    add: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'text', 'source', 'evidence', 'touches_forgotten', 'aliases', 'aliases_touch_forgotten', 'area', 'evidence_refs'],
+      properties: { kind: { type: 'string', enum: [...CLAIM_KINDS] }, text: { type: 'string' }, source: { type: 'string', enum: ['stated', 'inferred'] }, evidence: { type: 'string' }, touches_forgotten: { type: 'boolean' }, aliases_touch_forgotten: { type: 'boolean' }, aliases: { type: 'array', maxItems: MAX_ALIASES, items: { type: 'string' } }, area: { type: 'string', enum: [...LIFE_AREAS] },
+        evidence_refs: { type: 'array', maxItems: EVIDENCE_REFS_MAX, items: { type: 'object', additionalProperties: false, required: ['kind', 'ref', 'label'], properties: { kind: { type: 'string', enum: [...EVIDENCE_KINDS] }, ref: { type: 'string' }, label: { type: 'string' } } } } } } },
     areas: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'area'], properties: { id: { type: 'integer' }, area: { type: 'string', enum: [...LIFE_AREAS] } } } },
     confidence: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'level', 'reason'], properties: { id: { type: 'integer' }, level: { type: 'string', enum: [...CONFIDENCE_LEVELS] }, reason: { type: 'string' } } } },
     corrections: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['old_id', 'kind', 'text', 'evidence'], properties: { old_id: { type: 'integer' }, kind: { type: 'string', enum: [...CLAIM_KINDS] }, text: { type: 'string' }, evidence: { type: 'string' } } } },
@@ -1949,7 +1943,7 @@ export const applyClaimOps = (store: ClaimStore, raw: string, at: string, eviden
     // An alias that is itself a forgotten topic is dropped, not stored.
     const aliases = claim.aliases_touch_forgotten ? [] : (claim.aliases ?? []).filter((alias) => typeof alias === 'string' && !aliasForms(alias).some((form) => barrierHashes.has(textFingerprint(form))));
     const sourceRef = origin === 'owner' ? ownerSourceRef(claim.evidence, grounding) ?? ownerTurnRef(evidence) : answering ? ownerSourceRef(claim.evidence, grounding) : origin === 'untrusted' ? outsideSourceRef(claim.evidence, grounding) : undefined;
-    store.add({ kind: claim.kind, text: claim.text.trim(), source, evidence: claim.evidence.trim(), aliases, origin: origin ?? undefined, source_ref: sourceRef, area: claim.area }, at);
+    store.add({ kind: claim.kind, text: claim.text.trim(), source, evidence: claim.evidence.trim(), aliases, origin: origin ?? undefined, source_ref: sourceRef, area: claim.area, evidence_refs: claim.evidence_refs }, at);
     written += 1;
     // Who it is about, as the pass named them: a ref it was shown, or a new name no forget has barred. An address is kept only
     // when it is the From of mail in this batch, and never added to someone the owner has spoken about. Anything else is dropped.
