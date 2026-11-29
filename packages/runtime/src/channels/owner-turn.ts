@@ -969,6 +969,7 @@ export const createOwnerResponder = (
               + (cut.earlier ? fenced('earlier tool results', cut.earlier) : '')
               + (cut.receipts ? fenced('external workspace receipts', cut.receipts) : '');
             const turnPrompt = assembleTurnPrompt({
+              ownerSplit: privateOwner?.oneLoop === true,
               instructions,
               facts: {
                 clock: turnClockLine ??= ownerClockLine(clock, ownerTurnActive),
@@ -987,7 +988,7 @@ export const createOwnerResponder = (
             return { prompt: turnPrompt, suffix: { steering: contextSteering, forgets: forgetEpoch, generation, held: heldKey, health: admittedHealth, text: `${suffix}\n\n${turnPrompt.turnContext}`, sections: { ...turnPrompt.contextSections, ...(recall ? { recall: utf8Bytes(recall) } : {}) } } };
           };
           const built = reuseSuffix
-            ? { prompt: assembleTurnPrompt({ instructions, facts: { clock: turnClockLine ??= ownerClockLine(clock, ownerTurnActive) }, room: systemRoom }), suffix: frozen }
+            ? { prompt: assembleTurnPrompt({ ownerSplit: privateOwner?.oneLoop === true, instructions, facts: { clock: turnClockLine ??= ownerClockLine(clock, ownerTurnActive) }, room: systemRoom }), suffix: frozen }
             : rebuilt();
           await assertCurrent();
           if (control.revision() !== contextSteering) throw new ClosedRunError();
@@ -1019,7 +1020,7 @@ export const createOwnerResponder = (
           lightFirst = false;
           if (lightNow) {
             const started = Date.now();
-            const lightPrompt = assembleTurnPrompt({ instructions, facts: { clock: turnClockLine ??= ownerClockLine(clock, ownerTurnActive) }, room: systemRoom });
+            const lightPrompt = assembleTurnPrompt({ ownerSplit: privateOwner?.oneLoop === true, instructions, facts: { clock: turnClockLine ??= ownerClockLine(clock, ownerTurnActive) }, room: systemRoom });
             const lightEntries = [...cut.exchange.slice(0, -1), { ...current, content: `${ownTail}\n\n${lightPrompt.turnContext}` }];
             const lightSystem = { text: lightPrompt.system, sections: lightPrompt.sections, contextSections: lightPrompt.contextSections };
             const light = await complete(trace, 'reply', lightSystem, lightEntries, undefined, undefined, [LIGHT_ESCALATE], undefined, undefined, undefined, true)

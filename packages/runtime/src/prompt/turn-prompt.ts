@@ -1,5 +1,5 @@
 import type { SystemSection } from '@waldo/contracts';
-import { withOwnerSkillProcedures } from './messaging-behavior';
+import { OWNER_TEXT_LEAD, withOwnerSkillProcedures } from './messaging-behavior';
 
 // What holds for every turn of an owner on one surface and prompt version. The provider caches a prompt by its exact
 // leading bytes, so this text changes only when the owner changes it (standing orders, the skill catalog) or a skill
@@ -55,9 +55,11 @@ export function assembleTurnPrompt(input: Readonly<{
   memory?: (room: number) => string;
   loops?: (room: number) => string;
   room: (text: string) => number;
+  ownerSplit?: boolean;
 }>): TurnPrompt {
   const { instructions: i, facts: f } = input;
-  const head = [i.behavior, i.skillCatalog, i.orders, i.reasons].filter(Boolean).join('\n\n');
+  const own = [i.skillCatalog, i.orders, i.reasons].filter(Boolean);
+  const head = [i.behavior, ...(input.ownerSplit === true && own.length ? [OWNER_TEXT_LEAD] : []), ...own].filter(Boolean).join('\n\n');
   const system = withOwnerSkillProcedures(head, i.procedure);
   const context = (memory = '', loops = '') => [TURN_CONTEXT_HEADER, f.clock, f.today, f.ownerProfile, memory, f.reasons, f.toolResultsNote, f.health, loops, f.connections, f.taskContext]
     .filter(Boolean).join('\n\n');
