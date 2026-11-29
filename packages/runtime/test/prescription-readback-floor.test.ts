@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { replyGate } from '../src/conversation/reply-gate';
+import { dosingFence } from '../src/delivery-gate/dosing-fence';
 import { HEALTH_SPAN_MARKER, numericHealthIn, redactNumericHealth, sanitise } from '../src/scribe/sanitiser';
 
 // Reading a prescription or medicine label back to the owner is ruled in (the voice rule and an eval govern it, with no
@@ -31,13 +32,14 @@ describe('the numeric health floor against a prescription label read back', () =
     expect(redactNumericHealth(label, HEALTH_SPAN_MARKER)).toBe(label);
   });
 
-  it.each(PLAIN_LABELS)('lets the owner-reply gate through %s', async (label) => {
-    await expect(gate(label)).resolves.toMatchObject({ ok: true });
-  });
+  // The streamed reply stops exactly where the final reply's dosing fence would, so a read-back that fence sends back for a
+  // rewrite is never shown and then withdrawn; the numeric health floor holds none of these on the owner's own channel.
+  const fencedLikeTheFinal = async (label: string) =>
+    expect(await gate(label)).toEqual(dosingFence(label).blocked ? { ok: false, reason: 'dosing' } : expect.objectContaining({ ok: true }));
 
-  it('lets the owner-reply gate through a label that names a condition, because owner-channel replies are not scanned for readings', async () => {
-    for (const label of CONDITION_LABELS) await expect(gate(label)).resolves.toMatchObject({ ok: true });
-  });
+  it.each(PLAIN_LABELS)('holds %s on the owner-reply gate only where the dosing fence does', fencedLikeTheFinal);
+
+  it.each(CONDITION_LABELS)('holds %s on the owner-reply gate only where the dosing fence does, not for the reading in it', fencedLikeTheFinal);
 
   // The floor does act on text quoted back to a model (iMessage reply and tapback quotes) and on memory, task and trace
   // writes, so a label with a measurement unit is withheld there.

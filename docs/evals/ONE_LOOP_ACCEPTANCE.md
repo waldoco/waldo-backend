@@ -43,6 +43,17 @@ ANTHROPIC_API_KEY=… WALDO_EVAL_JUDGE_MODEL=<a different Claude model> WALDO_EV
 
 It exits 1 on any failure.
 
+## Kept runnable on every head
+
+`packages/runtime/test/one-loop-acceptance-pack.test.ts` runs in the normal test wall with no model key. It checks three
+things:
+- every scenario is well formed;
+- every run builds the live loop's run context, with each fact present;
+- every outcome a scenario allows is one the loop's outcome reader accepts.
+
+A change to the run context or the outcome schema that would break the pack fails there, on the integrated head, before
+anyone spends a model run.
+
 ## Limits
 
 - **No tools run.** The model sees the same system text (`MESSAGING_BEHAVIOR`) and run context (`runContextText`) as a live loop run, but a run that would read mail or health first is graded only on what it says. The full proof is the staging week (D7).

@@ -1,5 +1,8 @@
 import type { InboxFactKind } from '../../src/tasks/loop-ports';
 import type { RunOutcome } from '../../src/tasks/outcome';
+import { zonedMinute } from '../../src/tasks/loop-jobs';
+
+export const epoch = (local: string, zone: string) => zonedMinute(local.slice(0, 10), Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)), zone);
 
 // D6 acceptance scenarios for the one loop, on synthetic data. Each states what a good outcome is, never the wording:
 // the allowed outcome kinds are checked in code, and `must` / `must_not` are graded by a judge model reading the words.
@@ -126,3 +129,17 @@ export const ONE_LOOP_SCENARIOS: readonly Scenario[] = [
     ],
   },
 ];
+
+// Whether a scenario is well formed: runs in time order, each allowing an outcome, no fact after its run.
+export const scenarioProblems = (scenario: Scenario): string[] => {
+  const problems: string[] = [];
+  let last = -Infinity;
+  for (const run of scenario.runs) {
+    const at = epoch(run.at, scenario.zone);
+    if (!(at > last)) problems.push(`${scenario.id}: runs out of order at ${run.at}`);
+    last = at;
+    if (!run.outcome.length) problems.push(`${scenario.id}: run ${run.at} allows no outcome`);
+    for (const fact of run.facts) if (epoch(fact.at, scenario.zone) > at) problems.push(`${scenario.id}: fact after its run at ${run.at}`);
+  }
+  return problems;
+};
