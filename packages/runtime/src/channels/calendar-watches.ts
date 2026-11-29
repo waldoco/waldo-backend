@@ -8,7 +8,8 @@ import { capCalendars, readableCalendars, type CalendarSet } from './calendar-se
 // backed off on its own. The channel's stored row names its account, so a push marks just that calendar to be read; a
 // calendar Google will not watch waits out the backoff and is read on the poll meanwhile.
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): unknown }>;
-type Live = CalendarWatch & Readonly<{ connection: string | null; highest: number }>;
+// lastFailedAt: a renewal failed while this channel was still live; the channel is kept until Google's expiration.
+type Live = CalendarWatch & Readonly<{ connection: string | null; highest: number; lastFailedAt?: number }>;
 type Entry = Live | Readonly<{ failedAt: number }>;
 type Entries = Record<string, Record<string, Entry>>;
 const KEY = 'calendar_channels_v1';
@@ -27,11 +28,20 @@ export const calendarChannelsBook = (kv: Kv) => {
     calendars: (account: string): readonly string[] => Object.keys(read()[account] ?? {}),
     state: (account: string, calendarId: string): CalendarWatchState | null => {
       const entry = read()[account]?.[calendarId];
-      return !entry ? null : live(entry) ? { channelId: entry.channelId, resourceId: entry.resourceId, expiration: entry.expiration } : { failedAt: entry.failedAt };
+      if (!entry) return null;
+      if (!live(entry)) return { failedAt: entry.failedAt };
+      return entry.lastFailedAt !== undefined ? { failedAt: entry.lastFailedAt } : { channelId: entry.channelId, resourceId: entry.resourceId, expiration: entry.expiration };
     },
     live: (account: string, calendarId: string): Live | null => { const entry = read()[account]?.[calendarId]; return live(entry) ? entry : null; },
     record: (account: string, calendarId: string, watch: CalendarWatch, connection: string | null) => put(account, calendarId, { ...watch, connection, highest: 0 }),
-    fail: (account: string, calendarId: string, now: number) => put(account, calendarId, { failedAt: now }),
+    fail: (account: string, calendarId: string, now: number) => {
+      const entry = read()[account]?.[calendarId];
+      put(account, calendarId, live(entry) && entry.expiration > now ? { ...entry, lastFailedAt: now } : { failedAt: now });
+    },
+    // Live channels whose renewal failed and that lapse within `within` ms: pushes stop at expiration, so these need an alert.
+    expiring: (now: number, within: number): readonly Readonly<{ account: string; calendarId: string; expiration: number; failedAt: number }>[] =>
+      Object.entries(read()).flatMap(([account, entries]) => Object.entries(entries).flatMap(([calendarId, entry]) =>
+        live(entry) && entry.lastFailedAt !== undefined && entry.expiration - now < within ? [{ account, calendarId, expiration: entry.expiration, failedAt: entry.lastFailedAt }] : [])),
     forget: (account: string, calendarId: string) => put(account, calendarId, null),
     // Forgets an account's channels and hands back the live ones, for the caller to stop while it still can.
     forgetAccount: (account: string): readonly Live[] => {
@@ -42,11 +52,15 @@ export const calendarChannelsBook = (kv: Kv) => {
     // A reconnect may fix what failed: the account's calendars are tried at the next upkeep. Live channels are left alone.
     clearFailures: (account: string) => {
       const entries = read();
-      if (entries[account]) write({ ...entries, [account]: Object.fromEntries(Object.entries(entries[account]).filter(([, entry]) => live(entry))) });
+      if (entries[account]) write({ ...entries, [account]: Object.fromEntries(Object.entries(entries[account]).flatMap(([id, entry]) => {
+        if (!live(entry)) return [];
+        const { lastFailedAt: _at, ...kept } = entry;
+        return [[id, kept]];
+      })) });
     },
     // Each account with a calendar whose start failed, and the earliest such failure.
     failures: (): readonly Readonly<{ account: string; at: number }>[] => Object.entries(read()).flatMap(([account, entries]) => {
-      const failed = Object.values(entries).filter((entry): entry is Readonly<{ failedAt: number }> => !live(entry)).map(entry => entry.failedAt);
+      const failed = Object.values(entries).flatMap(entry => !live(entry) ? [entry.failedAt] : entry.lastFailedAt !== undefined ? [entry.lastFailedAt] : []);
       return failed.length ? [{ account, at: Math.min(...failed) }] : [];
     }),
     // The calendar a push is for. Message numbers only grow per channel: a repeat or an older number is a redelivery.
@@ -81,6 +95,8 @@ export const ensureCalendarWatches = async (deps: Readonly<{
   accounts: readonly WatchAccount[];
   // A calendar no longer read loses its sync token, so a later return starts from a fresh baseline.
   dropSource(account: string, calendarId: string): void;
+  // Told why a start or renewal failed (Google's error status and reason, never the token).
+  log?: (account: string, error: unknown) => void;
 }>): Promise<WatchesOutcome> => {
   const { book, now, accounts } = deps;
   if (!deps.origin || !deps.secret || !deps.doName) return 'skipped';
@@ -101,7 +117,8 @@ export const ensureCalendarWatches = async (deps: Readonly<{
     fresh += calendars.length - due.length;
     if (!due.length && !stale.length) continue;
     let route: McpGoogleResolution | null;
-    try { route = await account.route(); } catch {
+    try { route = await account.route(); } catch (error) {
+      deps.log?.(account.id, error);
       for (const calendarId of due) book.fail(account.id, calendarId, now);
       failed += due.length;
       route = null;
@@ -122,7 +139,8 @@ export const ensureCalendarWatches = async (deps: Readonly<{
         book.record(account.id, calendarId, watch, connection);
         started += 1;
         if (previous) await stop(previous);
-      } catch {
+      } catch (error) {
+        deps.log?.(account.id, error);
         book.fail(account.id, calendarId, now);
         failed += 1;
       }

@@ -5,7 +5,10 @@ import type { GmailWatchMiss } from './gmail-push';
 // table, which hands this object the account's connection: a push marks just that mailbox to be read. An account held the
 // older way (a raw token here) has no connection row, so it cannot be watched and is read on the poll.
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
-type Stored = Readonly<{ historyId: string; startedAt: number; expiration: number }> | Readonly<{ failedAt: number; reason: GmailWatchMiss }>;
+// A live watch whose renewal failed keeps its channel (pushes still arrive until Google's expiration) and records the
+// failure beside it, so the next renewal waits out the backoff and the expiry alert can see it.
+type Live = Readonly<{ historyId: string; startedAt: number; expiration: number; lastFailedAt?: number; lastReason?: GmailWatchMiss }>;
+type Stored = Live | Readonly<{ failedAt: number; reason: GmailWatchMiss }>;
 const KEY = 'gmail_watches_v1';
 
 export const gmailWatchesBook = (kv: Kv) => {
@@ -18,15 +21,29 @@ export const gmailWatchesBook = (kv: Kv) => {
     accounts: (): readonly string[] => Object.keys(read()),
     state: (account: string): GmailWatchState | null => {
       const stored = read()[account];
-      return !stored ? null : 'failedAt' in stored ? { failedAt: stored.failedAt } : { startedAt: stored.startedAt, expiration: stored.expiration };
+      if (!stored) return null;
+      if ('failedAt' in stored) return { failedAt: stored.failedAt };
+      return stored.lastFailedAt !== undefined ? { failedAt: stored.lastFailedAt } : { startedAt: stored.startedAt, expiration: stored.expiration };
     },
     record: (account: string, watch: GmailWatch, now: number) => put(account, { historyId: watch.historyId, startedAt: now, expiration: watch.expiration }),
-    fail: (account: string, now: number, reason: GmailWatchMiss = 'failed') => put(account, { failedAt: now, reason }),
+    fail: (account: string, now: number, reason: GmailWatchMiss = 'failed') => {
+      const stored = read()[account];
+      put(account, stored && !('failedAt' in stored) && stored.expiration > now ? { ...stored, lastFailedAt: now, lastReason: reason } : { failedAt: now, reason });
+    },
+    // Live watches whose renewal failed and that lapse within `within` ms: pushes stop at expiration, so these need an alert.
+    expiring: (now: number, within: number): readonly Readonly<{ account: string; expiration: number; failedAt: number }>[] =>
+      Object.entries(read()).flatMap(([account, stored]) => !('failedAt' in stored) && stored.lastFailedAt !== undefined && stored.expiration - now < within
+        ? [{ account, expiration: stored.expiration, failedAt: stored.lastFailedAt }] : []),
     forget: (account: string) => put(account, null),
     // A reconnect may fix what failed: the mailbox is tried at the next upkeep. A live watch is left alone.
-    clearFailure: (account: string) => { const stored = read()[account]; if (stored && 'failedAt' in stored) put(account, null); },
+    clearFailure: (account: string) => {
+      const stored = read()[account];
+      if (stored && 'failedAt' in stored) put(account, null);
+      else if (stored?.lastFailedAt !== undefined) { const { lastFailedAt: _at, lastReason: _reason, ...live } = stored; put(account, live); }
+    },
     misses: (): readonly Readonly<{ account: string; at: number; reason: GmailWatchMiss }>[] =>
-      Object.entries(read()).flatMap(([account, stored]) => 'failedAt' in stored ? [{ account, at: stored.failedAt, reason: stored.reason }] : []),
+      Object.entries(read()).flatMap(([account, stored]) => 'failedAt' in stored ? [{ account, at: stored.failedAt, reason: stored.reason }]
+        : stored.lastFailedAt !== undefined ? [{ account, at: stored.lastFailedAt, reason: stored.lastReason ?? 'failed' }] : []),
     // The account a push is for. History ids only grow per mailbox: an equal or older one is a redelivery or out of order.
     admit: (connection: string, historyId: string): string | null => {
       const stored = read()[connection];
@@ -45,6 +62,8 @@ export const ensureGmailWatches = async (deps: Readonly<{
   proxy: Readonly<{ gmailWatch(doName: string, connection: string, topic: string): Promise<GmailWatch> }> | null;
   // The mail-scoped accounts read, in connect order.
   accounts: readonly Readonly<{ id: string; local: boolean }>[];
+  // Told why a start or renewal failed (Google's error status and reason, never the token).
+  log?: (account: string, error: unknown) => void;
 }>): Promise<GmailWatchesOutcome> => {
   const { book, now } = deps;
   if (!deps.config || !deps.doName || !deps.proxy) return 'skipped';
@@ -55,7 +74,8 @@ export const ensureGmailWatches = async (deps: Readonly<{
     try {
       book.record(account.id, await deps.proxy.gmailWatch(deps.doName, account.id, deps.config.topic), now);
       started += 1;
-    } catch {
+    } catch (error) {
+      deps.log?.(account.id, error);
       book.fail(account.id, now);
       failed += 1;
     }
