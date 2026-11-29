@@ -20,7 +20,7 @@ Code establishes facts and keeps hard fences. The model decides what to read, wh
 | 6 | Health | ADR-0081 code-computed scores kept. A health fact (no numbers) when data lands. Long history and baselines; retention beyond 90 days allowed with consent (update `docs/app/HEALTH_PLANE_AMENDMENT.md` first). Form is the central score (see Form below). |
 | 7 | Mail | Every mail on every account is a fact (sender, subject, label, account, thread, first lines). Gmail push (Pub/Sub watch on INBOX) stays, plus a slow safety sweep. Drop only Spam and Trash as new-mail facts; Drafts and Sent are readable by tool. Refinements: per-mail ledger keyed on Gmail historyId; owner-taught plain-English triage guidance and learned sender notes in the life model; outcomes act / interrupt / hold for the Brief; facts are pointers, bodies by tool; mail from senders not in the People map is read in a task worker. |
 | 8 | App sync | Live WebSocket when the app is open; silent push when closed; version handshake (the app pins health 5 / chat 7 while the backend serves 15 / 11); every fact carries its age; iOS background sync. Add phone contacts and location sharing with consent. As real-time as possible. |
-| 9 | Delivery | New integration branch; three parallel build sessions (data and ingress, loop and reasoning, output and app sync) on disjoint files, orchestrated by one session. Fast gate before any staging deploy: typecheck, guards, one smoke owner turn at the exact SHA. Full wall and evals are not blocking. Cut over behind one switch; old path kept one week for rollback, then deleted. |
+| 9 | Delivery | New integration branch; three parallel build sessions (data and ingress, loop and reasoning, output and app sync) on disjoint files, orchestrated by one session. Fast gate before any staging deploy: typecheck, guards, one smoke owner turn at the exact SHA. Full wall and evals are not blocking. Superseded by "Cleanup now" below: old code is deleted as it is replaced; rollback is the tag or main. |
 | 10 | Linear | Restructure into phases (data, loop, reasoning, output, cutover, retire) after the rulings settle. Free plan blocks new issues: reuse parents with checklists. |
 | 11 | Life model | One model per owner, written only by the brain from worker proposals. Kinds: profile, people, projects and open loops, spots, constellation, health. Each entry: claim, evidence pointers, confidence, last checked, status, set by Waldo or owner. Waldo revises and retires its own entries; owner corrections win; every revision keeps history. Health kind departments: sleep; recovery and autonomic; load and training; circadian and light; mind and cognition; nutrition and body; conditions and goals. Synced readings stay in the health plane and are read live. Backfill: mail and calendar 15 days; health as far back as exists. Older mail searched on demand. |
 | 12 | Background infra | Workflows for long fixed pipelines (backfills, weekly spot review); `TaskWorkerDO` for model work. One job table per `OwnerDO` with a self-re-arming alarm, every job safe to run twice. Dead-letter queues with alerts. Gmail and Calendar watch renewal fixed and logged (log Google's error body; a failed renewal must not overwrite the live channel). One trace ID ingress to brain to delivery. Deletion across every store. Cron only as a fallback sweeper. Email Workers for inbound email. |
@@ -173,3 +173,30 @@ Verify each limit against current Cloudflare docs before relying on it; the rese
 3. Retention: raw history stays in the health plane, with no cap, while long-history consent stands; the owner can delete it at any time; withdrawal returns to 90 days. `HEALTH_PLANE_AMENDMENT.md` states this before the longer retention ships.
 4. Oura is excluded from the bulk path unless its terms allow it (AI use only through its connector, no caching).
 5. To check: privacy counsel confirms that the core-step consent with a decline path meets health-data consent rules.
+
+## Cleanup now (owner, 30 November 2026; supersedes decision 9 rollback wording)
+
+
+What this means: once the old path is deleted, the build runs the one loop whether or not the ONE_LOOP switch is set. Deploying the integration branch IS the cutover. Rollback is code-level: tag pre-one-loop-2026-11-30 = f2f9643ca (the live staging build, Worker e84b19aa-be1b-42d9-9687-9c33564f88ca).
+
+Rules for every deletion:
+1. Inventory first. Use docs/planning/RETIRE_INVENTORY_2026-11-30.md (a71569217). For every symbol you remove, grep for imports, dynamic callers (executor maps, string job kinds, console commands, route tables), tests and wrangler vars.
+2. Persisted state survives the deploy. Schedule rows (heartbeat, pre_activity_spot, brief, patrol), queued machine-job rows, KV keys and DO tables already exist for real owners.
+   - A retired schedule kind or job kind keeps a tiny drain handler: delete the row, log one line, never throw.
+   - Do not DROP any DO table or column, and do not delete KV keys, until the clean week.
+   - Every forget/erase path that clears an old table stays until that table is dropped, so an erase still erases.
+3. App surfaces stay.
+   - Installed builds pin health 5 and chat 7, and app.v1 is additive only.
+   - Keep routes and accept old fields (for example the volume setting) and ignore them.
+   - Exported contract symbols in packages/contracts are removed only if nothing outside the runtime imports them (check waldo-app's vendored copy). Otherwise mark them deprecated and leave them.
+4. Migrations stay additive. No data drops.
+5. Wrangler var removals go in the same change and are called out in the commit and the PR. They only take effect when the owner approves the deploy.
+6. Tests:
+   - Old-path tests go with the old path.
+   - A shared module's wording-pinned tests are rewritten to assert behaviour, not deleted.
+   - Keep pins that are contracts: error codes, wire fields, and fixed lines the owner reads by design.
+7. Hot files (channels/owner-do.ts, channels/owner-turn.ts, channels/approvals.ts, llm/provider.ts) have ONE writer: lane B. Other lanes delete their own leaf modules and send B the exact call-site lines to cut, or rebase onto B's head and keep their hot-file hunks tiny and separate. Never two lanes editing the same region.
+8. Each commit says what it deleted, what replaces it, and the grep that proves there are no callers left. Typecheck and the affected tests pass before you push.
+9. Still off-limits without the owner: applying migrations, deploys, switch/wrangler changes taking effect, merges to beta-mvp or main, cloud changes, deleting user data.
+
+Rollback (D7): there is no old path kept for a rollback week. Rollback is the tag `pre-one-loop-2026-11-30` (f2f9643ca) or `main` (frozen at 08ec7401e), plus migrations that only add. Before any deploy, the integration session drills that the old build survives state the new build wrote.
