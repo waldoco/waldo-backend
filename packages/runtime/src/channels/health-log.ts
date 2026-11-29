@@ -36,6 +36,8 @@ export type HealthLogBook = Readonly<{
 }>;
 
 const NOT_LINKED = 'health logging is not linked yet';
+// health_log_add answers 0 when the owner has no live health storage consent; nothing was written.
+const SHARING_OFF = 'Health sharing is off: the owner has not allowed Waldo to keep health data, so nothing was logged. They can turn health sharing on in the app.';
 
 export const healthLogBook = (
   call: SignedCall | null,
@@ -58,6 +60,7 @@ export const healthLogBook = (
         p_do_name: doName, p_kind: kind, p_logged_at: new Date(at).toISOString(), p_source: source, p_payload: body,
       })) as number | null;
       if (id === null) throw new Error(NOT_LINKED);
+      if (id === 0) throw new Error(SHARING_OFF);
       return { id, at: localIso(at, clock.timezone) };
     },
     async recent(limit) {
@@ -129,7 +132,7 @@ export const healthLogHandlers = (book: HealthLogBook) => [
         const logged = await book.log('meal', marked(payload, ctx), args.at);
         return { ok: true, data: { ...logged, kind: 'meal' as const }, source_taint: null };
       } catch (error) {
-        return { ok: false, code: error instanceof Error && error.message === NOT_LINKED ? 'transient' : 'invalid_args', error: error instanceof Error ? error.message : String(error) };
+        return { ok: false, code: error instanceof Error && error.message === NOT_LINKED ? 'transient' : error instanceof Error && error.message === SHARING_OFF ? 'forbidden' : 'invalid_args', error: error instanceof Error ? error.message : String(error) };
       }
     },
   } satisfies ToolHandler<LogMealArgs, LogResult, ToolDispatcherContext>,
@@ -148,7 +151,7 @@ export const healthLogHandlers = (book: HealthLogBook) => [
         const logged = await book.log('workout', marked(payload, ctx), args.at);
         return { ok: true, data: { ...logged, kind: 'workout' as const }, source_taint: null };
       } catch (error) {
-        return { ok: false, code: error instanceof Error && error.message === NOT_LINKED ? 'transient' : 'invalid_args', error: error instanceof Error ? error.message : String(error) };
+        return { ok: false, code: error instanceof Error && error.message === NOT_LINKED ? 'transient' : error instanceof Error && error.message === SHARING_OFF ? 'forbidden' : 'invalid_args', error: error instanceof Error ? error.message : String(error) };
       }
     },
   } satisfies ToolHandler<LogWorkoutArgs, LogResult, ToolDispatcherContext>,

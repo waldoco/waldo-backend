@@ -141,6 +141,16 @@ describe('health log tools', () => {
     }
   });
 
+  it('without health storage consent a meal or workout is refused honestly and nothing is stored', async () => {
+    const writes: string[] = [];
+    const [offMeal, offWorkout] = healthLogHandlers(healthLogBook(async (fn) => { writes.push(fn); return 0; }, 'do-health', 'whatsapp', clock));
+    for (const result of [await offMeal!.handle({ description: 'toast' } as never), await offWorkout!.handle({ type: 'walk', duration_minutes: 20 } as never)]) {
+      expect(result).toMatchObject({ ok: false, code: 'forbidden' });
+      expect((result as { error: string }).error).toMatch(/^Health sharing is off/);
+    }
+    expect(writes).toEqual(['health_log_add', 'health_log_add']);
+  });
+
   it('logs a meal with an honest estimate marker in the payload', async () => {
     const result = await logMeal!.handle({ description: 'dal, rice, paneer', calories_estimate: 600, at: '2026-09-27T13:15' } as never);
     expect(result).toMatchObject({ ok: true, data: { id: 3, kind: 'meal', at: '2026-09-27T13:15' } });
