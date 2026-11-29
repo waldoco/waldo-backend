@@ -558,11 +558,6 @@ const steadied = (scores: DailyScores, before: Record<string, unknown> | null): 
 // The writer names the pillars whose zone word changed; only whether any did leaves this function.
 const pillarMoved = (answer: unknown): boolean => { const changed = asRecord(answer)?.changed; return Array.isArray(changed) && changed.length > 0; };
 
-// The only trace of a written row: that it was written, and whether a pillar of it was provisional. No owner, day or value.
-const logWritten = (row: object): void => {
-  const provisional = (['recovery', 'form', 'weight'] as const).some(pillar => asRecord(asRecord((row as Record<string, unknown>)[pillar])?.baseline)?.state === 'provisional');
-  console.log(JSON.stringify({ hop: 'health_scores', code: 'written', provisional }));
-};
 
 const writeOutcome = (answer: unknown): 'written' | 'stale' | 'refused' | 'failed' => {
   const a = asRecord(answer);
@@ -646,7 +641,6 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
         const late = { ...scores, form: unavailable('intraday_inputs_unavailable'), weight: unavailable('calendar_demand_unavailable') };
         const row = { ...rowOf(day, late, { source: chosen.source, epoch: chosen.epoch, accepted: acceptable(chosen) }, series.readAt, at.timezone, [], false), backfilled: true };
         const outcome = writeOutcome(await deps.writeContext(JSON.stringify(row)));
-        if (outcome === 'written') logWritten(row);
         // A consent or epoch the database refuses is refused for every later day too.
         if (outcome === 'refused') break;
       }
@@ -694,7 +688,6 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
       const answer = await deps.writeContext(JSON.stringify(row));
       const written = writeOutcome(answer);
       outcomes.push(written === 'failed' ? failed('context_write', answerCode(answer)) : written);
-      if (written === 'written') logWritten(row);
       if (targetDay === today && written === 'written' && pillarMoved(answer) && !needMovedSince(stated, before)) await deps.onZoneChange?.(today).catch(() => console.error('health zone change notice failed'));
     }
     if (provisional && deps.readHistory && !needMoved) {

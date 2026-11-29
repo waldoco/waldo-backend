@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { produceHealthScores } from '../src/health/producer';
 import { dailyScoresFor } from '../src/health/scores';
 
-// The one line the producer logs when it writes a derived row: that it wrote, and whether a written pillar was provisional.
-// Nothing of the owner, the day or any value. Synthetic owners.
+// The producer logs no line for a written derived row. Synthetic owners.
 const NOW = Date.parse('2026-03-20T12:00:00Z');
 const TODAY = '2026-03-20';
 const READ_AT = '2026-03-20T12:00:00.000123Z';
@@ -35,33 +34,18 @@ const run = async (flag: string | undefined, nights: number, answer: unknown = {
 };
 afterEach(() => vi.restoreAllMocks());
 
-describe('the producer logs a written row', () => {
-  it('as exactly its hop, the code written and whether it was provisional, once per successful write', async () => {
-    const { logged } = await run('1', 5);
-    expect(logged).toHaveLength(2);
-    for (const line of logged) {
-      expect(Object.keys(line).sort()).toEqual(['code', 'hop', 'provisional']);
-      expect(line).toMatchObject({ hop: 'health_scores', code: 'written' });
-      expect(typeof line.provisional).toBe('boolean');
+describe('the producer logs nothing for a written row', () => {
+  // A successful write is routine (lane C's log-volume pass); refusals and failures surface through the outcome instead.
+  it('logs no health_scores line for a successful write, provisional or personal', async () => {
+    for (const [flag, nights] of [['1', 5], ['1', 25], [undefined, 25]] as const) {
+      const { outcome, logged } = await run(flag, nights);
+      expect(logged, `${flag}:${nights}`).toEqual([]);
+      expect(JSON.stringify(outcome)).toContain('written');
     }
-  });
-  it('says provisional while a written pillar leans on the prior, and not once the baseline is personal', async () => {
-    expect((await run('1', 3)).logged.map(line => line.provisional)).toEqual([true, true]);
-    expect((await run('1', 25)).logged.map(line => line.provisional)).toEqual([false, false]);
-  });
-  it('says not provisional for a row written with provisional scores off', async () => {
-    const { logged } = await run(undefined, 25);
-    expect(logged.length).toBeGreaterThan(0);
-    expect(logged.every(line => line.provisional === false)).toBe(true);
   });
   it('writes no line for a write that was refused, stale or failed', async () => {
     for (const answer of [{ error: 'invalid_request' }, { error: 'consent_required' }, { written: false, stale: true }, null]) {
       expect((await run('1', 5, answer)).logged, JSON.stringify(answer)).toEqual([]);
     }
-  });
-  it('carries no day, value or count: the whole line has no digit', async () => {
-    const { logged } = await run('1', 5);
-    expect(logged.length).toBeGreaterThan(0);
-    expect(JSON.stringify(logged)).not.toMatch(/\d/);
   });
 });
