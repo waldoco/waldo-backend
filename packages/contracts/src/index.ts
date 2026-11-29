@@ -111,3 +111,4 @@ export * from './tools/schemas/lookup';
 export * from './tools/schemas/imports';
 
 export * from './tools/use-mac';
+export * from './inbox/facts';
