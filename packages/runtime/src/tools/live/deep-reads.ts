@@ -1,6 +1,6 @@
 import {
-  deviceDayArgsSchema, EXTERNAL_SOURCE_TAINT, requestPhoneSyncArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, whatsNewSinceArgsSchema,
-  type DeviceDayArgs, type RequestPhoneSyncArgs, type GetHealthBaselinesArgs, type PersonViewArgs, type ToolHandler, type ToolName, type WhatsNewSinceArgs,
+  deviceDayArgsSchema, queryHealthArgsSchema, EXTERNAL_SOURCE_TAINT, requestPhoneSyncArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, whatsNewSinceArgsSchema,
+  type DeviceDayArgs, type QueryHealthArgs, type RequestPhoneSyncArgs, type GetHealthBaselinesArgs, type PersonViewArgs, type ToolHandler, type ToolName, type WhatsNewSinceArgs,
 } from '@waldo/contracts';
 import type { AppSyncTopicV1 } from '../../../../contracts/src/app/sync';
 import type { InboxPort } from '../../inbox/store';
@@ -42,7 +42,27 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
     schema: getHealthBaselinesArgsSchema, trigger_allowlist: allowlist('get_health_baselines'), autonomy_gated: false, turn_only_output: true,
     async handle(args) { return { ok: true, data: await readHealthBaselines(health, clock, args.signals), source_taint: null }; },
   };
-  return [whatsNew, person, device, baselines] as never;
+  const query: ToolHandler<QueryHealthArgs, unknown, ToolDispatcherContext> = {
+    name: 'query_health',
+    description: "Aggregates over the owner's health history (never readings). view aggregate: one metric by day (up to 400 days per call), week, day of week or hour (whole history), with stats, trend and a lagged comparison. view daily: per-day, per-source rows, up to 8 signals and 400 days. sleep_midpoint is by day only. Turn-only: never stored.",
+    schema: queryHealthArgsSchema, trigger_allowlist: allowlist('query_health'), autonomy_gated: false, turn_only_output: true,
+    async handle(args) {
+      const consent = await health.consent();
+      if (consent.kind !== 'granted') return { ok: true, data: { state: 'unavailable', reason: consent.kind }, source_taint: null };
+      const read = args.view === 'aggregate' ? health.aggregate : health.daily;
+      if (!read) return { ok: true, data: { state: 'unavailable', reason: 'unsupported' }, source_taint: null };
+      if (args.view === 'daily') {
+        const rows = await health.daily!({ from: args.from, to: args.to, signals: args.signals ?? [] }).catch(() => null);
+        return rows === null ? { ok: false, code: 'transient', error: 'read_failed' } : { ok: true, data: rows, source_taint: null };
+      }
+      const answer = await health.aggregate!({
+        metric: args.metric!, ...(args.method ? { method: args.method } : {}), from: args.from, to: args.to, grain: args.grain!, stats: args.stats!,
+        ...(args.compare_metric ? { compare: { metric: args.compare_metric, ...(args.compare_method ? { method: args.compare_method } : {}), lag_days: args.lag_days! } } : {}),
+      });
+      return 'error' in answer ? { ok: false, code: answer.error === 'invalid_request' ? 'invalid_args' : answer.error === 'not_linked' ? 'not_found' : 'transient', error: answer.error } : { ok: true, data: answer, source_taint: null };
+    },
+  };
+  return [whatsNew, person, device, baselines, query] as never;
 };
 
 // The phone sync port (output/live-sync.ts phoneSyncPort): socket when the app is open, else a coalesced silent push; rate-limited.
