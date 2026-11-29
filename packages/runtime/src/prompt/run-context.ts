@@ -41,7 +41,7 @@ export const runContextText = (input: RunContextInput): string => {
     ? input.facts.map(fact => `- ${time(fact.at, input.zone)} [${fact.kind} · ${fact.source}${fact.external ? ' · outside sender' : ''}] ${fact.summary}${fact.read_with ? ` (read with ${fact.read_with}, ref ${fact.id})` : ''}`).join('\n')
     : '- nothing new since the last run';
   const timers = input.timers.length
-    ? input.timers.map(job => `- ${job.id} at ${time(job.due_at, input.zone)} (${job.set_by}): ${job.note}`).join('\n')
+    ? input.timers.map(job => `- ${job.id} at ${job.due_at === null ? "unset" : time(job.due_at, input.zone)} (${job.set_by}): ${job.note}`).join('\n')
     : '- none';
   return [
     `Now: ${input.localNow} (${input.zone}). This run: ${input.why}`,

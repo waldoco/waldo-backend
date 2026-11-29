@@ -98,7 +98,7 @@ import { oneTimelineEnabled, timelineSeed } from '../conversation/one-timeline';
 import { compactChatTimeline, whatsappTimelineContext, type ChatTimelineHost, type TimelineChat } from './whatsapp-timeline';
 import { TelegramOwnerInbox, OWNER_INBOX_KEY, TELEGRAM_TURN_DEADLINE_MS, needsRecoveryNotice, ownerInboxDue, type InboxRecord } from './telegram-owner-inbox';
 import { sameSecret } from './telegram-webhook';
-import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, APP_INBOX_DUE_KEY, COMPACTION_DUE_KEY, armCompactionWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, LOOP_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
+import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, APP_INBOX_DUE_KEY, COMPACTION_DUE_KEY, armCompactionWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
 import { APP_COPY_OF, APP_NO_PUSH, APP_OUTBOX_RECORD, APP_REPLIES, APP_THREAD, SEND_NOW_ONLY, admittedRoute, routedDelivery, withPlainCopy, type OutboxRoute } from './delivery-routes';
 import { TelegramFinalOutbox, standingOrderFinalId, dayCardFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CalendarPrepReceipt, type CopyOf, type FinalRecord } from './telegram-final-outbox';
 import { computeAdmission } from '../delivery-gate/gate';
@@ -350,7 +350,7 @@ import { declaredSwitch, withSwitches } from '../switches';
 import { lifeModel } from '../memory/life-model';
 import { goalsFile, importClaims } from '../memory/life-model-import';
 import { loopJobs } from '../tasks/loop-jobs';
-import { oneLoopPass, quietEndsAt, type PassResult } from '../tasks/one-loop';
+import { quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps } from '../tasks/one-loop';
 import { runLease } from '../tasks/run-lease';
 import type { InboxPort, ToldTodayPort } from '../tasks/loop-ports';
 
@@ -379,7 +379,7 @@ const patrolOf = (health: (entry: ScheduleEntry) => Promise<void>, look: (entry:
 type OwnerRuntime = Readonly<{
   owner: number;
   // ONE_LOOP: one pass of the loop book's due runs; null with the switch off.
-  oneLoop: (() => Promise<PassResult>) | null;
+  oneLoop: Readonly<{ seed(): Promise<void>; run(id: string): Promise<unknown> }> | null;
   listener: TelegramOwnerListener | null;
   control: TurnControl;
   welcome: OwnerWelcome;
@@ -3639,15 +3639,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (marking) kv.delete(ALARM_PASS_OPEN);
     }
   }
-  // ONE_LOOP: ingress calls this after it writes an inbox fact. A burst makes one wake a merge window out; the alarm moves
-  // earlier only, so no other lane's wake is dropped.
+  // ONE_LOOP: ingress calls this after it writes an inbox fact. A burst makes one loop_run row a merge window out; the
+  // Scheduler re-arms the shared alarm for it.
   async loopFactsArrived(): Promise<void> {
     if (this.env.ONE_LOOP !== '1') return;
-    const due = loopJobs(this.ctx.storage.sql, Date.now).factsArrived().due_at;
-    const held = await this.ctx.storage.get<number | null>(LOOP_JOBS_DUE_KEY);
-    await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, typeof held === 'number' ? Math.min(held, due) : due);
-    const armed = await this.ctx.storage.getAlarm();
-    await armAlarm(this.ctx.storage, Math.max(Date.now() + 250, armed === null ? due : Math.min(armed, due)));
+    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived();
   }
   // ONE_LOOP: an owner's message fences a wake in flight; mail and health facts never do.
   private fenceWakeForOwner(): void { if (this.env.ONE_LOOP === '1') runLease(this.ctx.storage.sql, Date.now).fenceForOwner(); }
@@ -3720,9 +3716,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           if (owing().length) await this.settleRetiredWhatsApp(owing(), 'whatsapp');
           const jobsDue = await this.ctx.storage.get<number | null>(TASK_JOBS_DUE_KEY);
           if (typeof jobsDue === 'number' && jobsDue <= Date.now()) await this.ctx.storage.put(TASK_JOBS_DUE_KEY, await this.holdJobs(directoryRetry ? 'retry' : 'dormant'));
-          // The loop book waits with the jobs: a past-due loop wake would otherwise re-arm this pass at the floor, forever.
-          const loopDue = await this.ctx.storage.get<number | null>(LOOP_JOBS_DUE_KEY);
-          if (typeof loopDue === 'number' && loopDue <= Date.now()) await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, Date.now() + APP_ADMISSION_RETRY_MS);
           if (Math.min(this.ctx.storage.kv.get<number>('browser_owner_task_due_v1') ?? Infinity, this.ctx.storage.kv.get<number>(COMMON_BROWSER_DUE) ?? Infinity,
             this.ctx.storage.kv.get<number>(COMMON_BROWSER_LEASE_DUE) ?? Infinity) <= Date.now()) this.ctx.waitUntil(Promise.all([this.browserTasks.maintain(), this.ownerBrowser.maintain()]));
           // A directory retry leaves a cut-off pass open: its wake is no kept key, so only the mark makes it a full pass.
@@ -3754,12 +3747,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await lane('mac', () => this.drainMacDeliveries(appWithTelegramCopy ? 'app' : channel));
       await lane('mail', () => this.drainAgentMail(appWithTelegramCopy ? 'app' : channel, alarmEnd));
       await lane('jobs', () => this.drainJobs(channel, alarmEnd));
-      if (oneLoop) await lane('loop', async () => {
-        // Like every app owner's scheduled job, the loop waits for a confirmed zone: its baseline is wall-clock time there.
-        if (this.appBound() && !this.zoneSettled()) { await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, Date.now() + 60 * 60_000); return; }
-        const { next } = await oneLoop();
-        if (next === null) await this.ctx.storage.delete(LOOP_JOBS_DUE_KEY); else await this.ctx.storage.put(LOOP_JOBS_DUE_KEY, next);
-      });
+      // ONE_LOOP: the day's baseline is seeded into the schedule; its loop_run rows run with the owner's other scheduled jobs.
+      // Like them, it waits for a confirmed zone: the baseline is wall-clock time there.
+      if (oneLoop && !(this.appBound() && !this.zoneSettled())) await lane('schedule', () => oneLoop.seed());
       // Results the iMessage outbox already holds, including hand-offs that aged out there, reach the records waiting on them.
       observeIMessageReports(this.ctx.storage, this.ctx.storage.kv.get<string>('imessage_subject'), Date.now());
       await lane('transport', () => finalOutbox.maintain());
@@ -3827,7 +3817,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         // Telegram keeps it only for an owner with no app binding. On a directory-backed deploy every scheduled pass runs as the
         // owner the directory admits; a refusal holds the whole pass, never falling back to Telegram or the fixture owner: a
         // revoked account runs nothing, and an outage asks again without spending attempts.
-        let executors = { reminder: fire, heartbeat: beat, dreaming: nightly, pre_activity_spot: briefs, brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), interventionReview) };
+        let executors = { reminder: fire, heartbeat: beat, dreaming: nightly, pre_activity_spot: briefs, brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), interventionReview),
+          ...(oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await oneLoop.run(entry.payload_refs.id ?? ''); } } : {}) };
         // A paused job's notice goes out from the runtime that ran the jobs, so it lands where their messages do.
         let notices = noticeFailures;
         if (consoleAuth(this.env)) {
@@ -3839,7 +3830,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           }
           const app = await this.appRunsOwnerJobs(channel, owner);
           if (app) {
-            executors = { ...executors, reminder: app.fire, heartbeat: app.beat, pre_activity_spot: app.briefs, brief: app.cards, standing_order: app.fireOrder, patrol: patrolOf(recordedRun(app.runs, 'health_trigger', HEALTH_TRIGGER_RUN, app.healthTrigger), app.interventionReview) };
+            executors = { ...executors, reminder: app.fire, heartbeat: app.beat, pre_activity_spot: app.briefs, brief: app.cards, standing_order: app.fireOrder, patrol: patrolOf(recordedRun(app.runs, 'health_trigger', HEALTH_TRIGGER_RUN, app.healthTrigger), app.interventionReview),
+              ...(app.oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await app.oneLoop!.run(entry.payload_refs.id ?? ''); } } : {}) };
             notices = app.noticeFailures;
           }
         }
@@ -6880,8 +6872,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     } };
     const standInTold: ToldTodayPort = { async today() { return sendsToday(sendsDeps()).map(row => ({ at: row.at, surface: row.surface ?? 'unknown', words: `${row.kind}: ${row.outcome}`, kind: 'said' as const })); } };
     const loopLease = runLease(storage.sql, Date.now);
-    const oneLoop = this.env.ONE_LOOP === '1' ? () => oneLoopPass({
-      jobs: loopJobs(storage.sql, Date.now), lease: loopLease, inbox: standInInbox, told: standInTold, life: lifeModel(storage.sql),
+    const loopDeps: OneLoopDeps | null = this.env.ONE_LOOP !== '1' ? null : {
+      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: standInInbox, told: standInTold, life: lifeModel(storage.sql),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined); return { queued: true }; } },
       now: Date.now, zone: () => clock.timezone, localNow: at => localIso(at, clock.timezone),
       // The life model is the one store: claims come in once (keyed, so repeats change nothing) and goals are read from it.
@@ -6916,7 +6908,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
       record: row => log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}` }),
       newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
-    }) : null;
+    };
+    const oneLoop = loopDeps === null ? null : { seed: () => seedLoop(loopDeps), run: (id: string) => runLoopTimer(loopDeps, id) };
     // What's new: on the first wake of each release this owner's Waldo reads the team's announcements for its environment and
     // decides, for its owner, whether and how to say each one (announcements.ts). Code holds the capability truth check, the
     // opt-out, the owner's limits and once-only; the model holds relevance, wording and timing. No message goes while no

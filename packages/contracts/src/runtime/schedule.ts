@@ -16,6 +16,7 @@ export const scheduleKindSchema = z.enum([
   'provider_sync',
   'forget_purge',
   'connect_poll',
+  'loop_run',
 ]);
 export type ScheduleKind = z.infer<typeof scheduleKindSchema>;
 
@@ -34,6 +35,7 @@ export const scheduleKindPriority: Readonly<Record<ScheduleKind, number>> = {
   provider_sync: 11,
   forget_purge: 12,
   connect_poll: 13,
+  loop_run: 14,
 };
 
 export const scheduleKindTrigger: Readonly<Record<ScheduleKind, TriggerType | null>> = {
@@ -57,6 +59,9 @@ export const scheduleKindTrigger: Readonly<Record<ScheduleKind, TriggerType | nu
   forget_purge: null,
   // Asking an app's sign-in service whether the owner entered a device code is infrastructure work: no model turn.
   connect_poll: null,
+  // ONE_LOOP: a timed run of the one agent loop (the baseline Brief, Check-in and Close, a model-set follow-up or defer, a
+  // burst of new facts). The run itself is an ordinary owner-object run; the row only says when.
+  loop_run: null,
 };
 
 export const scheduleStatusSchema = z.enum(['armed', 'quarantined']);

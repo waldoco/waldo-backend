@@ -36,7 +36,6 @@ export type OneLoopDeps = Readonly<{
   runMs?: number;
 }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'fenced' | 'failed'; reason: string | null; facts: number }>;
-export type PassResult = Readonly<{ ran: number; fenced: number; failed: number; next: number | null }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
 export const quietEndsAt = (start: string | null, end: string | null, now: number, zone: string): number | null => {
@@ -51,13 +50,13 @@ export const quietEndsAt = (start: string | null, end: string | null, now: numbe
 
 const epochOf = (local: string, zone: string) => zonedMinute(local.slice(0, 10), Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)), zone);
 
-const applyTimers = (deps: OneLoopDeps, timers: readonly Timer[] | undefined, jobId: string) => {
+const applyTimers = async (deps: OneLoopDeps, timers: readonly Timer[] | undefined, jobId: string) => {
   const floor = deps.now() + MIN_TIMER_MS;
   for (const [index, timer] of (timers ?? []).entries()) {
-    if (timer.op === 'skip') { deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
+    if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
-    if (timer.op === 'move') deps.jobs.move(timer.id, at, 'model');
-    else deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
+    if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
+    else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
   }
 };
 
@@ -71,9 +70,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (!deps.consent()) { deps.jobs.complete(job.id, 'follow-ups off'); deps.record(early('held_consent', 'follow-ups off')); return 'held_consent'; }
   // Quiet hours hold the run itself until they end: no model run is spent on a message that could not go.
   const quietBefore = deps.quietUntil();
-  if (quietBefore !== null) { deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
+  if (quietBefore !== null) { await deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
   const got = deps.lease.acquire('wake', trace);
-  if (!got.ok) { deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
+  if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
   const facts = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
   const cursor = facts.facts.at(-1)?.id ?? deps.lease.cursor();
   const text = runContextText({
@@ -83,34 +82,35 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: deps.inventory(),
   });
   const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: facts.facts.length });
-  const failed = (error: unknown, made: readonly string[] = deps.madeLines?.(trace) ?? []): OutcomeRow['outcome'] => {
+  // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
+  // the alarm. A fenced run is placed again shortly instead.
+  const failed = async (error: unknown, made: readonly string[] = deps.madeLines?.(trace) ?? []): Promise<OutcomeRow['outcome']> => {
     deps.lease.release(trace);
     if (made.length) deps.untold?.add(made);
     if (error instanceof ClosedRunError) {
       // Fenced by the owner's message: the job runs again shortly and the facts it was shown are read again.
-      deps.jobs.postpone(job.id, deps.now() + 60_000);
+      await deps.jobs.postpone(job.id, deps.now() + 60_000);
       deps.record(row('fenced', null));
       return 'fenced';
     }
-    deps.jobs.fail(job.id, error instanceof Error ? error.name : 'failed');
     deps.record(row('failed', error instanceof Error ? error.name : null));
-    return 'failed';
+    throw error;
   };
   let reply: string;
   try { reply = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); }
   catch (error) { return failed(error); }
   const made = deps.madeLines?.(trace) ?? [];
   const { outcome, words } = readOutcome(reply);
-  applyTimers(deps, outcome.timers, job.id);
+  await applyTimers(deps, outcome.timers, job.id);
   let settled: OutcomeRow = row(outcome.outcome, outcome.outcome === 'silent' ? outcome.reason : outcome.outcome === 'defer' ? outcome.note : null);
   let told = false;
   if (outcome.outcome === 'defer') {
-    deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: Math.max(deps.now() + MIN_TIMER_MS, epochOf(outcome.until, zone)), note: outcome.note, set_by: 'model' });
+    await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: Math.max(deps.now() + MIN_TIMER_MS, epochOf(outcome.until, zone)), note: outcome.note, set_by: 'model' });
   } else if (outcome.outcome === 'speak') {
     const quietEnds = deps.quietUntil();
     if (!deps.consent()) settled = row('held_consent', 'follow-ups off');
     else if (quietEnds !== null) {
-      deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
+      await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
       settled = row('held_quiet', 'quiet hours');
     } else {
       const owed = deps.untold?.read() ?? [];
@@ -130,14 +130,15 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   return settled.outcome;
 };
 
-export const oneLoopPass = async (deps: OneLoopDeps): Promise<PassResult> => {
-  const now = deps.now();
-  seedBaseline(deps.jobs, now, deps.zone(), deps.baseline?.());
-  let ran = 0, fenced = 0, failed = 0;
-  for (const job of deps.jobs.claimDue()) {
-    const result = await runJob(deps, job);
-    if (result === 'fenced') fenced += 1; else if (result === 'failed') failed += 1; else if (result !== 'held_quiet' && result !== 'held_consent') ran += 1;
-  }
-  return { ran, fenced, failed, next: deps.jobs.nextDue() };
+// The executor for a `loop_run` schedule row. A row whose run already settled (done or skipped) does nothing, so a second
+// firing of the same row is harmless.
+export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<OutcomeRow['outcome'] | null> => {
+  const job = deps.jobs.get(id);
+  if (job === null || job.status !== 'armed') return null;
+  return runJob(deps, job);
 };
 
+// Seeds the day's baseline; called on every alarm pass with the switch on, and idempotent.
+export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline'>): Promise<void> => {
+  await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+};

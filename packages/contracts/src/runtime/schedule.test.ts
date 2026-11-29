@@ -40,6 +40,7 @@ describe('scheduleKind', () => {
       'provider_sync',
       'forget_purge',
       'connect_poll',
+      'loop_run',
     ]);
     expect(scheduleKindPriority).toEqual({
       journal: 0,
@@ -56,6 +57,7 @@ describe('scheduleKind', () => {
       provider_sync: 11,
       forget_purge: 12,
       connect_poll: 13,
+      loop_run: 14,
     });
   });
 
@@ -75,6 +77,7 @@ describe('scheduleKind', () => {
       provider_sync: null,
       forget_purge: null,
       connect_poll: null,
+      loop_run: null,
     });
   });
 

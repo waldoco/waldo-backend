@@ -26,9 +26,6 @@ export const WHATSAPP_INBOX_DUE_KEY = 'whatsapp_owner_inbox_due_v1';
 // The jobs lane's next work: a task attempt to start or restart, a report to apply, a retried turn or a progress note.
 export const TASK_JOBS_DUE_KEY = 'task_jobs_due_v1';
 
-// ONE_LOOP: the loop book's next timed run (tasks/loop-jobs.ts): a baseline Brief, Check-in or Close, or a model-set timer.
-export const LOOP_JOBS_DUE_KEY = 'loop_jobs_due_v1';
-
 // Chats a drain made due a compaction, which runs in a later alarm pass than the one that ran the owner's turns.
 export const COMPACTION_DUE_KEY = 'compaction_due_v1';
 
@@ -44,7 +41,7 @@ export const WAKE_DUE_KEYS = [
   'imessage_owner_inbox_due_v1', 'imessage_final_outbox_due_v1', APP_INBOX_DUE_KEY, APP_UPLOADS_DUE_KEY,
   'telegram_final_outbox_due_v1', 'telegram_owner_inbox_due_v1', 'telegram_link_due_v1',
   'browser_owner_task_due_v1', 'common_browser_due_v1', 'common_browser_lease_due_v1', WHATSAPP_PENDING_DUE_KEY, WHATSAPP_INBOX_DUE_KEY,
-  'mac_results_due_v1', 'agent_mail_due_v1', 'agent_mail_rule_due_v1', TASK_JOBS_DUE_KEY, COMPACTION_DUE_KEY, ALARM_RETRY_DUE_KEY, LOOP_JOBS_DUE_KEY,
+  'mac_results_due_v1', 'agent_mail_due_v1', 'agent_mail_rule_due_v1', TASK_JOBS_DUE_KEY, COMPACTION_DUE_KEY, ALARM_RETRY_DUE_KEY,
 ] as const;
 
 // The lanes of an owner alarm pass, each with the wakes of the work it runs; 'schedule' owns the schedule's next entry.
@@ -63,7 +60,6 @@ export const ALARM_LANES = {
   whatsapp_turns: [WHATSAPP_INBOX_DUE_KEY],
   jobs: [TASK_JOBS_DUE_KEY],
   compaction: [COMPACTION_DUE_KEY],
-  loop: [LOOP_JOBS_DUE_KEY],
 } as const satisfies Readonly<Record<string, readonly (typeof WAKE_DUE_KEYS)[number][]>>;
 export type AlarmLane = keyof typeof ALARM_LANES | 'pass';
 // Lanes no hold delays: their work catches its own failures and defers its own wake, so no failure is ever recorded against

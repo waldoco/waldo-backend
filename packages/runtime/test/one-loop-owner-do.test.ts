@@ -5,7 +5,6 @@ import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
 import { armHeartbeat, HEARTBEAT_ID } from '../src/channels/heartbeat';
 import { claimStore } from '../src/memory/claims';
-import { LOOP_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { loopJobs } from '../src/tasks/loop-jobs';
@@ -53,17 +52,18 @@ const drive = (name: string, oneLoop: boolean) => runInDurableObject(env.OWNER_D
   state.storage.kv.put('app_subject', String(appSubjectFor(name)));
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
   await armHeartbeat(new Scheduler(state.storage.sql, state.storage, productionDeps()), NOW - 60 * 60_000);
-  loopJobs(state.storage.sql, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
-  await state.storage.put(LOOP_JOBS_DUE_KEY, NOW - 1_000);
+  const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+  const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
+  await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
   const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...(oneLoop ? { ONE_LOOP: '1' } : {}) });
   try {
     await state.storage.deleteAlarm();
     await owner.alarm();
     return {
       alarm: await state.storage.getAlarm(),
-      loopDue: await state.storage.get<number>(LOOP_JOBS_DUE_KEY),
-      job: loopJobs(state.storage.sql, Date.now).get('follow_up:seed:0'),
-      nextBaseline: loopJobs(state.storage.sql, Date.now).get('baseline:brief:2026-11-30'),
+      loopDue: scheduler.nextWake(),
+      job: book().get('follow_up:seed:0'),
+      nextBaseline: book().get('baseline:brief:2026-11-30'),
       hops: state.storage.sql.exec<{ hop: string; note: string | null }>("SELECT hop, note FROM trace_log WHERE hop IN ('one_loop', 'schedule_entry')").toArray(),
       heartbeatRuns: state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?', HEARTBEAT_ID).one().n,
     };
@@ -80,7 +80,6 @@ describe('ONE_LOOP through the owner object', () => {
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
     expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'held_one_loop' });
     expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse('2026-11-30T07:30:00Z') });
-    expect(outcome.loopDue).toBe(Date.parse('2026-11-30T07:30:00Z'));
     expect(outcome.alarm).not.toBeNull();
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse('2026-11-30T07:30:00Z'));
   });
@@ -88,6 +87,7 @@ describe('ONE_LOOP through the owner object', () => {
     const outcome = await drive('one-loop-off', false);
     expect(model.requests.filter(text => text.includes('This run:'))).toHaveLength(0);
     expect(outcome.job).toMatchObject({ status: 'armed' });
+    expect(outcome.nextBaseline).toBeNull();
     expect(outcome.hops.filter(row => row.hop === 'one_loop')).toHaveLength(0);
   });
 });
