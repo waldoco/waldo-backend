@@ -144,6 +144,19 @@ describe('agent mail inbound', () => {
     });
   });
 
+  it('under ONE_LOOP with the ingress queue, the delivery is enqueued (raw as base64, keyed on Message-ID), not admitted directly', async () => {
+    doName = 'agent-mail-queued';
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const sent: { do_name: string; source: string; dedupe_key: string; payload: { delivery: { raw_b64: string; handle: string } } }[] = [];
+    const admitted: unknown[] = [];
+    const queued = { ...mailEnv(), ONE_LOOP: '1', INGRESS_QUEUE: { send: async (m: never) => { sent.push(m); } }, OWNER_DO: { idFromName: () => 'x', get: () => ({ admitAgentMail: async (...a: unknown[]) => { admitted.push(a); return 'admitted'; } }) } };
+    expect(await receiveAgentMail(platformMessage({ messageId: 'q1@owner.test.invalid' }), queued as never)).toBe('admitted');
+    expect(admitted).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ do_name: 'agent-mail-queued', source: 'inbound_email', dedupe_key: 'inbound_email:priya:q1@owner.test.invalid', payload: { delivery: { handle: 'priya' } } });
+    expect(atob(sent[0]!.payload.delivery.raw_b64)).toContain('q1@owner.test.invalid');
+  });
+
   it('a directory that cannot answer is not read as an unknown handle: the handler throws', async () => {
     vi.stubGlobal('fetch', async () => new Response('down', { status: 503 }));
     const logs: string[] = [];
