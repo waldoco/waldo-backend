@@ -353,10 +353,12 @@ import { inboxStore } from '../inbox/store';
 import { eraseOwnerEverywhere } from '../inbox/erase';
 import { eventLog } from '../inbox/event-log';
 import { backfillInstanceId, type CalendarBackfillItem } from '../inbox/backfill';
-import type { MailItem } from '../connectors/google';
+import type { GoogleClient, MailItem } from '../connectors/google';
 type BackfillPage<T> = Readonly<{ items: readonly T[]; next: string | null }>;
 import { reportHeartbeat } from '../ingress/sweeper';
 import type { IngressMessage } from '../ingress/queue';
+import { applyIngress } from '../ingress/convert';
+import type { MailCursorBook } from '../inbox/mail';
 import { deepReadHandlers } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
 import { inboundEmailFact } from '../ingress/email';
@@ -393,6 +395,8 @@ type OwnerRuntime = Readonly<{
   owner: number;
   // ONE_LOOP: one pass of the loop book's due runs; null with the switch off.
   oneLoop: Readonly<{ seed(): Promise<void>; run(id: string): Promise<unknown> }> | null;
+  // The Google client for one connection id, as the ingress converters read mail and calendar deltas with; null once gone.
+  ingressGoogle(connection: string): Promise<(Required<Pick<GoogleClient, 'mailFactsPage' | 'calendarDelta'>> & Pick<GoogleClient, 'mailDelta'>) | null>;
   // Pages the BackfillWorkflow asks for, read with the named account's own access; the Workflow holds no credentials.
   backfill: Readonly<{
     mailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>>;
@@ -3688,12 +3692,33 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     await armAlarm(this.ctx.storage, Date.now() + 250);
     return 'armed';
   }
-  // The ingress consumer's delivery. Messages for an erased owner (storage wiped, so no do_name) are dropped, which acks
-  // them: queue messages in flight cannot be deleted. No source has a message-to-fact converter yet, so anything else
-  // throws and the queue retries it into the dead-letter queue, which keeps it for replay.
-  async appendIngress(messages: readonly IngressMessage[]): Promise<Readonly<{ state: 'refused'; reason: 'erased'; dropped: number }>> {
+  // The ingress consumer's delivery (ingress/convert.ts). Messages for an erased owner (storage wiped, so no do_name) are
+  // dropped, which acks them: queue messages in flight cannot be deleted. Owner chat still reaches its surfaces directly, so
+  // a chat message or reaction on the queue throws and retries into the dead-letter queue until those surfaces enqueue.
+  async appendIngress(messages: readonly IngressMessage[]): Promise<Readonly<{ state: 'refused'; reason: 'erased'; dropped: number }> | Readonly<{ state: 'applied'; facts: number; handed: number; skipped: number }>> {
     if (!this.ctx.storage.kv.get<string>('do_name')) return { state: 'refused', reason: 'erased', dropped: messages.length };
-    throw new Error(`no fact converter for ingress source ${[...new Set(messages.map(message => message.source))].join(',')}`);
+    const kv = this.ctx.storage.kv, google = this.setup(this.taskChannel()).ingressGoogle;
+    type Cursor = NonNullable<ReturnType<MailCursorBook['get']>>;
+    const cursors = kv.get<Record<string, Cursor>>('inbox_mail_cursors_v1') ?? {};
+    const tokens = kv.get<Record<string, string>>('inbox_calendar_tokens_v1') ?? {};
+    const outcome = await applyIngress(messages, {
+      inbox: this.loopInbox(),
+      google,
+      mailCursors: { get: account => cursors[account] ?? null, set: (account, cursor) => { cursors[account] = cursor; kv.put('inbox_mail_cursors_v1', cursors); } },
+      calendarTokens: { get: (account, calendar) => tokens[`${account}|${calendar}`] ?? null, set: (account, calendar, token) => { tokens[`${account}|${calendar}`] = token; kv.put('inbox_calendar_tokens_v1', tokens); } },
+      mailBaseline: async connection => {
+        const client = await google(connection);
+        if (!client?.mailDelta) throw new Error('no mail access for this connection');
+        const delta = await client.mailDelta(null, 1);
+        if (!('history_id' in delta)) throw new Error('mail baseline unavailable');
+        return delta.history_id;
+      },
+      calendarFrom: () => Date.now() - 15 * 86_400_000,
+      calendarChannel: (channel, number) => calendarChannelsBook(kv).admit(channel, 'exists', number),
+      ownerMessage: async () => { throw new Error('owner chat on the ingress queue is not wired yet'); },
+      reaction: async () => { throw new Error('reactions on the ingress queue are not wired yet'); },
+    });
+    return { state: 'applied', ...outcome };
   }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
@@ -7455,7 +7480,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         return { items: page.events.map(event => ({ calendar_id: 'primary', event_id: event.id, etag: event.etag ?? '', title: event.title, starts_at: event.start || null, ends_at: event.end || null, cancelled: event.status === 'cancelled' })), next: page.next_page_token };
       },
     };
-    const runtime: OwnerRuntime = { oneLoop, backfill, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
+    const ingressGoogle: OwnerRuntime['ingressGoogle'] = async connection => {
+      const account = (await accounts()).find(known => known.id === connection);
+      if (!account) return null;
+      const client = await google.client('mail', undefined, undefined, account.email) ?? await google.client('calendar', undefined, undefined, account.email);
+      return client?.mailFactsPage && client.calendarDelta ? client as never : null;
+    };
+    const runtime: OwnerRuntime = { oneLoop, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;

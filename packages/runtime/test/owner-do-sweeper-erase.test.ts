@@ -18,13 +18,11 @@ describe('owner object: sweeper poke and erased-owner ingress', () => {
       expect(await instance.ensureAlarm()).toBe('already');
     });
   });
-  it('appendIngress drops messages for an erased owner and refuses to guess for a live one', async () => {
+  it('appendIngress drops messages for an erased owner', async () => {
     const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName('erased-owner'));
     await runInDurableObject(stub, async (raw, state) => {
       const instance = raw as unknown as OwnerDO;
       expect(await instance.appendIngress([message])).toEqual({ state: 'refused', reason: 'erased', dropped: 1 });
-      state.storage.kv.put('do_name', 'erased-owner');
-      await expect(instance.appendIngress([message])).rejects.toThrow(/no fact converter/);
     });
   });
   it('backfill pages need the account\'s own access and fail loudly without it', async () => {

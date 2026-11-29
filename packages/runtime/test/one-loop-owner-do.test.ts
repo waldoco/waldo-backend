@@ -106,3 +106,25 @@ describe('ONE_LOOP inbox from lane A', () => {
     });
   });
 });
+
+describe('ONE_LOOP ingress queue delivery', () => {
+  it('a Gmail push becomes facts and one wake, and a redelivered push stores nothing twice', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-ingress')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      state.storage.kv.put('do_name', 'one-loop-ingress');
+      state.storage.kv.put('inbox_mail_cursors_v1', { 'conn-1': { history_id: '100' } });
+      const mail = { id: 'msg-1', thread_id: 't-1', from: 'Sam <sam@example.com>', subject: 'Offsite dates', snippet: 'Can you do the 12th?', at: new Date(NOW).toISOString(), labels: ['INBOX'], history_id: '101' };
+      const google = { mailFactsPage: async () => ({ state: 'page' as const, items: [mail], states: [], next_page_token: null, history_id: '101' }), calendarDelta: async () => { throw new Error('unused'); } };
+      (owner as unknown as { setup(): unknown }).setup = () => ({ ingressGoogle: async (connection: string) => connection === 'conn-1' ? google : null });
+      const push = { v: 1 as const, trace_id: 'trace-gmail-01', do_name: 'one-loop-ingress', source: 'gmail' as const, dedupe_key: 'gmail-101', received_at: NOW, payload: { account: 'conn-1', history_id: '101' } };
+      expect(await owner.appendIngress([push])).toEqual({ state: 'applied', facts: 1, handed: 0, skipped: 0 });
+      state.storage.kv.put('inbox_mail_cursors_v1', { 'conn-1': { history_id: '100' } });
+      expect(await owner.appendIngress([push])).toEqual({ state: 'applied', facts: 0, handed: 0, skipped: 0 });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(state.storage.sql.exec("SELECT count(*) AS n FROM inbox_facts").one().n).toBe(1);
+      expect(state.storage.sql.exec("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed'").toArray()).toHaveLength(1);
+      expect(await owner.appendIngress([{ ...push, payload: { account: 'gone', history_id: '102' } }])).toMatchObject({ skipped: 1 });
+    });
+  });
+});
