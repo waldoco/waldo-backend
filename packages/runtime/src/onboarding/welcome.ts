@@ -12,9 +12,24 @@ type Row = Readonly<{ started_at: number; finished_at: number | null; stages_jso
 export const welcomeBuild = (sql: Sql) => {
   sql.exec(`CREATE TABLE IF NOT EXISTS welcome_builds (
     id INTEGER PRIMARY KEY CHECK (id = 1), started_at INTEGER NOT NULL, finished_at INTEGER, stages_json TEXT NOT NULL, nodes INTEGER NOT NULL DEFAULT 0)`);
+  const read = () => sql.exec<Row>('SELECT started_at, finished_at, stages_json, nodes FROM welcome_builds WHERE id = 1').toArray()[0];
   return {
+    // A build an earlier release left building would read building forever, so it is finished once: each stage that never
+    // settled reads skipped. True only for the call that finished it; the caller then starts the loop's onboarding run, which
+    // carries the owner from here.
+    settle(at: number): boolean {
+      const run = read();
+      if (!run || run.finished_at !== null) return false;
+      const stored = JSON.parse(run.stages_json) as Partial<Record<WelcomeStage, Readonly<{ state: StageState }>>>;
+      const stages = Object.fromEntries(APP_WELCOME_STAGES_V5.map((stage) => {
+        const state = stored[stage]?.state;
+        return [stage, { ...stored[stage], state: state === undefined || state === 'pending' || state === 'reading' ? 'skipped' : state }];
+      }));
+      sql.exec('UPDATE welcome_builds SET stages_json = ?, finished_at = ? WHERE id = 1 AND finished_at IS NULL', JSON.stringify(stages), Math.max(at, run.started_at));
+      return true;
+    },
     view(): AppWelcomeBuildV1 {
-      const run = sql.exec<Row>('SELECT started_at, finished_at, stages_json, nodes FROM welcome_builds WHERE id = 1').toArray()[0];
+      const run = read();
       if (!run) return { state: 'not_started', started_at: null, finished_at: null, nodes: 0, stages: Object.fromEntries(APP_WELCOME_STAGES_V5.map((stage) => [stage, 'pending'])) as AppWelcomeBuildV1['stages'] };
       // A build begun before a stage existed shows that stage pending: it was never offered.
       const stored = JSON.parse(run.stages_json) as Partial<Record<WelcomeStage, Readonly<{ state: StageState }>>>;

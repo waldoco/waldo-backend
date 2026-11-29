@@ -6,7 +6,13 @@ import { nodeConfirmation, nodeSources, sourceRef, type WelcomeSource } from '..
 import { readMemoryGraph } from '../src/channels/memory-graph';
 import { barrierMemory } from '../src/context-composer/forget-barrier';
 import { ownerProfilePrompt } from '../src/memory/owner-profile';
-import { confirmWelcomeNode, correctWelcomeNode, welcomeSupportIds } from '../src/onboarding/welcome';
+import { appWelcomeBuildV1Schema } from '../../contracts/src/app/controls';
+import { Scheduler } from '../src/scheduler/multiplexer';
+import { productionDeps } from '../src/seams/deps';
+import { loopJobs } from '../src/tasks/loop-jobs';
+import { ensureSchema } from '../src/tracer/schema';
+import { FIRST_RUN_ID, onboardingArrived } from '../src/onboarding/core-set';
+import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds } from '../src/onboarding/welcome';
 
 let sequence = 0;
 const withSql = <T>(fn: (sql: SqlStorage, transaction: <R>(work: () => R) => R) => Promise<T> | T) =>
@@ -193,6 +199,52 @@ describe('welcome constellations: what reads them', () => {
         'Close with the design team': [['gmail'], 'waldos_read'],
       });
       expect(nodeSources(claims.allClaims(), node('Late weekend sleeper'))).toEqual(['apple_health']);
+    });
+  });
+});
+
+describe('a welcome build an earlier release left building', () => {
+  const started = T0 - 3_600_000;
+  const stuck = (sql: SqlStorage, finished: number | null = null) => {
+    welcomeBuild(sql);
+    sql.exec('INSERT INTO welcome_builds (id, started_at, finished_at, stages_json, nodes) VALUES (1, ?, ?, ?, 2)', started, finished,
+      JSON.stringify({ health: { state: 'done', at: started }, calendar: { state: 'reading', at: started }, mail: { state: 'pending', at: started }, web: { state: 'skipped', at: started } }));
+  };
+  // The owner object's boot line: a build finished here starts the loop's onboarding run once.
+  const boot = async (sql: SqlStorage, state: DurableObjectState, at: number) => {
+    const book = loopJobs(sql, new Scheduler(sql, state.storage, { ...productionDeps(), now: () => at }), () => at);
+    if (welcomeBuild(sql).settle(at)) await onboardingArrived(book, [], null, at, true);
+    return book;
+  };
+  const inObject = <T>(name: string, work: (sql: SqlStorage, state: DurableObjectState) => Promise<T>) =>
+    runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), (_instance, state) => { ensureSchema(state.storage); return work(state.storage.sql, state); });
+
+  it('is finished at the first boot, its unread stages skipped, and one onboarding run starts; a second boot does nothing', async () => {
+    await inObject('welcome-stuck', async (sql, state) => {
+      stuck(sql);
+      expect(welcomeBuild(sql).view().state).toBe('building');
+      const book = await boot(sql, state, T0);
+      const view = appWelcomeBuildV1Schema.parse(welcomeBuild(sql).view());
+      expect(view).toMatchObject({ state: 'done', started_at: started, finished_at: T0, nodes: 2, stages: { health: 'done', calendar: 'skipped', mail: 'skipped', web: 'skipped', setup: 'skipped' } });
+      expect(book.get(FIRST_RUN_ID)).toMatchObject({ kind: 'facts', status: 'armed' });
+      const again = await boot(sql, state, T0 + 60_000);
+      expect(welcomeBuild(sql).view()).toEqual(view);
+      expect(again.upcoming().filter((job) => job.kind === 'facts')).toHaveLength(1);
+    });
+  });
+
+  it('a finished build, or an owner with none, is left as it is and starts nothing', async () => {
+    await inObject('welcome-finished', async (sql, state) => {
+      stuck(sql, T0 - 60_000);
+      const before = welcomeBuild(sql).view();
+      const book = await boot(sql, state, T0);
+      expect(welcomeBuild(sql).view()).toEqual(before);
+      expect(book.get(FIRST_RUN_ID)).toBeNull();
+    });
+    await inObject('welcome-none', async (sql, state) => {
+      const book = await boot(sql, state, T0);
+      expect(welcomeBuild(sql).view().state).toBe('not_started');
+      expect(book.get(FIRST_RUN_ID)).toBeNull();
     });
   });
 });
