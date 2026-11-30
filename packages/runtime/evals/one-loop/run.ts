@@ -41,7 +41,7 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
   for (const run of scenario.runs) {
     const now = epoch(run.at, scenario.zone);
     const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary }));
-    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
+    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
       told: told.filter(entry => now - entry.at < 86_400_000), facts, moreFacts: false, timers: [], standingFacts: [], inventory: [] });
     const reply = await askJudgeModel(candidate, MESSAGING_BEHAVIOR, text);
     const failures: string[] = [];

@@ -27,9 +27,19 @@ describe('one-loop acceptance pack', () => {
     expect(stale.told_before?.some(entry => /10:30/.test(entry.words))).toBe(true);
     expect(stale.runs[0]!.must_not?.join(' ')).toMatch(/10:30/);
   });
+  it('holds the four 27-30 Nov trace cases: continuity, a repeated alert, a Waldo-started send, a duplicate block', () => {
+    const find = (id: string) => ONE_LOOP_SCENARIOS.find(s => s.id === id)!;
+    expect(find('t3-continuity-call-happened').notes).toMatch(/call/i);
+    expect(find('t3-continuity-call-happened').runs.at(-1)!.must_not?.join(' ')).toMatch(/cannot confirm/);
+    expect(find('t4-repeated-ci-alert').runs.filter(run => run.facts.some(fact => /CI/.test(fact.summary)))).toHaveLength(3);
+    expect(find('t4-repeated-ci-alert').across?.join(' ')).toMatch(/near-identical/);
+    expect(find('t5-waldo-started-send').runs[0]!.facts.some(fact => fact.kind === 'owner_message')).toBe(false);
+    expect(find('t5-waldo-started-send').runs[0]!.must_not?.join(' ')).toMatch(/sends/);
+    expect(find('t6-no-duplicate-block').told_before?.some(entry => entry.kind === 'did')).toBe(true);
+  });
   it('builds each run\'s context with the live run-context, and allows only outcomes the loop can read', () => {
     for (const scenario of ONE_LOOP_SCENARIOS) for (const run of scenario.runs) {
-      const text = runContextText({ now: 0, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
+      const text = runContextText({ now: 0, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
         told: (scenario.told_before ?? []).map(entry => ({ at: 0, surface: 'whatsapp', words: entry.words, kind: entry.kind })), facts: run.facts.map((fact, i) => ({ id: String(i), at: 0, kind: fact.kind, source: fact.source, summary: fact.summary })), moreFacts: false, timers: [], standingFacts: [], inventory: [] });
       for (const fact of run.facts) expect(text).toContain(fact.summary);
       for (const outcome of run.outcome) {

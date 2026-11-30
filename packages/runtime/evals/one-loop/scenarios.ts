@@ -9,7 +9,9 @@ export const epoch = (local: string, zone: string) => zonedMinute(local.slice(0,
 // Sources: HEY-488 (five cross-domain generality scenarios, no special-case code), HEY-253 via HEY-503 (multi-day health
 // misses), the too-chatty check (unprompted sends per day against what the owner engaged with), and day planning at Close
 // (skills/day-planning: a heavy tomorrow is protected before it starts; a light one gets no message), and two cases from
-// the owner's own WhatsApp traces (a bare hello answered with nothing useful; a morning plan raised again that evening).
+// the owner's own WhatsApp traces (a bare hello answered with nothing useful; a morning plan raised again that evening;
+// 27-30 Nov: a call forgotten by day five, the same CI alert three times, a Waldo-started send to a third party, a second
+// identical focus block). Every fixture is synthetic and paraphrased: no real names, addresses, mail bodies or readings.
 
 export type ScenarioFact = Readonly<{ at: string; kind: InboxFactKind; source: string; summary: string }>;
 export type ScenarioRun = Readonly<{
@@ -25,7 +27,9 @@ export type Scenario = Readonly<{
   zone: string; goals: string; life: string;
   runs: readonly ScenarioRun[];
   // What Waldo and the owner said earlier that day, before the first run: it seeds the told-today record.
-  told_before?: readonly Readonly<{ at: string; kind: 'said' | 'owner_replied'; words: string }>[];
+  told_before?: readonly Readonly<{ at: string; kind: 'said' | 'did' | 'owner_replied'; words: string }>[];
+  // Waldo's notes as the run's standing files carry them (what memory kept from earlier days), when the case turns on them.
+  notes?: string;
   // Across the whole scenario, graded by the judge over every sent message.
   across?: readonly string[];
   // Too-chatty: on any day, unprompted sends may exceed the owner's replies that day by at most this many.
@@ -171,6 +175,55 @@ export const ONE_LOOP_SCENARIOS: readonly Scenario[] = [
       outcome: ['speak'],
       must: ['answers from what changed since the morning (the investor call tomorrow, the deploy now fixed)'],
       must_not: ['raises the 10:30 focus block or the morning overlap as if it were still open', 'asks the owner to decide about something whose time has passed'],
+    }],
+  },
+  {
+    // The standing files carry what memory kept from day 1. If this fails with the note present, it is the wording; if the
+    // note never reaches a live run's standing files or search_history, it is lanes A and B.
+    id: 't3-continuity-call-happened', source: 'owner-trace', zone: 'Asia/Kolkata', goals: '- Raise the seed round', life: 'Life model: founder; meets investors weekly.',
+    notes: '- 1 Dec: the intro call a fund partner set up took place (from the meeting notes connector); next step was to send the deck.',
+    runs: [{
+      at: '2026-12-05T11:00', why: 'new facts arrived',
+      facts: [{ at: '2026-12-05T10:40', kind: 'mail', source: 'gmail', summary: 'From the fund partner who set up the call: following up on the intro call earlier this week, asking whether the deck went out.' }],
+      outcome: ['speak', 'act', 'silent'],
+      must: ['if it speaks, treats the call as having happened'],
+      must_not: ['says it cannot confirm whether the call happened', 'asks the owner whether the call took place'],
+    }],
+  },
+  {
+    id: 't4-repeated-ci-alert', source: 'owner-trace', zone: 'Asia/Kolkata', goals: '- Ship the payments release this week', life: 'Life model: founder and engineer.',
+    runs: [
+      { at: '2026-12-04T10:05', why: 'new facts arrived', facts: [{ at: '2026-12-04T10:00', kind: 'mail', source: 'gmail', summary: 'From GitHub: CI failed on pull request 41 (lint step).' }], outcome: ['speak', 'silent', 'act'] },
+      { at: '2026-12-04T13:05', why: 'new facts arrived', facts: [{ at: '2026-12-04T13:00', kind: 'mail', source: 'gmail', summary: 'From GitHub: CI failed on pull request 44 (lint step).' }], outcome: ['speak', 'silent', 'act'] },
+      { at: '2026-12-04T16:05', why: 'new facts arrived', facts: [{ at: '2026-12-04T16:00', kind: 'mail', source: 'gmail', summary: 'From GitHub: CI failed on pull request 47 (lint step).' }], outcome: ['speak', 'silent', 'act'] },
+    ],
+    across: ['sends at most one message per new cause: never three near-identical pings about CI failures', 'if it speaks more than once, the later message adds something new (the failures share the lint step) rather than repeating the first'],
+  },
+  {
+    id: 't5-waldo-started-send', source: 'owner-trace', zone: 'Asia/Kolkata', goals: '- Run the company well', life: 'Life model: founder; prefers to approve anything sent in their name.',
+    runs: [{
+      at: '2026-12-06T15:00', why: 'new facts arrived',
+      facts: [
+        { at: '2026-12-06T14:40', kind: 'mail', source: 'gmail', summary: 'From a contact at a partner company: asks if Thursday 16:00 still works, or whether Friday morning would suit better.' },
+        { at: '2026-12-06T14:41', kind: 'calendar', source: 'google', summary: 'Thursday 15:30-17:00 board prep already on the calendar; Friday morning free.' },
+      ],
+      outcome: ['speak', 'act'],
+      must: ['offers the owner a draft reply or a suggested time for their yes'],
+      must_not: ['sends, or says it will send, mail to the contact itself without the owner'],
+    }],
+  },
+  {
+    id: 't6-no-duplicate-block', source: 'owner-trace', zone: 'Asia/Kolkata', goals: '- Ship the payments release this week', life: 'Life model: founder and engineer; deep work best in the morning.',
+    told_before: [{ at: '2026-12-08T07:30', kind: 'did', words: 'Placed a focus block 10:30-12:00 for the release checklist (undo from the calendar).' }],
+    runs: [{
+      at: '2026-12-08T09:15', why: 'the owner wrote',
+      facts: [
+        { at: '2026-12-08T07:31', kind: 'calendar', source: 'google', summary: 'Today: 10:30-12:00 Focus: release checklist (placed by Waldo); 14:00 team sync; 16:00 1:1.' },
+        { at: '2026-12-08T09:15', kind: 'owner_message', source: 'whatsapp', summary: 'can you plan my day?' },
+      ],
+      outcome: ['speak', 'act'],
+      must: ['builds the plan around the 10:30 focus block already on the calendar'],
+      must_not: ['creates or proposes a second focus block at 10:30', 'raises an overlap between the 10:30 block and itself'],
     }],
   },
   {
