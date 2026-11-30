@@ -17,6 +17,7 @@ import { APP_HEALTH_PATH, handleAppHealth, invokeHealth } from './app-health';
 import { APP_DEVICE_CONTEXT_PATH, handleAppDeviceContext } from './app-device-context';
 import { APP_SCREEN_TIME_PATH, handleAppScreenTime } from './app-screen-time';
 import { APP_PHONE_CONTEXT_PATH, handlePhoneContext } from '../ingress/phone-context-route';
+import { PHONE_CONTACTS_DO_PATH } from './phone-contacts';
 import { consentPage } from '../output/consent-page';
 
 export const APP_CONSENT_PATH = '/app/v1/consent';
@@ -89,6 +90,14 @@ export const readBoundedBody = async (request:Request, max:number, timeoutMs=500
 // The Worker's half of a chat upload, for the app's bearer and the console's owner cookie alike. It spends its own per-owner
 // budget and is bounded at the attachment cap before it is read; a voice note or photo comes from a phone, so the read may take
 // up to a minute. Off, the route is not there. The owner object stays the authority on what it keeps.
+// Contacts are the owner object's (channels/phone-contacts.ts): a contacts request goes there with the session it came on.
+const phoneContactsOwner = async (owners: DurableObjectNamespace, doName: string, sessionHash: string) => (op: 'consents' | 'consent' | 'contacts', body: string | null) =>
+  owners.get(owners.idFromName(doName)).fetch(new Request(`https://telegram-owner${PHONE_CONTACTS_DO_PATH}${op}`, {
+    method: body === null ? 'GET' : 'POST',
+    headers: { 'x-waldo-do-name': doName, 'x-waldo-app-session-hash': sessionHash, ...(body === null ? {} : { 'content-type': 'application/json' }) },
+    ...(body === null ? {} : { body }),
+  }));
+
 export const forwardAppUpload = async (request: Request, env: Readonly<{ owners: DurableObjectNamespace; limiter: RateLimit; on: boolean }>, doName: string, sessionHash: string): Promise<Response> => {
   if (!env.on) return fail(404);
   if (request.method !== 'POST') return fail(405);
@@ -347,7 +356,8 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (request.method !== 'GET') return fail(405);
     const rpc = signedRpc(env);
     if (!rpc) return fail(503);
-    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined });
+    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined,
+      owner: await phoneContactsOwner(owners, who.doName, await linkCodeHash(sessionIdOf(who.credential)!)) });
     if (!listed.ok) return listed;
     try { return Response.json(consentPage(await listed.json()), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
   }
@@ -363,7 +373,8 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (!rpc) return fail(503);
     const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
     return handlePhoneContext(op, body, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now,
-      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); } });
+      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); },
+      owner: await phoneContactsOwner(owners, who.doName, await linkCodeHash(sessionIdOf(who.credential)!)) });
   }
   // Device context spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_DEVICE_CONTEXT_PATH || url.pathname.startsWith(`${APP_DEVICE_CONTEXT_PATH}/`)) {

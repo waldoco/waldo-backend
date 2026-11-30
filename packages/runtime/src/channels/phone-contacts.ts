@@ -1,6 +1,6 @@
 import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
 import {
-  CONTACTS_SNAPSHOT_MAX_PAGES_V2, PHONE_CONTEXT_CONSENT_VERSION_V1,
+  CONTACTS_SNAPSHOT_MAX_PAGES_V2, contactsUploadV2Schema, PHONE_CONTEXT_CONSENT_VERSION_V1, phoneContextConsentChangeV1Schema,
   type ContactsUploadResultV2, type ContactsUploadV2, type PhoneContactV2,
 } from '../../../contracts/src/app/contacts-location';
 import { onboardingFact } from '../inbox/onboarding';
@@ -237,3 +237,28 @@ export const phoneContactsBook = (sql: Sql, deps: PhoneContactsBookDeps) => {
   };
 };
 export type PhoneContactsBook = ReturnType<typeof phoneContactsBook>;
+
+// The contacts half of the app's phone-context routes, answered by the owner's object behind the Worker's session check and
+// rate limit: the contacts consents, a contacts consent change and an upload. Each body is checked against the contract here,
+// and every write runs in one transaction with no I/O. Location stays with the Worker's route.
+export const PHONE_CONTACTS_DO_PATH = '/app/v1/phone-context/';
+const answer = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+export const phoneContactsRequest = async (request: Request, book: PhoneContactsBook, transaction: <T>(work: () => T) => T): Promise<Response> => {
+  const op = new URL(request.url).pathname.slice(PHONE_CONTACTS_DO_PATH.length);
+  if (request.method === 'GET' && op === 'consents') return answer({ consents: book.consents() });
+  if (request.method !== 'POST' || (op !== 'consent' && op !== 'contacts')) return answer({ error: 'unavailable' }, 404);
+  const text = await request.text();
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return answer({ status: 'refused', reason: 'invalid_request' }, 400); }
+  const digest = md5Hex(text);
+  if (op === 'consent') {
+    const body = phoneContextConsentChangeV1Schema.safeParse(value);
+    if (!body.success || body.data.source !== 'contacts') return answer({ status: 'refused', reason: 'invalid_request' }, 400);
+    const changed = transaction(() => book.change({ ...body.data, source: 'contacts' }, digest));
+    return 'error' in changed ? answer({ status: 'refused', reason: changed.error }, 409) : answer(changed);
+  }
+  const body = contactsUploadV2Schema.safeParse(value);
+  if (!body.success) return answer({ status: 'refused', reason: 'invalid_request' }, 400);
+  const stored = transaction(() => book.upload(body.data, digest));
+  return answer(stored, stored.status === 'stored' ? 200 : stored.reason === 'invalid_request' ? 400 : 409);
+};

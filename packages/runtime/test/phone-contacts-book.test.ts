@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { ContactsUploadV2, PhoneContactV2 } from '../../contracts/src/app/contacts-location';
-import { phoneContactRef, phoneContactsBook } from '../src/channels/phone-contacts';
+import { PHONE_CONTACTS_DO_PATH, phoneContactRef, phoneContactsBook, phoneContactsRequest } from '../src/channels/phone-contacts';
 import { inboxStore } from '../src/inbox/store';
 
 // Synthetic contacts: made-up names, numbers and addresses.
@@ -169,6 +169,28 @@ describe('the phone contacts book', () => {
     await inBook((book, inbox) => {
       book.skipped(NOW);
       expect(inbox.listSince(0, 200).facts.map(fact => fact.body)).toEqual([{ kind: 'onboarding', source: 'contacts', event: 'finished', outcome: 'skipped' }]);
+    });
+  });
+});
+
+describe('the owner object\'s contacts requests', () => {
+  const post = (op: string, body: unknown) => new Request(`https://telegram-owner${PHONE_CONTACTS_DO_PATH}${op}`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
+  it('answers consents, consent changes and uploads in one transaction each, refusing what the contract does not hold', async () => {
+    await inBook(async book => {
+      let transactions = 0;
+      const tx = <T>(work: () => T) => { transactions += 1; return work(); };
+      const consents = await phoneContactsRequest(new Request(`https://telegram-owner${PHONE_CONTACTS_DO_PATH}consents`), book, tx);
+      expect(await consents.json()).toMatchObject({ consents: [{ source: 'contacts', purpose: 'storage_compute', status: 'not_granted' }, { purpose: 'model_processing' }] });
+      const grant = { request_id: 'req-90000001', source: 'contacts', purpose: 'storage_compute', action: 'grant', version: 1, expected_epoch: 0 };
+      expect([(await phoneContactsRequest(post('consent', grant), book, tx)).status, transactions]).toEqual([200, 1]);
+      expect((await phoneContactsRequest(post('consent', grant), book, tx)).status).toBe(200);
+      expect((await phoneContactsRequest(post('consent', { ...grant, request_id: 'req-90000002' }), book, tx)).status).toBe(409);
+      expect((await phoneContactsRequest(post('consent', { ...grant, source: 'location' }), book, tx)).status).toBe(400);
+      expect((await phoneContactsRequest(post('contacts', upload()), book, tx)).status).toBe(200);
+      expect((await phoneContactsRequest(post('contacts', upload({ consent_epoch: 7 })), book, tx)).status).toBe(409);
+      expect((await phoneContactsRequest(post('contacts', '{not json'), book, tx)).status).toBe(400);
+      expect((await phoneContactsRequest(post('contacts', { ...upload(), birthday: 'x' }), book, tx)).status).toBe(400);
+      expect((await phoneContactsRequest(post('location', {}), book, tx)).status).toBe(404);
     });
   });
 });
