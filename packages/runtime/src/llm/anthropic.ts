@@ -73,7 +73,7 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
     }
     const cached = input.step.cache === 'anthropic_native';
     const scheduled = input.request.cache_profile === 'scheduled';
-    const messages = cached && !(scheduled && !input.request.tool_turns?.length) ? withMessageBreakpoints(rendered) : rendered;
+    const messages = cached && !(scheduled && !input.request.tool_turns?.length) ? withMessageBreakpoints(rendered, scheduled ? MINUTES : HOUR) : rendered;
 
     input.runScope?.admit();
     const controller = new AbortController();
@@ -88,7 +88,7 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
       const body: Anthropic.MessageCreateParamsNonStreaming = {
         model: input.request.model,
         max_tokens: input.request.max_tokens,
-        ...(input.request.system ? { system: systemPrompt(input.request.system, cached, scheduled) } : {}),
+        ...(input.request.system ? { system: systemPrompt(input.request.system, cached) } : {}),
         messages,
         ...toolsParams(input.request),
         ...outputConfig(input.request),
@@ -252,34 +252,37 @@ const onlySearched = (response: Anthropic.Message): boolean => response.stop_rea
 // A skill loaded mid-turn appends its procedures after the stable head, so the breakpoint stays on the head: the tools and
 // the head remain a cached prefix on the next round, and the procedures are read through the rolling message breakpoints.
 // The two blocks join to the exact system text; anything that is not the head plus the procedures stays one block.
-// A scheduled run's head is kept an hour: the next run that shares it starts minutes to hours later, past a five-minute entry.
-// The API wants a longer-lived marker ahead of shorter ones, and the head comes before every message marker.
-export function systemPrompt(system: string, cached: boolean, scheduled: boolean): Anthropic.MessageCreateParams['system'] {
+// The head is kept an hour: the next request that shares it, an owner's next message or the next scheduled run, often comes
+// past a five-minute entry. The API wants a longer-lived marker ahead of shorter ones, and the head comes before every
+// message marker.
+const HOUR: Anthropic.CacheControlEphemeral = { type: 'ephemeral', ttl: '1h' };
+const MINUTES: Anthropic.CacheControlEphemeral = { type: 'ephemeral' };
+export function systemPrompt(system: string, cached: boolean): Anthropic.MessageCreateParams['system'] {
   if (!cached) return system;
   const ownerAt = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`);
   // ONE_LOOP: one system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
   // read through the rolling message breakpoints.
-  if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' } }, { type: 'text', text: system.slice(ownerAt) }];
-  const cache_control: Anthropic.CacheControlEphemeral = scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+  if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: HOUR }, { type: 'text', text: system.slice(ownerAt) }];
   const split = system.endsWith(OWNER_SKILL_SAFEGUARDS) ? system.indexOf(`\n\n${OWNER_SKILL_PROCEDURES_LEAD}`) : -1;
-  if (split <= 0) return [{ type: 'text', text: system, cache_control }];
-  return [{ type: 'text', text: system.slice(0, split), cache_control }, { type: 'text', text: system.slice(split) }];
+  if (split <= 0) return [{ type: 'text', text: system, cache_control: HOUR }];
+  return [{ type: 'text', text: system.slice(0, split), cache_control: HOUR }, { type: 'text', text: system.slice(split) }];
 }
 
 // Rolling breakpoints beside the system one, four in all as the API allows. A round appends two messages, so the last
 // message the previous request marked is marked again and read back exactly, however many blocks the round added; a
-// turn's first round marks the end of the history, which the next turn's request still starts with. Thinking and server
-// tool blocks take no marker, so the last block of a type that does is marked. Blocks are copied: a replayed block is
-// the stored output item itself.
+// turn's first round marks the end of the history, which the next turn's request still starts with. A chat's markers last
+// an hour, as its head does, so the owner's next message reads that history back; a scheduled run's rounds are its own
+// and last five minutes. Thinking and server tool blocks take no marker, so the last block of a type that does is marked.
+// Blocks are copied: a replayed block is the stored output item itself.
 const MESSAGE_BREAKPOINTS = 3;
 const MARKABLE: ReadonlySet<string> = new Set(['text', 'image', 'document', 'tool_use', 'tool_result']);
-function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], cache_control: Anthropic.CacheControlEphemeral): Anthropic.MessageParam[] {
   return messages.map((message, index) => {
     if (index < messages.length - MESSAGE_BREAKPOINTS || typeof message.content === 'string') return message;
     const content = [...message.content];
     for (let at = content.length - 1; at >= 0; at -= 1) {
       if (!MARKABLE.has(content[at]!.type)) continue;
-      content[at] = { ...content[at], cache_control: { type: 'ephemeral' } } as Anthropic.ContentBlockParam;
+      content[at] = { ...content[at], cache_control } as Anthropic.ContentBlockParam;
       return { ...message, content };
     }
     return message;
