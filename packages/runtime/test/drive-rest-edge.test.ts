@@ -1,4 +1,4 @@
-import {afterAll,afterEach,beforeAll,expect,it,vi} from 'vitest';
+import {afterAll,afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {buildSessionState} from '@waldo/contracts';
 import {googleProxy} from '../src/connectors/connections';
 import {readDriveHandler} from '../src/tools/live/drive';
@@ -7,7 +7,8 @@ import {sanitise} from '../src/scribe/sanitiser';
 import {routerSignature} from '../src/identity/owner-directory';
 let serve:(r:Request)=>Promise<Response>;
 const cfg:Record<string,string>={SUPABASE_URL:'https://db.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',WALDO_ROUTER_HMAC_SECRET:'fixture-router',GOOGLE_CLIENT_ID:'fixture-client',GOOGLE_CLIENT_SECRET:'fixture-secret'};
-beforeAll(async()=>{vi.stubGlobal('Deno',{env:{get:(n:string)=>cfg[n]},serve:(h:typeof serve)=>{serve=h;}});await import('../../../supabase/functions/connector-proxy/index.ts');});
+// A fresh edge isolate per test: the proxy keeps access tokens for its isolate, and each test starts with none.
+beforeEach(async()=>{vi.resetModules();vi.stubGlobal('Deno',{env:{get:(n:string)=>cfg[n]},serve:(h:typeof serve)=>{serve=h;}});await import('../../../supabase/functions/connector-proxy/index.ts');});
 afterEach(()=>{vi.restoreAllMocks();});afterAll(()=>vi.unstubAllGlobals());
 const signed=async(body:unknown)=>{const raw=JSON.stringify(body);const at=Math.floor(Date.now()/1000);const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw)))].map(v=>v.toString(16).padStart(2,'0')).join('');return new Request('https://edge.invalid',{method:'POST',body:raw,headers:{'x-waldo-at':String(at),'x-waldo-sig':await routerSignature(cfg.WALDO_ROUTER_HMAC_SECRET!,at,`proxy.${digest}`)}});};
 const input={do_name:'owner',op:'call',connection:'conn',method:'driveListFiles',args:[{}]};
