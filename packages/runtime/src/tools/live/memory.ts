@@ -303,16 +303,18 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         await ready(ctx); const turn = admitted(ctx);
         const plans = forgetPlans(deps.sql);
         const plan = args.plan_id === undefined ? null : plans.read(args.plan_id, Date.parse(now()));
+        // A plan's yes is the owner's next message, or their approval of the card a turn that read outside content raised for it.
+        const approvedPlan = args.plan_id !== undefined && ctx.approvedTaintedAction?.tool === 'forget_memory';
         if (args.plan_id !== undefined) {
           if (!deps.confirmFirst || !plan) return fail('That forget plan is unknown, already used or more than a day old. Plan again from what the owner asked.');
-          if (!turn) return fail('A forget plan runs only on the owner\'s own yes. Ask them.');
-          if (plan.messageRef === turn.current.message_ref) return fail('Nothing is forgotten yet: show the owner the plan and run it only on their yes, in their next message.');
+          if (!turn && !approvedPlan) return fail('A forget plan runs only on the owner\'s own yes. Ask them.');
+          if (turn && plan.messageRef === turn.current.message_ref) return fail('Nothing is forgotten yet: show the owner the plan and run it only on their yes, in their next message.');
         }
         // A forget by ids from a turn that read outside text runs only from the owner's card. That replay has no
         // conversation turn; the dispatcher has matched it to the approved call, and ids need none to select. A topic, span,
         // whole import or person selects more than the card's ids show, so none of them runs from a replay.
         const approvedById = ctx.approvedTaintedAction?.tool === 'forget_memory' && args.claim_ids !== undefined && args.topic === undefined && args.source === undefined && args.import_source === undefined && args.person === undefined;
-        if (!turn && !approvedById) return fail('Authenticated owner memory context is unavailable.');
+        if (!turn && !approvedById && !approvedPlan) return fail('Authenticated owner memory context is unavailable.');
         const claims = store.allClaims(); const selected = new Map<number, Claim>(); const texts = new Set<string>();
         for (const id of args.claim_ids ?? []) { const claim = claims.find(row => row.id === id); if (!claim) return fail('A claim id does not belong to this owner store.'); selected.set(id, claim); }
         // A confirmed plan forgets what it froze: the ids still held, and the words the owner named.

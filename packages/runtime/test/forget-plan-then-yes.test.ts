@@ -88,6 +88,16 @@ describe('forget is planned, shown, and done on the owner\'s yes', () => {
     });
   });
 
+  it('a plan confirmed through the owner\'s card (a turn that read outside content) runs from the card\'s replay', async () => {
+    await inDo('card', async state => {
+      const { store, call } = setup(state);
+      await seed(state, store);
+      const planned = await call({ claim_ids: [2], scope_note: 'the Sunday runs' }, ctx('m-1', 'Forget that I run on Sundays'));
+      const replay = { authenticatedUserId: OWNER, trigger: 'user_message', approvedTaintedAction: { tool: 'forget_memory' } } as unknown as MemoryToolContext;
+      expect(await call({ plan_id: planned.data!.plan_id, scope_note: 'yes' }, replay)).toMatchObject({ ok: true, data: { removed_ids: [2] } });
+    });
+  });
+
   it('a plan the owner never confirms is gone after a day, and a forget of what it carries drops it', async () => {
     await inDo('expire', async state => {
       const plans = forgetPlans(state.storage.sql);
