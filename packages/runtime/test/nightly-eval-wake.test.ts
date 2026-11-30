@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { scriptedGateway } from '../src/testing/scripted-gateway';
-import { WALDO_LENS as LENS_BLOCK } from '../src/prompt/messaging-behavior';
+import { messagingSystemPrompt, WALDO_LENS as LENS_BLOCK } from '../src/prompt/messaging-behavior';
 import type { ScriptedRound } from '../src/testing/scripted-gateway';
 import { callBudget } from '../evals/nightly/budget';
 import { NIGHTLY_SCENARIOS } from '../evals/nightly/catalogue';
@@ -79,9 +79,12 @@ describe('a wake in the nightly world', () => {
     const { sent } = await wake('wake-quiet-with-reason', SILENT, [], true);
     const system = sent[0]!.system ?? '';
     expect(system.split(LENS_BLOCK)).toHaveLength(2);
-    expect(system.indexOf(LENS_BLOCK)).toBeLessThan(system.indexOf('\nVoice\n'));
-    expect(system).toContain('- Act, then tell, by whether it can be undone.');
-    expect(system).toContain("say a change is made only when its result says it was done");
+    expect(system.indexOf(LENS_BLOCK)).toBeLessThan(system.indexOf('\nBeing ahead of them\n'));
+    // The wake reads the same acting and speaking intent as a chat turn: every line of the base's "Being ahead of them".
+    const base = messagingSystemPrompt([], undefined, { v2: true });
+    const ahead = base.slice(base.indexOf('\nBeing ahead of them\n')).split('\n\n')[0]!.split('\n').filter((line) => line.startsWith('- '));
+    expect(ahead.length).toBeGreaterThan(0);
+    for (const line of ahead) expect(system).toContain(line);
     for (const gone of ['Every change goes out as a proposal', 'a few a week is plenty', 'as every message spends their attention', 'Offer, never take', 'Silence is a good outcome']) expect(system, gone).not.toContain(gone);
   });
 });

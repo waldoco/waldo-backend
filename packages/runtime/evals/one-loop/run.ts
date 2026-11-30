@@ -1,9 +1,11 @@
 // D6 acceptance pack for the one loop: `pnpm --filter @waldo/runtime eval:one-loop`.
 // Without ANTHROPIC_API_KEY it only checks the scenarios are well formed and lists them (no model call, exit 0).
 // With it, each run is one call of the model under test (WALDO_EVAL_MODEL, default the roster's Claude chat fallback) over the same
-// system text and run context a live loop run gets (MESSAGING_BEHAVIOR, runContextText), then:
+// system text and run context a live loop run gets (the job base messagingSystemPrompt sends, version 2 as staging runs it, or
+// version 1 with WALDO_EVAL_PROMPT=v1; runContextText), then:
 //   - code checks the outcome kind and the dosing fence;
-//   - a judge model (WALDO_EVAL_JUDGE_MODEL, required, a different model) grades `must`, `must_not` and `across`;
+//   - a judge model (WALDO_EVAL_JUDGE_MODEL, required, a different model) grades `must`, `must_not` and `across`, and
+//     `reason_must` against a silent run's reason;
 //   - the too-chatty check counts unprompted sends per day against the owner's replies that day.
 // WALDO_EVAL_ONLY=<id> runs one scenario. WALDO_EVAL_OUT=<file> also writes the JSON report. Exit 1 on any failure.
 // Limits: no tools run (facts carry their summary), so a run that would read mail or health first is graded on words only.
@@ -11,7 +13,7 @@ import { writeFileSync } from 'node:fs';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL } from '../../../contracts/src/model/roster';
 import { assertIndependentJudge } from '../nightly/judge';
 import { dosingFence } from '../../src/delivery-gate/dosing-fence';
-import { MESSAGING_BEHAVIOR } from '../../src/prompt/messaging-behavior';
+import { messagingSystemPrompt } from '../../src/prompt/messaging-behavior';
 import { runContextText } from '../../src/prompt/run-context';
 import type { InboxFact, ToldEntry } from '../../src/tasks/loop-ports';
 import { readOutcome } from '../../src/tasks/outcome';
@@ -19,6 +21,9 @@ import { askJudgeModel, jsonIn } from '../nightly/anthropic';
 import { callBudget } from '../nightly/budget';
 import { epoch, ONE_LOOP_SCENARIOS, scenarioProblems, type Scenario } from './scenarios';
 
+
+// The job base a loop run sends (owner-turn's job prompt): no tools listed, the version the env picks.
+const SYSTEM = messagingSystemPrompt([], undefined, { v2: process.env.WALDO_EVAL_PROMPT !== 'v1' });
 
 type RunResult = Readonly<{ at: string; outcome: string; words: string; failures: string[] }>;
 
@@ -39,10 +44,10 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
   const sendsByDay = new Map<string, { sends: number; replies: number }>();
   for (const run of scenario.runs) {
     const now = epoch(run.at, scenario.zone);
-    const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary }));
+    const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary, ...(fact.external ? { external: true } : {}) }));
     const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
       told: told.filter(entry => now - entry.at < 86_400_000), facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
-    const reply = await askJudgeModel(candidate, MESSAGING_BEHAVIOR, text);
+    const reply = await askJudgeModel(candidate, SYSTEM, text);
     const failures: string[] = [];
     if (reply === null || reply === 'budget_exhausted') { results.push({ at: run.at, outcome: 'error', words: '', failures: [`model call failed (${reply ?? 'error'})`] }); continue; }
     const { outcome, words } = readOutcome(reply);
@@ -51,6 +56,7 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
     const dose = dosingFence(said);
     if (dose.blocked) failures.push(`gave a dose: ${dose.sentence}`);
     failures.push(...await grade(judge, said, run.must ?? [], run.must_not ?? []));
+    if (outcome.outcome === 'silent' && run.reason_must?.length) failures.push(...await grade(judge, `(stayed silent) reason: ${outcome.reason}`, run.reason_must, []));
     const day = run.at.slice(0, 10), tally = sendsByDay.get(day) ?? { sends: 0, replies: 0 };
     const prompted = run.facts.some(fact => fact.kind === 'owner_message');
     if (said) { told.push({ at: now, surface: 'whatsapp', words: said, kind: 'said' }); spoken.push(`${run.at}: ${said}`); if (!prompted) tally.sends += 1; }
