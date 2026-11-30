@@ -15,6 +15,7 @@ import { consentLedger, type ConsentLedger } from '../onboarding/consent-ledger'
 import { findingStore, type FindingStore } from '../onboarding/findings';
 import { firstRun, type FirstRun, type FirstRunHost } from '../onboarding/first-run';
 import { coreSetAnswered } from '../onboarding/core-set';
+import { SETUP_DONE_AT_KEY } from '../onboarding/report-gate';
 import { ONBOARDING_SUMMARY_BUDGET_MS, onboardingSummary, summaryInput, summaryQuestion, type OnboardingSummary } from '../onboarding/summary';
 import { bodyDigest, requestBook, type RequestBook } from '../onboarding/request-book';
 import { loopBook } from './loops';
@@ -31,9 +32,12 @@ export type AppOnboardingHost = Readonly<{
   chat: ChatChannels;
   // Whether this app session signed in within the last two hours, for a link code the step-up table gates.
   signedInRecently(): Promise<boolean>;
-  // Setup is done: the first-run complete action or the setup answers landed. Starts the owner's one welcome build; a repeat starts nothing.
+  // Setup moved on: the first-run complete action or a setup answer landed. Starts the owner's one welcome build; a repeat starts nothing.
   // finished: the owner reached the end of onboarding (the complete action), not just one more answer.
   setupDone?(finished?: boolean): void;
+  // Stamps when setup was done, once: the first of the core set fully answered and the complete action. Answers sent one at a
+  // time reach the host each, so an earlier answer must not count.
+  stampSetupDone?(finished: boolean): void;
   // The owner's look-up yes may have changed (granted, accepted with the agreements, or withdrawn): the owner object starts
   // the look-up for a live yes, or stops the one running.
   lookupChanged?(): void;
@@ -151,7 +155,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const error = await host.firstRun.act(action);
     if (error) return problem(error);
     // Finishing onboarding closes setup's questions: what is still open is left for later, as open loops.
-    if (action.action === 'complete') { if (host.summary) host.transaction(() => host.summary!.book.close()); host.setupDone?.(true); }
+    if (action.action === 'complete') { if (host.summary) host.transaction(() => host.summary!.book.close()); host.stampSetupDone?.(true); host.setupDone?.(true); }
     if (action.action === 'agreements.accept') host.lookupChanged?.();
     return record(appOnboardingResultV1Schema.parse({ request_id: action.request_id, onboarding: await host.firstRun.view(), replayed: false }));
   }
@@ -160,6 +164,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     if (!host.consent.stepsOpen()) return problem('agreements_required');
     const answers = appSetupAnswersRequestV1Schema.parse(body);
     const held = host.transaction(() => host.firstRun.saveAnswers(answers));
+    host.stampSetupDone?.(false);
     host.setupDone?.();
     if (CORE_ANSWERS.some(answer => answers[answer] != null)) host.followUps?.();
     return record(appSetupAnswersResultV1Schema.parse({ request_id: answers.request_id, held, replayed: false }));
@@ -185,7 +190,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     if (outcome === 'not_found') return problem('not_found');
     if (outcome === 'decided') return problem('completed');
     // An answer is a setup answer: the first build reads it with the others. One to a follow-up may earn the next.
-    if (outcome === 'answered') { host.setupDone?.(); if (summary.book.itemOf(action.question_id) !== null) host.followUps?.(); }
+    if (outcome === 'answered') { host.stampSetupDone?.(false); host.setupDone?.(); if (summary.book.itemOf(action.question_id) !== null) host.followUps?.(); }
     return record(appOnboardingQuestionResultV1Schema.parse({ request_id: action.request_id, question_id: action.question_id, outcome, replayed: false }));
   }
   if (path === '/app/v1/consents') {
@@ -336,6 +341,10 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
   return {
     firstRun: firstRun(sql, consent, claims, firstRunHost, now), consent, findings, requests: requestBook(sql, now), chat: deps.chat, signedInRecently: deps.signedInRecently, ...(deps.setupDone ? { setupDone: deps.setupDone } : {}), ...(deps.lookupChanged ? { lookupChanged: deps.lookupChanged } : {}), proactiveSurface: firstRunHost.proactiveSurface, now, transaction,
     assertCurrent: deps.assertCurrent, forgetFinding, withdrawLookup,
+    stampSetupDone: (finished: boolean) => {
+      if (storage.kv.get(SETUP_DONE_AT_KEY) !== undefined) return;
+      if (finished || coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null)) storage.kv.put(SETUP_DONE_AT_KEY, now());
+    },
     ...(deps.summarise && deps.loops ? { summary: summaryHost(deps.summarise, deps.loops) } : {}), ...(deps.followUps ? { followUps: deps.followUps } : {}),
   };
 };

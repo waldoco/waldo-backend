@@ -14,6 +14,7 @@ import { findingStore } from '../src/onboarding/findings';
 import { recordSignupName } from '../src/onboarding/first-run';
 import { episodeIndex } from '../src/channels/episodes';
 import { ONBOARDING_SUMMARY_BUDGET_MS, onboardingSummary } from '../src/onboarding/summary';
+import { SETUP_DONE_AT_KEY } from '../src/onboarding/report-gate';
 import type { TaskResult } from '@waldo/contracts';
 import { loopBook } from '../src/channels/loops';
 import { SETUP_FOLLOW_UP_PROPOSAL, setupFollowUps } from '../src/onboarding/follow-ups';
@@ -185,6 +186,53 @@ describe('first run', () => {
       await act({ action: 'complete' });
       expect(calls).toEqual([undefined, true]);
     }, { setupDone: (finished?: boolean) => { calls.push(finished); } });
+  });
+
+  // Setup is done, and its time stamped once, at whichever comes first: the core set fully answered, or the complete action.
+  // The host stamps only an unset time, as OwnerDO does.
+  describe('when setup counts as done, with answers sent one at a time', () => {
+    const goalFake = () => {
+      let held: string | null = null;
+      return { set: (goal: { own_words: string } | null) => { held = goal?.own_words ?? null; }, held: () => held !== null, line: () => held };
+    };
+    const CONTRACT = 'approvals=4,onboarding=6';
+    const core = [
+      { goal: { own_words: 'Run a half marathon', by: null } },
+      { matters: { picked: ['schedule'], own_words: '' } },
+      { day: { shape: 'focus', own_words: 'Mornings are for deep work' } },
+      { slips: { picked: ['replies'], own_words: '' } },
+    ];
+
+    it('the first answers do not stamp; the one that completes the core set does; a later one never moves it', async () => {
+      const clock = { at: 1 };
+      await owner(async ({ storage, send, act }) => {
+        await act({ action: 'start' }); await act(agree);
+        for (const [index, answer] of core.slice(0, 3).entries()) {
+          clock.at = 10 + index;
+          await send('/app/v1/onboarding/answers', { request_id: `stamp-000${index}`, ...answer }, 'POST', CONTRACT);
+          expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBeUndefined();
+        }
+        clock.at = 20;
+        await send('/app/v1/onboarding/answers', { request_id: 'stamp-0003', ...core[3] }, 'POST', CONTRACT);
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBe(20);
+        clock.at = 30;
+        await send('/app/v1/onboarding/answers', { request_id: 'stamp-0004', season: { choice: 'busy', own_words: '' } }, 'POST', CONTRACT);
+        await act({ action: 'complete' });
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBe(20);
+      }, { now: () => clock.at, goal: goalFake() as never });
+    });
+
+    it('complete with only part of the core set answered stamps it', async () => {
+      const clock = { at: 1 };
+      await owner(async ({ storage, send, act }) => {
+        await act({ action: 'start' }); await act(agree);
+        await send('/app/v1/onboarding/answers', { request_id: 'partial-0000', ...core[2] }, 'POST', CONTRACT);
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBeUndefined();
+        clock.at = 40;
+        await act({ action: 'complete' });
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBe(40);
+      }, { now: () => clock.at, goal: goalFake() as never });
+    });
   });
   it('replays a repeated request and refuses a reused id with another body', () => owner(async ({ send }) => {
     const body = { request_id: 'onboarding-replay-1', action: 'start' };
