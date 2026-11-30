@@ -283,12 +283,12 @@ describe('the planning Brief on the app', { timeout: 30_000 }, () => {
     });
   });
 
-  // ADR-0081 §3: what the Brief proposes for the calendar reaches Google, where guests read it. A health word in a title,
-  // notes, place or guest list refuses that proposal in code, as on the health trigger's path; the model is left to word it again.
+  // ADR-0081 §3: what the Brief proposes for the calendar reaches Google, where guests read it. A label of the owner's body this
+  // run was shown, in a title, notes, place or guest list, refuses that proposal in code, as on the health trigger's path; the
+  // model is left to word it again. A health word alone is not such a label (owner ruling, 30 November).
   it.each([
-    ['a title naming the zone the Brief was shown', { title: `${SHOWN_ZONE[0]!.toUpperCase()}${SHOWN_ZONE.slice(1)} day buffer` }],
-    ['notes naming a health subject', { title: 'Buffer', description: 'Recovery is down, keep it light' }],
-    ['a guest address carrying a health word', { title: 'Buffer', attendees: ['sleep-coach@example.test'], send_updates: 'none' }],
+    ['a title naming the zone the Brief was shown', { title: `Form ${SHOWN_ZONE} buffer` }],
+    ['notes naming the shown zone', { title: 'Buffer', description: `Form ${SHOWN_ZONE}, keep it light` }],
   ])('with health shared, refuses a calendar proposal with %s, and raises the clean one', async (_case, fields) => {
     health.shared = true;
     const base = { action: 'create', start: `${DAY}T13:00:00Z`, end: `${DAY}T14:00:00Z`, block: 'rest', reason: 'A lighter hour before Startup time' };
@@ -301,7 +301,7 @@ describe('the planning Brief on the app', { timeout: 30_000 }, () => {
       const cards = await approvals();
       expect(cards).toHaveLength(1);
       expect(cards[0]).toMatchObject({ kind: 'calendar_change', exact: { changes: { action: 'create', title: 'Buffer' } } });
-      expect(JSON.stringify(cards).toLowerCase()).not.toMatch(new RegExp(`sleep-coach|recovery is down|${SHOWN_ZONE} day`));
+      expect(JSON.stringify(cards).toLowerCase()).not.toMatch(new RegExp(`form ${SHOWN_ZONE}`));
       expect(calendar.created).toEqual([]);
       expect(hops().filter(hop => hop === 'tool_propose_calendar_change')).toHaveLength(2);
     });
@@ -331,13 +331,16 @@ describe('the planning Brief on the app', { timeout: 30_000 }, () => {
     });
   });
 
-  it('without health shared, still keeps the general health words off the calendar', async () => {
+  it('a stated reading never reaches the card or the calendar, shared or not; a health word alone is an ordinary title', async () => {
     const base = { action: 'create', start: `${DAY}T13:00:00Z`, end: `${DAY}T14:00:00Z`, block: 'rest', reason: 'A lighter hour' };
-    model.brief = [{ calls: [{ name: 'propose_calendar_change', arguments: { ...base, title: 'Sleep in' } }] }, { text: 'The Brief\nNo change today.' }];
+    model.brief = [{ calls: [{ name: 'propose_calendar_change', arguments: { ...base, title: 'Slept 5h, sleep in' } }] },
+      { calls: [{ name: 'propose_calendar_change', arguments: { ...base, title: 'Load the van' } }] }, { text: 'The Brief\nTwo cards for you.' }];
     await owned('planning-brief-egress-unshared', { PLANNING_BRIEF: '1' }, async ({ brief, approvals }) => {
       await brief();
-      expect(model.results.some(result => result.includes('"code":"rejected"'))).toBe(true);
-      expect(await approvals()).toEqual([]);
+      const cards = await approvals();
+      expect(JSON.stringify(cards)).not.toMatch(/5h/);
+      expect(cards.map(card => (card as { exact: { changes: { title: string } } }).exact.changes.title)).toContain('Load the van');
+      expect(calendar.created).toEqual([]);
     });
   });
 

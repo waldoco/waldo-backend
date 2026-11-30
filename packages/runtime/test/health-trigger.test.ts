@@ -375,17 +375,17 @@ describe('the health trigger', () => {
     });
   });
 
-  it('refuses a proposal whose calendar title would carry a health word to Google', async () => {
+  it('refuses a calendar title carrying the owner\'s body label or a stated reading to Google; a health word alone is no label', async () => {
     await withTrigger(async ({ deps, proposals }) => {
       deps().book.mark('2026-10-21', NOW - 60_000);
       const create = (title: string) => async () => JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T15:00', end: '2026-10-21T16:00', title, notify_guests: null, reason: 'Protect an hour.' });
-      expect(await runHealthTrigger(deps({ decide: create('Recovery block') }))).toBe('egress_refused');
-      deps().book.mark('2026-10-21', NOW - 30_000);
-      expect(await runHealthTrigger(deps({ decide: create('Compromised: take it slow') }))).toBe('egress_refused');
+      expect(await runHealthTrigger(deps({ decide: create('Recovery: compromised, take it slow') }))).toBe('egress_refused');
+      deps().book.mark('2026-10-21', NOW - 40_000);
+      expect(await runHealthTrigger(deps({ decide: create('HRV 38 ms, easy hour') }))).toBe('egress_refused');
       expect(proposals).toEqual([]);
       deps().book.mark('2026-10-21', NOW - 10_000);
-      expect(await runHealthTrigger(deps({ decide: create('Focus block') }))).toBe('proposed');
-      expect(proposals).toEqual([{ action: 'create', title: 'Focus block', start: '2026-10-21T09:30:00.000Z', end: '2026-10-21T10:30:00.000Z', reason: 'Protect an hour.' }]);
+      expect(await runHealthTrigger(deps({ decide: create('Load the van') }))).toBe('proposed');
+      expect(proposals).toEqual([{ action: 'create', title: 'Load the van', start: '2026-10-21T09:30:00.000Z', end: '2026-10-21T10:30:00.000Z', reason: 'Protect an hour.' }]);
     });
   });
 
