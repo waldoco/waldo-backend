@@ -86,7 +86,14 @@ export const ingressFailure = (error: unknown): IngressFailure => {
   if (/^Cannot read properties of|is not a function$|is not iterable$/.test(text)) return 'code';
   return 'other';
 };
-export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number; cause?: IngressFailure; do_name?: string }>) => void;
+const ERROR_NAMES = ['TypeError', 'RangeError', 'SyntaxError', 'ZodError', 'Error'] as const;
+export type IngressErrorName = typeof ERROR_NAMES[number] | 'DOMException' | 'other';
+export const ingressErrorName = (error: unknown): IngressErrorName => {
+  if (typeof DOMException !== 'undefined' && error instanceof DOMException) return 'DOMException';
+  if (!(error instanceof Error)) return 'other';
+  return (ERROR_NAMES as readonly string[]).includes(error.name) ? error.name as IngressErrorName : 'other';
+};
+export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number; cause?: IngressFailure; error_name?: IngressErrorName; do_name?: string }>) => void;
 
 // Messages are grouped per owner, so each owner's Durable Object is called once per batch (backpressure); one owner's failure
 // never holds another's. A malformed body is acked and logged (retrying cannot fix it). A failed delivery retries that
@@ -104,9 +111,9 @@ export const consumeIngress = async (batch: Readonly<{ messages: readonly Queued
       await deliver(doName, entries.map(entry => entry.body));
       for (const { message, body } of entries) { message.ack(); log({ event: 'ingress_delivered', trace_id: body.trace_id, source: body.source, attempts: message.attempts }); }
     } catch (error) {
-      const cause = ingressFailure(error);
+      const cause = ingressFailure(error), errorName = ingressErrorName(error);
       for (const { message, body } of entries) {
-        log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id: body.trace_id, source: body.source, attempts: message.attempts, cause, do_name: doName });
+        log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id: body.trace_id, source: body.source, attempts: message.attempts, cause, error_name: errorName, do_name: doName });
         message.retry({ delaySeconds: Math.min(300, 5 * 2 ** Math.min(message.attempts, 6)) });
       }
     }
