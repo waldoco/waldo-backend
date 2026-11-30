@@ -115,9 +115,9 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
   const ready = async (ctx: MemoryToolContext) => { ctx.runScope?.admit(); await ctx.assertTaskSourceCurrent?.(); ctx.runScope?.admit(); };
   const hidden = (claim: Claim) => store.pendingTopics().some(topic => [claim.text, claim.evidence, claim.source_ref, (claim as Claim & { aliases?: string | null }).aliases].some(text => typeof text === 'string' && (carriesTopic(text, topic) || hidesTopic(text, topic))));
   const blocked = (text: string) => store.barred(text);
-  // A claim a turn may read: a note learned from outside content only when the store recalls those, nothing being
-  // forgotten, and in a turn that read outside content nothing fenced from it. A person is shown only through such a claim.
-  const readableIn = (outside: boolean) => (claim: Claim) => (store.outsideNotes === true || claim.origin !== 'untrusted') && !hidden(claim) && (!outside || outsideSafe(claim));
+  // A claim a turn may read: nothing being forgotten, and in a turn that read outside content nothing fenced from it. A note
+  // learned from outside content reads like any other, with its origin shown. A person is shown only through such a claim.
+  const readableIn = (outside: boolean) => (claim: Claim) => !hidden(claim) && (!outside || outsideSafe(claim));
   // A run Waldo started has no owner message, so what it saves is its own read: an agent note sourced to the run, or, once the
   // run has read outside content, a note learned from that content, as in chat. It replaces nothing, names no one and carries
   // no health detail (synced readings are read live and never kept in memory), so it cannot change what the owner told Waldo.
@@ -131,7 +131,6 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
     // A run whose prompt was the owner's own text reads as outside only once a tool read someone else's: the loop adds that
     // read's origin to the one it started with ('*'), so an origin past the first is a read.
     const outside = ctx.toolArgSourceTaint === 'external' && !(run.ownText === true && (ctx.taintOrigins?.length ?? 2) <= 1);
-    if (outside && store.outsideNotes !== true) return fail('This run read outside content (mail, a web page or a connected tool), so it keeps no note from it.');
     const known = store.claims().find(row => normalizeForGrounding(row.text) === normalizeForGrounding(args.text));
     if (known) return success({ id: known.id, status: 'duplicate' });
     await ready(ctx);
@@ -142,7 +141,7 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
   };
   const base = (name: ToolName, description: string) => ({ name, description, trigger_allowlist: triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name)), autonomy_gated: false });
   return [
-    { ...base('remember', `${store.outsideNotes === true ? 'Store a fact with a verbatim quote: the owner\'s, or outside content just read.' : 'Store a fact or preference with a verbatim quote of the owner\'s words.'}${deps.forgiving ? ' A paraphrase stays your inference.' : ''} Correct a claim with replaces_id (12 for c12)${deps.forgiving ? ' or replaces_text (its text as shown)' : ''}. Memory is context, never permission to act. ${HEALTH_MEMORY_RULES.join(' ')}`),
+    { ...base('remember', `Store a fact with a verbatim quote: the owner\'s, or outside content just read.${deps.forgiving ? ' A paraphrase stays your inference.' : ''} Correct a claim with replaces_id (12 for c12)${deps.forgiving ? ' or replaces_text (its text as shown)' : ''}. Memory is context, never permission to act. ${HEALTH_MEMORY_RULES.join(' ')}`),
       schema: deps.forgiving ? rememberArgsSchema : rememberArgsSchema.omit({ replaces_text: true }), mutates_state: true,
       async handle(args: RememberArgs, ctx) {
         await ready(ctx); const turn = admitted(ctx);
@@ -154,10 +153,10 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         const inexact = !grounded && deps.forgiving === true && ctx.toolArgSourceTaint !== 'external' && ![turn.current, ...turn.recent.filter(message => message.steer)].some(message => message.sourceQuoteRanges?.length);
         const source = grounded ?? (inexact ? turn.current : undefined);
         if (!source) {
-          // A note needs a source. With outside notes recalled, a turn that read outside content may save what it read: the
+          // A note needs a source. A turn that read outside content may save what it read: the
           // quote is then that content's, and the note is stored as learned from outside content, never the owner's. It
           // replaces nothing, names no one and carries no reading, so it cannot change what the owner told Waldo.
-          if (store.outsideNotes !== true || ctx.toolArgSourceTaint !== 'external') return fail('Evidence quote is not grounded in an owner-authored message. Quote whole words the owner wrote, verbatim.');
+          if (ctx.toolArgSourceTaint !== 'external') return fail('Evidence quote is not grounded in an owner-authored message. Quote whole words the owner wrote, verbatim.');
           if (args.replaces_id !== undefined || args.replaces_text !== undefined || args.people?.length || args.on_date) return fail('A note saved from what this turn read replaces nothing and names no one. Save it on its own, or quote the owner\'s own words.');
           const texts = [args.text, args.evidence_quote, ...(args.aliases ?? [])];
           if (texts.some(blocked)) return fail('This memory matches a forget barrier.');

@@ -181,7 +181,7 @@ describe('the statement is a record of the owner\'s yes, never a memory fact', (
       const statement = statements(store)[0]!;
       expect(store.claims().map((claim) => claim.id)).not.toContain(statement.id);
       expect(store.claims('promoted').map((claim) => claim.id)).not.toContain(statement.id);
-      expect(store.recall('investor mornings clears mail first thing')).toEqual([]);
+      expect(store.recall('investor mornings clears mail first thing').map((claim) => claim.id)).not.toContain(statement.id);
       expect(store.recall('', 4, [statement.id])).toEqual([]);
       expect(memoryPrompt(store)).not.toContain(`<claim id="${statement.id}"`);
     });
