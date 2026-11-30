@@ -944,8 +944,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return kv.get<boolean>('timezone_confirmed') === true || (this.proactiveOverTelegram() && telegramLinked(kv));
   }
   // REENGAGE_PROACTIVE: a copy of an app message that WhatsApp's closed window keeps raises a push, unless an app push already
-  // reached the owner in this closed window (the Brief's own push, or this push for an earlier copy) or the owner set Waldo's
-  // volume low. The sender holds quiet hours, and a push that reached no device leaves the next copy to try.
+  // reached the owner in this closed window (the Brief's own push, or this push for an earlier copy). The sender holds quiet hours, and a push that reached no device leaves the next copy to try.
   // When a forget clears Waldo's own notes, in the owner's local minute like every other write to the page.
   private notesAt(): string { const zone = this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC'; return localIso(Date.now(), validZone(zone) ? zone : 'UTC'); }
   private ownerDay(at: number): string { return localIso(at, this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC').slice(0, 10); }
@@ -953,7 +952,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const kv = this.ctx.storage.kv;
     if (this.env.REENGAGE_PROACTIVE !== '1' || !record.id.startsWith(WHATSAPP_COPY_PREFIX) || !this.appBound()) return;
     if (windowPushed(kv, this.ownerDay(Date.now()))) return;
-    if (loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity().volume === 'low') return;
     await this.setup('app').push('copy');
   }
   // A notice outside any turn, on `surface` as OUTSIDE_TURN_NOTICE declares. A transcript write is made under the turn queue
@@ -4022,7 +4020,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         && (!r.bot || r.bot === this.env.TELEGRAM_BOT_TOKEN?.split(':')[0])
         && r.doName === (this.ctx.storage.kv.get<string>('do_name') ?? '')
         && this.ctx.storage.kv.get<boolean>(`${surface}_unlinked`) !== true
-        && (!r.mailFollowup || (loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity().volume !== 'low' && loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).reviewEligible(r.mailFollowup, this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')))
+        && (!r.mailFollowup || (loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).reviewEligible(r.mailFollowup, this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')))
         // Retired meeting prep and capability news an older release queued are not sent: announcements reach the loop as facts.
         && !r.calendarPrep && !r.announcement
         && (!r.healthNotice || await healthNoticeCurrent({ now: Date.now(), timezone: this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC',
@@ -4037,7 +4035,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         // A copy for WhatsApp keeps the owner's quiet hours as well: it may have waited for the window past the end of the source's own check.
         // So does news of a new capability, which may have waited for the window as long as three days.
         if ((r.scheduleNotice || r.announcement || r.id.startsWith(WHATSAPP_COPY_PREFIX)) && isQuiet(loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity(), Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')) return Date.now() + 10 * 60_000;
-        return r.mailFollowup && (!proactiveEnabled(this.env.MAIL_SOURCE_FOLLOWUPS, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity()) || loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity().volume === 'low' || isQuiet(loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity(), Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')) ? Date.now() + 10 * 60_000 : null;
+        return r.mailFollowup && (!proactiveEnabled(this.env.MAIL_SOURCE_FOLLOWUPS, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity()) || isQuiet(loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity(), Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')) ? Date.now() + 10 * 60_000 : null;
       },
       send: (payload, record) => runtime.call('sendMessage', { ...payload, [APP_NO_PUSH]: true, [APP_OUTBOX_RECORD]: true, ...(record.appThread ? { [APP_THREAD]: record.appThread } : {}) }),
     };
@@ -5445,7 +5443,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       read: timezone => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'night_read', JSON.stringify({ timezone })) });
     night.fact();
     // The owner turning follow-ups off is their no to unasked messages.
-    const reachesOut = () => { const { followups, volume } = loops.proactivity(); return followups !== false && volume !== 'low'; };
+    const reachesOut = () => loops.proactivity().followups !== false;
     // The app's push: fixed text to the owner's own devices, read from the directory for each send.
     const pushDeps: Parameters<typeof ownerPush>[0] = { accessToken: this.env.EXPO_ACCESS_TOKEN, kv: identity, send: fetch, quiet, today: () => localIso(Date.now(), clock.timezone).slice(0, 10),
       targets: async () => { const { call, doName } = this.pushDirectory(); return call('app_push_targets', `app.push.targets.${doName}`, { p_do_name: doName }); },
@@ -5454,7 +5452,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (code === 'sent' || (code === 'partial' && count > 0)) markWindowPushed(this.ctx.storage.kv, Date.now(), this.ownerDay(Date.now()));
         log({ trace: `push:${Date.now()}`, hop: 'app_push', ms: 0, ok: code === 'sent' || code === 'retired' || code === 'receipt_ok', code, detail: `${code}: ${count}` });
       },
-      // An event push is an unasked message: it holds when the owner turned follow-ups off or volume to low. Quiet hours are ownerPush's own.
+      // An event push is an unasked message: it holds when the owner turned follow-ups off. Quiet hours are ownerPush's own.
       held: kind => kind !== 'event' || reachesOut() ? null : 'consent',
     };
     const push = ownerPush(pushDeps);
@@ -6434,11 +6432,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       count: counter((this.env as { INGRESS_COUNTERS?: Parameters<typeof counter>[0] }).INGRESS_COUNTERS),
     });
     // Whether Waldo's own note could go out now (the health trigger's day-with-nothing-coming note): quiet hours on a surface
-    // where a send is the only way it lands, the owner's volume and follow-up settings, and a surface that can take it now.
+    // where a send is the only way it lands, the owner's follow-up setting, and a surface that can take it now.
     const dayState = this.env.WALDO_DAY_STATE === '1', revisesCards = REVISES_CARDS[channel] === true;
-    const sweepGate = (): 'held_preference' | 'held_volume' | 'held_quiet' | 'held_window' | null => {
-      const { followups, volume } = loops.proactivity();
-      return followups === false ? 'held_preference' : volume === 'low' ? 'held_volume' : quiet() && !(dayState && revisesCards) ? 'held_quiet' : writesFirstNow() ? null : 'held_window';
+    const sweepGate = (): 'held_preference' | 'held_quiet' | 'held_window' | null => {
+      return loops.proactivity().followups === false ? 'held_preference' : quiet() && !(dayState && revisesCards) ? 'held_quiet' : writesFirstNow() ? null : 'held_window';
     };
     // A message a loop run decided to send, through the final outbox under the run's key.
     const lookDeliver = async (id: string, trace: string, text: string, commit: () => void, deliverAt?: number) => {
@@ -6672,7 +6669,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const toWhatsApp = boundForWhatsApp(record, whatsapp);
         log({ trace: record.trace, hop: 'outbox_expired', ms: now - record.createdAt, ok: false, code: expiredCode(record, {
           windowClosed: toWhatsApp && !whatsappWindowOpen(kv, now), quiet: isQuiet(settings, now, clock.timezone),
-          volumeLow: settings.volume === 'low', followupsOff: settings.followups === false }) });
+          followupsOff: settings.followups === false }) });
       }
       if (record.mailFollowup) loops.settleReview(record);
       // A revision counts once it reached the owner on any surface; its push, only from the app, runs beside the drain, so the
