@@ -109,7 +109,7 @@ it('one explicit bounded operator policy serves two existing owners and a newly 
           // registration changes are needed for this newly invited owner.
           admitted.add(owner.subject); instance = new OwnerDO(state, privateEnv);
         }
-        await send('Use Cloudflare to read A, B, then revisit A.');
+        await send('Use Cloudflare to read https://example.com/a and https://example.com/b, then revisit https://example.com/a.');
         const final = proof.inputs.filter(row => row.subject === owner.subject).map(row => row.input).find(input => Array.isArray(input.input) && input.input.filter((item: any) => item.type === 'function_call_output').length === 3);
         expect(final).toBeDefined();
         const outputs = final.input.filter((item: any) => item.type === 'function_call_output').map((item: any) => toolOutput(item.output));

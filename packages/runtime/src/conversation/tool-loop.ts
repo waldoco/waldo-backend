@@ -203,6 +203,9 @@ export async function runToolLoop(input: Readonly<{
   // A run no owner message started: once a round's request showed outside content, its calls that carry text out of the
   // owner's accounts are refused for the rest of the run (health-fence.ts OUTSIDE_EGRESS_ERROR).
   outsideEgressFence?: boolean;
+  // Text this run was given to work from (a child's brief): a link that stands in it opens after outside content, as one the
+  // run read does (hooks/registry.ts).
+  seen?: readonly string[];
 }>): Promise<string> {
   const loader = input.loader && !input.remote ? input.loader(toolDefinitions(input.handlers)) : undefined;
   const tools = input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers);
@@ -314,7 +317,7 @@ export async function runToolLoop(input: Readonly<{
   // owner's own message. A child loop adds its reads to its parent's: both are what the turn has read.
   const reading = input.ctx as { inContext?: (text: string) => boolean; ownerMessage?: { words?: string }; memoryTurn?: { current?: { text?: string } } };
   const outerReading = reading.inContext;
-  reading.inContext = (text) => text.length > 0 && ([reading.ownerMessage?.words, reading.memoryTurn?.current?.text, ...turns.map((turn) => turn.output)]
+  reading.inContext = (text) => text.length > 0 && ([reading.ownerMessage?.words, reading.memoryTurn?.current?.text, ...(input.seen ?? []), ...turns.map((turn) => turn.output)]
     .some((held) => held?.includes(text) === true) || outerReading?.(text) === true);
   let exit: LoopExit = 'completed';
   let replyFenced = false;

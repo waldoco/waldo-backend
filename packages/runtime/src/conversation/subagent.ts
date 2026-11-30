@@ -104,6 +104,7 @@ export const runChildLoop = async (task: string, input: ChildLoopInput): Promise
     maxSteps: Math.max(1, Math.floor(input.budget.remaining * SUBAGENT_ROUND_SHARE)),
     budget: input.budget,
     ctx: input.ctx,
+    seen: [task],
     onSettle: (settled) => { exit = settled; },
     step: async (tools, turns) => {
       const added = await input.controlRound();
