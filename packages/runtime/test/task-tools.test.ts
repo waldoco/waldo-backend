@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSessionState, TOOL_PERMISSIONS, type TriggerType, type CancelTaskArgs, type CheckTaskArgs, type StartTaskArgs, type SteerTaskArgs } from '@waldo/contracts';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
-import { jobBook, jobCheckpoint, type JobBook } from '../src/tasks/jobs';
+import { jobBook, jobCheckpoint, TASK_MAX_OPEN, TASK_MAX_PER_TURN, TASK_MAX_STEERS, type JobBook } from '../src/tasks/jobs';
 import { dispatchLoopTool, runToolLoop } from '../src/conversation/tool-loop';
 import { INWARD_RECEIPTS_HEADER } from '../src/conversation/inward-receipts';
 import { TOOL_ARG_SCHEMAS } from '../src/hooks/registry';
@@ -126,15 +126,34 @@ describe('start_task', () => {
   });
 });
 
-// Owner ruling, 30 November 2026: count caps become the spend budget. A turn may fan out as far as the work needs; three
-// workers run at once (TASK_MAX_RUNNING) and the rest wait in the queue, never refused.
-describe('start_task has no count cap', () => {
-  it('one turn starts as many tasks as the work needs, and every one stays open in the queue', async () => {
+describe('start_task caps', () => {
+  it(`one turn starts at most ${TASK_MAX_PER_TURN} tasks; the next is refused with the cap and what to do, and a later turn starts it`, async () => {
     await withTools(async ({ book, start }) => {
-      for (let i = 0; i < 12; i += 1) expect(await start.handle({ ...args, title: `Supplier ${i}` }, ctx({ toolCallId: `c${i}` }))).toMatchObject({ ok: true });
+      for (let i = 0; i < TASK_MAX_PER_TURN; i += 1) expect(await start.handle({ ...args, title: `Part ${i}` }, ctx({ toolCallId: `c${i}` }))).toMatchObject({ ok: true });
+      const refused = await start.handle({ ...args, title: 'One more' }, ctx({ toolCallId: 'c-extra' }));
+      expect(refused).toMatchObject({ ok: false, code: 'rate_limited', error: expect.stringContaining(`${TASK_MAX_PER_TURN}`) });
+      expect((refused as { error: string }).error).toMatch(/brief/);
       // A replay of a call that already started its task still returns the original receipt.
-      expect(await start.handle({ ...args, title: 'Supplier 0' }, ctx({ toolCallId: 'c0' }))).toMatchObject({ ok: true, data: { title: 'Supplier 0' } });
-      expect(book.open()).toHaveLength(12);
+      expect(await start.handle({ ...args, title: 'Part 0' }, ctx({ toolCallId: 'c0' }))).toMatchObject({ ok: true, data: { title: 'Part 0' } });
+      expect(book.open()).toHaveLength(TASK_MAX_PER_TURN);
+      expect(await start.handle({ ...args, title: 'One more' }, ctx({ turnId: 'turn-2', toolCallId: 'c-extra' }))).toMatchObject({ ok: true });
+    });
+  });
+
+  it(`at most ${TASK_MAX_OPEN} tasks are open per owner; the next is refused naming the cap, and after a cancel it starts`, async () => {
+    await withTools(async ({ book, start, cancel }) => {
+      // The brain's own retry of an owner message is not a task the model started, so it does not count.
+      book.create({ kind: 'retry_turn', profile: null, idempotencyKey: 'retry:x', origin: 'x', surface: 'app', dueAt: T0, deadlineAt: T0 + 1, brief: { message_ref: 'x', text: 'hi', conversation_ref: 'c', said_at: T0, promised_by: T0 + 1 } });
+      const ids: string[] = [];
+      for (let i = 0; i < TASK_MAX_OPEN; i += 1) {
+        const made = await start.handle({ ...args, title: `Task ${i}` }, ctx({ turnId: `turn-${i}`, toolCallId: 'c' }));
+        ids.push((made as { data: { job_id: string } }).data.job_id);
+      }
+      const refused = await start.handle({ ...args, title: 'Eleventh' }, ctx({ turnId: 'turn-x', toolCallId: 'c' }));
+      expect(refused).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining(`${TASK_MAX_OPEN}`) });
+      expect((refused as { error: string }).error).toMatch(/cancel_task/);
+      expect(await cancel.handle({ job_id: ids[0]! }, ctx())).toMatchObject({ ok: true });
+      expect(await start.handle({ ...args, title: 'Eleventh' }, ctx({ turnId: 'turn-x', toolCallId: 'c' }))).toMatchObject({ ok: true });
     });
   });
 });
@@ -359,10 +378,11 @@ describe('steer_task', () => {
     });
   });
 
-  it('a task takes as many changes as the owner gives it', async () => {
+  it(`a task changes at most ${TASK_MAX_STEERS} times; the next is refused with the cap and what to do`, async () => {
     await withTools(async (h) => {
       const id = await startedId(h);
-      for (let i = 0; i < 8; i += 1) expect(await h.steer.handle(correction(id), ctx({ toolCallId: `s${i}` }))).toMatchObject({ ok: true });
+      for (let i = 0; i < TASK_MAX_STEERS; i += 1) expect(await h.steer.handle(correction(id), ctx({ toolCallId: `s${i}` }))).toMatchObject({ ok: true });
+      expect(await h.steer.handle(correction(id), ctx({ toolCallId: 'over' }))).toMatchObject({ ok: false, code: 'rate_limited', error: expect.stringMatching(/cancel_task.*start_task/) });
     });
   });
 
