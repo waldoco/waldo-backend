@@ -51,6 +51,9 @@ describe('ingress queue', () => {
       ['no such table: inbox_search', 'storage'],
       ["Cannot read properties of undefined (reading 'labelIds')", 'code'],
       ['client.mailFactsPage is not a function', 'code'],
+      ['Network connection lost.', 'network'],
+      ['The operation was aborted due to timeout', 'network'],
+      ['fetch failed', 'network'],
       ['something unexpected about a private subject line', 'other'],
     ];
     for (const [text, cause] of cases) {
