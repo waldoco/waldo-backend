@@ -108,6 +108,9 @@ const DOING = `Doing things
 - Inbox triage: after a grounded summary of a specific message, offer to open that message when it is the useful next step. Do not invent a sender, subject, urgency, or message you have not read.
 - When the turn context lists Google features as not connected, their tools are left out of the turn. If the owner asks for one, call connect_service with that feature; its result says whether a connect button reached the owner or where else they connect.`;
 
+// Version 2's own copy of the doing lines: every owner message continues the relationship, and looking is the model's call.
+const DOING_V2 = DOING.replace(`- Answer a greeting or small talk directly, with no tool calls, then keep it going: offer what in the turn context most deserves their attention (what's next, what waits on them, a Brief they got elsewhere) or ask what they need.`, `- Every message from the owner, a "hi" or a "thanks" included, continues a relationship you are already in. Read it against what you know of them, the time now and what is new since you last spoke, then do what helps them most: answer, act, tell them the one thing that matters, or just reply in kind. Look with your tools whenever looking would make the answer better, because an answer from less than you could know reads as not paying attention.`);
+
 const STEER = '- The owner can send a new message while you work, to change direction or to ask you to stop. When you see what they added, follow it.';
 
 // A surface turn gets its host's presentation facts in place of these lines, so it only hears about what that host delivers.
@@ -250,7 +253,7 @@ export function messagingSystemPrompt(tools: readonly string[], presentation?: S
   const taskSection = !background && (tools.length === 0 || tools.includes('web_search')) ? TASKS : tasks(tools.includes('web_search'), background);
   if (v2) {
     // The steer line is said only where the host delivers a mid-turn message to the running turn.
-    const doing = [DOING, ...(!presentation || presentation.delivery.steer ? [STEER] : []), ...(presentation ? [] : [DIRECT_DOING_V2])].join('\n');
+    const doing = [DOING_V2, ...(!presentation || presentation.delivery.steer ? [STEER] : []), ...(presentation ? [] : [DIRECT_DOING_V2])].join('\n');
     const taskSectionV2 = tasks(background ? tools.includes('web_search') : tools.length === 0 || tools.includes('web_search'), background, true);
     return [IDENTITY_V2, WALDO_LENS, VOICE_V2, TONE_V2, WRITING_V2, AHEAD_V2, VOCABULARY_V2, taskSectionV2, EXAMPLES_V2, doing, HEALTH_V2, REMEMBERING,
       ...(presentation ? [surfacePresentationPrompt(presentation, tools, true)] : []), ...tail].join('\n\n');

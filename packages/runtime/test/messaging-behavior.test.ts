@@ -254,6 +254,12 @@ describe('messagingSystemPrompt, version 2', () => {
     expect(sanitise({ payload: prompt, destination: 'system_prompt', canary_tokens, source_taint: null })).toMatchObject({ ok: true, payload: prompt });
   });
 
+  // The greeting line once told the model to answer small talk with no tool calls; every owner message now continues the
+  // relationship, and looking is the model's call. No line of version 2 may tell it to skip its tools.
+  it.each(v2Prompts())('%s: never tells the model to skip its tools, on a greeting or anywhere', (_surface, prompt) => {
+    expect(prompt).not.toMatch(/no tool calls?|without (calling|using) (a |any )?tools?|don't call a tool/i);
+  });
+
   it.each(v2Prompts())('%s: says no rule twice', (_surface, prompt) => {
     const rules = prompt.split('\n').filter((line) => line.startsWith('- '));
     expect(rules.length - new Set(rules).size).toBe(0);
