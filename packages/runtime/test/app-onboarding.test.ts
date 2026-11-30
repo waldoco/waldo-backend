@@ -20,11 +20,14 @@ import { loopBook } from '../src/channels/loops';
 import { SETUP_FOLLOW_UP_PROPOSAL, setupFollowUps } from '../src/onboarding/follow-ups';
 import { jobBook } from '../src/tasks/jobs';
 import { SETUP_FOLLOW_UPS_ORIGIN } from '../src/tasks/profiles';
+import { readAppUpload, stageAppUpload } from '../src/channels/app-uploads';
+import type { KeepFile, KeptUpload } from '../src/channels/upload-keeper';
+import type { InboxFactInput } from '@waldo/contracts';
 
 
 let sequence = 0;
 type Calls = { acts: unknown[]; admitted: string[]; rpc: number; hidden: (readonly string[])[] };
-type Fakes = Partial<Pick<OwnerOnboardingDeps, 'rpc' | 'act' | 'admit' | 'chat' | 'assertCurrent' | 'hideText' | 'stopLookup' | 'lookupOffered' | 'agreementsOffered' | 'now' | 'signedInRecently' | 'summarise' | 'loops' | 'healthMemory' | 'setupDone' | 'goal' | 'followUps'>>;
+type Fakes = Partial<Pick<OwnerOnboardingDeps, 'rpc' | 'act' | 'admit' | 'chat' | 'assertCurrent' | 'hideText' | 'stopLookup' | 'lookupOffered' | 'agreementsOffered' | 'now' | 'signedInRecently' | 'summarise' | 'loops' | 'healthMemory' | 'setupDone' | 'goal' | 'followUps' | 'keepUpload' | 'appendFacts'>>;
 const NO_CHAT: ChatChannels = { offered: async () => false, linked: async () => 'unknown', issue: async () => null };
 const owner = <T>(fn: (o: { storage: DurableObjectStorage; calls: Calls; send(path: string, body?: unknown, method?: string, contract?: string): Promise<Response>; act(body: Record<string, unknown>): Promise<Response> }) => Promise<T>, fakes: Fakes = {}) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`app-onboarding-${sequence++}`)), async (_instance, state) => {
@@ -39,6 +42,7 @@ const owner = <T>(fn: (o: { storage: DurableObjectStorage; calls: Calls; send(pa
       admit: fakes.admit ?? (async client => { calls.admitted.push(client); return true; }),
       ...(fakes.summarise ? { summarise: fakes.summarise } : {}), ...(fakes.loops ? { loops: fakes.loops } : {}), ...(fakes.healthMemory ? { healthMemory: fakes.healthMemory } : {}), ...(fakes.setupDone ? { setupDone: fakes.setupDone } : {}),
       ...(fakes.goal ? { goal: fakes.goal } : {}), ...(fakes.followUps ? { followUps: fakes.followUps } : {}),
+      ...(fakes.keepUpload ? { keepUpload: fakes.keepUpload } : {}), ...(fakes.appendFacts ? { appendFacts: fakes.appendFacts } : {}),
     };
     const send = (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', contract?: string) =>
       appOnboardingRequest(new Request(`https://telegram-owner${path}`, { method, headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(contract ? { [APP_CONTRACT_HEADER]: contract } : {}) },
@@ -1182,4 +1186,89 @@ describe('the goal reaches the summary', () => {
     }, { goal: goal as never, loops: { open: () => ({ id: 'l1' }) as never },
       summarise: async (input: string) => { inputs.push(input); return JSON.stringify({ summary: 'You are training for a half marathon.', questions: [] }); } });
   });
+});
+
+// The owner's memory or notes file (onboarding revision 7): staged on the chat upload route, then named here. It is kept whole
+// as their own upload and announced to the loop as one memory_import fact pointing at read_import; the file's words never
+// travel in the fact. Synthetic text only.
+describe('a memory or notes file (onboarding revision 7)', () => {
+  const NOTES = `# About me\n\n${'I keep mornings for deep work and train in the evenings.\n\n'.repeat(4000)}`;
+  const setup = (kept: KeptUpload = { status: 'saved', path: 'uploads/ab12cd34/about-me.md', file_id: 'file-1', revision: 1 }) => {
+    const keeps: KeepFile[] = [], facts: InboxFactInput[] = [];
+    return { keeps, facts, fakes: { keepUpload: async (file: KeepFile) => { keeps.push(file); return kept; }, appendFacts: async (inputs: readonly InboxFactInput[]) => { facts.push(...inputs); return inputs.length; } } };
+  };
+  const stage = (storage: DurableObjectStorage, name: string, mime: string, text = NOTES) => {
+    const staged = stageAppUpload(storage, { owner: 'owner-name', kind: 'file', mime, name, data: new TextEncoder().encode(text) }, 1_000);
+    if (staged === 'capacity') throw new Error('no room');
+    return staged.id;
+  };
+
+  it('keeps the whole file as the owner\'s upload, appends one fact that points at it, and answers the same for a retry', async () => {
+    const { keeps, facts, fakes } = setup();
+    await owner(async ({ storage, send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      const id = stage(storage, 'about-me.md', 'text/markdown');
+      const first = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-1', upload_id: id });
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual({ request_id: 'memory-file-1', file_id: 'file-1', revision: 1, replayed: false });
+      expect(keeps).toHaveLength(1);
+      expect(new TextDecoder().decode(keeps[0]!.bytes)).toBe(NOTES);
+      expect(keeps[0]).toMatchObject({ filename: 'about-me.md', mime: 'text/markdown' });
+      expect(facts).toHaveLength(1);
+      expect(facts[0]!.body).toMatchObject({ kind: 'onboarding', source: 'memory_import', event: 'page' });
+      expect(JSON.stringify(facts[0])).toContain('read_import');
+      expect(JSON.stringify(facts[0])).toContain('file-1');
+      expect(JSON.stringify(facts[0])).not.toContain('deep work');
+      // The staged copy goes once the file is kept.
+      expect(() => readAppUpload(storage.kv, id)).toThrow();
+      const again = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-1', upload_id: id });
+      expect(await again.json()).toEqual({ request_id: 'memory-file-1', file_id: 'file-1', revision: 1, replayed: true });
+      expect(keeps).toHaveLength(1);
+      expect(facts).toHaveLength(1);
+    }, fakes);
+  });
+
+  it('says what the file is: ChatGPT or Claude memory, or the owner\'s notes by default; a .txt named file is text whatever its type', async () => {
+    const { facts, fakes } = setup();
+    await owner(async ({ storage, send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      expect((await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-2', upload_id: stage(storage, 'memory.txt', 'application/octet-stream', 'Prefers short replies.'), source: 'chatgpt' })).status).toBe(200);
+      expect(JSON.stringify(facts[0])).toContain('source chatgpt');
+    }, fakes);
+  });
+
+  it('refuses before the agreements, a file that is not text, an upload that is not waiting, and says when the file or workspace is too big', async () => {
+    const { keeps, fakes } = setup();
+    await owner(async ({ storage, send, act }) => {
+      const id = stage(storage, 'about-me.md', 'text/markdown');
+      const early = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-3', upload_id: id });
+      expect([early.status, (await early.json() as { error: string }).error]).toEqual([409, 'agreements_required']);
+      await act({ action: 'start' }); await act(agree);
+      const photo = stage(storage, 'face.png', 'image/png', 'not really an image');
+      const refused = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-4', upload_id: photo });
+      expect([refused.status, (await refused.json() as { error: string }).error]).toEqual([415, 'unsupported_type']);
+      expect(readAppUpload(storage.kv, photo).length).toBeGreaterThan(0);
+      const missing = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-5', upload_id: 'up_' + 'Z'.repeat(22) });
+      expect([missing.status, (await missing.json() as { error: string }).error]).toEqual([404, 'not_found']);
+      expect(keeps).toHaveLength(0);
+    }, fakes);
+    for (const [status, code, error] of [['too_large', 413, 'too_large'], ['workspace_full', 507, 'workspace_full'], ['not_saved', 503, 'unavailable']] as const) {
+      const failing = setup({ status });
+      await owner(async ({ storage, send, act }) => {
+        await act({ action: 'start' }); await act(agree);
+        const id = stage(storage, 'about-me.md', 'text/markdown');
+        const answer = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-6', upload_id: id });
+        expect([answer.status, (await answer.json() as { error: string }).error]).toEqual([code, error]);
+        expect(failing.facts).toHaveLength(0);
+        // A file that was not kept stays staged, so the owner can retry it before it expires.
+        expect(readAppUpload(storage.kv, id).length).toBeGreaterThan(0);
+      }, failing.fakes);
+    }
+  });
+
+  it('is not there when this server cannot keep files', () => owner(async ({ storage, send, act }) => {
+    await act({ action: 'start' }); await act(agree);
+    const answer = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-7', upload_id: stage(storage, 'about-me.md', 'text/markdown') });
+    expect(answer.status).toBe(404);
+  }));
 });

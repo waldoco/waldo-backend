@@ -5,6 +5,7 @@ import {
   appOnboardingActionV1Schema, appOnboardingResultV1Schema, appOnboardingV1Schema, appSetupAnswersFitRevision, appSetupAnswersRequestV1Schema, appSetupAnswersResultAtRevision, appSetupAnswersResultV1Schema,
   type AppSetupAnswersResultV1, appOnboardingQuestionActionV1Schema, appOnboardingQuestionResultV1Schema, appOnboardingSummaryRequestV1Schema,
   appOnboardingSummaryResultV1Schema, appOnboardingSummaryV1Schema, appOnboardingFollowUpsV1Schema, appOnboardingWayOutRequestV1Schema, appOnboardingWayOutResultV1Schema,
+  appOnboardingMemoryFileRequestV1Schema, appOnboardingMemoryFileResultV1Schema,
 } from '../../../contracts/src/app/onboarding';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import type { AppConsentStateV1 } from '../../../contracts/src/app/onboarding';
@@ -21,11 +22,15 @@ import { bodyDigest, requestBook, type RequestBook } from '../onboarding/request
 import { loopBook } from './loops';
 import { md5Hex } from './md5';
 import { proactiveSurface, setProactiveSurface } from './proactive-surface';
+import type { UploadKeeper } from './upload-keeper';
+import type { ImportSource, InboxFactInput } from '@waldo/contracts';
+import { keepMemoryFile, type MemoryFileKept } from '../onboarding/memory-file';
 
 const CHANNELS_PATH = '/app/v1/onboarding/channels', CHANNEL_LINK_PATH = '/app/v1/onboarding/channel-link', ANSWERS_PATH = '/app/v1/onboarding/answers';
 const SUMMARY_PATH = '/app/v1/onboarding/summary', QUESTIONS_PATH = '/app/v1/onboarding/summary/questions';
 const FOLLOW_UPS_PATH = '/app/v1/onboarding/follow-ups', WAY_OUT_PATH = '/app/v1/onboarding/follow-ups/way-out';
-export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, FOLLOW_UPS_PATH, WAY_OUT_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
+const MEMORY_FILES_PATH = '/app/v1/onboarding/memory-files';
+export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, FOLLOW_UPS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
 
 export type AppOnboardingHost = Readonly<{
   firstRun: FirstRun; consent: ConsentLedger; findings: FindingStore; requests: RequestBook;
@@ -58,6 +63,8 @@ export type AppOnboardingHost = Readonly<{
   // An answer to a core item, or to one of Waldo's follow-ups, landed: Waldo thinks about it in the background
   // (onboarding/follow-ups.ts). Nothing waits on it.
   followUps?(): void;
+  // Keeps a staged upload as the owner's memory or notes file and announces it to the loop; absent where no files are kept.
+  memoryFile?(uploadId: string, source: ImportSource): Promise<MemoryFileKept>;
 }>;
 // The answers that are core items (onboarding/core-set.ts): the goal, what they want help with, their work rhythm, their
 // training and what breaks a day.
@@ -76,7 +83,7 @@ const healthStepConnected = (rows: z.infer<typeof healthConsentRows>['consents']
 
 // An operator sees which step failed by a fixed code, never the error text, which may carry an owner's details.
 const logFailure = (code: 'channel_link_issue' | 'health_consent_list' | 'health_consent_shape') => console.error(JSON.stringify({ hop: 'app_onboarding', ok: false, code }));
-const STATUS = { invalid_request: 400, step_up_required: 403, not_found: 404, stale_version: 409, agreements_required: 409, not_started: 409, not_connected: 409, not_offered: 409, completed: 409, request_reused: 409, unavailable: 503 } as const;
+const STATUS = { invalid_request: 400, step_up_required: 403, not_found: 404, stale_version: 409, agreements_required: 409, not_started: 409, not_connected: 409, not_offered: 409, completed: 409, request_reused: 409, unavailable: 503, unsupported_type: 415, too_large: 413, workspace_full: 507 } as const;
 type Problem = keyof typeof STATUS;
 const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } });
 const problem = (error: Problem) => reply({ error }, STATUS[error]);
@@ -113,8 +120,9 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     }
     return path.startsWith('/app/v1/') && APP_ONBOARDING_PATHS.includes(path) ? reply({ error: 'method_not_allowed' }, 405) : problem('not_found');
   }
-  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, WAY_OUT_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
+  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
   if ((path === SUMMARY_PATH || path === QUESTIONS_PATH || path === WAY_OUT_PATH) && !host.summary) return problem('not_found');
+  if (path === MEMORY_FILES_PATH && !host.memoryFile) return problem('not_found');
   // A result is recorded whole and answered at the revision the asking build reads, so a replay suits whichever build asks. A
   // build below the setup answers' revision keeps the cap and the fields it always had.
   const revision = appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'onboarding');
@@ -138,6 +146,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     : path === SUMMARY_PATH ? appOnboardingSummaryRequestV1Schema.safeParse(raw)
     : path === QUESTIONS_PATH ? appOnboardingQuestionActionV1Schema.safeParse(raw)
     : path === WAY_OUT_PATH ? appOnboardingWayOutRequestV1Schema.safeParse(raw)
+    : path === MEMORY_FILES_PATH ? appOnboardingMemoryFileRequestV1Schema.safeParse(raw)
     : path === '/app/v1/consents' ? appConsentGrantV1Schema.safeParse(raw)
     : path === '/app/v1/consents/withdraw' ? appConsentWithdrawV1Schema.safeParse(raw)
     : appFindingActionV1Schema.safeParse(raw);
@@ -158,6 +167,14 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     if (action.action === 'complete') { if (host.summary) host.transaction(() => host.summary!.book.close()); host.stampSetupDone?.(true); host.setupDone?.(true); }
     if (action.action === 'agreements.accept') host.lookupChanged?.();
     return record(appOnboardingResultV1Schema.parse({ request_id: action.request_id, onboarding: await host.firstRun.view(), replayed: false }));
+  }
+  if (path === MEMORY_FILES_PATH) {
+    // The file is the owner's personal details: none is kept before the agreements, while the server offers them.
+    if (!host.consent.stepsOpen()) return problem('agreements_required');
+    const asked = appOnboardingMemoryFileRequestV1Schema.parse(body);
+    const kept = await host.memoryFile!(asked.upload_id, asked.source ?? 'notes');
+    if (kept.status !== 'kept') return problem(kept.status);
+    return record(appOnboardingMemoryFileResultV1Schema.parse({ request_id: asked.request_id, file_id: kept.file_id, revision: kept.revision, replayed: false }));
   }
   if (path === ANSWERS_PATH) {
     // The answers are the owner's personal details: none is kept before the agreements, while the server offers them.
@@ -255,6 +272,10 @@ export type OwnerOnboardingDeps = Readonly<{
   loops?: Pick<ReturnType<typeof loopBook>, 'open'>;
   healthMemory?(): boolean;
   followUps?(): void;
+  // The owner's memory or notes file: kept in their workspace as their own upload (a workspace file's size is the bound), then
+  // announced to the loop's inbox. Both absent where this server keeps no files: the route is then not there.
+  keepUpload?: UploadKeeper;
+  appendFacts?(facts: readonly InboxFactInput[]): Promise<number>;
 }>;
 // Quiet hours run from this time until the Brief, so nothing but the Brief opens the owner's morning.
 export const FIRST_RUN_QUIET_FROM = '22:00';
@@ -346,5 +367,7 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
       if (finished || coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null)) storage.kv.put(SETUP_DONE_AT_KEY, now());
     },
     ...(deps.summarise && deps.loops ? { summary: summaryHost(deps.summarise, deps.loops) } : {}), ...(deps.followUps ? { followUps: deps.followUps } : {}),
+    ...(deps.keepUpload && deps.appendFacts ? { memoryFile: (uploadId: string, source: ImportSource) =>
+      keepMemoryFile({ kv: storage.kv, owner: deps.doName, now, keep: deps.keepUpload!, appendFacts: deps.appendFacts! }, uploadId, source) } : {}),
   };
 };

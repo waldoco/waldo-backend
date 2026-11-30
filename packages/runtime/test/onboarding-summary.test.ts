@@ -40,6 +40,23 @@ describe('onboarding summary', () => {
     });
   });
 
+  it('a claim from the owner\'s own notes or memory file is read as their own words, apart from what a chat export inferred', async () => {
+    await withSql(async (sql, transaction) => {
+      const claims = claimStore(sql, transaction), at = new Date(T0).toISOString();
+      claims.add({ kind: 'preference', text: 'Keeps mornings for deep work.', source: 'stated', evidence: 'the owner in their own notes: "mornings are for deep work"', origin: 'owner', source_ref: 'import:notes:abcd1234:doc' }, at);
+      claims.add({ kind: 'fact', text: 'Runs a design studio.', source: 'inferred', evidence: 'the owner in their Claude export: "I run a design studio"', origin: 'agent', source_ref: 'import:claude:abcd1234:conv1' }, at);
+      const text = summaryInput({ claims, healthMemory: () => true, goal: () => null });
+      const own = text.indexOf("the owner's own words"), others = text.indexOf('which those assistants wrote');
+      expect(own).toBeGreaterThan(-1);
+      expect(others).toBeGreaterThan(-1);
+      expect(text.indexOf('Keeps mornings for deep work.')).toBeGreaterThan(own);
+      expect(text.indexOf('Keeps mornings for deep work.') < others || own > others).toBe(true);
+      expect(text.indexOf('Runs a design studio.')).toBeGreaterThan(others);
+      expect(text.slice(own, others > own ? others : undefined)).not.toContain('Runs a design studio.');
+      expect(text.slice(others, own > others ? own : undefined)).not.toContain('Keeps mornings for deep work.');
+    });
+  });
+
   it('with health kept out of memory, reads no constellation drawn from health: not one in body or mind, not one resting on a health read', async () => {
     await withSql(async (sql, transaction) => {
       const claims = claimStore(sql, transaction), at = new Date(T0).toISOString();

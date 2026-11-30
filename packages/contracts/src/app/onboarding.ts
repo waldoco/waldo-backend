@@ -368,6 +368,19 @@ export const appOnboardingFollowUpsV1Schema = z.strictObject({
 export const appOnboardingWayOutRequestV1Schema = z.strictObject({ request_id: requestId });
 export const appOnboardingWayOutResultV1Schema = z.strictObject({ request_id: requestId, deferred: count, replayed: z.boolean() });
 
+// Onboarding revision 7 (`onboarding=7`): the owner's memory or notes file. The app stages the file first on the chat upload
+// route (kind file), then names its upload_id here while the upload waits. A .md or .txt file (or a text/plain or
+// text/markdown upload) is kept in the owner's workspace as their own upload, up to a workspace file's size, and Waldo reads
+// it page by page, never cut. source says what it is: the owner's own notes (the default), or ChatGPT's or Claude's exported
+// memory. Errors: not_found (no such upload waiting for this owner), unsupported_type (not a text file), too_large (larger
+// than a workspace file), workspace_full, agreements_required. This is a new path: a build that does not call it is unchanged.
+export const APP_ONBOARDING_MEMORY_FILES_REVISION_V1 = 7;
+// The chat upload id and the import sources, restated so this module imports only zod; a test holds them to their owners.
+export const appOnboardingUploadIdV1Schema = z.string().regex(/^up_[A-Za-z0-9_-]{22}$/);
+export const appOnboardingMemorySourceV1Schema = z.enum(['chatgpt', 'claude', 'notes']);
+export const appOnboardingMemoryFileRequestV1Schema = z.strictObject({ request_id: requestId, upload_id: appOnboardingUploadIdV1Schema, source: appOnboardingMemorySourceV1Schema.optional() });
+export const appOnboardingMemoryFileResultV1Schema = z.strictObject({ request_id: requestId, file_id: z.string().min(1).max(100), revision: z.int().positive(), replayed: z.boolean() });
+
 // channel.linked marks the channel step done once the owner directory shows that provider linked, as health.connected does for health.
 // A client acts on `error` only. stale_version: the grant named a copy that is no longer current. agreements_required: a step
 // that needs the accepted agreements came first (the summary routes too). not_started: the run must be started first, or (the way-out) the core set is not answered yet. not_connected: health.connected
@@ -376,7 +389,7 @@ export const appOnboardingWayOutResultV1Schema = z.strictObject({ request_id: re
 // request_id came back with a different body. not_found: no such finding. step_up_required (403): a link code needs a sign-in
 // from the last two hours.
 export const appOnboardingErrorV1Schema = z.strictObject({
-  error: z.enum(['invalid_request', 'stale_version', 'agreements_required', 'not_started', 'not_connected', 'not_offered', 'completed', 'request_reused', 'not_found', 'unavailable', 'step_up_required']),
+  error: z.enum(['invalid_request', 'stale_version', 'agreements_required', 'not_started', 'not_connected', 'not_offered', 'completed', 'request_reused', 'not_found', 'unavailable', 'step_up_required', 'unsupported_type', 'too_large', 'workspace_full']),
   message: z.string().max(1000).optional(),
 });
 
@@ -389,6 +402,7 @@ export const appOnboardingRoutesV1 = [
   { method: 'POST', path: '/app/v1/onboarding/summary', request: appOnboardingSummaryRequestV1Schema, response: appOnboardingSummaryResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/summary/questions', request: appOnboardingQuestionActionV1Schema, response: appOnboardingQuestionResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'GET', path: '/app/v1/onboarding/follow-ups', response: appOnboardingFollowUpsV1Schema, authenticated: true, success_status: 200 },
+  { method: 'POST', path: '/app/v1/onboarding/memory-files', request: appOnboardingMemoryFileRequestV1Schema, response: appOnboardingMemoryFileResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/follow-ups/way-out', request: appOnboardingWayOutRequestV1Schema, response: appOnboardingWayOutResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/channel-link', request: appChannelLinkRequestV1Schema, response: appChannelLinkCodeV1Schema, authenticated: true, success_status: 200, max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'GET', path: '/app/v1/consents', response: appConsentListV1Schema, authenticated: true, success_status: 200 },
