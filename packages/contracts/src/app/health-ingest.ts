@@ -17,8 +17,16 @@ export const HEALTH_AGGREGATE_RETENTION_MONTHS_V1 = 24;
 // never sees them (it parses the consent list strictly).
 export const HEALTH_PROVIDER_SOURCES_V1 = ['whoop'] as const;
 export const HEALTH_PROVIDER_REVISION_V1 = 2;
-export const healthSourceV1Schema = z.enum(['apple', 'samsung', 'health_connect', ...HEALTH_PROVIDER_SOURCES_V1]);
+// Health revision 16: 'app' is the owner's own word in the app (the feel tap), with no device or provider behind it. It takes
+// the same two grants on the one consent screen (the one-tap "Turn everything on" sends them with the rest), on its own copy,
+// and it never arrives through ingest. A build below revision 16 is shown none of its rows.
+export const HEALTH_SELF_REPORT_SOURCE_V1 = 'app';
+export const HEALTH_SELF_REPORT_REVISION_V1 = 16;
+export const HEALTH_SELF_REPORT_CONSENT_VERSION_V1 = 5;
+export const healthSourceV1Schema = z.enum(['apple', 'samsung', 'health_connect', ...HEALTH_PROVIDER_SOURCES_V1, HEALTH_SELF_REPORT_SOURCE_V1]);
 export const isHealthProviderSourceV1 = (source: string): boolean => (HEALTH_PROVIDER_SOURCES_V1 as readonly string[]).includes(source);
+// Whether readings may arrive from the app's uploads under this source's name: only the phone's own collectors.
+export const isHealthUploadSourceV1 = (source: string): boolean => source !== HEALTH_SELF_REPORT_SOURCE_V1 && !isHealthProviderSourceV1(source);
 // A cloud provider has its own consent notice, so its grants carry their own copy version. Copy 4 is WHOOP's: Waldo stores
 // the owner's WHOOP data, an AI model provider (a third party the owner opts into with the model-processing grant) processes
 // it to plan the owner's day, and the notice says in words that these two yeses are the owner's express authorization that
@@ -33,6 +41,7 @@ const CONSENT_COPY_V1: Readonly<Record<HealthSourceV1, Readonly<{ current: numbe
   samsung: { current: HEALTH_CONSENT_VERSION_V1, had: [HEALTH_CONSENT_VERSION_V1] },
   health_connect: { current: HEALTH_CONSENT_VERSION_V1, had: [HEALTH_CONSENT_VERSION_V1] },
   whoop: { current: HEALTH_PROVIDER_CONSENT_VERSION_V1, had: [HEALTH_CONSENT_VERSION_V1, 3, HEALTH_PROVIDER_CONSENT_VERSION_V1] },
+  app: { current: HEALTH_SELF_REPORT_CONSENT_VERSION_V1, had: [HEALTH_SELF_REPORT_CONSENT_VERSION_V1] },
 };
 export const healthConsentVersionV1 = (source: HealthSourceV1): number => CONSENT_COPY_V1[source].current;
 const currentCopyOfItsSource = (row: { source: HealthSourceV1; version: number }) => row.version === CONSENT_COPY_V1[row.source].current;
@@ -81,9 +90,9 @@ export const healthConsentStateV1Schema = z.strictObject({
   deletion_state: z.enum(['not_required', 'completed']),
 }).refine(copyItsSourceHad, { message: 'a stored grant carries a copy version its source has had', path: ['version'] });
 export const healthConsentListV1Schema = z.strictObject({ consents: z.array(healthConsentStateV1Schema).max(12) });
-// What a client at an older health revision may be shown: no provider rows, since it cannot parse them.
+// What a client at an older health revision may be shown: no row of a source it cannot parse (providers below 2, app below 16).
 export const healthConsentListAtRevisionV1 = <Row extends { source: string }>(consents: readonly Row[], revision: number): Row[] =>
-  revision >= HEALTH_PROVIDER_REVISION_V1 ? [...consents] : consents.filter(row => !isHealthProviderSourceV1(row.source));
+  consents.filter(row => (revision >= HEALTH_PROVIDER_REVISION_V1 || !isHealthProviderSourceV1(row.source)) && (revision >= HEALTH_SELF_REPORT_REVISION_V1 || row.source !== HEALTH_SELF_REPORT_SOURCE_V1));
 export const healthConsentChangeV1Schema = z.strictObject({ consent: healthConsentStateV1Schema, replayed: z.boolean(), deletion_routed: z.boolean() });
 
 // The permission API is not the physiological producer: keep the observed read origin and

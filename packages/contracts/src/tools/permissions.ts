@@ -193,6 +193,8 @@ export const toolNameSchema = z.enum([
   'request_phone_sync',
   // read_mail_attachment: one file attached to a mail, read as text in pages (a PDF, an office file, an image described).
   'read_mail_attachment',
+  // weigh_mail: Waldo's estimate, in minutes, of the work one mail asks of the owner; Weight sums these per day.
+  'weigh_mail',
 ]);
 export type ToolName = z.infer<typeof toolNameSchema>;
 
@@ -360,6 +362,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'rewrite_notes',
     'write_home_card',
     'whats_new_since',
+    'weigh_mail',
     'person_view',
     'device_day',
     'get_health_baselines',

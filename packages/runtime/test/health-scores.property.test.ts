@@ -27,7 +27,7 @@ const dayArb = (age: number): fc.Arbitrary<DayRecord> => {
     restingHeartRate: [...(r.rhr === null ? [] : [{ value: r.rhr, method: 'provider_resting_daily' as const }]), ...(r.nightly === null ? [] : [{ value: r.nightly, method: 'overnight_resting' as const }])],
     hourly: r.hr.map((hr, hour) => bucket(day, hour, hr, hr === null ? null : hr / 2, hr === null ? null : 10, r.energy === null ? null : r.energy / 24)), workouts: [],
     vitals: { breathingRate: r.breathing, bloodOxygen: r.oxygen, awakeMinutes: r.awake, walkingHeartRate: r.walking, wristTemperature: r.temperature === null ? [] : [{ value: r.temperature, method: 'absolute' as const }] },
-    demand: { meetingMinutes: r.meetings, messageCount: 10, openTaskMinutes: 60, physicalLoad: r.load },
+    demand: { meetingMinutes: r.meetings, mailMinutes: 10, openTaskMinutes: 60, physicalLoad: r.load },
   }));
 };
 const daysArb = fc.integer({ min: 0, max: 40 }).chain(n => fc.tuple(...Array.from({ length: n }, (_, i) => dayArb(i))));

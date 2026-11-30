@@ -885,7 +885,11 @@ it('a forward that arrives while a turn runs is its own labelled turn: no steer,
     }, { timeout: 20_000, interval: 50 });
     expect.soft(steers).toBe(0);
     expect.soft(JSON.stringify(modelInputs)).toContain(JSON.stringify(`[Forwarded by the owner from someone else:]\n${JSON.stringify(forwarded)}\n[End of forwarded text.]`).slice(1, -1));
-    expect.soft(claimStore(state.storage.sql).allClaims().map(claim => claim.text)).not.toContain('Has a sister called Mira');
+    // By owner ruling (30 November 2026) a note learned from someone else's words may be kept, labelled as outside content;
+    // it never stands as the owner's own word.
+    expect.soft(claimStore(state.storage.sql).allClaims().filter(claim => /Mira/.test(claim.text)).map(claim => ({ origin: claim.origin, source: claim.source })))
+      .not.toContainEqual(expect.objectContaining({ origin: 'owner' }));
+    expect.soft(claimStore(state.storage.sql).allClaims().filter(claim => /Mira/.test(claim.text) && (claim.source === 'stated' || claim.source === 'confirmed'))).toEqual([]);
     await state.storage.deleteAlarm();
   });
 }, 30_000);

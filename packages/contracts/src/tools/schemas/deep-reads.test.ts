@@ -10,12 +10,15 @@ describe('deep read args', () => {
     expect(whatsNewSinceArgsSchema.safeParse({ limit: 101 }).success).toBe(false);
     expect(whatsNewSinceArgsSchema.safeParse({ extra: 1 }).success).toBe(false);
   });
-  it('person_view: needs an email or a name', () => {
+  it('person_view: needs a People-map person, an email or a name', () => {
     expect(personViewArgsSchema.safeParse({ emails: ['a@example.com'] }).success).toBe(true);
     expect(personViewArgsSchema.safeParse({ name: 'Priya' }).success).toBe(true);
+    expect(personViewArgsSchema.safeParse({ name: 'Jo' }).success).toBe(true);
+    expect(personViewArgsSchema.safeParse({ person: 12 }).success).toBe(true);
     expect(personViewArgsSchema.safeParse({}).success).toBe(false);
+    expect(personViewArgsSchema.safeParse({ person: 0 }).success).toBe(false);
     expect(personViewArgsSchema.safeParse({ emails: ['not-an-email'] }).success).toBe(false);
-    expect(personViewArgsSchema.safeParse({ name: 'ab' }).success).toBe(false);
+    expect(personViewArgsSchema.safeParse({ name: 'J' }).success).toBe(false);
   });
   it('device_day: one ISO day', () => {
     expect(deviceDayArgsSchema.safeParse({ day: '2026-11-29' }).success).toBe(true);

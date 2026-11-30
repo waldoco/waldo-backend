@@ -11,7 +11,7 @@ import { ownerMessageAdmission } from '../src/identity/owner-message-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { memoryHandlers } from '../src/tools/live/memory';
-import { messagingSystemPrompt, VOICE_VERSION, voiceVersion, type SurfacePresentation } from '../src/prompt/messaging-behavior';
+import { messagingSystemPrompt, VOICE_VERSION, type SurfacePresentation } from '../src/prompt/messaging-behavior';
 import { HEALTH_NOTICE_FORMAT } from '../src/health/trigger';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { TURN_CONTEXT_HEADER } from '../src/prompt/turn-prompt';
@@ -25,19 +25,14 @@ const presentation = (surface: string): SurfacePresentation => ({ surface, deliv
 
 // The provider caches a prompt by its exact leading bytes, so a system prompt that moves bills every later call in full.
 // Everything current for one message (clock, memory, open loops, health, connections) rides that message instead.
-// Version 2 of the behavior prompt (WALDO_PROMPT_V2) holds to the same: its text is as stable as version 1's.
 describe.each([
-  ['telegram', undefined, false],
-  ['app', presentation('app'), false],
-  ['whatsapp', presentation('whatsapp'), false],
-  ['imessage', presentation('imessage'), false],
-  ['telegram', undefined, true],
-  ['app', presentation('app'), true],
-  ['whatsapp', presentation('whatsapp'), true],
-  ['imessage', presentation('imessage'), true],
-] as const)('%s, prompt v2 %s', (surface, surfacePresentation, v2) => {
+  ['telegram', undefined],
+  ['app', presentation('app')],
+  ['whatsapp', presentation('whatsapp')],
+  ['imessage', presentation('imessage')],
+] as const)('%s', (surface, surfacePresentation) => {
   it('sends byte-identical system prompts and the same tool menu across rounds and turns while clock, memory and open loops change', async () => {
-    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`stable-prefix-${surface}${v2 ? '-v2' : ''}`)), async (_instance, state) => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`stable-prefix-${surface}`)), async (_instance, state) => {
       let minute = 0;
       const clock = { timezone: 'Asia/Kolkata', now: () => new Date(Date.UTC(2026, 9, 15, 1, 23 + minute, 30)) };
       const memory = claimStore(state.storage.sql);
@@ -74,7 +69,7 @@ describe.each([
           : { model: request.model, text: 'Done.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1 };
         return { ok: true, data };
       } };
-      const args: Parameters<typeof createOwnerResponder> = [v2 ? { openaiApiKey: 'fixture', promptV2: true } : 'fixture'];
+      const args: Parameters<typeof createOwnerResponder> = ['fixture'];
       args[2] = memory; args[4] = clock; args[5] = handlers as never; args[10] = gateway; args[13] = standingOrders;
       const responder = createOwnerResponder(...args);
       const turn = (n: number, text: string) => responder.respond(ownerTyped({ traceId: `stable-prefix-${surface}-${n}`, conversationRef: `${surface}-1`, surface, text, memoryWrites: false, ...(surfacePresentation ? { presentation: surfacePresentation } : {}) }), time);
@@ -86,7 +81,7 @@ describe.each([
       expect(calls).toHaveLength(8);
       // One system prompt for every round of both turns, and it is the stable behaviour text with nothing per-turn in it.
       expect(new Set(calls.map((entry) => entry.system)).size).toBe(1);
-      expect(calls[0]!.system.startsWith(messagingSystemPrompt(handlers.map((handler) => handler.name), surfacePresentation, { v2 }))).toBe(true);
+      expect(calls[0]!.system.startsWith(messagingSystemPrompt(handlers.map((handler) => handler.name), surfacePresentation))).toBe(true);
       expect(calls[0]!.system).not.toMatch(/local time:|Prefers aisle seats|Check the visa appointment/);
 
       // The per-turn facts ride the owner's message, built once per turn: an open loop recorded in round one changes no
@@ -198,8 +193,8 @@ it('rebuilds the turn context mid-turn when a forget lands, and only then', asyn
 
 // A background decision reads the same behaviour text as an owner turn, so its clock and memory ride the job's text as a
 // turn context; the system prompt holds no per-call fact and stays byte-identical from one decision to the next.
-it.each([false, true])('background decisions send the stable behaviour text as the system prompt, with clock and memory in the turn context (prompt v2 %s)', async (v2) => {
-  await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`stable-prefix-decision${v2 ? '-v2' : ''}`)), async (_instance, state) => {
+it('background decisions send the stable behaviour text as the system prompt, with clock and memory in the turn context', async () => {
+  await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('stable-prefix-decision')), async (_instance, state) => {
     let minute = 0;
     const clock = { timezone: 'Asia/Kolkata', now: () => new Date(Date.UTC(2026, 9, 15, 1, 23 + minute, 30)) };
     const memory = claimStore(state.storage.sql);
@@ -210,7 +205,7 @@ it.each([false, true])('background decisions send the stable behaviour text as t
       sent.push({ system: request.system ?? '', message: String(request.messages.at(-1)?.content ?? '') });
       return { ok: true, data: { model: request.model, text: '{"kind":"no_op","text":""}', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1 } };
     } };
-    const args: Parameters<typeof createOwnerResponder> = [v2 ? { openaiApiKey: 'fixture', promptV2: true } : 'fixture'];
+    const args: Parameters<typeof createOwnerResponder> = ['fixture'];
     args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = clock; args[10] = gateway;
     const responder = createOwnerResponder(...args);
     const decide = (id: string) => responder.prompt(id, 'owner', '[Health notice decision] Aisle seat on the flight?', time, 'telegram', [], async () => undefined, HEALTH_NOTICE_FORMAT);
@@ -219,7 +214,7 @@ it.each([false, true])('background decisions send the stable behaviour text as t
     await decide('decision-2');
 
     expect(sent).toHaveLength(2);
-    expect(sent[0]!.system).toBe(messagingSystemPrompt([], undefined, { v2 }));
+    expect(sent[0]!.system).toBe(messagingSystemPrompt([]));
     expect(sent[1]!.system).toBe(sent[0]!.system);
     expect(sent[0]!.message.startsWith('[Health notice decision] Aisle seat on the flight?\n\n' + TURN_CONTEXT_HEADER)).toBe(true);
     expect(sent[0]!.message).toContain('at 06:53');
@@ -227,7 +222,7 @@ it.each([false, true])('background decisions send the stable behaviour text as t
     expect(sent[0]!.message).toContain('Prefers aisle seats');
     const decisions = hops.filter((hop) => hop.hop === 'llm_background_decision');
     expect(decisions).toHaveLength(2);
-    for (const hop of decisions) expect(hop.shape?.voice_version).toBe(voiceVersion(v2));
+    for (const hop of decisions) expect(hop.shape?.voice_version).toBe(VOICE_VERSION);
   });
 });
 

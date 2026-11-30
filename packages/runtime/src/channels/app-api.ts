@@ -38,6 +38,8 @@ import { openSignupFor, openSignupOn, type OpenSignupEnv } from '../identity/ope
 import { markOpenOwner } from '../identity/open-owner-hold';
 import { APP_DEVICE_CALENDAR_PATH } from './device-calendar';
 import { DEVICE_CALENDAR_MAX_REQUEST_BYTES_V1 } from '../../../contracts/src/app/device-context';
+// HEALTH_FORM_V11: with HEALTH_PROVISIONAL_SCORES, the row's Form is form.v11 (owner ruling 17). Off unless "1".
+type FormSwitchEnv = Readonly<{ HEALTH_FORM_V11?: string }>;
 
 export const APP_PATH = '/app/v1';
 const APP_IMESSAGE_LINK_CODE_PATH = `${APP_PATH}/channels/imessage/link-code`;
@@ -321,7 +323,7 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     return handleAppHealth({ request, url, doName, rpc: signedRpc(env), readBody: readBoundedBody, defer,
       onboardingFacts: async facts => { if (!ownerFacts?.appendFacts) throw new Error('owner object unavailable'); await ownerFacts.appendFacts(facts); },
       healthModelUse: async on => { const owner = ownerFacts as { setHealthModelUse?(on: boolean): Promise<void> } | undefined; if (!owner?.setHealthModelUse) throw new Error('owner object unavailable'); await owner.setHealthModelUse(on); },
-      providerConsentWithdrawn: async source => { const owner = ownerFacts as { providerConsentWithdrawn?(source: string): Promise<unknown> } | undefined; if (!owner?.providerConsentWithdrawn) throw new Error('owner object unavailable'); await owner.providerConsentWithdrawn(source); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1',
+      providerConsentWithdrawn: async source => { const owner = ownerFacts as { providerConsentWithdrawn?(source: string): Promise<unknown> } | undefined; if (!owner?.providerConsentWithdrawn) throw new Error('owner object unavailable'); await owner.providerConsentWithdrawn(source); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES, (env as AppEnv & FormSwitchEnv).HEALTH_FORM_V11), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1',
       ...(env.WAKE_BRIEF === '1' ? { wakeFreshMs: wakeFreshMs(env.WAKE_BRIEF_FRESH_MIN) } : {}),
       ...(env.WORKOUT_WAKE === '1' ? { workoutWake: true } : {}),
       ...(secret ? { readDemand: (range: { from: string; to: string; timezone: string }) => readOwnerDemand(owners, secret, doName, range),

@@ -55,6 +55,20 @@ describe('the health inventory in words', () => {
     expect(inventory?.newestAt).toBe(NOW - 6 * HOUR);
   });
 
+  it('names how far back each kind goes, and lists a kind with nothing this month on a line of its own', async () => {
+    const inventory = toHealthInventory({ sources: [
+      { source: 'apple', kinds: [{ ...kind('steps_window', 1, 30), first_day: '2024-03-02', days_in_all: 410 }, { ...kind('body_mass', 24 * 200, 0), first_day: '2025-01-05', days_in_all: 3 }] },
+      { source: 'health_connect', kinds: [{ ...kind('steps_window', 3, 28), first_day: '2023-07-09', days_in_all: 90 }, kind('spo2', 24 * 90, 0)] },
+    ] }, clock);
+    expect(inventory?.entries).toEqual([
+      { signal: 'steps_window', grain: 'hour', newest: 'within_hours', regularity: 'nearly_every_day', freshness: 'fresh', first_day: '2023-07-09', days_in_all: 410, sources: ['apple', 'health_connect'] },
+      { signal: 'body_mass', grain: 'reading', newest: 'earlier', regularity: 'none_this_month', freshness: 'expired', first_day: '2025-01-05', days_in_all: 3, sources: ['apple'] },
+    ]);
+    const block = renderHealth(readable(await book({ inventory: { sources: [{ source: 'apple', kinds: [{ ...kind('steps_window', 1, 30), first_day: '2024-03-02', days_in_all: 410 }, { ...kind('body_mass', 24 * 200, 0), first_day: '2025-01-05', days_in_all: 1 }] }] } }).health.latest()));
+    expect(block).toContain('Body data on hand this month: steps (hourly; newest within hours, fresh; nearly every day; since 2024-03-02, on 410 days in all).');
+    expect(block).toContain('Older body data, none this month: body weight (per reading; newest before this month, expired; since 2025-01-05, on 1 day in all).');
+  });
+
   it('leaves out a kind or a source it does not know, and gives no inventory for an answer of another shape', () => {
     expect(toHealthInventory({ sources: [{ source: 'fitbit', kinds: [kind('steps_window', 1, 3)] }, { source: 'apple', kinds: [kind('blood_glucose', 1, 3)] }] }, clock)?.entries).toEqual([]);
     expect(toHealthInventory({ kinds: [] }, clock)).toBeNull();

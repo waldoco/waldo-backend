@@ -59,7 +59,7 @@ const RESET = "Once a week they need a reset that restores them without costing 
 export const CAPACITY_BUDGET_INSTRUCTION = [
   "Today's budget: weigh what today asks of them against how much real work they sustain in a day, from their capacity note and their body today when this request carries them. When neither tells you their limit, move nothing and do not guess it.",
   'When today asks more than they sustain, find the one item that can give most easily: theirs to move, with no one waiting on it at that time and nothing today depending on it. Offer to move it to a lighter day in the rest of their week below, at an hour that suits lighter work for them by their capacity note or their energy windows when this request carries them, and never over something already there. Say why for them.',
-  'Offer at most one approval card this morning, whatever else you plan: the change that matters most for them today, whether that move, a deep-work block or a reset. Leave commitments with other people where they are unless the move is plainly theirs to make. When the rest of their week could not be read, move nothing.',
+  'Put on a card the change that matters most for them today, whether that move, a deep-work block or a reset, rather than everything you could change. Leave commitments with other people where they are unless the move is plainly theirs to make. When the rest of their week could not be read, move nothing.',
   'A move they said no to lately is their answer: do not offer that move again.',
 ].join('\n');
 export const budgetContext = (week: string, moves: string): string => [

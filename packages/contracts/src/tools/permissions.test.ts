@@ -166,6 +166,7 @@ describe('toolName', () => {
       'set_health_baseline',
       'request_phone_sync',
       'read_mail_attachment',
+      'weigh_mail',
     ]);
   });
 
@@ -352,6 +353,7 @@ describe('TOOL_PERMISSIONS', () => {
         'rewrite_notes',
         'write_home_card',
         'whats_new_since',
+        'weigh_mail',
         'person_view',
         'device_day',
         'get_health_baselines',

@@ -146,9 +146,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   TOMORROW_TODAY?: string;
   // "1" has the planning Brief, with CAPACITY_PLAN on, move what can give on an overloaded day to a lighter day this week, on its one card. Off unless "1".
   CAPACITY_BUDGET?: string;
-  // "1" gives owner turns the behavior prompt's version 2: writing guidance per medium (chat, mail, documents) and how to
-  // stay ahead of the owner's day. Off unless "1".
-  WALDO_PROMPT_V2?: string;
   // "1": the progress watchdog checks running background jobs in the owner's alarm pass and its console read reports enabled.
   WALDO_WATCHDOG?: string;
   AUTONOMY_OWN_CALENDAR?: string;
@@ -325,7 +322,7 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" with MEMORY_OUTCOME_LEARNING: that pass also reads the owner's Recovery and Form zone words around each of Waldo's own outcomes.
   MEMORY_BODY_PATTERNS?: string;
   MEMORY_VALIDITY?: string;
-  // "1": an owner turn also recalls notes learned from mail and calendar, shown as not the owner's words; a turn that recalls one is marked as carrying outside content (memory/claims.ts withOutsideNotes).
+  // "1": the nightly pass may merge and rewrite notes (memory/claims.ts withOutsideNotes). Every store recalls notes learned from mail and calendar, labelled.
   MEMORY_OUTSIDE_NOTES?: string;
   MEMORY_CLAIM_CONTROLS?: string;
   MEMORY_USED_SHOWN?: string;
