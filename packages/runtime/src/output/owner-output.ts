@@ -1,3 +1,5 @@
+import type { TurnEvent } from '@waldo/contracts';
+import { ingressSpan } from '../observability/spans';
 import { APP_CONTRACT_HEADER } from '../../../contracts/src/app/core';
 import { appActivityUndoRequestV1Schema } from '../../../contracts/src/app/activity';
 import { appCardReplyRequestV1Schema, appQuestionAnswerRequestV1Schema } from '../../../contracts/src/app/cards';
@@ -32,6 +34,8 @@ export type OwnerOutputHost = Readonly<{
   // The loop reads told-today each run; an answer or reply wakes it so it runs with the owner's words.
   wakeLoop(): void;
   now(): number;
+  // The turn log: each fact appended is an ingress span on it (observability/spans.ts).
+  log?(entry: TurnEvent): void;
   // Puts the one coalesced silent push in the owner's job table (schedule) at its due time; its run calls flushPush.
   schedulePush(at: number): Promise<void>;
   // The stores the screen routes read (job book, claims, skills, onboarding inbox).
@@ -109,6 +113,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     observed(inbox: InboxPort): InboxPort {
       return { ...inbox, append(input) {
         const result = inbox.append(input);
+        host.log?.(ingressSpan(input, result, host.now()));
         // New body data makes the app's health and Form views stale.
         if (result.state === 'inserted' && input.body.kind === 'health_landed') host.ctx.waitUntil(requestSync(['health', 'form']).catch(() => undefined));
         if (result.state === 'inserted' && input.body.kind === 'reaction') {
