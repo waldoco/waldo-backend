@@ -117,8 +117,11 @@ describe('ONE_LOOP console lines', () => {
   };
   it('a successful run prints one run_end line with its composer phases, and no hop that succeeded', async () => {
     const lines = await printed('one-loop-console-ok', false);
-    const run = lines.filter(line => String(line.trace).startsWith('loop_'));
+    // Besides run_end, a run prints its loop_run_start line and one model_served line per model call; neither is a hop.
+    const run = lines.filter(line => String(line.trace).startsWith('loop_') && line.hop !== undefined);
     expect(run.map(line => line.hop)).toEqual(['run_end']);
+    expect(lines.filter(line => line.event === 'loop_run_start')).toEqual([expect.objectContaining({ trace: run[0]!.trace, held: null })]);
+    expect(lines.filter(line => line.event === 'model_served').length).toBeGreaterThan(0);
     expect(Object.keys(run[0]!.composer_phase as object).length).toBeGreaterThan(0);
     expect(lines.filter(line => line.ok === true && line.hop !== 'run_end' && line.hop !== undefined && 'trace' in line && line.hop !== 'alarm')).toEqual([]);
     expect(lines.some(line => line.hop === 'alarm' && line.code === 'nothing_due')).toBe(false);
