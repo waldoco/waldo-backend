@@ -85,6 +85,11 @@ async function withGoogle<T extends object>(google: GoogleAccess, feature: Googl
     if (error instanceof GoogleError && error.status === 403 && error.reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT') return authFailed('scope_missing', feature);
     if (error instanceof GoogleError && error.status === 403) return { ok: false, code: 'rejected', error: `Google refused the request (403${error.reason === 'SERVICE_DISABLED' ? ', the API is disabled for this project' : ''}): ${error.message}`, source_taint: 'external' };
     if (error instanceof GoogleError && error.status === 401) return authFailed('reauth_needed', feature);
+    // Google's own 404 (the client words it "google 404: ...") means the item is gone or never existed for this account.
+    // Any other 404 is the connector proxy answering for itself (not configured, an operation it predates): no retry helps.
+    if (error instanceof GoogleError && error.status === 404) return error.message.startsWith('google 404:')
+      ? { ok: false, code: 'not_found', error: 'Google has no such item for this account: it was deleted, or the id is not one this account can see.', fix: 'Do not retry this id. Find the item again by search or a fresh list, or tell the owner it is gone.', source_taint: 'external' }
+      : { ok: false, code: 'rejected', error: "This Waldo's Google connector could not serve the read.", fix: 'Retrying fails the same way. Tell the owner this read could not be made.', source_taint: 'external' };
     // An answer that fails its schema fails the same way on every retry until one side is redeployed, so it is refused.
     // The model hears fixed words: the parse error names fields, never what the owner needs to hear.
     if (error instanceof UnreadableAnswer) return { ok: false, code: 'rejected', error: UNREADABLE_ANSWER, source_taint: 'external' };

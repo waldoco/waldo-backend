@@ -1,11 +1,15 @@
-import {afterEach,beforeAll,afterAll,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,afterAll,expect,it,vi} from 'vitest';
 import {routerSignature} from '../src/identity/owner-directory';
 let serve:(request:Request)=>Promise<Response>;
 const cfg:Record<string,string>={SUPABASE_URL:'https://db.invalid',SUPABASE_SERVICE_ROLE_KEY:'fictional-service',WALDO_ROUTER_HMAC_SECRET:'fictional-router',GOOGLE_CLIENT_ID:'fictional-client',GOOGLE_CLIENT_SECRET:'fictional-secret'};
-beforeAll(async()=>{
+// A fresh edge isolate: the proxy keeps access tokens for its isolate, so each test, and each case that needs Google's
+// token endpoint to answer, starts with none.
+const freshEdge=async()=>{
+ vi.resetModules();
  vi.stubGlobal('Deno',{env:{get:(name:string)=>cfg[name]},serve:(handler:typeof serve)=>{serve=handler;}});
  await import('../../../supabase/functions/connector-proxy/index.ts');
-});
+};
+beforeEach(freshEdge);
 afterEach(()=>{vi.restoreAllMocks();});
 afterAll(()=>{vi.unstubAllGlobals();});
 const request=async(body:unknown,at=Math.floor(Date.now()/1000))=>{
@@ -73,7 +77,7 @@ it('draft and every calendar mutation claim before dispatch and settled replay n
   ['createTask',['list-a',{title:'fixture'}]],
   ['patchTask',['list-a','task-one',{title:'renamed'},'"v1"']],
  ] as const){
-  const f=fixture();const input={...body,method,args,intent_id:`approval:${method}`};
+  await freshEdge();const f=fixture();const input={...body,method,args,intent_id:`approval:${method}`};
   const first=await(await serve(await request(input))).json();expect(first).toHaveProperty('data');
   expect(await(await serve(await request(input))).json()).toEqual(first);expect(f.effects()).toBe(1);expect(f.hops.indexOf('proxy_idem_claim')).toBeLessThan(f.hops.indexOf('token'));
  }
@@ -208,7 +212,7 @@ it('real dispatcher and signed googleProxy reach non-storing Edge metadata dispa
 });
 it('RPC, malformed provider JSON and OAuth errors never retain private provider content',async()=>{
  for(const mode of ['rpc','malformed','oauth'] as const){
-  const f=fixture();f.scope(['https://www.googleapis.com/auth/drive.readonly']);const canary='PRIVATE_METADATA_CANARY_726';const provider=fetch;const healthBodies:string[]=[];
+  await freshEdge();const f=fixture();f.scope(['https://www.googleapis.com/auth/drive.readonly']);const canary='PRIVATE_METADATA_CANARY_726';const provider=fetch;const healthBodies:string[]=[];
   if(mode==='oauth')f.healthFail();
   vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
    const url=String(input);if(url.endsWith('/proxy_health'))healthBodies.push(String(init?.body??''));
@@ -312,7 +316,7 @@ const refreshCases = [
 ];
 it.each(['native','Drive','MCP'])('%s signed read classifies real refresh failures and recovers on the same grant', async lane => {
  for(const c of refreshCases){
-  const f=fixture();f.scope(['https://www.googleapis.com/auth/drive.readonly','https://www.googleapis.com/auth/calendar.events']);const provider=fetch;let failing=true;const health:unknown[]=[];const connections:string[]=[];const refreshBodies:string[]=[];
+  await freshEdge();const f=fixture();f.scope(['https://www.googleapis.com/auth/drive.readonly','https://www.googleapis.com/auth/calendar.events']);const provider=fetch;let failing=true;const health:unknown[]=[];const connections:string[]=[];const refreshBodies:string[]=[];
   vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
    const url=String(input);
    if(url.endsWith('/proxy_access'))connections.push(JSON.parse(String(init?.body)).p_connection);
@@ -533,4 +537,11 @@ it('an unsigned or connection-less revoke never reaches Google',async()=>{
  expect(await(await serve(new Request('https://edge.invalid',{method:'POST',body:JSON.stringify(revokeBody)}))).json()).toEqual({error:{status:401,message:'unsigned proxy call'}});
  expect(await(await serve(await request({do_name:'owner',op:'revoke'}))).json()).toMatchObject({error:{message:'unknown operation'}});
  expect(w.asked).toEqual([]);expect(w.hops).toEqual([]);
+});
+it('signed reads on one grant share one access token, and every read still checks the grant',async()=>{
+ const f=fixture();f.scope(['https://www.googleapis.com/auth/calendar.events']);
+ const read={do_name:'owner',op:'call',connection:'conn',method:'event',args:['event-one']};
+ for(let call=0;call<3;call++)expect(await(await serve(await request(read))).json()).toHaveProperty('data');
+ expect(f.hops.filter(hop=>hop==='token')).toHaveLength(1);
+ expect(f.hops.filter(hop=>hop==='proxy_access')).toHaveLength(3);
 });
