@@ -1,5 +1,4 @@
 import type { InboxFact } from '@waldo/contracts';
-import { NIGHTLY_SOURCES_CHUNK_CHARS } from '../channels/nightly-sources';
 import { localIso } from '../channels/reminders';
 import type { InboxPort } from '../inbox/store';
 import type { JobBook, JobRow } from '../tasks/jobs';
@@ -24,6 +23,8 @@ const DEADLINE_MS = 30 * 60_000;
 const MAX_ROUNDS = 12;
 const DAY_MS = 24 * 60 * 60_000;
 const PAGE = 200;
+// The characters of fact lines one job reads; whole facts only, so a first fact over it still goes alone.
+const CHUNK_CHARS = 40_000;
 // A chunk scans at most this many facts, so a long stretch of other kinds (device, weather) moves the mark in bounded steps.
 const SCAN_MAX = 2_000;
 const FACT = 'fact:';
@@ -81,7 +82,7 @@ export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesS
       const backfill = fact.trace_id !== null && deps.inbox.tracedBy('onboarding', fact.trace_id);
       if (isSource(fact) && !backfill) {
         const text = line(fact, deps.timezone);
-        if (chunk.length && size + text.length + 1 > NIGHTLY_SOURCES_CHUNK_CHARS) { full = true; break; }
+        if (chunk.length && size + text.length + 1 > CHUNK_CHARS) { full = true; break; }
         if (!deps.heldText(text)) { chunk.push(fact.seq); size += text.length + 1; }
       }
       cursor = fact.seq;

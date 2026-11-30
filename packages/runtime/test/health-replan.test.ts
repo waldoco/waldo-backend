@@ -1,45 +1,14 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import type { CalendarChange, CalendarListItem, FreeBusyResult } from '../src/connectors/google';
+import type { CalendarListItem, FreeBusyResult } from '../src/connectors/google';
 import { calendarDemand, forgetDemandDay, type DemandClient } from '../src/health/calendar-demand';
 import { HEALTH_RECOMPUTE_WINDOW_MS, healthRecompute } from '../src/health/recompute';
-import { touchesDay, type Change } from '../src/channels/update-cards';
-import { calendarPromptProjection } from '../src/connectors/google';
 
-// A calendar change re-plans the owner's day through the recompute it asks for. These are its parts: which change can
-// move the owner's today, the consent and row it needs before asking, and the cached busy minutes it drops.
+// A calendar change re-plans the owner's day through the recompute it asks for. These are its parts: the consent and row
+// it needs before asking, and the cached busy minutes it drops.
 const TZ = 'Asia/Kolkata';
 const NOW = Date.parse('2026-10-21T05:30:00Z'); // 11:00 in Kolkata
-const change = (over: Partial<CalendarChange>): Change => {
-  const { status = 'confirmed', created = '2026-10-21T05:29:00Z', ...event } = { id: 'e1', title: 'Board prep', start: '2026-10-21T14:00:00+05:30', end: '2026-10-21T15:00:00+05:30', all_day: false, ...over } as CalendarChange;
-  return { source: 'calendar', kind: status === 'cancelled' ? 'cancelled' : 'added', detail: JSON.stringify(calendarPromptProjection(event)) };
-};
-
-describe('a calendar change that can move the owner\'s today', () => {
-  it('is one that overlaps the owner-local day, timed or all-day, and one Google gave no times for', () => {
-    expect(touchesDay(change({}), '2026-10-21', TZ)).toBe(true);
-    // 23:30 on the 21st in Kolkata is 18:00 UTC; the next morning is not today.
-    expect(touchesDay(change({ start: '2026-10-21T18:00:00Z', end: '2026-10-21T18:45:00Z' }), '2026-10-21', TZ)).toBe(true);
-    expect(touchesDay(change({ start: '2026-10-22T09:00:00+05:30', end: '2026-10-22T10:00:00+05:30' }), '2026-10-21', TZ)).toBe(false);
-    // One that runs past midnight into today counts.
-    expect(touchesDay(change({ start: '2026-10-20T23:00:00+05:30', end: '2026-10-21T01:00:00+05:30' }), '2026-10-21', TZ)).toBe(true);
-    expect(touchesDay(change({ start: '2026-10-21', end: '2026-10-22', all_day: true }), '2026-10-21', TZ)).toBe(true);
-    expect(touchesDay(change({ start: '2026-10-22', end: '2026-10-23', all_day: true }), '2026-10-21', TZ)).toBe(false);
-    // Google's all-day end is the day after the last one: yesterday's all-day event ends "today" and is not today's.
-    expect(touchesDay(change({ start: '2026-10-20', end: '2026-10-21', all_day: true }), '2026-10-21', TZ)).toBe(false);
-    expect(touchesDay(change({ start: '2026-10-19', end: '2026-10-23', all_day: true }), '2026-10-21', TZ)).toBe(true);
-    // A cancelled event comes back without times, so it may have been today's.
-    expect(touchesDay(change({ status: 'cancelled', start: '', end: '', all_day: true }), '2026-10-21', TZ)).toBe(true);
-    expect(touchesDay({ source: 'mail', kind: 'new', detail: '{}' }, '2026-10-21', TZ)).toBe(false);
-  });
-
-  it('is read in the owner\'s zone across a DST change', () => {
-    // 2026-11-01 in New York runs 04:00Z to 05:00Z the next day (25 hours): 04:30Z on the 2nd is still the 1st.
-    expect(touchesDay(change({ start: '2026-11-02T04:30:00Z', end: '2026-11-02T04:50:00Z' }), '2026-11-01', 'America/New_York')).toBe(true);
-    expect(touchesDay(change({ start: '2026-11-02T05:00:00Z', end: '2026-11-02T05:30:00Z' }), '2026-11-01', 'America/New_York')).toBe(false);
-  });
-});
 
 describe('the recompute a calendar change asks for', () => {
   const setup = (scores: unknown | (() => Promise<unknown>), now = NOW) => {

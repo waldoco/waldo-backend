@@ -65,7 +65,7 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   MEMORY_SEMANTIC_RECALL: mapped("'1' runs the trials with semantic recall on, over the run's embedder"),
 
   WALDO_STREAM_REPLIES: gap('the trial calls respond directly and shows no streamed draft; streaming changes delivery, not the words [inference]'),
-  WALDO_DAY_STATE: gap('the update sweep and its apply turn are not run in a trial'),
+  WALDO_DAY_STATE: gap('the day-card gate it holds is not run in a trial'),
   PROACTIVE_GATE: gap('the owner\'s interruption limits act on the update sweep and health trigger, which a trial does not run'),
   PROACTIVE_URGENT_PER_DAY: gap('the default urgent allowance past that budget; no trial runs an unasked message'),
   PROACTIVE_OVER_TELEGRAM: gap('where unasked messages go for an owner still linked on Telegram; no trial runs an unasked message or a Telegram owner'),

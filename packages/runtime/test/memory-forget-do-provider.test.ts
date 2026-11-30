@@ -540,6 +540,14 @@ const MAIL_U = 'Invoice question from the vendor, unrelated and due tomorrow';
 
 const mailM = (i: number, detail: string) => ({source:'mail' as const,kind:'new' as const,source_ref:`mail:review-${i}`,source_message_id:`msg-mail:review-${i}`,detail});
 
+const observe = (sql: SqlStorage, source_ref: string, thread_id: string, at: number, message_id: string) => sql.exec('INSERT INTO observed_mail (source_ref, thread_id, observed_at, message_id) VALUES (?, ?, ?, ?)', source_ref, thread_id, at, message_id);
+
+// The mail detail each observed pointer still reads through its card, after any forget rewrote that card.
+const pointedMail = (sql: SqlStorage) => sql.exec<{ source_ref: string; detail: string }>(`SELECT m.source_ref, json_extract(j.value, '$.detail') AS detail
+  FROM observed_mail m JOIN update_cards c ON c.id = m.update_id, json_each(c.changes) j
+  WHERE m.judged = 0 AND json_extract(j.value, '$.source_ref') = m.source_ref AND json_extract(j.value, '$.source_message_id') = m.message_id
+  ORDER BY m.observed_at LIMIT 3`).toArray();
+
 it.each(['decoy','mixed','consumers','literal'] as const)('MAIL-FIXTURE %s', async kind => {
  const label = `mail-fixture-${kind}`;
 
@@ -547,14 +555,14 @@ it.each(['decoy','mixed','consumers','literal'] as const)('MAIL-FIXTURE %s', asy
   const sql = state.storage.sql; const updates = updateBook(sql);
   const changes = kind === 'decoy' ? [mailM(0,MAIL_D)] : kind === 'literal' ? [mailM(0,MAIL_T),mailM(1,MAIL_U)] : [mailM(0,MAIL_T.slice(0,46)),mailM(1,MAIL_T.slice(46)),mailM(2,MAIL_U)];
   const summary = 'Invoice summary unrelated to the secret';
-  changes.forEach((c,i) => updates.observeMail(c.source_ref,`thread-${i}`,i,c.source_message_id));
+  changes.forEach((c,i) => observe(sql,c.source_ref,`thread-${i}`,i,c.source_message_id));
   const id = updates.record('d',1,changes,summary);
   const loops = loopBook(sql,{newId:()=> String(Math.random()),now:()=>1});
   changes.forEach(c=>loops.open({title:MAIL_U,due:'2026-10-05T00:00',source_ref:c.source_ref}));
   claimStore(sql).purge([],new Date().toISOString(),[MAIL_T]);
   const row = sql.exec<{changes:string;text:string;pushed:number;folded:number}>('SELECT changes,text,pushed,folded FROM update_cards WHERE id = ?',id).one();
   const after = JSON.parse(row.changes);
-  const pending = updates.pendingMail(); const due = loops.reviewDue('2026-10-06T00:00');
+  const pending = pointedMail(sql); const due = loops.reviewDue('2026-10-06T00:00');
   console.log('MAIL-EVIDENCE',kind,JSON.stringify({row,pending,due}));
   expect(row.changes).not.toContain('COBALT');
   if(kind==='decoy') expect(JSON.parse(row.changes)[0]).toMatchObject({source:'mail',kind:'new',detail:'[forgotten]'});
@@ -569,13 +577,13 @@ it('REVIEW798 mixed matching card still erases unrelated sibling and summary', a
  await runInDurableObject(stub(label),(_instance,state)=> {
   const sql=state.storage.sql;const updates=updateBook(sql);
   const sibling=mailM(2,MAIL_U); const summary='Invoice summary unrelated to the secret';
-  updates.observeMail(sibling.source_ref,'thread-2',1,sibling.source_message_id);
+  observe(sql,sibling.source_ref,'thread-2',1,sibling.source_message_id);
   updates.record('d',1,[{detail:MAIL_T.slice(0,20)},{detail:MAIL_T.slice(20)},sibling] as any,summary);
   const store=claimStore(sql); expect(store.forgetSources(MAIL_T,true).incomplete).toBe(true);
   console.log('REVIEW798-HELDROWS',heldRowShapes(sql,'update_cards',[{topic:MAIL_T,state:'pending'}],5,t=>store.forgetSources(t,true)));
   store.purge([],new Date().toISOString(),[MAIL_T]);
   const row=sql.exec<{changes:string;text:string}>('SELECT changes,text FROM update_cards').one();
-  console.log('REVIEW798-COLLATERAL',JSON.stringify({row,pending:updates.pendingMail()})); state.storage.deleteAlarm();
+  console.log('REVIEW798-COLLATERAL',JSON.stringify({row,pending:pointedMail(sql)})); state.storage.deleteAlarm();
   expect(JSON.parse(row.changes).at(-1)).toEqual(sibling); expect(row.text).toBe(summary);
  });
 });

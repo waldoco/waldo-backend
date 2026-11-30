@@ -2,17 +2,19 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { loopBook, loopsSection } from '../src/channels/loops';
-import { updateBook, type UpdateBook } from '../src/channels/update-cards';
+import { updateBook } from '../src/channels/update-cards';
 import type { GoogleClient } from '../src/connectors/google';
-const observeMail = (book: UpdateBook, source_ref: string, thread_id: string, detail: string, at: number, message_id = source_ref) => {
-  book.observeMail(source_ref, thread_id, at, message_id);
+// A newer message on an observed thread replaces the pointer and detaches it from the old card, so the next record owns it.
+const observeMail = (sql: SqlStorage, source_ref: string, thread_id: string, detail: string, at: number, message_id = source_ref) => {
+  const book = updateBook(sql);
+  sql.exec('INSERT INTO observed_mail (source_ref, thread_id, observed_at, message_id) VALUES (?, ?, ?, ?) ON CONFLICT (source_ref) DO UPDATE SET observed_at = excluded.observed_at, message_id = excluded.message_id, judged = 0, update_id = NULL WHERE observed_mail.message_id != excluded.message_id AND observed_mail.observed_at <= excluded.observed_at', source_ref, thread_id, at, message_id);
   book.record('2026-10-03', at, [{ source: 'mail', kind: 'new', source_ref, source_message_id: message_id, detail }], null);
 };
 
 it('treats changed due times as a new occurrence and survives book reconstruction', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-follow-up-due-change')), (_instance, state) => {
     const sql = state.storage.sql;
-    observeMail(updateBook(sql), 'mail:thread', 'thread', '{"subject":"Deadline changed"}', 1);
+    observeMail(sql, 'mail:thread', 'thread', '{"subject":"Deadline changed"}', 1);
     let book = loopBook(sql, { now: () => 2, newId: () => '1' });
     const first = book.open({ title: 'Check review', due: '2026-10-03T10:00', source_ref: 'mail:thread' });
     book.claimReview({ loopId: first.id, due: first.due!, sourceRef: 'mail:thread', timezone: 'UTC', messageId: 'mail:thread' });
@@ -27,13 +29,12 @@ it('treats changed due times as a new occurrence and survives book reconstructio
 
 it('a newer message invalidates pending source text even with the same deadline', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-newer-evidence')), (_i, state) => {
-    const updates = updateBook(state.storage.sql);
     const loops = loopBook(state.storage.sql, { now: () => 3, newId: () => 'newer' });
-    observeMail(updates, 'mail:t1', 't1', '{"subject":"Review at 10"}', 1, 'm1');
+    observeMail(state.storage.sql, 'mail:t1', 't1', '{"subject":"Review at 10"}', 1, 'm1');
     const loop = loops.open({ title: 'Review', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
     const r = { loopId: loop.id, due: loop.due!, sourceRef: 'mail:t1', timezone: 'UTC', messageId: 'm1' };
     loops.claimReview(r);
-    observeMail(updates, 'mail:t1', 't1', '{"subject":"Cancelled"}', 2, 'm2');
+    observeMail(state.storage.sql, 'mail:t1', 't1', '{"subject":"Cancelled"}', 2, 'm2');
     expect(loops.reviewEligible(r, 'UTC')).toBe(false);
     expect(loops.reviewDue('2026-10-03T10:00')[0]?.source_detail).toContain('Cancelled');
     expect(loops.reviewEligible({ ...r, messageId: 'm2' }, 'Asia/Kolkata')).toBe(false);
@@ -76,18 +77,16 @@ it('keeps per-owner observations isolated and cannot fabricate a source in anoth
   });
 });
 
-it('stores observation pointers only and expires unattached pointers after seven days', async () => {
+it('stores observation pointers only and marks a pointer attached while its loop is open', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-pointer-retention')), (_i, state) => {
-    const updates = updateBook(state.storage.sql);
     const loops = loopBook(state.storage.sql, { now: () => 2, newId: () => 'retention' });
-    observeMail(updates, 'mail:t1', 't1', '{"subject":"Synthetic source"}', 1, 'm1');
+    observeMail(state.storage.sql, 'mail:t1', 't1', '{"subject":"Synthetic source"}', 1, 'm1');
     expect(state.storage.sql.exec<{ name: string }>('PRAGMA table_info(observed_mail)').toArray().map(c => c.name)).not.toContain('detail');
+    const attached = () => state.storage.sql.exec<{ attached: number }>('SELECT attached FROM observed_mail WHERE source_ref = ?', 'mail:t1').one().attached;
     const loop = loops.open({ title: 'Check source', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
-    updates.pruneMail(8 * 86_400_000);
-    expect(state.storage.sql.exec('SELECT 1 FROM observed_mail').toArray()).toHaveLength(1);
+    expect(attached()).toBe(1);
     loops.close(loop.id, 'done');
-    updates.pruneMail(8 * 86_400_000);
-    expect(state.storage.sql.exec('SELECT 1 FROM observed_mail').toArray()).toHaveLength(0);
+    expect(attached()).toBe(0);
     expect(state.storage.sql.exec('SELECT 1 FROM update_cards').toArray()).toHaveLength(1);
   });
 });
@@ -95,9 +94,8 @@ it('stores observation pointers only and expires unattached pointers after seven
 it.each(['done', 'dropped', 'deadline', 'timezone'])('suppresses frozen work invalidated before delivery: %s', async mode => {
   const { TelegramFinalOutbox } = await import('../src/channels/telegram-final-outbox');
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`mail-stale-${mode}`)), async (_i, state) => {
-    const updates = updateBook(state.storage.sql);
     const loops = loopBook(state.storage.sql, { now: () => 1, newId: () => mode });
-    observeMail(updates, 'mail:t1', 't1', '{"subject":"Review by 10"}', 1, 'm1');
+    observeMail(state.storage.sql, 'mail:t1', 't1', '{"subject":"Review by 10"}', 1, 'm1');
     const loop = loops.open({ title: 'Review', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
     const receipt = { loopId: loop.id, due: loop.due!, sourceRef: 'mail:t1', timezone: 'UTC', messageId: 'm1' };
     let now = 1;
@@ -117,9 +115,8 @@ it('retains a missing-result ACK as unknown and cannot safely re-arm it', async 
   const { createTelegramCaller } = await import('../src/channels/telegram-api');
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-missing-ack')), async (_i, state) => {
     let now = 1;
-    const updates = updateBook(state.storage.sql);
     const loops = loopBook(state.storage.sql, { now: () => now, newId: () => 'ack' });
-    observeMail(updates, 'mail:t1', 't1', '{"subject":"Review by 10"}', now, 'm1');
+    observeMail(state.storage.sql, 'mail:t1', 't1', '{"subject":"Review by 10"}', now, 'm1');
     const loop = loops.open({ title: 'Review', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
     const receipt = { loopId: loop.id, due: loop.due!, sourceRef: 'mail:t1', timezone: 'UTC', messageId: 'm1' };
     const outbox = new TelegramFinalOutbox(state.storage.kv, () => now);
@@ -142,9 +139,8 @@ it('atomically re-arms a known pre-send denial and its source claim across recon
   const { TelegramFinalOutbox } = await import('../src/channels/telegram-final-outbox');
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-atomic-rearm')), async (_i, state) => {
     let now = 1;
-    const updates = updateBook(state.storage.sql);
     let loops = loopBook(state.storage.sql, { now: () => now, newId: () => 'atomic' });
-    observeMail(updates, 'mail:t1', 't1', '{"subject":"Review by 10"}', now, 'm1');
+    observeMail(state.storage.sql, 'mail:t1', 't1', '{"subject":"Review by 10"}', now, 'm1');
     const loop = loops.open({ title: 'Review', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
     const receipt = { loopId: loop.id, due: loop.due!, sourceRef: 'mail:t1', timezone: 'UTC', messageId: 'm1' };
     let outbox = new TelegramFinalOutbox(state.storage.kv, () => now);
@@ -167,9 +163,8 @@ it('never re-arms a terminal intent whose payload expired', async () => {
   const { TelegramFinalOutbox } = await import('../src/channels/telegram-final-outbox');
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-expired-intent')), async (_i, state) => {
     let now = 1;
-    const updates = updateBook(state.storage.sql);
     const loops = loopBook(state.storage.sql, { now: () => now, newId: () => 'expired' });
-    observeMail(updates, 'mail:t1', 't1', '{"subject":"Review by 10"}', now, 'm1');
+    observeMail(state.storage.sql, 'mail:t1', 't1', '{"subject":"Review by 10"}', now, 'm1');
     const loop = loops.open({ title: 'Review', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
     const outbox = new TelegramFinalOutbox(state.storage.kv, () => now);
     await outbox.enqueue({ id: 'expired', trace: 'fixture', payload: { chat_id: 7, text: 'Have you handled this?' }, ownerSubject: '7', doName: 'owner-7', mailFollowup: { loopId: loop.id, due: '2026-10-03T10:00', sourceRef: 'mail:t1', timezone: 'UTC', messageId: 'm1' } });
@@ -216,7 +211,7 @@ it('forgotten text cancels a previously released unsent occurrence even when its
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-forget-released')), async (_i, state) => {
     let now = 1;
     const loops = loopBook(state.storage.sql, { now: () => now, newId: () => 'forgot-released' });
-    observeMail(updateBook(state.storage.sql), 'mail:released', 'released', '{"subject":"Review"}', now, 'released-message');
+    observeMail(state.storage.sql, 'mail:released', 'released', '{"subject":"Review"}', now, 'released-message');
     const loop = loops.open({ title: 'Neutral review check', due: '2026-10-03T10:00', source_ref: 'mail:released' });
     const outbox = new TelegramFinalOutbox(state.storage.kv, () => now);
     await outbox.enqueue({ id: 'forgot-released', trace: 'fixture', payload: { chat_id: 7, text: 'synthetic forgotten source fact' }, ownerSubject: '7', doName: 'owner-7', mailFollowup: { loopId: loop.id, due: loop.due!, sourceRef: 'mail:released', timezone: 'UTC', messageId: 'released-message' } });
