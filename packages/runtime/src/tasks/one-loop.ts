@@ -2,6 +2,8 @@ import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-t
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
+import { deriveContextBudgetChars, MODEL_CONTEXT_SPECS, SANITISE_DESTINATION_POLICIES, type ModelName } from '@waldo/contracts';
+import { fitsPromptBudget } from '../prompt/fit-prompt';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
 import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
@@ -15,6 +17,10 @@ import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 // lease), the owner's own quiet hours (a message held until they end, never dropped), and a loop breaker on timers.
 
 export const INBOX_PAGE = 50;
+// The job-prompt seam (owner-turn) cuts the middle of any job text over half the model's context budget. The run sizes its
+// page under the smallest such cap of any model, so new facts are paged, never cut.
+export const RUN_CONTEXT_CAP = Math.floor(Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as ModelName[])
+  .map(model => deriveContextBudgetChars(model, SANITISE_DESTINATION_POLICIES.internal_context.max_chars))) / 2);
 // A loop run's trace starts with this, and a task the run starts carries that trace as its origin (tasks/brain.ts).
 export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
@@ -94,15 +100,19 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (quietBefore !== null) { await deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
   const got = deps.lease.acquire('wake', trace);
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
-  const facts = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
-  const cursor = facts.facts.at(-1)?.id ?? deps.lease.cursor();
-  const text = runContextText({
+  const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
+  const base = {
     now: at, zone, localNow: deps.localNow(at), why: job.note,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
-    told: await deps.told.today(zone, at), facts: facts.facts, moreFacts: facts.next !== null,
+    told: await deps.told.today(zone, at),
     timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: deps.inventory(),
-  });
-  const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: facts.facts.length, fact_ids: facts.facts.map(fact => fact.id), ingress_traces: facts.facts.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
+  };
+  const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
+    nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
+  let shown = page.facts, text = contextFor(shown);
+  while (shown.length > 0 && !fitsPromptBudget(text, RUN_CONTEXT_CAP)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
+  const cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
   // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
   // the alarm. A fenced run is placed again shortly instead.
   const failed = async (error: unknown, made: readonly string[] = deps.madeLines?.(trace) ?? []): Promise<OutcomeRow['outcome']> => {

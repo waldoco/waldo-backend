@@ -118,6 +118,7 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   PEOPLE_MAP: gap('the trial memory holds no people; test/people-map.test.ts measures the store, the reads and forgetting a person; staging has it on'),
   SCREEN_TIME: gap('the world serves no screen time and the trial offers no get_screen_time; staging has it on'),
   DEVICE_PLACE: gap('the world serves no device place and the trial offers no get_device_context; staging has it on'),
+  ONE_LOOP: gap('turns the one loop on for every staging run; the nightly trial does not set it, so its runs can differ from staging until the collapse removes the switch'),
   PHONE_CONTEXT: inert('the app routes for contacts and location and the consent page; off in staging, and no model turn reads it'),
   DEVICE_CALENDAR: gap('the world serves no phone calendar and the trial offers no query_phone_calendar; staging has it on'),
   CALENDAR_COVERAGE: gap('the coverage facts read Google calendars over two weeks and the phone calendar, which a trial world does not serve; no case judges the coverage question yet'),

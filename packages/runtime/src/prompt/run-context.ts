@@ -16,7 +16,9 @@ export type RunContextInput = Readonly<{
   why: string;
   goals: string; notes: string; lifeSummary: string;
   told: readonly ToldEntry[];
-  facts: readonly InboxFact[]; moreFacts: boolean;
+  facts: readonly InboxFact[];
+  // Where the shown page ended when more facts wait; null when this run shows every new fact.
+  nextCursor: string | null;
   timers: readonly LoopJob[];
   standingFacts: readonly string[];
   inventory: readonly InventoryLine[];
@@ -51,7 +53,7 @@ export const runContextText = (input: RunContextInput): string => {
     `Your notes:\n${input.notes || '- none'}`,
     input.lifeSummary,
     `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
-    `New since the last run:\n${facts}${input.moreFacts ? '\n- (more facts wait: read_inbox reads the next page)' : ''}`,
+    `New since the last run:\n${facts}${input.nextCursor !== null ? `\n- (more facts wait: call whats_new_since with cursor ${input.nextCursor} to read them now; any you leave come back on the next run)` : ''}`,
     `Timers:\n${timers}`,
     `What exists:\n${input.inventory.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}`,
     OUTCOME_INSTRUCTION,

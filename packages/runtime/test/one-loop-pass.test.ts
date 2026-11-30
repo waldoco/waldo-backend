@@ -7,7 +7,9 @@ import { productionDeps } from '../src/seams/deps';
 import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
-import { quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
+import { toolNameSchema } from '@waldo/contracts';
+import { fitsPromptBudget } from '../src/prompt/fit-prompt';
+import { INBOX_PAGE, RUN_CONTEXT_CAP, quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { readOutcome } from '../src/tasks/outcome';
 import { runLease } from '../src/tasks/run-lease';
 
@@ -80,6 +82,42 @@ describe('loop jobs in the schedule table', () => {
       expect(jobs.complete('baseline:brief:2026-11-30')).toBe(true);
       now += 60_000;
       expect(await jobs.move('baseline:brief:2026-11-30', now, 'model')).toBe(false);
+    });
+  });
+});
+
+describe('one loop pass: a long backlog pages, never drops', () => {
+  it('names a real paging tool with the cursor where the page ended', async () => {
+    await inObject('page-1', async (sql, storage) => {
+      const h = harness(sql, storage, () => '{"outcome":"silent","reason":"nothing to say"}');
+      for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i}` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      const prompt = h.prompts[0]!;
+      const named = /call (\w+) with cursor (\w+)/.exec(prompt);
+      expect(named, 'the run says how to read the rest').not.toBeNull();
+      expect(toolNameSchema.safeParse(named![1]).success, `${named![1]} is a tool in the catalogue`).toBe(true);
+      expect(named![2]).toBe(`f${INBOX_PAGE}`);
+      expect(h.deps.lease.cursor()).toBe(`f${INBOX_PAGE}`);
+    });
+  });
+  it('shrinks a page over the job-prompt budget instead of letting the middle be cut', async () => {
+    await inObject('page-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => '{"outcome":"silent","reason":"nothing to say"}');
+      const wide = 'x'.repeat(Math.ceil(RUN_CONTEXT_CAP / 20));
+      for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} ${wide}` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      const prompt = h.prompts[0]!;
+      expect(fitsPromptBudget(prompt, RUN_CONTEXT_CAP)).toBe(true);
+      const shown = [...prompt.matchAll(/mail (\d+) x/g)].map(match => Number(match[1]));
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown.length).toBeLessThan(INBOX_PAGE);
+      // Every fact is either in this run or after the cursor it names, and the lease moves only past what was shown.
+      expect(shown).toEqual(Array.from({ length: shown.length }, (_, i) => i + 1));
+      expect(prompt).toContain(`cursor f${shown.length}`);
+      expect(h.deps.lease.cursor()).toBe(`f${shown.length}`);
+      expect(h.rows[0]!.facts).toBe(shown.length);
     });
   });
 });
