@@ -1,0 +1,47 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { forgetMemoryFiles, memoryFiles, ownerEdit, writeAsWaldo } from '../src/memory/memory-files';
+
+// memory_files: Waldo's four files keep every revision, so a forget has to reach the history, not only the file the next
+// run reads. A forget strips every line that carries the topic from every revision, the owner's lines included (a forget
+// wins over a kept line), records one 'forget' revision that names no topic, and leaves a word that only contains it alone.
+// Erase drops the table with everything else in the owner object. Synthetic owner text throughout.
+const AT = Date.parse('2026-11-30T09:00:00Z');
+const BIG = 10_000;
+const seed = (sql: SqlStorage) => {
+  const files = memoryFiles(sql);
+  writeAsWaldo(files, { name: 'constellation', read_revision: 0, content: 'Ann Varga: the landlord, writes about the lease.\nThe annual review is in March.', reason: 'Ann wrote twice this week', run_id: 'run-1', at: AT, budgetTokens: BIG, outside: false });
+  ownerEdit(files, { name: 'constellation', read_revision: 1, content: 'Ann Varga: the landlord, writes about the lease.\nThe annual review is in March.\nAnn prefers calls.', at: AT + 1 });
+  writeAsWaldo(files, { name: 'notes', read_revision: 0, content: 'Watching the gym booking.', reason: 'r', run_id: null, at: AT, budgetTokens: BIG, outside: false });
+  return files;
+};
+
+describe('a forget reaches every revision of the memory files', () => {
+  it('strips the carrying lines from every revision, owner lines included, and records a forget revision with no topic', () =>
+    runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('mf-forget')), async (_i, state) => {
+      const sql = state.storage.sql;
+      const files = seed(sql);
+      expect(forgetMemoryFiles(sql, ['the dentist'], AT + 5)).toBe(0);
+      expect(files.read('constellation').revision).toBe(2);
+
+      expect(forgetMemoryFiles(sql, ['Ann'], AT + 5)).toBe(0);
+      expect(JSON.stringify(sql.exec('SELECT * FROM memory_files').toArray())).not.toMatch(/\bAnn\b/);
+      const current = files.read('constellation');
+      expect(current).toMatchObject({ revision: 3, written_by: 'forget', lines: [{ text: 'The annual review is in March.', by: 'waldo' }] });
+      expect(current.reason).not.toMatch(/Ann/);
+      expect(files.read('constellation', 1).lines.map(line => line.text)).toEqual(['The annual review is in March.']);
+      // A file the forget does not touch keeps its revisions as they were.
+      expect(files.read('notes')).toMatchObject({ revision: 1, written_by: 'waldo' });
+      // The next write after a forget reads the forget revision like any other.
+      expect(writeAsWaldo(files, { name: 'constellation', read_revision: 3, content: 'The annual review is in March.\nSam joins the review.', reason: 'r', run_id: null, at: AT + 6, budgetTokens: BIG, outside: false })).toMatchObject({ ok: true, file: { revision: 4 } });
+    }));
+
+  it('erase reaches the revisions: deleteAll leaves no memory file behind', () =>
+    runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('mf-erase')), async (_i, state) => {
+      seed(state.storage.sql);
+      await state.storage.deleteAll();
+      expect(memoryFiles(state.storage.sql).read('constellation')).toMatchObject({ revision: 0, lines: [] });
+      expect(state.storage.sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE name = 'memory_files'").one().n).toBe(0);
+    }));
+});
