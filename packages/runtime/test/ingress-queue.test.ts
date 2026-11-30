@@ -29,8 +29,50 @@ describe('ingress queue', () => {
     expect(lines).toEqual(expect.arrayContaining([
       { event: 'ingress_delivered', trace_id: 'trace-0001', source: 'gcal', attempts: 1 },
       { event: 'ingress_malformed', trace_id: null, source: null, attempts: 1 },
-      { event: 'ingress_retry', trace_id: 'trace-0002', source: 'gcal', attempts: 2 },
-      { event: 'ingress_dead_letter', trace_id: 'trace-0003', source: 'gcal', attempts: 6 },
+      { event: 'ingress_retry', trace_id: 'trace-0002', source: 'gcal', attempts: 2, cause: 'other', error_name: 'Error', do_name: 'o2' },
+      { event: 'ingress_dead_letter', trace_id: 'trace-0003', source: 'gcal', attempts: 6, cause: 'other', error_name: 'Error', do_name: 'o2' },
     ]));
+  });
+
+  it('names why a delivery failed with a closed code and never the error text', async () => {
+    const good = { v: 1, trace_id: 'trace-0004', do_name: 'o3', source: 'gmail', dedupe_key: 'k', received_at: 1, payload: {} };
+    const cases: [string, string][] = [
+      ['google 401: Request had invalid authentication credentials for someone@example.com', 'google_auth'],
+      ['google token failed: invalid_grant', 'google_auth'],
+      ['google 403: Insufficient Permission', 'google_forbidden'],
+      ['google 429: Rate Limit Exceeded', 'google_rate'],
+      ['google 503: backend error', 'google_unavailable'],
+      ['invalid Gmail history response', 'provider_shape'],
+      ['no mail access for this connection', 'no_mail_access'],
+      ['ingress payload missing', 'spill_missing'],
+      ['owner object cannot take ingress yet', 'owner_unavailable'],
+      ['[\n  {\n    "code": "too_big",\n    "path": ["body", "subject"]', 'schema'],
+      ['SQLITE_CONSTRAINT: UNIQUE constraint failed: inbox_facts.dedupe_key', 'storage'],
+      ['no such table: inbox_search', 'storage'],
+      ["Cannot read properties of undefined (reading 'labelIds')", 'code'],
+      ['client.mailFactsPage is not a function', 'code'],
+      ['Network connection lost.', 'network'],
+      ['The operation was aborted due to timeout', 'network'],
+      ['fetch failed', 'network'],
+      ['something unexpected about a private subject line', 'other'],
+    ];
+    for (const [text, cause] of cases) {
+      const lines: unknown[] = [];
+      await consumeIngress({ messages: [message(good).m] }, async () => { throw new Error(text); }, line => lines.push(line), 5);
+      expect(lines).toEqual([{ event: 'ingress_retry', trace_id: 'trace-0004', source: 'gmail', attempts: 1, cause, error_name: 'Error', do_name: 'o3' }]);
+      expect(JSON.stringify(lines)).not.toContain('example.com');
+    }
+  });
+
+  it('names the error class from a closed list', async () => {
+    const good = { v: 1, trace_id: 'trace-0005', do_name: 'o4', source: 'gmail', dedupe_key: 'k', received_at: 1, payload: {} };
+    class ProviderOops extends Error { override name = 'ProviderOops'; }
+    const cases: [unknown, string][] = [[new TypeError('x'), 'TypeError'], [new RangeError('x'), 'RangeError'], [new SyntaxError('x'), 'SyntaxError'],
+      [Object.assign(new Error('x'), { name: 'ZodError' }), 'ZodError'], [new DOMException('x', 'TimeoutError'), 'DOMException'], [new ProviderOops('x'), 'other'], ['a string', 'other']];
+    for (const [thrown, name] of cases) {
+      const lines: Record<string, unknown>[] = [];
+      await consumeIngress({ messages: [message(good).m] }, async () => { throw thrown; }, line => lines.push(line), 5);
+      expect(lines[0]?.error_name).toBe(name);
+    }
   });
 });
