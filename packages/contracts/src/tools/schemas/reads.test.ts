@@ -657,6 +657,15 @@ describe('Calendar page receipts',()=>{
  });
 });
 
+describe('readDriveArgsSchema offset', () => {
+  it('takes a whole-number offset into a file\'s text, never a negative or fractional one', () => {
+    const content = { action: 'content', file_id: 'document_123456', connection_id: 'conn', expected_modified_time: '2026-10-03T10:00:00Z' };
+    expect(readDriveArgsSchema.safeParse({ ...content, offset: 40_000 }).success).toBe(true);
+    expect(readDriveArgsSchema.safeParse({ ...content, offset: -1 }).success).toBe(false);
+    expect(readDriveArgsSchema.safeParse({ ...content, offset: 1.5 }).success).toBe(false);
+  });
+});
+
 describe('readDriveArgsSchema page_token', () => {
   it('accepts an opaque Drive page token up to 2048 characters and refuses longer', () => {
     expect(readDriveArgsSchema.safeParse({ action: 'recent', page_token: 'a'.repeat(2048) }).success).toBe(true);

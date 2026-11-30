@@ -415,6 +415,8 @@ export const readDriveArgsSchema = z.strictObject({
   page_token: z.string().min(1).max(2048).optional(),
   connection_id: z.string().min(1).max(256).optional(),
   expected_modified_time: z.string().datetime({ offset: true }).optional(),
+  // content: where in the file's text to read from; the last read's next_offset.
+  offset: z.int().min(0).optional(),
 }).refine((a) => (a.action !== 'search' || a.name_contains !== undefined) && (a.action !== 'get' || a.file_id !== undefined) && (a.action !== 'content' || (a.file_id !== undefined && a.connection_id !== undefined && a.expected_modified_time !== undefined)), { message: 'search needs name_contains; get needs file_id; content needs file_id, connection_id and expected_modified_time from a current metadata read' });
 export type ReadDriveArgs = z.infer<typeof readDriveArgsSchema>;
 
