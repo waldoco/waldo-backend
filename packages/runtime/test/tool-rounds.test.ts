@@ -60,6 +60,18 @@ describe('tool rounds', () => {
     });
   });
 
+  it('points a cleared round at its stored copy, so a later turn reads it back instead of running the tool again', async () => {
+    await inStore('rounds-stored-copy', (store) => {
+      const receipt: RoundInput = { call: { call_id: 's1', name: 'search_communication', arguments: '{"query":"venue"}' }, source_taint: 'external',
+        output: JSON.stringify({ ok: true, data: { stored_output: 'to-0f0e0d0c-0b0a-4908-8706-050403020100', total_chars: 900_000, head: 'Venue options '.repeat(400) } }) };
+      store.write('reply-1', 'main', null, [receipt], 1_000);
+      const stub = roundsInView(['reply-1', 'a', 'b', 'c', 'd'], store.read(['reply-1']), 10).rounds.get('reply-1')![0]!;
+      expect(stub.output).toContain('stored_output=to-0f0e0d0c-0b0a-4908-8706-050403020100');
+      expect(stub.output).toMatch(/read_tool_output/);
+      expect(stub.output).not.toContain('Venue options');
+    });
+  });
+
   it('withholds any output that carries a health reading, whatever tool read it', async () => {
     await inStore('rounds-health-in-mail', (store) => {
       store.write('reply-1', 'main', null, [mail('c1', 'Your resting heart rate was 52 bpm at the clinic.')], 1_000);

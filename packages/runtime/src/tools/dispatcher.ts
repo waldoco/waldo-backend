@@ -395,7 +395,7 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
       ctx.runScope?.admit();
       const store = options.offload;
       const limit = readLimitMs(tool.data, options.toolDeadline);
-      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, text, ctx, store) } : {}) }), limit);
+      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, tool.data, text, ctx, store) } : {}) }), limit);
       if (settled === GIVEN_UP) return failDispatch(call.id, tool.data, readTimedOut(limit!), 'transient', 'timed_out');
       handlerResult = settled;
     }
@@ -1024,7 +1024,7 @@ const offloadResult = (
     };
   }
   const text = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
-  const stored = store.put(text, { call_id: callId });
+  const stored = store.put(text, { call_id: callId, tool });
   // A cut store still shows the view: it is built from the whole result, so it keeps every item's flags, and next says
   // what read_tool_output cannot reach.
   const inline = view === undefined ? undefined : guardedView(view, ctx);
@@ -1041,11 +1041,11 @@ const offloadResult = (
   };
 };
 
-const keepGuarded = (callId: string, text: string, ctx: ToolDispatcherContext, store: ToolOutputStore): Readonly<{ stored: StoredPut; text: string }> | null => {
+const keepGuarded = (callId: string, tool: ToolName, text: string, ctx: ToolDispatcherContext, store: ToolOutputStore): Readonly<{ stored: StoredPut; text: string }> | null => {
   const guarded = guardForOffload({ payload: text, destination: 'internal_context', canary_tokens: ctx.session?.canary_tokens ?? [], source_taint: 'external' });
   if (!guarded.ok) return null;
   const kept = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
-  return { stored: store.put(kept, { call_id: callId }), text: kept };
+  return { stored: store.put(kept, { call_id: callId, tool }), text: kept };
 };
 
 // null when the stored form is refused by the offload guard: then no part of the error is shown.

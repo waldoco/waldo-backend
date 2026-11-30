@@ -61,8 +61,8 @@ const getTasks = (fetcher: typeof fetch) => {
 const dispatch = (handler: ReturnType<typeof getTasks>, args: Record<string, unknown>, store = inMemoryToolOutputStore()) =>
   dispatchTool({ id: 'gt1', name: handler.name, args }, ctx, { handlers: [handler], offload: store }).then((result) => ({ result, store }));
 
-const storedJson = (store: ReturnType<typeof inMemoryToolOutputStore>, id: string) => {
-  const read = store.read(id, 0, 1_000_000)!;
+const storedJson = async (store: ReturnType<typeof inMemoryToolOutputStore>, id: string) => {
+  const read = (await store.read(id, 0, 1_000_000))!;
   expect(read.truncated).toBe(false);
   return JSON.parse(read.text) as { next_page_token: string | null; tasks: unknown[] };
 };
@@ -73,7 +73,7 @@ describe('offloaded Google pages with continuations', () => {
     const { result, store } = await dispatch(handler, { limit: 100 });
     expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output' } });
     if (!result.ok) return;
-    const page = storedJson(store, (result.data as { stored_output: string }).stored_output);
+    const page = await storedJson(store, (result.data as { stored_output: string }).stored_output);
     expect(page.tasks).toHaveLength(100);
     expect(page.next_page_token).toMatch(/^[a-z2-7]+\.[0-9a-f]{64}$/);
 
@@ -122,7 +122,7 @@ describe('offloaded Google pages with continuations', () => {
     const result = await dispatchTool({ id: 'qc1', name: 'query_calendar', args }, ctx, { handlers: [handler], offload: store });
     expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output' } });
     if (!result.ok) return;
-    const page = JSON.parse(store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000)!.text) as { next_page_token: string };
+    const page = JSON.parse((await store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000))!.text) as { next_page_token: string };
     const next = await dispatchTool({ id: 'qc2', name: 'query_calendar', args: { ...args, page_token: page.next_page_token } }, ctx, { handlers: [handler], offload: store });
     expect(next.ok).toBe(true);
   });

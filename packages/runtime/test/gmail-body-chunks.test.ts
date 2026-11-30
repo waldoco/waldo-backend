@@ -214,7 +214,7 @@ describe('read_thread through the dispatcher', () => {
     expect(receipt.inline.messages[0]).toMatchObject({ body_next_offset: 12_000, opening: expect.stringMatching(/^a lorem ipsum/) });
     expect(receipt.inline.next).toContain('body_message_id');
     expect(JSON.stringify(receipt.inline).length).toBeLessThan(8_000);
-    const stored = JSON.parse(store.read(receipt.stored_output, 0, 65_536)!.text) as { messages: Shown[] };
+    const stored = JSON.parse((await store.read(receipt.stored_output, 0, 65_536))!.text) as { messages: Shown[] };
     expect(stored.messages.map(m => m.body_next_offset)).toEqual([12_000, 12_000, 12_000, 4_000, 0, 0]);
     const next = await dispatchTool({ id: 'c2', name: 'read_thread', args: { thread_id: 't', body_message_id: 'mf', body_offset: 0 } }, ctx, { handlers: [read], offload: store });
     expect(next.ok && shown(next)[0]).toMatchObject({ id: 'mf', body: `f ${words(69_998)}`.slice(0, 12_000), body_next_offset: 12_000 });

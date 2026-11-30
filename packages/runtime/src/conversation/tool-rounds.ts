@@ -39,8 +39,9 @@ const replaySafe = (tool: string) => (TOOL_RECORDS as Partial<Record<string, (ty
 const kept = (tool: string, output: string): string | null =>
   (toolActivity(tool) === 'health' && replaySafe(tool)) || numericHealthInJsonText(output) ? null : output.slice(0, TOOL_OUTPUT_LIMIT);
 
-// The ids a result names, by field (`id` and every `*_id`), each an identifier and nothing else, so no outside words ride with
-// them. They let the model act on what it read after the words are cleared.
+// The ids a result names, by field (`id`, every `*_id`, and `stored_output`, the copy read_tool_output pages), each an
+// identifier and nothing else, so no outside words ride with them. They let the model act on what it read after the words
+// are cleared, and read a stored copy back instead of running the tool again.
 const ID_VALUE = /^[A-Za-z0-9._:@=+/-]{1,128}$/;
 const idsIn = (output: string): readonly string[] => {
   let parsed: unknown;
@@ -50,7 +51,7 @@ const idsIn = (output: string): readonly string[] => {
     if (Array.isArray(value)) { value.forEach(visit); return; }
     if (value === null || typeof value !== 'object') return;
     for (const [key, child] of Object.entries(value)) {
-      if ((key === 'id' || key.endsWith('_id')) && ((typeof child === 'string' && ID_VALUE.test(child)) || Number.isSafeInteger(child))) found.add(`${key}=${String(child)}`);
+      if ((key === 'id' || key.endsWith('_id') || key === 'stored_output') && ((typeof child === 'string' && ID_VALUE.test(child)) || Number.isSafeInteger(child))) found.add(`${key}=${String(child)}`);
       else visit(child);
     }
   };
@@ -60,6 +61,7 @@ const idsIn = (output: string): readonly string[] => {
 
 const pointer = (round: StoredRound, ids: readonly string[]) => {
   const named = ids.length ? ` ids: ${ids.join(', ')};` : '';
+  if (ids.some((id) => id.startsWith('stored_output=to-'))) return `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} read the stored copy with read_tool_output]`;
   if (round.output === null) return `[${round.tool}(${round.args_json}) is read live, not kept;${named} run it again to read it]`;
   return round.repeatable
     ? `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} run it again to read it]`

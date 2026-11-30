@@ -177,7 +177,7 @@ describe('Canary-guard false positives on provider id shapes (live failure tg-90
       // ...and the same stage/reason rides as a typed enum-only diagnostic for capture-off sinks
       expect(result.guard).toEqual({ check: 'canary_token', reason: 'canary_leak' });
     }
-    expect(store.read('to-1', 0, 16)).toBeNull();
+    expect((await store.read('to-1', 0, 16))).toBeNull();
   });
 
   it('allows non-session mail IDs in agent-side send_message text', async () => {
@@ -248,7 +248,7 @@ describe('Fix targets', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('forbidden');
     // the guard ran before the store: no output was persisted at all
-    expect(store.read('to-1', 0, 16)).toBeNull();
+    expect((await store.read('to-1', 0, 16))).toBeNull();
   });
 
   it('ADVERSARIAL: a secret near a read boundary is redacted before storage; no chunk ever serves it raw', async () => {
@@ -310,8 +310,8 @@ describe('Fix targets', () => {
     const puts = Math.ceil(MAX_STORED_OUTPUT_CHARS / 64_001) + 2;
     for (let i = 0; i < puts; i += 1) ids.push(store.put(`${chunk}${i}`).id);
     // oldest entries evicted beyond the budget; the newest is always kept
-    expect(store.read(ids[0]!, 0, 8)).toBeNull();
-    const latest = store.read(ids[puts - 1]!, 0, 8);
+    expect((await store.read(ids[0]!, 0, 8))).toBeNull();
+    const latest = (await store.read(ids[puts - 1]!, 0, 8));
     expect(latest).not.toBeNull();
     expect(latest!.total).toBe(64_001);
     // an evicted id is a typed not_found through actual dispatch, tainted external
@@ -339,7 +339,7 @@ describe('Fix targets', () => {
     const put = store.put('r'.repeat(MAX_STORED_ITEM_CHARS * 2));
     // no silent slice: the caller learns the stored length, the original length, and the flag
     expect(put).toEqual({ id: 'to-1', stored_chars: MAX_STORED_ITEM_CHARS, original_chars: MAX_STORED_ITEM_CHARS * 2, truncated: true });
-    const whole = store.read(put.id, 0, MAX_STORED_ITEM_CHARS * 2);
+    const whole = (await store.read(put.id, 0, MAX_STORED_ITEM_CHARS * 2));
     expect(whole).not.toBeNull();
     expect(whole!.total).toBe(MAX_STORED_ITEM_CHARS);
     expect(whole!.original_chars).toBe(MAX_STORED_ITEM_CHARS * 2);
@@ -348,7 +348,7 @@ describe('Fix targets', () => {
     // a small item is stored whole, unbounded reads return it intact and untruncated
     const small = store.put('short output');
     expect(small.truncated).toBe(false);
-    expect(store.read(small.id, 0, 4_000)!.text).toBe('short output');
+    expect((await store.read(small.id, 0, 4_000))!.text).toBe('short output');
   });
 
   it('DISPATCH-LEVEL: post-redaction output over the item cap gets a truthful receipt; only the stored part is ever served', async () => {
