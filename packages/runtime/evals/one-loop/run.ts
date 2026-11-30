@@ -35,7 +35,8 @@ const grade = async (judge: Parameters<typeof askJudgeModel>[0], words: string, 
 };
 
 const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJudgeModel>[0], judge: Parameters<typeof askJudgeModel>[0]) => {
-  const told: ToldEntry[] = [], results: RunResult[] = [], spoken: string[] = [];
+  const told: ToldEntry[] = (scenario.told_before ?? []).map(entry => ({ at: epoch(entry.at, scenario.zone), surface: 'whatsapp', words: entry.words, kind: entry.kind }));
+  const results: RunResult[] = [], spoken: string[] = [];
   const sendsByDay = new Map<string, { sends: number; replies: number }>();
   for (const run of scenario.runs) {
     const now = epoch(run.at, scenario.zone);

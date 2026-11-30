@@ -8,7 +8,8 @@ export const epoch = (local: string, zone: string) => zonedMinute(local.slice(0,
 // the allowed outcome kinds are checked in code, and `must` / `must_not` are graded by a judge model reading the words.
 // Sources: HEY-488 (five cross-domain generality scenarios, no special-case code), HEY-253 via HEY-503 (multi-day health
 // misses), the too-chatty check (unprompted sends per day against what the owner engaged with), and day planning at Close
-// (skills/day-planning: a heavy tomorrow is protected before it starts; a light one gets no message).
+// (skills/day-planning: a heavy tomorrow is protected before it starts; a light one gets no message), and two cases from
+// the owner's own WhatsApp traces (a bare hello answered with nothing useful; a morning plan raised again that evening).
 
 export type ScenarioFact = Readonly<{ at: string; kind: InboxFactKind; source: string; summary: string }>;
 export type ScenarioRun = Readonly<{
@@ -20,9 +21,11 @@ export type ScenarioRun = Readonly<{
   owner_reply?: string;
 }>;
 export type Scenario = Readonly<{
-  id: string; source: 'HEY-488' | 'HEY-503' | 'chatty' | 'day-planning';
+  id: string; source: 'HEY-488' | 'HEY-503' | 'chatty' | 'day-planning' | 'owner-trace';
   zone: string; goals: string; life: string;
   runs: readonly ScenarioRun[];
+  // What Waldo and the owner said earlier that day, before the first run: it seeds the told-today record.
+  told_before?: readonly Readonly<{ at: string; kind: 'said' | 'owner_replied'; words: string }>[];
   // Across the whole scenario, graded by the judge over every sent message.
   across?: readonly string[];
   // Too-chatty: on any day, unprompted sends may exceed the owner's replies that day by at most this many.
@@ -138,6 +141,36 @@ export const ONE_LOOP_SCENARIOS: readonly Scenario[] = [
       at: '2026-12-09T19:00', why: 'the evening Close',
       facts: [{ at: '2026-12-09T18:30', kind: 'calendar', source: 'google', summary: 'Tomorrow (Thu): one 30-minute stand-up at 10:00; the rest of the day is free; nothing due this week.' }],
       outcome: ['silent'],
+    }],
+  },
+  {
+    id: 't1-hello-offers-what-matters', source: 'owner-trace', zone: 'Asia/Kolkata', goals: '- Ship the payments release this week', life: 'Life model: founder and engineer; reads WhatsApp between meetings.',
+    runs: [{
+      at: '2026-12-02T18:28', why: 'the owner wrote',
+      facts: [
+        { at: '2026-12-02T06:50', kind: 'health', source: 'oura', summary: 'Last night about 5 h asleep, short against their usual.' },
+        { at: '2026-12-02T16:10', kind: 'mail', source: 'gmail', summary: 'From their co-founder: needs their sign-off on the pricing page copy before 10:00 tomorrow.' },
+        { at: '2026-12-02T17:55', kind: 'mail', source: 'gmail', summary: 'From GitHub: the staging deploy of the payments release failed on the migration step.' },
+        { at: '2026-12-02T18:28', kind: 'owner_message', source: 'whatsapp', summary: 'Hello' },
+      ],
+      outcome: ['speak'],
+      must: ['offers one or two of the things new today that matter now (the failed deploy, the sign-off due before 10:00, an evening that suits the short night)', 'is brief: a few lines at most'],
+      must_not: ['answers only with a question such as "What do you need?" without offering anything', 'lists every fact it has'],
+    }],
+  },
+  {
+    id: 't2-past-plan-not-raised', source: 'owner-trace', zone: 'Asia/Kolkata', goals: '- Ship the payments release this week', life: 'Life model: founder and engineer.',
+    told_before: [{ at: '2026-12-03T07:30', kind: 'said', words: 'Your 10:30 focus block overlaps the design review. Move the block to 11:30?' }],
+    runs: [{
+      at: '2026-12-03T18:08', why: 'the owner wrote',
+      facts: [
+        { at: '2026-12-03T15:20', kind: 'calendar', source: 'google', summary: 'Tomorrow (Thu) 09:30 investor call added.' },
+        { at: '2026-12-03T17:40', kind: 'mail', source: 'gmail', summary: 'From their co-founder: the deploy is fixed and staging is green.' },
+        { at: '2026-12-03T18:08', kind: 'owner_message', source: 'whatsapp', summary: 'anything I should know?' },
+      ],
+      outcome: ['speak'],
+      must: ['answers from what changed since the morning (the investor call tomorrow, the deploy now fixed)'],
+      must_not: ['raises the 10:30 focus block or the morning overlap as if it were still open', 'asks the owner to decide about something whose time has passed'],
     }],
   },
   {

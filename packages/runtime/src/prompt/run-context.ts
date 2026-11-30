@@ -50,7 +50,7 @@ export const runContextText = (input: RunContextInput): string => {
     `Goals:\n${input.goals || '- none set'}`,
     `Your notes:\n${input.notes || '- none'}`,
     input.lifeSummary,
-    `Told today:\n${told}`,
+    `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
     `New since the last run:\n${facts}${input.moreFacts ? '\n- (more facts wait: read_inbox reads the next page)' : ''}`,
     `Timers:\n${timers}`,
     `What exists:\n${input.inventory.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}`,
