@@ -109,12 +109,12 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
       ...(profile ? { fallbackKey: RECORDED_FALLBACK_KEY } : {}),
     };
   }
-  // The live judge is Claude, so a candidate in its family would be judged by its own kind.
-  if (profile && PROVIDER_OF[profile.model] !== OPENAI_PROVIDER) throw new Error('staging runs Claude and the live judge is Claude; the eval has no independent live staging run for it');
-  const model = modelNameSchema.parse(env.WALDO_EVAL_MODEL ?? WALDO_CHAT_MODEL);
-  if (PROVIDER_OF[model] !== OPENAI_PROVIDER) throw new Error('WALDO_EVAL_MODEL must be an OpenAI roster model');
+  const model = modelNameSchema.parse(env.WALDO_EVAL_MODEL ?? profile?.model ?? WALDO_CHAT_MODEL);
   if (profile && model !== profile.model) throw new Error('WALDO_EVAL_PROFILE=staging runs the staging chat model; leave WALDO_EVAL_MODEL unset');
-  const apiKey = required(env, 'OPENAI_API_KEY');
+  // The judge must be a different model from every model under test, not a different provider: another Claude model may
+  // judge a Claude candidate. A Claude candidate, or the profile's fallback step, runs on the Claude route with that key.
+  const claudeRoute = Boolean(profile) || PROVIDER_OF[model] === ANTHROPIC_PROVIDER;
+  const apiKey = PROVIDER_OF[model] === OPENAI_PROVIDER || profile ? required(env, 'OPENAI_API_KEY') : undefined;
   const judgeKey = required(env, 'ANTHROPIC_API_KEY');
   const judgeModel = required(env, 'WALDO_EVAL_JUDGE_MODEL');
   assertIndependentJudge(model, judgeModel);
@@ -131,10 +131,11 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
     ...(embeddings ? { embeddings: () => embeddings } : {}),
     // No client retries: every attempt is one counted call. The profile adds the second provider the owner route falls back to.
     gateway: () => {
-      const openai = new OpenAIResponsesAdapter({ client: new OpenAI({ apiKey, maxRetries: 0, timeout: 60_000 }) });
-      return profile ? routedGateway({ [OPENAI_PROVIDER]: openai, [ANTHROPIC_PROVIDER]: new AnthropicMessagesAdapter({ apiKey: judgeKey, timeoutMs: 60_000 }) }) : openai;
+      const openai = apiKey ? new OpenAIResponsesAdapter({ client: new OpenAI({ apiKey, maxRetries: 0, timeout: 60_000 }) }) : undefined;
+      if (!claudeRoute) return openai!;
+      return routedGateway({ ...(openai ? { [OPENAI_PROVIDER]: openai } : {}), [ANTHROPIC_PROVIDER]: new AnthropicMessagesAdapter({ apiKey: judgeKey, timeoutMs: 60_000 }) });
     },
-    ...(profile ? { fallbackKey: judgeKey } : {}),
+    ...(claudeRoute ? { fallbackKey: judgeKey } : {}),
     judge: liveJudge({ apiKey: judgeKey, model: judgeModel, budget }, judgeMode),
     voiceJudge: liveVoiceJudge({ apiKey: judgeKey, model: judgeModel, budget }, judgeMode),
   };

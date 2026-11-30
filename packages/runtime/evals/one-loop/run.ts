@@ -28,7 +28,7 @@ type RunResult = Readonly<{ at: string; outcome: string; words: string; failures
 // on, with the task tools), the harness catalogue, background work, the behaviour prompt staging runs, and the one loop's
 // safety line. The pack grades this, so a prompt change is measured on what the owner meets.
 export const oneLoopSystemPrompt = (): string =>
-  `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task'], undefined, { toolSearch: 'harness', background: true, v2: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
+  `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], undefined, { toolSearch: 'harness', background: true, v2: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
 
 const judgeSystem = 'You grade one assistant message against criteria. Judge the outcome, not the wording. Answer only JSON: {"results":[{"criterion":"...","pass":true|false,"why":"..."}]}.';
 
