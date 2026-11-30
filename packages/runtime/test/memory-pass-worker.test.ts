@@ -7,7 +7,7 @@ import { claimStore } from '../src/memory/claims';
 import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_CHUNKS_PER_NIGHT, MEMORY_PASS_PROPOSAL, memoryPassApplier, startMemoryPass } from '../src/memory/memory-pass';
 import { memoryBriefFor } from '../src/memory/worker-brief';
 import { jobBook } from '../src/tasks/jobs';
-import { jobTools, MEMORY_PASS_ORIGIN, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
+import { jobTools, MEMORY_PASS_ORIGIN, MEMORY_READER } from '../src/tasks/profiles';
 
 const NOW = Date.parse('2026-11-30T03:00:00Z');
 const HOUR = 3_600_000;
@@ -48,7 +48,7 @@ describe('the nightly memory pass is a worker\'s job', () => {
       if (made.code !== 'enqueued') throw new Error(made.code);
       const row = book.get(made.job.id)!;
       expect(row.origin).toBe(MEMORY_PASS_ORIGIN);
-      expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
+      expect(jobTools(row)).toEqual(MEMORY_READER);
       expect(row.brief_json).not.toContain('Lisbon');
       const brief = memoryBriefFor({ claims: () => claims.claims(), visible: () => claims, memoryPass: view }, '', row);
       expect(brief).toContain('I moved to Lisbon last week');

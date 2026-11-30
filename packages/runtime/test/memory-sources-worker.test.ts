@@ -9,7 +9,7 @@ import { memoryBriefFor } from '../src/memory/worker-brief';
 import { onboardingFact } from '../src/inbox/onboarding';
 import { inboxStore } from '../src/inbox/store';
 import { jobBook } from '../src/tasks/jobs';
-import { jobTools, MEMORY_SOURCES_ORIGIN, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
+import { jobTools, MEMORY_SOURCES_ORIGIN, MEMORY_READER } from '../src/tasks/profiles';
 
 // Synthetic mail and calendar: made-up people, addresses and times.
 const NOW = Date.parse('2026-11-30T03:00:00Z');
@@ -57,7 +57,7 @@ describe('the night reads mail and calendar as a worker\'s add-only job', () => 
       if (made.code !== 'enqueued') throw new Error(made.code);
       const row = book.get(made.job.id)!;
       expect(row.origin).toBe(MEMORY_SOURCES_ORIGIN);
-      expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
+      expect(jobTools(row)).toEqual(MEMORY_READER);
       expect(row.brief_json).not.toContain('Book club');
       const text = brief(row);
       expect(text).toContain('Book club moves to Tuesdays');
