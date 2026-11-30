@@ -6,8 +6,8 @@ import { claimStore, turnMemoryPrompt } from '../src/memory/claims';
 // Deterministic long-thread development harness: no model calls, no network, no spend. It grows one
 // owner's claim store across many write sessions with repeated corrections, near-duplicate
 // distractors and untrusted-origin facts, then probes at checkpoints. It measures recall, stale-fact
-// leakage, untrusted leakage and the size of the memory prompt as the thread grows. Misses are
-// reported, not hidden; only correctness lines (no stale or untrusted leakage, no cross-owner leak)
+// leakage, how often outside notes are recalled (labelled, by owner ruling of 30 November 2026) and the size of the memory
+// prompt as the thread grows. Misses are reported, not hidden; only correctness lines (no stale leakage, no cross-owner leak)
 // are asserted, never a convenient accuracy threshold. Synthetic data: this is not a private
 // held-out set and does not measure live latency or answer quality.
 // The exact-category question wording is a FLOOR test (it reuses the stored words). The paraphrase
@@ -77,7 +77,7 @@ describe('memory long-thread development harness', () => {
     console.log('MEMORY_LONG_THREAD ' + JSON.stringify(rows));
     expect(rows).toHaveLength(CHECKPOINTS.length);
     expect(other).toEqual([]);
-    for (const row of rows) { expect(row.staleLeaks).toBe(0); expect(row.untrustedLeaks).toBe(0); }
+    for (const row of rows) expect(row.staleLeaks).toBe(0);
   });
 
   // Both retrieval options use ORACLE words (a model that always supplies exactly the right extra words), so

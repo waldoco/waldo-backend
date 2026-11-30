@@ -1,6 +1,7 @@
 import { labelOf } from './baseline';
 import { driverRanges, driversOf, SUBJECT_SIGNALS } from './drivers';
 import { formScore } from './form';
+import { servedForm } from './form-c-day';
 import { ALGORITHM, PROVISIONAL_ALGORITHM, provisionalRecoveryBasis, recoveryBasis } from './recovery';
 import { energyWindows } from './energy-windows';
 import { PART_ORDER, groupRows, partRows } from './parts';
@@ -66,7 +67,11 @@ export const computeDailyScores = (input: DailyScoresInput): DailyScores => {
   const debt = sleepDebt(input.targetDay, byDay, prior, input.sleepNeedMinutes, provisional);
   // Asked for, a provisional computation also keeps what each score was made of; none of it changes a score.
   const detail = provisional && (input.parts === true || input.usual === true);
-  const form = formScore(target, prior, input.sleepNeedMinutes, input.asOf, provisional, detail);
+  // With HEALTH_FORM_V11 the provisional engine serves form.v11 (design C), the one Form the row, the model and the Form screen
+  // read; it has no parts. Otherwise form.v10, and the earlier engine keeps its candidate.
+  const form = provisional && input.formV11 === true && input.asOf !== null
+    ? servedForm({ today: target, earlier: prior, sleepNeedMinutes: input.sleepNeedMinutes, asOf: input.asOf, feel: input.feel ?? null, debtBuilding: debt.state !== 'unavailable' && debt.trend === 'building' })
+    : formScore(target, prior, input.sleepNeedMinutes, input.asOf, provisional, detail);
   const weight = weightScore(target, prior, provisional, detail);
   const scores: DailyScores = {
     recovery,
@@ -110,5 +115,5 @@ const withoutDetail = <P extends DailyScores['form'] | DailyScores['weight']>(pi
 
 // The engine the owner's recompute runs, chosen by the HEALTH_PROVISIONAL_SCORES variable: only the exact value "1" turns
 // provisional scores on, and anything else is the earlier engine itself.
-export const dailyScoresFor = (flag: string | undefined): ((input: DailyScoresInput) => DailyScores) =>
-  (flag === '1' ? input => computeDailyScores({ ...input, provisional: true }) : computeDailyScores);
+export const dailyScoresFor = (flag: string | undefined, formV11?: string): ((input: DailyScoresInput) => DailyScores) =>
+  (flag === '1' ? input => computeDailyScores({ ...input, provisional: true, ...(formV11 === '1' ? { formV11: true } : {}) }) : computeDailyScores);

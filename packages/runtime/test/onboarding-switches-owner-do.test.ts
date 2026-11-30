@@ -159,7 +159,7 @@ describe('findings reach the model as outside content whatever the switches say'
     on.grant('terms', 1, 1); on.grant('privacy_notice', 1, 1); on.grant('owner_lookup', 1, 1);
     findingStore(sql, claims, on, Date.now).record(FOUND, 'About', Date.now());
     const held = consentLedger(sql, { lookupOffered: true, agreementsOffered: false });
-    const [, list] = ownerLookupHandlers({ store: findingStore(sql, claims, held, Date.now), pages: observedPages() });
+    const [, list] = ownerLookupHandlers({ store: findingStore(sql, claims, held, Date.now), pages: observedPages(), found: () => undefined });
     expect(await list!.handle({ limit: 10 }, {} as never)).toMatchObject({ ok: true, source_taint: 'external', data: { lookup: 'not_offered', total: 1 } });
   }));
 });

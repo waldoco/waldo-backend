@@ -5,7 +5,7 @@ import { barrierPrompt, claimStore, turnMemoryPrompt } from '../src/memory/claim
 
 // Restart harness (no model, no network, no spend). The claim store is built again over the same
 // durable storage, the way a Durable Object rebuilds it after eviction, and everything the first
-// store wrote must read back the same: recall, a correction, stale status, untrusted exclusion and a
+// store wrote must read back the same: recall, a correction, stale status, the outside note recalled and a
 // forget with its barrier. Layer: SOURCE. It reopens the store object over the same storage; it does
 // not evict a real Durable Object, so it does not test the platform's eviction itself.
 const AT = '2026-02-01T00:00:00.000Z';
@@ -16,7 +16,7 @@ type Snapshot = { corrected: { oldId: number; newId: number }; kept: number; sta
 const probes = { coffee: 'What is my favourite coffee order?', route: 'Which running route do I like?', seat: 'What flight seat do I want?', tea: 'Which tea blend do I drink?' };
 
 describe('memory restart', () => {
-  it('a rebuilt claim store returns the same recall, corrections, stale status, untrusted exclusion and forget barrier', async () => {
+  it('a rebuilt claim store returns the same recall, corrections, stale status, outside note and forget barrier', async () => {
     const before = await runInDurableObject(stub(), (_instance, state) => {
       const store = claimStore(state.storage.sql, (work) => state.storage.transactionSync(work));
       store.add(owner('Favourite coffee order is oat flat white', 'tg-1'), AT);
@@ -42,7 +42,7 @@ describe('memory restart', () => {
     });
     expect(before.recall.coffee).toContain(before.corrected.newId);
     expect(before.recall.coffee).not.toContain(before.corrected.oldId);
-    expect(before.recall.coffee).not.toContain(before.untrustedId);
+    expect(before.recall.coffee).toContain(before.untrustedId);
 
     // A separate call builds a new store object over the same storage.
     const after = await runInDurableObject(stub(), (_instance, state) => {
@@ -60,7 +60,7 @@ describe('memory restart', () => {
     expect(after.active).not.toContain(before.staleId);
     expect(after.recall.seat).not.toContain(before.staleId);
     expect(after.recall.route).toContain(before.kept);
-    expect(after.recall.coffee).not.toContain(before.untrustedId);
+    expect(after.recall.coffee).toContain(before.untrustedId);
     // Forget survives the rebuild: no claim text, a barrier row that stores no words, and nothing recalled.
     expect(after.allText.toLowerCase()).not.toContain(before.forgottenText);
     expect(after.barriers).toBeGreaterThan(0);

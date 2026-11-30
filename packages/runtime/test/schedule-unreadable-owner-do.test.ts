@@ -31,6 +31,7 @@ beforeEach(() => {
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' });
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'health_log_recent') return Response.json([]);
     if (fn === 'set_owner_settings') return Response.json(true);
     return new Response('unexpected', { status: 500 });
@@ -98,29 +99,8 @@ describe('a fixed-id schedule row this Worker cannot read, on an app owner with 
     });
   });
 
-  type Runtime = Readonly<{ ready: Promise<unknown>; act(action: { action: string; id?: string; value?: string }): Promise<boolean | string>; ledger(): Promise<string> }>;
+  type Runtime = Readonly<{ ledger(): Promise<string> }>;
   const runtimeOf = (owner: Owner) => (owner as unknown as { setup(channel: string): Runtime }).setup('app');
-
-  it('refuses every change to a card whose row cannot be read, says why, and leaves the row and the pins as they were', async () => {
-    const name = 'unreadable-card-actions', card = DAY_CARDS[0]!.id;
-    let before: unknown[] = [];
-    await boot(name, sql => {
-      plantReshaped(sql, card, 'brief' as never, Date.now() + 6 * 3_600_000);
-      before = rowOf(sql, card);
-      sql.exec('CREATE TABLE IF NOT EXISTS card_pins (card TEXT PRIMARY KEY, time TEXT NOT NULL)');
-      sql.exec("INSERT INTO card_pins (card, time) VALUES (?, '07:15')", card);
-    }, async (owner, state) => {
-      const runtime = runtimeOf(owner);
-      await runtime.ready;
-      const pins = () => state.storage.sql.exec('SELECT * FROM card_pins ORDER BY card').toArray();
-      const pinsBefore = pins();
-      for (const action of [{ action: 'card.pin', id: card, value: '08:30' }, { action: 'card.today', id: card, value: '08:45' }, { action: 'card.unpin', id: card }]) {
-        expect([action.action, await runtime.act(action)]).toEqual([action.action, 'card.unreadable.failed']);
-      }
-      expect(rowOf(state.storage.sql, card)).toEqual(before);
-      expect(pins()).toEqual(pinsBefore);
-    });
-  });
 
   it('counts reminders it cannot read in the ledger, and leaves the ledger as it was when there are none', async () => {
     await boot('unreadable-ledger-none', () => undefined, async owner => {

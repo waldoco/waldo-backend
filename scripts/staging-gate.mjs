@@ -6,7 +6,8 @@
 //   node scripts/staging-gate.mjs [--expect-sha <7-40 hex>]
 // Optional env: CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (Worker), SUPABASE_ACCESS_TOKEN (edge functions, migrations).
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareHistory, localManifest, readHistory, STAGING_PROJECT as PROJECT } from './staging-migration-preflight.mjs';
 import { parseJsonc } from './jsonc.mjs';
@@ -63,6 +64,38 @@ export function edgeFunctionCheck(f) {
   if (KEPT_UNDEPLOYED.has(f.slug)) return facts ? ['FAIL', `${facts} deployed, but it must stay undeployed`] : ['PASS', 'not deployed, on purpose'];
   if (!facts) return ['FAIL', 'not deployed'];
   return [f.status === 'ACTIVE' ? 'PASS' : 'FAIL', `${facts} verify_jwt ${f.verifyJwt} updated ${f.updatedAt}`];
+}
+
+// An edge function bundles the runtime files it imports at its own deploy, so a Worker deploy does not update them. When any
+// of them changed on this branch after the edge was deployed, the edge serves older code than the Worker calls (the
+// 30 November connector-proxy refused the Worker's new Gmail read as an unknown operation).
+const REPO = fileURLToPath(new URL('..', import.meta.url));
+export function edgeImportClosure(slug) {
+  const seen = new Set(), queue = [join('supabase/functions', slug, 'index.ts')];
+  while (queue.length) {
+    const file = normalize(queue.pop());
+    if (seen.has(file) || file.startsWith('..') || !existsSync(join(REPO, file))) continue;
+    seen.add(file);
+    for (const [, spec] of readFileSync(join(REPO, file), 'utf8').matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+\.ts)['"]/g)) queue.push(join(dirname(file), spec));
+  }
+  return [...seen].map((file) => relative('.', file)).sort();
+}
+const git = (args) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' }).trim();
+// The branch as it stood when the edge was deployed, against this checkout: which imported files differ. Content, not
+// dates, so a merge that only moved history does not count. A shallow clone cannot see the older commit.
+export function importChanges(files, updatedAt) {
+  if (!files.length) return { files: [] };
+  if (git(['rev-parse', '--is-shallow-repository']) === 'true') return { shallow: true };
+  const base = git(['rev-list', '-1', '--first-parent', `--before=${updatedAt}`, 'HEAD']);
+  if (!base) return { shallow: true };
+  return { files: git(['diff', '--name-only', base, 'HEAD', '--', ...files]).split('\n').filter(Boolean) };
+}
+export function edgeFreshness(f, changes) {
+  if (f.missing) return null;
+  if (changes.shallow) return ['UNAVAILABLE', 'needs full git history to compare'];
+  return changes.files.length
+    ? ['FAIL', `${changes.files.length} imported file(s) differ from the branch at the edge deploy ${f.updatedAt} (${changes.files.slice(0, 3).join(', ')}): redeploy it from this SHA`]
+    : ['PASS', `imported code unchanged since the edge deploy ${f.updatedAt}`];
 }
 
 const sameSha = (a, b) => SHA.test(a) && SHA.test(b) && (a.startsWith(b) || b.startsWith(a));
@@ -173,7 +206,11 @@ export async function main(argv = process.argv.slice(2), env = process.env, wait
   if (env.SUPABASE_ACCESS_TOKEN) {
     const slugs = functionSlugs(readdirSync(new URL('../supabase/functions/', import.meta.url), { withFileTypes: true }).map((d) => ({ name: d.name, dir: d.isDirectory() })));
     try {
-      for (const f of edgeFunctionFacts(await supabaseFunctions(env.SUPABASE_ACCESS_TOKEN), slugs)) record(`edge-function ${f.slug}`, ...edgeFunctionCheck(f));
+      for (const f of edgeFunctionFacts(await supabaseFunctions(env.SUPABASE_ACCESS_TOKEN), slugs)) {
+        record(`edge-function ${f.slug}`, ...edgeFunctionCheck(f));
+        const fresh = KEPT_UNDEPLOYED.has(f.slug) ? null : edgeFreshness(f, importChanges(edgeImportClosure(f.slug), f.updatedAt));
+        if (fresh) record(`edge-fresh ${f.slug}`, ...fresh);
+      }
     } catch (error) { record('edge-functions', 'FAIL', reason(error)); }
     try {
       const { appliedVersions, pending } = compareHistory(localManifest(new URL('../supabase/migrations/', import.meta.url)), await readHistory(env.SUPABASE_ACCESS_TOKEN, PROJECT));

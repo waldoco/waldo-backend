@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
-import { buildSessionState } from '@waldo/contracts';
+import { buildSessionState, queryPhoneCalendarResultSchema } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
 import { deviceCalendarBook, deviceCalendarRequest } from '../src/channels/device-calendar';
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../src/tools/live/phone-calendar';
@@ -82,5 +82,22 @@ describe('the owner object\'s phone-calendar routes', () => {
     const read = await call();
     expect(read).toMatchObject({ ok: true, source_taint: 'external', data: { state: 'available', phones: [{ phone: 1 }] } });
     expect((read as { data: { events: { title: string }[] } }).data.events.map(event => event.title)).toEqual(['Ops review', 'Standup']);
+  }));
+
+  // An owner who reinstalls a build gets a new device id each time. The owner object keeps the eight installs heard from last, so
+  // the read's answer always fits its own schema however often the app is reinstalled.
+  it('keeps the eight phones heard from last, and its answer fits the result schema', () => inObject(async (state) => {
+    const book = deviceCalendarBook(state.storage.sql, () => NOW);
+    book.grant(grant, 'g');
+    for (let i = 0; i < 10; i += 1) {
+      const device = `0c9d6a7e-1f2b-4c3d-8e9f-0a1b2c3d4e${i.toString(16).padStart(2, '0')}`;
+      expect(book.ingest({ ...snapshot([{ ...standup, device_event_id: `s${i}`, title: `Standup ${i}` }], NOW - (10 - i) * 60_000), device_id: device } as never, `d${i}`)).toMatchObject({ replayed: false });
+    }
+    const clock = { now: () => new Date(NOW + 30 * 60_000), timezone: 'UTC' } as never;
+    const data = await answer(queryPhoneCalendarHandler(phoneCalendarReader(book, { state: async () => [], client: async () => null } as never), clock));
+    expect(queryPhoneCalendarResultSchema.safeParse(data).success).toBe(true);
+    const read = data as { phones: { phone: number }[]; events: { phone: number; title: string }[] };
+    expect(read.phones.map(phone => phone.phone)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(read.events.map(event => event.title).sort()).toEqual(['Standup 2', 'Standup 3', 'Standup 4', 'Standup 5', 'Standup 6', 'Standup 7', 'Standup 8', 'Standup 9']);
   }));
 });

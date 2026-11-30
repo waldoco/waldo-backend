@@ -66,7 +66,7 @@ describe('a loop run the model flagged', () => {
 
 const timer = async <T,>(_hop: string, work: () => Promise<T>) => work();
 let prompts: string[] = [];
-const chatSaying = async (reply: string, oneLoop = true) => {
+const chatSaying = async (reply: string, oneLoop = true, surface: 'app' | 'whatsapp' | 'imessage' | 'telegram' = 'whatsapp') => {
   prompts = [];
   const gateway: LLMGatewayAdapter = { async complete(request) {
     if (!request.request.response_format) prompts.push(JSON.stringify(request.request));
@@ -75,7 +75,7 @@ const chatSaying = async (reply: string, oneLoop = true) => {
   } };
   const responder = createOwnerResponder('fixture', undefined, undefined, undefined, { timezone: ZONE, now: () => new Date() }, [] as never, undefined, false, undefined, undefined, gateway,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, oneLoop ? { oneLoop: true } : undefined);
-  const turn = ownerTyped({ traceId: `owner-${crypto.randomUUID()}`, conversationRef: 'owner', surface: 'whatsapp', text: 'My chest hurts and my left arm is numb.', messageRef: { id: `wamid.${crypto.randomUUID()}`, conversationRef: 'owner' } });
+  const turn = ownerTyped({ traceId: `owner-${crypto.randomUUID()}`, conversationRef: 'owner', surface, text: 'My chest hurts and my left arm is numb.', messageRef: { id: `wamid.${crypto.randomUUID()}`, conversationRef: 'owner' } });
   return JSON.stringify(await responder.respond(turn, timer));
 };
 
@@ -92,8 +92,11 @@ describe('a chat reply the model flagged', () => {
     expect(said).toContain('Sit down and tell me more about the pain.');
     expect(said).not.toContain('112');
   });
-  it('with the switch off nothing reads the flag', async () => {
-    expect(await chatSaying('Words.\n{"safety":"medical_emergency"}', false)).not.toContain('112');
-    expect(prompts[0]).not.toContain('{\\"safety\\"');
+  it.each(['app', 'whatsapp', 'imessage', 'telegram'] as const)('%s, switch off: a flagged reply carries the country line, not the flag', async (surface) => {
+    const said = await chatSaying("I'm here, and I'm staying with you.\n{\"safety\":\"self_harm\"}", false, surface);
+    expect(said).toContain("I'm staying with you.");
+    expect(said).toContain(IN_SELF_HARM);
+    expect(said).not.toContain('"safety"');
+    expect(prompts[0]).toContain('{\\"safety\\":\\"self_harm\\"}');
   });
 });

@@ -4,7 +4,8 @@ import {
   appConsentWithdrawV1Schema, appFindingActionV1Schema, appFindingListQueryV1Schema, appFindingListV1Schema, appFindingResultV1Schema,
   appOnboardingActionV1Schema, appOnboardingResultV1Schema, appOnboardingV1Schema, appSetupAnswersFitRevision, appSetupAnswersRequestV1Schema, appSetupAnswersResultAtRevision, appSetupAnswersResultV1Schema,
   type AppSetupAnswersResultV1, appOnboardingQuestionActionV1Schema, appOnboardingQuestionResultV1Schema, appOnboardingSummaryRequestV1Schema,
-  appOnboardingSummaryResultV1Schema, appOnboardingSummaryV1Schema,
+  appOnboardingSummaryResultV1Schema, appOnboardingSummaryV1Schema, appOnboardingFollowUpsV1Schema, appOnboardingWayOutRequestV1Schema, appOnboardingWayOutResultV1Schema,
+  appOnboardingMemoryFileRequestV1Schema, appOnboardingMemoryFileResultV1Schema,
 } from '../../../contracts/src/app/onboarding';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import type { AppConsentStateV1 } from '../../../contracts/src/app/onboarding';
@@ -14,24 +15,34 @@ import { claimStore } from '../memory/claims';
 import { consentLedger, type ConsentLedger } from '../onboarding/consent-ledger';
 import { findingStore, type FindingStore } from '../onboarding/findings';
 import { firstRun, type FirstRun, type FirstRunHost } from '../onboarding/first-run';
+import { coreSetAnswered } from '../onboarding/core-set';
+import { SETUP_DONE_AT_KEY } from '../onboarding/report-gate';
 import { ONBOARDING_SUMMARY_BUDGET_MS, onboardingSummary, summaryInput, summaryQuestion, type OnboardingSummary } from '../onboarding/summary';
 import { bodyDigest, requestBook, type RequestBook } from '../onboarding/request-book';
 import { loopBook } from './loops';
 import { md5Hex } from './md5';
 import { proactiveSurface, setProactiveSurface } from './proactive-surface';
+import type { UploadKeeper } from './upload-keeper';
+import type { ImportSource, InboxFactInput } from '@waldo/contracts';
+import { keepMemoryFile, type MemoryFileKept } from '../onboarding/memory-file';
 
 const CHANNELS_PATH = '/app/v1/onboarding/channels', CHANNEL_LINK_PATH = '/app/v1/onboarding/channel-link', ANSWERS_PATH = '/app/v1/onboarding/answers';
 const SUMMARY_PATH = '/app/v1/onboarding/summary', QUESTIONS_PATH = '/app/v1/onboarding/summary/questions';
-export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
+const FOLLOW_UPS_PATH = '/app/v1/onboarding/follow-ups', WAY_OUT_PATH = '/app/v1/onboarding/follow-ups/way-out';
+const MEMORY_FILES_PATH = '/app/v1/onboarding/memory-files';
+export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, FOLLOW_UPS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
 
 export type AppOnboardingHost = Readonly<{
   firstRun: FirstRun; consent: ConsentLedger; findings: FindingStore; requests: RequestBook;
   chat: ChatChannels;
   // Whether this app session signed in within the last two hours, for a link code the step-up table gates.
   signedInRecently(): Promise<boolean>;
-  // Setup is done: the first-run complete action or the setup answers landed. Starts the owner's one welcome build; a repeat starts nothing.
+  // Setup moved on: the first-run complete action or a setup answer landed. Starts the owner's one welcome build; a repeat starts nothing.
   // finished: the owner reached the end of onboarding (the complete action), not just one more answer.
   setupDone?(finished?: boolean): void;
+  // Stamps when setup was done, once: the first of the core set fully answered and the complete action. Answers sent one at a
+  // time reach the host each, so an earlier answer must not count.
+  stampSetupDone?(finished: boolean): void;
   // The owner's look-up yes may have changed (granted, accepted with the agreements, or withdrawn): the owner object starts
   // the look-up for a live yes, or stops the one running.
   lookupChanged?(): void;
@@ -47,8 +58,17 @@ export type AppOnboardingHost = Readonly<{
   assertCurrent(): Promise<void>;
   // The onboarding summary and its open questions, and the one model call that writes it (outside any transaction). Absent where
   // this host has no model, and the summary routes are then not found.
-  summary?: Readonly<{ book: OnboardingSummary; write(): Promise<string> }>;
+  // wayOutOpen: the core set is answered, so the way-out may close setup's questions.
+  summary?: Readonly<{ book: OnboardingSummary; write(): Promise<string>; wayOutOpen(): boolean }>;
+  // An answer to a core item, or to one of Waldo's follow-ups, landed: Waldo thinks about it in the background
+  // (onboarding/follow-ups.ts). Nothing waits on it.
+  followUps?(): void;
+  // Keeps a staged upload as the owner's memory or notes file and announces it to the loop; absent where no files are kept.
+  memoryFile?(uploadId: string, source: ImportSource): Promise<MemoryFileKept>;
 }>;
+// The answers that are core items (onboarding/core-set.ts): the goal, what they want help with, their work rhythm, their
+// training and what breaks a day.
+const CORE_ANSWERS = ['goal', 'matters', 'day', 'train', 'slips'] as const;
 
 // The two grants the first run reads from the health plane, by source and purpose. Only the fields it decides on are read, so a
 // source the health plane learns later never makes the step unreadable.
@@ -63,7 +83,7 @@ const healthStepConnected = (rows: z.infer<typeof healthConsentRows>['consents']
 
 // An operator sees which step failed by a fixed code, never the error text, which may carry an owner's details.
 const logFailure = (code: 'channel_link_issue' | 'health_consent_list' | 'health_consent_shape') => console.error(JSON.stringify({ hop: 'app_onboarding', ok: false, code }));
-const STATUS = { invalid_request: 400, step_up_required: 403, not_found: 404, stale_version: 409, agreements_required: 409, not_started: 409, not_connected: 409, not_offered: 409, completed: 409, request_reused: 409, unavailable: 503 } as const;
+const STATUS = { invalid_request: 400, step_up_required: 403, not_found: 404, stale_version: 409, agreements_required: 409, not_started: 409, not_connected: 409, not_offered: 409, completed: 409, request_reused: 409, unavailable: 503, unsupported_type: 415, too_large: 413, workspace_full: 507 } as const;
 type Problem = keyof typeof STATUS;
 const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } });
 const problem = (error: Problem) => reply({ error }, STATUS[error]);
@@ -89,6 +109,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
       return answer(appOnboardingChannelsV1Schema.parse({ surface: host.proactiveSurface(), channels } satisfies AppOnboardingChannelsV1));
     }
     if (path === SUMMARY_PATH && !url.search) return host.summary ? answer(appOnboardingSummaryV1Schema.parse(host.summary.book.view())) : problem('not_found');
+    if (path === FOLLOW_UPS_PATH && !url.search) return host.summary ? answer(appOnboardingFollowUpsV1Schema.parse({ follow_ups: host.summary.book.pending(), way_out: host.summary.wayOutOpen() })) : problem('not_found');
     if (path === '/app/v1/consents' && !url.search) return answer(appConsentListV1Schema.parse(appConsentListAtRevision(host.consent.list(), appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'onboarding'))));
     if (path === '/app/v1/findings') {
       if ([...url.searchParams.keys()].some(key => url.searchParams.getAll(key).length !== 1)) return problem('invalid_request');
@@ -99,8 +120,9 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     }
     return path.startsWith('/app/v1/') && APP_ONBOARDING_PATHS.includes(path) ? reply({ error: 'method_not_allowed' }, 405) : problem('not_found');
   }
-  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
-  if ((path === SUMMARY_PATH || path === QUESTIONS_PATH) && !host.summary) return problem('not_found');
+  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
+  if ((path === SUMMARY_PATH || path === QUESTIONS_PATH || path === WAY_OUT_PATH) && !host.summary) return problem('not_found');
+  if (path === MEMORY_FILES_PATH && !host.memoryFile) return problem('not_found');
   // A result is recorded whole and answered at the revision the asking build reads, so a replay suits whichever build asks. A
   // build below the setup answers' revision keeps the cap and the fields it always had.
   const revision = appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'onboarding');
@@ -123,6 +145,8 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     : path === ANSWERS_PATH ? appSetupAnswersRequestV1Schema.safeParse(raw)
     : path === SUMMARY_PATH ? appOnboardingSummaryRequestV1Schema.safeParse(raw)
     : path === QUESTIONS_PATH ? appOnboardingQuestionActionV1Schema.safeParse(raw)
+    : path === WAY_OUT_PATH ? appOnboardingWayOutRequestV1Schema.safeParse(raw)
+    : path === MEMORY_FILES_PATH ? appOnboardingMemoryFileRequestV1Schema.safeParse(raw)
     : path === '/app/v1/consents' ? appConsentGrantV1Schema.safeParse(raw)
     : path === '/app/v1/consents/withdraw' ? appConsentWithdrawV1Schema.safeParse(raw)
     : appFindingActionV1Schema.safeParse(raw);
@@ -139,22 +163,38 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const action = appOnboardingActionV1Schema.parse(body);
     const error = await host.firstRun.act(action);
     if (error) return problem(error);
-    if (action.action === 'complete') host.setupDone?.(true);
+    // Finishing onboarding closes setup's questions: what is still open is left for later, as open loops.
+    if (action.action === 'complete') { if (host.summary) host.transaction(() => host.summary!.book.close()); host.stampSetupDone?.(true); host.setupDone?.(true); }
     if (action.action === 'agreements.accept') host.lookupChanged?.();
     return record(appOnboardingResultV1Schema.parse({ request_id: action.request_id, onboarding: await host.firstRun.view(), replayed: false }));
+  }
+  if (path === MEMORY_FILES_PATH) {
+    // The file is the owner's personal details: none is kept before the agreements, while the server offers them.
+    if (!host.consent.stepsOpen()) return problem('agreements_required');
+    const asked = appOnboardingMemoryFileRequestV1Schema.parse(body);
+    const kept = await host.memoryFile!(asked.upload_id, asked.source ?? 'notes');
+    if (kept.status !== 'kept') return problem(kept.status);
+    return record(appOnboardingMemoryFileResultV1Schema.parse({ request_id: asked.request_id, file_id: kept.file_id, revision: kept.revision, replayed: false }));
   }
   if (path === ANSWERS_PATH) {
     // The answers are the owner's personal details: none is kept before the agreements, while the server offers them.
     if (!host.consent.stepsOpen()) return problem('agreements_required');
     const answers = appSetupAnswersRequestV1Schema.parse(body);
     const held = host.transaction(() => host.firstRun.saveAnswers(answers));
+    host.stampSetupDone?.(false);
     host.setupDone?.();
+    if (CORE_ANSWERS.some(answer => answers[answer] != null)) host.followUps?.();
     return record(appSetupAnswersResultV1Schema.parse({ request_id: answers.request_id, held, replayed: false }));
   }
-  if (path === SUMMARY_PATH || path === QUESTIONS_PATH) {
+  if (path === SUMMARY_PATH || path === QUESTIONS_PATH || path === WAY_OUT_PATH) {
     // What the owner said and what Waldo read of them: nothing is written before the agreements, as with the answers.
     if (!host.consent.stepsOpen()) return problem('agreements_required');
     const summary = host.summary!;
+    if (path === WAY_OUT_PATH) {
+      if (!summary.wayOutOpen()) return problem('not_started');
+      const deferred = host.transaction(() => summary.book.close());
+      return record(appOnboardingWayOutResultV1Schema.parse({ request_id: body.request_id, deferred, replayed: false }));
+    }
     if (path === SUMMARY_PATH) {
       if (!summary.book.room()) return problem('unavailable');
       // The model call runs outside any transaction; only what passes the hard lines is written.
@@ -166,8 +206,8 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const outcome = host.transaction(() => action.action === 'answer' ? summary.book.answer(action.question_id, action.text) : summary.book.defer(action.question_id));
     if (outcome === 'not_found') return problem('not_found');
     if (outcome === 'decided') return problem('completed');
-    // An answer is a setup answer: the first build reads it with the others.
-    if (outcome === 'answered') host.setupDone?.();
+    // An answer is a setup answer: the first build reads it with the others. One to a follow-up may earn the next.
+    if (outcome === 'answered') { host.stampSetupDone?.(false); host.setupDone?.(); if (summary.book.itemOf(action.question_id) !== null) host.followUps?.(); }
     return record(appOnboardingQuestionResultV1Schema.parse({ request_id: action.request_id, question_id: action.question_id, outcome, replayed: false }));
   }
   if (path === '/app/v1/consents') {
@@ -231,6 +271,11 @@ export type OwnerOnboardingDeps = Readonly<{
   summarise?(input: string, signal: AbortSignal): Promise<string>;
   loops?: Pick<ReturnType<typeof loopBook>, 'open'>;
   healthMemory?(): boolean;
+  followUps?(): void;
+  // The owner's memory or notes file: kept in their workspace as their own upload (a workspace file's size is the bound), then
+  // announced to the loop's inbox. Both absent where this server keeps no files: the route is then not there.
+  keepUpload?: UploadKeeper;
+  appendFacts?(facts: readonly InboxFactInput[]): Promise<number>;
 }>;
 // Quiet hours run from this time until the Brief, so nothing but the Brief opens the owner's morning.
 export const FIRST_RUN_QUIET_FROM = '22:00';
@@ -279,17 +324,21 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
     return list.success ? healthStepConnected(list.data.consents) : 'unavailable';
   };
   // The call is bounded here, whoever wires it: past the budget the route answers unavailable and the owner's lane moves on.
-  const summaryHost = (summarise: (input: string, signal: AbortSignal) => Promise<string>, loops: Pick<ReturnType<typeof loopBook>, 'open'>) => ({
-    book: onboardingSummary(sql, { now, newId: () => crypto.randomUUID().replaceAll('-', ''), transaction, claims, loops }),
-    write: async () => {
-      const abort = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { abort.abort(); reject(new Error('summary budget')); }, ONBOARDING_SUMMARY_BUDGET_MS); });
-      try {
-        return await Promise.race([summarise(summaryInput({ claims, healthMemory: deps.healthMemory ?? (() => false), goal: () => deps.goal?.line() ?? null, question: id => summaryQuestion(sql, id) }), abort.signal), late]);
-      } finally { clearTimeout(timer); }
-    },
-  });
+  const summaryHost = (summarise: (input: string, signal: AbortSignal) => Promise<string>, loops: Pick<ReturnType<typeof loopBook>, 'open'>) => {
+    const book = onboardingSummary(sql, { now, newId: () => crypto.randomUUID().replaceAll('-', ''), transaction, claims, loops });
+    return {
+      book,
+      wayOutOpen: () => coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null),
+      write: async () => {
+        const abort = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { abort.abort(); reject(new Error('summary budget')); }, ONBOARDING_SUMMARY_BUDGET_MS); });
+        try {
+          return await Promise.race([summarise(summaryInput({ claims, healthMemory: deps.healthMemory ?? (() => false), goal: () => deps.goal?.line() ?? null, question: id => summaryQuestion(sql, id), asked: () => book.askedSoFar() }), abort.signal), late]);
+        } finally { clearTimeout(timer); }
+      },
+    };
+  };
   const firstRunHost: FirstRunHost = {
     googleConnected: async () => (storage.kv.get<unknown[]>('google:accounts') ?? []).length > 0,
     healthConnected,
@@ -313,6 +362,12 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
   return {
     firstRun: firstRun(sql, consent, claims, firstRunHost, now), consent, findings, requests: requestBook(sql, now), chat: deps.chat, signedInRecently: deps.signedInRecently, ...(deps.setupDone ? { setupDone: deps.setupDone } : {}), ...(deps.lookupChanged ? { lookupChanged: deps.lookupChanged } : {}), proactiveSurface: firstRunHost.proactiveSurface, now, transaction,
     assertCurrent: deps.assertCurrent, forgetFinding, withdrawLookup,
-    ...(deps.summarise && deps.loops ? { summary: summaryHost(deps.summarise, deps.loops) } : {}),
+    stampSetupDone: (finished: boolean) => {
+      if (storage.kv.get(SETUP_DONE_AT_KEY) !== undefined) return;
+      if (finished || coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null)) storage.kv.put(SETUP_DONE_AT_KEY, now());
+    },
+    ...(deps.summarise && deps.loops ? { summary: summaryHost(deps.summarise, deps.loops) } : {}), ...(deps.followUps ? { followUps: deps.followUps } : {}),
+    ...(deps.keepUpload && deps.appendFacts ? { memoryFile: (uploadId: string, source: ImportSource) =>
+      keepMemoryFile({ kv: storage.kv, owner: deps.doName, now, keep: deps.keepUpload!, appendFacts: deps.appendFacts! }, uploadId, source) } : {}),
   };
 };

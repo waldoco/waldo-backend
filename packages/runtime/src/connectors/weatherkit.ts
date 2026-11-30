@@ -4,6 +4,7 @@
 // limited" caching for performance and holds no history. The hour is the owner's local hour, so a forecast fetched before
 // local midnight is not served as today's after it. Field names and units follow Apple's REST reference: temperatures in
 // degrees Celsius, precipitation in millimetres.
+import { WEATHER_DAYS_MAX } from '@waldo/contracts';
 
 export type WeatherKitCredentials = Readonly<{ teamId: string; serviceId: string; keyId: string; privateKey: string }>;
 export type WeatherKitEnv = Readonly<{ WEATHERKIT_TEAM_ID?: string; WEATHERKIT_SERVICE_ID?: string; WEATHERKIT_KEY_ID?: string; WEATHERKIT_PRIVATE_KEY?: string }>;
@@ -62,7 +63,8 @@ const localHour = (at: number, timezone: string) => {
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
-// Today and tomorrow from the provider's daily forecast, and the current conditions when given. A day before the owner's local
+// Every day of the provider's daily forecast from the owner's local today (WeatherKit gives up to ten), and the current
+// conditions when given. A day before the owner's local
 // today, or missing a field the tool needs, is left out, never filled in; the chance of rain is kept only on the 0 to 1 scale.
 const forecastOf = (body: unknown, timezone: string, fetchedAt: string): Forecast | null => {
   const { currentWeather: current, forecastDaily: daily } = (body ?? {}) as { currentWeather?: Record<string, unknown>; forecastDaily?: { days?: unknown; metadata?: { readTime?: unknown } } };
@@ -77,7 +79,7 @@ const forecastOf = (body: unknown, timezone: string, fetchedAt: string): Forecas
       ...(finite(day.precipitationAmount) && day.precipitationAmount >= 0 ? { precipitation_mm: day.precipitationAmount } : {}),
       ...(text(day.sunrise) ? { sunrise: day.sunrise } : {}), ...(text(day.sunset) ? { sunset: day.sunset } : {}),
     }];
-  }).slice(0, 2);
+  }).slice(0, WEATHER_DAYS_MAX); // fence: schema (the weather result holds at most WEATHER_DAYS_MAX days, all WeatherKit returns)
   if (days.length === 0) return null;
   const now = current && finite(current.temperature) && text(current.conditionCode) && Number.isInteger(current.uvIndex)
     ? { temperature_c: current.temperature, condition: current.conditionCode, uv_index: current.uvIndex as number } : undefined;
@@ -104,7 +106,7 @@ const fault = (code: string) => console.error(JSON.stringify({ hop: 'weatherkit'
 export const weatherKit = (credentials: WeatherKitCredentials, cache: WeatherCache | null, fetcher: typeof fetch = fetch, now = () => Date.now()): WeatherKit => ({
   async forecast(cell, timezone, signal) {
     const at = now(), { hour, secondsLeft } = localHour(at, timezone);
-    const key = `https://weather-cache.waldo.invalid/v2/${cell}/${encodeURIComponent(timezone)}/${hour}`;
+    const key = `https://weather-cache.waldo.invalid/v3/${cell}/${encodeURIComponent(timezone)}/${hour}`;
     try { const hit = await cache?.get(key); if (hit) return hit; } catch { fault('cache_read'); }
     const { latitude, longitude } = geohashCentre(cell);
     const url = `https://weatherkit.apple.com/api/v1/weather/en/${latitude.toFixed(4)}/${longitude.toFixed(4)}?dataSets=currentWeather,forecastDaily&timezone=${encodeURIComponent(timezone)}`;

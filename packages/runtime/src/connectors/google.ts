@@ -114,7 +114,7 @@ const tokenFailure = (status: number, code?: unknown): GoogleTokenError => {
   return new GoogleTokenError('protocol', status);
 };
 
-async function token(app: GoogleApp, body: Record<string, string>, fetcher: Fetch): Promise<{ access_token: string; refresh_token?: string; id_token?: string; scope?: string }> {
+async function token(app: GoogleApp, body: Record<string, string>, fetcher: Fetch): Promise<{ access_token: string; expires_in?: number; refresh_token?: string; id_token?: string; scope?: string }> {
   let response: Response;
   try {
     response = await fetcher('https://oauth2.googleapis.com/token', {
@@ -124,14 +124,15 @@ async function token(app: GoogleApp, body: Record<string, string>, fetcher: Fetc
   } catch {
     throw new GoogleTokenError('transient');
   }
-  let json: { access_token?: string; refresh_token?: string; id_token?: string; scope?: string; error?: unknown } | null;
+  let json: { access_token?: string; expires_in?: unknown; refresh_token?: string; id_token?: string; scope?: string; error?: unknown } | null;
   try { json = await response.json() as typeof json; }
   catch (error) {
     if (error instanceof SyntaxError || !response.ok) throw tokenFailure(response.status);
     throw new GoogleTokenError('transient');
   }
   if (!response.ok || !json || typeof json.access_token !== 'string' || !json.access_token) throw tokenFailure(response.status, json?.error);
-  return json as { access_token: string; refresh_token?: string; id_token?: string; scope?: string };
+  const { expires_in: expiresIn, ...rest } = json;
+  return { ...rest as { access_token: string; refresh_token?: string; id_token?: string; scope?: string }, ...(typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0 ? { expires_in: expiresIn } : {}) };
 }
 
 // Shape checks only: a name is a non-blank string of at most 100 characters with no control characters, and the phone is
@@ -202,6 +203,8 @@ export type RestBlocks = Readonly<{ blocks: readonly Readonly<{ start: string; e
 export type CalendarItem = Readonly<{ id: string; title: string; start: string; end: string; all_day: boolean; location?: string; description?: string; attendees?: number; etag?: string; operation_marker?: string;
   status?: 'confirmed' | 'tentative' | 'cancelled'; updated?: string; recurring_event_id?: string; original_start?: string; source_url?: string; attendee_names?: readonly string[];
   attendee_emails?: readonly string[]; conference_url?: string; attachments?: readonly CalendarAttachment[]; owner_status?: 'organizer' | 'accepted';
+  // Google's own kind for the event (default, focusTime, outOfOffice, workingLocation, fromGmail, birthday).
+  event_type?: string;
   // The event carries the private mark Waldo writes on the events it creates.
   waldo_made?: true;
   // The event's iCal UID, the one id a phone calendar shares with Google for the same meeting.
@@ -254,7 +257,8 @@ export const googleErrorReason = (body: unknown): GoogleErrorReason | undefined 
   return undefined;
 };
 export type CalendarChange = Omit<CalendarItem, 'status'> & Readonly<{ status: string; created: string }>;
-export type MailItem = Readonly<{ id: string; thread_id: string; from: string; subject: string; snippet: string; at: string }>;
+// labels: Gmail's labels on the message, its inbox tab (CATEGORY_UPDATES, CATEGORY_PROMOTIONS...) among them.
+export type MailItem = Readonly<{ id: string; thread_id: string; from: string; subject: string; snippet: string; at: string; labels?: readonly string[] }>;
 // What changed in the mailbox since a history id. A cursor Google no longer knows is re-based on the mailbox's current
 // history id with no changes; the caller reads the gap the older way.
 export type MailLabelChange = Readonly<{ message_id: string; thread_id: string; change: 'read' | 'archived' | 'starred' }>;
@@ -449,6 +453,7 @@ export type GoogleClient = Readonly<{
   driveSearchFiles?(input: Readonly<{ nameContains: string; pageSize?: number; pageToken?: string }>): Promise<DriveFilePage>;
   driveGetFileMetadata?(input: Readonly<{ fileId: string }>): Promise<DriveFileMeta>;
   driveReadFileContent?(input: import('./drive-rest.ts').DriveContentArgs): Promise<import('./drive-rest.ts').DriveFileContent>;
+  driveDownloadFile?(input: import('./drive-rest.ts').DriveContentArgs): Promise<import('./drive-rest.ts').DriveDownloadedFile>;
   calendarPage?(calendarId: string, from: string, to: string, limit: number, includeDeclined: boolean, pageToken?: string): Promise<CalendarPage>;
   restBlocks?(calendarId: string, from: string, to: string): Promise<RestBlocks>;
   calendarListsPage?(limit: number, includeHidden: boolean, pageToken?: string): Promise<GoogleCollectionPage<CalendarListItem>>;
@@ -499,7 +504,7 @@ export type GoogleClient = Readonly<{
 // Single source for the connector-proxy allowlist: the runtime's vault client and the Supabase
 // connector-proxy Edge Function both build from this list, so a method added to GoogleClient but
 // missed here fails `satisfies` / the parity test instead of breaking live calls on Vault installs.
-export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'mailAttachment', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts','contactsPage'] as const satisfies readonly (keyof GoogleClient)[];
+export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'mailAttachment', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','driveDownloadFile','searchContacts','contactsPage'] as const satisfies readonly (keyof GoogleClient)[];
 export type GoogleMethod = (typeof GOOGLE_METHODS)[number];
 
 const b64urlBytes = (data: string): Uint8Array => Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
@@ -611,7 +616,7 @@ type RenderedBody = Readonly<{ text: string; source: 'plain' | 'html'; links: re
 const mailAttachmentsOf = (payload: GmailPayload): AttachmentMeta[] => {
   const found: AttachmentMeta[] = [];
   const walk = (part: GmailPayload) => {
-    if (attachedFile(part) && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0, ...(part.partId ? { part_id: part.partId.slice(0, 64) } : {}) });
+    if (attachedFile(part) && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0, ...(part.partId ? { part_id: part.partId.slice(0, 64) } : {}) }); // fence: schema (attachment name and type fields)
     part.parts?.forEach(walk);
   };
   walk(payload);
@@ -636,9 +641,63 @@ const renderedBody = async (part: GmailPayload, data: (part: GmailPayload) => Pr
   return null;
 };
 
-// Single-shot access-token mint for callers that need a raw bearer (Google-auth MCP servers on
-// a locally held grant). Same refresh path and health reporting as googleClient, no cache: MCP
-// calls are rare enough that one refresh per call beats a second cache to keep consistent.
+// Access tokens by grant, kept until five minutes before the expiry Google gave (an hour when it gave none), so one
+// refresh serves every call on a grant meanwhile. Keyed by a hash of the refresh token: a reconnect is a new key, and
+// another grant never gets this one's token. Calls that need a token at once share one refresh, and only the first
+// caller's mint runs, so health is reported once. A failed refresh is not kept. A token Google refuses is dropped by its
+// caller, who runs once more on a fresh one: a 401 on a cached token can be a token that went stale early, while a 401
+// on a fresh one is the grant itself. The connector proxy holds one for its isolate; every other client holds its own.
+export type AccessTokenCache = Readonly<{
+  bearer(refreshToken: string, mint: () => Promise<Readonly<{ access_token: string; expires_in?: number }>>): Promise<Readonly<{ token: string; cached: boolean }>>;
+  drop(refreshToken: string): Promise<void>;
+}>;
+const TOKEN_MARGIN_MS = 5 * 60_000;
+export const accessTokenCache = (max = 500, now: () => number = Date.now): AccessTokenCache => {
+  const held = new Map<string, Readonly<{ token: string; until: number }>>();
+  const minting = new Map<string, Promise<string>>();
+  return {
+    async bearer(refreshToken, mint) {
+      const key = await sha256Hex(refreshToken);
+      const kept = held.get(key);
+      if (kept && kept.until > now()) return { token: kept.token, cached: true };
+      held.delete(key);
+      let pending = minting.get(key);
+      if (!pending) {
+        pending = mint().then((result) => {
+          const until = now() + (result.expires_in ?? 3600) * 1000 - TOKEN_MARGIN_MS;
+          if (until > now()) {
+            held.set(key, { token: result.access_token, until });
+            for (const oldest of held.keys()) { if (held.size <= max) break; held.delete(oldest); }
+          }
+          return result.access_token;
+        }).finally(() => { minting.delete(key); });
+        minting.set(key, pending);
+      }
+      return { token: await pending, cached: false };
+    },
+    async drop(refreshToken) { held.delete(await sha256Hex(refreshToken)); },
+  };
+};
+
+// A raw bearer for one piece of work (an MCP call, a Drive read) from the cache. If the work fails as refused, the token
+// is dropped and, when it came from the cache, the work runs once more on a fresh one.
+export const cachedGoogleBearer = async <T>(cache: AccessTokenCache, app: GoogleApp, refreshToken: string, fetcher: Fetch, work: (bearer: () => Promise<string>) => Promise<T>, refused: (error: unknown) => boolean): Promise<T> => {
+  let cached = false;
+  const bearer = async () => {
+    const minted = await cache.bearer(refreshToken, () => token(app, { refresh_token: refreshToken, grant_type: 'refresh_token' }, fetcher));
+    cached = minted.cached;
+    return minted.token;
+  };
+  try { return await work(bearer); } catch (error) {
+    if (!refused(error)) throw error;
+    await cache.drop(refreshToken);
+    if (!cached) throw error;
+    return work(bearer);
+  }
+};
+
+// Single-shot access-token mint for callers that need a raw bearer outside the proxy's cache (a calendar or Gmail watch,
+// Google-auth MCP servers on a locally held grant). Same refresh path and health reporting as googleClient.
 export async function googleAccessToken(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetch = fetch, health?: (error: string) => void): Promise<string> {
   const result = await token(app, { refresh_token: tokens.refresh_token, grant_type: 'refresh_token' }, fetcher).catch((error: unknown) => {
     if (error instanceof GoogleTokenError && error.kind === 'auth') health?.(error.message);
@@ -675,32 +734,59 @@ export const revokeGoogleGrant = async (fetcher: Fetch, token: string): Promise<
 // A Worker that predates a field parses calendar pages strictly and hashes every field into its prep digest,
 // so the connector-proxy maps each only when the calling Worker asks (proxyClientOptions). The Worker's own
 // clients default to on.
-export type GoogleClientOptions = Readonly<{ calendarDetails?: boolean; ownerStatus?: boolean }>;
+// wait is the pause before a read retries a 429; tests pass their own so no test sleeps.
+// tokens is a cache shared across clients (the connector proxy's); without one a client keeps its own.
+export type GoogleClientOptions = Readonly<{ calendarDetails?: boolean; ownerStatus?: boolean; wait?: (ms: number) => Promise<void>; tokens?: AccessTokenCache }>;
+// Gmail refuses one user's requests past a few at once ("too many concurrent requests"), so a client keeps at most this many
+// in flight however many items a page or thread fans out to. A read answered 429 waits and tries again up to
+// GOOGLE_RETRIES_ON_429 times; a wait Google asks for beyond GOOGLE_MAX_WAIT_MS is not waited out. Writes are never retried
+// here: their intent ledger owns their retries.
+export const GOOGLE_CONCURRENCY = 4;
+const GOOGLE_RETRIES_ON_429 = 2;
+const GOOGLE_MAX_WAIT_MS = 4_000;
+const backoffMs = (attempt: number, retryAfter: string | null): number => {
+  const asked = retryAfter !== null && /^\d{1,6}$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) * 1000 : null;
+  return asked ?? Math.min(GOOGLE_MAX_WAIT_MS, 500 * 2 ** attempt + Math.floor(Math.random() * 250));
+};
 export const proxyClientOptions = (body: Readonly<{ calendar_details?: unknown; calendar_owner_status?: unknown }>): GoogleClientOptions =>
   ({ calendarDetails: body.calendar_details === true, ownerStatus: body.calendar_owner_status === true });
 export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetch = fetch, health?: (error: string) => void, account: CalendarPage['account'] = {connection_id: null, email: tokens.email ?? null}, options: GoogleClientOptions = {}): GoogleClient & Required<Pick<GoogleClient, 'calendarPage' | 'taskListsPage' | 'tasksPage' | 'allTasksPage' | 'changedEventsPage'>> {
-  let access: { token: string; until: number } | null = null;
-  // Calls that run at once (parallel reads, a thread's attachments, both contact searches) wait on one refresh, so a grant
-  // is refreshed and its health reported once however many calls need the token. A failed refresh is not kept.
-  let refreshing: Promise<string> | null = null;
   const item = (event: GoogleEvent): CalendarItem => toItem(event, options.calendarDetails ?? true, options.ownerStatus ?? true);
-  const bearer = (): Promise<string> => {
-    if (access && access.until > Date.now()) return Promise.resolve(access.token);
-    refreshing ??= token(app, { refresh_token: tokens.refresh_token, grant_type: 'refresh_token' }, fetcher).then((result) => {
-      health?.('');
-      access = { token: result.access_token, until: Date.now() + 50 * 60_000 };
-      return access.token;
-    }, (error: unknown) => {
-      if (error instanceof GoogleTokenError && error.kind === 'auth') health?.(error.message);
-      throw error;
-    }).finally(() => { refreshing = null; });
-    return refreshing;
-  };
+  const cache = options.tokens ?? accessTokenCache(1);
+  const mint = () => token(app, { refresh_token: tokens.refresh_token, grant_type: 'refresh_token' }, fetcher).then((result) => {
+    health?.('');
+    return result;
+  }, (error: unknown) => {
+    if (error instanceof GoogleTokenError && error.kind === 'auth') health?.(error.message);
+    throw error;
+  });
+  const bearer = () => cache.bearer(tokens.refresh_token, mint);
+  // A finished call hands its slot straight to the next waiting one, so the count never drops below what is running.
+  let active = 0;
+  const queued: (() => void)[] = [];
+  const slot = (): Promise<void> => active < GOOGLE_CONCURRENCY ? (active++, Promise.resolve()) : new Promise<void>((resolve) => { queued.push(resolve); });
+  const release = () => { const next = queued.shift(); if (next) next(); else active--; };
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   const call = async (url: string, init: RequestInit = {}) => {
-    const response = await fetcher(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${await bearer()}` } });
-    const json = response.status === 204 ? {} : await response.json() as Record<string, unknown>;
-    if (!response.ok) throw new GoogleError(response.status, `google ${response.status}: ${(json.error as { message?: string } | undefined)?.message ?? 'request failed'}`, googleErrorReason(json));
-    return json;
+    await slot();
+    try {
+      for (let attempt = 0, renewed = false; ;) {
+        const access = await bearer();
+        const response = await fetcher(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${access.token}` } });
+        if (response.status === 401) {
+          await cache.drop(tokens.refresh_token);
+          // Google refuses a request before it acts on it, so a write is as safe to run again here as a read.
+          if (access.cached && !renewed) { renewed = true; void response.body?.cancel(); continue; }
+        }
+        if (response.status === 429 && (init.method ?? 'GET') === 'GET' && attempt < GOOGLE_RETRIES_ON_429) {
+          const pause = backoffMs(attempt++, response.headers.get('retry-after'));
+          if (pause <= GOOGLE_MAX_WAIT_MS) { void response.body?.cancel(); await wait(pause); continue; }
+        }
+        const json = response.status === 204 ? {} : await response.json() as Record<string, unknown>;
+        if (!response.ok) throw new GoogleError(response.status, `google ${response.status}: ${(json.error as { message?: string } | undefined)?.message ?? 'request failed'}`, googleErrorReason(json));
+        return json;
+      }
+    } finally { release(); }
   };
   // A continuation is authority to resume this exact account/query, never to select another
   // resource. The grant signs it; reconnecting with another grant requires a fresh first page.
@@ -853,9 +939,10 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
     return messages.map((message) => message.id);
   };
   const mailItems = (ids: readonly string[]): Promise<readonly MailItem[]> => Promise.all(ids.map(async (id) => {
-    const message = await call(`${GMAIL}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as { threadId?: string; snippet?: string; internalDate?: string; payload?: { headers?: { name: string; value: string }[] } };
+    const message = await call(`${GMAIL}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
     const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
-    return { id, thread_id: message.threadId ?? '', from: header('From'), subject: header('Subject'), snippet: message.snippet ?? '', at: new Date(Number(message.internalDate ?? 0)).toISOString() };
+    const labels = Array.isArray(message.labelIds) ? message.labelIds.filter((label): label is string => typeof label === 'string' && label.length <= 256) : [];
+    return { id, thread_id: message.threadId ?? '', from: header('From'), subject: header('Subject'), snippet: message.snippet ?? '', at: new Date(Number(message.internalDate ?? 0)).toISOString(), ...(labels.length ? { labels } : {}) };
   }));
   const threadPage = async (threadId: string, limit: number, cursor?: string, read?: ThreadRead): Promise<Readonly<{messages:readonly ThreadMessage[];cursor:string|null}>> => {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw new Error('invalid thread page limit');
@@ -1081,7 +1168,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       return {messages:await mailItems((data.messages??[]).map(m=>m.id)),next_page_token:data.nextPageToken??null,result_size_estimate:data.resultSizeEstimate??null};
     },
     async newMail(since, limit) {
-      return mailItems(await listIds(`in:inbox category:primary after:${Math.floor(since / 1000)}`, limit));
+      return mailItems(await listIds(`in:inbox -in:spam -in:trash after:${Math.floor(since / 1000)}`, limit));
     },
     async mailDelta(startHistoryId, limit) {
       if ((startHistoryId !== null && !/^\d{1,30}$/.test(startHistoryId)) || !validPageLimit(limit, 50)) throw new Error('invalid Gmail history request');
@@ -1204,7 +1291,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       const bytes = b64urlBytes(data);
       let binary = '';
       for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-      return { filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: bytes.length, data_base64: btoa(binary) };
+      return { filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: bytes.length, data_base64: btoa(binary) }; // fence: schema (attachment name and type fields)
     },
     async tasks(status, limit) {
       const url = new URL('https://tasks.googleapis.com/tasks/v1/lists/@default/tasks');
@@ -1317,9 +1404,11 @@ const toItem = (event: GoogleEvent, details: boolean, ownerStatus: boolean): Cal
   start: event.start?.dateTime ?? event.start?.date ?? '', end: event.end?.dateTime ?? event.end?.date ?? '',
   all_day: event.start?.dateTime === undefined,
   ...(event.location ? { location: event.location } : {}),
-  ...(event.description?.trim() ? { description: event.description.trim().slice(0, 2000) } : {}),
+  // The whole description (an agenda, a dial-in block, a pre-read list); a long result is stored and paged by the tool layer.
+  ...(event.description?.trim() ? { description: event.description.trim() } : {}),
   ...(event.attendees?.length ? { attendees: event.attendees.length } : {}),
   ...(event.etag ? { etag: event.etag } : {}),
+  ...(typeof event.eventType === 'string' && event.eventType.length > 0 && event.eventType.length <= 64 ? { event_type: event.eventType } : {}),
   // Waldo's markers are 64 lowercase hex characters; any other value there isn't Waldo's, so it is never reported as one.
   ...(typeof event.extendedProperties?.private?.waldoOperation === 'string' && /^[0-9a-f]{64}$/.test(event.extendedProperties.private.waldoOperation) ? { operation_marker: event.extendedProperties.private.waldoOperation } : {}),
   ...(event.extendedProperties?.private?.waldoMade === '1' ? { waldo_made: true as const } : {}),
@@ -1361,8 +1450,6 @@ const validHistoryRecord = (value: unknown): boolean => {
     && (!label || (Array.isArray(entry.labelIds) && entry.labelIds.every(id => typeof id === 'string')))));
   return entries('messagesAdded', false) && entries('labelsAdded', true) && entries('labelsRemoved', true);
 };
-// Today's newMail scope: the inbox's primary tab. Sent mail, drafts, spam and the other tabs are not news.
-const NOT_NEWS = ['DRAFT', 'SENT', 'SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'];
 // The inbox writes every new mail as a fact except these (rulings: drop only Spam and Trash). No INBOX requirement: mail a
 // filter skipped past the inbox counts. Whether Drafts and Sent are facts is still open with the owner; this one constant
 // decides it for the push path and the backfill. Both stay readable by tool either way.
@@ -1389,7 +1476,7 @@ const historyChanges = (records: readonly GmailHistoryRecord[]): Readonly<{ adde
   for (const record of records) {
     for (const { message } of record.messagesAdded ?? []) {
       const ids = message.labelIds ?? [];
-      if (ids.includes('INBOX') && !ids.some(id => NOT_NEWS.includes(id))) added.set(message.id, message);
+      if (ids.includes('INBOX') && !ids.some(id => NOT_A_MAIL_FACT.includes(id))) added.set(message.id, message);
     }
     for (const entry of record.labelsAdded ?? []) if (entry.labelIds.includes('STARRED')) label(entry, 'starred');
     for (const entry of record.labelsRemoved ?? []) {
@@ -1401,7 +1488,7 @@ const historyChanges = (records: readonly GmailHistoryRecord[]): Readonly<{ adde
 };
 
 type GoogleEvent = {
-  id: string; iCalUID?: string; etag?: string; status?: string; transparency?: string; summary?: string; location?: string; description?: string; created?: string; updated?: string; recurringEventId?: string; originalStartTime?: { dateTime?: string; date?: string }; htmlLink?: string;
+  id: string; iCalUID?: string; etag?: string; eventType?: string; status?: string; transparency?: string; summary?: string; location?: string; description?: string; created?: string; updated?: string; recurringEventId?: string; originalStartTime?: { dateTime?: string; date?: string }; htmlLink?: string;
   recurrence?: string[];
   start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string };
   extendedProperties?: { private?: Record<string,string> };

@@ -7,14 +7,16 @@ import {
   turnEventSchema,
   turnModelUsageSchema,
   turnOutcomeSchema,
+  turnDeliverySchema,
   turnTelemetryFreeOfText,
 } from './turn-event';
 
 const minimal = { trace: 'tg-1', hop: 'llm_reply', ms: 12, ok: true };
 
-describe('turn event schema v16', () => {
+describe('turn event schema v17', () => {
   it('pins the schema version and the ladder, outcome and cost vocabularies', () => {
-    expect(TURN_EVENT_SCHEMA_VERSION).toBe('16');
+    expect(TURN_EVENT_SCHEMA_VERSION).toBe('17');
+    expect(turnDeliverySchema.options).toEqual(['delivered', 'partly_delivered', 'failed', 'unknown']);
     expect(executionRungSchema.options).toEqual(['memory', 'connector', 'email', 'fetch', 'browser', 'sandbox', 'mac', 'human']);
     expect(rungBlockedReasonSchema.options).toEqual(['approval_required', 'policy_denied', 'budget_exhausted', 'unavailable', 'auth_required', 'timed_out', 'unsupported', 'on_hold', 'challenge', 'login_required', 'js_required', 'device_offline']);
     expect(turnOutcomeSchema.options).toEqual(['answered', 'completed', 'failed', 'dropped', 'delivery_pending', 'blocked']);
@@ -109,5 +111,17 @@ describe('a model call\'s one-hour cache writes', () => {
     expect(turnModelUsageSchema.safeParse(usage).success).toBe(true);
     expect(turnModelUsageSchema.safeParse({ ...usage, cache_write_1h: 8 }).success).toBe(true);
     for (const cache_write_1h of [-1, 1.5, '8', null]) expect(turnModelUsageSchema.safeParse({ ...usage, cache_write_1h }).success, String(cache_write_1h)).toBe(false);
+  });
+
+  it('v17: an outbox and an ingress span carry closed lists, counts, timings and ids only', () => {
+    const outbox = { ...minimal, hop: 'outbox', delivery: 'partly_delivered', parts: 3, parts_reached: 1, surface: 'whatsapp', arrival_reported: true, source_trace: 'run:abc' };
+    const ingress = { ...minimal, hop: 'ingress', fact_kind: 'approved_call', duplicate: false, lag_ms: 1200, source_trace: 'wa-wamid.1' };
+    expect(turnEventSchema.parse(outbox)).toEqual(outbox);
+    expect(turnEventSchema.parse(ingress)).toEqual(ingress);
+    for (const bad of [{ delivery: 'sent' }, { parts: -1 }, { surface: 'sms' }, { fact_kind: 'email' }, { duplicate: 'no' }, { lag_ms: -5 }, { source_trace: 'has space' }])
+      expect(turnEventSchema.safeParse({ ...minimal, ...bad }).success).toBe(false);
+    // None of them is text, so a sink with capture off keeps every one.
+    expect(turnTelemetryFreeOfText(turnEventSchema.parse(outbox))).toEqual(outbox);
+    expect(turnTelemetryFreeOfText(turnEventSchema.parse(ingress))).toEqual(ingress);
   });
 });

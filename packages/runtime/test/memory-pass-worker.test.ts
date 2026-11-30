@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 import type { TaskResult } from '@waldo/contracts';
 import { episodeIndex, NIGHTLY_THROUGH_KEY, OWNER_SAID } from '../src/channels/episodes';
 import { claimStore } from '../src/memory/claims';
-import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_CHUNKS_PER_NIGHT, MEMORY_PASS_PROPOSAL, memoryPassApplier, startMemoryPass } from '../src/memory/memory-pass';
+import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_PROPOSAL, memoryPassApplier, startMemoryPass } from '../src/memory/memory-pass';
 import { memoryBriefFor } from '../src/memory/worker-brief';
 import { jobBook } from '../src/tasks/jobs';
-import { jobTools, MEMORY_PASS_ORIGIN, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
+import { jobTools, MEMORY_PASS_ORIGIN, MEMORY_READER } from '../src/tasks/profiles';
 
 const NOW = Date.parse('2026-11-30T03:00:00Z');
 const HOUR = 3_600_000;
@@ -48,7 +48,7 @@ describe('the nightly memory pass is a worker\'s job', () => {
       if (made.code !== 'enqueued') throw new Error(made.code);
       const row = book.get(made.job.id)!;
       expect(row.origin).toBe(MEMORY_PASS_ORIGIN);
-      expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
+      expect(jobTools(row)).toEqual(MEMORY_READER);
       expect(row.brief_json).not.toContain('Lisbon');
       const brief = memoryBriefFor({ claims: () => claims.claims(), visible: () => claims, memoryPass: view }, '', row);
       expect(brief).toContain('I moved to Lisbon last week');
@@ -120,11 +120,11 @@ describe('the nightly memory pass is a worker\'s job', () => {
       expect(start('2026-11-30')).toEqual({ code: 'skipped', turns: 2 });
       expect(kv.get(NIGHTLY_THROUGH_KEY)).toBe(NOW - 2 * HOUR);
       expect(start('2026-11-30')).toEqual({ code: 'quiet' });
-      // A night's jobs are capped whatever happens to them.
-      for (let i = 0; i < MEMORY_PASS_CHUNKS_PER_NIGHT + 1; i += 1) episodes.add(`app-${10 + i}`, OWNER_SAID, `Later turn ${i}`, NOW - HOUR + i);
+      // No count of jobs a night: the owner's spend budget bounds it, and only a chunk no worker digests is passed over.
+      for (let i = 0; i < 4; i += 1) episodes.add(`app-${10 + i}`, OWNER_SAID, `Later turn ${i}`, NOW - HOUR + i);
       const codes: string[] = [];
-      for (let i = 0; i < MEMORY_PASS_CHUNKS_PER_NIGHT + 1; i += 1) { const made = start('2026-12-01'); codes.push(made.code); if (made.code === 'enqueued') book.cancel(made.job.id, 'owner'); }
-      expect(codes).toEqual([...Array(MEMORY_PASS_CHUNKS_PER_NIGHT).fill('enqueued'), 'night_capped']);
+      for (let i = 0; i < MEMORY_PASS_CHUNK_ATTEMPTS + 1; i += 1) { const made = start('2026-12-01'); codes.push(made.code); if (made.code === 'enqueued') book.cancel(made.job.id, 'owner'); }
+      expect(codes).toEqual([...Array(MEMORY_PASS_CHUNK_ATTEMPTS).fill('enqueued'), 'skipped']);
     });
   });
 

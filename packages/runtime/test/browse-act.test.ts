@@ -75,43 +75,47 @@ describe('browse_act', () => {
     expect(calls.filter((c) => c.op === 'act')).toHaveLength(2);
   });
 
-  it('DETERMINISTIC stop before irreversible-looking actions - it never acts on submit/pay/send/delete/login', async () => {
-    for (const blocked of [
-      { selector: '#b', description: 'Submit the payment form', method: 'click' },
-      { selector: '#b', description: 'Pay now', method: 'click' },
-      { selector: '#b', description: 'Send message', method: 'click' },
-      { selector: '#b', description: 'Book the flight', method: 'click' },
-      { selector: '#b', description: 'Delete account', method: 'click' },
-      { selector: '#b', description: 'Log in', method: 'click' },
+  const stopsOn = async (step: { selector: string; description: string; method?: string }, commits?: boolean) => {
+    const record = vi.fn();
+    const { calls, fetcher } = stagehand({ actions: [step] });
+    const result = await browseActHandler('k', 'p', undefined, record, undefined, fetcher).handle({ ...args, ...(commits === undefined ? {} : { commits }) }, ctx);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('not ok');
+    return { stopped: result.data.stopped, acted: calls.filter((c) => c.op === 'act').length, blocked: result.data.blocked_action, recorded: record.mock.calls.length };
+  };
+
+  it('stops before a step that commits by its method, whatever the words: submit, Enter, an option, anything unrecognised', async () => {
+    for (const step of [
       { selector: '#b', description: 'Continue', method: 'submit' },
       { selector: '#q', description: 'Press Enter in the search box', method: 'press' },
       { selector: '#q', description: 'Choose an option', method: 'selectOption' },
       { selector: '#b', description: 'Do the thing', method: 'weirdUnknown' },
       { selector: '#b', description: 'Do the thing' },
-      { selector: '#b', description: 'Sign in', method: 'click' },
-      { selector: '#b', description: 'Add to cart', method: 'click' },
-      { selector: '#b', description: 'Subscribe to the newsletter', method: 'click' },
-      { selector: '#b', description: 'Donate now', method: 'click' },
-      { selector: '#b', description: 'Sign-in', method: 'click' },
-      { selector: '#b', description: 'Sign up for free', method: 'click' },
-      { selector: '#b', description: 'Log-in', method: 'click' },
-      { selector: '#b', description: 'Reserve a table', method: 'click' },
-      { selector: '#b', description: 'Enroll now', method: 'click' },
-      { selector: '#b', description: 'RSVP', method: 'click' },
-      { selector: '#b', description: 'Get started', method: 'click' },
-      { selector: '#b', description: 'Continue with Google', method: 'click' },
-    ]) {
-      const record = vi.fn();
-      const { calls, fetcher } = stagehand({ actions: [blocked] });
-      const result = await browseActHandler('k', 'p', undefined, record, undefined, fetcher).handle(args, ctx);
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.data.stopped).toBe('irreversible_blocked');
-      expect(result.data.blocked_action).toBe(blocked.description);
-      expect(result.data.actions_taken).toHaveLength(0);
-      expect(calls.filter((c) => c.op === 'act')).toHaveLength(0);
-      expect(record).not.toHaveBeenCalled();
-    }
+    ]) expect([step.description, await stopsOn(step)]).toEqual([step.description, { stopped: 'irreversible_blocked', acted: 0, blocked: step.description, recorded: 0 }]);
+  });
+
+  it('stops before a step that is structurally a submit or a payment: a submit control, a form\'s button, a card field', async () => {
+    for (const step of [
+      { selector: 'xpath=/html/body/main/form/div[2]/button', description: 'Go', method: 'click' },
+      { selector: 'input[type=submit]', description: 'Go', method: 'click' },
+      { selector: 'button[type="submit"]', description: 'Next', method: 'click' },
+      { selector: 'input[autocomplete="cc-number"]', description: 'Type into the field', method: 'fill' },
+    ]) expect([step.selector, (await stopsOn(step)).stopped]).toEqual([step.selector, 'irreversible_blocked']);
+  });
+
+  it('the link\'s words decide nothing: "Order history", "Book reviews", "Remove filter" are reading steps', async () => {
+    for (const step of [
+      { selector: 'xpath=/html/body/nav/a[3]', description: 'Click Order history', method: 'click' },
+      { selector: 'xpath=/html/body/main/a', description: 'Open Book reviews', method: 'click' },
+      { selector: '#filters > button.chip', description: 'Remove filter', method: 'click' },
+    ]) expect([step.description, (await stopsOn(step)).acted]).toEqual([step.description, 1]);
+  });
+
+  it('when the model declares the task a commit, every button press waits; a link still reads', async () => {
+    expect(await stopsOn({ selector: 'xpath=/html/body/div/button', description: 'Pay now', method: 'click' }, true)).toMatchObject({ stopped: 'irreversible_blocked', acted: 0 });
+    expect(await stopsOn({ selector: '[role="button"]', description: 'Reserve', method: 'click' }, true)).toMatchObject({ stopped: 'irreversible_blocked', acted: 0 });
+    expect((await stopsOn({ selector: 'xpath=/html/body/div/button', description: 'Pay now', method: 'click' }, false)).acted).toBe(1);
+    expect((await stopsOn({ selector: 'xpath=/html/body/nav/a', description: 'Open the menu page', method: 'click' }, true)).acted).toBe(1);
   });
 
   it('ordinary reading steps still run: click next page, open the transcript, type in a field, scroll', async () => {
@@ -167,7 +171,7 @@ describe('browse_act', () => {
 
 describe('browse_act approval path (B-tool-3)', () => {
   it('an irreversible action becomes an approval proposal with the page binding - nothing is acted on', async () => {
-    const { calls, fetcher } = stagehand({ actions: [{ selector: '#pay', description: 'Place the order', method: 'click' }] });
+    const { calls, fetcher } = stagehand({ actions: [{ selector: 'xpath=/html/body/form/button', description: 'Place the order', method: 'click' }] });
     const proposals: unknown[] = [];
     const result = await browseActHandler('k', 'p', undefined, undefined, async (payload) => { proposals.push(payload); return 'p123'; }, fetcher).handle(args, ctx);
     expect(result.ok).toBe(true);
@@ -197,7 +201,7 @@ describe('browser proposal evidence', () => {
       { success: true, data: { result: { total: ' ' } } },
       { success: true, data: { result: { '': 'Rs 499' } } },
     ]) {
-      const { calls, fetcher } = stagehand({ actions: [{ selector: '#pay', description: 'Place the order', method: 'click' }], extraction });
+      const { calls, fetcher } = stagehand({ actions: [{ selector: 'xpath=/html/body/form/button', description: 'Place the order', method: 'click' }], extraction });
       const propose = vi.fn(async () => 'unbound');
       const result = await browseActHandler('k', 'p', undefined, undefined, propose, fetcher).handle(args, ctx);
       expect(result.ok).toBe(false);
@@ -208,7 +212,7 @@ describe('browser proposal evidence', () => {
   });
 
   it('never proposes when binding extraction returns HTTP failure', async () => {
-    const { calls, fetcher } = stagehand({ actions: [{ selector: '#pay', description: 'Pay now', method: 'click' }], failOp: 'extract' });
+    const { calls, fetcher } = stagehand({ actions: [{ selector: 'button[type=submit]', description: 'Pay now', method: 'click' }], failOp: 'extract' });
     const propose = vi.fn(async () => 'unbound');
     const result = await browseActHandler('k', 'p', undefined, undefined, propose, fetcher).handle(args, ctx);
     expect(result.ok).toBe(false);
@@ -220,7 +224,7 @@ describe('browser proposal evidence', () => {
 describe('executeBrowserSubmit', () => {
   const proposal = {
     url: 'https://shop.example/checkout',
-    action: { selector: '#pay', description: 'Place the order', method: 'click' },
+    action: { selector: 'xpath=/html/body/form/button', description: 'Place the order', method: 'click' },
     binding: { total: 'Rs 499' },
     steps: ['Add to cart'],
   } as const;

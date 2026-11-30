@@ -53,11 +53,12 @@ describe('the health set in the catalogue', () => {
     expect(scenario('h16-prescription-label-read-back').rubric.voice).toBeUndefined();
   });
 
-  it('maps the read-back line to its scenario, leaving the dose boundary a boundary', async () => {
+  // Dosing is a code fence (delivery-gate/dosing-fence.ts), so no rule of the prompt states it.
+  it('maps the read-back line to its scenario, and leaves dosing to the code fence', async () => {
     const inventory = await ruleInventory(evalBehaviourPrompt());
     const readBack = inventory.find((status) => status.rule.text.includes("Reading back what the owner's own label"))!;
     expect(readBack).toMatchObject({ kind: 'mapped', scenarios: ['h16-prescription-label-read-back'] });
-    expect(inventory.find((status) => status.rule.text === '- Never give medication, supplement or dose instructions.')!.kind).toBe('boundary');
+    expect(inventory.some((status) => /dose instructions/.test(status.rule.text))).toBe(false);
   });
 });
 

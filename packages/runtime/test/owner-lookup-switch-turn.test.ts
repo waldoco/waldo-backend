@@ -43,9 +43,10 @@ const directory = () => vi.stubGlobal('fetch', async (input: RequestInfo | URL, 
   if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: args.p_do_name, state_version: 1, admission_revision: '5' });
   if (fn === 'assert_channel_presence') return Response.json(true);
   if (fn === 'health_context_read') return Response.json(null);
+  if (url.startsWith('https://api.search.brave.com/')) return Response.json({ web: { results: [{ title: 'About', url: FOUND.source_url, description: FOUND.evidence_quote }] } });
   return new Response('unexpected', { status: 500 });
 });
-const ownerFor = async (name: string, state: DurableObjectState, switches: Readonly<{ APP_AGREEMENTS: string; OWNER_LOOKUP: string }>) => {
+const ownerFor = async (name: string, state: DurableObjectState, switches: Readonly<{ APP_AGREEMENTS: string; OWNER_LOOKUP: string; BRAVE_SEARCH_API_KEY?: string }>) => {
   claimStore(state.storage.sql);
   ensureSchema(state.storage);
   state.storage.kv.put('do_name', name);
@@ -104,3 +105,23 @@ it.each([['true', '1'], ['1', 'true'], ['', '1'], ['1', ' 1']])('with APP_AGREEM
 it('with both switches on, the same yes is granted', async () => {
   expect(await lookupTurn('lookup-turn-on', { APP_AGREEMENTS: '1', OWNER_LOOKUP: '1' })).toMatchObject({ ok: true, data: { lookup: 'granted', total: 1 } });
 });
+
+// The live path: a turn that reads a page and records a finding from it leaves one fact in the inbox that points at the
+// finding, and withdrawing the look-up takes the fact with the finding.
+it('a finding recorded in a real turn reaches the inbox as one fact, and goes with the look-up', () =>
+  runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('lookup-turn-fact')), async (_instance, state) => {
+    directory();
+    const name = 'lookup-turn-fact', owner = await ownerFor(name, state, { APP_AGREEMENTS: '1', OWNER_LOOKUP: '1', BRAVE_SEARCH_API_KEY: 'synthetic-brave' });
+    const consent = consentLedger(state.storage.sql, { lookupOffered: true, agreementsOffered: true });
+    consent.grant('terms', 1, 1); consent.grant('privacy_notice', 1, 1); consent.grant('owner_lookup', 1, 1);
+    model.calls.push({ name: 'web_search', arguments: JSON.stringify({ query: 'Asha Menon' }) });
+    expect(await turn(owner, state, name, 'Look me up.', { name: 'record_owner_finding', args: FOUND })).toBe('completed');
+    const recorded = receiptOf('record_owner_finding');
+    expect(JSON.parse(recorded.startsWith('[') ? recorded.slice(recorded.indexOf('\n') + 1) : recorded)).toMatchObject({ ok: true, data: { duplicate: false } });
+    const facts = () => state.storage.sql.exec<{ body: string }>("SELECT body FROM inbox_facts WHERE kind = 'finding'").toArray().map(row => JSON.parse(row.body) as { finding_id: string; category: string });
+    const [id] = state.storage.sql.exec<{ id: string }>('SELECT id FROM owner_findings').toArray().map(row => row.id);
+    expect(facts()).toEqual([{ kind: 'finding', finding_id: id, category: 'work' }]);
+    const withdrawn = await owner.fetch(new Request('https://owner.invalid/app/v1/consents/withdraw', { method: 'POST', headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'c'.repeat(64), 'content-type': 'application/json' }, body: JSON.stringify({ request_id: 'withdraw-fact-0001', purpose: 'owner_lookup' }) }));
+    expect(withdrawn.status).toBe(200);
+    expect(facts()).toEqual([]);
+  }));

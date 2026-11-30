@@ -69,12 +69,15 @@ describe('the steps the host keeps', () => {
     expect(keptSteps([step('calendar_event', 'evt-4pm'), step('mail_thread', 'evt-3pm'), step('memory_node', 'primary')], reads)).toEqual([]);
   });
 
-  it('drops a health step carrying a value, and any step whose line carries a health reading', () => {
+  it('drops a health step carrying a value, and any step carrying a reading the health fence catches; a health word is ordinary', () => {
     expect(keptSteps([step('health_score', 'recovery', 'Read Recovery, 42 today', 'read'), step('health_score', 'recovery', 'Slept 6h', 'read')], reads)).toEqual([]);
-    for (const label of ['HRV 38 ms before the 3pm clash', 'Recovery at 42, so I moved the run', 'Resting HR 58 this morning', 'Sleep was 6h', 'Load 7 of 10 this week'])
+    // A stored why step keeps no score number whatever its source: the score fence is the sanitiser's, not this file's.
+    expect(keptSteps([step('calendar_event', 'evt-3pm', 'Recovery at 42, so the 3pm run moved')], reads)).toEqual([]);
+    for (const label of ['HRV 38 ms before the 3pm clash', 'Resting HR 58 this morning', 'Sleep was 6h'])
       expect([label, keptSteps([step('calendar_event', 'evt-3pm', label)], reads)]).toEqual([label, []]);
-    // A health word without a number, or a number without a health word, is an ordinary line.
-    expect(keptSteps([step('calendar_event', 'evt-3pm', 'Moved the run since Recovery is low'), step('calendar_event', 'evt-3pm', 'Found the 3pm clash')], reads)).toHaveLength(2);
+    // No word list: a health word next to a number is an ordinary line when it carries no reading.
+    for (const label of ['Moved 2 meetings to protect your form', 'Moved the run since Recovery is low', 'Found the 3pm clash', 'Kept 3 slots for strength work'])
+      expect([label, keptSteps([step('calendar_event', 'evt-3pm', label)], reads).length]).toEqual([label, 1]);
   });
 
   it('drops a step in the wrong shape, a repeat, and anything that is not a list', () => {

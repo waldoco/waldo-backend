@@ -1,8 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { claimStore, withOutsideNotes, type ClaimStore } from '../src/memory/claims';
-import { outsideView } from '../src/memory/outside-view';
+import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { barrierMemory } from '../src/context-composer/forget-barrier';
 import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 import { WORKERS_AI_BGE_M3_EMBEDDING_MODEL } from '@waldo/contracts';
@@ -172,22 +171,17 @@ describe('semantic recall read path', () => {
     });
   });
 
-  it('with outside notes on, a note learned from outside content is embedded and found by meaning, but only by a store that recalls such notes', async () => {
+  it('a note learned from outside content is embedded and found by meaning by every store', async () => {
     await inOwner(async ({ sql, store, ai }) => {
       owned(store, 'Cafe on 4th Cross has the best latte', 'fact', 'untrusted');
-      const semantic = semanticRecallFromEnv({ MEMORY_SEMANTIC_RECALL: '1', MEMORY_OUTSIDE_NOTES: '1', AI: ai }, { sql, transaction: (fn) => fn() })!;
+      const semantic = semanticRecallFromEnv({ MEMORY_SEMANTIC_RECALL: '1', AI: ai }, { sql, transaction: (fn) => fn() })!;
       expect(await semantic.sync()).toEqual({ embedded: 1, withheld: 0 });
-      expect(await found(store, 'an espresso somewhere', semantic)).toBe('');
-      expect(await found(outsideView(withOutsideNotes(store)), 'an espresso somewhere', semantic)).toContain('best latte');
-      // Off, the same note is neither embedded nor ranked.
-      const off = semanticRecallFromEnv({ MEMORY_SEMANTIC_RECALL: '1', AI: ai }, { sql, transaction: (fn) => fn() })!;
-      expect(await off.near('an espresso somewhere')).toEqual([]);
+      expect(await found(store, 'an espresso somewhere', semantic)).toContain('best latte');
     });
   });
-  it('cannot bring back what a view filters: health for an outside-content job, untrusted rows, held topics', async () => {
+  it('cannot bring back what a view filters: health for an outside-content job, held topics', async () => {
     await inOwner(async ({ store, semantic }) => {
       owned(store, 'Pulse runs high after cardio', 'health');
-      owned(store, 'Cafe on 4th Cross has the best latte', 'fact', 'untrusted');
       owned(store, 'Coffee with Meera every Friday');
       await semantic.sync();
       const external: Pick<ClaimStore, 'recall'> = { recall: (query, limit, near) => store.recall(query, limit, near).filter((claim) => claim.kind !== 'health') };
@@ -195,7 +189,6 @@ describe('semantic recall read path', () => {
       expect(await found(store, 'how is my heart doing', semantic)).toContain('Pulse runs high');
       const coffee = await found(store, 'an espresso somewhere', semantic);
       expect(coffee).toContain('Coffee with Meera');
-      expect(coffee).not.toContain('best latte');
       // A forget still settling withholds what carries its topic, whichever leg found it.
       expect(await found(barrierMemory(store, () => ['Meera']), 'an espresso somewhere', semantic)).toBe('');
     });

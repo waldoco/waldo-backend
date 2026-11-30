@@ -4,7 +4,7 @@ import type { ConsoleAuth } from '../src/identity/console-auth';
 
 const CREDENTIAL = `owner-1.${'a'.repeat(32)}.sig`;
 const auth = { readAppCredential: async (credential: string) => (credential === CREDENTIAL ? 'owner-1' : null) } as unknown as ConsoleAuth;
-const facts: { dedupe_key: string; body: Record<string, unknown> }[] = [];
+const facts: { dedupe_key: string; occurred_at?: number; body: Record<string, unknown> }[] = [];
 const env = () => ({
   OWNER_DO: { idFromName: (n: string) => n, get: () => ({ appendFacts: async (f: typeof facts) => { const fresh = f.filter(x => !facts.some(y => y.dedupe_key === x.dedupe_key)); facts.push(...fresh); return fresh.length; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async () => ({ success: true }) },
@@ -41,7 +41,8 @@ describe('onboarding health history upload', () => {
     expect(rpcs[1]!.payload).not.toHaveProperty('last');
     expect((rpcs[0]!.payload.samples as unknown[])[1]).toEqual({ rejected: 'invalid_sample', signal: 'resting_heart_rate' });
     expect(facts).toEqual([{ dedupe_key: 'onboarding:health:history:apple:resting_heart_rate', occurred_at: expect.any(Number), body: { kind: 'onboarding', source: 'health', event: 'chunk', signal: 'resting_heart_rate', count: 5000 } }]);
-    expect(JSON.stringify(facts)).not.toContain('55');
+    // No reading rides in the fact: its words carry no value, whatever the arrival time's digits.
+    expect(JSON.stringify(facts.map(({ occurred_at: _at, ...words }) => words))).not.toContain('55');
   });
 
   it('a replayed last chunk rewrites the same kind fact only (deduped), and a provider source is refused before the database', async () => {
