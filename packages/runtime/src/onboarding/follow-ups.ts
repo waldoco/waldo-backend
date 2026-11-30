@@ -80,11 +80,11 @@ export const setupFollowUps = (deps: SetupFollowUpsDeps) => {
       const asked = book.asked(item);
       return `- ${item}: ${done.includes(item) ? `answered; ${asked} follow-up${asked === 1 ? '' : 's'} so far` : 'not answered yet: propose nothing for it'}`;
     });
-    const open = book.pending().filter(followUp => !hold(followUp.text)).map(followUp => `- ${followUp.item}: "${followUp.text}" (not answered yet)`);
+    const asked = book.askedSoFar().filter(line => !hold(line));
     return [
       `What the owner told Waldo at setup, in their own words:\n${said() || '(nothing yet)'}`,
       `The core items:\n${items.join('\n')}`,
-      ...(open.length ? [`Follow-ups already waiting for the owner:\n${open.join('\n')}`] : []),
+      ...(asked.length ? [`Questions Waldo already asked at setup, the summary's and the follow-ups (Waldo's words, not the owner's); never ask one again:\n${asked.join('\n')}`] : []),
     ].join('\n\n');
   };
 

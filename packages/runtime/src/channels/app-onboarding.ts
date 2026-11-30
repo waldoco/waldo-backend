@@ -298,18 +298,21 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
     return list.success ? healthStepConnected(list.data.consents) : 'unavailable';
   };
   // The call is bounded here, whoever wires it: past the budget the route answers unavailable and the owner's lane moves on.
-  const summaryHost = (summarise: (input: string, signal: AbortSignal) => Promise<string>, loops: Pick<ReturnType<typeof loopBook>, 'open'>) => ({
-    book: onboardingSummary(sql, { now, newId: () => crypto.randomUUID().replaceAll('-', ''), transaction, claims, loops }),
-    wayOutOpen: () => coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null),
-    write: async () => {
-      const abort = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { abort.abort(); reject(new Error('summary budget')); }, ONBOARDING_SUMMARY_BUDGET_MS); });
-      try {
-        return await Promise.race([summarise(summaryInput({ claims, healthMemory: deps.healthMemory ?? (() => false), goal: () => deps.goal?.line() ?? null, question: id => summaryQuestion(sql, id) }), abort.signal), late]);
-      } finally { clearTimeout(timer); }
-    },
-  });
+  const summaryHost = (summarise: (input: string, signal: AbortSignal) => Promise<string>, loops: Pick<ReturnType<typeof loopBook>, 'open'>) => {
+    const book = onboardingSummary(sql, { now, newId: () => crypto.randomUUID().replaceAll('-', ''), transaction, claims, loops });
+    return {
+      book,
+      wayOutOpen: () => coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null),
+      write: async () => {
+        const abort = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { abort.abort(); reject(new Error('summary budget')); }, ONBOARDING_SUMMARY_BUDGET_MS); });
+        try {
+          return await Promise.race([summarise(summaryInput({ claims, healthMemory: deps.healthMemory ?? (() => false), goal: () => deps.goal?.line() ?? null, question: id => summaryQuestion(sql, id), asked: () => book.askedSoFar() }), abort.signal), late]);
+        } finally { clearTimeout(timer); }
+      },
+    };
+  };
   const firstRunHost: FirstRunHost = {
     googleConnected: async () => (storage.kv.get<unknown[]>('google:accounts') ?? []).length > 0,
     healthConnected,

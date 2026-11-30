@@ -14,6 +14,12 @@ import { findingStore } from '../src/onboarding/findings';
 import { recordSignupName } from '../src/onboarding/first-run';
 import { episodeIndex } from '../src/channels/episodes';
 import { ONBOARDING_SUMMARY_BUDGET_MS, onboardingSummary } from '../src/onboarding/summary';
+import type { TaskResult } from '@waldo/contracts';
+import { loopBook } from '../src/channels/loops';
+import { SETUP_FOLLOW_UP_PROPOSAL, setupFollowUps } from '../src/onboarding/follow-ups';
+import { jobBook } from '../src/tasks/jobs';
+import { SETUP_FOLLOW_UPS_ORIGIN } from '../src/tasks/profiles';
+
 
 let sequence = 0;
 type Calls = { acts: unknown[]; admitted: string[]; rpc: number; hidden: (readonly string[])[] };
@@ -1044,5 +1050,54 @@ describe('onboarding follow-ups (revision 6)', () => {
       expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toEqual({ follow_ups: [], way_out: true });
       expect(await (await send('/app/v1/onboarding/follow-ups/way-out', { request_id: 'way-out-0002' })).json()).toMatchObject({ deferred: 2, replayed: true });
     }, { summarise, goal: goalFake() as never, followUps: () => { refreshed += 1; }, loops: { open: (args: { title: string }) => { opened.push(args.title); return { id: `l${opened.length}` } as never; } } });
+  });
+});
+
+// Each answer is sent as it is given, one field at a time, and refines what Waldo knows at once: the answer is in the owner's
+// profile (their setup claims) when the request returns, it starts Waldo's background look, and the follow-up that look writes
+// is written from everything said so far, never asking again what was already asked. Synthetic answers only.
+describe('answers one at a time (onboarding revision 6)', () => {
+  it('three answers sent one at a time: each refines the profile at once, and each next follow-up is written from it', async () => {
+    let worker: ReturnType<typeof setupFollowUps> | undefined;
+    const starts: Promise<unknown>[] = [], inputs: string[] = [];
+    const summarise = async (input: string) => { inputs.push(input); return JSON.stringify({ summary: 'You keep mornings for focus.', questions: [] }); };
+    await owner(async ({ storage, send, act }) => {
+      const sql = storage.sql, transaction = <T,>(work: () => T) => storage.transactionSync(work);
+      let n = 0;
+      const at = Date.parse('2026-11-30T09:00:00Z');
+      const claims = claimStore(sql, transaction), loops = loopBook(sql, { newId: () => `loop${n++}`, now: () => at });
+      const book = jobBook(sql, { now: () => at, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
+      worker = setupFollowUps({ sql, book: () => book, claims, loops, goal: () => null, healthMemory: () => false, now: () => at,
+        newId: () => `fu${n++}abcdefgh`, transaction, wake: async () => undefined, log: () => undefined, ready: () => undefined });
+      const jobs = () => sql.exec<{ id: string }>('SELECT id FROM task_jobs WHERE origin = ? ORDER BY created_at', SETUP_FOLLOW_UPS_ORIGIN).toArray().map(row => book.get(row.id)!);
+      const result = (proposals: unknown[]) => ({ status: 'done', summary: 'Thought about it.', findings: [], proposals, left: [] }) as unknown as TaskResult;
+      const follow = (item: string, text: string) => ({ tool: SETUP_FOLLOW_UP_PROPOSAL, why: 'narrows their answer', args: { item, text, basis: 'answers' } });
+      await act({ action: 'start' });
+      await act(agree);
+      const rounds = [
+        { body: { matters: { picked: ['schedule'], own_words: 'Too many meetings' } }, words: 'Too many meetings', item: 'help', next: 'Which of those meetings could go first?' },
+        { body: { day: { shape: 'focus', own_words: 'Mornings are for deep work' } }, words: 'Mornings are for deep work', item: 'rhythm', next: 'Do meetings ever land in your mornings?' },
+        { body: { slips: { picked: ['replies'], own_words: 'Invoices too' } }, words: 'Invoices too', item: 'breaks', next: 'Which invoices slip most?' },
+      ];
+      for (const [index, round] of rounds.entries()) {
+        expect((await send('/app/v1/onboarding/answers', { request_id: `one-at-a-time-${index}`, ...round.body }, 'POST', 'approvals=4,onboarding=6')).status).toBe(200);
+        await Promise.all(starts);
+        // The profile holds the answer the moment it is given.
+        expect(claims.claims().map(claim => claim.text).join('\n')).toContain(round.words);
+        // One look per answer, read from everything said so far and every follow-up already asked.
+        expect(jobs()).toHaveLength(index + 1);
+        const job = jobs().at(-1)!;
+        const brief = worker!.brief(job);
+        for (const said of rounds.slice(0, index + 1)) expect(brief).toContain(said.words);
+        for (const asked of rounds.slice(0, index)) expect(brief).toContain(asked.next);
+        book.cancel(job.id, 'owner');
+        await worker!.applier.apply(job, result([follow(round.item, round.next)]), { trace: 't', current: async () => undefined, settle: () => {} });
+        const listed = await (await send('/app/v1/onboarding/follow-ups')).json() as { follow_ups: { item: string; text: string }[] };
+        expect(listed.follow_ups.map(followUp => followUp.text)).toEqual(rounds.slice(0, index + 1).map(said => said.next));
+      }
+      // The summary, written after, is told every question already asked, so it never asks one again.
+      await send('/app/v1/onboarding/summary', { request_id: 'summary-after-follow-ups' });
+      for (const round of rounds) expect(inputs.at(-1)).toContain(round.next);
+    }, { summarise, loops: { open: () => ({ id: 'l1' }) as never }, followUps: () => { starts.push(worker!.start()); } });
   });
 });
