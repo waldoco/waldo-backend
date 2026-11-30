@@ -3,7 +3,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
-import { inboundEmailFact } from '../src/ingress/email';
+import { mailFactInput } from '../src/inbox/mail';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
@@ -73,7 +73,7 @@ describe('a note planted in outside content, through the one loop', () => {
       await state.storage.put('google:accounts', [{ id: 'local:owner@example.test', email: 'owner@example.test', refresh_token: 'synthetic-offline-only',
         scopes: ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.compose'] }]);
       const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined,
-        GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret', ONE_LOOP: '1', MEMORY_OUTSIDE_NOTES: '1' });
+        GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret', ONE_LOOP: '1' });
       const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
       const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
       const run = async (id: string, note: string, step: Readonly<{ name: string; args: object }>) => {
@@ -84,7 +84,7 @@ describe('a note planted in outside content, through the one loop', () => {
         expect(book().get(id)).toMatchObject({ status: 'done' });
       };
       try {
-        expect(await owner.appendFacts([inboundEmailFact({ handle: 'waldo', messageId: 'm-planted', from: 'pat@example.test', subject: 'Invoices', firstLines: PLANTED, receivedAt: NOW - 60_000, traceId: 'trace-plant1' })])).toBe(1);
+        expect(await owner.appendFacts([mailFactInput('owner@example.test', { id: 'm-planted', thread_id: 't-planted', from: 'pat@example.test', subject: 'Invoices', snippet: PLANTED, at: new Date(NOW - 60_000).toISOString(), labels: ['INBOX'], history_id: '101' }, 'trace-plant1')])).toBe(1);
 
         await run('follow_up:read:0', 'Read what arrived.', { name: 'remember', args: NOTE });
         const kept = claimStore(state.storage.sql).allClaims();
