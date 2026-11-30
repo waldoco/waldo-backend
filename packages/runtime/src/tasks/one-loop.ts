@@ -173,6 +173,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   deps.jobs.complete(job.id, settled.reason ?? undefined);
   deps.lease.release(trace, cursor);
   deps.record(settled);
+  // A fact that came in while the run worked joined this run's own row, and a page the run could not show waits past its
+  // cursor: either would sit unread until some later fact, so a facts run is placed for them in the usual merge window.
+  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived();
   return settled.outcome;
 };
 

@@ -92,6 +92,43 @@ describe('loop jobs in the schedule table', () => {
   });
 });
 
+describe('facts the run did not read', () => {
+  const factsRuns = (h: ReturnType<typeof harness>) => h.deps.jobs.upcoming().filter(job => job.kind === 'facts');
+  it('a fact that arrives while a facts run works, and joins its row, gets a facts run of its own', async () => {
+    await inObject('unread-1', async (sql, storage) => {
+      let late = true;
+      const h = harness(sql, storage, async () => {
+        // As the owner object does: the fact lands and asks for a facts run, which the running row answers.
+        if (late) { late = false; h.inbox.push({ id: 'f2', at: T0, kind: 'mail', source: 'gmail', summary: 'arrived mid-run' }); await h.deps.jobs.factsArrived(); }
+        return nothingToSend();
+      });
+      h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'first' });
+      await h.deps.jobs.factsArrived();
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 5, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe('f1');
+      expect(factsRuns(h)).toHaveLength(1);
+      h.clock.now = factsRuns(h)[0]!.due_at!;
+      await h.pass();
+      expect(h.prompts.at(-1)).toContain('arrived mid-run');
+      expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+  it('a backlog past the page gets the next facts run; a run that saw everything arms none', async () => {
+    await inObject('unread-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i}` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(factsRuns(h)).toHaveLength(1);
+      h.clock.now = factsRuns(h)[0]!.due_at!;
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(`f${INBOX_PAGE + 3}`);
+      expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+});
+
 describe('one loop pass: a long backlog pages, never drops', () => {
   it('names a real paging tool with the cursor where the page ended', async () => {
     await inObject('page-1', async (sql, storage) => {
