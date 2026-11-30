@@ -92,6 +92,13 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
   }
 };
 
+// Changes made with no card that no message has carried yet, a run fenced after making them among them: the run sees them,
+// so it does not make one again, and they ride under its next message.
+const untoldFact = (deps: OneLoopDeps): readonly string[] => {
+  const owed = deps.untold?.read() ?? [];
+  return owed.length ? [`Changes you made that the owner has not been told yet; they go under your next message:\n${owed.map(entry => `- ${entry.line}`).join('\n')}`] : [];
+};
+
 // Every key a run writes is the job's own, so a pass that dies after speaking and is claimed again sends nothing twice and
 // sets no timer twice: the outbox dedupes the message, and arm() keeps the first row of an id.
 export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRow['outcome']> => {
@@ -114,7 +121,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     now: at, zone, localNow: deps.localNow(at), why: job.note,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
     told: await deps.told.today(zone, at),
-    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: await deps.inventory(),
+    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory: await deps.inventory(),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });

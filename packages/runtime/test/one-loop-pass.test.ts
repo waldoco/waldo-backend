@@ -339,6 +339,23 @@ describe('safe to run twice', () => {
       expect(h.outbox.sent).toHaveLength(1);
     });
   });
+  it('a run fenced after a change sees that change when it runs again, so it does not make it twice', async () => {
+    await inObject('untold-rerun', async (sql, storage) => {
+      const kept: { seq: number; line: string }[] = [];
+      const untold = { read: () => kept, add: (lines: readonly string[]) => { for (const line of lines) kept.push({ seq: kept.length + 1, line }); }, settle: (through: number) => { kept.splice(0, kept.filter(k => k.seq <= through).length); } };
+      let attempt = 0;
+      const h = harness(sql, storage, () => { attempt += 1; if (attempt === 1) throw new ClosedRunError(); return sends('Deck reminder is set.'); },
+        { madeLines: () => (attempt === 1 ? ['Reminder set for 2026-11-30 11:30: "Send the deck" (you can cancel it)'] : []), untold });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.rows[0]!.outcome).toBe('fenced');
+      h.clock.now += 60_000;
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Reminder set for 2026-11-30 11:30: "Send the deck"');
+      expect(h.prompts[0]).not.toContain('Send the deck');
+    });
+  });
   it('changes made with no card are told: carried into the next message, or kept when the run says nothing', async () => {
     await inObject('untold-1', async (sql, storage) => {
       const kept: { seq: number; line: string }[] = [];
