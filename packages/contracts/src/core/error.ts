@@ -51,6 +51,12 @@ export const toolErrorCodeSchema = z.enum([
   'browsing_withheld',
   // The host held the call before it ran: the owner's monthly spend ceiling covers this paid tool.
   'spend_ceiling_reached',
+  // The dispatcher refused because of what this run is: every run is shown one catalogue, and authority is checked per call.
+  'owner_turn_only',
+  'not_in_chat',
+  'workspace_closed',
+  'use_start_task',
+  'memory_writes_off',
 ]);
 export type ToolErrorCode = z.infer<typeof toolErrorCodeSchema>;
 
@@ -115,6 +121,11 @@ export const TOOL_ERRORS: Readonly<Record<ToolErrorCode, Readonly<Omit<ToolError
   tools_withdrawn: { cause: 'No more tool calls can run this turn.', fix: 'Answer now with what you found or did and what is left.', retryable: false },
   browsing_withheld: { cause: 'Browsing is unavailable on this Waldo for the rest of this turn.', fix: 'Use what you have or say what you could not read.', retryable: false },
   spend_ceiling_reached: { cause: 'The owner\'s monthly spend ceiling is reached, so this paid tool is held; nothing ran.', fix: 'Do not call it again this month. Keep going without it: web_search and the other read tools still work and answers come from the cheaper model, so finish what you can with them and tell the owner what was held.', retryable: false },
+  owner_turn_only: { cause: 'This tool works only in a turn the owner\'s own message started.', fix: 'Do not call it in this run. Put what you want on the owner\'s card with propose_action, or leave it for when they write.', retryable: false },
+  not_in_chat: { cause: 'end_run ends a run Waldo started; this is the owner\'s own conversation.', fix: 'Answer the owner in your reply instead.', retryable: false },
+  workspace_closed: { cause: 'The owner\'s workspace is open only inside a run the owner started.', fix: 'Do not call workspace tools in this run; use your other tools, or say what you would have read or saved.', retryable: false },
+  use_start_task: { cause: 'This tool runs long, so in the owner\'s chat it runs as a background task.', fix: 'Call start_task with what you need; the owner can keep talking while it runs, and its result comes back to you.', retryable: false },
+  memory_writes_off: { cause: 'This run cannot change the owner\'s memory.', fix: 'Do not try to save it another way. Say it in your reply if it matters.', retryable: false },
 });
 
 // `cause` may be overridden only with text the model is allowed to see: its own argument

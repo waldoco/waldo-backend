@@ -95,3 +95,17 @@ describe('iso8601', () => {
     expect(iso8601Schema.safeParse('not-a-date').success).toBe(false);
   });
 });
+
+describe('run refusals: a tool every run is shown, refused on this call by what the run is', () => {
+  const RUN_REFUSALS = ['owner_turn_only', 'not_in_chat', 'workspace_closed', 'use_start_task', 'memory_writes_off'] as const;
+  it('is a dispatcher refusal in the one refusal shape, never retryable as is', () => {
+    for (const code of RUN_REFUSALS) {
+      expect(toolErrorSchema.safeParse(toolError(code)).success, code).toBe(true);
+      expect(toolError(code).retryable, code).toBe(false);
+    }
+  });
+  it('is not an adapter ErrorCode, so a handler cannot return one, and a near miss is not a code', () => {
+    for (const code of RUN_REFUSALS) expect(errorCodeSchema.safeParse(code).success, code).toBe(false);
+    for (const code of ['owner_only', 'not_in_owner_chat', 'start_task', 'memory_off']) expect(toolErrorCodeSchema.safeParse(code).success, code).toBe(false);
+  });
+});

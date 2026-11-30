@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { TOOL_PERMISSIONS, buildSessionState, toolError, type LLMToolCall, type ToolHandler, type ToolName, type TriggerType } from '@waldo/contracts';
+import { runToolLoop, type ToolLoopEvent } from '../src/conversation/tool-loop';
+import { sanitise } from '../src/scribe/sanitiser';
+import type { ToolDispatcherContext } from '../src/tools/dispatcher';
+import { USE_TOOL, harnessToolLoader } from '../src/tools/loader';
+import { runToolRefusal, type RunToolFacts } from '../src/tools/run-authority';
+
+// Each row is a tool a run is not offered today (owner-turn.ts handler filter). With one catalogue every run is shown it, so
+// the call itself must be refused for what the run is: by a direct call and through use_tool alike, before the tool runs.
+const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
+const OPEN: RunToolFacts = { ownerTurn: true, chat: false, memoryWrites: true, workspaceOpen: true, longToTask: false };
+const ARGS: Readonly<Partial<Record<ToolName, unknown>>> = {
+  send_progress_note: { text: 'Working on it.' },
+  end_run: { outcome: 'nothing_to_send', reason: 'Nothing new since the last run.' },
+  workspace_read: { file_id: 'file-1', revision: 1 },
+  read_drive: { action: 'recent' },
+  remember: { kind: 'preference', text: 'Prefers mornings for deep work.', evidence_quote: 'mornings are best for deep work' },
+  forget_memory: { topic: 'deep work', scope_note: 'the deep work note' },
+};
+const ROWS: readonly Readonly<{ tool: ToolName; run: Partial<RunToolFacts>; code: string }>[] = [
+  { tool: 'send_progress_note', run: { ownerTurn: false }, code: 'owner_turn_only' },
+  { tool: 'end_run', run: { chat: true }, code: 'not_in_chat' },
+  { tool: 'workspace_read', run: { workspaceOpen: false }, code: 'workspace_closed' },
+  { tool: 'read_drive', run: { longToTask: true }, code: 'use_start_task' },
+  { tool: 'remember', run: { memoryWrites: false }, code: 'memory_writes_off' },
+  { tool: 'forget_memory', run: { memoryWrites: false }, code: 'memory_writes_off' },
+  { tool: 'forget_memory', run: { ownerTurn: false }, code: 'memory_writes_off' },
+];
+const REFUSALS = new Set(ROWS.map((row) => row.code));
+
+const ran: string[] = [];
+const allowlist = (tool: ToolName): TriggerType[] => (Object.keys(TOOL_PERMISSIONS) as TriggerType[]).filter((trigger) => TOOL_PERMISSIONS[trigger].includes(tool));
+const handler = (name: ToolName): ToolHandler<unknown, unknown, ToolDispatcherContext> => ({
+  name, description: `The ${name} tool.`, schema: z.object({}), trigger_allowlist: allowlist(name), autonomy_gated: false,
+  handle: async () => { ran.push(name); return { ok: true, data: { done: true }, source_taint: null }; },
+});
+const context = (runTools?: RunToolFacts): ToolDispatcherContext => ({
+  authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null, sanitise, hasApproval: () => true,
+  turnId: 'turn-1', session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.parse('2030-11-04T09:00:00Z') }), ...(runTools ? { runTools } : {}),
+});
+const once = async (tool: ToolName, call: LLMToolCall, runTools?: RunToolFacts): Promise<ToolLoopEvent> => {
+  ran.length = 0;
+  const events: ToolLoopEvent[] = [];
+  let round = 0;
+  await runToolLoop({ handlers: tool === 'get_tasks' ? [handler(tool)] : [handler(tool), handler('get_tasks')], ctx: context(runTools), maxSteps: 2, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
+    step: async () => (round++ === 0 ? { text: '', tool_calls: [call] } : { text: 'done' }) });
+  return events[0]!;
+};
+const parsed = (event: ToolLoopEvent) => JSON.parse(event.output.split('\n[')[0]!) as Record<string, unknown>;
+const direct = (tool: ToolName): LLMToolCall => ({ call_id: 'd', name: tool, arguments: JSON.stringify(ARGS[tool] ?? {}) });
+const routed = (tool: ToolName): LLMToolCall => ({ call_id: 'u', name: USE_TOOL, arguments: JSON.stringify({ name: tool, arguments: ARGS[tool] ?? {} }) });
+
+describe('a tool every run is shown, refused per call by what the run is', () => {
+  for (const row of ROWS) {
+    it(`${row.tool} with ${JSON.stringify(row.run)} is refused as ${row.code}, directly and through use_tool, and never runs`, async () => {
+      const run = { ...OPEN, ...row.run };
+      const byName = await once(row.tool, direct(row.tool), run);
+      expect(ran).toEqual([]);
+      const viaUse = await once(row.tool, routed(row.tool), run);
+      expect(ran).toEqual([]);
+      expect(parsed(byName)).toMatchObject({ ok: false, error_code: row.code, retryable: false });
+      expect(parsed(viaUse)).toEqual(parsed(byName));
+      expect(viaUse.code).toBe(byName.code);
+    });
+  }
+
+  // The fake handlers return no real data, so a read's result may fail its own result check after it runs; what matters is
+  // that the call reached the tool and no run refusal stopped it.
+  it('lets each of those tools run when the run may use it, directly and through use_tool', async () => {
+    for (const tool of new Set(ROWS.map((row) => row.tool))) {
+      for (const call of [direct(tool), routed(tool)]) {
+        const result = parsed(await once(tool, call, OPEN));
+        expect(ran, `${tool} ${call.name}`).toEqual([tool]);
+        expect(REFUSALS.has(String(result.error_code)), `${tool} ${call.name}`).toBe(false);
+      }
+    }
+  });
+
+  it('changes nothing for a run whose host names no run facts', async () => {
+    for (const tool of new Set(ROWS.map((row) => row.tool))) {
+      const result = parsed(await once(tool, direct(tool)));
+      expect(ran, tool).toEqual([tool]);
+      expect(REFUSALS.has(String(result.error_code)), tool).toBe(false);
+    }
+  });
+});
+
+describe('runToolRefusal', () => {
+  it('refuses nothing outside the rows: a read on a Waldo run with every fact closed', () => {
+    expect(runToolRefusal('read_notes', { ownerTurn: false, chat: false, memoryWrites: false, workspaceOpen: false, longToTask: true })).toBeNull();
+  });
+  it('gives the one refusal shape, with the catalogue text', () => {
+    expect(runToolRefusal('send_progress_note', { ...OPEN, ownerTurn: false })).toEqual(toolError('owner_turn_only'));
+  });
+  it('lets remember run on a Waldo run whose memory writes are on, as its own note, but never forget_memory', () => {
+    const waldo = { ...OPEN, ownerTurn: false };
+    expect(runToolRefusal('remember', waldo)).toBeNull();
+    expect(runToolRefusal('forget_memory', waldo)?.code).toBe('memory_writes_off');
+  });
+});
