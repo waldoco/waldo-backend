@@ -156,8 +156,8 @@ const harnessTools = (tools: readonly string[]): string => {
 
 // toolSearch: how the catalogue is offered ('harness' lists it, true points to tool search). direct: tools the harness
 // offers in full, left out of the catalogue. background: the owner's own turn hands long work to start_task
-// (channels/async-tools.ts). v2: accepted and ignored while callers still pass the retired WALDO_PROMPT_V2 flag.
-export type BehaviorPromptOptions = Readonly<{ toolSearch?: boolean | 'harness'; direct?: ReadonlySet<string>; background?: boolean; v2?: boolean }>;
+// (channels/async-tools.ts).
+export type BehaviorPromptOptions = Readonly<{ toolSearch?: boolean | 'harness'; direct?: ReadonlySet<string>; background?: boolean }>;
 
 export function messagingSystemPrompt(tools: readonly string[], presentation?: SurfacePresentation, { toolSearch = false, direct = new Set(), background = false }: BehaviorPromptOptions = {}): string {
   const searchLine = toolSearch === 'harness' ? harnessTools(tools.filter((name) => !direct.has(name))) : toolSearch ? TOOL_SEARCH_LINE : undefined;
@@ -176,9 +176,6 @@ const behaviour = (webSearch: boolean, background: boolean, presentation?: Surfa
 
 // The shared behaviour text with no surface, no tools listed and the web_search rung, as an eval or a job reads it.
 export const MESSAGING_BEHAVIOR = behaviour(true, false).join('\n\n');
-
-// The voice a reply call ran on, for its trace.
-export const voiceVersion = (_v2?: boolean): number => VOICE_VERSION;
 
 // Reactions are available where the host reacts on its own (Telegram) or where the model's reaction tool is offered this
 // turn, so the line can never deny a tool the model holds.

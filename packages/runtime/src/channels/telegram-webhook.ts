@@ -146,9 +146,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   TOMORROW_TODAY?: string;
   // "1" has the planning Brief, with CAPACITY_PLAN on, move what can give on an overloaded day to a lighter day this week, on its one card. Off unless "1".
   CAPACITY_BUDGET?: string;
-  // "1" gives owner turns the behavior prompt's version 2: writing guidance per medium (chat, mail, documents) and how to
-  // stay ahead of the owner's day. Off unless "1".
-  WALDO_PROMPT_V2?: string;
   // "1": the progress watchdog checks running background jobs in the owner's alarm pass and its console read reports enabled.
   WALDO_WATCHDOG?: string;
   AUTONOMY_OWN_CALENDAR?: string;
