@@ -13,6 +13,9 @@ const text = (max: number) => z.string().max(max);
 const id = z.string().min(1).max(256).regex(/^[^\0\r\n]+$/);
 const instant = z.number().int().nonnegative();
 
+// Mail to the owner's Waldo address (label WALDO_INBOUND) is a pointer: the From address, the time and thread_id
+// "inbound:<row>", with an empty subject and first lines. Its bytes stay in the owner's agent-mail store only until the loop
+// reads them with read_thread, at most 24 hours (docs/channels/agent-mail/PRIVACY_NOTICE_V3_DRAFT.md).
 const mail = z.object({
   kind: z.literal('mail'),
   account: z.string().min(3).max(320),

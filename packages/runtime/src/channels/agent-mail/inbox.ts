@@ -1,3 +1,4 @@
+import PostalMime from 'postal-mime';
 import { hex } from '../../identity/owner-directory';
 
 // Owner-DO side of agent mail. One synchronous transaction decides each delivery: a message already admitted is a
@@ -70,6 +71,7 @@ export const agentMailInbox = (storage: Pick<DurableObjectStorage, 'sql' | 'kv' 
     sql.exec('UPDATE agent_mail_inbox SET state = ?, closed_at = ? WHERE id = ?', state, now(), id);
     sql.exec('DELETE FROM agent_mail_raw WHERE inbox_id = ?', id);
   };
+  const sweepKept = () => sql.exec("DELETE FROM agent_mail_raw WHERE inbox_id IN (SELECT id FROM agent_mail_inbox WHERE state NOT IN ('admitted', 'running') AND admitted_at <= ?)", now() - AGENT_MAIL_HOLD_MS);
   const knownThread = (ids: readonly string[]): string | null => {
     for (const id of ids) {
       const row = sql.exec<{ thread: string }>('SELECT thread FROM agent_mail_threads WHERE message_id = ?', id).toArray()[0];
@@ -156,6 +158,43 @@ export const agentMailInbox = (storage: Pick<DurableObjectStorage, 'sql' | 'kv' 
       });
     },
     retryLater(ms: number): void { kv.put(AGENT_MAIL_DUE_KEY, now() + ms); },
+    // The loop reads mail as facts: an admitted row is handed over (closed, never run as its own turn) and its bytes stay
+    // for the loop's read, under the notice's hold: gone at the first read, after AGENT_MAIL_HOLD_MS, on release, or when a
+    // forget matches it. A row admitted before the loop (one release earlier) is handed over the same way.
+    handOff(row: AgentMailRow): boolean {
+      return storage.transactionSync(() => {
+        const open = sql.exec("UPDATE agent_mail_inbox SET state = 'completed', closed_at = ? WHERE id = ? AND state = 'admitted'", now(), row.id).rowsWritten > 0;
+        rearm();
+        return open;
+      });
+    },
+    // A handed-over mail the loop may still read: its row and bytes, or null once they are gone.
+    kept(id: string): Readonly<{ row: AgentMailRow; raw: Uint8Array }> | null {
+      sweepKept();
+      const row = sql.exec<AgentMailRow>("SELECT id, handle, basis, state, attempt, admitted_at FROM agent_mail_inbox WHERE id = ? AND state = 'completed'", id).toArray()[0];
+      if (!row || !sql.exec('SELECT 1 FROM agent_mail_raw WHERE inbox_id = ? LIMIT 1', id).toArray().length) return null;
+      return { row, raw: this.raw(id) };
+    },
+    // Read once: the notice keeps the message only until Waldo has read it.
+    dropKept(id: string): void { sql.exec('DELETE FROM agent_mail_raw WHERE inbox_id = ?', id); },
+    // Whether any handed-over mail is still kept, so its reader is offered.
+    hasKept(): boolean { sweepKept(); return sql.exec("SELECT 1 FROM agent_mail_raw r JOIN agent_mail_inbox i ON i.id = r.inbox_id WHERE i.state = 'completed' LIMIT 1").toArray().length > 0; },
+    // Release: every kept message goes at once, read or not.
+    purgeKept(): void { sql.exec("DELETE FROM agent_mail_raw WHERE inbox_id IN (SELECT id FROM agent_mail_inbox WHERE state NOT IN ('admitted', 'running'))"); },
+    // A literal forget: each kept message whose sender, subject or text carries one of the texts is deleted. The fingerprint
+    // and thread ids hold no text. Returns how many kept messages still carry one, which is none.
+    async forget(texts: readonly string[]): Promise<number> {
+      const wanted = texts.map(text => text.trim().toLowerCase()).filter(Boolean);
+      if (!wanted.length) return 0;
+      const ids = sql.exec<{ inbox_id: string }>('SELECT DISTINCT inbox_id FROM agent_mail_raw').toArray().map(row => row.inbox_id);
+      for (const id of ids) {
+        const mail = await PostalMime.parse(this.raw(id)).catch(() => null);
+        const seen = mail ? [mail.from?.address, mail.from?.name, mail.subject, mail.text, mail.html].filter((part): part is string => typeof part === 'string').join('\n').toLowerCase() : null;
+        // A message that cannot be parsed cannot be checked, so it goes too.
+        if (seen === null || wanted.some(text => seen.includes(text))) sql.exec('DELETE FROM agent_mail_raw WHERE inbox_id = ?', id);
+      }
+      return 0;
+    },
     // A send as Waldo joins the thread it replies in, or starts its own, so mail answering it is read as that thread's.
     recordOutbound(messageId: string, inReplyTo?: string): void {
       const id = bare(messageId);
