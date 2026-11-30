@@ -794,7 +794,7 @@ export const createOwnerResponder = (
       let fenceNote = '';
       const ownWords = ownerMessage().ownerMessage?.words; const dosing = turnDosing = lazyDosingFence(ownWords ? [ownWords] : [], access.ownerSources);
       // A fence on every turn: a reply flagged for self-harm or a medical emergency gets the country line, never the flag line.
-      const chatSafety = (reply: string) => withChatSafety(reply, clock.timezone, null);
+      const chatSafety = (reply: string) => withChatSafety(reply, clock.timezone, clock.locale?.() ?? null);
       return runToolLoop({
         handlers: turnHandlers,
         replyFence: async words => { const dose = await dosing(words); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },

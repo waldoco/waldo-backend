@@ -12,6 +12,7 @@ const LOCALE_KEY = 'device_locale_v1';
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
 type Inbox = Readonly<{ append(fact: InboxFactInput): unknown }>;
 type Bedtime = Readonly<{ start: string; end: string }>;
+export const DEVICE_SIGNAL_PATHS: ReadonlySet<string> = new Set([APP_DEVICE_POWER_PATH, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_SLEEP_PLAN_PATH]);
 export type SleepPlan = Readonly<{ device_id: string; next_alarm_at: string | null; bedtime: Bedtime | null; observed_at: number }>;
 type Answer = DeviceSignalReceiptV1 | Readonly<{ error: 'idempotency_conflict' | 'health_consent_required' }>;
 export type DeviceSignals = Readonly<{

@@ -17,9 +17,9 @@ import { APP_HEALTH_PATH, handleAppHealth, invokeHealth } from './app-health';
 import { APP_DEVICE_CONTEXT_PATH, handleAppDeviceContext } from './app-device-context';
 import { APP_SCREEN_TIME_PATH, handleAppScreenTime } from './app-screen-time';
 import { APP_PHONE_CONTEXT_PATH, handlePhoneContext } from '../ingress/phone-context-route';
-import { APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_POWER_PATH, APP_DEVICE_SIGNAL_MAX_REQUEST_BYTES_V1, APP_DEVICE_SLEEP_PLAN_PATH } from '../../../contracts/src/app/device-signals';
+import { APP_DEVICE_SIGNAL_MAX_REQUEST_BYTES_V1 } from '../../../contracts/src/app/device-signals';
+import { DEVICE_SIGNAL_PATHS } from './device-signals';
 import { PHONE_CONTACTS_DO_PATH } from './phone-contacts';
-const DEVICE_SIGNAL_PATHS: ReadonlySet<string> = new Set([APP_DEVICE_POWER_PATH, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_SLEEP_PLAN_PATH]);
 import { consentPage } from '../output/consent-page';
 
 export const APP_CONSENT_PATH = '/app/v1/consent';

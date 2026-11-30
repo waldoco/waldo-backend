@@ -56,7 +56,8 @@ describe('device contract, revision 1', () => {
     expect(APP_SERVED_REVISIONS.device).toBe(APP_DEVICE_CONTRACT_REVISION);
     expect(APP_CONTRACT_CHANGES.device?.[1]).toBeTruthy();
     // A server that serves the contract names it; an app sends only when it is there. It never asks an app to update.
-    const handshake = appSyncHandshake('health=15,chat=11', 0);
+    // An app current on every other contract but without device on its header.
+    const handshake = appSyncHandshake(Object.entries(APP_SERVED_REVISIONS).filter(([name]) => name !== 'device').map(([name, revision]) => `${name}=${revision}`).join(','), 0);
     expect(handshake.contracts.find(c => c.contract === 'device')).toMatchObject({ server: 1, state: 'current' });
     expect(handshake.update_recommended).toBe(false);
   });

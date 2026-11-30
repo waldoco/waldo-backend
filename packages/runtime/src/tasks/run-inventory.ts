@@ -10,7 +10,8 @@ export type RunSource = Readonly<{ what: string; tools: readonly string[]; shows
 // (the look-up) or an account (contacts read every connected Google account), the line also waits for it. The phone's place
 // and screen time are consented on the health plane, which the tool asks on every call, so those lines show while the tool
 // is offered and the tool answers whether they are shared.
-export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () => number; google: () => Promise<boolean> }>): readonly RunSource[] => [
+// sleepPlans: the phones' kept sleep plans (DEVICE_SIGNALS), counting none while the owner does not share health; absent while off.
+export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () => number; google: () => Promise<boolean>; sleepPlans?: () => number }>): readonly RunSource[] => [
   { what: 'Drive and Docs', tools: ['read_drive', 'read_document'] },
   { what: 'look-up findings about the owner from the web (outside content)', tools: ['list_owner_findings'], shows: deps.lookup, count: deps.findings },
   { what: 'memory the owner imported from another assistant', tools: ['read_import'] },
@@ -18,6 +19,7 @@ export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () 
   { what: "the phone's place, time zone and weather, where the owner shares them", tools: ['get_device_context', 'get_weather'] },
   { what: 'screen time, where the owner shares it', tools: ['get_screen_time'] },
   { what: 'contacts and the people the owner has emailed', tools: ['search_contacts'], shows: deps.google },
+  ...(deps.sleepPlans ? [{ what: "the phone's next alarm and bedtime, while the owner shares health", tools: ['get_device_context'], count: deps.sleepPlans }] : []),
 ];
 
 // A check that throws keeps its tool, as the turn's own eligibility pass does: the call itself is still gated. A source
