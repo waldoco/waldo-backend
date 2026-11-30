@@ -1,5 +1,7 @@
 # Rebuild rulings, 29 November 2026
 
+Progress is tracked in the Linear document 'Rebuild checklist: one loop (live)' (P-HEY-4).
+
 Owner rulings from the side session on the rebuild design ("Waldo rebuild: one loop, and the data under it", Claude Doc Mauybevz5aWiturTnzCSye). This file is the hand-off for the build. Planning text does not authorise deploys, migrations or switch changes: each still needs the owner's go.
 
 ## Principle
@@ -18,7 +20,7 @@ Code establishes facts and keeps hard fences. The model decides what to read, wh
 | 6 | Health | ADR-0081 code-computed scores kept. A health fact (no numbers) when data lands. Long history and baselines; retention beyond 90 days allowed with consent (update `docs/app/HEALTH_PLANE_AMENDMENT.md` first). Form is the central score (see Form below). |
 | 7 | Mail | Every mail on every account is a fact (sender, subject, label, account, thread, first lines). Gmail push (Pub/Sub watch on INBOX) stays, plus a slow safety sweep. Drop only Spam and Trash as new-mail facts; Drafts and Sent are readable by tool. Refinements: per-mail ledger keyed on Gmail historyId; owner-taught plain-English triage guidance and learned sender notes in the life model; outcomes act / interrupt / hold for the Brief; facts are pointers, bodies by tool; mail from senders not in the People map is read in a task worker. |
 | 8 | App sync | Live WebSocket when the app is open; silent push when closed; version handshake (the app pins health 5 / chat 7 while the backend serves 15 / 11); every fact carries its age; iOS background sync. Add phone contacts and location sharing with consent. As real-time as possible. |
-| 9 | Delivery | New integration branch; three parallel build sessions (data and ingress, loop and reasoning, output and app sync) on disjoint files, orchestrated by one session. Fast gate before any staging deploy: typecheck, guards, one smoke owner turn at the exact SHA. Full wall and evals are not blocking. Cut over behind one switch; old path kept one week for rollback, then deleted. |
+| 9 | Delivery | New integration branch; three parallel build sessions (data and ingress, loop and reasoning, output and app sync) on disjoint files, orchestrated by one session. Fast gate before any staging deploy: typecheck, guards, one smoke owner turn at the exact SHA. Full wall and evals are not blocking. Superseded by "Cleanup now" below: old code is deleted as it is replaced; rollback is the tag or main. |
 | 10 | Linear | Restructure into phases (data, loop, reasoning, output, cutover, retire) after the rulings settle. Free plan blocks new issues: reuse parents with checklists. |
 | 11 | Life model | One model per owner, written only by the brain from worker proposals. Kinds: profile, people, projects and open loops, spots, constellation, health. Each entry: claim, evidence pointers, confidence, last checked, status, set by Waldo or owner. Waldo revises and retires its own entries; owner corrections win; every revision keeps history. Health kind departments: sleep; recovery and autonomic; load and training; circadian and light; mind and cognition; nutrition and body; conditions and goals. Synced readings stay in the health plane and are read live. Backfill: mail and calendar 15 days; health as far back as exists. Older mail searched on demand. |
 | 12 | Background infra | Workflows for long fixed pipelines (backfills, weekly spot review); `TaskWorkerDO` for model work. One job table per `OwnerDO` with a self-re-arming alarm, every job safe to run twice. Dead-letter queues with alerts. Gmail and Calendar watch renewal fixed and logged (log Google's error body; a failed renewal must not overwrite the live channel). One trace ID ingress to brain to delivery. Deletion across every store. Cron only as a fallback sweeper. Email Workers for inbound email. |
@@ -163,3 +165,64 @@ Verify each limit against current Cloudflare docs before relying on it; the rese
 4. B: The first constellation is the first loop run, triggered when the onboarding core set is answered; each later onboarding batch starts another run. Workers extract spots; the brain joins them into the map. Welcome caps become cost backstops only.
 5. C: What the owner sees, in order: progress per source, then the summary with open questions, then the tour, then the first constellation and first report.
 6. After the core rebuild (filed in Linear): connector suggestions during onboarding, `.md` memory import, the app's contacts permission step.
+
+## Health intake (owner ruling, 29 November 2026)
+
+1. Health is core: phone health permission and Waldo's use of it are a core onboarding step, asked in plain words. Declining keeps the check-in path and never blocks; no invented readiness. "Never asked" exists only for existing owners, who are asked on their next app open.
+2. First pass: the full phone and wearable history is ingested at onboarding. A one-time intake run on the main model explores it through an aggregation tool over the health plane (code sandbox later) and writes baselines and patterns in words to the life model's health departments. Numeric baselines stay in the health plane.
+3. Retention: raw history stays in the health plane, with no cap, while long-history consent stands; the owner can delete it at any time; withdrawal returns to 90 days. `HEALTH_PLANE_AMENDMENT.md` states this before the longer retention ships.
+4. Oura is excluded from the bulk path unless its terms allow it (AI use only through its connector, no caching).
+5. To check: privacy counsel confirms that the core-step consent with a decline path meets health-data consent rules.
+
+## Cleanup now (owner, 30 November 2026; supersedes decision 9 rollback wording)
+
+
+What this means: once the old path is deleted, the build runs the one loop whether or not the ONE_LOOP switch is set. Deploying the integration branch IS the cutover. Rollback is code-level: tag pre-one-loop-2026-11-30 = f2f9643ca (the live staging build, Worker e84b19aa-be1b-42d9-9687-9c33564f88ca).
+
+Rules for every deletion:
+1. Inventory first. Use docs/planning/RETIRE_INVENTORY_2026-11-30.md (a71569217). For every symbol you remove, grep for imports, dynamic callers (executor maps, string job kinds, console commands, route tables), tests and wrangler vars.
+2. Persisted state survives the deploy. Schedule rows (heartbeat, pre_activity_spot, brief, patrol), queued machine-job rows, KV keys and DO tables already exist for real owners.
+   - A retired schedule kind or job kind keeps a tiny drain handler: delete the row, log one line, never throw.
+   - Do not DROP any DO table or column, and do not delete KV keys, until the clean week.
+   - Every forget/erase path that clears an old table stays until that table is dropped, so an erase still erases.
+3. App surfaces stay.
+   - Installed builds pin health 5 and chat 7, and app.v1 is additive only.
+   - Keep routes and accept old fields (for example the volume setting) and ignore them.
+   - Exported contract symbols in packages/contracts are removed only if nothing outside the runtime imports them (check waldo-app's vendored copy). Otherwise mark them deprecated and leave them.
+4. Migrations stay additive. No data drops.
+5. Wrangler var removals go in the same change and are called out in the commit and the PR. They only take effect when the owner approves the deploy.
+6. Tests:
+   - Old-path tests go with the old path.
+   - A shared module's wording-pinned tests are rewritten to assert behaviour, not deleted.
+   - Keep pins that are contracts: error codes, wire fields, and fixed lines the owner reads by design.
+7. Hot files (channels/owner-do.ts, channels/owner-turn.ts, channels/approvals.ts, llm/provider.ts) have ONE writer: lane B. Other lanes delete their own leaf modules and send B the exact call-site lines to cut, or rebase onto B's head and keep their hot-file hunks tiny and separate. Never two lanes editing the same region.
+8. Each commit says what it deleted, what replaces it, and the grep that proves there are no callers left. Typecheck and the affected tests pass before you push.
+9. Still off-limits without the owner: applying migrations, deploys, switch/wrangler changes taking effect, merges to beta-mvp or main, cloud changes, deleting user data.
+
+Rollback (D7): there is no old path kept for a rollback week. Rollback is the tag `pre-one-loop-2026-11-30` (f2f9643ca) or `main` (frozen at 08ec7401e), plus migrations that only add. Before any deploy, the integration session drills that the old build survives state the new build wrote.
+
+## The model is owed its context (owner rulings, 30 November 2026; supersede anything above that conflicts)
+
+**Principle.** The model sees everything the owner has authorized: their mail (strangers' mail included), attachments, Drive, calendar, history and memory. Safety lives at the fences (auth, secrets, canaries, egress, schema, dosing, cards for payments, credentials, deletion and third-party actions after outside content, the owner's own settings, spend and loop backstops, health readings never copied into long-term memory, forget and erase). Nothing else may hide, cut or cap what the model reads. Large data is paged or stored with a pointer, never silently cut. Count caps become the one monthly spend budget per owner (the $15 target, the $50 hard stop). A guard script flags any new cap, withholding rule or tool-hiding filter outside the fence list, so a reviewer must justify it. The reviews behind this ruling are `CONTEXT_SWEEP_2026-11-30.md` and `ADR_AUDIT_2026-11-30.md`.
+
+Rulings:
+1. **Mail and calendar learning is used.** Claims learned from mail and calendar join what Waldo holds about the owner on Waldo's judgment, labelled with their source; the owner corrects. No confirmation step. The nightly source pass may add, revise and retire Waldo's own entries; the owner's entries win.
+2. **Strangers' mail reaches the loop in full,** marked as outside content. Replying or acting toward a stranger needs a card the first time; after that they count as known.
+3. **Only strangers' content taints a run.** Mail from people in the owner's People map does not make a run untrusted.
+4. **Tool results carry across turns (B12, option 3).** Full results for 3 turns, then the opening plus ids, then a stub with ids. Ids are never lost. Taint is computed from what is in context now.
+5. **Window size follows the model.** Sizes come from the active model's spec, never a fixed constant, so the harness works the same on closed, fine-tuned and open-weight models. On today's 1M-window model: chat history up to about 120k tokens with hour-long caching, raised toward 200k after cost per turn is measured on staging. Up to 500–600k is allowed later. The compaction summary is about 8–10k tokens. Old tool results are cleared before anything is summarised. Background job prompts are paged, never middle-cut.
+6. **Memory is markdown files plus the database.** Waldo's profile of the owner, its notes, the life-model summary and the constellation are markdown files Waldo rewrites. Every revision is kept in the Durable Object's SQLite. They are small and cached on every run; the rest is found through search over SQLite full-text indexes. Large outputs go to R2 behind a pointer.
+7. **Memory workers read the sources.** The weekly review, the nightly passes and the constellation join may read mail, calendar and health before they strengthen or retire a claim, and they read a whole week, paged.
+8. **Health.**
+   - Health in the owner's own mail and web reads (for example, lab results) reaches the model. It is never written to memory from that path.
+   - Workers may read health.
+   - What the owner states about their own health may be part of standing memory, as dated statements that survive summaries.
+   - "Never asked" consent means off: Waldo asks once per source at onboarding.
+   - Waldo raises health unprompted when it changes the day's plan and otherwise folds it into the Brief. This is an evaluated intent, not a coded rule. Waldo may research and set its own protocols.
+9. **Quiet hours hold sends only.** Waldo keeps reading and planning overnight.
+10. **Scheduling.** Loop runs sort first. A failed loop run retries with growing waits instead of a 24-hour quarantine, and every quarantine is logged with its reason for review.
+11. **Notes about people close to the owner** ("time with your sister restores you") are Waldo's own reads; the owner's correction wins.
+12. **CRS** is deprecated now and deleted once the app stops reading it.
+13. **ADRs.** Four new ADRs replace most of the superseded set: one loop with facts and fences; one tool catalogue with authority checked per call; approvals and cards; the life model. The rest are marked superseded or amended. See `ADR_AUDIT_2026-11-30.md`. ADR-0008's per-trigger tool ACL is amended per B15.
+14. **Everything rated FIX in the sweep is fixed,** together with the items above: Drive reads, attachments, calendar descriptions, all mail tabs in chat reads, person matching by the People map, health reads over longer spans, files and tasks bounded by size or spend instead of counts, the keyword rules in the why trail, calendar titles and the browser, and the prompt's fixed counts (B10).
+15. **Forget is found by judgment, then confirmed.** When the owner asks Waldo to forget something, the model finds the candidates across every store (memory, notes, told-today, tool results, the life model, the constellation). It shows the owner what it will forget ("I'll forget these 4 notes"), and deletes on their yes. Exact text matching stays only as a fallback. Substring matching that over-deletes (CONTEXT_SWEEP N44) goes. Erase of everything stays unconditional.

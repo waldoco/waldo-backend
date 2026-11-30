@@ -5,7 +5,8 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { approvalDesk, CARD_SHOWN_IN_FULL, proposalStatus, type ApprovalDesk } from '../src/channels/approvals';
+import { approvalDesk, type ApprovalDesk } from '../src/channels/approvals';
+import { CARD_SHOWN_IN_FULL, proposalStatus } from '../src/channels/approval-status';
 import { STEP_UP_APPROVALS, appApprovalStepUp } from '../src/channels/console-step-up';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
 import { APP_REVIEW_MAX_CHARS, appApprovalLink } from '../src/channels/surfaces/app';

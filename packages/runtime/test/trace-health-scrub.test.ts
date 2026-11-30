@@ -318,15 +318,4 @@ describe('trace health scrub through a real owner turn', () => {
     expect(otlp).toContain(HEALTH_WITHHELD);
     expect(otlp).toContain(text);
   });
-
-  it('logs no text for the welcome build, whose health stage carries daily values', async () => {
-    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('trace-health-scrub-welcome')), async () => {
-      const logged: TurnLogEntry[] = [];
-      const responder = createOwnerResponder('fixture', undefined, undefined, (entry) => { logged.push(entry); }, clock);
-      await responder.welcome!('welcome:health', 'health', 'Source: the owner\'s own health readings.\n\nhrv (apple_health, ms, sdnn): 2026-10-11 57.3; 2026-10-12 61.7');
-      expect(logged.length).toBeGreaterThan(0);
-      const { otlp, notes } = await sinks(logged);
-      for (const value of ['57.3', '61.7']) { expect(otlp).not.toContain(value); expect(notes).not.toContain(value); }
-    });
-  });
 });

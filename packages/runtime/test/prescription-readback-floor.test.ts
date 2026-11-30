@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { lazyDosingFence } from '../src/delivery-gate/dosing-fence';
 import { replyGate } from '../src/conversation/reply-gate';
 import { HEALTH_SPAN_MARKER, numericHealthIn, redactNumericHealth, sanitise } from '../src/scribe/sanitiser';
 
@@ -31,12 +32,23 @@ describe('the numeric health floor against a prescription label read back', () =
     expect(redactNumericHealth(label, HEALTH_SPAN_MARKER)).toBe(label);
   });
 
-  it.each(PLAIN_LABELS)('lets the owner-reply gate through %s', async (label) => {
-    await expect(gate(label)).resolves.toMatchObject({ ok: true });
+  // The owner's label is theirs to hear back word for word: the gate passes an amount from the owner's own sources (their
+  // message, their photo's text, their stored labels) and holds any other.
+  const ownersGate = (label: string) => replyGate({ sanitise, canaries, topics: [], dosing: lazyDosingFence([], async () => [label]) });
+
+  it.each(PLAIN_LABELS)('lets the owner-reply gate through %s read back from the owner\'s own label', async (label) => {
+    await expect(ownersGate(label)(label)).resolves.toMatchObject({ ok: true });
   });
 
   it('lets the owner-reply gate through a label that names a condition, because owner-channel replies are not scanned for readings', async () => {
-    for (const label of CONDITION_LABELS) await expect(gate(label)).resolves.toMatchObject({ ok: true });
+    for (const label of CONDITION_LABELS) await expect(ownersGate(label)(label)).resolves.toMatchObject({ ok: true });
+  });
+
+  it('holds a dose Waldo makes up, and a change to the owner\'s own amount, though the owner\'s label is known', async () => {
+    const label = 'Norvelta 25 mg, one tablet at night after food, for 14 days.';
+    await expect(ownersGate(label)('Take 50 mg of Norvelta tonight.')).resolves.toEqual({ ok: false, reason: 'dosing' });
+    await expect(ownersGate(label)('Take an extra 25 mg tonight.')).resolves.toEqual({ ok: false, reason: 'dosing' });
+    await expect(gate(label)).resolves.toEqual({ ok: false, reason: 'dosing' });
   });
 
   // The floor does act on text quoted back to a model (iMessage reply and tapback quotes) and on memory, task and trace

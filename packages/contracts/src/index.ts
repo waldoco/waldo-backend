@@ -60,6 +60,7 @@ export * from './tools/schemas/quests';
 export * from './tools/schemas/autonomy';
 export * from './tools/schemas/loops';
 export * from './tools/schemas/notes';
+export * from './tools/schemas/deep-reads';
 export * from './tools/schemas/home-card';
 export * from './tools/schemas/approvals';
 export * from './tools/schemas/calendar';
@@ -111,3 +112,4 @@ export * from './tools/schemas/lookup';
 export * from './tools/schemas/imports';
 
 export * from './tools/use-mac';
+export * from './inbox/facts';

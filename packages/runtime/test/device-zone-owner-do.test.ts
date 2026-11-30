@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_DEVICE_TIMEZONE_PATH, appDeviceTimezoneResultV1Schema } from '../../contracts/src/app/core';
 import { appSubjectFor } from '../src/channels/app-api';
 import { NIGHTLY_ID } from '../src/channels/episodes';
-import { HEARTBEAT_ID } from '../src/channels/heartbeat';
 import { traceBook } from '../src/channels/harness';
 import { OPEN_OWNER_MARK_KEY } from '../src/identity/open-owner-hold';
 import { claimStore } from '../src/memory/claims';
@@ -69,17 +68,15 @@ const nightlyZone = (state: DurableObjectState) => {
 const armed = (state: DurableObjectState, id: string) => state.storage.sql.exec<{ status: string }>('SELECT status FROM schedule WHERE id = ?', id).toArray()[0]?.status;
 
 describe('the time zone follows the phone', () => {
-  it('a new app owner\'s phone confirms their zone, so the Brief, nightly pass and heartbeat arm in it', async () => {
+  it('a new app owner\'s phone confirms their zone, so the Brief, and nightly pass arm in it', async () => {
     await withAppOwner('device-zone-first', {}, async (owner, state) => {
       await owner.setup('app').ready;
-      expect(armed(state, HEARTBEAT_ID)).toBeUndefined();
       const answer = await report(owner, 'device-zone-first', 'Asia/Kolkata');
       expect(answer).toEqual({ status: 200, body: { timezone: 'Asia/Kolkata', source: 'device', changed: true } });
       expect(appDeviceTimezoneResultV1Schema.safeParse(answer.body).success).toBe(true);
       expect(wire.saved).toEqual(['Asia/Kolkata']);
       expect(state.storage.kv.get('timezone_confirmed')).toBe(true);
       expect(nightlyZone(state)).toBe('Asia/Kolkata');
-      expect(armed(state, HEARTBEAT_ID)).toBe('armed');
       expect(owner.setup('app').timezone).toBe('Asia/Kolkata');
     });
   });

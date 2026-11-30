@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { appSubjectFor } from '../src/channels/app-api';
 import { calendarPushBook } from '../src/channels/calendar-push';
 import { calendarChannelsBook } from '../src/channels/calendar-watches';
-import { armBriefSweep, BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
-import { gmailPushBook } from '../src/channels/gmail-push';
 import { gmailWatchesBook } from '../src/channels/gmail-watches';
 import { GOOGLE_FINISH_PATH } from '../src/channels/google-oauth';
 import { FINAL_OUTBOX_KEY } from '../src/channels/telegram-final-outbox';
@@ -14,8 +12,6 @@ import { WATCH_UPKEEP_ID } from '../src/channels/watch-upkeep';
 import { startConsent, type ConsentFlow } from '../src/connectors/google-consent';
 import { CALENDAR_WATCH_URL, verifyCalendarChannel } from '../src/connectors/google-push';
 import { armAlarm } from '../src/scheduler/alarm-slot';
-import { Scheduler } from '../src/scheduler/multiplexer';
-import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
@@ -29,6 +25,8 @@ const EMAIL = 'owner@example.test';
 const OWNER_ID = '4a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const START = Date.parse('2030-11-04T09:00:00Z');
+// The row id the retired event-brief sweep used; nothing arms it now.
+const OLD_BRIEF_SWEEP_ID = 'event-brief-sweep';
 const ALL_OFF = ['daily_brief', 'event_briefs', 'nightly', 'heartbeat'];
 const CONFIG = { TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC',
   GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret', WALDO_ROUTER_HMAC_SECRET: 'router-secret-fixture-0000000000',
@@ -52,18 +50,18 @@ vi.mock('../src/connectors/google-push', async load => {
   return { ...original, gmailPush: (project?: string) => original.gmailPush(project) };
 });
 // A watch that throws once, before it can record anything, the way an unguarded call did.
-vi.mock('../src/channels/calendar-push', async load => {
-  const original = await load<typeof import('../src/channels/calendar-push')>();
-  return { ...original, ensureCalendarWatch: async (deps: Parameters<typeof original.ensureCalendarWatch>[0]) => {
+vi.mock('../src/channels/calendar-watches', async load => {
+  const original = await load<typeof import('../src/channels/calendar-watches')>();
+  return { ...original, ensureCalendarWatches: async (deps: Parameters<typeof original.ensureCalendarWatches>[0]) => {
     if (edge.throwing === 'calendar') { edge.throwing = null; throw new Error('calendar watch threw'); }
-    return original.ensureCalendarWatch(deps);
+    return original.ensureCalendarWatches(deps);
   } };
 });
-vi.mock('../src/channels/gmail-push', async load => {
-  const original = await load<typeof import('../src/channels/gmail-push')>();
-  return { ...original, ensureGmailWatch: async (deps: Parameters<typeof original.ensureGmailWatch>[0]) => {
+vi.mock('../src/channels/gmail-watches', async load => {
+  const original = await load<typeof import('../src/channels/gmail-watches')>();
+  return { ...original, ensureGmailWatches: async (deps: Parameters<typeof original.ensureGmailWatches>[0]) => {
     if (edge.throwing === 'gmail') { edge.throwing = null; throw new Error('gmail watch threw'); }
-    return original.ensureGmailWatch(deps);
+    return original.ensureGmailWatches(deps);
   } };
 });
 vi.mock('../src/channels/telegram-api', async load => ({ ...await load<typeof import('../src/channels/telegram-api')>(),
@@ -123,10 +121,8 @@ type World = Readonly<{
   lines(hop: string): Line[];
   row(id: string): Readonly<{ status: string; due_at: number; attempts: number }> | null;
   outbox(): readonly unknown[];
-  // A verified Gmail push for this owner: 'wake' when it was admitted and pulled the sweep.
-  push(connection: string, history: string): Promise<'wake' | 'ignore'>;
 }>;
-type Setup = Readonly<{ surface?: 'telegram' | 'app'; accounts?: readonly unknown[]; off?: readonly string[]; pushProject?: string; realtime?: boolean }>;
+type Setup = Readonly<{ surface?: 'telegram' | 'app'; accounts?: readonly unknown[]; off?: readonly string[]; pushProject?: string; realtime?: boolean; oneLoop?: boolean }>;
 
 const world = async (name: string, setup: Setup, run: (world: World) => Promise<void>) => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
@@ -138,7 +134,7 @@ const world = async (name: string, setup: Setup, run: (world: World) => Promise<
     if (setup.accounts) await state.storage.put('google:accounts', setup.accounts);
     state.storage.sql.exec('CREATE TABLE IF NOT EXISTS schedule_preferences (kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
     for (const kind of setup.off ?? []) state.storage.sql.exec('INSERT INTO schedule_preferences (kind, enabled) VALUES (?, 0)', kind);
-    const owner = new OwnerDO(state, { ...env, ...CONFIG, WALDO_OWNER_TELEGRAM_ID: setup.surface === 'app' ? undefined : '7', ...(setup.pushProject === undefined ? {} : { GMAIL_PUSH_PROJECT: setup.pushProject }), ...(setup.realtime ? { WALDO_DAY_STATE: '1', GOOGLE_REALTIME_TRIAGE: '1' } : {}) }) as unknown as Owner;
+    const owner = new OwnerDO(state, { ...env, ...CONFIG, WALDO_OWNER_TELEGRAM_ID: setup.surface === 'app' ? undefined : '7', ...(setup.pushProject === undefined ? {} : { GMAIL_PUSH_PROJECT: setup.pushProject }), ...(setup.realtime ? { WALDO_DAY_STATE: '1' } : {}), ...(setup.oneLoop ? { ONE_LOOP: '1' } : {}) }) as unknown as Owner;
     const logs: MockInstance = vi.spyOn(console, 'log');
     const connect = async (id: string, scopes: readonly string[], email = EMAIL) => {
       edge.exchange = { id, scopes: [...scopes], email };
@@ -162,18 +158,15 @@ const world = async (name: string, setup: Setup, run: (world: World) => Promise<
     const watches = (op: 'gmail_watch' | 'calendar_watch') => edge.ops.filter(body => body.op === op && body.do_name === name).map(body => body.connection);
     const row = (id: string) => state.storage.sql.exec<{ status: string; due_at: number; attempts: number }>('SELECT status, due_at, attempts FROM schedule WHERE id = ?', id).toArray()[0] ?? null;
     const outbox = () => kv.get<readonly unknown[]>(FINAL_OUTBOX_KEY) ?? [];
-    const push = async (connection: string, history: string) => {
-      const before = lines('gmail_push').length;
-      expect((await owner.fetch(new Request('https://owner.invalid/gmail-push', { method: 'POST', headers: { 'x-waldo-gmail-connection': connection, 'x-waldo-gmail-history': history } }))).status).toBe(200);
-      return lines('gmail_push').length > before ? 'wake' as const : 'ignore' as const;
-    };
-    try { await run({ state, owner, connect, pass, watches, lines, row, outbox, push }); } finally { logs.mockRestore(); await state.storage.deleteAlarm(); }
+    try { await run({ state, owner, connect, pass, watches, lines, row, outbox }); } finally { logs.mockRestore(); await state.storage.deleteAlarm(); }
   });
 };
 const codes = (world: World, hop: string) => world.lines(hop).map(({ json }) => json.code);
+const primaryOnly = () => [{ id: EMAIL, title: EMAIL, access_role: 'owner', primary: true, selected: true, hidden: false }];
 
 describe('Gmail and Calendar watch upkeep', () => {
-  it('with event briefs off, a new grant starts both watches on the first scheduler pass, within a second of connecting', async () => {
+  it('a new grant starts both watches on the first scheduler pass, within a second of connecting', async () => {
+    edge.calendars = primaryOnly();
     await world('upkeep-briefs-off', { off: ['event_briefs'] }, async w => {
       await w.connect('conn-1', [...MAIL, CALENDAR]);
       const connected = Date.now();
@@ -182,11 +175,11 @@ describe('Gmail and Calendar watch upkeep', () => {
       expect(w.watches('gmail_watch')).toEqual(['conn-1']);
       expect(edge.ops.find(body => body.op === 'gmail_watch'), 'into the push topic').toMatchObject({ topic: 'projects/waldo-dev/topics/waldo-gmail-push' });
       expect(w.watches('calendar_watch')).toEqual(['conn-1']);
-      expect(codes(w, 'gmail_watch')).toEqual(['gmail_watch_started']);
-      expect(codes(w, 'calendar_watch')).toEqual(['calendar_watch_started']);
+      expect(codes(w, 'gmail_watch')).toEqual(['gmail_watches:accounts=1:started=1:failed=0:skipped=0']);
+      expect(codes(w, 'calendar_watch')).toEqual(['calendar_watches:accounts=1:started=1:failed=0:stopped=0']);
       // Logs carry the hop, outcome, code and time only.
       for (const { raw } of [...w.lines('gmail_watch'), ...w.lines('calendar_watch')]) expect(raw).not.toMatch(/@|conn-|example|history/);
-      expect(w.row(BRIEF_SWEEP_ID), 'the owner\'s choice stands: no event-brief sweep').toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID), 'no event-brief sweep').toBeNull();
       expect(w.row(WATCH_UPKEEP_ID)).toMatchObject({ status: 'armed', due_at: expect.any(Number) });
       expect(w.row(WATCH_UPKEEP_ID)!.due_at, 'the next check is an hour on').toBeGreaterThanOrEqual(connected + HOUR);
     });
@@ -209,10 +202,10 @@ describe('Gmail and Calendar watch upkeep', () => {
       for (let n = 0; n < 6; n++) if (await w.pass() === null) break;
       expect(w.watches('gmail_watch')).toEqual(['conn-1']);
       expect(w.watches('calendar_watch')).toEqual(['conn-1']);
-      // The proactive gates are unchanged: the sweep a Telegram build armed is dropped, nothing is queued or sent.
+      // The proactive gates are unchanged: nothing is queued or sent.
       expect(w.lines('brief_sweep')).toEqual([]);
       expect(w.lines('event_brief')).toEqual([]);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(w.outbox()).toEqual([]);
       expect(edge.sends, 'nothing after the connect notice').toEqual(afterConnect);
     });
@@ -239,7 +232,7 @@ describe('Gmail and Calendar watch upkeep', () => {
       for (let n = 0; n < 2 && w.watches('gmail_watch').length === 0; n++) await w.pass();
       expect(w.watches('gmail_watch')).toEqual(['conn-1']);
       expect(w.watches('calendar_watch')).toEqual(['conn-1']);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(w.outbox()).toEqual([]);
       expect(edge.models).toBe(0);
     });
@@ -269,7 +262,9 @@ describe('Gmail and Calendar watch upkeep', () => {
       await armAlarm(w.state.storage, Date.now());
       for (let n = 0; n < 2 && w.watches('gmail_watch').length === 0; n++) await w.pass();
       const failedAt = Date.now();
-      expect(codes(w, 'gmail_watch')).toEqual(['gmail_watch_failed']);
+      const summaries = () => codes(w, 'gmail_watch').filter(code => String(code).startsWith('gmail_watches:'));
+      expect(summaries()).toEqual(['gmail_watches:accounts=1:started=0:failed=1:skipped=0']);
+      expect(codes(w, 'gmail_watch').some(code => String(code).startsWith('gmail_watch_refused:')), 'the refusal is logged without the account').toBe(true);
       edge.failing.clear();
       const wakes: number[] = [];
       while (true) {
@@ -282,111 +277,28 @@ describe('Gmail and Calendar watch upkeep', () => {
       expect(w.watches('gmail_watch'), 'nothing is retried inside the backoff').toEqual(['conn-1']);
       await w.pass();
       expect(w.watches('gmail_watch')).toEqual(['conn-1', 'conn-1']);
-      expect(codes(w, 'gmail_watch')).toEqual(['gmail_watch_failed', 'gmail_watch_started']);
+      expect(summaries()).toEqual(['gmail_watches:accounts=1:started=0:failed=1:skipped=0', 'gmail_watches:accounts=1:started=1:failed=0:skipped=0']);
       expect(w.watches('calendar_watch'), 'a mail-only grant is never watched for calendar').toEqual([]);
       expect(w.lines('calendar_watch')).toEqual([]);
     });
   });
 
   for (const [throwing, other] of [['calendar', 'gmail_watch'], ['gmail', 'calendar_watch']] as const) {
-    it(`a ${throwing} watch that throws doesn't keep the ${other.replace('_watch', '')} watch from starting, and waits out the backoff`, async () => {
+    it(`a ${throwing} watch that throws doesn't keep the ${other.replace('_watch', '')} watch from starting, and is tried again at the next upkeep`, async () => {
+      edge.calendars = primaryOnly();
       await world(`upkeep-${throwing}-throws`, { off: ALL_OFF }, async w => {
         edge.throwing = throwing;
         await w.connect('conn-1', [...MAIL, CALENDAR]);
         await w.pass();
         expect(w.watches(other)).toEqual(['conn-1']);
         expect(codes(w, `${throwing}_watch`)).toEqual([`${throwing}_watch_failed`]);
-        const book = throwing === 'calendar' ? calendarPushBook(w.state.storage.kv) : gmailPushBook(w.state.storage.kv);
-        expect(book.miss(), 'the throw is recorded as a failed start').toEqual({ at: expect.any(Number), reason: 'failed' });
-        // The next hourly check leaves it alone: one line per backoff, not one per check.
+        // Each account keeps its own backoff and the throw recorded none, so the next hourly check starts it.
         await w.pass();
-        expect(codes(w, `${throwing}_watch`)).toEqual([`${throwing}_watch_failed`]);
+        expect(w.watches(`${throwing}_watch`)).toEqual(['conn-1']);
+        expect(codes(w, `${throwing}_watch`).at(-1)).toMatch(new RegExp(`^${throwing}_watches:accounts=1:started=1:failed=0`));
       });
     });
   }
-
-  it('a Calendar book this Worker cannot read is replaced by a failed start, and Gmail still starts', async () => {
-    await world('upkeep-calendar-unreadable', { off: ALL_OFF }, async w => {
-      await w.connect('conn-1', [...MAIL, CALENDAR]);
-      w.state.storage.kv.put('calendar_push', 'not a watch');
-      await w.pass();
-      expect(w.watches('gmail_watch')).toEqual(['conn-1']);
-      expect(codes(w, 'calendar_watch')).toEqual(['calendar_watch_failed']);
-      expect(calendarPushBook(w.state.storage.kv).miss()).toEqual({ at: expect.any(Number), reason: 'failed' });
-    });
-  });
-
-  it('a reconnect re-arms a Gmail watch that a locally held grant skipped, says why once, and retries a stored Calendar failure', async () => {
-    await world('upkeep-rearm-local-rail', { accounts: [{ id: `local:${EMAIL}`, email: EMAIL, refresh_token: 'synthetic-offline-only', scopes: MAIL }], off: ALL_OFF }, async w => {
-      const kv = w.state.storage.kv;
-      await armAlarm(w.state.storage, Date.now());
-      for (let n = 0; n < 2 && w.lines('gmail_watch').length === 0; n++) await w.pass();
-      expect(w.watches('gmail_watch')).toEqual([]);
-      expect(gmailPushBook(kv).miss()).toEqual({ at: expect.any(Number), reason: 'local_rail' });
-      calendarPushBook(kv).fail(Date.now());
-      await w.connect('conn-2', [...MAIL, CALENDAR]);
-      const connected = Date.now();
-      expect(calendarPushBook(kv).state(), 'the keep clears a Calendar failure').toBeNull();
-      expect(await w.pass(), 'a reconnect runs the existing upkeep at once, not at its next hourly check').toBeLessThanOrEqual(connected + 1_000);
-      expect(w.watches('gmail_watch'), 'upkeep watches with the new connection').toEqual(['conn-2']);
-      expect(w.watches('calendar_watch'), 'and retries the Calendar watch with the new grant').toEqual(['conn-2']);
-      await w.pass();
-      expect(w.watches('gmail_watch'), 'a fresh watch is left alone').toEqual(['conn-2']);
-      expect(codes(w, 'gmail_watch'), 'a skip is logged once with its reason; a fresh check is silent').toEqual(['gmail_watch_skipped:local_rail', 'gmail_watch_started']);
-      for (const { raw } of w.lines('gmail_watch')) expect(raw).not.toMatch(/@|local:|conn-/);
-      expect(await w.push('conn-2', '556'), 'a push for the new connection wakes the sweep').toBe('wake');
-    });
-  });
-
-  it('an older account with another address keeps the mail route, and reconnecting that account moves the watch', async () => {
-    const OLD = 'old@example.test';
-    await world('upkeep-older-account-first', { accounts: [{ id: `local:${OLD}`, email: OLD, refresh_token: 'synthetic-offline-only', scopes: MAIL }], off: ALL_OFF }, async w => {
-      await w.connect('conn-1', [...MAIL, CALENDAR]);
-      await w.pass();
-      expect(w.watches('gmail_watch'), 'mail still resolves to the older account, which cannot be watched').toEqual([]);
-      expect(codes(w, 'gmail_watch')).toEqual(['gmail_watch_skipped:local_rail']);
-      expect(w.watches('calendar_watch'), 'calendar resolves to the new grant').toEqual(['conn-1']);
-      // The fact's advice: reconnect the older account. Its grant joins the vault, and mail moves to a watchable route.
-      await w.connect('conn-old', MAIL, OLD);
-      await w.pass();
-      expect(w.watches('gmail_watch')).toEqual(['conn-1']);
-      expect(codes(w, 'gmail_watch')).toEqual(['gmail_watch_skipped:local_rail', 'gmail_watch_started']);
-    });
-  });
-
-  it('a reconnect that changes the connection moves the Gmail watch and its pushes to it, and leaves a live Calendar channel alone', async () => {
-    await world('upkeep-new-connection', { accounts: [{ id: 'conn-1', email: EMAIL, scopes: [...MAIL, CALENDAR] }], off: ALL_OFF }, async w => {
-      const kv = w.state.storage.kv;
-      await armAlarm(w.state.storage, Date.now());
-      for (let n = 0; n < 2 && w.watches('gmail_watch').length === 0; n++) await w.pass();
-      expect(w.watches('gmail_watch')).toEqual(['conn-1']);
-      const live = calendarPushBook(kv).state();
-      expect(live).toMatchObject({ resourceId: 'res-1' });
-      await w.connect('conn-2', [...MAIL, CALENDAR]);
-      expect(calendarPushBook(kv).state(), 'a live Calendar channel survives the keep').toEqual(live);
-      await w.pass();
-      expect(w.watches('gmail_watch')).toEqual(['conn-1', 'conn-2']);
-      expect(w.watches('calendar_watch'), 'no second Calendar channel is started').toEqual(['conn-1']);
-      expect(await w.push('conn-1', '600'), 'a push for the old connection is ignored').toBe('ignore');
-      expect(await w.push('conn-2', '601'), 'a push for the new connection wakes the sweep').toBe('wake');
-    });
-  });
-
-  it('a Calendar watch on a locally held grant routes back to this owner, and a fresh one is left alone', async () => {
-    const name = 'upkeep-calendar-local';
-    await world(name, { accounts: [{ id: `local:${EMAIL}`, email: EMAIL, refresh_token: 'synthetic-offline-only', scopes: [CALENDAR] }], off: ALL_OFF }, async w => {
-      await armAlarm(w.state.storage, Date.now());
-      for (let n = 0; n < 2 && edge.googleWatches.length === 0; n++) await w.pass();
-      expect(edge.googleWatches).toHaveLength(1);
-      const [body] = edge.googleWatches;
-      expect(body).toMatchObject({ type: 'web_hook', address: 'https://fixture.invalid/events/gcal' });
-      expect(await verifyCalendarChannel(CONFIG.WALDO_ROUTER_HMAC_SECRET, body!.token!, body!.id!)).toBe(name);
-      expect(calendarPushBook(w.state.storage.kv).state()).toMatchObject({ channelId: body!.id, resourceId: 'res-1' });
-      await w.pass();
-      expect(edge.googleWatches).toHaveLength(1);
-      expect(w.lines('gmail_watch'), 'a calendar-only grant is never watched for mail').toEqual([]);
-    });
-  });
 
   it('after a disconnect leaves no mail or calendar grant, upkeep ends: no watch, no log, no wake', async () => {
     await world('upkeep-disconnect', { off: ALL_OFF }, async w => {
@@ -416,27 +328,11 @@ describe('Gmail and Calendar watch upkeep', () => {
     });
   });
 
-  it('with event briefs off, a Gmail push still wakes nothing proactive', async () => {
-    await world('upkeep-push-briefs-off', { off: ALL_OFF }, async w => {
-      await w.connect('conn-1', [...MAIL, CALENDAR]);
-      await w.pass();
-      expect(w.watches('gmail_watch')).toEqual(['conn-1']);
-      const pushed = await w.owner.fetch(new Request('https://owner.invalid/gmail-push', { method: 'POST', headers: { 'x-waldo-gmail-connection': 'conn-1', 'x-waldo-gmail-history': '556' } }));
-      expect(pushed.status).toBe(200);
-      expect(codes(w, 'gmail_push')).toEqual(['sweep_unchanged']);
-      for (let n = 0; n < 3; n++) if (await w.pass() === null) break;
-      expect(w.lines('brief_sweep')).toEqual([]);
-      expect(w.lines('update_card')).toEqual([]);
-      expect(w.outbox()).toEqual([]);
-      expect(edge.models).toBe(0);
-    });
-  });
-
   it('the owner\'s schedule controls neither cancel upkeep nor list it', async () => {
     await world('upkeep-owner-controls', {}, async w => {
       await w.connect('conn-1', [...MAIL, CALENDAR]);
       const runtime = w.owner.setup('telegram');
-      expect(await runtime.act({ action: 'schedule.set', id: 'event_briefs', value: 'off' })).toEqual(APP_SCHEDULE_RECEIPTS_V1.off);
+      expect(await runtime.act({ action: 'schedule.set', id: 'daily_brief', value: 'off' })).toEqual(APP_SCHEDULE_RECEIPTS_V1.off);
       expect(w.row(WATCH_UPKEEP_ID)).toMatchObject({ status: 'armed' });
       expect(await runtime.act({ action: 'proactivity.set', value: '00:00|23:59|low' })).toBe(true);
       expect(await runtime.act({ action: 'schedule.reset' })).toBe(true);
@@ -448,9 +344,9 @@ describe('Gmail and Calendar watch upkeep', () => {
   });
 });
 
-describe('GOOGLE_REALTIME_TRIAGE: every calendar the owner reads', () => {
+describe('every calendar the owner reads, on every account', () => {
   const listed = (id: string, primary = false) => ({ id, title: id, access_role: primary ? 'owner' : 'reader', primary, selected: true, hidden: false });
-  it('upkeep watches each read calendar on its own channel, and a push on any of them wakes the owner\'s sweep', async () => {
+  it('upkeep watches each read calendar on its own channel', async () => {
     edge.calendars = [listed(EMAIL, true), listed('team@group.example.test')];
     await world('upkeep-realtime', { off: ['event_briefs'], realtime: true }, async w => {
       await w.connect('conn-1', [...MAIL, CALENDAR]);
@@ -460,16 +356,21 @@ describe('GOOGLE_REALTIME_TRIAGE: every calendar the owner reads', () => {
       expect(team.map(body => body.calendar_id)).toEqual(['team@group.example.test']);
       expect(codes(w, 'calendar_watch')).toEqual(['calendar_watches:accounts=1:started=2:failed=0:stopped=0']);
       for (const { raw } of w.lines('calendar_watch')) expect(raw).not.toMatch(/@|conn-|example/);
-      const push = (channel: string, number: number) => w.owner.fetch(new Request('https://owner.invalid/google-push', { method: 'POST',
-        headers: { 'x-waldo-gcal-channel': channel, 'x-waldo-gcal-state': 'exists', 'x-waldo-gcal-number': String(number) } }));
-      expect((await push(String(team[0]!.channel_id), 1)).status).toBe(200);
-      expect(w.lines('calendar_push')).toHaveLength(1);
-      expect((await push(String(team[0]!.channel_id), 1)).status).toBe(200);
-      expect(w.lines('calendar_push'), 'a redelivery wakes nothing').toHaveLength(1);
     });
   });
 
-  it('every connected account is watched on its own; a push marks only its account; a disconnect stops and forgets only that account', async () => {
+  it('ONE_LOOP with the triage switch off still keeps every account\'s Gmail and calendar watches', async () => {
+    edge.calendars = [listed(EMAIL, true)];
+    await world('upkeep-one-loop', { off: ['event_briefs'], oneLoop: true }, async w => {
+      await w.connect('conn-1', [...MAIL, CALENDAR]);
+      await w.connect('conn-2', [...MAIL, CALENDAR], 'second@example.test');
+      for (let n = 0; n < 2 && w.watches('gmail_watch').length < 2; n++) await w.pass();
+      expect(w.watches('calendar_watch')).toEqual(['conn-1', 'conn-2']);
+      expect(w.watches('gmail_watch')).toEqual(['conn-1', 'conn-2']);
+    });
+  });
+
+  it('every connected account is watched on its own; a disconnect stops and forgets only that account', async () => {
     edge.calendars = [listed(EMAIL, true)];
     await world('upkeep-realtime-accounts', { off: ['event_briefs'], realtime: true }, async w => {
       await w.connect('conn-1', [...MAIL, CALENDAR]);
@@ -480,26 +381,12 @@ describe('GOOGLE_REALTIME_TRIAGE: every calendar the owner reads', () => {
       expect(codes(w, 'gmail_watch').at(-1)).toBe('gmail_watches:accounts=2:started=2:failed=0:skipped=0');
       for (const { raw } of [...w.lines('gmail_watch'), ...w.lines('calendar_watch')]) expect(raw).not.toMatch(/@|conn-|example/);
       const sql = w.state.storage.sql;
-      const waiting = () => sql.exec<{ key: string }>("SELECT key FROM watch_state WHERE key LIKE 'pending:%' ORDER BY key").toArray().map(row => row.key);
-      const second = edge.ops.find(body => body.op === 'calendar_watch' && body.connection === 'conn-2')!;
-      expect((await w.owner.fetch(new Request('https://owner.invalid/google-push', { method: 'POST',
-        headers: { 'x-waldo-gcal-channel': String(second.channel_id), 'x-waldo-gcal-state': 'exists', 'x-waldo-gcal-number': '1' } }))).status).toBe(200);
-      expect(waiting()).toEqual(['pending:cal:conn-2:primary']);
-      expect(await w.push('conn-2', '600')).toBe('wake');
-      expect(waiting()).toEqual(['pending:cal:conn-2:primary', 'pending:mail:conn-2']);
-      expect(await w.push('conn-2', '600'), 'a redelivery').toBe('ignore');
-      await w.push('conn-9', '700');
-      expect(codes(w, 'gmail_push').at(-1), 'a mailbox no connected account holds').toBe('unknown_account');
-      for (const { raw } of w.lines('gmail_push')) expect(raw).not.toMatch(/@|conn-|example/);
       sql.exec("INSERT INTO watch_state (key, value) VALUES ('cursor:mail:conn-1', '5'), ('cursor:cal:conn-1:primary', 's1'), ('cursor:mail:conn-2', '9')");
       const first = edge.ops.find(body => body.op === 'calendar_watch' && body.connection === 'conn-1')!;
       expect(await w.owner.setup('telegram').act({ action: 'google.disconnect', id: 'conn-1' })).toBe(true);
       expect(edge.ops.filter(body => body.op === 'channel_stop').map(body => [body.connection, body.channel_id])).toEqual([['conn-1', first.channel_id]]);
       expect(sql.exec<{ key: string }>("SELECT key FROM watch_state WHERE key LIKE '%conn-%' ORDER BY key").toArray().map(row => row.key))
-        .toEqual(['cursor:mail:conn-2', 'pending:cal:conn-2:primary', 'pending:mail:conn-2']);
-      await w.push('conn-1', '800');
-      expect(codes(w, 'gmail_push').at(-1), 'a disconnected mailbox wakes nothing').toBe('unknown_account');
-      expect(waiting()).not.toContain('pending:mail:conn-1');
+        .toEqual(['cursor:mail:conn-2']);
     });
   });
 
@@ -521,65 +408,41 @@ describe('GOOGLE_REALTIME_TRIAGE: every calendar the owner reads', () => {
       expect(w.state.storage.sql.exec("SELECT key FROM watch_state WHERE key LIKE '%conn-1%'").toArray()).toEqual([]);
     });
   });
-
-  it('with the switch off, only the primary calendar is watched, as before', async () => {
-    edge.calendars = [listed(EMAIL, true), listed('team@group.example.test')];
-    await world('upkeep-realtime-off', { off: ['event_briefs'] }, async w => {
-      await w.connect('conn-1', [...MAIL, CALENDAR]);
-      await w.pass();
-      expect(w.watches('calendar_watch')).toEqual(['conn-1']);
-      expect(edge.ops.filter(body => body.op === 'events_watch')).toEqual([]);
-      // A channel left from when the switch was on wakes nothing and marks nothing to read.
-      calendarChannelsBook(w.state.storage.kv).record('conn-1', 'team@group.example.test', { channelId: 'left-on', resourceId: 'res-left', expiration: Date.now() + DAY }, 'conn-1');
-      expect((await w.owner.fetch(new Request('https://owner.invalid/google-push', { method: 'POST',
-        headers: { 'x-waldo-gcal-channel': 'left-on', 'x-waldo-gcal-state': 'exists', 'x-waldo-gcal-number': '1' } }))).status).toBe(200);
-      expect(w.lines('calendar_push')).toEqual([]);
-    });
-  });
 });
 
-describe('the brief sweep follows the Google grant', () => {
+describe('nothing arms the retired event-brief sweep', () => {
   // The wakes a day the armed recurring schedule asks for, read from each entry's own recurrence.
   const wakesPerDay = (w: World) => w.state.storage.sql.exec<{ id: string; recurrence: string | null }>("SELECT id, recurrence_json AS recurrence FROM schedule WHERE status = 'armed'").toArray()
     .reduce((n, row) => { const r = row.recurrence ? JSON.parse(row.recurrence) as { type: string; every_ms?: number } : null; return n + (r === null ? 0 : r.type === 'interval' ? DAY / r.every_ms! : 1); }, 0);
   const boot = (w: World) => (w.owner.setup('telegram') as unknown as { ready: Promise<void> }).ready;
 
-  it('an owner with no grant is not woken for it, an armed one is ended at boot, a connect arms it and a disconnect ends it again', async () => {
+  it('not a boot with a grant, a connect or a disconnect: the grant adds only the hourly watch upkeep', async () => {
     let granted = 0;
     await world('sweep-with-grant', { accounts: [{ id: 'conn-1', email: EMAIL, scopes: MAIL }] }, async w => {
       await boot(w);
-      expect(w.row(BRIEF_SWEEP_ID)?.status).toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       granted = wakesPerDay(w);
     });
     await world('sweep-follows-grant', {}, async w => {
-      // A sweep an earlier Worker armed for this owner, who has no Google account.
-      await armBriefSweep(new Scheduler(w.state.storage.sql, w.state.storage, productionDeps()), Date.now());
       await boot(w);
-      expect(w.row(BRIEF_SWEEP_ID)?.status ?? 'none').not.toBe('armed');
       const bare = wakesPerDay(w);
-      // The ten-minute sweep and the hourly watch upkeep are gone; the rest of the owner's own jobs stay.
-      expect(granted - bare).toBe(144 + 24);
-      expect(w.row('heartbeat-tick')?.status).toBe('armed');
+      expect(granted - bare).toBe(24);
       await w.connect('conn-1', MAIL);
-      expect(w.row(BRIEF_SWEEP_ID)?.status).toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(wakesPerDay(w)).toBe(granted);
       expect(await w.owner.setup('telegram').act({ action: 'google.disconnect', id: 'conn-1' })).toBe(true);
-      expect(w.row(BRIEF_SWEEP_ID)?.status ?? 'none').not.toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       expect(wakesPerDay(w)).toBe(bare);
     });
   });
 
-  it('a connect with event briefs turned off, or turning them on with no grant, arms no sweep', async () => {
-    await world('sweep-briefs-off', { off: ['event_briefs'] }, async w => {
-      await w.connect('conn-1', MAIL);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
-    });
+  it('not turning event briefs on, before or after a connect', async () => {
     await world('sweep-on-without-grant', { off: ['event_briefs'] }, async w => {
       await boot(w);
       expect(await w.owner.setup('telegram').act({ action: 'schedule.set', id: 'event_briefs', value: 'on' })).toEqual(APP_SCHEDULE_RECEIPTS_V1.on);
-      expect(w.row(BRIEF_SWEEP_ID)).toBeNull();
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
       await w.connect('conn-1', MAIL);
-      expect(w.row(BRIEF_SWEEP_ID)?.status).toBe('armed');
+      expect(w.row(OLD_BRIEF_SWEEP_ID)).toBeNull();
     });
   });
 });

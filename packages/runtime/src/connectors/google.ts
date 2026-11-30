@@ -262,25 +262,33 @@ export type MailDelta = Readonly<{ state: 'delta'; history_id: string; added: re
   | Readonly<{ state: 'rebased'; history_id: string }>
   // More history than the page cap: the mailbox's current history id, to be read up to the older way.
   | Readonly<{ state: 'capped'; history_id: string }>;
+// One page of new mail for the inbox: every message added since the cursor, on any label but those in NOT_A_MAIL_FACT. Nothing is capped: next_page_token continues the same history read, and
+// history_id is the cursor once the last page is read. A cursor Google no longer knows is rebased; the sweep covers the gap.
+export type MailFactItem = MailItem & Readonly<{ labels: readonly string[]; history_id: string }>;
+export type MailStateItem = MailLabelChange & Readonly<{ history_id: string }>;
+export type MailFactsPage = Readonly<{ state: 'page'; items: readonly MailFactItem[]; states: readonly MailStateItem[]; next_page_token: string | null; history_id: string }>
+  | Readonly<{ state: 'rebased'; history_id: string }>;
 // What changed on one calendar since a sync token, in no time window. A recurring series is one change, its exceptions are
-// their own. An invalid token is re-based from the window start with no changes; a baseline past the page cap gives up.
-export type CalendarDeltaEvent = CalendarChange & Readonly<{ invite?: true; series?: true }>;
+// their own. An invalid token (410) is re-based from the window start, and that full read is returned as resync for the caller
+// to compare with what it already holds; a first baseline returns no events. A baseline past the page cap gives up.
+export type CalendarDeltaEvent = CalendarChange & Readonly<{ invite?: true; series?: true; waldo_block?: 'deep_work' | 'rest' }>;
 export type CalendarDelta = Readonly<{ state: 'delta'; sync_token: string; events: readonly CalendarDeltaEvent[] }>
-  | Readonly<{ state: 'rebased'; sync_token: string }> | Readonly<{ state: 'capped' }>;
+  | Readonly<{ state: 'rebased'; sync_token: string; resync?: readonly CalendarDeltaEvent[] }> | Readonly<{ state: 'capped' }>;
 // A1: a thread-read message carries the decoded body; the list projection (MailItem) stays
 // snippet-only so 'what is new' scans never pull bodies into a turn.
 // body_source says what the body was read from; 'snippet' means only Gmail's preview rendered.
 // artifact_scan carries HTML link targets for the verification-artifact relay only and is never shown.
 // fullBodies is opt-in: it fetches parts Gmail holds by attachmentId and returns HTML link targets as
 // artifact_scan, so a caller that only needs headers pays no extra fetches and a caller that does not strip
-// artifact_scan never receives it. bodyChunks, with fullBodies, also returns the whole body (up to
-// FULL_BODY_MAX) with body_full_chars and attachment metadata, for a caller that prepares the whole body
-// before showing it in chunks. A caller that does not ask keeps the 32,000-character body and no attachment
+// artifact_scan never receives it. bodyChunks, with fullBodies, also returns the whole body, never cut, and
+// attachment metadata, for a caller that prepares the whole body before showing it in chunks. A caller that does not ask keeps the 32,000-character body and no attachment
 // names, so a Worker and a connector-proxy deploy in either order. messageId reads that one message.
 export type ThreadRead = Readonly<{ fullBodies?: boolean; bodyChunks?: boolean; messageId?: string }>;
-export type AttachmentMeta = Readonly<{ filename: string; mime_type: string; size: number }>;
+// part_id names the attachment for mailAttachment; an inline file with no name is listed under its type.
+export type AttachmentMeta = Readonly<{ filename: string; mime_type: string; size: number; part_id?: string }>;
+export type MailAttachment = Readonly<{ filename: string; mime_type: string; size: number; data_base64: string }>;
 // to, cc and reply_to are bare addresses (no display names), so a reply or reply-all addresses exactly who is on the thread.
-// body_full_chars is set only when the whole body was longer than FULL_BODY_MAX and was cut there.
+// body_full_chars is set only when the whole body was longer than BODY_CAP and was cut there (a caller without bodyChunks).
 export type ThreadMessage = Readonly<{ id: string; from: string; subject: string; at: string; body: string; message_id?: string; references?: readonly string[]; to?: readonly string[]; cc?: readonly string[]; reply_to?: readonly string[]; recipients_capped?: true; body_source?: 'plain' | 'html' | 'snippet' | 'none'; artifact_scan?: string;
   body_full_chars?: number; attachments?: readonly AttachmentMeta[] }>;
 
@@ -378,6 +386,7 @@ export type GoogleTaskPatch = GoogleTaskChanges & Readonly<{ status?: 'todo' | '
 const validPageLimit = (value: number, max: number) => Number.isSafeInteger(value) && value >= 1 && value <= max;
 
 // The edge imports this file, so the shape is checked here by hand; the tool checks it again against the contract.
+export type GoogleContactEntry = Readonly<{ resource_name: string; name: string; emails: readonly string[]; phones: readonly string[]; organisation?: string }>;
 export type ContactMatch = Readonly<{ name: string | null; emails: readonly string[]; source: 'contacts' | 'other_contacts' }>;
 // One row per person, saved contacts first; a person already listed by an address is not repeated.
 // One row per person as Google lists them, saved contacts first, with every address the person has. The Worker applies
@@ -474,20 +483,26 @@ export type GoogleClient = Readonly<{
   newMail(since: number, limit: number): Promise<readonly MailItem[]>;
   // A null cursor starts from the mailbox's current history id.
   mailDelta?(startHistoryId: string | null, limit: number): Promise<MailDelta>;
+  mailFactsPage?(startHistoryId: string, pageToken?: string): Promise<MailFactsPage>;
   calendarDelta?(calendarId: string, syncToken: string | null, from: number): Promise<CalendarDelta>;
   searchMail(query: string, limit: number): Promise<readonly MailItem[]>;
   readThread(threadId: string, limit: number): Promise<readonly ThreadMessage[]>;
   threadPage?(threadId: string, limit: number, cursor?: string, read?: ThreadRead): Promise<Readonly<{messages: readonly ThreadMessage[]; cursor: string | null}>>;
+  // One file attached to one message, by its MIME part id (stable, unlike Gmail's attachmentId), whole.
+  mailAttachment?(messageId: string, partId: string): Promise<MailAttachment>;
   searchContacts?(query: string, limit: number): Promise<readonly ContactMatch[]>;
+  // The owner's saved Google contacts, a page at a time, for seeding People.
+  contactsPage?(pageToken?: string): Promise<Readonly<{ contacts: readonly GoogleContactEntry[]; next: string | null }>>;
   tasks(status: TaskStatusFilter, limit: number): Promise<readonly TaskItem[]>;
 }>;
 
 // Single source for the connector-proxy allowlist: the runtime's vault client and the Supabase
 // connector-proxy Edge Function both build from this list, so a method added to GoogleClient but
 // missed here fails `satisfies` / the parity test instead of breaking live calls on Vault installs.
-export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts'] as const satisfies readonly (keyof GoogleClient)[];
+export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'mailAttachment', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts','contactsPage'] as const satisfies readonly (keyof GoogleClient)[];
 export type GoogleMethod = (typeof GOOGLE_METHODS)[number];
 
+const b64urlBytes = (data: string): Uint8Array => Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
 const b64urlDecode = (data: string): string => {
   const binary = atob(data.replace(/-/g, '+').replace(/_/g, '/'));
   return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
@@ -521,11 +536,10 @@ const cursorValue = (body: string): unknown => {
 
 // Thread bodies enter model context only through the E1 verification-artifact quarantine
 // (tools/live/google.ts). BODY_CAP bounds callers that do not opt in to full bodies; read_thread opts in,
-// takes up to FULL_BODY_MAX, and shows it in chunks after preparing the whole body.
+// takes the whole body, and shows it in chunks after preparing it.
 const BODY_CAP = 32_000;
-const FULL_BODY_MAX = 200_000;
 const ATTACHMENT_LIST_CAP = 50;
-type GmailPayload = Readonly<{ mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number }; parts?: GmailPayload[]; headers?: { name: string; value: string }[] }>;
+type GmailPayload = Readonly<{ partId?: string; mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number }; parts?: GmailPayload[]; headers?: { name: string; value: string }[] }>;
 type GmailFullMessage = Readonly<{ id?: string; threadId?: string; snippet?: string; internalDate?: string; payload?: GmailPayload }>;
 const LINK_SCAN_CAP = 100;
 // Artifact extraction backtracks across an unbroken run, so its cost grows with the square of a link's
@@ -588,14 +602,16 @@ export const htmlText = (html: string): Readonly<{ text: string; links: readonly
   // A block or row ends a line, a cell ends with a space.
   return { text: chunks.join('').replace(/\s+/g, (run) => (run.includes('\n') ? '\n' : ' ')).trim() + linkList(anchors), links };
 };
-// A huge text part held by attachmentId is left to the snippet rather than decoded whole.
+// A caller that does not ask for the whole body leaves a huge text part held by attachmentId to the snippet; one that
+// does reads it whole, up to the largest message Gmail accepts.
 const MAX_FETCHED_BODY_BYTES = 1_000_000;
+const GMAIL_MESSAGE_MAX_BYTES = 36_000_000;
 const attachedFile = (part: GmailPayload) => Boolean(part.filename) || (part.headers ?? []).some(h => h.name.toLowerCase() === 'content-disposition' && /^\s*attachment\b/i.test(h.value));
 type RenderedBody = Readonly<{ text: string; source: 'plain' | 'html'; links: readonly string[] }>;
 const mailAttachmentsOf = (payload: GmailPayload): AttachmentMeta[] => {
   const found: AttachmentMeta[] = [];
   const walk = (part: GmailPayload) => {
-    if (part.filename && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: part.filename.slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0 });
+    if (attachedFile(part) && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0, ...(part.partId ? { part_id: part.partId.slice(0, 64) } : {}) });
     part.parts?.forEach(walk);
   };
   walk(payload);
@@ -858,7 +874,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       const partData = (messageId: string) => async (part: GmailPayload): Promise<string | null> => {
         if (part.body?.data) return b64urlDecode(part.body.data);
         const attachment = part.body?.attachmentId;
-        if (!read?.fullBodies || !attachment || (part.body?.size ?? 0) > MAX_FETCHED_BODY_BYTES) return null;
+        if (!read?.fullBodies || !attachment || (part.body?.size ?? 0) > (read.bodyChunks ? GMAIL_MESSAGE_MAX_BYTES : MAX_FETCHED_BODY_BYTES)) return null;
         try {
           const { data } = await call(`${GMAIL}/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment)}`) as { data?: unknown };
           return typeof data === 'string' ? b64urlDecode(data) : null;
@@ -878,7 +894,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
         const rendered = message.payload ? await renderedBody(message.payload, partData(message.id!)) : null;
         const snippet = message.snippet ?? '';
         const chunked = read?.fullBodies === true && read.bodyChunks === true;
-        const cap = chunked ? FULL_BODY_MAX : BODY_CAP;
+        const cap = chunked ? Number.POSITIVE_INFINITY : BODY_CAP;
         const attachments = chunked && message.payload ? mailAttachmentsOf(message.payload) : [];
         const body: Pick<ThreadMessage, 'body' | 'body_source' | 'artifact_scan' | 'body_full_chars' | 'attachments'> = {
           ...(rendered
@@ -942,6 +958,21 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       await call(url, { method: 'DELETE', headers: match(etag) });
     },
     restoreEvent: async (id, etag, operationMarker, options) => send(events(options?.calendarId, id, { sendUpdates: options?.sendUpdates }), 'PATCH', { status: 'confirmed', ...calendarMarker(operationMarker) }, etag),
+    async contactsPage(pageToken) {
+      if (pageToken !== undefined && !validProviderToken(pageToken)) throw new Error('invalid contacts page request');
+      const url = `https://people.googleapis.com/v1/people/me/connections?${new URLSearchParams({ personFields: 'names,emailAddresses,phoneNumbers,organizations', pageSize: '200', ...(pageToken ? { pageToken } : {}) })}`;
+      const data = await call(url, { signal: AbortSignal.timeout(15_000) }) as { connections?: unknown; nextPageToken?: unknown };
+      const values = (list: unknown, key: string) => Array.isArray(list) ? list.flatMap(entry => entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>)[key] === 'string' ? [String((entry as Record<string, unknown>)[key])] : []) : [];
+      const contacts = (Array.isArray(data.connections) ? data.connections : []).flatMap((person: Record<string, unknown>) => {
+        if (!person || typeof person.resourceName !== 'string') return [];
+        const name = values(person.names, 'displayName')[0] ?? '';
+        const emails = values(person.emailAddresses, 'value').slice(0, 10), phones = values(person.phoneNumbers, 'value').slice(0, 10);
+        if (!name && !emails.length) return [];
+        const organisation = values(person.organizations, 'name')[0];
+        return [{ resource_name: person.resourceName, name: name || emails[0]!, emails, phones, ...(organisation ? { organisation } : {}) }];
+      });
+      return { contacts, next: validProviderToken(data.nextPageToken) ? data.nextPageToken as string : null };
+    },
     async searchContacts(query, limit) {
       if (typeof query !== 'string' || !query || query.length > 100 || !validPageLimit(limit, 10)) throw new Error('invalid contacts search');
       // Google asks for an empty-query request before each search so the contact cache is current.
@@ -1083,6 +1114,35 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       const opened = added.slice(-limit);
       return { state: 'delta', history_id: historyId, added: await mailItems(opened.map(entry => entry.id)), labels, left_out: added.length - opened.length };
     },
+    async mailFactsPage(startHistoryId, pageToken) {
+      if (!/^\d{1,30}$/.test(startHistoryId) || (pageToken !== undefined && !validProviderToken(pageToken))) throw new Error('invalid Gmail history request');
+      const url = new URL('https://gmail.googleapis.com/gmail/v1/users/me/history');
+      url.search = new URLSearchParams([['startHistoryId', startHistoryId], ['maxResults', '100'], ...DELTA_HISTORY_TYPES.map((type): [string, string] => ['historyTypes', type]), ...(pageToken ? [['pageToken', pageToken] as [string, string]] : [])]).toString();
+      let data: Record<string, unknown>;
+      try { data = await call(url.toString(), { signal: AbortSignal.timeout(30_000) }); } catch (error) {
+        if (!(error instanceof GoogleError) || error.status !== 404 || pageToken) throw error;
+        const profile = await call('https://gmail.googleapis.com/gmail/v1/users/me/profile', { signal: AbortSignal.timeout(30_000) });
+        if (typeof profile.historyId !== 'string' || !/^\d{1,30}$/.test(profile.historyId)) throw new Error('invalid Gmail profile response');
+        return { state: 'rebased', history_id: profile.historyId };
+      }
+      if (typeof data.historyId !== 'string' || !/^\d{1,30}$/.test(data.historyId) || (data.history !== undefined && (!Array.isArray(data.history) || !data.history.every(validHistoryRecord))) || (data.nextPageToken !== undefined && !validProviderToken(data.nextPageToken))) throw new Error('invalid Gmail history response');
+      const added = newMailOf((data.history ?? []) as GmailHistoryRecord[]);
+      // Ten metadata reads at a time, so one page stays well inside Gmail's per-user rate. A message deleted since its
+      // history record answers 404: there is nothing to keep, so it is skipped rather than failing the page.
+      const items: MailFactItem[] = [];
+      for (let i = 0; i < added.length; i += 10) items.push(...(await Promise.all(added.slice(i, i + 10).map(async ({ message, history_id }): Promise<MailFactItem | null> => {
+        let found: { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
+        try { found = await call(`${GMAIL}/${message.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as typeof found; } catch (error) {
+          if (error instanceof GoogleError && error.status === 404) return null;
+          throw error;
+        }
+        const header = (name: string) => found.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
+        const labels = Array.isArray(found.labelIds) ? found.labelIds.filter((label): label is string => typeof label === 'string') : [...(message.labelIds ?? [])];
+        return { id: message.id, thread_id: found.threadId ?? message.threadId, from: header('From'), subject: header('Subject'), snippet: found.snippet ?? '', at: new Date(Number(found.internalDate ?? 0)).toISOString(), labels, history_id };
+      }))).filter((item): item is MailFactItem => item !== null));
+      // A message moved to spam or trash between the history record and this read is left out too.
+      return { state: 'page', items: items.filter(item => !item.labels.some(label => NOT_A_MAIL_FACT.includes(label))), states: mailStatesOf((data.history ?? []) as HistoryRecordWithId[]), next_page_token: (data.nextPageToken as string | undefined) ?? null, history_id: data.historyId };
+    },
     async calendarDelta(calendarId, syncToken, from) {
       if (!validGoogleId(calendarId) || (syncToken !== null && !validProviderToken(syncToken)) || !Number.isSafeInteger(from)) throw new Error('invalid Calendar delta request');
       const read = async (token: string | null): Promise<Readonly<{ events: GoogleEvent[]; syncToken: string }> | null> => {
@@ -1101,19 +1161,24 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
         }
         return null;
       };
+      const project = (event: GoogleEvent): CalendarDeltaEvent => {
+        const block = event.extendedProperties?.private?.waldoBlock;
+        return {
+          ...item({ ...event, start: event.start ?? {}, end: event.end ?? {} }), status: event.status ?? 'confirmed', created: event.created ?? '',
+          ...(event.status !== 'cancelled' && event.organizer?.self !== true && event.attendees?.find(a => a.self)?.responseStatus === 'needsAction' ? { invite: true as const } : {}),
+          ...(Array.isArray(event.recurrence) && event.recurrence.length ? { series: true as const } : {}),
+          ...(block === 'deep_work' || block === 'rest' ? { waldo_block: block } : {}),
+        };
+      };
       let found: Awaited<ReturnType<typeof read>>;
       try { found = await read(syncToken); } catch (error) {
         if (!(error instanceof GoogleError) || error.status !== 410 || syncToken === null) throw error;
         const baseline = await read(null);
-        return baseline ? { state: 'rebased', sync_token: baseline.syncToken } : { state: 'capped' };
+        return baseline ? { state: 'rebased', sync_token: baseline.syncToken, resync: baseline.events.map(project) } : { state: 'capped' };
       }
       if (!found) return { state: 'capped' };
       if (syncToken === null) return { state: 'rebased', sync_token: found.syncToken };
-      return { state: 'delta', sync_token: found.syncToken, events: found.events.map((event): CalendarDeltaEvent => ({
-        ...item({ ...event, start: event.start ?? {}, end: event.end ?? {} }), status: event.status ?? 'confirmed', created: event.created ?? '',
-        ...(event.status !== 'cancelled' && event.organizer?.self !== true && event.attendees?.find(a => a.self)?.responseStatus === 'needsAction' ? { invite: true as const } : {}),
-        ...(Array.isArray(event.recurrence) && event.recurrence.length ? { series: true as const } : {}),
-      })) };
+      return { state: 'delta', sync_token: found.syncToken, events: found.events.map(project) };
     },
     // A1: arbitrary Gmail search - the model builds q clauses (from:, subject:, words) and the
     // handler appends after:/before: from the date range. Same metadata projection as newMail.
@@ -1124,6 +1189,23 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       return (await threadPage(threadId, limit)).messages;
     },
     threadPage,
+    async mailAttachment(messageId, partId) {
+      if (!validGoogleId(messageId) || !/^[0-9.]{1,64}$/.test(partId)) throw new Error('invalid Gmail attachment target');
+      const message = await call(`${GMAIL}/${encodeURIComponent(messageId)}?format=full`) as GmailFullMessage;
+      if (!message || message.id !== messageId) throw new Error('invalid Gmail message response');
+      const find = (part: GmailPayload | undefined): GmailPayload | null => !part ? null : part.partId === partId ? part : part.parts?.map(find).find(Boolean) ?? null;
+      const part = find(message.payload);
+      if (!part || !attachedFile(part)) throw new GoogleError(404, 'no attachment with that part_id on this message');
+      // The attachmentId is read again on every call: Gmail does not keep it stable between reads of a message.
+      const data = part.body?.data ?? (part.body?.attachmentId
+        ? (await call(`${GMAIL}/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(part.body.attachmentId)}`) as { data?: unknown }).data
+        : '');
+      if (typeof data !== 'string') throw new Error('invalid Gmail attachment response');
+      const bytes = b64urlBytes(data);
+      let binary = '';
+      for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+      return { filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: bytes.length, data_base64: btoa(binary) };
+    },
     async tasks(status, limit) {
       const url = new URL('https://tasks.googleapis.com/tasks/v1/lists/@default/tasks');
       // Google Tasks has no in-progress state: todo and in_progress both read the open list;
@@ -1281,6 +1363,24 @@ const validHistoryRecord = (value: unknown): boolean => {
 };
 // Today's newMail scope: the inbox's primary tab. Sent mail, drafts, spam and the other tabs are not news.
 const NOT_NEWS = ['DRAFT', 'SENT', 'SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'];
+// The inbox writes every new mail as a fact except these (rulings: drop only Spam and Trash). No INBOX requirement: mail a
+// filter skipped past the inbox counts. Whether Drafts and Sent are facts is still open with the owner; this one constant
+// decides it for the push path and the backfill. Both stay readable by tool either way.
+export const NOT_A_MAIL_FACT: readonly string[] = ['SPAM', 'TRASH'];
+type HistoryRecordWithId = GmailHistoryRecord & Readonly<{ id?: string }>;
+export const newMailOf = (records: readonly HistoryRecordWithId[]): readonly Readonly<{ message: HistoryMessage; history_id: string }>[] => {
+  const added = new Map<string, Readonly<{ message: HistoryMessage; history_id: string }>>();
+  for (const record of records) for (const { message } of record.messagesAdded ?? []) {
+    if ((message.labelIds ?? []).some(label => NOT_A_MAIL_FACT.includes(label)) || added.has(message.id)) continue;
+    added.set(message.id, { message, history_id: typeof record.id === 'string' && /^\d{1,30}$/.test(record.id) ? record.id : '0' });
+  }
+  return [...added.values()];
+};
+// What the owner did with messages, each with the history record it came from (read, archived, starred).
+export const mailStatesOf = (records: readonly HistoryRecordWithId[]): readonly MailStateItem[] => records.flatMap(record => {
+  const at = typeof record.id === 'string' && /^\d{1,30}$/.test(record.id) ? record.id : '0';
+  return historyChanges([record]).labels.map(change => ({ ...change, history_id: at }));
+});
 // Label changes say what the owner did with a message: read it, archived it, starred it.
 const historyChanges = (records: readonly GmailHistoryRecord[]): Readonly<{ added: readonly HistoryMessage[]; labels: readonly MailLabelChange[] }> => {
   const added = new Map<string, HistoryMessage>();

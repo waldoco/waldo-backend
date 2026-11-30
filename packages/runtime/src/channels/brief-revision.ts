@@ -1,8 +1,32 @@
 import type { ToolName } from '@waldo/contracts';
 import { HEALTH_READ_TOOLS } from '../tools/loaded';
 import { OUTSIDE_TEXT_READS } from './check-back';
-import { parseUpdateEffects } from './update-sweep';
+import { z } from 'zod';
+import { sendsNothing } from '../conversation/run-end';
+import { DAY_CARDS } from '../prompt/day-cards';
 
+// What the apply turn may choose with the day state: revise a day card that reached the owner today, or say an update, and
+// with either a push; or nothing ({}, or an end_run that sends nothing). The schema is the contract between the turn and the
+// code that delivers it.
+const UPDATE_TEXT_CHARS = 4_000;
+const effectText = z.string().trim().min(1).max(UPDATE_TEXT_CHARS);
+const dayCardIds = DAY_CARDS.map(card => card.id) as [string, ...string[]];
+const updateEffectsSchema = z.strictObject({
+  revise: z.strictObject({ card: z.enum(dayCardIds), text: effectText }).optional(),
+  say: effectText.optional(),
+  push: z.strictObject({ event: z.string().trim().min(1).max(256).optional() }).optional(),
+}).refine(chosen => !(chosen.revise && chosen.say), { error: 'revise or say, not both' })
+  .refine(chosen => !chosen.push || chosen.revise || chosen.say, { error: 'a push opens a revision or a message' });
+export type UpdateEffects = z.infer<typeof updateEffectsSchema>;
+export const parseUpdateEffects = (reply: string): UpdateEffects | 'invalid' => {
+  const text = reply.trim();
+  if (!text || sendsNothing(text)) return {};
+  const body = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(text)?.[1] ?? text;
+  try {
+    const parsed = updateEffectsSchema.safeParse(JSON.parse(body));
+    return parsed.success ? parsed.data : 'invalid';
+  } catch { return 'invalid'; }
+};
 // BRIEF_BODY_REVISION: today's first scored Recovery landed after the Daily Brief reached the owner, so the Brief was written
 // without the owner's body data. A row with no Recovery (steps and the calendar only) is not that data. One turn reads the
 // data against what the Brief said and decides whether the Brief should now read differently; code holds only when that turn

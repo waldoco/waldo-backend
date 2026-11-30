@@ -14,8 +14,6 @@ import { loopBook } from '../src/channels/loops';
 import { questBook } from '../src/channels/quests';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
-import { jobBook } from '../src/tasks/jobs';
-import { enqueueMachine } from '../src/tasks/machine';
 
 vi.mock('../src/channels/telegram-api', async load => ({ ...await load<typeof import('../src/channels/telegram-api')>(), createTelegramCaller: () => async () => { throw Error('No Telegram binding exists'); } }));
 
@@ -94,14 +92,16 @@ const NOW = Date.parse('2026-11-06T05:00:00Z');
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
 afterEach(() => vi.useRealTimers());
 
-it('lists the five schedules and the Brief and Close times; a build below 16 sees neither and is refused the action', async () => {
+it('lists the live schedules and the Brief and Close times, never a retired one as a switch; a build below 16 sees neither and is refused the action', async () => {
   await fixture(async ({ app }) => {
-    expect((await dayView(app)).data.schedule_controls).toEqual([
+    const day = await dayView(app);
+    expect(day.data.schedule_controls).toEqual([
       { id: 'daily_brief', on: true, accepts: 'on_off', time: null, no_later_than: false }, { id: 'followups', on: true, accepts: 'on_off', time: null, no_later_than: false },
-      { id: 'event_briefs', on: true, accepts: 'on_off', time: null, no_later_than: false }, { id: 'nightly', on: true, accepts: 'on_off', time: null, no_later_than: false },
-      { id: 'heartbeat', on: true, accepts: 'on_off', time: null, no_later_than: false },
+      { id: 'nightly', on: true, accepts: 'on_off', time: null, no_later_than: false },
       { id: 'card:brief', on: true, accepts: 'time', time: '08:00', no_later_than: false }, { id: 'card:close', on: true, accepts: 'time', time: '21:30', no_later_than: false },
     ]);
+    // The strict app.v1 object still names all five, so an older build reads it unchanged.
+    expect(Object.keys(day.data.schedules).sort()).toEqual(['daily_brief', 'event_briefs', 'followups', 'heartbeat', 'nightly']);
   });
   await fixture(async ({ app, storage }) => {
     const day = await dayView(app);
@@ -114,7 +114,7 @@ it('lists the five schedules and the Brief and Close times; a build below 16 see
 
 it('turns each schedule off and back on where the scheduler reads it, with a receipt for each, and says when nothing changed', async () => {
   await fixture(async ({ app, storage }) => {
-    for (const id of ['daily_brief', 'followups', 'event_briefs', 'nightly', 'heartbeat']) {
+    for (const id of ['daily_brief', 'followups', 'nightly']) {
       let day = await dayView(app);
       expect([id, receipt((await set(app, id, 'off', day.revision)).body)]).toEqual([id, APP_SCHEDULE_RECEIPTS_V1.off]);
       day = await dayView(app);
@@ -132,19 +132,6 @@ it('turns each schedule off and back on where the scheduler reads it, with a rec
     }
     // On again, today's cards still to come are armed again.
     expect([due(storage, 'card:brief'), due(storage, 'card:close')]).toEqual([Date.parse('2026-11-06T08:00:00Z'), Date.parse('2026-11-06T21:30:00Z')]);
-  });
-});
-
-it('turning the check-in off from the app cancels its open background job, as the agent tool does', async () => {
-  await fixture(async ({ app, storage }) => {
-    let n = 0;
-    const book = jobBook(storage.sql, { now: Date.now, newId: () => `job${(n += 1).toString().padStart(9, '0')}`, newToken: () => `tok-${n}` });
-    const made = enqueueMachine(book, { job: 'heartbeat', scope: 'owner', key: 'machine:heartbeat:heartbeat-tick:1', surface: 'app',
-      text: { title: 'Loop check-back', goal: 'Check these loops.', done_when: 'Return no findings when nothing is worth telling.' },
-      items: [{ ref: 'l1', detail: 'Chase the quote (due 2026-11-07 09:00)' }], timezone: 'UTC', now: NOW, deadlineAt: NOW + 30 * 60_000 }, []);
-    const id = (made as { job: { id: string } }).job.id;
-    expect(receipt((await set(app, 'heartbeat', 'off', (await dayView(app)).revision)).body)).toEqual(APP_SCHEDULE_RECEIPTS_V1.off);
-    expect(book.get(id)).toMatchObject({ status: 'cancelled', cancel_reason: 'owner' });
   });
 });
 

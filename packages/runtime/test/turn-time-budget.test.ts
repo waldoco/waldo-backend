@@ -4,7 +4,7 @@ import { buildSessionState, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, routingPol
 import { OpenAIResponsesAdapter } from '../src/llm/openai';
 import { RuntimeLLMProvider, type LLMGatewayRequest, type LLMGatewayResult, type RuntimeLLMRequest } from '../src/llm/provider';
 import { createOwnerResponder } from '../src/channels/owner-turn';
-import { CALENDAR_PREP_FORMAT } from '../src/channels/event-briefs';
+import { HEALTH_NOTICE_FORMAT } from '../src/health/trigger';
 import { runToolLoop, unfinishedReply, type LoopExit, type ToolLoopEvent, type ToolLoopStep } from '../src/conversation/tool-loop';
 import { ClosedRunError, type RunEffectScope } from '../src/channels/run-effect-scope';
 import { TURN_TIMEOUT_MS } from '../src/channels/telegram-listener';
@@ -492,7 +492,7 @@ describe('background decisions: one resend, and the breaker counts only what was
     ok: true, data: { model: request.request.model, text: '{"kind":"no_op","text":""}', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 },
   });
   const miss = (): LLMGatewayResult => ({ ok: false, code: 'transient', error: 'synthetic miss' });
-  // The owner DO's base responder, with a scripted model, running calendar-prep decisions.
+  // The owner DO's base responder, with a scripted model, running health-notice decisions.
   const decisions = (script: Array<(request: LLMGatewayRequest) => LLMGatewayResult>) => {
     const sent: Array<Readonly<{ decision: string; request: LLMGatewayRequest }>> = [];
     let decision = '';
@@ -501,14 +501,14 @@ describe('background decisions: one resend, and the breaker counts only what was
     const responder = createOwnerResponder(...args);
     const decide = (id: string) => {
       decision = id;
-      return settle(responder.prompt(id, 'owner', '[Meeting prep decision] Calendar facts only', sameTime, 'telegram', [], async () => undefined, CALENDAR_PREP_FORMAT));
+      return settle(responder.prompt(id, 'owner', '[Health notice decision] Health facts only', sameTime, 'telegram', [], async () => undefined, HEALTH_NOTICE_FORMAT));
     };
     return { sent, decide };
   };
 
   it('resends a missed decision once, unchanged', async () => {
     const { sent, decide } = decisions([miss, answer]);
-    expect((await decide('prep')).value).toBe('{"kind":"no_op","text":""}');
+    expect((await decide('notice')).value).toBe('{"kind":"no_op","text":""}');
     expect(sent).toHaveLength(2);
     expect(sent[1]!.request.request).toEqual(sent[0]!.request.request);
   });

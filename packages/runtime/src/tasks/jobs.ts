@@ -23,9 +23,12 @@ export type CancelReason = 'owner' | 'forgotten';
 
 // Reader jobs the brain starts on its own schedule, not because the owner asked. Their origin names the job.
 // owner_lookup is the one the owner's consent starts, not a schedule: it looks the owner up on the public web once per yes.
-// intervention is Waldo's own look across the owner's plate (PROACTIVE_INTERVENTIONS).
+// intervention was Waldo's retired look across the owner's plate; a queued one settles quietly (scheduler/retired-kinds.ts).
+// health_intake is the first read of the owner's health history, once per owner (onboarding/health-intake.ts).
 // get_to_know_you is the first-week read of the owner's own mail, calendar, files and contacts, once per owner.
-export type MachineJob = 'heartbeat' | 'update_sweep' | 'meeting_prep' | 'owner_lookup' | 'intervention' | 'get_to_know_you';
+// weekly_review is the weekly review of the life model (memory/weekly-review.ts); constellation_join joins spots into the map
+// (memory/constellation-join.ts); memory_pass learns from the day's conversation (memory/memory-pass.ts).
+export type MachineJob = 'heartbeat' | 'update_sweep' | 'meeting_prep' | 'owner_lookup' | 'intervention' | 'get_to_know_you' | 'health_intake' | 'weekly_review' | 'constellation_join' | 'memory_pass' | 'memory_sources';
 export const MACHINE_ORIGIN = 'machine:';
 export const isMachine = (row: Pick<JobRow, 'origin'>): boolean => row.origin.startsWith(MACHINE_ORIGIN);
 // What a machine job was started on: a digest of its inputs, the scope it holds open (one open job per job and scope), the
@@ -425,6 +428,21 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
         "UPDATE task_jobs SET status = 'queued', due_at = ?, checkpoint_json = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_owner'",
         now, JSON.stringify({ ...checkpoint, asked: { ...checkpoint.asked!, decision } }), now, row.id,
       ).rowsWritten > 0;
+    },
+    // The owner answered a question the task asked (an owner question card, not an approval): the answer joins the job as
+    // the owner's own steer and a job that waited for it queues now, so its next attempt continues the same run from its
+    // checkpoint with the answer. A job that is no longer steerable keeps its state.
+    answered(id: string, questionId: string, text: string): 'resumed' | 'steered' | 'closed' {
+      const row = get(id);
+      if (!row || !STEERABLE.includes(row.status)) return 'closed';
+      const now = deps.now();
+      const checkpoint = jobCheckpoint(row);
+      const steer: Steer = { key: `answer:${questionId}`, text, mode: 'interrupt', at: now, owner_approved: true };
+      const steers = (checkpoint.steers ?? []).some(known => known.key === steer.key) ? checkpoint.steers! : [...(checkpoint.steers ?? []), steer];
+      if (row.status !== 'awaiting_owner') { sql.exec('UPDATE task_jobs SET checkpoint_json = ?, updated_at = ? WHERE id = ?', JSON.stringify({ ...checkpoint, steers }), now, id); return 'steered'; }
+      sql.exec("UPDATE task_jobs SET status = 'queued', due_at = ?, checkpoint_json = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_owner'",
+        now, JSON.stringify({ ...checkpoint, steers }), now, id);
+      return 'resumed';
     },
     // A task parked for a crash or a provider outage runs once more after `dueAt` before the owner hears it stopped: its last
     // attempt's checkpoint stays, so the retry resumes from it. Only once per job, and never one parked with an effect in doubt.

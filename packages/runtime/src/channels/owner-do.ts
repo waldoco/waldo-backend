@@ -1,3 +1,4 @@
+import PostalMime from 'postal-mime';
 import { appControlsRequest } from './app-controls';
 import { HEALTH_READ_TOOLS, healthSharedLately, loadedToolsBook, noteHealthShared, PHONE_TOOLS } from '../tools/loaded';
 import { deliveredLately } from './scheduled-run';
@@ -9,11 +10,14 @@ import { APP_RATING_SUFFIX, appRatingRequest, replyRatings } from './app-rating'
 import { memoryUsedBook, memoryUsedFor } from './app-memory-used';
 import { confirmedBodyPatterns, outsideSafe } from '../memory/outside-view';
 import { requestBook } from '../onboarding/request-book';
-import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds, type WelcomeStage } from '../onboarding/welcome';
-import { getToKnowApplier, startGetToKnow } from '../onboarding/get-to-know';
+import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds } from '../onboarding/welcome';
+import { healthIntakeApplier, healthIntakePending, startHealthIntake } from '../onboarding/health-intake';
+import { revisionsOf } from '../memory/revisions';
+import { weeklyReviewApplier } from '../memory/weekly-review';
+import { nightUpkeep } from '../memory/night-upkeep';
 import { onboardingGoal } from '../onboarding/goal';
-import { summaryQuestion } from '../onboarding/summary';
-import { ownerWelcome, setupJoinContext, type OwnerWelcome } from '../onboarding/welcome-sources';
+import { setupJoinContext, summaryQuestion } from '../onboarding/summary';
+import { BACKFILL_STARTED_KEY, firstReportGate, SETUP_DONE_AT_KEY } from '../onboarding/report-gate';
 import { chatChannelLinks } from './chat-channel-links';
 import type { IMessageProof, WhatsAppProof } from './dashboard-phone';
 import { enrollAtTap, iMessageNumberView } from './imessage/enrollment';
@@ -42,7 +46,7 @@ import { calendarDemand, demandCode, forgetDemandDay, type DemandAnswer, type De
 import { CALENDAR_DEMAND_PATH, verifiedDemandRequest } from '../health/calendar-demand-route';
 import { APP_CALENDAR_DAY_PATH, appCalendarDayRequest } from './app-calendar-day';
 import { APP_CALENDAR_PROPOSALS_PATH, appCalendarProposalRequest } from './app-calendar-proposal';
-import { HEALTH_SAMPLES_PATH, HEALTH_ZONE_CHANGE_PATH, PLACE_ARRIVED_PATH, PLACE_MOVED_PATH, verifiedHealthSamples, verifiedPlaceArrived, verifiedPlaceMoved, verifiedZoneChange, type ArrivalPlace, type HealthRecomputeCause } from '../health/zone-change-route';
+import { HEALTH_SAMPLES_PATH, HEALTH_ZONE_CHANGE_PATH, PLACE_ARRIVED_PATH, PLACE_MOVED_PATH, verifiedHealthSamples, verifiedPlaceArrived, verifiedPlaceMoved, verifiedZoneChange, type HealthRecomputeCause } from '../health/zone-change-route';
 import { HealthRecomputeFailed, healthRecompute, HEALTH_RECOMPUTE_ID } from '../health/recompute';
 import { healthSnapshot, nightScoredToday, type HealthWakeReason } from '../health/wakes';
 import { wakeFreshMs, wakeNoteStillFresh, workoutStillFresh } from '../health/wake-notice';
@@ -98,20 +102,16 @@ import { oneTimelineEnabled, timelineSeed } from '../conversation/one-timeline';
 import { compactChatTimeline, whatsappTimelineContext, type ChatTimelineHost, type TimelineChat } from './whatsapp-timeline';
 import { TelegramOwnerInbox, OWNER_INBOX_KEY, TELEGRAM_TURN_DEADLINE_MS, needsRecoveryNotice, ownerInboxDue, type InboxRecord } from './telegram-owner-inbox';
 import { sameSecret } from './telegram-webhook';
-import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, APP_INBOX_DUE_KEY, COMPACTION_DUE_KEY, armCompactionWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
+import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, COMPACTION_DUE_KEY, GRANT_SETTLE_DUE_KEY, armCompactionWake, armGrantSettleWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
 import { APP_COPY_OF, APP_NO_PUSH, APP_OUTBOX_RECORD, APP_REPLIES, APP_THREAD, SEND_NOW_ONLY, admittedRoute, routedDelivery, withPlainCopy, type OutboxRoute } from './delivery-routes';
-import { TelegramFinalOutbox, standingOrderFinalId, dayCardFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CalendarPrepReceipt, type CopyOf, type FinalRecord } from './telegram-final-outbox';
-import { computeAdmission } from '../delivery-gate/gate';
-import { drawingOn, interruptBook, interruptLimits, reopensAt } from './interruptions';
+import { TelegramFinalOutbox, standingOrderFinalId, dayCardFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CopyOf, type FinalRecord } from './telegram-final-outbox';
 import { focusReport, morningAt, nextTurn, nightLine, nightWatch } from './night';
-import { ANNOUNCEMENTS_CHECKED_KEY, ANNOUNCEMENTS_RETRY_KEY, ANNOUNCEMENTS_RETRY_MS, announcementPassKey, requiresOf, type AnnouncementRow, announcementBook, announcementCardSection, announcementPrompt, announcementsFeedSchema, runAnnouncementPass, switchOn, WHATS_NEW_WINDOW_MS, whatsNewSection, type AnnouncementOutcome, type AnnouncementPrerequisite } from './announcements';
-import { forgetWakeReasons, forgetWakeUntold, generalWake, wakeTools, wakeCostMonth, wakeOutcomeBook, wakeRole, wakeUntoldBook } from './wake';
+import { ANNOUNCEMENTS_CHECKED_KEY, ANNOUNCEMENTS_RETRY_KEY, ANNOUNCEMENTS_RETRY_MS, announcementFactKey, announcementPassKey, announcementBook, announcementsFeedSchema, announcementsSpoken, runAnnouncementPass, switchOn, WHATS_NEW_WINDOW_MS, whatsNewSection, type AnnouncementOutcome, type AnnouncementPrerequisite } from './announcements';
+import { forgetUntold, forgetWakeReasons, loopRunRole, loopRunTools, untoldBook } from '../tasks/loop-run';
 import { forgetWaldoNotes, notesSection, waldoNotesBook, waldoNotesHandlers } from './waldo-notes';
-import { inboxSection, WAKE_MERGE_MS, wakeInboxBook, type InboxKind } from './wake-inbox';
 import { forgetHomeCard, homeCardAnswer, homeCardBook, homeCardHandler } from './home-card';
 import { APP_HOME_CARD_PATH } from '../../../contracts/src/app/home-card';
 import type { RunEndReport } from './owner-turn';
-import { armInterventionReview, interventionApplier, interventionEveryMs, interventionSpec, INTERVENTION_REVIEW_ID, lookCause, MOVE_PULL_KEY, movePullAllowed, nextLocalHour, nextLookAt } from './interventions';
 import { DeliveryGateStore } from '../delivery-gate/store';
 import { ownerTurnTrace, type OwnerTurnEnvelope } from './owner-turn-envelope';
 import { inboundTurn, ownerWords, renderForModel } from './owner-inbound-turn';
@@ -134,12 +134,11 @@ import { FORGOTTEN, PROFILE_KINDS, claimStore, profile, withOutsideNotes, type C
 import { APP_CLAIM_TEXT_MAX_V1, APP_GOOGLE_PICTURE_PATH_V1, APP_NODE_CORRECTION_MAX_V1, APP_PERSON_NAME_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, APP_SCHEDULE_TIME_IDS_V1 } from '../../../contracts/src/app/controls';
 import { signupName } from '../identity/console-signup';
 import { ownerName, ownerNameGap, recordSignupName } from '../onboarding/first-run';
-import { LOOKUP_RECORD_PREFIX, lookupApplier, lookupPending, openLookup, startLookup } from '../onboarding/lookup';
+import { LOOKUP_RECORD_PREFIX, lookupApplier, openLookup, startLookup } from '../onboarding/lookup';
 import { ownerAccountEmail } from '../identity/owner-account-email';
-import { DEFAULT_PROACTIVITY, isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine, storedProactivity, type Loop } from './loops';
-import { armFollowupWake, armHeartbeat, HEARTBEAT_EVERY_MS, HEARTBEAT_ID, heartbeatTick, heartbeatEligible, heartbeatWake, settleHeartbeat } from './heartbeat';
-import { heartbeatApplier, heartbeatJobSpec } from './heartbeat-job';
-import { checkBackReply, DAY_CARD_TOOLS, LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS, outsideReminderCheckBackText, reminderFloorText } from './check-back';
+import { isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine } from './loops';
+import { INTERVENTION_REVIEW_ID, MEMORY_DAYTIME_ID, RETIRED_MACHINE_JOB, retiredScheduleKind } from '../scheduler/retired-kinds';
+import { checkBackReply, DAY_CARD_TOOLS, OUTSIDE_TEXT_JOB_TOOLS, outsideReminderCheckBackText, reminderFloorText } from './check-back';
 import { dueFailureNotices, failurePauseHolds, markFailureNoticed, pausedJobs } from '../scheduler/failure-notice';
 import { lastRunFailure, recordingFailures } from './run-failure';
 import { backupAndCopySpots, markCoreFilesMigrated, pendingCoreFiles } from '../memory/migration';
@@ -168,49 +167,41 @@ import { langfuseOtlpConfig, otlpTurnExporter } from '../observability/otlp-turn
 import { turnAbortedEntry, type AbortedTurn } from '../observability/turn-aborted';
 import { ownerTraceId, ownerTraceSalt, rowTraces, syncRatingScore, type RatingScoreChange } from '../observability/langfuse-scores';
 import { costRollup, costRollupEnabled } from '../observability/cost-rollup';
-import { ownerCeilingUsd } from '../llm/cost-ledger';
+import { ownerCeilingUsd, spendStop, type SpendStop } from '../llm/cost-ledger';
 import { barrierMemory, type ForgetBarrierMode } from '../context-composer/forget-barrier';
 import { errorClass, gateTraceEntry, resolveCaptureText } from '../observability/trace-privacy';
-import { nextDailyLocalOccurrence, nextOccurrence, Scheduler } from '../scheduler/multiplexer';
+import { nextDailyLocalOccurrence, Scheduler } from '../scheduler/multiplexer';
 import { CURATED_PACK_SKILLS } from '../skills/curated-catalog';
 import { FORGET_PURGE_ID, forgetPurge, type ForgetPurge, type ForgetStore } from '../memory/forget-purge';
 import { semanticRecallFromEnv, semanticTraceEntry } from '../memory/semantic-recall';
-import { reviewedThrough } from '../memory/select-memory';
 import { productionDeps } from '../seams/deps';
 import { redactConversationEntries, durableConversationStore, scrubConversationHistory, type ConversationStore } from './conversation-store';
 import { egressGuardedCaller, redactSecretUrls } from './egress-guard';
 import { parseEgressAllowlistEnv } from '../hooks/egress-policy';
 import { toolOutputLedger , redactToolOutputLedger } from '../conversation/tool-output-ledger';
 import { heldTopicsOf, holdsIn } from '../memory/forget-guard';
-import { armNightly, backfillEpisodes, consolidationSides, CONSTELLATION_DIGEST_KEY, episodeIndex, indexedConversationStore, type EpisodeIndex, NIGHTLY_CATCH_UP_DELAY_MS, NIGHTLY_CATCH_UP_ID, NIGHTLY_THROUGH_KEY, ownerSpokeSince, recentExchange, scrubEpisodeTexts, transcript } from './episodes';
-import { consolidateSources, type SourcesDeps } from './nightly-sources';
+import { armNightly, backfillEpisodes, consolidationSides, CONSTELLATION_DIGEST_KEY, episodeIndex, indexedConversationStore, type EpisodeIndex, NIGHTLY_CATCH_UP_DELAY_MS, NIGHTLY_CATCH_UP_ID, ownerSpokeSince, recentExchange, scrubEpisodeTexts, transcript } from './episodes';
 import { consolidateOutcomes, OUTCOME_CLAIMS_KEY, OUTCOME_OUTSIDE_CLAIMS_KEY, outcomeBook, outcomeReadsSection } from '../memory/outcomes';
 import { consolidateBacklog as consolidateNightly } from './nightly-backlog';
 import { nightlyDiagnostic } from './nightly-diagnostic';
 import { commonRuntimeDiagnostic } from './common-runtime-diagnostic';
-import { schedulePreferences, schedulePreferencesLine, schedulePreferenceHandlers, applySchedulePreferences, gateScheduleExecutors, reconcileSchedulePreferences, replanDayCards, sweepWanted, type ScheduleHold, type ScheduleKind } from './schedule-preferences';
-import { armBriefSweep, BRIEF_SWEEP_ID, briefSweepRuns, eventBriefs, calendarPrepDigest, CALENDAR_PREP_FORMAT, notesFrom, prepPushBody, type PrepGate } from './event-briefs';
+import { schedulePreferences, schedulePreferencesLine, schedulePreferenceHandlers, applySchedulePreferences, gateScheduleExecutors, reconcileSchedulePreferences, replanDayCards, type ScheduleHold, type ScheduleKind } from './schedule-preferences';
 import { mergedSteps, whyJson, withWhy, type TrailStep, type WhyHolder } from '../tools/why-trail';
-import { applyDayPlan, applyReplan, applyWake, ownerCardTime, setCardTime, parseWakeReply, takeWakeTurn, wakeTarget, wakeTurnsPerDay, heldCardsOn, coalesced, dayCardsWhy, movableCards, SET_FOR_TODAY, dayPlanTraceDetail, armDayCards, cardDeliveries, dayCardsLine, cardFor, isClock, composeDayCard, dayIsOwnText, dayPlanBook, dayWindow, isSkip, latestDelivery, parseDayPlan, readCalendar, cardStatus, retryDayCard, runDayCard } from './day-cards';
+import { applyDayPlan, applyWake, ownerCardTime, setCardTime, parseWakeReply, takeWakeTurn, wakeTarget, wakeTurnsPerDay, coalesced, dayCardsWhy, dayPlanTraceDetail, armDayCards, cardDeliveries, dayCardsLine, cardFor, isClock, composeDayCard, dayIsOwnText, dayPlanBook, dayWindow, isSkip, latestDelivery, parseDayPlan, readCalendar, cardStatus, retryDayCard, runDayCard } from './day-cards';
 import { DAY_CARDS, dayPlanInput, planningCard, waitingSection, type CardId } from '../prompt/day-cards';
-import { channelStyle, type ReadsAs } from '../prompt/update-cards';
 import { DASHBOARD_OVERVIEW_PATH, DASHBOARD_OVERVIEW_HEADERS, dashboardOverview, waitingApprovals } from './dashboard-overview';
-import { nowFrameSections, todaysCalendar } from './now-frame';
+import { nowFrameSections } from './now-frame';
 import { consoleHealth, DASHBOARD_ADMIN_HEALTH_PATH, DASHBOARD_HEALTH_PATH } from './dashboard-health';
 import { DASHBOARD_ACCESS_LOG_PATH, readAccessLog, readAccessLogQuery } from './dashboard-access-log';
 import { DASHBOARD_HELD_CHANGES_PATH, readHeldChanges } from './dashboard-held-changes';
-import { calendarSource, mailSource, reviewMailFollowup, titleDigester, updateBook, type DeltaAccount, type UpdateBook } from './update-cards';
-import { meetingPrepApplier, meetingPrepSpec } from './meeting-prep';
-import { prepGranola } from './meeting-prep-granola';
-import { prepFireflies } from './meeting-prep-fireflies';
+import { calendarSource, updateBook, type UpdateBook } from './update-cards';
 import { briefBodyAfter, briefBodyBefore, BRIEF_BODY_KEY, BRIEF_BODY_TOOLS, briefBodyPrompt, briefBodyRevision, recoveryScored, type BriefBodyCode } from './brief-revision';
-import { emitObserved, observedEvents, UPDATE_JUDGE_WAKE_KEY, updateSweepApplier, updateSweepCheck, updateSweepTools, type ObservedSubscriber, type SweepGate } from './update-sweep';
 import { searchEpisodesHandler } from '../tools/live/search-episodes';
 import { recallChain, recallChainOn } from '../history/recall-chain';
 import { searchHistoryHandler } from '../tools/live/search-history';
 import { archiveMode, historyArchive, historyArchiveForgetStore, sweepScheduleRuns, type ArchiveDeps, type HistoryArchive } from '../history/archive';
 import { memoryHandlers } from '../tools/live/memory';
-import { LIFE_AREAS, PERSON_RINGS, SURFACE_CAPABILITIES_V1, toolNameSchema } from '@waldo/contracts';
+import { inboxDedupeKey, LIFE_AREAS, PERSON_RINGS, SURFACE_CAPABILITIES_V1, toolNameSchema } from '@waldo/contracts';
 import { browserOwnerHost, BROWSER_TASK_KEY, type BrowserOwnerConfiguration } from './browser-owner-host';
 import { browserProductionConfiguration, browserOwnerBindingReader } from './browser-production-factory';
 import { browserTrialConsent, BROWSER_TRIAL_PATH, BROWSER_TRIAL_PENDING_KEY, BROWSER_TRIAL_REVOCATION_KEY, type BrowserTrialPreparation } from './browser-trial-consent';
@@ -237,7 +228,6 @@ import { ownerFilePrefixes, purgeOwnerFiles } from './owner-files-purge';
 import { ARTIFACT_EXPORT_PATH, artifactExportDownload, exportDownloadUrl } from './artifact-export-download';
 import { artifactBook, artifactHandlers, inMemoryArtifactBodies, r2ArtifactBodies } from './artifacts';
 import { HEALTH_TRIGGER_RUN, NIGHTLY_RUN, recordedRun, runBook } from './background-runs';
-import { daytimeMemory, MEMORY_DAYTIME_ID } from '../memory/consolidator';
 import { dayHistoryDay, dayHistoryList, startDayHistory, type DayDetail, type DayHistoryDeps, type DaysList } from './day-history';
 import { exchangeGoogleCode, googleAccessToken, googleClient, googleHas, revokeGoogleGrant, sha256Hex, GOOGLE_CALLBACK_PATH, isGoogleFeature, type CalendarListItem, type GoogleFeature, type GoogleProfile, type GoogleTokens } from '../connectors/google';
 import { CONSENT_TTL_MS, finishConsent, startConsent, takeStart, type ConsentCallback, type ConsentFlow } from '../connectors/google-consent';
@@ -259,7 +249,7 @@ import { INTERRUPTED_NOTICES, NOTHING_RUNNING, STOPPED_BEFORE_START } from '../p
 import { googleNameLine } from '../prompt/messaging-behavior';
 import { googleCircuit } from '../connectors/google-circuit';
 import { confirmGoogleReadback, GoogleReadbackError, readbackFeature, reauthNoticeTransition, reconnectNoticeText } from '../connectors/google-reconnect';
-import { connectServiceHandler, googleHandlers, calendarPlanHandler, MAX_ACCOUNTS_PER_READ } from '../tools/live/google';
+import { connectServiceHandler, googleHandlers, calendarPlanHandler, mailAttachmentHandler, MAX_ACCOUNTS_PER_READ } from '../tools/live/google';
 import { getHealthHandler, healthReadBook } from '../tools/live/health';
 import { getScreenTimeHandler, screenTimeReadBook } from '../tools/live/screen-time';
 import { deviceContextReadBook, getDeviceContextHandler } from '../tools/live/device-context';
@@ -267,7 +257,7 @@ import { APP_DEVICE_CALENDAR_PATH, deviceCalendarBook, deviceCalendarRequest, ty
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../tools/live/phone-calendar';
 import { coverageFacts } from './coverage';
 import { BLOCK_LIFECYCLE_INSTRUCTION, CLOSE_CALIBRATION_INSTRUCTION, dayShapingContext, protocolMovesAllowed } from '../prompt/day-shaping';
-import { blockOutcomes, blocksSection, noteOwnerEdits, waldoBlocks } from './waldo-blocks';
+import { blockOutcomes, blocksSection, noteOwnerEditsOfFacts, waldoBlocks } from './waldo-blocks';
 import { weatherTools } from '../tools/live/weather';
 import { cacheApiWeatherCache } from '../connectors/weatherkit';
 import { NUMBERED_REPLY, appApprovalPartFor, appApprovalParts, approvalDesk, endCardWaits, forgetWaitingCards, forgetTrails, ledgerSummary, taskAskRef, withdrawRunCards, type ApprovalDesk, type CallbackQuery } from './approvals';
@@ -278,7 +268,7 @@ import { TELEGRAM_WEBHOOK_PATH } from './telegram-webhook';
 import { createTelegramCaller, egressGate, gatedCaller, createTelegramOwnerApi, telegramReplyDraft } from './telegram-api';
 import { newProbeCapture, PROBE_RATE_LIMIT_PER_MINUTE, PROBE_RATE_WINDOW_MS, PROBE_TURN_DO_URL, type ProbeCaptureSlot } from './probe-turn';
 import { APP_CHAT_CHART_REVISION, APP_CHAT_HEALTH_CHART_REVISION, APP_CHAT_MEMORY_USED_REVISION, APP_CHAT_RATING_REVISION, APP_CHAT_UPLOAD_MAX_BYTES, APP_CHAT_UPLOAD_PATH, APP_CONTRACT_HEADER, APP_DEVICE_TIMEZONE_PATH, APP_DEVICE_FOCUS_PATH, appDeviceFocusRequestV1Schema, appDeviceFocusResultV1Schema, appChatUploadResultV1Schema, appContractRevision, appDeviceTimezoneRequestV1Schema, appDeviceTimezoneResultV1Schema } from '../../../contracts/src/app/core';
-import { APP_AUTONOMY_PATH, APP_CHAT_PATH, APP_CHAT_SEND_PATH, APP_THREADS_PATH, APP_UPDATE_BASE, appSubjectFor, appTranscriptPage, appTranscriptPageRead, appTranscriptPageRows, ownerPrincipalRef, parseAppSend } from './app-api';
+import { APP_AUTONOMY_PATH, APP_CHAT_PATH, APP_CHAT_SEND_PATH, APP_THREADS_PATH, appSubjectFor, appTranscriptPage, appTranscriptPageRead, appTranscriptPageRows, ownerPrincipalRef, parseAppSend } from './app-api';
 import { appThreadsRequest, askThreadTitle, nameThread, recallReach, redactThreadTitles, threadChainRef, threadOfChain, threadRecord, threadRowsOfChain, threadRowsPrefix, touchThread, type AppThreadsHost } from './app-threads';
 import { stableJson } from '../context-composer/canonical';
 import { APP_CONNECT_GUIDANCE, IMESSAGE_CONNECT_GUIDANCE, WHATSAPP_CONNECT_GUIDANCE, appApprovalLink, appCaller, type ScheduledAppDelivery } from './surfaces/app';
@@ -286,7 +276,7 @@ import { healthMemoryOn, memoryFlushHooks, setHealthMemory } from './health-memo
 import { capacityBudgetContext, cardCapacityNote, recentBlocks, recentMoves, runCapacityPass } from './capacity';
 import { capacityContext } from '../prompt/capacity';
 import { renderHealth } from '../context-composer/prompt';
-import { chooseProactiveSurface, linkingAppRows, proactiveBothDefault, proactiveOnOwnerChain, proactiveReads, proactiveSurface, unaskedRecord, proactiveSurfaceReceipt, expiredCode, boundForWhatsApp, recordSurface, supersededBy, copyOf, copySupersedes, type ChatLinks, proactiveTargets, refusingUnreachableCheckBacks, rememberWhatsAppSubject, answersOwnerIn, ANSWERS_WHERE_ASKED, waldoFirstWaitingFor, wantedTargets, whatsappSubjects, withCopy, IMESSAGE_COPY_PREFIX, WHATSAPP_COPY_PREFIX, type ProactiveTarget } from './proactive-surface';
+import { chooseProactiveSurface, linkingAppRows, proactiveBothDefault, proactiveOnOwnerChain, proactiveSurface, unaskedRecord, proactiveSurfaceReceipt, expiredCode, boundForWhatsApp, recordSurface, supersededBy, copyOf, copySupersedes, type ChatLinks, proactiveTargets, refusingUnreachableCheckBacks, rememberWhatsAppSubject, answersOwnerIn, ANSWERS_WHERE_ASKED, waldoFirstWaitingFor, wantedTargets, whatsappSubjects, withCopy, IMESSAGE_COPY_PREFIX, WHATSAPP_COPY_PREFIX, type ProactiveTarget } from './proactive-surface';
 import { appApprovalsRequest } from './app-approvals';
 import { WHATSAPP_LINK_CONFIRM_ACTION, whatsappLinkConfirmAction, whatsappLinkConfirmPage } from './whatsapp-link-console';
 import { WHATSAPP_LINK_PATH, whatsappLinkDirectory } from '../identity/whatsapp-link';
@@ -299,7 +289,7 @@ import { SEND_UNASKED, bindWhatsAppNumber, deliverHeldWhatsApp, deliverWhatsAppF
 import { readDriveHandler } from '../tools/live/drive';
 import { mcpServers, callMcpToolHandler, readMcpToolHandler, searchMcpToolsHandler, executeMcp, McpConnectError, type McpGoogleAuth, type McpGoogleResolution } from '../tools/live/mcp';
 import { connectorsLine, googleConnectionFacts, mcpConnections, McpRefusal, MCP_FINISH_PATH, MCP_START_PATH, type ConnectOutcome, type McpConnections } from '../connectors/mcp-connections';
-import { catalogueEntry, catalogueTiles, MCP_CATALOGUE } from '../connectors/mcp-catalogue';
+import { catalogueTiles, MCP_CATALOGUE } from '../connectors/mcp-catalogue';
 import { oauthProxy } from '../connectors/oauth-proxy-client';
 import { sendMessageHandler } from '../tools/live/messaging';
 import { agentMailToolHost, sendAgentMailHandler } from '../tools/live/agent-mail';
@@ -318,18 +308,17 @@ import { observeModelAuth } from '../llm/auth-incident';
 import type { OwnerJobHost } from './owner-turn';
 import type { TurnControl } from './turn-control';
 import { turnFailureCode } from './turn-failure-code';
-import { calendarPushBook, wakeBriefSweep } from './calendar-push';
+import { calendarPushBook } from './calendar-push';
 import { actWithoutAsking, actsWithoutAsking, setActWithoutAsking } from './act-without-asking';
 import { knownPartyLookup } from './known-parties';
-import { calendarSet, realtimeTriage } from './calendar-set';
+import { calendarSet } from './calendar-set';
 import { calendarChannelsBook } from './calendar-watches';
-import { gmailPushBook } from './gmail-push';
 import { gmailWatchesBook } from './gmail-watches';
 import { armWatchUpkeep, endWatchUpkeep, watchGrants, watchStatusLine, watchUpkeep, WATCH_UPKEEP_ID } from './watch-upkeep';
 import { gmailPush, stopChannel } from '../connectors/google-push';
 import type { TelegramWebhookEnv } from './telegram-webhook';
 import type { LLMToolCall, LLMToolTurn, StandingGrantRecord, ToolName } from '@waldo/contracts';
-import { jobBook, jobsKept, REPLAY_DEADLINE_MS, replayKey, taskBrief, taskJobsForgetStore, type JobBook, type MachineJob, type ReplayBrief, type ReplayOutcome, type TaskTicket } from '../tasks/jobs';
+import { isMachine, jobBook, jobsKept, REPLAY_DEADLINE_MS, replayKey, taskBrief, taskJobsForgetStore, type JobBook, type MachineJob, type ReplayBrief, type ReplayOutcome, type TaskTicket } from '../tasks/jobs';
 import { BROWSER_TOOLS, jobTools, LOOKUP_ORIGIN } from '../tasks/profiles';
 import { taskAsks } from '../tasks/asks';
 import { taskHost, type TaskHost } from '../tasks/brain';
@@ -337,7 +326,7 @@ import { cardWaitsIn, runJobsLane } from '../tasks/lane';
 import { runWatchdog, watchdogJudge, watchdogStore } from '../tasks/watchdog';
 import { consoleWatchdog, DASHBOARD_WATCHDOG_PATH } from './dashboard-watchdog';
 import { admitHarnessCommand, consoleHarness, DASHBOARD_HARNESS_PATH, harnessRefusalText, type ConsoleHarnessCommand, type HarnessRefusal } from './dashboard-harness';
-import { enqueueMachine, workerRouteDown, type MachineAppliers } from '../tasks/machine';
+import type { MachineAppliers } from '../tasks/machine';
 import { modelProviderSetting, ownerModels, type OwnerModelAccess } from '../llm/owner-routes';
 import { finishedTasksNote, runningTasksLine, taskToolHandlers } from '../tasks/tools';
 import { taskCardsIn } from '../tasks/task-cards';
@@ -347,6 +336,43 @@ import type { ProviderOutcome, TaskOutcome, TaskSpend } from '../tasks/worker-lo
 import type { LoopToolResult } from '../conversation/tool-loop';
 import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
+import { claimsLifeView } from '../memory/life-view';
+import { inboxStore } from '../inbox/store';
+import { knownSenders } from '../memory/people';
+import { onboardingProgress } from '../inbox/onboarding';
+import { ownerSkills } from '../skills/owner-skills';
+import { eraseOwnerEverywhere } from '../inbox/erase';
+import { eventLog } from '../inbox/event-log';
+import { backfillInstanceId, startBackfills, type BackfillWorkflowBinding, type CalendarBackfillItem } from '../inbox/backfill';
+import type { GoogleClient, MailItem } from '../connectors/google';
+type BackfillPage<T> = Readonly<{ items: readonly T[]; next: string | null }>;
+import { reportHeartbeat } from '../ingress/sweeper';
+import { newTraceId, type IngressMessage } from '../ingress/queue';
+import { fromBase64 } from '../ingress/edge';
+import { applyIngress } from '../ingress/convert';
+import { weightPort } from '../inbox/weight';
+import { pollWanted, safetyReads } from '../ingress/safety-reads';
+import { healthModelUse, setHealthModelUse } from '../ingress/health-consent';
+import { counter } from '../observability/counters';
+import type { MailCursorBook } from '../inbox/mail';
+import { firstReport } from '../output/first-report';
+import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
+import { gateHealthReads } from '../tools/health-gate';
+import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
+import { loopInboxPort } from '../inbox/loop-port';
+import { inboundEmailFact } from '../ingress/email';
+import type { InboxFactInput } from '@waldo/contracts';
+import { onboardingArrived } from '../onboarding/core-set';
+import { loopJobs } from '../tasks/loop-jobs';
+import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop';
+import { runLease } from '../tasks/run-lease';
+import { ownerOutput } from '../output/owner-output';
+import { phoneSyncPort } from '../output/live-sync';
+import { breakerDeferral } from '../delivery-gate/fences';
+import { breakerOrPause, ownerPause } from '../output/pause';
+import { loopToldToday, toldToday } from '../output/told-today';
+import { waldoFirst } from './send-outcomes';
+import { loopRecord, type ToldTodayPort } from '../tasks/loop-ports';
 
 const WEBHOOK_UPDATES = ['message', 'callback_query'];
 
@@ -372,16 +398,24 @@ const patrolOf = (health: (entry: ScheduleEntry) => Promise<void>, look: (entry:
 
 type OwnerRuntime = Readonly<{
   owner: number;
+  // ONE_LOOP: one pass of the loop book's due runs; null with the switch off.
+  oneLoop: Readonly<{ seed(): Promise<void>; run(id: string): Promise<unknown> }> | null;
+  upkeep: ReturnType<typeof nightUpkeep>;
+  // The Google client for one connection id, as the ingress converters read mail and calendar deltas with; null once gone.
+  ingressGoogle(connection: string): Promise<(Required<Pick<GoogleClient, 'mailFactsPage' | 'calendarDelta'>> & Pick<GoogleClient, 'mailDelta'>) | null>;
+  // Pages the BackfillWorkflow asks for, read with the named account's own access; the Workflow holds no credentials.
+  backfill: Readonly<{
+    mailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>>;
+    calendarPage(account: string, from: number, to: number, pageToken?: string): Promise<BackfillPage<CalendarBackfillItem>>;
+  }>;
+  // The goal the owner gave at setup, as its quest's one line; null before they gave one.
+  onboardingGoal(): string | null;
   listener: TelegramOwnerListener | null;
   control: TurnControl;
-  welcome: OwnerWelcome;
   // The onboarding summary's model call over its input.
   onboardingSummary(input: string): Promise<string>;
   // The owner look-up the owner's yes starts: written or stopped as the yes stands, and let start once the first reply is out.
   lookup: Readonly<{ reconcile(): Promise<void>; afterReply(): Promise<void> }>;
-  // The first-week read of the owner's own Google data (WELCOME_V2): written once, when the welcome build has begun and Google
-  // can be read.
-  getToKnow: Readonly<{ reconcile(): Promise<void> }>;
   api: ReturnType<typeof createTelegramOwnerApi>;
   call: ReturnType<typeof createTelegramCaller>;
   probeCapture: ProbeCaptureSlot;
@@ -404,10 +438,8 @@ type OwnerRuntime = Readonly<{
   // The app's push to the owner's devices, within its kind's daily ceiling and never in quiet hours (expo-push.ts).
   push: ReturnType<typeof ownerPush>;
   fire(entry: ScheduleEntry): Promise<void | 'delivery_pending'>;
-  beat(entry: ScheduleEntry): Promise<void | 'delivery_pending'>;
   noticeFailures(): Promise<void>;
   nightly(entry: ScheduleEntry): Promise<void>;
-  briefs(entry: ScheduleEntry): Promise<void>;
   // The owner's derived health rows: asked for by each upload that changed a reading and each wearable sync, and recomputed
   // once for every window of asks.
   // `woke` says the readings carry a night that just ended (WAKE_BRIEF), which may move today's Brief; `workout` that they
@@ -418,24 +450,13 @@ type OwnerRuntime = Readonly<{
   reviseBriefForBody(trace: string): Promise<BriefBodyCode>;
   // The health trigger: a day marked by a zone change, and the scheduled evaluation of it.
   healthChanged(day: string): Promise<void>;
-  // GENERAL_WAKE: the owner opened the app (the phone sends its zone on every open). A wake comes now when something waits in the
-  // inbox or the last wake is older than the look's cadence, so the app shows a fresh read without a model call on every open.
-  appOpened(): Promise<void>;
-  // PROACTIVE_INTERVENTIONS: Waldo's own look across the owner's plate, a patrol entry beside the health trigger's.
-  interventionReview(entry: ScheduleEntry): Promise<void>;
   // What's new: once per release, this owner's Waldo decides how and whether to tell them about new capabilities.
   announcementPass(): Promise<void>;
-  // Whether a queued message about these announcements may still go: feature news on and each capability still live.
-  announcementsCurrent(ids: readonly string[]): Promise<boolean>;
-  // A phone moved to another time zone or city, or (ARRIVAL_LOOK) says it just arrived home or at the gym: Waldo's next look
-  // comes now, inside the owner's day, and knows why.
-  placeMoved(): Promise<void>;
-  placeArrived(place: ArrivalPlace): Promise<void>;
+  // New calendar change facts: the owner's edits to Waldo's blocks are noted, and a change touching today recomputes its scores.
+  calendarFactsLanded(facts: readonly Extract<InboxFactInput['body'], { kind: 'calendar' }>[]): Promise<void>;
   healthTrigger(entry: ScheduleEntry): Promise<HealthTriggerOutcome>;
   watches(entry: ScheduleEntry): Promise<void>;
   cards(entry: ScheduleEntry): Promise<void | 'waiting_on_model'>;
-  updateCheck(trace: string): Promise<void>;
-  calendarPrepCurrent(receipt: CalendarPrepReceipt): Promise<boolean>;
   // How the jobs lane applies each machine job this runtime started.
   machine: MachineAppliers;
   view(session: ConsoleSession, notice: string | null, page?: { traceBefore?: number; runsBefore?: number }): Promise<ConsoleView & { page: { trace_before: number | null; runs_before: number | null; trace_applied: number | null; runs_applied: number | null } }>;
@@ -469,6 +490,7 @@ type OwnerRuntime = Readonly<{
   taskContext(): Readonly<Pick<ToolDispatcherContext, 'authenticatedUserId' | 'sanitise' | 'egressAllowlist'>>;
   // The month's spend against the owner's ceiling, while the cost ledger counts the month.
   monthSpend(): Readonly<{ spentUsd: number; ceilingUsd: number }> | undefined;
+  spendStop: SpendStop;
   // Runs an approved card's frozen call once under the replay job's scope, if the card is still the one approved.
   replayApproval(brief: ReplayBrief, scope: RunEffectScope): Promise<ReplayOutcome>;
   progressNote(trace: string, input: string, scope: RunEffectScope): Promise<string>;
@@ -481,7 +503,27 @@ const HEALTH_CHART_READ_MS = 3_000;
 const healthChartKey = (chart: ConversationHealthChart): string => `${chart.health.signal}|${chart.health.from}|${chart.health.to}`;
 // The look-up consent grant time the owner look-up was last started for (onboarding/lookup.ts).
 const LOOKUP_STARTED_KEY = 'owner_lookup_started';
-const GET_TO_KNOW_STARTED_KEY = 'get_to_know_started';
+const HEALTH_INTAKE_STARTED_KEY = 'health_intake_started';
+const HEALTH_HISTORY_FINISHED = inboxDedupeKey.onboarding('health', 'finished:history');
+// ONE_LOOP's console: failed hops print as they happen, and each run prints one run_end line with its composer phases folded
+// in. A successful hop prints nothing; it stays in the trace table and the OTLP export. Off the switch every hop prints.
+const COMPOSER_TRACES_KEPT = 64;
+export const consoleEntry = (entry: TurnLogEntry, phases: Map<string, Record<string, number>>, oneLoop: boolean): Readonly<Record<string, unknown>> | null => {
+  if (!oneLoop) return entry;
+  if (entry.hop === 'composer_phase' && entry.ok) {
+    const folded = phases.get(entry.trace) ?? {};
+    folded[entry.detail ?? 'phase'] = entry.ms;
+    phases.set(entry.trace, folded);
+    if (phases.size > COMPOSER_TRACES_KEPT) phases.delete(phases.keys().next().value!);
+    return null;
+  }
+  if (entry.hop === 'run_end') {
+    const folded = phases.get(entry.trace);
+    phases.delete(entry.trace);
+    return folded ? { ...entry, composer_phase: folded } : entry;
+  }
+  return entry.ok ? null : entry;
+};
 const LOOKUP_TRACE = 'owner-lookup';
 // The last message row of one chain. Every chain of an owner shares one history store, so the store's own leaf can sit in another chain.
 const chainLeaf = (entries: readonly ConversationEntry[], chatId: string): string | null =>
@@ -490,8 +532,6 @@ const ALARM_FAILURES = 'owner_alarm_failures_v1';
 const ALARM_PASS_OPEN = 'owner_alarm_pass_open_v1';
 // The release whose boot work the last full pass ran.
 const ALARM_FULL_RELEASE = 'owner_alarm_full_release_v1';
-// Set while NEXT_DUE_ALARM has moved the heartbeat row off its next grid slot, so a deploy that turns the switch off puts it back.
-const HEARTBEAT_MOVED = 'owner_heartbeat_moved_v1';
 // The round-robin lanes of an owner alarm pass, by their index in owner_alarm_last_v1.
 const ROUND_ROBIN = ['inbox', 'transport', 'schedule', 'browser'] as const;
 type LaneRunner = (lane: Parameters<typeof runLane>[0], work: () => Promise<unknown>) => Promise<void>;
@@ -547,8 +587,7 @@ const offsetKeyOf = (channel: ChannelKind) => channel === 'whatsapp' ? 'wa_offse
 const nativeSurface = (channel: ChannelKind) => channel === 'app' || channel === 'imessage';
 // Surfaces where a send can wait for the owner instead of going out, each with how to tell that a send would go out now:
 // WhatsApp, outside its 24-hour window (whatsapp-window.ts), and iMessage, which sends nothing at once outside a turn (its
-// messages wait for the bridge). There a day card or a standing-order report goes through the final outbox, which records a
-// delivery only once one happens, and no update card is written while it would only wait.
+// messages wait for the bridge). There a day card or a report goes through the final outbox, which records delivery when it happens.
 const SENDS_CAN_WAIT: Readonly<Partial<Record<ChannelKind, typeof whatsappWindowOpen>>> = { whatsapp: whatsappWindowOpen, imessage: () => false };
 // Surfaces that show the day's cards and can revise one in place, and raise a phone push for it. Elsewhere a revision goes out
 // as a new message, which is itself the notification, so quiet hours hold it there.
@@ -568,9 +607,6 @@ const OUTSIDE_TURN_NOTICE: Readonly<Record<ChannelKind, OutsideTurnNotice>> = {
   app: { by: 'transcript' },
   imessage: { by: 'none' },
 };
-// How the owner reads the proactive work a surface's runtime sends: the app's goes where they chose (proactiveReads); a chat
-// runtime's stays in its chat.
-const PROACTIVE_READS: Readonly<Record<ChannelKind, (kv: Pick<SyncKvStorage, 'get'>, bothDefault: boolean) => ReadsAs>> = { app: proactiveReads, telegram: () => 'chat', whatsapp: () => 'chat', imessage: () => 'chat' };
 const WHATSAPP_PENDING_PREFIX = 'wa_pending:';
 // Message ids only, never message text.
 type WhatsappPending = Readonly<{ subject: string; admittedAt: number; ids: readonly string[] }>;
@@ -598,6 +634,10 @@ const COMPACTION_PENDING_KEY = 'compaction_pending_v1';
 // The wake for pending compactions lands this long after it is armed, so the pass that asked for one finishes without
 // counting it as due, and the next pass takes it.
 const COMPACTION_WAKE_DELAY_MS = 2_000;
+
+export const ALARM_HEARTBEAT_KEY = 'alarm_heartbeat_v1';
+const ALARM_HEARTBEAT_REPORTED_KEY = 'alarm_heartbeat_reported_v1';
+const ALARM_HEARTBEAT_REPORT_MS = 10 * 60_000;
 
 export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private readonly ownerBrowser: ReturnType<typeof ownerBrowserRuntime>;
@@ -829,7 +869,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
       releaseBrowser: scope => { self.ctx.waitUntil(self.ownerBrowser.finish(scope).catch(() => undefined)); },
       log: entry => self.taskLog(entry),
-      spend: () => self.setup(self.taskChannel()).monthSpend(),
+      spend: () => self.setup(self.taskChannel()).monthSpend(), spendStop: work => self.setup(self.taskChannel()).spendStop(work),
       wake: due => armTaskJobsWake(self.ctx.storage, due),
       withdrawCards: runRef => { withdrawRunCards(self.ctx.storage.sql, runRef, Date.now()); },
       endAsks: jobId => { self.asks.end(jobId, Date.now()); },
@@ -837,6 +877,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       settleAsk: (row, approvalId, status) => { self.setup(row.surface as ChannelKind).desk.settleReplay(approvalId, status); },
       providerHealth: self.providerHealth,
       nudge: (jobId, seq) => self.env.WALDO_WATCHDOG === '1' ? watchdogStore(self.ctx.storage.sql).nudgeFor(jobId, seq) : null,
+      memoryBrief: (text, row) => self.setup(self.taskChannel()).upkeep.brief(text, row),
       admitted: () => self.taskOwnerAdmitted(),
       // The owner look-up runs only while the owner's yes counts: a withdrawal, a new notice or the switch turned off stops it.
       lapsed: row => row.origin === LOOKUP_ORIGIN && !consentLedger(self.ctx.storage.sql, consentSwitches(self.env)).active('owner_lookup'),
@@ -952,7 +993,19 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return jobsKept(this.ctx.storage.sql) ? this.tasks.checkpoint(ticket, seq, turns, events, spend, outcomes) : 'fenced';
   }
   async taskReport(ticket: TaskTicket, outcome: TaskOutcome, events: readonly TurnLogEntry[], spend: TaskSpend, outcomes?: readonly ProviderOutcome[]): ReturnType<OwnerTaskRpc['taskReport']> {
-    return jobsKept(this.ctx.storage.sql) ? this.tasks.report(ticket, outcome, events, spend, outcomes) : 'fenced';
+    if (!jobsKept(this.ctx.storage.sql)) return 'fenced';
+    const answer = await this.tasks.report(ticket, outcome, events, spend, outcomes);
+    if (answer === 'accepted' || answer === 'parked') this.taskEndedFact(ticket.jobId, outcome);
+    return answer;
+  }
+  // ONE_LOOP: a background task the brain started comes back as an inbox fact, which wakes the loop through its merge
+  // window; the run reads the result with check_task. Machine jobs report to their own appliers instead.
+  private taskEndedFact(jobId: string, outcome: TaskOutcome): void {
+    if (this.env.ONE_LOOP !== '1') return;
+    const row = this.jobs().get(jobId);
+    if (!row || row.kind !== 'task' || isMachine(row)) return;
+    const state = outcome.kind === 'result' ? (row.park_reason ? 'stopped' : 'finished') : 'failed';
+    this.loopInbox().append({ dedupe_key: inboxDedupeKey.task(jobId, state), occurred_at: Date.now(), body: { kind: 'task', job_id: jobId, state, title: taskBrief(row).title.slice(0, 200) } });
   }
   async taskHeartbeat(ticket: TaskTicket): Promise<boolean> { return jobsKept(this.ctx.storage.sql) && this.tasks.heartbeat(ticket); }
   // Spend is recorded even where the job book is gone: the calls were paid for.
@@ -1107,6 +1160,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     try {
       const traceIdentity = identityForStorage(readOwnerTraceHeader(request.headers), resolveCaptureText(this.env));
       const admitted = await this.inbox.admit({ bot, subject, doName, ...(traceIdentity ? { traceIdentity } : {}) }, raw.update_id!, admittedBody, control);
+      this.fenceWakeForOwner();
       if (admitted === 'conflict' || admitted === 'capacity') return new Response(admitted, { status: admitted === 'conflict' ? 409 : 503 });
       // Binding follows authenticated admission, and never replaces a different binding.
       this.ctx.storage.kv.put('do_name', doName); this.ctx.storage.kv.put('telegram_subject', subject);
@@ -1330,6 +1384,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async admitIMessageTurn(input: IMessageTurnHandoff): Promise<'admitted' | 'duplicate' | 'conflict' | 'capacity' | 'refused'> {
     const outcome = await admitIMessageHandoff(this.imessageHost, input);
     if (outcome === 'admitted') {
+      this.fenceWakeForOwner();
       const subject = String(appSubjectFor(input.ownerDoName));
       if (this.ctx.storage.kv.get<string>('imessage_subject') !== subject) { this.ctx.storage.kv.put('imessage_subject', subject); this.runtimes = {}; }
       this.ctx.waitUntil(this.serial(() => this.drainIMessage()).catch(() => { console.error('imessage inbox drain deferred'); }));
@@ -1707,6 +1762,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const written = work();
       if (thread) touchThread(kv, thread, Date.now());
       if (kind) recordAppSend(kv, id, kind, Date.now());
+      if (this.env.ONE_LOOP === '1') this.output().appWritten(id, text, Date.now());
       return written;
     }), thread); };
     // Every message written here reaches the owner's phone as a push, beside the write, unless its sender raises its own.
@@ -1899,14 +1955,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // Settles each record and, once a follow-up (a loop's check-back or a mail follow-up, and under PROACTIVE_OVER_TELEGRAM a
   // record marked copied) has reached the app, queues a copy for each surface the owner chose under the record's own id, so
-  // settling it again queues nothing new. Meeting prep and pause
-  // notices stay in the app: held for a chat surface, a copy could arrive after the moment it is for.
+  // settling it again queues nothing new. Pause notices stay in the app: a chat copy could arrive after their moment.
   private copiedFollowups(settle: (record: FinalRecord) => Promise<void>, copies: readonly ProactiveTarget[]): (record: FinalRecord) => Promise<void> {
     const app = this.setup('app');
     return async record => {
       await settle(record);
       // An in-place revision is an edit of a card WhatsApp does not have: copied, it would be a message the limits never counted.
-      if (record.inPlace || record.status !== 'delivered' || !((record.copied && this.proactiveOverTelegram()) || record.heartbeat || record.mailFollowup || record.update || record.id.startsWith(MAC_FOLLOWUP_RECORD_PREFIX) || record.id.startsWith(LOOKUP_RECORD_PREFIX)) || record.payload.chat_id !== app.owner) return;
+      if (record.inPlace || record.status !== 'delivered' || !((record.copied && this.proactiveOverTelegram()) || loopRecord(record) || record.mailFollowup || record.update || record.id.startsWith(MAC_FOLLOWUP_RECORD_PREFIX) || record.id.startsWith(LOOKUP_RECORD_PREFIX)) || record.payload.chat_id !== app.owner) return;
       for (const target of copies) {
         const copy = this.copyQueues[target];
         try { await copy?.queue(`${copy.prefix}${record.id}`, record.payload.fallback_text ?? record.payload.text, copyOf(record)); }
@@ -2025,19 +2080,19 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     await this.setup('app').healthSamples(notice.cause,notice.woke,notice.workout);
     return Response.json({ok:true},{headers});
   }
-  // Worker-to-DO only: one of the owner's phones moved to another time zone or city. It carries nothing, and brings the next look forward.
+  // Worker-to-DO only: one of the owner's phones moved to another time zone or city. It carries nothing; it is a fact for the next run.
   private async placeMoved(request: Request): Promise<Response> {
     const headers={'cache-control':'no-store'};
     if(!await verifiedPlaceMoved(request,this.env.WALDO_ROUTER_HMAC_SECRET,name=>this.env.OWNER_DO?.idFromName(name).toString()===this.ctx.id.toString()&&this.ctx.storage.kv.get<string>('do_name')===name))return Response.json({error:'unavailable'},{status:403,headers});
-    await this.setup('app').placeMoved();
+    const at=Date.now();this.loopInbox().append({dedupe_key:`zone_changed:${Math.floor(at/60_000)}`,occurred_at:at,body:{kind:'device',device_id:'phone',event:'zone_changed'}});
     return Response.json({ok:true},{headers});
   }
-  // Worker-to-DO only (ARRIVAL_LOOK): the owner's phone just arrived home or at the gym. It carries that word, and brings the next look forward.
+  // Worker-to-DO only (ARRIVAL_LOOK): the owner's phone just arrived home or at the gym. It carries that word, as a fact for the next run.
   private async placeArrived(request: Request): Promise<Response> {
     const headers={'cache-control':'no-store'};
     const place=await verifiedPlaceArrived(request,this.env.WALDO_ROUTER_HMAC_SECRET,name=>this.env.OWNER_DO?.idFromName(name).toString()===this.ctx.id.toString()&&this.ctx.storage.kv.get<string>('do_name')===name);
     if(!place)return Response.json({error:'unavailable'},{status:403,headers});
-    if(this.env.ARRIVAL_LOOK==='1')await this.setup('app').placeArrived(place);
+    const at=Date.now();this.loopInbox().append({dedupe_key:`place:${place}:${Math.floor(at/60_000)}`,occurred_at:at,body:{kind:'location',place,change:'arrived'}});
     return Response.json({ok:true},{headers});
   }
   // Worker-to-DO only: a cloud wearable's connect, callback, status, disconnect and webhook hint. Verified like the zone notice.
@@ -2055,6 +2110,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private forgetStores(): ForgetStore[] {
     const storage = this.ctx.storage, kv = storage.kv;
     return [
+      ...this.output().forgetStores(),
       { name: 'conversation', run: async (texts) => (await redactConversationEntries(storage, texts, FORGOTTEN)).remaining },
       { name: 'tool_ledger', run: async (texts) => { await redactToolOutputLedger(storage, texts, FORGOTTEN); return toolOutputLedger(storage).remaining(texts); } },
       { name: 'mail_followups', run: (texts) => redactMailFollowupEntries(kv, texts, FORGOTTEN).remaining },
@@ -2069,7 +2125,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       { name: 'wake_reasons', run: (texts) => forgetWakeReasons(storage.sql, texts) },
       { name: 'waldo_notes', run: (texts) => forgetWaldoNotes(storage.sql, texts, this.notesAt()) },
       { name: 'home_card', run: (texts) => forgetHomeCard(storage.sql, texts) },
-      { name: 'wake_untold', run: (texts) => forgetWakeUntold(storage.sql, texts) },
+      { name: 'wake_untold', run: (texts) => forgetUntold(storage.sql, texts) },
       { name: 'imessage', run: (texts) => redactIMessageEntries(storage, texts, FORGOTTEN).remaining },
       { name: 'thread_titles', run: (texts) => redactThreadTitles(kv, texts, FORGOTTEN).remaining },
       this.taskJobsForgetStore(),
@@ -2146,8 +2202,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const origin=request.headers.get('x-waldo-app-origin');if(origin)this.ctx.storage.kv.put('origin',origin);
     // An owner who joined openly writes nothing outside the first run and the consents until they accept the agreements.
     if(request.method!=='GET'&&!APP_ONBOARDING_PATHS.includes(path)&&await this.openHold().held())return Response.json({error:'agreements_required'},{status:409,headers:{'cache-control':'no-store'}});
+    if(this.env.ONE_LOOP==='1'){const output=await this.output().route(request,path);if(output)return output;}
     if(path===APP_DEVICE_TIMEZONE_PATH)return request.method==='POST'?this.serial(()=>this.deviceZone(request,async()=>{await this.appAuthority(name,hash);})):fail(405);
-    if(path===APP_DEVICE_FOCUS_PATH&&this.env.NIGHT_RULE==='1')return request.method==='POST'?this.serial(()=>this.deviceFocus(request,async()=>{await this.appAuthority(name,hash);})):fail(405);
+    if(path===APP_DEVICE_FOCUS_PATH)return request.method==='POST'?this.serial(()=>this.deviceFocus(request,async()=>{await this.appAuthority(name,hash);})):fail(405);
     if(path===APP_CHAT_SEND_PATH&&request.method==='POST')return this.appSend(request,authority.ownerId);
     if(path===APP_DEVICE_CALENDAR_PATH||path.startsWith(APP_DEVICE_CALENDAR_PATH+'/'))return this.env.DEVICE_CALENDAR==='1'?deviceCalendarRequest(request,this.deviceCalendar(),work=>this.ctx.storage.transactionSync(work)):fail(404);
     if(path===APP_CHAT_UPLOAD_PATH&&request.method==='POST')return this.appUpload(request,name);
@@ -2174,10 +2231,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const id=path.slice(APP_CHAT_SEND_PATH.length+1,-APP_RATING_SUFFIX.length),at={step:'context'};
       if(!id||id.includes('/'))return fail(404);
       try{
-        return await appRatingRequest(request,id,{ratings:replyRatings(this.ctx.storage.sql),requests:requestBook(this.ctx.storage.sql,Date.now),now:Date.now,
+        const rated=this.env.ONE_LOOP==='1'?request.clone():null;
+        const ratingResponse=await appRatingRequest(request,id,{ratings:replyRatings(this.ctx.storage.sql),requests:requestBook(this.ctx.storage.sql,Date.now),now:Date.now,
           transaction:work=>this.ctx.storage.transactionSync(work),
           isReply:async messageId=>(await this.appChatRows(name,hash,undefined,at,rows=>rows.some(entry=>entry.id===messageId))).some(entry=>entry.id===messageId&&entry.role==='assistant'),
           ...(langfuseOtlpConfig(this.env)?{scored:(change:RatingScoreChange)=>this.scoreRating(change)}:{})});
+        if(rated&&ratingResponse.ok){const sent=await rated.json().catch(()=>null) as {rating?:'up'|'down'|null}|null;if(sent&&sent.rating!==undefined)this.output().appRated(id,sent.rating);}
+        return ratingResponse;
       }catch(error){logAppReadFailure('app_rating',at.step,error);return fail(503);}
     }
     if(APP_ONBOARDING_PATHS.includes(path)){
@@ -2192,11 +2252,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');runtime.welcome.build().start();this.continueWelcome(runtime);this.reconcileLookup(runtime);this.reconcileGetToKnow(runtime);},
+            setupDone:(finished=false)=>{this.bindAppSubject(name);if(this.ctx.storage.kv.get(SETUP_DONE_AT_KEY)===undefined)this.ctx.storage.kv.put(SETUP_DONE_AT_KEY,Date.now());const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
-              const result=await this.appInbox.admit(name,hash,client,text,mainRef);
+              const result=await this.appInbox.admit(name,hash,client,text,mainRef);if(result.kind==='admitted')this.fenceWakeForOwner();
               if(result.kind==='admitted')this.appAdmitted();
               return result.kind==='admitted'||result.kind==='duplicate';
             }}));
@@ -2224,7 +2284,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             cardsLatest:(view:ConsoleView,revised:boolean)=>this.appCardsLatest(view,name,hash,revised),
             cardsWhy:(date:string)=>dayCardsWhy(dayPlanBook(this.ctx.storage.sql),date),
             days:(date?:string)=>this.appDays(runtime,name,hash,date),
-            welcome:()=>{this.continueWelcome(runtime);return runtime.welcome.build().view();},
+            welcome:()=>{this.continueWelcome(runtime);return welcomeBuild(this.ctx.storage.sql).view();},
             ownerName:()=>ownerName(claimStore(this.ctx.storage.sql)),
             quests:()=>runtime.quests.shown(),
             act:async(action:ConsoleAction,fields?:Readonly<Record<string,string>>)=>action.action==='google.connect'
@@ -2342,7 +2402,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       admit:async(ref,clientId,text,assertCurrent,revision,upload)=>{
         if(upload&&this.env.APP_CHAT_ATTACHMENTS!=='1')return {kind:'upload_unavailable' as const};
         this.bindAppSubject(name);
-        const result=await this.appInbox.admit(name,hash,clientId,text,ref,assertCurrent,revision,upload);
+        const result=await this.appInbox.admit(name,hash,clientId,text,ref,assertCurrent,revision,upload);if(result.kind==='admitted')this.fenceWakeForOwner();
         if(result.kind==='admitted')this.appAdmitted();
         return result;
       },
@@ -2373,10 +2433,31 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     }};
   }
   // The owner's phone calendars (DEVICE_CALENDAR): consent, the latest snapshot per phone and the changes waiting for the judge.
-  private deviceCalendar(): DeviceCalendarBook { return deviceCalendarBook(this.ctx.storage.sql, Date.now); }
+  // ONE_LOOP: a phone's calendar changes are facts, and reach the owner's-edit check and today's recompute once its write commits.
+  private deviceCalendar(): DeviceCalendarBook { const inbox = this.env.ONE_LOOP === '1' ? this.loopInbox() : undefined, landed: Extract<InboxFactInput['body'], { kind: 'calendar' }>[] = []; return deviceCalendarBook(this.ctx.storage.sql, Date.now, inbox && { append: input => { const added = inbox.append(input); if (added.state === 'inserted' && input.body.kind === 'calendar' && landed.push(input.body) === 1) this.ctx.waitUntil(Promise.resolve().then(() => this.setup(this.taskChannel()).calendarFactsLanded(landed.splice(0)))); return added; } }); }
   override async fetch(request: Request): Promise<Response> {
-    try { return await this.route(request); } finally { await this.alignHeartbeat(false); }
+    return this.route(request);
   }
+  // ONE_LOOP: lane C's told-today writes, output routes and live sync (output/owner-output.ts).
+  private output() {
+    return ownerOutput({ ctx: this.ctx, now: Date.now, wakeLoop: () => { this.ctx.waitUntil(this.loopFactsArrived()); },
+      push: { accessToken: this.env.EXPO_ACCESS_TOKEN, send: fetch, today: () => new Date().toISOString().slice(0, 10),
+        targets: async () => { const { call, doName } = this.pushDirectory(); return call('app_push_targets', `app.push.targets.${doName}`, { p_do_name: doName }); },
+        retire: target => this.retirePushTarget(target),
+        log: (code, count) => { console.log(JSON.stringify({ hop: 'app_sync_push', code, count })); } },
+      announce: async (id, text) => { const runtime = this.setup(this.taskChannel()); await runtime.finalOutbox.enqueue({ id, trace: id, payload: { chat_id: runtime.owner, text }, ownerSubject: String(runtime.owner), doName: this.ctx.storage.kv.get<string>('do_name') ?? '', notice: true }); },
+      schedulePush: async at => { await new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()).schedule({ id: `app-sync-push:${at}`, kind: 'app_sync_push', payloadRefs: {}, occurrenceAt: at, dueAt: at }); },
+      screens: { jobs: () => this.jobs(), claims: () => claimStore(this.ctx.storage.sql).claims(), revisions: id => revisionsOf(claimStore(this.ctx.storage.sql), id), skills: () => ownerSkills(this.ctx.storage.sql, Date.now),
+        onboarding: () => onboardingProgress(inboxStore(this.ctx.storage.sql, Date.now)),
+        healthHistory: () => invokeHealth(signedRpc(this.env), this.ctx.storage.kv.get<string>('do_name') ?? '', 'history_progress', '{}'),
+        // Weight: today's busy spans from the calendar facts in the inbox, every account (inbox/weight.ts).
+        form: () => ({ timezone: this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC',
+          busy: async () => weightPort(inboxStore(this.ctx.storage.sql, Date.now)).busyToday(Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC'),
+          readSeries: range => invokeHealth(signedRpc(this.env), this.ctx.storage.kv.get<string>('do_name') ?? '', 'series_read', JSON.stringify(range)) }) } });
+  }
+  // Only ONE_LOOP's sync route accepts sockets, so with the switch off these never run.
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> { this.output().webSocketMessage(ws, message); }
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> { this.output().webSocketClose(ws, code); }
   private async route(request: Request): Promise<Response> {
     const path=new URL(request.url).pathname;
     if(path===APP_SESSION_FENCE_PATH)return this.appSessionFence(request);
@@ -2480,6 +2561,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     this.bindAppSubject(name);
     const conversationRef=ownerChainRef('app',ownerPrincipalRef(ownerId));
     const result=await this.appInbox.admit(name,hash,send.clientMessageId,send.text,conversationRef,undefined,undefined,upload);
+    if(result.kind==='admitted')this.fenceWakeForOwner();
     if(result.kind==='conflict'||result.kind==='capacity'||result.kind==='upload_unavailable')return Response.json({error:result.kind},{status:result.kind==='capacity'?503:409});
     if(result.kind==='admitted')this.compactionAbort?.abort();
     this.drainOwnerMessages();
@@ -2517,9 +2599,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   private reconcileLookup(runtime: OwnerRuntime): void {
     this.ctx.waitUntil(runtime.lookup.reconcile().catch(()=>{console.error(JSON.stringify({hop:'lookup_reconcile',ok:false}));}));
-  }
-  private reconcileGetToKnow(runtime: OwnerRuntime): void {
-    this.ctx.waitUntil(runtime.getToKnow.reconcile().catch(()=>{console.error(JSON.stringify({hop:'get_to_know_reconcile',ok:false}));}));
   }
   private bindAppSubject(name: string): void {
     const subject=appSubjectFor(name);if(this.ctx.storage.kv.get<string>('app_subject')!==String(subject)){this.ctx.storage.kv.put('app_subject',String(subject));this.runtimes={};}
@@ -2689,60 +2768,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // schedule.
   private async rearmEveryWake(): Promise<void> {
     if (this.ctx.storage.kv.get(LINK_MODE)) await rearmSharedAlarm(this.ctx.storage, NO_SCHEDULE_WAKE, Date.now());
-    else { await this.alignHeartbeat(false); await this.rearmWithSchedule(); }
-  }
-  // With NEXT_DUE_ALARM on, the heartbeat row runs at its next tick worth running (heartbeatWake), on its own grid. An alarm
-  // pass moves it either way, before its due check and after its work; any other change (a request, a turn's re-arm) only
-  // pulls it earlier, so a loop, card, quiet-hours or zone change made there wakes it in time. Only a move earlier re-arms: a
-  // pass re-arms after a later one itself, and one that re-armed to hold its schedule keeps that hold. It reads before it writes and
-  // writes nothing but that row: an object without the heartbeat's tables, or without the row, is left as it is. A row
-  // retrying, paused or unreadable, a zone that is not valid or not yet confirmed on the app, or a due time that cannot be
-  // read puts the row on its grid slot, as with the switch off.
-  private async alignHeartbeat(later: boolean): Promise<void> {
-    if (this.env.NEXT_DUE_ALARM !== '1') return this.restoreHeartbeat();
-    if (this.ctx.storage.kv.get(LINK_MODE)) return;
-    try {
-      const sql = this.ctx.storage.sql, kv = this.ctx.storage.kv;
-      const has = (table: string) => sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).toArray().length > 0;
-      if (!['schedule', 'loops', 'loop_mail_sources', 'heartbeat_notified'].every(has)
-        || !sql.exec('SELECT 1 FROM schedule WHERE id = ?', HEARTBEAT_ID).toArray().length) return;
-      // While a delivery record is open the heartbeat keeps its grid, so its pass reaches that record as often as with the switch off.
-      if ((this.appBound() && !this.zoneSettled()) || this.outboxOpen()) return this.restoreHeartbeat();
-      const scheduler = new Scheduler(sql, this.ctx.storage, productionDeps());
-      const found = scheduler.lookup(HEARTBEAT_ID);
-      if (found.state !== 'entry') return;
-      const { entry } = found, recurrence = entry.recurrence;
-      if (entry.status !== 'armed' || entry.attempts !== 0 || recurrence?.type !== 'interval') return;
-      const timezone = kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC';
-      if (!validZone(timezone)) return this.restoreHeartbeat();
-      const now = Date.now();
-      // A held card counts whatever the owner's brief setting: a tick that then releases nothing is only a wake.
-      const wake = heartbeatWake({ sql, proactivity: has('proactivity') ? storedProactivity(sql) : DEFAULT_PROACTIVITY,
-        heldCards: day => has('day_plan') ? heldCardsOn(sql, day) : [], timezone, now,
-        lastTick: entry.last_fired_at ?? entry.created_at, every_ms: recurrence.every_ms, phase_ms: recurrence.phase_ms });
-      if (wake === null) return this.restoreHeartbeat();
-      if (wake <= now && entry.due_at <= now) return;
-      const at = wake <= now ? nextOccurrence(recurrence, now - 1) : wake;
-      if (!(later ? at !== entry.due_at : at < entry.due_at) || !scheduler.retime(HEARTBEAT_ID, at)) return;
-      if (at > nextOccurrence(recurrence, now)) kv.put(HEARTBEAT_MOVED, true); else kv.delete(HEARTBEAT_MOVED);
-      if (at < entry.due_at) await scheduler.rearm();
-    } catch { console.error(JSON.stringify({ hop: 'heartbeat_wake', ok: false, code: 'kept_slot' })); await this.restoreHeartbeat(); }
-  }
-  // With the switch off, or on a pass that cannot compute the bound, a heartbeat the switch moved past its next grid slot goes back to that slot and the alarm re-arms, so
-  // a rollback or a fallback ticks on the grid at once: a card held through quiet hours goes out when they end, and an open
-  // delivery record is reached every slot, not at the parked tick. Only an armed row with no attempts moves; one the switch
-  // never moved costs one key read.
-  private async restoreHeartbeat(): Promise<void> {
-    const kv = this.ctx.storage.kv;
-    if (kv.get<boolean>(HEARTBEAT_MOVED) !== true) return;
-    try {
-      const scheduler = new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), found = scheduler.lookup(HEARTBEAT_ID);
-      if (found.state === 'entry' && found.entry.status === 'armed' && found.entry.attempts === 0 && found.entry.recurrence?.type === 'interval') {
-        const slot = nextOccurrence(found.entry.recurrence, Date.now());
-        if (found.entry.due_at > slot && scheduler.retime(HEARTBEAT_ID, slot)) await scheduler.rearm();
-      }
-      kv.delete(HEARTBEAT_MOVED);
-    } catch { console.error(JSON.stringify({ hop: 'heartbeat_wake', ok: false, code: 'restore_deferred' })); }
+    else await this.rearmWithSchedule();
   }
 
   // WhatsApp turns, one inbox row at a time, under the alarm's own wall clock (whatsapp-inbox). A message that arrives while a
@@ -2950,6 +2976,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (latestId) kv.put(WA_LAST_INBOUND_ID_KEY, latestId);
       const { updates, sources } = whatsappIngressUpdates(claimed, subject, inbox.seq(), id => whatsappSentText(kv, id, Date.now()));
       inbox.admit(updates.map((update, index) => ({ update, wamid: sources[index] ?? '' })), subject);
+      if (updates.length) this.fenceWakeForOwner();
       stopped = this.whatsappStops(claimed, subject, inbox);
     }); } catch (error) { if (error instanceof WhatsAppInboxFull) return new Response('unavailable', { status: 503 }); throw error; }
     if (changed) return new Response('unavailable', { status: 503 });
@@ -3036,53 +3063,30 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // formatted text. The envelope is NEVER written to episodes or fed to a turn: external
   // event text (a crafted commit message, say) must not ride episode recall into model
   // context. The console shows it escaped; Telegram shows it as plain text.
-  // A verified Calendar push: run the existing update sweep sooner. A redelivery, the sync handshake or an
-  // old channel changes nothing, and an owner with no sweep (opted out, zone unconfirmed) is not woken.
+  // A verified Calendar push becomes calendar facts, whatever ONE_LOOP says; the sync handshake changes nothing.
   private async calendarPush(request: Request): Promise<Response> {
     const channel = request.headers.get('x-waldo-gcal-channel') ?? '';
     const state = request.headers.get('x-waldo-gcal-state');
     const number = Number(request.headers.get('x-waldo-gcal-number'));
     if (!channel || (state !== 'sync' && state !== 'exists' && state !== 'not_exists') || !Number.isSafeInteger(number)) return new Response('ok');
-    // A channel per read calendar on each account (GOOGLE_REALTIME_TRIAGE) marks that calendar to be read, else the older
-    // primary-only channel; until upkeep hands that one over, it marks the primary calendar of the account it was started on.
-    const kv = this.ctx.storage.kv, legacy = calendarPushBook(kv), legacyConnection = legacy.connection(), realtime = realtimeTriage(this.env);
-    // With the switch back off the per-account channels wake nothing and lapse on their own; the poll and the older channel serve.
-    const admitted = realtime ? calendarChannelsBook(kv).admit(channel, state, number) : null;
-    if (!admitted && legacy.admit(channel, state, number) !== 'wake') return new Response('ok');
-    ensureSchema(this.ctx.storage);
-    const heirs = admitted || !realtime ? []
-      : ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => legacyConnection === null ? account.refresh_token : account.id === legacyConnection);
-    const heir = heirs.length === 1 ? heirs[0] : undefined;
-    const source = admitted ? calendarSource(admitted.account, admitted.calendarId) : heir ? calendarSource(heir.id, 'primary') : null;
-    if (source) updateBook(this.ctx.storage.sql).pend(source, Date.now());
-    const woke = await wakeBriefSweep(new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now());
-    console.log(JSON.stringify({ hop: 'calendar_push', ok: true, code: woke ? 'sweep_pulled_forward' : 'sweep_unchanged' }));
-    return new Response('ok');
+    return this.pushToInbox('gcal', `gcal:${channel}:${number}`, { channel_id: channel, message_number: number }, state === 'sync');
   }
 
-  // A verified Gmail push for this owner's watched mailbox: the same sweep pull-forward as a Calendar push.
+  // A push that reached this object directly (no ingress queue bound) goes through the same converters a queued one does,
+  // so mail and calendar reach the loop as inbox facts.
+  private async pushToInbox(source: 'gmail' | 'gcal', dedupeKey: string, payload: Record<string, unknown>, ignore: boolean): Promise<Response> {
+    if (ignore) return new Response('ok');
+    const doName = this.ctx.storage.kv.get<string>('do_name') ?? '';
+    const outcome = await this.appendIngress([{ v: 1, trace_id: newTraceId(), do_name: doName, source, dedupe_key: dedupeKey, received_at: Date.now(), payload }]);
+    console.log(JSON.stringify({ hop: `${source}_push`, ok: true, code: outcome.state }));
+    return new Response('ok');
+  }
+  // A verified Gmail push for this owner's watched mailbox.
   private async gmailPush(request: Request): Promise<Response> {
     const connection = request.headers.get('x-waldo-gmail-connection') ?? '';
     const history = request.headers.get('x-waldo-gmail-history') ?? '';
     if (!connection) return new Response('ok');
-    const kv = this.ctx.storage.kv;
-    let source: string | null = null;
-    if (realtimeTriage(this.env)) {
-      // The ingress routed the push by its mailbox to this connection. A mailbox no connected account holds is dropped; a
-      // watched one marks that mailbox to be read. Until upkeep starts its own watch, the older watch's pushes still count.
-      if (!((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).some(account => account.id === connection)) {
-        console.log(JSON.stringify({ hop: 'gmail_push', ok: false, code: 'unknown_account' }));
-        return new Response('ok');
-      }
-      const watches = gmailWatchesBook(kv);
-      if (watches.state(connection) ? watches.admit(connection, history) === null : gmailPushBook(kv).admit(connection, history) !== 'wake') return new Response('ok');
-      source = mailSource(connection);
-    } else if (gmailPushBook(kv).admit(connection, history) !== 'wake') return new Response('ok');
-    ensureSchema(this.ctx.storage);
-    if (source) updateBook(this.ctx.storage.sql).pend(source, Date.now());
-    const woke = await wakeBriefSweep(new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now());
-    console.log(JSON.stringify({ hop: 'gmail_push', ok: true, code: woke ? 'sweep_pulled_forward' : 'sweep_unchanged' }));
-    return new Response('ok');
+    return this.pushToInbox('gmail', `gmail:${connection}:${history}`, { account: connection, history_id: history }, !/^\d{1,30}$/.test(history));
   }
 
   private async recordEvent(request: Request, body: string): Promise<Response> {
@@ -3155,7 +3159,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     kv.put('telegram_link_epoch', (kv.get<number>('telegram_link_epoch') ?? 0) + 1);
   }
 
-  // NIGHT_RULE: the phone's focus (night.ts): one row, the state and the turn of the owner's day it holds until, never the
+  // The phone's focus (night.ts): one row, the state and the turn of the owner's day it holds until, never the
   // time the phone saw it. It is never logged.
   private async deviceFocus(request: Request, current: () => Promise<void>): Promise<Response> {
     const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -3179,8 +3183,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const before = zoneState(this.ctx.storage.kv);
     if (deviceZoneApplies(before, zone) && (await this.setup('app').act({ action: 'timezone.set', id: '', value: zone, made: DEVICE_ZONE_MADE }, current)) !== true)
       return reply({ error: 'unavailable' }, 503);
-    // The phone sends its zone on every app open: the open is an event for the general wake. A failure there never fails the zone.
-    await this.setup('app').appOpened().catch(() => undefined);
     return reply(appDeviceTimezoneResultV1Schema.parse(deviceZoneAnswer(before, zoneState(this.ctx.storage.kv), zone)));
   }
 
@@ -3590,12 +3592,24 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
 
   // The handler owns its retries. A wake the pass armed or deleted replaces or cancels the platform's retry, so a throw is
-  // counted and answered with the next attempt on a capped backoff, no later than one heartbeat away. The retry is the
+  // counted and answered with the next attempt on a capped backoff, no later than ALARM_RETRY_CAP_MS away. The retry is the
   // failing lane's: until it is due, a pass holds that lane and runs the others, whose wakes don't wait for it. The pass at
   // or after it is the retry, which consumes its key, runs that lane first and clears the count once it completes.
   // The work runs as one alarm pass, whose last re-arm is applied once it completes; a failed pass's re-arms are dropped,
   // and the next pass recomputes them from the persisted keys.
   override async alarm(): Promise<void> {
+    // The heartbeat the Cron fallback sweeper (ingress/sweeper.ts) reads to find owners whose alarm died.
+    this.ctx.storage.kv.put(ALARM_HEARTBEAT_KEY, Date.now());
+    if (this.env.ONE_LOOP === '1') await this.output().tick().catch(() => null);
+    if (this.env.ONE_LOOP === '1') this.ctx.waitUntil(this.safetyReads());
+    const beatName = this.ctx.storage.kv.get<string>('do_name');
+    // The central copy for the Cron sweeper (ONE_LOOP only, so an owner object off it makes no request on an idle wake), at most once per ALARM_HEARTBEAT_REPORT_MS (the store throttles the same way), so
+    // a busy owner object does not send one call per alarm pass. A failed beat never fails the alarm.
+    const beatRpc = signedRpc(this.env), reportedAt = this.ctx.storage.kv.get<number>(ALARM_HEARTBEAT_REPORTED_KEY) ?? 0;
+    if (this.env.ONE_LOOP === '1' && beatName && beatRpc && Date.now() - reportedAt >= ALARM_HEARTBEAT_REPORT_MS) {
+      this.ctx.storage.kv.put(ALARM_HEARTBEAT_REPORTED_KEY, Date.now());
+      this.ctx.waitUntil(reportHeartbeat(beatRpc, beatName).catch(() => undefined));
+    }
     const kv = this.ctx.storage.kv, failed = kv.get<AlarmLane>(ALARM_FAILED_LANE_KEY), retryDue = kv.get<number>(ALARM_RETRY_DUE_KEY);
     const held = heldLane(retryDue, failed, Date.now());
     if (!held && retryDue !== undefined) kv.delete(ALARM_RETRY_DUE_KEY);
@@ -3605,12 +3619,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (marking) kv.put(ALARM_PASS_OPEN, true);
     this.passOwed = false;
     // Expo's receipts for pushes sent at least a quarter of an hour ago, beside the pass: a failed read waits for the next one.
-    // Read without the turn runtime, whose build re-arms the heartbeat an idle wake must leave alone.
+    // Read without the turn runtime, whose build re-arms jobs an idle wake must leave alone.
     if (this.appBound()) this.ctx.waitUntil(this.readPushReceipts().catch(() => undefined));
     try {
       const alarmEnd = Date.now() + ALARM_TURN_BUDGET_MS;
       this.passEnd = alarmEnd;
-      try { await alarmPass(this.ctx.storage, async () => { await this.alignHeartbeat(true); await this.alarmWork(held, held ? null : failed ?? null, alarmEnd, resumed); await this.alignHeartbeat(true); }); }
+      try { await alarmPass(this.ctx.storage, () => this.alarmWork(held, held ? null : failed ?? null, alarmEnd, resumed)); }
       finally { this.passEnd = undefined; }
       if (!held) for (const key of [ALARM_FAILURES, ALARM_FAILED_LANE_KEY]) if (kv.get(key) !== undefined) kv.delete(key);
       if (marking && !this.passOwed) kv.delete(ALARM_PASS_OPEN);
@@ -3619,7 +3633,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // keeping either lane would let the two take turns at the floor. That hold lasts one step; its retry runs every lane.
       const thrown = error instanceof AlarmLaneFailure ? error.lane : 'pass', lane = held === null ? thrown : 'pass';
       const streak = (kv.get<number>(ALARM_FAILURES) ?? 0) + 1;
-      const due = Date.now() + alarmRetryDelay(streak, this.ctx.id.toString(), HEARTBEAT_EVERY_MS);
+      const due = Date.now() + alarmRetryDelay(streak, this.ctx.id.toString(), ALARM_RETRY_CAP_MS);
       kv.put(ALARM_FAILURES, streak); kv.put(ALARM_FAILED_LANE_KEY, lane); kv.put(ALARM_RETRY_DUE_KEY, due);
       await armAlarm(this.ctx.storage, due);
       console.error(JSON.stringify({ hop: 'alarm', ok: false, code: 'retry_scheduled', lane, streak }));
@@ -3630,6 +3644,139 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (marking) kv.delete(ALARM_PASS_OPEN);
     }
   }
+  // ONE_LOOP: ingress calls this after it writes an inbox fact. A burst makes one loop_run row a merge window out; the
+  // Scheduler re-arms the shared alarm for it.
+  async loopFactsArrived(): Promise<void> {
+    if (this.env.ONE_LOOP !== '1') return;
+    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived();
+  }
+  // ONE_LOOP: the inbox every writer appends to. Each new fact (never a duplicate) wakes the loop through its merge window.
+  private loopInbox() { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived()); })); }
+  // ONE_LOOP: the batch the ingress consumer and backfill deliver; returns how many were new.
+  async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
+    if (this.env.ONE_LOOP !== '1') return 0;
+    const inbox = this.loopInbox();
+    const added = inputs.reduce((count, input) => count + (inbox.append(input).state === 'inserted' ? 1 : 0), 0);
+    if (inputs.some(input => input.dedupe_key === HEALTH_HISTORY_FINISHED)) await this.startHealthIntake();
+    return added;
+  }
+  // ONE_LOOP: the first read of the owner's health history (onboarding/health-intake.ts), once, when the history upload is
+  // done or skipped and the owner lets a model read their health.
+  private async startHealthIntake(): Promise<void> {
+    const storage = this.ctx.storage, memory = claimStore(storage.sql);
+    const made = storage.transactionSync(() => startHealthIntake({ book: this.jobs(), now: Date.now, surface: 'app', held: heldTopicsOf(memory),
+      readable: () => healthModelUse(storage.kv, Date.now()).readable,
+      started: () => storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, markStarted: at => storage.kv.put(HEALTH_INTAKE_STARTED_KEY, at) }));
+    console.log(JSON.stringify({ hop: 'health_intake_start', ok: true, code: made.code }));
+    if (made.code === 'enqueued') await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
+  }
+  // The health model-use consent (the consent ledger's health row, contract app/contacts-location.ts), copied here whenever
+  // the ledger answers so the run inventory can read it without a round trip.
+  async setHealthModelUse(on: boolean): Promise<void> { setHealthModelUse(this.ctx.storage.kv, on); }
+  // ONE_LOOP: the slow mail and calendar safety reads (ingress/safety-reads.ts) for every connected account.
+  private async safetyReads(): Promise<void> {
+    const kv = this.ctx.storage.kv, doName = kv.get<string>('do_name'), accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).filter(account => account.refresh_token).map(account => account.id);
+    if (doName) await safetyReads({ kv, doName, accounts, now: Date.now(), append: messages => this.appendIngress(messages) });
+  }
+  // Health storage consent withdrawn for a cloud provider: disconnect it (revoke its tokens) so nothing more is pulled. Its
+  // sync already refuses on the missing consent; a source with no provider here is a no-op.
+  async providerConsentWithdrawn(source: string): Promise<'disconnected' | 'not_a_provider'> {
+    if (source !== 'whoop') return 'not_a_provider';
+    await this.providerOwner().disconnect();
+    return 'disconnected';
+  }
+  // The erased-owner check the dead-letter consumer makes before keeping anything for this owner.
+  async holdsOwner(): Promise<boolean> { return Boolean(this.ctx.storage.kv.get<string>('do_name')); }
+  // The Cron sweeper's poke for an owner whose heartbeat went stale: an alarm that died is armed to fire now, and that
+  // pass recomputes every lane's next wake from the persisted keys. An erased or never-set-up owner object stays empty.
+  async ensureAlarm(): Promise<'armed' | 'already' | 'no_owner'> {
+    if (!this.ctx.storage.kv.get<string>('do_name')) return 'no_owner';
+    if (await this.ctx.storage.getAlarm() !== null) return 'already';
+    await armAlarm(this.ctx.storage, Date.now() + 250);
+    return 'armed';
+  }
+  // The ingress consumer's delivery (ingress/convert.ts). Messages for an erased owner (storage wiped, so no do_name) are
+  // dropped, which acks them: queue messages in flight cannot be deleted.
+  async appendIngress(messages: readonly IngressMessage[]): Promise<Readonly<{ state: 'refused'; reason: 'erased'; dropped: number }> | Readonly<{ state: 'applied'; facts: number; handed: number; skipped: number }>> {
+    if (!this.ctx.storage.kv.get<string>('do_name')) return { state: 'refused', reason: 'erased', dropped: messages.length };
+    const kv = this.ctx.storage.kv, google = this.setup(this.taskChannel()).ingressGoogle;
+    type Cursor = NonNullable<ReturnType<MailCursorBook['get']>>;
+    const cursors = kv.get<Record<string, Cursor>>('inbox_mail_cursors_v1') ?? {};
+    const tokens = kv.get<Record<string, string>>('inbox_calendar_tokens_v1') ?? {}, calendarReads = kv.get<Record<string, number>>('inbox_calendar_reads_v1') ?? {};
+    // A new calendar fact also reaches the owner's-edit check on Waldo's blocks and today's score recompute.
+    const inbox = this.loopInbox(), changed: Extract<InboxFactInput['body'], { kind: 'calendar' }>[] = [];
+    const outcome = await applyIngress(messages, {
+      inbox: { ...inbox, append: input => { const added = inbox.append(input); if (added.state === 'inserted' && input.body.kind === 'calendar') changed.push(input.body); return added; } },
+      google,
+      mailCursors: { get: account => cursors[account] ?? null, set: (account, cursor) => { cursors[account] = cursor; kv.put('inbox_mail_cursors_v1', cursors); } },
+      calendarTokens: { get: (account, calendar) => tokens[`${account}|${calendar}`] ?? null, set: (account, calendar, token) => { tokens[`${account}|${calendar}`] = token; kv.put('inbox_calendar_tokens_v1', tokens); },
+        readAt: (account, calendar) => calendarReads[`${account}|${calendar}`] ?? null, markRead: (account, calendar, at) => { calendarReads[`${account}|${calendar}`] = at; kv.put('inbox_calendar_reads_v1', calendarReads); } },
+      mailBaseline: async connection => {
+        const client = await google(connection);
+        if (!client?.mailDelta) throw new Error('no mail access for this connection');
+        const delta = await client.mailDelta(null, 1);
+        if (!('history_id' in delta)) throw new Error('mail baseline unavailable');
+        return delta.history_id;
+      },
+      calendarFrom: () => Date.now() - 15 * 86_400_000,
+      calendarChannel: (channel, number) => calendarChannelsBook(kv).admit(channel, 'exists', number),
+      calendarPolled: (account, calendar) => pollWanted(kv, account, calendar, Date.now()),
+      // The same admissions the direct paths use. A refusal the owner object would answer 4xx is final (acked); anything
+      // it could not take for now (5xx, capacity) throws, so the queue retries it.
+      admitWhatsApp: async input => {
+        const headers: Record<string, string> = { 'x-waldo-whatsapp-subject': input.subject, 'x-waldo-origin': input.origin, 'x-waldo-do-name': kv.get<string>('do_name') ?? '' };
+        if (input.timezone) headers['x-waldo-timezone'] = input.timezone;
+        const body = JSON.stringify(input.value);
+        const admitted = await this.whatsappAdmit(new Request('https://telegram-owner/whatsapp-admit', { method: 'POST', body, headers }), body);
+        if (admitted.status >= 500) throw new Error(`whatsapp admission unavailable (${admitted.status})`);
+      },
+      admitIMessageTurn: async handoff => {
+        if (await this.admitIMessageTurn(handoff as unknown as IMessageTurnHandoff) === 'capacity') throw new Error('iMessage admission at capacity');
+      },
+      admitAgentMail: async delivery => {
+        const { raw_b64, ...rest } = delivery as Record<string, unknown> & { raw_b64?: unknown };
+        if (typeof raw_b64 !== 'string') return;
+        await this.admitAgentMail(kv.get<string>('do_name') ?? '', { ...(rest as Omit<AgentMailDelivery, 'raw'>), raw: fromBase64(raw_b64) });
+      },
+      healthSamples: notice => this.setup('app').healthSamples(notice.cause, notice.woke, notice.workout),
+    });
+    if (changed.length) await this.setup(this.taskChannel()).calendarFactsLanded(changed);
+    return { state: 'applied', ...outcome };
+  }
+  // An answered owner question resumes whoever asked it (decision 20): a task continues its own run with the answer as the
+  // owner's steer, queued now if it waited; a loop run's answer is already in told-today and wakes the loop.
+  async answerWaiter(waiter: Readonly<{ kind: 'task'; jobId: string } | { kind: 'run'; runId: string }>, questionId: string, answer: string): Promise<'resumed' | 'steered' | 'closed' | 'woke'> {
+    if (waiter.kind === 'run') { await this.loopFactsArrived(); return 'woke'; }
+    const state = this.jobs().answered(waiter.jobId, questionId, answer);
+    if (state === 'resumed') await armTaskJobsWake(this.ctx.storage, Date.now());
+    return state;
+  }
+  // The owner's edit from "What Waldo knows", applied at once as the owner's entry (memory/owner-edits.ts); the caller still
+  // tells the loop, so the next run reads it.
+  async applyKnowsEdit(edit: OwnerKnowsEdit): Promise<OwnerEditOutcome> {
+    ensureSchema(this.ctx.storage);
+    const outcome = applyOwnerKnowsEdit(claimStore(this.ctx.storage.sql, work => this.ctx.storage.transactionSync(work)), edit, new Date().toISOString());
+    return outcome;
+  }
+  // The first report (output/first-report.ts) is taken once, at the end of the first loop run that started after every source
+  // started for this owner finished, or after the 24-hour backstop with what exists (onboarding/report-gate.ts).
+  private firstReportAfter(runStartedAt: number): void {
+    const sql = this.ctx.storage.sql, kv = this.ctx.storage.kv, memory = claimStore(sql), now = Date.now(), oldest = sql.exec<{ at: string | null }>('SELECT MIN(created_at) AS at FROM claims').one().at;
+    const gate = firstReportGate({ setupAt: kv.get<number>(SETUP_DONE_AT_KEY) ?? null, oldestMemoryAt: oldest ? Date.parse(oldest) : null, backfillStarted: kv.get<number>(BACKFILL_STARTED_KEY) !== undefined,
+      sharesHealth: healthModelUse(kv, now).readable, progress: onboardingProgress(inboxStore(sql, Date.now)), intakePending: healthIntakePending(this.jobs(), kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null),
+      lastFinishedAt: sql.exec<{ at: number | null }>("SELECT MAX(occurred_at) AS at FROM inbox_facts WHERE kind = 'onboarding' AND json_extract(body, '$.event') = 'finished'").one().at, runStartedAt, now });
+    if (gate.kind === 'take' && firstReport(sql).take([...memory.claims(), ...memory.claims('promoted')], now) && gate.missing.length)
+      toldToday(sql).recordWaldo({ id: 'first-report', at: now, surface: null, kind: 'did', text: 'Wrote your first report with what had arrived after a day', reason: `still missing: ${gate.missing.join(', ')}` });
+  }
+  // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
+  async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
+    return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
+  }
+  async backfillCalendarPage(account: string, from: number, to: number, pageToken?: string): Promise<BackfillPage<CalendarBackfillItem>> {
+    return this.setup(this.taskChannel()).backfill.calendarPage(account, from, to, pageToken);
+  }
+  // ONE_LOOP: an owner's message fences a wake in flight; mail and health facts never do.
+  private fenceWakeForOwner(): void { if (this.env.ONE_LOOP === '1') runLease(this.ctx.storage.sql, Date.now).fenceForOwner(); }
   // Set by a pass whose directory could not answer: the pass mark stays, so its retry wake runs in full.
   private passOwed = false;
   private async alarmWork(held: AlarmLane | null = null, retrying: AlarmLane | null = null, alarmEnd?: number, resumed = false): Promise<void> {
@@ -3651,7 +3798,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await lane('app', () => this.drainApp(alarmEnd));
       await lane('imessage', () => this.drainIMessage(alarmEnd));
       await lane('compaction', () => this.compactDue(passStart, alarmEnd));
-      if (await this.nothingDue(retrying, resumed)) { console.log(JSON.stringify({ hop: 'alarm', ok: true, code: 'nothing_due' })); await this.rearmEveryWake(); return; }
+      if (await this.nothingDue(retrying, resumed)) { if (this.env.ONE_LOOP !== '1') console.log(JSON.stringify({ hop: 'alarm', ok: true, code: 'nothing_due' })); await this.rearmEveryWake(); return; }
       // Directory-backed owner alarms require the same physical binding as owner ingress.
       // Keep retained work and transport recovery wakes; do not boot provider work on an orphan.
       // An owner with no Telegram link runs on the app when the directory still admits their account, and an owner whose only
@@ -3708,7 +3855,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         }
       }
       const appWithTelegramCopy = this.appWithTelegramCopy(channel);
-      const { scheduler, fire, beat, nightly, briefs, healthTrigger, interventionReview, announcementPass, watches, cards, fireOrder, noticeFailures, ready, log, finalOutbox, settleFinal, runs } = this.setup(channel);
+      const { scheduler, fire, desk, nightly, healthTrigger, announcementPass, watches, cards, fireOrder, noticeFailures, ready, log, finalOutbox, settleFinal, runs, oneLoop, spendStop } = this.setup(channel);
       await ready;
       // The release's boot work ran with `ready`; a pass that stopped before it (a directory retry) leaves the release unmarked.
       if (this.env.NEXT_DUE_ALARM === '1') this.ctx.storage.kv.put(ALARM_FULL_RELEASE, this.env.WALDO_RELEASE ?? 'unknown');
@@ -3717,7 +3864,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (this.env.WHATS_NEW === '1' && this.ctx.storage.kv.get<string>(ANNOUNCEMENTS_CHECKED_KEY) !== announcementPassKey(this.env.WALDO_RELEASE, Date.now())
         && (this.ctx.storage.kv.get<number>(ANNOUNCEMENTS_RETRY_KEY) ?? 0) <= Date.now())
         void this.serial(() => announcementPass()).catch(error => {
-          // Whatever stopped the pass (the model, the outbox, a read), it is tried again in an hour, not on every wake.
+          // Whatever stopped the pass (a read, the inbox), it is tried again in an hour, not on every wake.
           this.ctx.storage.kv.put(ANNOUNCEMENTS_RETRY_KEY, Date.now() + ANNOUNCEMENTS_RETRY_MS);
           log({ trace: 'announcements', hop: 'announcements', ms: 0, ok: false, error: errorClass(error) });
         });
@@ -3730,6 +3877,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await lane('mac', () => this.drainMacDeliveries(appWithTelegramCopy ? 'app' : channel));
       await lane('mail', () => this.drainAgentMail(appWithTelegramCopy ? 'app' : channel, alarmEnd));
       await lane('jobs', () => this.drainJobs(channel, alarmEnd));
+      // ONE_LOOP: the day's baseline is seeded into the schedule; its loop_run rows run with the owner's other scheduled jobs.
+      // Like them, it waits for a confirmed zone: the baseline is wall-clock time there.
+      if (oneLoop && !(this.appBound() && !this.zoneSettled())) await lane('schedule', () => oneLoop.seed());
       // Results the iMessage outbox already holds, including hand-offs that aged out there, reach the records waiting on them.
       observeIMessageReports(this.ctx.storage, this.ctx.storage.kv.get<string>('imessage_subject'), Date.now());
       await lane('transport', () => finalOutbox.maintain());
@@ -3787,7 +3937,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (this.whatsappBound() && whatsappSubject) routes.unshift(this.outboxRoute('whatsapp', answersOwnerIn(whatsappSubject)));
         else if (this.appBound()) routes.push(this.linkingAppRows(this.outboxRoute('app', record => record.answersOwner === true && record.ownerSubject === whatsappSubject)));
         const settled = copies.length ? this.copiedFollowups(settleFinal, copies) : settleFinal;
-        try { await lane('transport', () => finalOutbox.drain({ ...routedDelivery(routes), settled })); } finally { await scheduler.rearm(); }
+        const delivery = routedDelivery(routes);
+        // ONE_LOOP: a message Waldo starts waits while the loop's breaker is tripped; answers to the owner go as before.
+        const fenced = this.env.ONE_LOOP !== '1' ? delivery : { ...delivery, defer: breakerDeferral(delivery.defer, breakerOrPause(runLease(this.ctx.storage.sql, Date.now), ownerPause(this.ctx.storage.kv)), waldoFirst, Date.now) };
+        try { await lane('transport', () => finalOutbox.drain({ ...fenced, settled })); } finally { await scheduler.rearm(); }
         return;
       }
       await lane('schedule', async () => {
@@ -3797,9 +3950,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         // Telegram keeps it only for an owner with no app binding. On a directory-backed deploy every scheduled pass runs as the
         // owner the directory admits; a refusal holds the whole pass, never falling back to Telegram or the fixture owner: a
         // revoked account runs nothing, and an outage asks again without spending attempts.
-        let executors = { reminder: fire, heartbeat: beat, dreaming: nightly, pre_activity_spot: briefs, brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), interventionReview) };
+        // Kinds the one loop replaced: a row an older release left is deleted when due, with its open machine jobs.
+        const retired = (...kinds: MachineJob[]) => retiredScheduleKind({ cancel: id => scheduler.cancel(id), log, alsoDrop: () => { for (const job of kinds) for (const id of this.jobs().cancelMachine(job)) this.tasks.cancelled(id); } });
+        let executors = { reminder: fire, heartbeat: retired('heartbeat'), dreaming: nightly, pre_activity_spot: retired('meeting_prep', 'update_sweep'), brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), retired('intervention')),
+          ...(oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await oneLoop.run(entry.payload_refs.id ?? ''); } } : {}),
+          ...(this.env.ONE_LOOP === '1' ? { app_sync_push: async () => { await this.output().flushPush(); } } : {}) };
         // A paused job's notice goes out from the runtime that ran the jobs, so it lands where their messages do.
-        let notices = noticeFailures;
+        let notices = noticeFailures, grants = desk;
         if (consoleAuth(this.env)) {
           const owner = await this.scheduledOwner();
           if (owner.kind !== 'admitted') {
@@ -3809,38 +3966,45 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           }
           const app = await this.appRunsOwnerJobs(channel, owner);
           if (app) {
-            executors = { ...executors, reminder: app.fire, heartbeat: app.beat, pre_activity_spot: app.briefs, brief: app.cards, standing_order: app.fireOrder, patrol: patrolOf(recordedRun(app.runs, 'health_trigger', HEALTH_TRIGGER_RUN, app.healthTrigger), app.interventionReview) };
-            notices = app.noticeFailures;
+            executors = { ...executors, reminder: app.fire, brief: app.cards, standing_order: app.fireOrder, patrol: patrolOf(recordedRun(app.runs, 'health_trigger', HEALTH_TRIGGER_RUN, app.healthTrigger), retired('intervention')),
+              ...(app.oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await app.oneLoop!.run(entry.payload_refs.id ?? ''); } } : {}) };
+            notices = app.noticeFailures; grants = app.desk;
           }
+        }
+        // ONE_LOOP: the loop book owns Waldo's own timed runs (the Brief, Check-in, Close and every follow-up), so the old
+        // proactive kinds stand down and only one brain reaches out. The owner's own reminders and standing orders still fire.
+        if (this.env.ONE_LOOP === '1') {
+          const heldForLoop = async (entry: ScheduleEntry) => { log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'schedule_entry', ms: 0, ok: true, code: 'held_one_loop', detail: 'held_one_loop' }); };
+          executors = { ...executors, brief: heldForLoop, patrol: patrolOf(heldForLoop, retired('intervention')) };
         }
         // Watch upkeep reaches no responder, so it runs beside the owner jobs, not as one.
         const jobs = { ...Object.fromEntries(Object.entries(executors).map(([kind, run]) =>
-          [kind, (entry: ScheduleEntry) => this.asOwnerJob(kind as OwnerJob, `${entry.id}:${entry.occurrence_at}`, () => run(entry))])) as typeof executors, watch_upkeep: watches, provider_sync: async (entry: ScheduleEntry) => { if (entry.id === HEALTH_RECOMPUTE_ID) await this.setup('app').healthRecompute(); else await this.providerOwner().sync(); }, connect_poll: async (entry: ScheduleEntry) => { if (entry.payload_refs.id) await this.pollAppConnect(entry.payload_refs.id); }, forget_purge: async () => { await this.forgetPurgeJob().run(); } };
+          [kind, (entry: ScheduleEntry) => kind !== 'loop_run' && spendStop(kind) ? Promise.resolve() : this.asOwnerJob(kind as OwnerJob, `${entry.id}:${entry.occurrence_at}`, () => run(entry))])) as typeof executors, watch_upkeep: watches, provider_sync: async (entry: ScheduleEntry) => { if (entry.id === HEALTH_RECOMPUTE_ID) await this.setup('app').healthRecompute(); else await this.providerOwner().sync(); }, connect_poll: async (entry: ScheduleEntry) => { if (entry.payload_refs.id) await this.pollAppConnect(entry.payload_refs.id); }, forget_purge: async () => { await this.forgetPurgeJob().run(); } };
         const started = Date.now();
         let fired: readonly ScheduleEntry[];
         try {
-          // An app owner's jobs wait for a confirmed zone. The event-brief sweep, which a Telegram runtime build can arm, is
-          // cancelled instead of held, so it does not wake every ten minutes; confirming the zone arms it again.
-          const held = (kind: ScheduleKind): ScheduleHold => channel !== 'app' || this.zoneSettled() ? false : kind === 'event_briefs' ? 'drop' : 'hold';
+          // An app owner's jobs wait for a confirmed zone.
+          const held = (kind: ScheduleKind): ScheduleHold => channel !== 'app' || this.zoneSettled() ? false : 'hold';
           const onHeld = (kind: ScheduleKind, outcome: 'hold' | 'drop') => {
             const code = `${kind}_timezone_unconfirmed`;
             log({ trace: `alarm:${started}`, hop: outcome === 'drop' ? 'scheduled_drop' : 'scheduled_hold', ms: 0, ok: true, code, detail: code });
           };
           // Each job starts only with time for its turn left in this alarm; the rest stay due for a fresh one.
-          fired = await scheduler.dispatchDue(recordingFailures(gateScheduleExecutors(jobs, schedulePreferences(this.ctx.storage.sql, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now })), scheduler, held, onHeld, this.sweepCarriesUpdates()), this.ctx.storage.kv, Date.now),
+          fired = await scheduler.dispatchDue(recordingFailures(gateScheduleExecutors(jobs, schedulePreferences(this.ctx.storage.sql, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now })), scheduler, held, onHeld), this.ctx.storage.kv, Date.now),
             () => this.machineRoom(alarmEnd));
         } catch (error) {
           // A dispatch throw used to leave no trace at all - the wake was invisible in Langfuse.
           log({ trace: `alarm:${started}`, hop: 'machine_turn', ms: Date.now() - started, ok: false, error: String(error), detail: 'dispatch' });
           throw error;
         }
-        const judgeWake = this.ctx.storage.kv.get<number>(UPDATE_JUDGE_WAKE_KEY);
-        if (judgeWake !== undefined) { this.ctx.storage.kv.delete(UPDATE_JUDGE_WAKE_KEY); await scheduler.pullForward(BRIEF_SWEEP_ID, judgeWake); }
         for (const entry of fired) {
           const late = started - entry.due_at;
           if (late > LATE_FIRE_MS) log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'late_fire', ms: late, ok: false, error: `${entry.kind} fired ${Math.round(late / 60_000)} min late` });
         }
         await notices();
+        // An owner who never opens the approvals list still has a granted change of unknown outcome settled.
+        const nextSettle = await grants.settleUnknownGrants().catch(() => { log({ trace: `alarm:${started}`, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }); return null; });
+        if (nextSettle === null) this.ctx.storage.kv.delete(GRANT_SETTLE_DUE_KEY); else this.ctx.storage.kv.put(GRANT_SETTLE_DUE_KEY, nextSettle);
       });
     });
     if (!entered) await this.rearmWithSchedule();
@@ -3859,20 +4023,21 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         && r.doName === (this.ctx.storage.kv.get<string>('do_name') ?? '')
         && this.ctx.storage.kv.get<boolean>(`${surface}_unlinked`) !== true
         && (!r.mailFollowup || (loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity().volume !== 'low' && loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).reviewEligible(r.mailFollowup, this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')))
-        && (!r.calendarPrep || await runtime.calendarPrepCurrent(r.calendarPrep))
-        && (!r.announcement || await runtime.announcementsCurrent(r.announcement.ids))
+        // Retired meeting prep and capability news an older release queued are not sent: announcements reach the loop as facts.
+        && !r.calendarPrep && !r.announcement
         && (!r.healthNotice || await healthNoticeCurrent({ now: Date.now(), timezone: this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC',
           enabled: () => schedulePreferences(this.ctx.storage.sql, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now })).enabled('health_proposals'),
           readHealth: async () => { const rpc = signedRpc(this.env), doName = this.ctx.storage.kv.get<string>('do_name'); return rpc && doName ? rpc('health_context_read', `healthctx.read.${doName}`, { p_do_name: doName }) : null; } }))
         && (!r.scheduleNotice || failurePauseHolds(this.ctx.storage.sql, r.scheduleNotice))
         // Cancelling a reminder deletes its note, so a check-back queued before the cancel never goes out.
         && (!r.reminder || this.ctx.storage.sql.exec('SELECT 1 FROM reminder_notes WHERE id = ?', r.reminder.id).toArray().length > 0)
-        && heartbeatEligible(r, this.ctx.storage.sql, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC', Date.now()),
+        // A check-back an older release queued is never sent: the heartbeat that wrote it is retired.
+        && !r.heartbeat,
       defer: async r => {
         // A copy for WhatsApp keeps the owner's quiet hours as well: it may have waited for the window past the end of the source's own check.
         // So does news of a new capability, which may have waited for the window as long as three days.
         if ((r.scheduleNotice || r.announcement || r.id.startsWith(WHATSAPP_COPY_PREFIX)) && isQuiet(loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity(), Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')) return Date.now() + 10 * 60_000;
-        return (r.mailFollowup || r.calendarPrep) && ((r.mailFollowup && !proactiveEnabled(this.env.MAIL_SOURCE_FOLLOWUPS, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity())) || (r.calendarPrep && !proactiveEnabled(this.env.CALENDAR_GROUNDED_PREP, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity())) || loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity().volume === 'low' || isQuiet(loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity(), Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')) ? Date.now() + 10 * 60_000 : null;
+        return r.mailFollowup && (!proactiveEnabled(this.env.MAIL_SOURCE_FOLLOWUPS, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity()) || loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity().volume === 'low' || isQuiet(loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity(), Date.now(), this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')) ? Date.now() + 10 * 60_000 : null;
       },
       send: (payload, record) => runtime.call('sendMessage', { ...payload, [APP_NO_PUSH]: true, [APP_OUTBOX_RECORD]: true, ...(record.appThread ? { [APP_THREAD]: record.appThread } : {}) }),
     };
@@ -3933,7 +4098,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async admitAgentMail(doName: string, delivery: AgentMailDelivery): Promise<AgentMailAdmission | 'not_routed'> {
     if (!this.env.OWNER_DO || this.env.OWNER_DO.idFromName(doName).toString() !== this.ctx.id.toString()) return 'not_routed';
     const admitted = await agentMailInbox(this.ctx.storage).admit(delivery);
-    if (admitted === 'admitted') await this.rearmEveryWake();
+    if (admitted === 'admitted') {
+      await this.rearmEveryWake();
+      // ONE_LOOP: the brain also sees the message as an inbox fact; its body stays with the agent-mail store, read by tool.
+      if (this.env.ONE_LOOP === '1') {
+        const head = await PostalMime.parse(delivery.raw).catch(() => null);
+        this.loopInbox().append(inboundEmailFact({ handle: delivery.handle, messageId: delivery.messageId, from: delivery.from.join(', '), subject: head?.subject ?? '',
+          firstLines: (head?.text ?? '').trim().split('\n').slice(0, 3).join(' '), receivedAt: Date.now(), traceId: crypto.randomUUID().replaceAll('-', '') }));
+      }
+    }
     return admitted;
   }
   private readonly agentMailAttempts = new Set<string>();
@@ -4024,9 +4197,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // An owner linked on Telegram who also uses the app has their proactive work delivered in the app with a plain Telegram
   // copy: scheduled jobs, task jobs, the delivery outbox's app route and Mac reports all follow this one decision.
-  // SEPARATE_TOGGLES: each owner-facing toggle gates only what its label says. Update cards answer to volume, quiet hours and
-  // the owner's limits, not to notes before events or nudges on things left open, so the brief sweep runs for them too.
-  private sweepCarriesUpdates(): boolean { return this.env.SEPARATE_TOGGLES === '1'; }
 
   private appWithTelegramCopy(channel: ChannelKind): boolean {
     return channel === 'telegram' && consoleAuth(this.env) !== null && this.appBound();
@@ -4148,8 +4318,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return runtime.owner>0 && kv.get<string>(`${channel}_subject`)===String(runtime.owner) && kv.get<boolean>(`${channel}_unlinked`)!==true;
   }
 
-  // The owner's one welcome build: started by setup, and taken up again by a constellation read when a run was cut short.
-  private welcomeRun: Promise<void> | null = null;
   // A rating's Langfuse calls run one change at a time, so a delete never reaches Langfuse before the score it deletes.
   private ratingScores: Promise<void> = Promise.resolve();
   private scoreRating(change: RatingScoreChange): void {
@@ -4159,17 +4327,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       .then((result) => { if (result) console.log(JSON.stringify({ hop: 'rating_score', ok: result.ok, code: result.code })); }, () => undefined);
     this.ctx.waitUntil(this.ratingScores);
   }
-  // Answers sent, or readings landed, while a run is in flight are caught when it ends: one more run takes them up together.
+  // The first constellation is the first ordinary loop run, started once the core set is answered; every later answer or
+  // batch wakes another run through the merge window.
   private continueWelcome(runtime: OwnerRuntime): void {
-    if (this.welcomeRun) return;
-    runtime.welcome.refine();
-    if (!runtime.welcome.wanted()) return;
-    this.welcomeRun = runtime.welcome.run().catch(() => { console.error(JSON.stringify({ hop: 'welcome', ok: false })); })
-      .finally(() => {
-        this.welcomeRun = null;
-        try { if (runtime.welcome.refine() || runtime.welcome.recheckDue()) this.continueWelcome(runtime); } catch { console.error(JSON.stringify({ hop: 'welcome_refine', ok: false })); }
-      });
-    this.ctx.waitUntil(this.welcomeRun);
+    this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
+  }
+  private async onboardingRun(runtime: OwnerRuntime, finished = false): Promise<void> {
+    const memory = claimStore(this.ctx.storage.sql), book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
+    await onboardingArrived(book, [...memory.claims(), ...memory.claims('promoted')], runtime.onboardingGoal(), Date.now(), finished);
   }
   // A fixed one-minute window per owner DO: 90 console reads, 20 console actions.
   private consoleRateLimited(kind: 'read' | 'action'): Response | null {
@@ -4221,8 +4386,36 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     this.browserQueue = new Promise<void>(resolve => { erased = resolve; });
     return this.channelSerial(async () => {
       await before;
-      try { await this.ctx.storage.deleteAll(); } finally { erased(); }
+      try { await this.eraseOutsideStorage(); await this.ctx.storage.deleteAll(); } finally { erased(); }
     });
+  }
+  // What the owner object holds outside its own storage: spilled ingress payloads and dead letters in ARTIFACTS, and
+  // running backfill Workflow instances. Supabase rows go with the caller's owner deletion (they cascade from
+  // waldo.owners), so that store is not erased again here. A store that fails is logged and the erase goes on.
+  private async eraseOutsideStorage(): Promise<void> {
+    const doName = this.ctx.storage.kv.get<string>('do_name');
+    if (!doName) return;
+    const bucket = this.env.ARTIFACTS, backfill = (this.env as { BACKFILL?: { get(id: string): Promise<{ terminate(): Promise<void> }> } }).BACKFILL;
+    const accounts = ((await this.ctx.storage.get<GoogleAccount[]>('google:accounts')) ?? []).map(account => account.id);
+    const outcome = await eraseOwnerEverywhere({
+      doName,
+      inbox: inboxStore(this.ctx.storage.sql),
+      events: eventLog(this.ctx.storage.sql),
+      r2: {
+        list: async (prefix, cursor) => {
+          if (!bucket) return { keys: [] };
+          const page = await bucket.list({ prefix, ...(cursor ? { cursor } : {}) });
+          return { keys: page.objects.map(object => object.key), ...(page.truncated ? { cursor: page.cursor } : {}) };
+        },
+        delete: async keys => { if (bucket) await bucket.delete([...keys]); },
+      },
+      supabase: async () => undefined,
+      workflows: {
+        ids: async () => backfill ? Promise.all(accounts.flatMap(account => (['mail', 'calendar'] as const).map(kind => backfillInstanceId({ do_name: doName, account, kind })))) : [],
+        terminate: async id => { await (await backfill!.get(id)).terminate(); },
+      },
+    });
+    console.log(JSON.stringify({ hop: 'owner_erase_outside', ...outcome }));
   }
   private channelSerial<T>(work: () => Promise<T>): Promise<T> {
     const run = this.channelQueue.then(work);
@@ -4386,7 +4579,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
 
   private async runHarness(command: NonNullable<ReturnType<typeof parseHarnessCommand>>, updateId: number, channel: ChannelKind): Promise<string> {
-    const { traces, timezone, cards, briefs, nightly, updateCheck } = this.setup(this.surfaceRouting() ? channel : 'telegram');
+    const { traces, timezone, cards, nightly } = this.setup(this.surfaceRouting() ? channel : 'telegram');
     if (command.kind === 'trace') return traces.recent(timezone, command.filter);
     if (command.kind === 'e2e') return traces.checklist(timezone);
     if (command.kind === 'usage') return traces.usage();
@@ -4404,9 +4597,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const entry = { id: command.target, occurrence_at: now, due_at: now, attempts: 0, payload_refs: {} } as unknown as ScheduleEntry;
     try {
       // A harness fire runs the same job the schedule would, as the same owner.
-      if (command.target === 'fetch') await this.asOwnerJob('heartbeat', trace, () => updateCheck(trace));
-      else if (command.target === 'briefs') await this.asOwnerJob('pre_activity_spot', trace, () => briefs(entry));
-      else if (command.target === 'nightly') await this.asOwnerJob('dreaming', trace, () => nightly(entry));
+      if (command.target === 'nightly') await this.asOwnerJob('dreaming', trace, () => nightly(entry));
       else await this.asOwnerJob('brief', trace, () => cards(entry));
     } catch (error) {
       console.error(JSON.stringify({ hop: 'harness_fire', ok: false, target: command.target, error_class: errorClass(error) }));
@@ -4470,7 +4661,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
 
   private setup(channel: ChannelKind): OwnerRuntime {
     const { TELEGRAM_BOT_TOKEN: token, OPENAI_API_KEY: key } = this.env;
-    const sweepCarriesUpdates = this.sweepCarriesUpdates();
     const identity = this.ctx.storage.kv;
     const currentOwner = channel === 'whatsapp' || nativeSurface(channel)
       ? Number(identity.get<string>(`${channel}_subject`) ?? '0') || 0
@@ -4501,15 +4691,17 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const deps = productionDeps();
     const traces = traceBook(this.ctx.storage.sql);
     const captureText = resolveCaptureText(this.env);
-    const costs = costRollupEnabled(this.env) ? costRollup({
-      kv: identity, call: signedRpc(this.env), doName: identity.get<string>('do_name') ?? null, newId: () => crypto.randomUUID(),
+    // Spend is always counted (the monthly stop reads it); only the sync to the Supabase ledger waits on WALDO_COST_LEDGER_SYNC.
+    const costs = costRollup({
+      kv: identity, call: costRollupEnabled(this.env) ? signedRpc(this.env) : null, doName: identity.get<string>('do_name') ?? null, newId: () => crypto.randomUUID(),
       onError: (error) => {
         const failed: TurnLogEntry = gateTraceEntry({ trace: `cost:${channel}`, hop: 'cost_ledger', ms: 0, ok: false, error: String(error), code: 'sync_failed' }, captureText);
         console.log(JSON.stringify(failed));
         traces.record(failed, deps.now());
       },
-    }) : null;
+    });
     const turnReceiptUrls = new Map<string, Set<string>>();
+    const composerPhases = new Map<string, Record<string, number>>();
     const log = (entry: TurnLogEntry) => {
       // A progress note may name the steps the running iMessage turn has taken: their tool names, nothing they returned.
       const step = this.iMessageProgress && entry.trace === ownerTurnTrace('imessage', this.activeIMessage?.updateId ?? -1) ? toolNameSchema.safeParse(/^(?:subagent_)?tool_(.+)$/.exec(entry.hop)?.[1]) : undefined;
@@ -4528,8 +4720,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         channel === 'telegram' ? identity.get<InboxRecord[]>(OWNER_INBOX_KEY) ?? [] : [],
         identity.get<string>('do_name') ?? '', String(owner)), captureText);
       traces.record(enriched, deps.now());
-      console.log(JSON.stringify({ ...enriched, text: undefined }));
-      if (costs?.record(enriched, deps.now())) this.ctx.waitUntil(costs.flush());
+      const shown = consoleEntry(enriched, composerPhases, this.env.ONE_LOOP === '1');
+      if (shown) console.log(JSON.stringify({ ...shown, text: undefined }));
+      if (costs.record(enriched, deps.now())) this.ctx.waitUntil(costs.flush());
       if (exportTurn) this.ctx.waitUntil(exportTurn(enriched).catch((error: unknown) => {
         const note = String(error);
         const failed: TurnLogEntry = gateTraceEntry({ trace: enriched.trace, hop: 'otlp_export', ms: 0, ok: false, error: note, code: 'export_failed', owner: enriched.owner,
@@ -4559,7 +4752,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const book = reminderBook(this.ctx.storage.sql, scheduler, clock, () => deps.newRunId().slice(0, 8));
     const meds = this.env.MEDICATIONS === '1'
       ? medicationBook(this.ctx.storage.sql, scheduler, clock, (operation, payload) => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', operation, payload))
-      : null;
+      : null, medicineLabels = meds ? async () => ((await meds.list()) ?? []).map(med => med.name) : undefined;
     const healthLogs = healthLogBook(signedRpc(this.env), identity.get<string>('do_name') ?? null, nativeSurface(channel) ? 'console' : channel as 'telegram' | 'whatsapp', clock, (error) =>
       log({ trace: `health:${channel}`, hop: 'health_log', ms: 0, ok: false, error: String(error) }),
     );
@@ -4714,7 +4907,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       }
       if (intent.service === 'google' && intent.reason === 'reauth_needed') {
         // A dead grant earns one reconnect notice per failure episode. The episode record owns
-        // dedupe, so sweeps (brief, update cards) never re-offer while the grant stays broken.
+        // dedupe, so later passes never re-offer while the grant stays broken.
         const noticed = (await storage.get<Record<string, number>>('google:reauth-noticed')) ?? {};
         if (Object.keys(noticed).length > 0) {
           log({ trace: 'connect:offer', hop: 'connect_offer', ms: 0, ok: true, detail: `${key} reconnect notice outstanding` });
@@ -4864,8 +5057,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const googleEnvironment = this.env;
     // The look-up waits for a name, and Google's, from this connect, may be the first it has; the first-week read waits for Google.
-    const welcomeAfterConnect = () => { runtime.welcome.googleConnected(); this.continueWelcome(runtime); this.reconcileLookup(runtime); this.reconcileGetToKnow(runtime); };
-    // GOOGLE_REALTIME_TRIAGE reads and watches every connected account that holds a feature, the first MAX_ACCOUNTS_PER_READ.
+    const welcomeAfterConnect = (linked: Readonly<{ email: string | null; scopes: readonly string[] }>) => { this.continueWelcome(runtime); this.reconcileLookup(runtime); const backfill = (this.env as { BACKFILL?: BackfillWorkflowBinding }).BACKFILL, doName = identity.get<string>('do_name'); if (this.env.ONE_LOOP === '1' && doName) { if (identity.get(BACKFILL_STARTED_KEY) === undefined) identity.put(BACKFILL_STARTED_KEY, Date.now()); this.ctx.waitUntil(startBackfills({ workflow: backfill, append: facts => this.appendFacts(facts), log }, { do_name: doName, account: linked.email, kinds: (['mail', 'calendar'] as const).filter(kind => googleHas(linked.scopes, kind)), connected_at: Date.now(), trace_id: newTraceId() }).catch(error => log({ trace: 'backfill:start', hop: 'backfill_start', ms: 0, ok: false, error: String(error) }))); } };
+    // Ingress reads and watches every connected account that holds a feature, the first MAX_ACCOUNTS_PER_READ.
     const realtimeAccounts = async (feature: 'calendar' | 'mail') => (await accounts()).filter(account => googleHas(account.scopes, feature)).slice(0, MAX_ACCOUNTS_PER_READ);
     // How push upkeep reaches Google as one account: a raw token held here mints a bearer, a Vault-held grant goes through the proxy.
     const accountRoute = async (account: GoogleAccount): Promise<McpGoogleResolution | null> => {
@@ -4893,8 +5086,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await storage.put({ 'google:accounts': kept, 'google:profiles': profiles });
         noteHealth(account.id, '');
         // Upkeep runs at once and watches with the route this grant gives, rather than waiting out a stored skip or failure.
-        gmailPushBook(identity).reset();
-        calendarPushBook(identity).clearFailure();
         calendarChannelsBook(identity).clearFailures(account.id);
         gmailWatchesBook(identity).clearFailure(account.id);
         // A reconnect that came back under a new connection leaves the old one's watches and cursors behind: they are forgotten,
@@ -4907,7 +5098,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const grants = watchGrants(kept);
         await armWatchUpkeep(scheduler, grants, Date.now(), true);
         await endWatchUpkeep(scheduler, grants);
-        if (briefSweepRuns(grants) && sweepWanted(schedPrefs.all(), sweepCarriesUpdates) && armable('event_briefs')) await armBriefSweep(scheduler, Date.now());
       },
       migrate: (): Promise<void> => this.googleMigration ??= migrateLegacyGoogle().finally(() => { this.googleMigration = null; }),
       // The first healthy account whose grant covers the feature serves it.
@@ -4964,7 +5154,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await storage.put({ 'google:accounts': remaining, 'google:profiles': profiles });
         noteHealth(id, '');
         await endWatchUpkeep(scheduler, watchGrants(remaining));
-        if (!briefSweepRuns(watchGrants(remaining))) await scheduler.cancelReadable(BRIEF_SWEEP_ID);
         return true;
       },
       // The name Google gave for the first connected account that has one, in connect order (a reconnect moves an account last).
@@ -5048,8 +5237,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         log({ trace, hop: 'oauth_callback', ms: Date.now() - started, ok: outcome.kind === 'linked', detail: `${outcome.kind}${fresh ? '' : ' (replayed)'}`, ...(outcome.kind === 'failed' ? { error: outcome.reason } : {}) });
         if (fresh && outcome.kind === 'linked') {
           log({ trace, hop: 'google_linked', ms: 0, ok: true, detail: `${outcome.scopes.length} scopes` });
-          // A welcome build that skipped calendar or mail at setup takes them up now that Google is connected.
-          welcomeAfterConnect();
+          // A newly connected account wakes the onboarding run and the owner look-up.
+          welcomeAfterConnect(outcome);
           const session = (await consentDeps.store.read())[input.nonce]?.session;
           const callRpc = signedRpc(env);
           if (session && callRpc) {
@@ -5104,15 +5293,16 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const grants = standingGrants(storage, { now: () => deps.now(), newId: () => `g${deps.newRunId().replaceAll('-', '').slice(0, 24)}`,
       enabled: () => this.env.AUTONOMY_OWN_CALENDAR === '1', ownerRef });
     const desk = approvalDesk(storage.sql, {
+      ...(this.env.ONE_LOOP === '1' ? { edited: (approvalId: string, summary: string) => this.output().cardEdited(approvalId, summary) } : {}),
       effects, googleTasks: () => googleTasks, currentRunRef, appReplyRef: () => this.activeApp?.id, ownerRef, ownerRefAliases, grants, freeWindowOffers: () => this.env.FREE_WINDOW_OFFERS === '1',
       approvesInChat: () => this.env.APPROVE_IN_CHAT === '1', appPush: approvalId => push('approval', approvalId),
       // The deploy's master switch and the owner's "Just do it" choice: off, every consequential effect is a card as before.
-      autonomous: () => actsWithoutAsking(storage.kv, this.env.AUTONOMOUS_BY_DEFAULT === '1'), ownerTurns: () => this.env.AUTONOMY_OWNER_TURNS === '1',
+      autonomous: () => actsWithoutAsking(storage.kv, this.env.AUTONOMOUS_BY_DEFAULT === '1'), ownerTurns: () => this.env.AUTONOMY_OWNER_TURNS === '1', bindRecipients: () => this.env.ONE_LOOP === '1',
       // The recipient guard's last look: the owner's Gmail sent folder and saved Google Contacts, with the grants they already hold.
       knownParty: knownPartyLookup({ mail: account => google.client('mail', undefined, undefined, account), contacts: account => google.client('contacts', undefined, undefined, account) }),
       conversationRef: () => this.activeApp?.conversationRef,
       ownerMessageAt: () => this.activeApp?.admittedAt ?? this.activeWhatsApp?.admittedAt ?? this.activeIMessage?.admittedAt,
-      surface: channel, appLink: appApprovalLink, commit: work => storage.transactionSync(work), writesFirstNow, renames: this.env.HEALTH_EASE_WORKOUT === '1', undoCancels: this.env.CALENDAR_UNDO_CANCEL === '1',
+      surface: channel, appLink: appApprovalLink, commit: work => storage.transactionSync(work), settleBy: at => { this.ctx.waitUntil(armGrantSettleWake(storage, at)); }, writesFirstNow, renames: this.env.HEALTH_EASE_WORKOUT === '1', undoCancels: this.env.CALENDAR_UNDO_CANCEL === '1',
       // A card closed in a turn that read outside text: the desk's own words reach the owner's main chat once, through the outbox.
       notice: (key, text) => finalOutbox.enqueue({ id: key, trace: key, payload: { chat_id: owner, text }, notice: true, ownerSubject: String(owner),
         doName: storage.kv.get<string>('do_name') ?? '', expiresAt: deps.now() + 86_400_000 }),
@@ -5202,11 +5392,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const copied = backupAndCopySpots(storage.sql, memory, new Date().toISOString());
     if (copied) log({ trace: 'memory:migration', hop: 'memory_backup', ms: 0, ok: true, detail: copied });
     const files = fileBook(storage.sql);
-    const loops = loopBook(storage.sql, { newId: () => deps.newRunId().slice(0, 8), now: () => Date.now() });
+    // A loop opened, re-dated or closed moves its due wake (loop-jobs.ts), after the write and off its transaction.
+    const loops = loopBook(storage.sql, { newId: () => deps.newRunId().slice(0, 8), now: () => Date.now(),
+      changed: () => { if (oneLoop) this.ctx.waitUntil(oneLoop.syncDue().catch(() => { console.error(JSON.stringify({ hop: 'loop_due_sync', ok: false })); })); } });
     const announced = announcementBook(storage.sql);
-    // The loops each running check-back turn was given, by its turn id: that turn may close, or card a close of, only these.
-    const checkBackLoops = new Map<string, ReadonlySet<string>>();
-    const closableIn = (turnId: string | undefined) => checkBackLoops.get(turnId ?? '') ?? null;
     const schedPrefs = schedulePreferences(storage.sql, loops);
     // A kind the owner turns off stops its open machine jobs too, and fences their workers.
     const cancelMachine = (job: MachineJob) => { for (const id of this.jobs().cancelMachine(job)) this.tasks.cancelled(id); };
@@ -5235,9 +5424,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const sendsDeps = () => ({ kv: storage.kv, records: finalOutbox.records(), whatsappSubject: storage.kv.get<string>('whatsapp_subject'),
       windowOpen: whatsappWindowOpen(storage.kv, Date.now()), knock: whatsappKnockFailure(storage.kv), timezone: clock.timezone, now: Date.now(),
       spokeSince: (at: number) => ownerSpokeSince(storage.sql, at) });
-    // The general wake reads the ledger without the proactivity line: it neither reads nor branches on the owner's volume.
-    const promptLedger = async (proactivity = true) =>
-      [loopsSection(loops, clock.timezone, Date.now()), sendsTodaySection(sendsDeps()), desk.ledger(book.list()), mcpWaiting(), unreadableRemindersLine(book.unreadable()), proactivity ? proactivityLine(loops.proactivity(), this.env.PROACTIVE_GATE === '1') : '', schedulePreferencesLine(schedPrefs.all(), schedPrefs.healthMode())]
+    const promptLedger = async () =>
+      [loopsSection(loops, clock.timezone, Date.now()), sendsTodaySection(sendsDeps()), desk.ledger(book.list()), mcpWaiting(), unreadableRemindersLine(book.unreadable()), proactivityLine(loops.proactivity()), schedulePreferencesLine(schedPrefs.all(), schedPrefs.healthMode())]
         .filter((section) => section !== '')
         .join('\n\n');
     const ledger = async () => [await promptLedger(), await healthLogLines()].filter((section) => section !== '').join('\n\n');
@@ -5250,61 +5438,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // The running tasks' titles ride beside the open loops; one written after reading someone else's words is theirs.
       || this.jobs().open().some((row) => row.kind === 'task' && taskBrief(row).outside_text === true);
     const quiet = () => isQuiet(loops.proactivity(), Date.now(), clock.timezone);
-    // NIGHT_RULE: night (the phone's sleep focus, else the owner's usual sleep as the health plane answers it, night.ts) takes the
-    // place of the owner's day: at night only what the model marks urgent goes, the rest waits for the morning Brief. With no
-    // signal yet the owner's day holds as before. Only the yes or no is held, in memory.
-    const night = this.env.NIGHT_RULE === '1' ? nightWatch({ kv: storage.kv, now: () => Date.now(), timezone: () => clock.timezone,
-      read: timezone => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'night_read', JSON.stringify({ timezone })) }) : null;
-    // Asked when the owner's object starts, so the holds that follow have the answer; a wake waits for it (prime).
-    night?.fact();
-    const nightKnown = () => night !== null && night.fact().source !== 'none';
-    const dayReopens = () => reopensAt(Date.now(), clock.timezone, day => plans.window(day, clock.timezone));
-    // PROACTIVE_GATE: one set of owner limits on every unasked message. The owner speaking anywhere answers a waiting question.
-    const interrupts = this.env.PROACTIVE_GATE === '1' ? {
-      book: interruptBook(storage.kv, { now: () => Date.now(), timezone: () => clock.timezone,
-        ownerSpokeSince: at => ownerSpokeSince(storage.sql, at), ...(night ? { night: () => night.fact().night } : {}) }),
-      limits: () => interruptLimits(this.env, loops.proactivity()),
-      // Outside the owner's day (before their Brief, or from their Close on), nothing unasked goes; reopens says when it may.
-      // With the night known, night alone holds, until the morning Brief.
-      reopens: () => !nightKnown() ? dayReopens() : night!.fact().night ? morningAt(Date.now(), clock.timezone, day => plans.window(day, clock.timezone)) : null,
-      closed: () => !nightKnown() && dayReopens() !== null,
-    } : null;
-    // PROACTIVE_INTERVENTIONS (with the owner's limits): Waldo's own look across the owner's plate, on its cadence. The owner
-    // turning follow-ups off or volume to low is their no to unasked messages.
-    const interventions = this.env.PROACTIVE_INTERVENTIONS === '1' ? interrupts : null;
+    // Night (the phone's sleep focus, else the owner's usual sleep as the health plane answers it, night.ts) is information the
+    // loop reads, never a hold: only the yes or no and where it came from, never a reading. Asked when the owner's object starts.
+    const night = nightWatch({ kv: storage.kv, now: () => Date.now(), timezone: () => clock.timezone,
+      read: timezone => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'night_read', JSON.stringify({ timezone })) });
+    night.fact();
+    // The owner turning follow-ups off is their no to unasked messages.
     const reachesOut = () => { const { followups, volume } = loops.proactivity(); return followups !== false && volume !== 'low'; };
-    // The look runs only inside the owner's day, from the Brief to the Close (interrupts.closed); its next run is armed there.
-    const armLook = (now: number, again = false) => armInterventionReview(scheduler,
-      nextLookAt(now, interventionEveryMs(this.env.PROACTIVE_REVIEW_EVERY_MIN), clock.timezone, day => plans.window(day, clock.timezone)), again);
-    // GENERAL_WAKE: the one inbox. An event lands in it and brings the wake to within the merge window, so a burst is read by one
-    // wake; a wake already due sooner keeps its time. Inside the owner's day only, as the look; the owner's no to follow-ups and
-    // their quiet hours still hold the wake itself.
-    const generalWakeOn = interventions !== null && this.env.GENERAL_WAKE === '1';
-    const wakeInbox = wakeInboxBook(storage.sql);
-    // The event is always kept; the wake it brings comes no sooner than WAKE_EVENT_GAP_MIN after the last wake that ran (config,
-    // the owner's cost lever: the event is delayed, never dropped). Outside the owner's day nothing is armed here: the day's first
-    // regular look reads it, so it does not land on top of the Brief.
-    const gapMinutes = Number(this.env.WAKE_EVENT_GAP_MIN?.trim() || 'NaN');
-    const wakeGapMs = (Number.isFinite(gapMinutes) && gapMinutes >= 0 ? gapMinutes : 30) * 60_000;
-    // The last wake that ran to an outcome (what the app open reads as fresh), and the last that spent on a model run whatever its
-    // outcome (what the gap is measured from, so a wake that failed to deliver still spaces the next).
-    const lastWakeRan = () => wakeOutcomeBook(storage.sql).recent(20).find(row => row.outcome !== 'held' && row.outcome !== 'failed')?.at;
-    const lastWakeSpent = () => wakeOutcomeBook(storage.sql).recent(20).find(row => row.spend !== null || (row.outcome !== 'held' && row.outcome !== 'failed'))?.at;
-    const wakeSoon = async (kind: InboxKind, refs: readonly string[]): Promise<void> => {
-      if (!generalWakeOn || !refs.length) return;
-      const now = Date.now();
-      for (const ref of refs) wakeInbox.add(kind, ref, now);
-      if (!schedPrefs.enabled('heartbeat') || !armable('heartbeat')) return;
-      const soonest = Math.max(now + WAKE_MERGE_MS, (lastWakeSpent() ?? 0) + wakeGapMs);
-      const at = nextLookAt(soonest, 0, clock.timezone, day => plans.window(day, clock.timezone));
-      if (at > soonest) return;
-      const armed = scheduler.lookup(INTERVENTION_REVIEW_ID);
-      if (armed.state === 'entry' && armed.entry.due_at <= at) return;
-      await armInterventionReview(scheduler, at, true);
-      log({ trace: `wake-inbox:${now}`, hop: 'wake_inbox', ms: 0, ok: true, code: kind });
-    };
-    const lookFollows = async (on: boolean) => { if (interventions && on && armable('heartbeat')) await armLook(Date.now()); else await dropLook(); };
-    const dropLook = async () => { if (scheduler.lookup(INTERVENTION_REVIEW_ID).state !== 'absent') { await scheduler.cancelReadable(INTERVENTION_REVIEW_ID); cancelMachine('intervention'); } };
     // The app's push: fixed text to the owner's own devices, read from the directory for each send.
     const pushDeps: Parameters<typeof ownerPush>[0] = { accessToken: this.env.EXPO_ACCESS_TOKEN, kv: identity, send: fetch, quiet, today: () => localIso(Date.now(), clock.timezone).slice(0, 10),
       targets: async () => { const { call, doName } = this.pushDirectory(); return call('app_push_targets', `app.push.targets.${doName}`, { p_do_name: doName }); },
@@ -5313,12 +5453,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (code === 'sent' || (code === 'partial' && count > 0)) markWindowPushed(this.ctx.storage.kv, Date.now(), this.ownerDay(Date.now()));
         log({ trace: `push:${Date.now()}`, hop: 'app_push', ms: 0, ok: code === 'sent' || code === 'retired' || code === 'receipt_ok', code, detail: `${code}: ${count}` });
       },
-      // An event push is an unasked message: with PROACTIVE_GATE it waits on the owner's limits and spends from them; without, it
-      // holds when the owner turned follow-ups off or volume to low. Quiet hours are ownerPush's own.
-      held: kind => kind !== 'event' ? null : interrupts
-        ? interrupts.book.hold({ consent: reachesOut(), quiet: false, closed: interrupts.closed(), asks: false, urgent: false, limits: interrupts.limits() })
-        : reachesOut() ? null : 'consent',
-      spent: kind => { if (kind === 'event' && interrupts) interrupts.book.spend(interrupts.limits(), false, 'push:event'); },
+      // An event push is an unasked message: it holds when the owner turned follow-ups off or volume to low. Quiet hours are ownerPush's own.
+      held: kind => kind !== 'event' || reachesOut() ? null : 'consent',
     };
     const push = ownerPush(pushDeps);
     // Media reads are per-surface and feed the one transcriber/attachment pipeline: Telegram file ids go through getFile,
@@ -5380,19 +5516,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     // App-only owners get no proactive work on a fallback zone: only the owner's own time-zone choice confirms one.
     const armable = (_kind: ScheduleKind) => channel !== 'app' || this.zoneSettled();
-    const followupWake = async (loop: Loop): Promise<void> => {
-      const code = await armFollowupWake({ scheduler, loops, timezone: clock.timezone, now: Date.now(), checkBacks: schedPrefs.enabled('heartbeat') && armable('heartbeat') }, loop);
-      log({ trace: loop.id, hop: 'followup_wake', ms: 0, ok: code !== 'arm_failed', code });
-    };
-    // Turning a kind on arms it only where `armable` holds, and the brief sweep only while a Google grant exists.
-    const armableNow = async () => { const sweeps = briefSweepRuns(watchGrants(await accounts())); return (kind: ScheduleKind) => armable(kind) && (kind !== 'event_briefs' || sweeps); };
     const armOwnJobs = (timezone: string, now: number, replanCards = false) => Promise.all([
       schedPrefs.enabled('nightly') && armable('nightly') ? armNightly(scheduler, timezone, now) : Promise.resolve(),
-      sweepWanted(schedPrefs.all(), sweepCarriesUpdates) && armable('event_briefs')
-        ? accounts().then(all => briefSweepRuns(watchGrants(all)) ? armBriefSweep(scheduler, now) : scheduler.cancelReadable(BRIEF_SWEEP_ID).then(() => undefined)) : Promise.resolve(),
       schedPrefs.enabled('daily_brief') && armable('daily_brief') ? (replanCards ? replanDayCards(scheduler, plans, timezone, now).then(() => false) : armDayCards(scheduler, plans, timezone, now)) : Promise.resolve(false),
-      schedPrefs.enabled('heartbeat') && armable('heartbeat') ? armHeartbeat(scheduler, now) : Promise.resolve(),
-      interventions && schedPrefs.enabled('heartbeat') && armable('heartbeat') ? armLook(now) : dropLook(),
     ]);
     // The owner's own time zone, from the console or from chat: the directory keeps it first, then this object applies it,
     // confirms it and re-arms the owner's jobs on it. Runtimes are rebuilt so values captured at build time follow the zone;
@@ -5413,15 +5539,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // exception: their iMessage runtime runs their scheduled work, so it arms it, as a WhatsApp-only owner's runtime does.
     const proactiveReady = channel === 'imessage' && !this.imessageOnly() ? this.browserReady : channel === 'app'
       ? (armable('nightly') ? Promise.all([backfillEpisodes(kv, episodes), armOwnJobs(clock.timezone, Date.now()), this.browserReady])
-        .then(() => reconcileSchedulePreferences(schedPrefs.all(), { scheduler, plans, timezone: clock.timezone, now: Date.now(), cancelMachine, alongHeartbeat: lookFollows, sweepCarriesUpdates })) : this.browserReady)
+        .then(() => reconcileSchedulePreferences(schedPrefs.all(), { scheduler, plans, timezone: clock.timezone, now: Date.now(), cancelMachine })) : this.browserReady)
       : Promise.all([backfillEpisodes(kv, episodes), armOwnJobs(clock.timezone, Date.now()), this.browserReady])
-      .then(async ([, [, , seeded]]) => {
-        await reconcileSchedulePreferences(schedPrefs.all(), { scheduler, plans, timezone: clock.timezone, now: Date.now(), cancelMachine, alongHeartbeat: lookFollows, sweepCarriesUpdates });
+      .then(async ([, [, seeded]]) => {
+        await reconcileSchedulePreferences(schedPrefs.all(), { scheduler, plans, timezone: clock.timezone, now: Date.now(), cancelMachine });
         const scrubbed = await scrubConversationHistory(storage);
         if (scrubbed > 0) log({ trace: 'history:scrub', hop: 'egress_scrub', ms: 0, ok: true, detail: `${scrubbed} entries` });
         // Boot work is the nightly memory job's migration and the day plan that arms the Brief, run as those jobs.
-        void this.serial(() => this.asOwnerJob('dreaming', 'memory:migration', () => migrateCoreFiles('memory:migration')));
-        if (seeded) void this.serial(() => this.asOwnerJob('brief', `day-plan:boot:${Date.now()}`, () => planToday('day-plan:boot')));
+        if (!stopSpend('dreaming')) void this.serial(() => this.asOwnerJob('dreaming', 'memory:migration', () => migrateCoreFiles('memory:migration')));
+        if (seeded && !stopSpend('brief')) void this.serial(() => this.asOwnerJob('brief', `day-plan:boot:${Date.now()}`, () => planToday('day-plan:boot')));
       });
     // Watch upkeep is infrastructure, not proactive work: every runtime arms it, whatever the owner's preferences and zone state.
     const ready = Promise.all([proactiveReady, accounts().then(all => armWatchUpkeep(scheduler, watchGrants(all), Date.now()))]).then(() => undefined);
@@ -5450,7 +5576,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       ? [showChartHandler(turnCharts), ...(this.env.HEALTH_CHARTS === '1' ? [showHealthChartHandler(turnCharts, args => getHealthHandler(healthRead, clock).handle(args, {} as never))] : [])] : [];
     // The planning Brief's answers to tap, offered only on a surface that draws them as chips on the row (today the app).
     const planningBrief = this.env.PLANNING_BRIEF === '1';
-    // PROACTIVE_ACT_AHEAD: the approved day shape, and update triage that builds on the worker's prepared move.
+    // PROACTIVE_ACT_AHEAD: the approved day shape, which the midday card may revise.
     const actAhead = this.env.PROACTIVE_ACT_AHEAD === '1';
     const cardReplies = cardReplyBook();
     const replyOfferTools = planningBrief && SURFACE_CAPABILITIES_V1[channel].quick_replies === 'chips' ? [offerRepliesHandler(cardReplies.port)] : [];
@@ -5619,11 +5745,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // Tools offered in the function list per owner: what the model loaded lately, the phone tools when the app is bound (it is
     // their source), and the health reads while the owner shares body data.
     const loadedTools = loadedToolsBook(storage.kv);
-    const promotedTools = () => [...loadedTools.names(Date.now()), ...(this.appBound() ? PHONE_TOOLS : []), ...(healthSharedLately(storage.kv, Date.now()) ? HEALTH_READ_TOOLS : [])];
+    // ONE_LOOP: no tool moves into the function list by what the model loaded lately or by a recent health read. The list is the
+    // core, the phone tools for an owner with the app and every health read; everything else is in the catalogue, reached
+    // through find_tools and use_tool, so the cached tool prefix does not shift from run to run.
+    const promotedTools = () => this.env.ONE_LOOP === '1' ? [...(this.appBound() ? PHONE_TOOLS : []), ...HEALTH_READ_TOOLS] : [...loadedTools.names(Date.now()), ...(this.appBound() ? PHONE_TOOLS : []), ...(healthSharedLately(storage.kv, Date.now()) ? HEALTH_READ_TOOLS : [])];
     const router = { asyncTools: asyncToolsEnabled(this.env), lightChat: lightChatEnabled(this.env), lightRoles: lightChatRoles(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), leanScheduled: this.env.WALDO_LEAN_SCHEDULED === '1', modelSetWakes: this.env.MODEL_SET_WAKES === '1', undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
-      promotedTools, noteLoaded: (names: readonly string[]) => loadedTools.note(names, Date.now()),
+      promotedTools, noteLoaded: (names: readonly string[]) => loadedTools.note(names, Date.now()), oneLoop: this.env.ONE_LOOP === '1',
       waldoSent: () => deliveredLately(finalOutbox.records(), Date.now()),
-      // GENERAL_WAKE: how a wake's run ended, kept only for the traces a wake is waiting on (channels/wake.ts).
+      // How a loop run ended, kept only for the traces a run is waiting on.
       runEnded: (trace: string, end: RunEndReport) => { if (wakeEnds.has(trace)) wakeEnds.set(trace, end); },
       inwardMade: (trace: string, line: string) => { wakeMade.get(trace)?.push(line); } };
     const wakeEnds = new Map<string, RunEndReport | null>();
@@ -5631,7 +5760,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const wakeMade = new Map<string, string[]>();
     const forgetPass = () => this.forgetPurgeJob().run();
     // An owner who joined openly runs under open sign-up's ceiling; every other owner under the invited one.
-    const spend = costs ? () => ({ spentUsd: costs.monthSpendUsd(deps.now()), ceilingUsd: this.openHold().open() ? openOwnerCeilingUsd(this.env) : ownerCeilingUsd(this.env) }) : undefined;
+    const spend = () => ({ spentUsd: costs.monthSpendUsd(deps.now()), ceilingUsd: this.openHold().open() ? openOwnerCeilingUsd(this.env) : ownerCeilingUsd(this.env) });
+    const stopSpend = spendStop({ kv: identity, monthUsd: at => costs.monthSpendUsd(at), now: () => deps.now(), localDay: at => localIso(at, clock.timezone).slice(0, 10), told: entry => { toldToday(storage.sql).recordWaldo(entry); }, log, alert: line => console.error(JSON.stringify({ ...line, do_name: identity.get<string>('do_name') ?? null })) });
     // When every provider fails on the owner's own message, the reply promises a time and the retry job written with it keeps
     // the promise (tasks/retry-turn.ts): the row and its wake commit together before the text goes out. The alarm is then
     // moved earlier; if that never runs, the next arbitration arms it from the committed key.
@@ -5648,21 +5778,22 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // Built from the watch books on each owner turn: a push that is not running, and what fixes it.
     const connectors = () => connectorsLine(this.mcp().list(), googleConnectionFacts(identity.get<GoogleAccount[]>('google:accounts') ?? [], identity.get<Record<string, string>>('google:health') ?? {}));
     const watchStatus = () => watchStatusLine({ accounts: identity.get<GoogleAccount[]>('google:accounts') ?? [],
-      gmail: gmailPushBook(identity).miss(), calendar: calendarPushBook(identity).miss(), timezone: clock.timezone,
-      ...(realtimeTriage(this.env) ? { perAccount: { gmail: gmailWatchesBook(identity).misses(), calendar: calendarChannelsBook(identity).failures() } } : {}) });
+      timezone: clock.timezone, perAccount: { gmail: gmailWatchesBook(identity).misses(), calendar: calendarChannelsBook(identity).failures() } });
     const dayCards = () => dayCardsLine({ scheduler, book: plans, kv: identity, timezone: clock.timezone, now: Date.now(), queued: cardQueued });
     // The owner's own turns read where today's cards stand and what Waldo already sent first today (send-outcomes.ts).
     const dayFacts = () => [dayCards(), sendsTodaySection(sendsDeps())].filter(Boolean).join('\n\n');
     // What the owner's day holds now, for each of their own messages (channels/now-frame.ts).
-    // WALDO_DAY_STATE keeps what the sweep last saw of each event; without it there is no calendar to show.
-    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())),
-      calendar: this.env.WALDO_DAY_STATE === '1' ? todaysCalendar(updates.seenTimes(), localIso(Date.now(), clock.timezone).slice(0, 10), clock.timezone, updates.seenDay()) : null });
-    const memoryHooks = { ...(this.env.MEMORY_USED_SHOWN === '1' ? { memoryUsed: (turnId: string, ids: readonly number[]) => { const live = new Map([...memory.claims(), ...memory.claims('promoted')].map(claim => [claim.id, claim])); memoryUsedBook(storage.sql).record(turnId, ids.filter(id => { const claim = live.get(id); return claim !== undefined && outsideSafe(claim) && !claim.bring_up_less_at; }), Date.now()); } } : {}), ...memoryFlushHooks({ kv: identity, episodes, claims: () => memory.claims(), timezone: () => clock.timezone }), ...(semantic ? { semanticRecall: semantic } : {}), ...(this.env.MEMORY_VALIDITY === '1' ? { memoryValidity: true } : {}), ...(this.env.MEMORY_SELECTION === '1' ? { memorySelection: { reviewed: () => reviewedThrough(storage.kv.get<number>(NIGHTLY_THROUGH_KEY)) } } : {}) };
+    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())) });
+    // ONE_LOOP: no scored recall picks what a run sees (semantic nearness, the selection pass); memory reaches it through the
+    // standing life-model summary and the model's own search.
+    const memoryHooks = { ...(this.env.MEMORY_USED_SHOWN === '1' ? { memoryUsed: (turnId: string, ids: readonly number[]) => { const live = new Map([...memory.claims(), ...memory.claims('promoted')].map(claim => [claim.id, claim])); memoryUsedBook(storage.sql).record(turnId, ids.filter(id => { const claim = live.get(id); return claim !== undefined && outsideSafe(claim) && !claim.bring_up_less_at; }), Date.now()); } } : {}), ...memoryFlushHooks({ kv: identity, episodes, claims: () => memory.claims(), timezone: () => clock.timezone }), ...(this.env.MEMORY_VALIDITY === '1' ? { memoryValidity: true } : {}) };
     // A call that would schedule a message Waldo cannot deliver is refused with the reason (see proactive-surface). Only an
     // owner who writes on iMessage alone meets it: every other surface a turn arrives on takes proactive work itself.
     // With WHY_TRAIL=1 the proposing tools take the steps behind their card; off, their definitions are as before.
     const surfaceHandlers = (list: DispatchToolOptions<ToolDispatcherContext>['handlers']) => {
-      const reachable = refusingUnreachableCheckBacks(list, () => this.proactiveReachable());
+      // ONE_LOOP: every health read checks the owner's health model-use consent on each call (tools/health-gate.ts).
+      const gated = this.env.ONE_LOOP === '1' ? gateHealthReads(list, () => healthModelUse(storage.kv, Date.now())) : list;
+      const reachable = refusingUnreachableCheckBacks(gated, () => this.proactiveReachable());
       return this.env.WHY_TRAIL === '1' ? withWhy(reachable, this.whyHolder) : reachable;
     };
     // The model access the owner's turns and workers share; read before a machine job is written.
@@ -5671,10 +5802,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const onAttempts = (attempts: readonly LLMAttempt[]) => {
       try { observeModelAuth(storage.sql, attempts, Date.now(), log); } catch { console.error(JSON.stringify({ hop: 'model_auth_failed', ok: false, code: 'observe_failed' })); }
     };
-    const modelAccess: OwnerModelAccess = { openaiApiKey: key ?? '', ...(this.env.ANTHROPIC_API_KEY === undefined ? {} : { anthropicApiKey: this.env.ANTHROPIC_API_KEY }), primary: modelProviderSetting(this.env.WALDO_MODEL_PROVIDER), health: this.providerHealth, onAttempts, held: () => this.openHold().held() };
+    const modelAccess: OwnerModelAccess = { openaiApiKey: key ?? '', ...(this.env.ANTHROPIC_API_KEY === undefined ? {} : { anthropicApiKey: this.env.ANTHROPIC_API_KEY }), primary: modelProviderSetting(this.env.WALDO_MODEL_PROVIDER), health: this.providerHealth, onAttempts, held: () => this.openHold().held(), ...(medicineLabels ? { ownerSources: medicineLabels } : {}) };
     const responder = createTelegramResponder(
       { ...modelAccess, floorReply: retryFloor, ...(this.env.WALDO_TOOL_LOADER === 'harness' ? { toolLoader: 'harness' as const } : this.env.WALDO_TOOL_SEARCH === 'on' ? { toolSearch: true } : {}), ...(this.env.WALDO_PROMPT_V2 === '1' ? { promptV2: true } : {}), ...(this.env.WALDO_THINKING_REPLAY === '1' ? { thinkingReplay: true } : {}), ...(this.env.WALDO_STRONG_ROLES === '1' ? { strongRoles: true } : {}), ...(contextCaps ? { contextCaps: budget } : {}), ...(callCeilings ? { callCeilings: budget } : {}) }, legacyStore, memory, log,
-      { download, transcribe: selectTranscriber(this.env)?.transcribe, ...(this.env.WALDO_FILE_TOOLS === '1' ? { keeper: (runScope: RunEffectScope) => uploadKeeper(() => openWorkspace({ runScope }), identity.get<string>('do_name') ?? String(owner)) } : {}) }, clock, replayHandlers = surfaceHandlers([...workspaceTools, ...reminderHandlers(book), ...(meds ? medicationHandlers(meds) : []), ...healthLogHandlers(healthLogs), ...(this.env.HEALTH_COACHING === '1' ? [sleepNeedHandler(payload => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'settings_write', payload), () => this.setup('app').healthSamples('settings'))] : []), getHealthHandler(healthRead, clock), ...(this.env.SCREEN_TIME === '1' ? [getScreenTimeHandler(screenTimeReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_PLACE === '1' ? [getDeviceContextHandler(deviceContextReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_CALENDAR === '1' ? [queryPhoneCalendarHandler(phoneCalendarReader(this.deviceCalendar(), google), clock)] : []), ...weatherTools(this.env, signedRpc(this.env), identity.get<string>('do_name') ?? null, clock, typeof caches === 'undefined' ? null : cacheApiWeatherCache(caches.default)), ...standingOrderHandlers(orders), questHandler(quests), ...experimentHandlers(quests, readZones), ...(this.env.AUTONOMY_OWN_CALENDAR === '1' ? autonomyHandlers(grants, desk, { now: () => deps.now(), timezone: () => clock.timezone, surface: channel,
+      { download, transcribe: selectTranscriber(this.env)?.transcribe, ...(this.env.WALDO_FILE_TOOLS === '1' ? { keeper: (runScope: RunEffectScope) => uploadKeeper(() => openWorkspace({ runScope }), identity.get<string>('do_name') ?? String(owner)) } : {}) }, clock, replayHandlers = surfaceHandlers([...workspaceTools, ...reminderHandlers(book), ...(meds ? medicationHandlers(meds) : []), ...healthLogHandlers(healthLogs), ...(this.env.HEALTH_COACHING === '1' ? [sleepNeedHandler(payload => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'settings_write', payload), () => this.setup('app').healthSamples('settings'))] : []), getHealthHandler(healthRead, clock), ...deepReadHandlers(() => inboxStore(storage.sql), clock, healthRead).filter(handler => this.env.ONE_LOOP === '1' || handler.name === 'get_health_baselines'), ...(this.env.ONE_LOOP === '1' ? [requestPhoneSyncHandler(phoneSyncPort(this.output(), storage.kv, Date.now))] : []), ...(this.env.SCREEN_TIME === '1' ? [getScreenTimeHandler(screenTimeReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_PLACE === '1' ? [getDeviceContextHandler(deviceContextReadBook(signedRpc(this.env), identity.get<string>('do_name') ?? null), clock)] : []), ...(this.env.DEVICE_CALENDAR === '1' ? [queryPhoneCalendarHandler(phoneCalendarReader(this.deviceCalendar(), google), clock)] : []), ...weatherTools(this.env, signedRpc(this.env), identity.get<string>('do_name') ?? null, clock, typeof caches === 'undefined' ? null : cacheApiWeatherCache(caches.default)), ...standingOrderHandlers(orders), questHandler(quests), ...experimentHandlers(quests, readZones), ...(this.env.AUTONOMY_OWN_CALENDAR === '1' ? autonomyHandlers(grants, desk, { now: () => deps.now(), timezone: () => clock.timezone, surface: channel,
         account: async requested => (await google.client('calendar', undefined, undefined, requested).catch(() => null))?.account?.email ?? null }) : []), ...exportTool, ...artifactHandlers(artifacts, artifactDelivery(artifacts, async () => await storage.get<string>('origin') ?? null, Boolean(this.env.ARTIFACTS && this.env.RESPONSIBILITY_RATE_LIMITER))), ...googleTaskHandlers(desk), ...approvalHandlers(desk), ...(this.env.APPROVE_IN_CHAT === '1' || this.env.AUTONOMOUS_BY_DEFAULT === '1' ? [approveShownHandler(desk)] : []), ...googleHandlers(google, desk, clock, async (from, artifacts) => {
         // Owner-ruled OTP parity (September 27, 2026): the extracted artifact goes to the owner
         // as a direct message - fixed copy, no model involvement, and the send is never logged
@@ -5684,7 +5815,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await sentOrThrow(routedCall('sendMessage', { chat_id: owner, text: `From ${from}:\n${lines.join('\n')}`, [SEND_NOW_ONLY]: true }));
         log({ trace: 'artifact:relay', hop: 'artifact_relay', ms: 0, ok: true, detail: artifacts.map((artifact) => artifact.kind).join(',') });
         return true;
-      }, effects, () => ownerName(memory), briefEgress.screen), ...(this.env.CALENDAR_PLAN === '1' ? [calendarPlanHandler(google, desk, clock, briefEgress.screen)] : []), readDriveHandler(google, this.env.DRIVE_READS === '1', this.env.DRIVE_READS === '1'), connectServiceHandler(google), consoleLinkTool, connectAppTool, ...progressNoteTools, ...secondMessageTools, ...attachTools, ...chartTools, ...tapbackTools, ...replyOfferTools, endRunHandler, ...this.recallTools(episodes, memory), ...memoryHandlers({
+      }, effects, () => ownerName(memory), briefEgress.screen), ...(this.env.CALENDAR_PLAN === '1' ? [calendarPlanHandler(google, desk, clock, briefEgress.screen)] : []), readDriveHandler(google, this.env.DRIVE_READS === '1', this.env.DRIVE_READS === '1'), mailAttachmentHandler(google), connectServiceHandler(google), consoleLinkTool, connectAppTool, ...progressNoteTools, ...secondMessageTools, ...attachTools, ...chartTools, ...tapbackTools, ...replyOfferTools, endRunHandler, ...this.recallTools(episodes, memory), ...memoryHandlers({
         sql: storage.sql, store: memory, transaction: work => storage.transactionSync(work), conversationRef: surfaceChatRef(channel, owner), forgiving: true, ...(semantic ? { semantic } : {}), ...(this.env.MEMORY_VALIDITY === '1' ? { validity: true } : {}), ...(this.env.PEOPLE_MAP === '1' ? { people: true } : {}),
         // The tool has already deleted the claims and taken custody of the texts. One cleaning pass runs now, so a card waiting
         // to send loses the text before the turn ends; what it cannot clean, the forget purge job retries, and the forget
@@ -5700,7 +5831,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (!ownerKey) throw new ClosedRunError();
         browserSources.capture(payload, ownerKey);
         const id = await desk.proposeBrowserSubmit(payload); await context.assertTaskSourceCurrent(); return id;
-      }, placement: id => desk.placement(id), stopAdmission: async context => { await this.ownerBrowser.current(context)(); this.ownerBrowser.stop(); await this.browserTasks.revoke(); } }), () => this.browserTasks.principal), this.env.BROWSER_FORM_SUBMIT === '1' ? { propose: payload => desk.proposeBrowserSubmit(payload) } : undefined), callMcpToolHandler(this.env.WALDO_MCP_SERVERS, desk, mcpGoogleAuth, this.mcp()), readMcpToolHandler(this.env.WALDO_MCP_SERVERS, mcpGoogleAuth, this.env.MCP_READ_INTENTS === '1', this.mcp()), searchMcpToolsHandler(this.mcp()), sendMessageHandler(desk), sendAgentMailHandler(agentMailToolHost(this.env, storage, () => storage.kv.get<string>('do_name'), () => ownerName(memory), desk)), proposeActionHandler(desk, { ...replayHost(() => replayHandlers), claims: () => memory.allClaims(), loop: (id, turnId) => closableIn(turnId)?.has(id) === false ? undefined : loops.get(id) }), useMacHandler({ request: async (input, context) => {
+      }, placement: id => desk.placement(id), stopAdmission: async context => { await this.ownerBrowser.current(context)(); this.ownerBrowser.stop(); await this.browserTasks.revoke(); } }), () => this.browserTasks.principal), this.env.BROWSER_FORM_SUBMIT === '1' ? { propose: payload => desk.proposeBrowserSubmit(payload) } : undefined), callMcpToolHandler(this.env.WALDO_MCP_SERVERS, desk, mcpGoogleAuth, this.mcp()), readMcpToolHandler(this.env.WALDO_MCP_SERVERS, mcpGoogleAuth, this.env.MCP_READ_INTENTS === '1', this.mcp()), searchMcpToolsHandler(this.mcp()), sendMessageHandler(desk), sendAgentMailHandler(agentMailToolHost(this.env, storage, () => storage.kv.get<string>('do_name'), () => ownerName(memory), desk)), proposeActionHandler(desk, { ...replayHost(() => replayHandlers), claims: () => memory.allClaims(), loop: id => loops.get(id) }), useMacHandler({ request: async (input, context) => {
         // A Mac is reached only from an owner-initiated turn of this exact owner DO, through that
         // owner's single paired device that declared the requested class. Identity is re-read after
         // every await so an unlink or rebind mid-turn cannot redirect the request.
@@ -5714,9 +5845,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         context.runScope?.admit();
         if (!auth || auth.do_name !== doName || !auth.capabilities.includes(input.class) || identity.get<string>('do_name') !== doName) return { accepted: false, reason: 'unavailable' };
         return this.env.DEVICE_BRIDGE_DO.get(this.env.DEVICE_BRIDGE_DO.idFromName(device.device_id)).enqueueCommand({ ...input, owner_id: auth.owner_id, device_id: device.device_id });
-      } }), ...loopHandlers(loops, closableIn, this.env.PROACTIVE_GATE === '1', this.env.MODEL_SET_WAKES === '1', followupWake), ...waldoNotesHandlers(waldoNotesBook(storage.sql), () => localIso(Date.now(), clock.timezone)), homeCardHandler(homeCardBook(storage.sql), { now: Date.now, today: () => localIso(Date.now(), clock.timezone).slice(0, 10) }), ...schedulePreferenceHandlers(schedPrefs, async () => ({ scheduler, plans, timezone: clock.timezone, now: Date.now(), armable: await armableNow(), cancelMachine, alongHeartbeat: lookFollows, sweepCarriesUpdates }), (card, time) => ownerCardTime(cardTimeDeps(Date.now()), card, time, this.env.WAKE_BRIEF === '1'), (zone) => confirmZone(zone, Date.now(), undefined, true)), ...taskToolHandlers({ book: this.jobs(), now: Date.now, timezone: () => clock.timezone, surface: channel, wake: due => armTaskJobsWake(storage, due), fence: id => this.tasks.cancelled(id), log, steer: this.env.WALDO_TASK_STEER === '1',
+      } }), ...loopHandlers(loops, this.env.MODEL_SET_WAKES === '1'), ...waldoNotesHandlers(waldoNotesBook(storage.sql), () => localIso(Date.now(), clock.timezone)), homeCardHandler(homeCardBook(storage.sql), { now: Date.now, today: () => localIso(Date.now(), clock.timezone).slice(0, 10) }), ...schedulePreferenceHandlers(schedPrefs, async () => ({ scheduler, plans, timezone: clock.timezone, now: Date.now(), armable, cancelMachine }), (card, time) => ownerCardTime(cardTimeDeps(Date.now()), card, time, this.env.WAKE_BRIEF === '1'), (zone) => confirmZone(zone, Date.now(), undefined, true)), ...taskToolHandlers({ book: this.jobs(), now: Date.now, timezone: () => clock.timezone, surface: channel, wake: due => armTaskJobsWake(storage, due), fence: id => this.tasks.cancelled(id), log, steer: this.env.WALDO_TASK_STEER === '1',
         // A task started by an app thread's own turn (the call's run scope is that message's attempt) reports in that thread.
-        conversationRef: ctx => { const record = this.activeApp; return record && ctx.runScope?.runId === record.id && ctx.runScope.attempt === record.attempt && threadOfChain(record.conversationRef) ? record.conversationRef : null; } })]), undefined, this.env.WALDO_TOOL_OFFLOAD !== '0', toolOutputLedger(storage, { proposalState: async id => { const [approval] = await desk.approvals(Date.now(), { id }); return approval ? { kind: approval.kind, state: approval.state } : null; }, approvableHere: () => desk.approvableHere() }), offerConnect, this.ownerBrowser.gateway(), (texts, scope) => redactConversationEntries(this.ctx.storage, texts, FORGOTTEN, scope).then(async (result) => { await redactToolOutputLedger(this.ctx.storage, texts, FORGOTTEN, scope); const mail = redactMailFollowupEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); const prep = redactCalendarPrepEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); const reports = redactJobReportEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); forgetHeldWhatsApp(this.ctx.storage.kv, texts); const cards = forgetWaitingCards(this.ctx.storage.sql, texts, Date.now()); const trails = forgetTrails(this.ctx.storage.sql, texts) + dayPlanBook(this.ctx.storage.sql).forgetWhy(texts) + forgetWakeReasons(this.ctx.storage.sql, texts) + forgetWaldoNotes(this.ctx.storage.sql, texts, this.notesAt()) + forgetWakeUntold(this.ctx.storage.sql, texts) + forgetHomeCard(this.ctx.storage.sql, texts); const titles = redactThreadTitles(this.ctx.storage.kv, texts, FORGOTTEN, scope); return { rewritten: result.rewritten, remaining: result.remaining + mail.remaining + prep.remaining + reports.remaining + cards.remaining + trails + titles.remaining }; }), undefined,
+        conversationRef: ctx => { const record = this.activeApp; return record && ctx.runScope?.runId === record.id && ctx.runScope.attempt === record.attempt && threadOfChain(record.conversationRef) ? record.conversationRef : null; } })]), undefined, this.env.WALDO_TOOL_OFFLOAD !== '0', toolOutputLedger(storage, { proposalState: async id => { const [approval] = await desk.approvals(Date.now(), { id }); return approval ? { kind: approval.kind, state: approval.state } : null; }, approvableHere: () => desk.approvableHere() }), offerConnect, this.ownerBrowser.gateway(), (texts, scope) => redactConversationEntries(this.ctx.storage, texts, FORGOTTEN, scope).then(async (result) => { await redactToolOutputLedger(this.ctx.storage, texts, FORGOTTEN, scope); const mail = redactMailFollowupEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); const prep = redactCalendarPrepEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); const reports = redactJobReportEntries(this.ctx.storage.kv, texts, FORGOTTEN, scope); forgetHeldWhatsApp(this.ctx.storage.kv, texts); const cards = forgetWaitingCards(this.ctx.storage.sql, texts, Date.now()); const trails = forgetTrails(this.ctx.storage.sql, texts) + dayPlanBook(this.ctx.storage.sql).forgetWhy(texts) + forgetWakeReasons(this.ctx.storage.sql, texts) + forgetWaldoNotes(this.ctx.storage.sql, texts, this.notesAt()) + forgetUntold(this.ctx.storage.sql, texts) + forgetHomeCard(this.ctx.storage.sql, texts); const titles = redactThreadTitles(this.ctx.storage.kv, texts, FORGOTTEN, scope); return { rewritten: result.rewritten, remaining: result.remaining + mail.remaining + prep.remaining + reports.remaining + cards.remaining + trails + titles.remaining }; }), undefined,
       (opt) => opt ? [openLoopsPrompt(loops, clock.timezone, opt.loopsRoom, false, Date.now()), runningTasksLine(this.jobs(), Date.now()),
         // "What's new?" in the owner's own turns: what is recent and still live by its switch, while feature news is on.
         whatsNewSection(newsOn() ? announced.recent(Date.now() - WHATS_NEW_WINDOW_MS).filter(row => switchOn(declaredSwitch(this.env, row.capability))) : [], budget.whatsNewChars),
@@ -5738,13 +5869,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         noteUnfinished:(line,scope)=>this.appInbox.noteLanded(scope.runId,scope.attempt,line),
         }),jobHost:this.jobHostFor(admission=>ownerChainRef('app',admission.invocation.verified_authority.principal_ref)),
         // An app job runs on the owner's main chain; the memory tools are bound to the app chat, the one the owner's turns write from.
-        memoryChat:(chain,principal)=>chain===ownerChainRef('app',principal)?surfaceChatRef('app',owner):chain,ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,turnCharts:(id:string)=>turnCharts.take(id),...(spend ? { spend } : {}),forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : channel === 'imessage' ? {contextHost:{prepare:async (turn,scope)=>{
+        memoryChat:(chain,principal)=>chain===ownerChainRef('app',principal)?surfaceChatRef('app',owner):chain,ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,turnCharts:(id:string)=>turnCharts.take(id),spend,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : channel === 'imessage' ? {contextHost:{prepare:async (turn,scope)=>{
         const record=this.activeIMessage;
         if(!record||record.id!==scope.runId||record.attempt!==scope.attempt||turn.text!==iMessageTurnText(record))throw new ClosedRunError();
         return iMessageOwnerContext(this.imessageHost,record,scope,{ownerProfile:google.nameLine});
       }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,uncompacted),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
       // Scheduled jobs for an owner whose only surface is iMessage run as the owner the pass admitted.
-      jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,...(spend ? { spend } : {}),forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,...(spend ? { spend } : {}),forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
+      jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,spend,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,spend,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
     );
     // A job prompt built on the ledger: the owner's health logs reach the model as this turn's context.
     // Every job here acts as one over outside text: an action or a standing change it wants goes to the owner's card. What it
@@ -5980,7 +6111,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (cards.length === 0) return;
       try {
         const calendar = await readCalendar(dayWindow(now, clock.timezone), clock.timezone, await google.client(), false);
-        const said = dayPlanInput({ localNow: localIso(now, clock.timezone), calendar, cards, proactivity: proactivityLine(loops.proactivity(), this.env.PROACTIVE_GATE === '1') });
+        const said = dayPlanInput({ localNow: localIso(now, clock.timezone), calendar, cards, proactivity: proactivityLine(loops.proactivity()) });
         const applied = await applyDayPlan(scheduler, plans, clock.timezone, now, parseDayPlan(await responder.planDay(trace, said), cards), true, schedPrefs.enabled('daily_brief'));
         // Count only - the planned times are the owner's schedule, not trace content.
         log({ trace, hop: 'day_plan', ms: Date.now() - started, ok: true, detail: dayPlanTraceDetail(applied) });
@@ -5988,31 +6119,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         log({ trace, hop: 'day_plan', ms: Date.now() - started, ok: false, error: String(error), code: 'provider_error' });
       }
     };
-    // Today's calendar changed under the day state: the cards still to come are planned again from the calendar as it is now,
-    // on the owner queue, coalesced.
-    const replanCards = async (trace: string) => {
-      const started = Date.now();
-      const now = Date.now();
-      const movable = movableCards(plans, clock.timezone, now);
-      if (movable.length === 0 || !schedPrefs.enabled('daily_brief')) {
-        log({ trace, hop: 'day_plan', ms: 0, ok: true, code: 'nothing_to_move' });
-        return;
-      }
-      try {
-        const cards = movable.map(entry => entry.card);
-        const calendar = await readCalendar(dayWindow(now, clock.timezone), clock.timezone, await google.client(), false);
-        const said = dayPlanInput({ localNow: localIso(now, clock.timezone), calendar, cards, proactivity: proactivityLine(loops.proactivity(), this.env.PROACTIVE_GATE === '1'),
-          replan: Object.fromEntries(movable.map(entry => [entry.card.id, entry.time])) });
-        const applied = await applyReplan(scheduler, plans, clock.timezone, now, parseDayPlan(await responder.planDay(trace, said), cards, true), movable);
-        log({ trace, hop: 'day_plan', ms: Date.now() - started, ok: true, detail: dayPlanTraceDetail(applied) });
-      } catch (error) {
-        log({ trace, hop: 'day_plan', ms: Date.now() - started, ok: false, error: String(error), code: 'provider_error' });
-      }
-    };
-    // Whatever fails before the re-plan's own catch (reading the plan, the owner job itself) is logged as a code here, so the
-    // queued job never ends in an unhandled rejection.
-    const replanToday = coalesced<string>(job => { void this.serial(job); }, trace => this.asOwnerJob('brief', trace, () => replanCards(trace))
-      .catch(() => log({ trace, hop: 'day_plan', ms: 0, ok: false, code: 'replan_failed' })));
     // WAKE_BRIEF: the owner's wearable shows a night that just ended. A Brief still to come gets one turn on a queue of its own,
     // so a wake is never absorbed into a calendar re-plan whose prompt does not know of it; the model sends it now, earlier, or
     // keeps it. Never later. Every row is timed, so none is labelled a wake: the turn runs as a day re-plan, and only a failure
@@ -6023,7 +6129,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (target === 'nothing_to_move' || !takeWakeTurn(storage.kv, local.slice(0, 10), wakeTurnsPerDay(this.env.WAKE_BRIEF_TURNS_PER_DAY))) return;
       try {
         const calendar = await readCalendar(dayWindow(now, clock.timezone), clock.timezone, await google.client(), false);
-        const said = dayPlanInput({ localNow: local, calendar, cards: [target.card], proactivity: proactivityLine(loops.proactivity(), this.env.PROACTIVE_GATE === '1'),
+        const said = dayPlanInput({ localNow: local, calendar, cards: [target.card], proactivity: proactivityLine(loops.proactivity()),
           wake: { planned: target.time!, weekday: new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: clock.timezone }).format(now) } });
         const time = parseWakeReply(await responder.planDay(trace, said), target.time!, local.slice(11, 16));
         if (time !== null) await applyWake(scheduler, plans, clock.timezone, Date.now(), time);
@@ -6031,83 +6137,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         log({ trace, hop: 'day_plan', ms: Date.now() - started, ok: false, error: String(error), code: 'provider_error' });
       }
     };
-    const wakeToday = coalesced<string>(job => { void this.serial(job); }, trace => this.asOwnerJob('brief', trace, () => wakeCards(trace))
+    const wakeToday = coalesced<string>(job => { void this.serial(job); }, trace => (stopSpend('brief') ? Promise.resolve() : this.asOwnerJob('brief', trace, () => wakeCards(trace)))
       .catch(() => log({ trace, hop: 'day_plan', ms: 0, ok: false, code: 'replan_failed' })));
-    // H1 heartbeat (HEARTBEAT_AND_CRON plan): quiet-by-default due-work scan. The scan is deterministic, so a scan failure
-    // lands in the schedule retry/quarantine policy unchanged. Past-due loops become a reader job written with the scan; the
-    // worker checks them off this pass, and the jobs lane applies what it found (heartbeatApply below).
-    const beat = async (entry: ScheduleEntry) => {
-      const trace = `${entry.id}:${entry.occurrence_at}`;
-      const started = Date.now();
-      const run = runs.start('heartbeat', entry.id);
-      let queued: string | null = null;
-      try {
-        await heartbeatTick({
-          scheduler, sql: storage.sql, loops, plans, timezone: clock.timezone, now: () => Date.now(), releaseHeldCards: schedPrefs.enabled('daily_brief'),
-          transaction: work => storage.transactionSync(work),
-          providerDown: () => workerRouteDown(modelAccess), outbox: () => finalOutbox.records(),
-          enqueue: (due, tick) => {
-            const made = enqueueMachine(this.jobs(), heartbeatJobSpec(due, { ...tick, surface: channel, timezone: clock.timezone }), heldTopicsOf(claimStore(storage.sql)));
-            if (made.code === 'enqueued') { holdTaskJobsDue(storage.kv, tick.now); queued = made.job.id; }
-            return made.code;
-          },
-          checked: (code, detail) => log({ trace, hop: 'machine_check', ms: Date.now() - started, ok: true, code, detail }),
-          ...(interrupts ? { checkBacksPerDay: () => interrupts.limits().perDay } : {}),
-        })(entry);
-        // An owner who never opens the app's approvals list still has a granted change of unknown outcome settled.
-        await desk.settleUnknownGrants().catch(() => log({ trace, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }));
-        if (queued) {
-          log({ trace, hop: 'machine_enqueued', ms: 0, ok: true, job_id: queued, job_profile: 'reader' });
-          await armTaskJobsWake(storage, Date.now());
-        }
-        runs.finish(run.id, 'completed', queued ? 'check-back handed to a reader job' : 'tick completed');
-        log({ trace, hop: 'heartbeat_tick', ms: Date.now() - started, ok: true });
-        log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: true, detail: 'heartbeat' });
-      } catch (error) {
-        runs.finish(run.id, 'failed', 'tick failed');
-        log({ trace, hop: 'heartbeat_tick', ms: Date.now() - started, ok: false, error: String(error), code: turnFailureCode(error) });
-        log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: false, detail: 'heartbeat' });
-        throw error;
-      }
-    };
-    // The heartbeat job's apply: the check-back turn on the loops the worker checked, with exactly the check-back tools,
-    // tainted, since the worker's result carries what it read. Its message goes through the final outbox under the job's key.
-    const heartbeatApply = heartbeatApplier({
-      sql: storage.sql, loops, timezone: clock.timezone, now: () => Date.now(), enabled: () => schedPrefs.enabled('heartbeat'),
-      transaction: work => storage.transactionSync(work),
-      turn: async (turn, due, text, current) => {
-        checkBackLoops.set(turn, new Set(due.map(loop => loop.id)));
-        try {
-          return await this.asOwnerJob('heartbeat', turn, () => responder.prompt(turn, owner, text, async (hop, work) => {
-            const hopAt = Date.now();
-            try {
-              const result = await work();
-              log({ trace: turn, hop, ms: Date.now() - hopAt, ok: true });
-              return result;
-            } catch (error) {
-              log({ trace: turn, hop, ms: Date.now() - hopAt, ok: false, error: String(error), code: turnFailureCode(error) });
-              throw error;
-            }
-          }, LOOP_CHECK_BACK_TOOLS, current, undefined, sendsTodaySection(sendsDeps()) || undefined, 'external', 'decides', undefined, undefined, true));
-        } finally { checkBackLoops.delete(turn); }
-      },
-      deliver: async (id, trace, text, heartbeat, commit) => {
-        if (finalOutbox.records().some(record => record.id === id)) { storage.transactionSync(commit); return; }
-        const run = runs.start('heartbeat', HEARTBEAT_ID);
-        try {
-          await finalOutbox.enqueueFenced({
-            id, trace, payload: { chat_id: owner, text: redactSecretUrls(text).text }, ownerSubject: String(owner),
-            doName: this.ctx.storage.kv.get<string>('do_name') ?? '', bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0],
-            heartbeat: { ...heartbeat, runId: run.id },
-          }, work => storage.transactionSync(() => { work(); commit(); }));
-        } catch (error) {
-          if (!finalOutbox.records().some(record => record.heartbeat?.runId === run.id)) runs.finish(run.id, 'stopped', 'heartbeat not sent');
-          throw error;
-        }
-      },
-    });
     // A job the scheduler paused after its runs failed three times in a row says so in its fixed line, through the final outbox
-    // addressed like the heartbeat's message. The notice lapses when the pause ends or is lifted. A record already queued
+    // addressed like any message Waldo starts. The notice lapses when the pause ends or is lifted. A record already queued
     // under the notice's id (a pass that died before marking it) is marked, never queued again.
     const noticeFailures = async () => {
       try {
@@ -6155,12 +6188,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const at = Date.now() + NIGHTLY_CATCH_UP_DELAY_MS;
       await scheduler.schedule({ id: NIGHTLY_CATCH_UP_ID, kind: 'dreaming', payloadRefs: { id: NIGHTLY_CATCH_UP_ID }, occurrenceAt: at, dueAt: at, recurrence: null });
     };
-    // What the source pass reads with, for the nightly run and the daytime pass alike.
-    const sourcesFor = (trace: string): SourcesDeps => {
-      const read = responder.sourceClaims!.bind(responder), health = healthMemoryOn(identity);
-      const people = this.env.PEOPLE_MAP === '1';
-      return { kv: storage.kv, updates, claims: memory, transaction: work => storage.transactionSync(work), timezone: clock.timezone, now: Date.now, health, people, log, ask: text => read(trace, text, { health, people }) };
-    };
     // MEMORY_OUTCOME_LEARNING: what Waldo did on its own initiative and what became of it, read before the day is planned so
     // tomorrow's plan can use what the owner's answers showed. A failure is logged and the night goes on.
     const learnOutcomes = async (trace: string) => {
@@ -6175,14 +6202,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     // The join pass (memory/claims.ts): one strong-role call reads every spot beside the constellations and writes them. It asks
     // the model only when what it reads changed since it last ran, so a second run over the same spots changes nothing.
-    // joinHere runs where it is called, for work already on the serial lane; joinConstellations queues on the lane. Its trace
-    // closes with a machine_turn root, like a welcome call's.
+    // It runs where it is called, for work already on the serial lane. Its trace closes with a machine_turn root.
     const joinHere = (reason: string): Promise<string> => this.asOwnerJob('dreaming', `join:${reason}`, async () => {
       const started = Date.now(), trace = `join:${reason}:${started}`;
       let ok = false;
       try {
-        const setup = setupJoinContext(memory, () => healthMemoryOn(identity), () => onboardingGoal(storage.kv, quests, ownerRef).line(), id => summaryQuestion(storage.sql, id)) ?? undefined;
-        const detail = await responder.promote(trace, { last: storage.kv.get<string>(CONSTELLATION_DIGEST_KEY), promoted: digest => storage.kv.put(CONSTELLATION_DIGEST_KEY, digest) }, setup);
+        const detail = await responder.promote(trace, { last: storage.kv.get<string>(CONSTELLATION_DIGEST_KEY), promoted: digest => storage.kv.put(CONSTELLATION_DIGEST_KEY, digest) }, joinSetup());
         log({ trace, hop: 'constellation', ms: Date.now() - started, ok: true, detail, ...(detail === 'unchanged' ? { code: 'unchanged' } : {}) });
         ok = true;
         return detail;
@@ -6191,11 +6216,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         throw error;
       } finally { log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok, detail: 'join' }); }
     });
-    const joinConstellations = (reason: string): Promise<string> => this.serial(() => joinHere(reason));
+    // ONE_LOOP: the night's consolidation, its catch-ups and the join run as workers instead; an old catch-up row settles.
+    const workersRemember = this.env.ONE_LOOP === '1', joinSetup = () => setupJoinContext(memory, () => healthMemoryOn(identity), () => onboardingGoal(storage.kv, quests, ownerRef).line(), id => summaryQuestion(storage.sql, id)) ?? undefined;
+    const upkeep = nightUpkeep({ book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, nightly: () => schedPrefs.enabled('nightly'), health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
     const nightlyPass = recordedRun(runs, 'nightly', NIGHTLY_RUN, async (entry: ScheduleEntry) => {
       const trace = `${entry.id}:${entry.occurrence_at}`;
       const started = Date.now();
       if (entry.id === NIGHTLY_CATCH_UP_ID) {
+        if (workersRemember) return 'done';
         // A catch-up that fails again is retried by the scheduler, which backs off and then pauses it; the next night resumes.
         // One that leaves a backlog arms the next, so a long backlog drains a bounded pass at a time instead of a night at a time,
         // until the local day's calls are spent.
@@ -6206,20 +6234,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       }
       try {
         await migrateCoreFiles(`${trace}:migration`);
-        const outcome = await consolidateBacklog(trace, entry.occurrence_at);
+        const outcome = workersRemember ? 'done' : await consolidateBacklog(trace, entry.occurrence_at);
         if (outcome === 'more' || outcome === 'failed') await armCatchUp();
-        if (this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1' && responder.sourceClaims) await consolidateSources(sourcesFor(trace), trace);
         await learnOutcomes(trace);
         // The join pass, after the night has written its spots. A failure is logged on the join's own trace and the night goes on.
-        await joinHere('nightly').catch(() => undefined);
+        if (!workersRemember) await joinHere('nightly').catch(() => undefined);
         if (this.env.CAPACITY_PLAN === '1' && responder.capacity) await keepCapacity(trace);
         if (schedPrefs.enabled('daily_brief')) await armDayCards(scheduler, plans, clock.timezone, Date.now());
         await planToday(`${trace}:plan`);
-        // A source the owner connected since setup (health consent, Google), or health readings that landed after an empty
-        // health stage, join the welcome build without a visit to the app. Last, so its stage budgets do not wait behind the
-        // night's own jobs on the owner queue.
-        runtime.welcome.lateHealth();
-        this.continueWelcome(runtime);
         log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: true, detail: 'nightly' });
         return outcome;
       } catch (error) {
@@ -6227,12 +6249,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         throw error;
       }
     });
-    const daytimeOn = this.env.MEMORY_DAYTIME_CONSOLIDATOR === '1' && this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1';
-    const daytime = daytimeMemory({ kv: storage.kv, scheduler, now: Date.now, sources: sourcesFor, runs,
-      enabled: () => daytimeOn && responder.sourceClaims !== undefined && schedPrefs.enabled('nightly'),
-      capped: () => { const month = spend?.(); return month !== undefined && month.spentUsd >= month.ceilingUsd; } });
-    const nightly = (entry: ScheduleEntry) => entry.id === MEMORY_DAYTIME_ID ? daytime.run(entry).then(() => undefined) : nightlyPass(entry);
-    const briefBook = eventBriefs(storage.sql, clock.timezone);
+    const nightly = (entry: ScheduleEntry) => entry.id === MEMORY_DAYTIME_ID ? retiredScheduleKind({ cancel: id => scheduler.cancel(id), log })(entry) : nightlyPass(entry);
     const calendarGate = new DeliveryGateStore(storage.sql);
     // The health trigger. A zone change marks the day and arms one evaluation no sooner than an hour after the last; the
     // evaluation reads zone words through the consented derived-row read and proposes at most one calendar change.
@@ -6243,8 +6260,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await scheduler.schedule({ id: HEALTH_TRIGGER_ID, kind: 'patrol', occurrenceAt: due, dueAt: due, payloadRefs: { id: HEALTH_TRIGGER_ID } });
     };
     const healthChanged = async (day: string) => {
-      // With the general wake on, a body fact the code computed always brings a wake; the separate health trigger is not armed.
-      if (generalWakeOn) return schedPrefs.enabled('health_proposals') ? wakeSoon('health', ['zone_change']) : undefined;
       healthBook.mark(day, Date.now());
       await armHealthTrigger();
     };
@@ -6252,7 +6267,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const healthWoken = async (day: string, reasons: readonly HealthWakeReason[]) => {
       if (reasons.includes('workout_ended')) storage.kv.delete(WORKOUT_NOTED_KEY);
       const fresh = reasons.filter(reason => healthBook.markOnce(day, Date.now(), reason));
-      if (generalWakeOn) return wakeSoon('health', fresh);
       if (fresh.length) await armHealthTrigger();
     };
     const healthRpc = (operation: string, payload: string) => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', operation, payload);
@@ -6272,9 +6286,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     }, forgetDemand: day => forgetDemandDay(storage.sql, day, Date.now()),
       wakes: { enabled: () => schedPrefs.enabled('health_proposals'), woken: healthWoken,
         readContext: readModelHealth, noted: startedAt => (this.env.WORKOUT_WAKE === '1' && workoutStillFresh(storage.kv.get(WORKOUT_NOTED_KEY), startedAt) ? ['workout_ended'] : []) } });
-    // An upload or a wearable sync changed the readings; an empty welcome health stage reads them once more, and a skipped one
-    // (the build began before health was connected) is checked for them.
-    // A new stated need changes no reading, so it never spends the welcome's one retry for late health data.
+    const calendarFactsLanded: OwnerRuntime['calendarFactsLanded'] = async facts => {
+      const now = Date.now();
+      if (this.env.BLOCK_LIFECYCLE === '1') noteOwnerEditsOfFacts(storage.sql, facts, now);
+      const today = (at: string | null | undefined) => !!at && (at.length === 10 ? at : localIso(Date.parse(at), clock.timezone).slice(0, 10)) === localIso(now, clock.timezone).slice(0, 10);
+      if (!facts.some(fact => { const at = [fact.starts_at, fact.ends_at, fact.previous_starts_at, fact.previous_ends_at]; return at.some(today) || (fact.change === 'cancelled' && !at.some(Boolean)); })) return;
+      const done = (ok: boolean) => (code: string) => log({ trace: `calendar:${now}`, hop: 'health_calendar_change', ms: 0, ok, code });
+      await recompute.calendarChanged().then(done(true), () => done(false)('failed'));
+    };
     const healthSamples = async (cause: HealthRecomputeCause = 'readings', woke = false, workout = false) => {
       // WORKOUT_WAKE: a workout just ended. The time is noted before the recompute is asked for, so a recompute already due
       // still finds it; the first one that starts after it and finds today's row hands it to the health trigger, so the
@@ -6284,7 +6303,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // would otherwise be written from the rows as they were before the upload.
       if (woke && this.env.WAKE_BRIEF === '1') storage.kv.put(NIGHT_NOTED_KEY, Date.now());
       await recompute.ask();
-      if (cause === 'readings' && (runtime.welcome.lateHealth() || runtime.welcome.healthArrived())) this.continueWelcome(runtime);
     };
     // BRIEF_BODY_REVISION (brief-revision.ts): today's first row written after the Brief went out has the Brief looked at again
     // once, on the surface that took it.
@@ -6295,6 +6313,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const day = ownerDay(), decided = await briefBodyAfter(before, outcome, async () => { const seen = healthSnapshot(await readModelHealth()); return seen === null ? null : { day: seen.day, scored: seen.zones.recovery !== null }; }, day);
       if (decided === null) return;
       if (decided !== 'go') { log({ trace, hop: 'brief_body', ms: 0, ok: decided !== 'row_unread', code: decided }); return; }
+      if (stopSpend('brief')) return;
       storage.kv.put(BRIEF_BODY_KEY, day);
       const turn = `brief-body:${day}`;
       this.ctx.waitUntil(this.serial(() => this.asOwnerJob('brief', turn, () => this.setup(this.taskChannel()).reviseBriefForBody(turn)))
@@ -6344,12 +6363,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await nightWake(started);
     };
     const healthTrigger = async (entry: ScheduleEntry) => {
-      // With the general wake on, body facts go to its inbox; a health-trigger entry armed before the switch never runs beside it.
-      if (generalWakeOn) { await scheduler.cancelReadable(HEALTH_TRIGGER_ID); log({ trace: `${entry.id}:${entry.occurrence_at}`, hop: 'health_trigger', ms: 0, ok: true, code: 'by_wake' }); return 'idle' as const; }
       const trace = `${entry.id}:${entry.occurrence_at}`, doName = identity.get<string>('do_name'), rpc = signedRpc(this.env), timezone = clock.timezone;
       const current = async () => { if (!schedPrefs.enabled('health_proposals')) throw new Error('health proposals turned off'); };
-      const gateBudget = healthCardBudget(calendarGate, String(owner), timezone, Date.now);
-      const budget = interrupts ? drawingOn(gateBudget, interrupts.book, interrupts.limits, interrupts.reopens, () => loops.proactivity().volume !== 'low') : gateBudget;
+      const budget = healthCardBudget(calendarGate, String(owner), timezone, Date.now);
       const healthActions = this.env.HEALTH_ACTIONS === '1' ? CURATED_PACK_SKILLS.find(skill => skill.name === 'health-protocols')?.body_markdown ?? null : null;
       // The run and its model call each close their own trace with a machine_turn root, so the trace exporter flushes both.
       const started = Date.now();
@@ -6369,7 +6385,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         decide: async (id, prompt, format) => {
           const asked = Date.now();
           let answered = false;
-          try { const said = await responder.prompt(id, owner, prompt, async (_hop, work) => work(), [], current, format, undefined, undefined, interrupts !== null || healthActions !== null); answered = true; return said; }
+          try { const said = await responder.prompt(id, owner, prompt, async (_hop, work) => work(), [], current, format, undefined, undefined, healthActions !== null); answered = true; return said; }
           finally { log({ trace: id, hop: 'machine_turn', ms: Date.now() - asked, ok: answered, detail: 'health_card' }); }
         },
         propose: (args, operationRef) => desk.propose(args, undefined, operationRef),
@@ -6389,82 +6405,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       finally { log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: outcome !== 'failed', detail: 'health_trigger' }); }
       return outcome;
     };
-    // Legacy owner counters used UTC. Adopt a new zone only once both civil days
-    // have advanced past every retained daily row and send; never reset aggregates.
-    const calendarCounterHold = (): string | null => storage.transactionSync(() => {
-      const previous = identity.get<unknown>('calendar_prep_counter_timezone_v1');
-      const timezone = clock.timezone;
-      if (previous === timezone) return null;
-      if (previous !== undefined && (typeof previous !== 'string' || !previous)) return 'invalid timezone marker; inspection required';
-      try {
-        const now = Date.now();
-        const zones = [previous ?? 'UTC', timezone] as string[];
-        const days = zones.map(zone => localIso(now, zone).slice(0, 10));
-        const earliestDay = days.reduce((a, b) => a < b ? a : b);
-        const latestDay = days.reduce((a, b) => a > b ? a : b);
-        const rowDays: string[] = [];
-        for (const table of ['class_state', 'subkind_state', 'daily_push_budget']) {
-          // Validate and filter in SQL rather than materializing all historical rows.
-          if (storage.sql.exec(`SELECT 1 FROM ${table}
-            WHERE length(local_date) != 10 OR local_date NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
-              OR date(local_date, '+0 days') IS NOT local_date LIMIT 1`).toArray().length) return 'malformed counter date; inspection required';
-          const date = storage.sql.exec<{ day: string | null }>(`SELECT MAX(local_date) AS day FROM ${table}`).one().day;
-          if (date !== null) rowDays.push(date);
-        }
-        for (const table of ['class_state', 'subkind_state']) {
-          if (storage.sql.exec(`SELECT 1 FROM ${table} WHERE last_sent_at IS NOT NULL
-            AND (typeof(last_sent_at) NOT IN ('integer', 'real') OR last_sent_at < -8640000000000000
-              OR last_sent_at > 8640000000000000) LIMIT 1`).toArray().length) return 'malformed send timestamp; inspection required';
-        }
-        const last = storage.sql.exec<{ at: number | null }>(`SELECT MAX(last_sent_at) AS at FROM (
-          SELECT last_sent_at FROM class_state UNION ALL SELECT last_sent_at FROM subkind_state
-        )`).one().at;
-        if (last !== null && last > now) return 'future send timestamp; inspection required';
-        // Comparing civil dates also covers DST days without assuming a 24-hour day.
-        const sentDays = last === null ? [] : zones.map(zone => localIso(last, zone).slice(0, 10));
-        if (rowDays.some(day => day > latestDay)) return 'future counter date; inspection required';
-        if (sentDays.some((day, i) => day > days[i]!)) return 'future send timestamp; inspection required';
-        if (rowDays.some(day => day >= earliestDay)) return 'current-day counters; await both civil-day rollovers';
-        if (sentDays.some((day, i) => day === days[i]!)) return 'current-day sends; await both civil-day rollovers';
-        identity.put('calendar_prep_counter_timezone_v1', timezone);
-        return null;
-      } catch { return 'invalid timezone or unreadable counter state; inspection required'; }
-    });
-    const calendarOwnerCurrent = async (connectionId: string, timezone: string): Promise<void> => {
-      const check = () => {
-        const doName = identity.get<string>('do_name');
-        const currentAccounts = storage.kv.get<readonly GoogleAccount[]>('google:accounts') ?? [];
-        // Prep goes to the owner bound on this channel: the Telegram subject on this bot, this owner's own app binding, or the
-        // WhatsApp or iMessage subject this runtime was built for.
-        const bound = channel === 'telegram' ? identity.get<string>('telegram_subject') === String(owner) && this.env.TELEGRAM_BOT_TOKEN === token
-          : channel === 'app' ? !!doName && identity.get<string>('app_subject') === String(owner) && String(owner) === String(appSubjectFor(doName))
-          : identity.get<string>(`${channel}_subject`) === String(owner);
-        if (!bound || !doName || owner <= 0 || identity.get<boolean>(`${channel}_unlinked`) === true || timezone !== clock.timezone
-          || !this.env.OWNER_DO || this.env.OWNER_DO.idFromName(doName).toString() !== this.ctx.id.toString()
-          || !currentAccounts.some(account => account.id === connectionId && googleHas(account.scopes, 'calendar'))) throw new Error('calendar prep authority changed');
-        return doName;
-      };
-      const doName = check();
-      // The app and iMessage have no presence check here: the alarm admitted the owner through the directory, and their delivery
-      // asks it again.
-      const present = channel === 'telegram' || channel === 'whatsapp' ? presenceRecheck(consoleAuth(this.env), doName, channel, String(owner)) : null;
-      if (present && !(await present())) throw new Error('calendar prep presence revoked');
-      check();
-    };
-    const calendarPrepCurrent = async (receipt: CalendarPrepReceipt): Promise<boolean> => {
-      try {
-        if (!proactiveEnabled(this.env.CALENDAR_GROUNDED_PREP, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity()) || receipt.calendarId !== 'primary' || Date.now() >= Date.parse(receipt.start)) return false;
-        await calendarOwnerCurrent(receipt.connectionId, receipt.timezone);
-        const client = await google.client('calendar');
-        if (!client || client.account?.connection_id !== receipt.connectionId) return false;
-        const event = await client.event(receipt.eventId);
-        await calendarOwnerCurrent(receipt.connectionId, receipt.timezone);
-        const digest = await calendarPrepDigest(event);
-        await calendarOwnerCurrent(receipt.connectionId, receipt.timezone);
-        return event.status !== 'cancelled' && digest === receipt.sourceDigest && Date.now() < Date.parse(receipt.start)
-          && !quiet() && loops.proactivity().volume !== 'low' && proactiveEnabled(this.env.CALENDAR_GROUNDED_PREP, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity());
-      } catch { return false; }
-    };
     // Push-channel upkeep is its own scheduled job (watch-upkeep.ts). It sends the owner nothing, so it is not an owner job.
     // An account's calendar list, for the set of calendars read on it; null keeps the set as it was.
     const calendarListOf = async (account: GoogleAccount): Promise<readonly CalendarListItem[] | null> => {
@@ -6482,379 +6422,94 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const watches = async (entry: ScheduleEntry) => watchUpkeep({
       accounts, cancel: () => scheduler.cancelReadable(WATCH_UPKEEP_ID),
-      calendar: { book: calendarPushBook(identity), origin: identity.get<string>('origin') ?? null, secret: this.env.WALDO_ROUTER_HMAC_SECRET, doName: identity.get<string>('do_name'),
-        resolve: () => mcpGoogleAuth.resolve(undefined, 'calendar'), proxy: vault, fetcher: fetch, newId: () => crypto.randomUUID() },
-      ...(realtimeTriage(this.env) ? {
-        calendars: { book: calendarChannelsBook(identity), legacy: calendarPushBook(identity), set: calendarSet(identity),
-          origin: identity.get<string>('origin') ?? null, secret: this.env.WALDO_ROUTER_HMAC_SECRET, doName: identity.get<string>('do_name'),
-          proxy: vault, fetcher: fetch, newId: () => crypto.randomUUID(),
-          accounts: (await realtimeAccounts('calendar')).map(account => ({ id: account.id, local: account.refresh_token !== undefined, route: () => accountRoute(account), listCalendars: () => calendarListOf(account) })),
-          dropSource: (account: string, calendarId: string) => { updates.dropSource(calendarSource(account, calendarId)); } },
-        gmails: { book: gmailWatchesBook(identity), config: gmailPush(this.env.GMAIL_PUSH_PROJECT), doName: identity.get<string>('do_name'), proxy: vault,
-          accounts: (await realtimeAccounts('mail')).map(account => ({ id: account.id, local: account.refresh_token !== undefined })) },
-      } : {}),
-      gmail: { book: gmailPushBook(identity), config: gmailPush(this.env.GMAIL_PUSH_PROJECT), doName: identity.get<string>('do_name'), resolve: () => mcpGoogleAuth.resolve(undefined, 'mail'), proxy: vault },
+      calendars: { book: calendarChannelsBook(identity), legacy: calendarPushBook(identity), set: calendarSet(identity),
+        origin: identity.get<string>('origin') ?? null, secret: this.env.WALDO_ROUTER_HMAC_SECRET, doName: identity.get<string>('do_name'),
+        proxy: vault, fetcher: fetch, newId: () => crypto.randomUUID(),
+        accounts: (await realtimeAccounts('calendar')).map(account => ({ id: account.id, local: account.refresh_token !== undefined, route: () => accountRoute(account), listCalendars: () => calendarListOf(account) })),
+        dropSource: (account: string, calendarId: string) => { updates.dropSource(calendarSource(account, calendarId)); } },
+      gmails: { book: gmailWatchesBook(identity), config: gmailPush(this.env.GMAIL_PUSH_PROJECT), doName: identity.get<string>('do_name'), proxy: vault,
+        accounts: (await realtimeAccounts('mail')).map(account => ({ id: account.id, local: account.refresh_token !== undefined })) },
       log: line => log({ trace: `${entry.id}:${entry.occurrence_at}`, ...line }),
+      count: counter((this.env as { INGRESS_COUNTERS?: Parameters<typeof counter>[0] }).INGRESS_COUNTERS),
     });
-    // A pre-activity admission that lets a note out on this owner's surface: the app's feed, or the chat channel that Telegram,
-    // WhatsApp and iMessage share in the policy table.
-    const prepAdmitted = (admission: ReturnType<typeof computeAdmission>) => ['send', 'degrade'].includes(admission.verdict) && admission.channels.includes(channel === 'app' ? 'in_app' : 'telegram');
-    // Whether a prep note for this occurrence could go out now: not in quiet hours, and admitted by the delivery policy.
-    // Advisory: the commit that queues the note runs the authoritative admission.
-    const prepGate = async (connectionId: string, occurrence: string, start: number, timezone: string): Promise<PrepGate | null> => {
-      if (quiet()) return 'held_quiet';
-      const now = Date.now();
-      const candidate = { event_id: await sha256Hex(JSON.stringify([connectionId, occurrence])), push_class: 'pre_activity_spot' as const, trigger: 'pre_activity_spot' as const, expires_at: start };
-      const admission = computeAdmission({ candidate, classState: calendarGate.readClassState(String(owner), candidate, now, timezone), countedSends: calendarGate.readBudget(String(owner), now, timezone).sends_total, now, timezone });
-      return prepAdmitted(admission) ? null : 'held_budget';
-    };
-    // Queues a prep note when the owner's pre-activity budget admits it, `commit` and the budget charge in the same transaction.
-    const prepEnqueue = (connectionId: string, timezone: string, current: () => Promise<void>) => async (id: string, text: string, calendarPrep: CalendarPrepReceipt, commit: () => void): Promise<boolean> => {
-      await current();
-      const cooldownKey = await sha256Hex(JSON.stringify([connectionId, calendarPrep.occurrence]));
-      const doName = identity.get<string>('do_name')!;
-      let admitted = false;
-      await finalOutbox.enqueueFenced({ id, trace: id, payload: { chat_id: owner, text: redactSecretUrls(text).text },
-        ownerSubject: String(owner), doName, ...(channel === 'telegram' ? { bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0] } : {}), expiresAt: Date.parse(calendarPrep.start), calendarPrep,
-      }, work => storage.transactionSync(() => {
-        if (clock.timezone !== timezone || identity.get<string>('do_name') !== doName || identity.get<string>(`${channel}_subject`) !== String(owner)
-          || identity.get<boolean>(`${channel}_unlinked`) || calendarCounterHold() !== null || !proactiveEnabled(this.env.CALENDAR_GROUNDED_PREP, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity())
-          || loops.proactivity().volume === 'low' || Date.now() >= Date.parse(calendarPrep.start)) throw new Error('calendar prep admission changed');
-        const now = Date.now();
-        const candidate = { event_id: cooldownKey, push_class: 'pre_activity_spot' as const, trigger: 'pre_activity_spot' as const, expires_at: Date.parse(calendarPrep.start) };
-        const admission = computeAdmission({ candidate, classState: calendarGate.readClassState(String(owner), candidate, now, timezone), countedSends: calendarGate.readBudget(String(owner), now, timezone).sends_total, now, timezone });
-        if (!prepAdmitted(admission)) return;
-        work(); commit();
-        // Chat output, on Telegram or in the app, never consumes an APNs budget reservation.
-        calendarGate.applyAdmission(String(owner), candidate, { ...admission, budget_charged: false }, now, timezone);
-        admitted = true;
-      }));
-      if (admitted) await scheduler.rearm();
-      return admitted;
-    };
-    const prepDisabled = () => !proactiveEnabled(this.env.CALENDAR_GROUNDED_PREP, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity());
-    // The prep job's apply: the existing prep decision, with no tools, on the event as it stands and what the worker found.
-    const meetingPrepApply = meetingPrepApplier({
-      briefs: briefBook, timezone: clock.timezone, now: () => Date.now(),
-      held: () => quiet() ? 'held_quiet' : loops.proactivity().volume === 'low' ? 'held_volume' : prepDisabled() || !schedPrefs.enabled('event_briefs') ? 'held_preference' : null,
-      client: () => google.client('calendar'),
-      current: connectionId => calendarOwnerCurrent(connectionId, clock.timezone),
-      transaction: work => storage.transactionSync(work),
-      // Each connected notetaker answers on its own; one that fails or is not allowed leaves the others' notes.
-      notes: async (event, ownerEmail, trace) => {
-        const mcp = this.mcp(), tools = { describe: (server: string, tool: string) => mcp.describe(server, tool), invoke: (input: Parameters<typeof mcp.invoke>[0]) => mcp.invoke(input) };
-        const fireflies = () => mcp.list().find((server) => catalogueEntry(server.server_url, server.issuer)?.id === 'fireflies');
-        const asked = [
-          ['Granola', 'prep_granola', prepGranola({ connection: () => this.granolaConnection(), ...tools }, event, ownerEmail)],
-          ['Fireflies', 'prep_fireflies', prepFireflies({ connection: fireflies, ...tools }, event, ownerEmail)],
-        ] as const;
-        return (await Promise.all(asked.map(async ([notetaker, hop, pending]) => {
-          const read = await pending;
-          log({ trace, hop, ms: 0, ok: read.status === 'read' || read.code !== 'read_failed', code: read.status === 'read' ? 'read' : read.code });
-          const notes = notesFrom(read);
-          return notes ? [{ notetaker, notes }] : [];
-        }))).flat();
-      },
-      decide: (turn, prompt, current) => this.asOwnerJob('pre_activity_spot', turn, () => responder.prompt(turn, owner, prompt, async (_hop, work) => work(), [], current, CALENDAR_PREP_FORMAT, undefined, undefined, 'decides')),
-      enqueue: (id, text, receipt, commit) => prepEnqueue(receipt.connectionId, clock.timezone, () => calendarOwnerCurrent(receipt.connectionId, clock.timezone))(id, text, receipt, commit),
-    });
-    // A pass closes its trace with a machine_turn root that carries why it ended, so every send or skip reaches the exporter;
-    // each event the model was asked about closes its own trace the same way.
-    const briefs = async (entry: ScheduleEntry) => {
-      const trace = `${entry.id}:${entry.occurrence_at}`;
-      const started = Date.now();
-      const sweep = async (): Promise<string> => {
-        if (proactiveEnabled(this.env.CALENDAR_GROUNDED_PREP, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity())) {
-          if (loops.proactivity().volume === 'low') return 'held_volume';
-          const counterHold = calendarCounterHold();
-          if (counterHold) {
-            log({ trace, hop: 'brief_sweep', ms: 0, ok: false, code: 'calendar_counter_cutover_required', detail: `Counter timezone transition held: ${counterHold}.` });
-            return 'calendar_counter_cutover_required';
-          }
-          const client = await google.client('calendar');
-          const connectionId = client?.account?.connection_id;
-          const timezone = clock.timezone;
-          if (!connectionId) return 'no_calendar';
-          const current = async () => {
-            await calendarOwnerCurrent(connectionId, timezone);
-            if (!proactiveEnabled(this.env.CALENDAR_GROUNDED_PREP, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity()) || loops.proactivity().volume === 'low') throw new Error('calendar prep disabled');
-          };
-          let jobs = 0;
-          const queued = await briefBook.groundedSweep({ client, now: Date.now(), timezone, current,
-            known: id => finalOutbox.records().some(record => record.id === id),
-            gate: (prep, start) => prepGate(connectionId, prep.occurrence, start, timezone),
-            machine: prep => storage.transactionSync(() => {
-              if (workerRouteDown(modelAccess)) return 'held_breaker';
-              const made = enqueueMachine(this.jobs(), meetingPrepSpec({ ...prep, surface: channel }), heldTopicsOf(claimStore(storage.sql)));
-              if (made.code === 'enqueued') { holdTaskJobsDue(storage.kv, Date.now()); jobs += 1; }
-              return made.code;
-            }),
-            checked: (code, id, decided) => {
-              log({ trace, hop: 'machine_check', ms: 0, ok: true, code, detail: id });
-              if (decided) log({ trace: id, hop: 'machine_turn', ms: Date.now() - started, ok: code !== 'malformed_reply', code, detail: 'calendar_prep' });
-            },
-            dayChangedSince: (at, event) => updates.changedSince(at, localIso(Date.parse(event.start), timezone).slice(0, 10), timezone,
-              (event.attendee_emails ?? []).filter(email => email.toLowerCase() !== client.account?.email?.toLowerCase())),
-            decide: (id, prompt) => responder.prompt(id, owner, prompt, async (_hop, work) => work(), [], current, CALENDAR_PREP_FORMAT, undefined, undefined, 'decides'),
-            enqueue: prepEnqueue(connectionId, timezone, current),
-          });
-          if (jobs) await armTaskJobsWake(storage, Date.now());
-          log({ trace, hop: 'brief_sweep', ms: Date.now() - started, ok: true, detail: `${queued} prep intents queued; ${jobs} prep jobs written; delivery unconfirmed` });
-          return queued || jobs ? 'queued' : 'swept';
-        }
-        // The legacy sweep sends straight to the chat, with no outbox: on any other surface only grounded prep runs.
-        if (channel !== 'telegram') return 'legacy_surface';
-        // An owner who opted out of follow-ups gets no event brief either (the legacy sweep is a proactive send).
-        if (loops.proactivity().followups === false) return 'held_preference';
-        if (quiet()) return 'held_quiet';
-        const sent = await briefBook.sweep(await google.client(), Date.now(), async (id, event, said) => {
-          const at = Date.now();
-          const text = (await responder.prompt(id, owner, said, async (hop, work) => work(), undefined, undefined, undefined, undefined, 'external')).trim();
-          if (text) await sentOrThrow(api.sendMessage({ chat_id: owner, text }));
-          log({ trace: id, hop: 'event_brief', ms: Date.now() - at, ok: true, detail: event.id, text: { input: said, output: text } });
-          log({ trace: id, hop: 'machine_turn', ms: Date.now() - at, ok: true, code: text ? 'sent' : 'no_note', detail: 'event_brief' });
-        });
-        if (sent) log({ trace, hop: 'brief_sweep', ms: Date.now() - started, ok: true, detail: `${sent} sent` });
-        return sent ? 'sent' : 'swept';
-      };
-      let code: string, ok = true;
-      try { code = await sweep(); } catch (error) {
-        code = 'failed'; ok = false;
-        log({ trace, hop: 'brief_sweep', ms: Date.now() - started, ok: false, error: String(error) });
-      }
-      log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok, code, detail: 'brief_sweep' });
-      await updateCheck(`update:${entry.occurrence_at}`);
-    };
-    const sweepSourceFollowups = () => proactiveEnabled(this.env.MAIL_SOURCE_FOLLOWUPS, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity());
-    // Whether an update card could go out now. Where a send would only wait for the owner (WhatsApp outside its window), none
-    // is written: its changes stay for the next card that reaches them.
-    // With the day state the Close no longer holds what comes after it: the model judges whether a change then matters, and on
-    // the app quiet hours keep only the message and the push back, so a revision still lands. Elsewhere a send is the only way
-    // a revision reaches the owner, so quiet hours hold it there.
+    // Whether Waldo's own note could go out now (the health trigger's day-with-nothing-coming note): quiet hours on a surface
+    // where a send is the only way it lands, the owner's volume and follow-up settings, and a surface that can take it now.
     const dayState = this.env.WALDO_DAY_STATE === '1', revisesCards = REVISES_CARDS[channel] === true;
-    // Exact Google deltas and the triage turn build on the day state. Off unless '1'.
-    const realtime = realtimeTriage(this.env);
-    // HELD_RAISE (with triage): a batch held while Waldo could not reach the owner is judged again at the first sweep that may.
-    const heldRaise = realtime && this.env.HELD_RAISE === '1';
-    // Whether an unasked message could reach the owner now, by the same holds a tell meets: quiet hours, and the owner's limits
-    // when they are on. A raise written while one holds would only wait again.
-    const mayRaise = () => {
-      if (quiet()) return false;
-      const now = Date.now();
-      return !interrupts || interrupts.book.hold({ consent: true, quiet: false, closed: interrupts.closed(), asks: false, urgent: false, limits: interrupts.limits() }) === null;
-    };
-    const sweepGate = (day: string): SweepGate | null => {
+    const sweepGate = (day: string): 'held_preference' | 'held_closed' | 'held_volume' | 'held_quiet' | 'held_window' | null => {
       const { followups, volume } = loops.proactivity();
-      return followups === false && !sweepCarriesUpdates ? 'held_preference' : !dayState && plans.read(day).some((row) => row.sent && row.card === 'card:close') ? 'held_closed'
+      return followups === false ? 'held_preference' : !dayState && plans.read(day).some((row) => row.sent && row.card === 'card:close') ? 'held_closed'
         : volume === 'low' ? 'held_volume' : quiet() && !(dayState && revisesCards) ? 'held_quiet' : writesFirstNow() ? null : 'held_window';
     };
-    // Who wakes on the harness's hint that an ingestion committed. Memory's daytime consolidator subscribes here; with no one
-    // subscribed, emitting writes nothing, calls nothing and arms no alarm.
-    const observers: readonly ObservedSubscriber[] = daytimeOn
-      ? [(event) => { daytime.observed(event)?.catch(() => log({ trace: MEMORY_DAYTIME_ID, hop: 'memory_daytime', ms: 0, ok: false, code: 'arm_failed' })); }] : [];
-    // Every account the sweep reads, each through its own client. One whose grant is failing waits for its probe; its cursors
-    // stay where they were.
-    const deltaAccounts = async (): Promise<readonly DeltaAccount[]> => {
-      const [calendar, mail, set] = [await realtimeAccounts('calendar'), await realtimeAccounts('mail'), calendarSet(storage.kv)];
-      const read: DeltaAccount[] = [];
-      for (const account of await accounts()) {
-        const [calendars, mails] = [calendar.some(known => known.id === account.id), mail.some(known => known.id === account.id)];
-        if (!calendars && !mails) continue;
-        const client = await google.client(calendars ? 'calendar' : 'mail', undefined, undefined, account.email);
-        if (client) read.push({ id: account.id, email: account.email, google: client, calendars: calendars ? set.calendars(account.id) : [], mail: mails });
-      }
-      return read;
-    };
-    const updateCheck = async (trace: string) => {
-      const client = await google.client();
-      if (client === null) return;
-      const started = Date.now();
-      // Close each trace with a machine_turn root like every other machine run, so the trace exporter flushes it.
-      let followupPrompted = false;
-      const closeMachineTraces = (ok: boolean) => {
-        log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok, detail: 'update_card' });
-        if (followupPrompted) log({ trace: `${trace}:mail-followup`, hop: 'machine_turn', ms: Date.now() - started, ok, detail: 'mail_followup' });
-      };
-      try {
-        const now = Date.now();
-        const sourceFollowups = sweepSourceFollowups();
-        const day = localIso(now, clock.timezone).slice(0, 10);
-        const check = await updateSweepCheck({ updates, jobs: this.jobs(), google: client, now, day, timezone: clock.timezone, surface: channel, sourceFollowups, ...(this.env.BLOCK_LIFECYCLE === '1' ? { blocks: { observe: changes => { noteOwnerEdits(storage.sql, changes, now); } } } : {}), ...(this.env.DEVICE_CALENDAR === '1' ? { phone: this.deviceCalendar() } : {}), ...(actAhead ? { actAhead } : {}), ...(dayState ? { dayState: { titleDigest: titleDigester(storage.kv) } } : {}),
-          ...(realtime ? { delta: { accounts: await deltaAccounts(), followups: (await google.client('mail'))?.account?.email } } : {}),
-          // With the general wake on, the sweep records changes for it and starts no job of its own; every other path keeps its gate.
-          gate: () => (generalWakeOn ? 'held_by_wake' : sweepGate(day)), providerDown: () => workerRouteDown(modelAccess), transaction: work => storage.transactionSync(work), ...(heldRaise ? { raise: mayRaise } : {}),
-          enqueued: () => holdTaskJobsDue(storage.kv, now), held: () => heldTopicsOf(claimStore(storage.sql)),
-          dayChanged: () => { if (dayState) replanToday(`${trace}:replan`); return recompute.calendarChanged().then(
-            code => log({ trace, hop: 'health_calendar_change', ms: 0, ok: true, code }),
-            () => log({ trace, hop: 'health_calendar_change', ms: 0, ok: false, code: 'failed' })); } });
-        log({ trace, hop: 'machine_check', ms: Date.now() - started, ok: true, code: check.code, detail: `changes=${check.changes}:analysis=${check.analysis}${check.delta ? `:delta=${check.delta.join(',')}` : ''}` });
-        if (check.seedCapped) log({ trace, hop: 'day_state_seed', ms: 0, ok: true, code: 'seed_capped', detail: 'seed_capped' });
-        if (check.wakeAt !== undefined) storage.kv.put(UPDATE_JUDGE_WAKE_KEY, check.wakeAt);
-        // Changes that are news bring the wake; the owner's own reads, archives and stars wait for the next wake, which reads them.
-        if (generalWakeOn && check.news) await wakeSoon('changes', ['mail_calendar']).catch((error: unknown) => log({ trace, hop: 'wake_inbox', ms: 0, ok: false, code: error instanceof Error ? error.name : 'unknown' }));
-        emitObserved(observers, observedEvents(check, day, now));
-        if (check.code === 'enqueued') {
-          log({ trace, hop: 'machine_enqueued', ms: 0, ok: true, job_id: check.job!.id, job_profile: 'reader' });
-          await armTaskJobsWake(storage, Date.now());
-        }
-        const gate = sweepGate(day);
-        const canSend = gate === null || gate === 'held_window';
-        await reviewMailFollowup({ loops, now, timezone: clock.timezone, // With the wake on no sweep job judges pending mail, so a due follow-up does not wait for one.
-          allowed: sourceFollowups && canSend && (generalWakeOn || check.analysis === 0) && check.code !== 'held_open_job',
-          ledger: promptLedger, prompt: said => { followupPrompted = true; return ledgerJob(`${trace}:mail-followup`, said, ['get_context', 'read_memory', 'search_episodes'], undefined, 'decides'); },
-          enqueue: async (text, mailFollowup) => {
-            const id = `mail-followup:${mailFollowup.loopId}:${mailFollowup.due}:${mailFollowup.timezone}:${mailFollowup.messageId}`;
-            const known = finalOutbox.records().find(record => record.id === id);
-            if (known) {
-              const retried = await finalOutbox.retryBlockedMailFollowup(id, work => storage.transactionSync(() => { work(); loops.claimReview(mailFollowup); }));
-              if (!retried && known.status !== 'pending') loops.settleReview(known);
-              await scheduler.rearm(); return;
-            }
-            await finalOutbox.enqueueFenced({ id: `mail-followup:${mailFollowup.loopId}:${mailFollowup.due}:${mailFollowup.timezone}:${mailFollowup.messageId}`,
-              trace: `${trace}:mail-followup`, payload: { chat_id: owner, text: redactSecretUrls(text).text },
-              ownerSubject: String(owner), doName: storage.kv.get<string>('do_name') ?? '',
-              ...(channel === 'telegram' ? { bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0] } : {}), mailFollowup,
-            }, work => storage.transactionSync(() => { work(); loops.claimReview(mailFollowup); }));
-            await scheduler.rearm();
-          },
-        });
-        log({ trace, hop: 'update_card', ms: Date.now() - started, ok: true, detail: `${check.changes} changes; ${check.code === 'enqueued' || check.code === 'existing' ? 'handed to a reader job' : check.code}` });
-        closeMachineTraces(true);
-      } catch (error) {
-        log({ trace, hop: 'update_card', ms: Date.now() - started, ok: false, error: String(error) });
-        closeMachineTraces(false);
-      }
-    };
-    // The sweep job's apply: the update-card turn on the job's changes, with the sweep's tools and the health logs as turn
-    // context, tainted. Its card goes through the final outbox under the job's key, and is recorded sent once delivered.
-    const today = () => localIso(Date.now(), clock.timezone).slice(0, 10);
-    // The owner's zone is read at each apply: a job written before they changed it is judged on their clock now.
-    const updateSweepApply = updateSweepApplier({
-      updates, get timezone() { return clock.timezone; }, now: () => Date.now(), sourceFollowups: sweepSourceFollowups,
-      gate: () => sweepGate(localIso(Date.now(), clock.timezone).slice(0, 10)),
-      transaction: work => storage.transactionSync(work),
-      context: async () => ({ ledger: await promptLedger(), feedback: updates.feedback(), volume: loops.proactivity().volume === 'high' ? 'high' : 'normal' }),
-      turn: async (turn, text, current, tools) => this.asOwnerJob('heartbeat', turn, async () =>
-        responder.prompt(turn, owner, text, async (_hop, work) => work(), tools ?? updateSweepTools(sweepSourceFollowups()), current, undefined, await healthLogLines(), 'external', interrupts !== null || actAhead ? 'plans' : undefined, undefined, undefined, true)),
-      ...(interrupts ? { interruptions: interrupts } : {}), ...(heldRaise ? { holds: true as const } : {}),
-      ...(realtime ? { triage: {
-        // The owner's goals as their memory holds them; the turn recalls people and the rest of memory as every job does.
-        context: async () => ({ goals: claimStore(storage.sql).claims().filter(claim => claim.kind === 'goal').slice(-12).map(claim => `- ${claim.text}`).join('\n'), shaping: await dayShaping('update-triage') }),
-        // Owner jobs run one at a time, so the cards raised since the turn started are the ones it offered.
-        // A done row is a record of something that ran (a draft), not a card waiting on the owner.
-        cardsSince: (at: number) => storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ledger WHERE created_at >= ? AND status != 'done'", at).one().n,
-        // Written for where proactive work reaches the owner: on the app, the surface they chose ("reach you on").
-        ...(actAhead ? { actAhead: { style: () => channelStyle(PROACTIVE_READS[channel](storage.kv, proactiveBothDefault(this.env))) } } : {}),
-      } } : {}),
-      deliver: async (id, trace, text, recordId, commit, effect) => {
-        if (finalOutbox.records().some(record => record.id === id)) { storage.transactionSync(commit); return; }
-        const card = effect?.revision as CardId | undefined;
-        const update = { id, trace, payload: { chat_id: owner, text: redactSecretUrls(text).text }, ownerSubject: String(owner),
-          doName: storage.kv.get<string>('do_name') ?? '', bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0],
-          update: { recordId }, ...(card ? { revision: { day: today(), card } } : {}), ...(card && effect?.inPlace ? { inPlace: true as const } : {}),
-          ...(effect?.push ? { updatePush: { line: effect.push, ...(card ? { card } : {}) } } : {}) };
-        await finalOutbox.enqueueFenced(update, work => storage.transactionSync(() => { work(); commit(); }), supersededBy(update));
-      },
-      ...(dayState ? { dayState: {
-        quiet: () => revisesCards && quiet(),
-        cards: dayCards, revisesCards,
-        delivered: card => plans.reached(today(), card),
-        named: () => this.env.UPDATE_PUSH_NAMES === '1',
-        chose: (trace, code) => log({ trace, hop: 'update_effects', ms: 0, ok: true, code }),
-        settled: () => this.ctx.waitUntil(wakeBriefSweep(scheduler, Date.now()).then(() => undefined, () => undefined)),
-      } } : {}),
-    });
-    // PROACTIVE_INTERVENTIONS: the look's apply turn, in the chat role and tainted like every turn over the worker's reads; its
-    // message goes out like an update card, under the owner's limits.
-    const lookCardsSince = (at: number) => storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM ledger WHERE created_at >= ? AND status != 'done'", at).one().n;
-    const lookDeliver = async (id: string, trace: string, text: string, commit: () => void) => {
+    // A message a loop run decided to send, through the final outbox under the run's key.
+    const lookDeliver = async (id: string, trace: string, text: string, commit: () => void, deliverAt?: number) => {
       if (finalOutbox.records().some(record => record.id === id)) { storage.transactionSync(commit); return; }
       const look = { id, trace, payload: { chat_id: owner, text: redactSecretUrls(text).text }, ownerSubject: String(owner),
-        doName: storage.kv.get<string>('do_name') ?? '', bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0] };
+        doName: storage.kv.get<string>('do_name') ?? '', bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0], ...(deliverAt === undefined ? {} : { deliverAt }) };
       await finalOutbox.enqueueFenced(look, work => storage.transactionSync(() => { work(); commit(); }), supersededBy(look));
     };
-    const interventionApply = interventions ? interventionApplier({
-      book: interventions.book, limits: interventions.limits, timezone: () => clock.timezone, now: () => Date.now(),
-      consent: reachesOut, quiet, closed: interventions.closed, transaction: work => storage.transactionSync(work),
-      context: async () => ({ goals: claimStore(storage.sql).claims().filter(claim => claim.kind === 'goal').slice(-12).map(claim => `- ${claim.text}`).join('\n'),
-        cards: dayCards(), style: channelStyle(PROACTIVE_READS[channel](storage.kv, proactiveBothDefault(this.env))), shaping: await dayShaping('intervention') }),
-      turn: async (turn, text, current, tools) => this.asOwnerJob('heartbeat', turn, async () =>
-        responder.prompt(turn, owner, text, async (_hop, work) => work(), tools, current, undefined, [await healthLogLines(), sendsTodaySection(sendsDeps())].filter(Boolean).join('\n\n'), 'external', 'plans', undefined, undefined, true)),
-      cardsSince: lookCardsSince, deliver: lookDeliver,
-      chose: (trace, code) => log({ trace, hop: 'intervention', ms: 0, ok: true, code }),
-    }) : null;
-    // GENERAL_WAKE (with the look on): the look's tick runs Waldo's general wake in the brain (channels/wake.ts) instead of a
-    // reader job. It reads what changed, the rest of today, what is open and what was said today; the body comes as every run's
-    // does. It keeps no daily count and never reads the owner's volume: a message waits only for the owner's no to follow-ups
-    // or their quiet hours, checked when it decides to speak, never before it looks. Off, the look runs as before.
-    let inboxReadAt: number | null = null, inboxRecord = 0, inboxKinds: readonly string[] = [];
-    const runGeneralWake = generalWakeOn ? generalWake({
-      now: () => Date.now(), localNow: () => localIso(Date.now(), clock.timezone),
-      consent: () => loops.proactivity().followups !== false, quiet, transaction: work => storage.transactionSync(work),
-      context: async () => {
-        const now = Date.now(), client = await google.client(), midnight = localToEpoch(`${localIso(now, clock.timezone).slice(0, 10)}T00:00`, clock.timezone);
-        const context = {
-          calendar: await readCalendar({ from: now, to: dayWindow(now, clock.timezone).to }, clock.timezone, client, !client && google.configured()),
-          cards: dayCards(), today: transcript(episodes.since(midnight, 30_000), clock.timezone), ledger: await promptLedger(false),
-          goals: claimStore(storage.sql).claims().filter(claim => claim.kind === 'goal').slice(-12).map(claim => `- ${claim.text}`).join('\n'),
-          style: channelStyle(PROACTIVE_READS[channel](storage.kv, proactiveBothDefault(this.env))), shaping: [await dayShaping('wake', 'wake'), night ? (await night.prime(), nightLine(night.fact())) : ''].filter(Boolean).join('\n\n'), notes: notesSection(waldoNotesBook(storage.sql).read()),
-        };
-        // The inbox and the time it was read together, after every await: a row that lands later stays for the next wake.
-        const read = wakeInbox.pending();
-        inboxReadAt = Date.now();
-        inboxRecord = updates.lastRecord();
-        inboxKinds = [...new Set(read.map(row => row.kind))];
-        return { ...context, changes: updates.unfolded(clock.timezone, inboxReadAt), inbox: inboxSection(read, at => localIso(at, clock.timezone).slice(0, 16).replace('T', ' ')) };
-      },
-      refOf: () => (inboxKinds.length ? `inbox:${inboxKinds.join(',')}` : null),
-      run: async (trace, text) => {
+    // ONE_LOOP: the loop book's due runs, each one plain run of the brain over the same context (tasks/one-loop.ts). The inbox is
+    // lane A's store; until output (ToldTodayPort) lands, a stand-in reads today's send outcomes.
+    const standInTold: ToldTodayPort = loopToldToday(toldToday(storage.sql));
+    const loopLease = runLease(storage.sql, Date.now);
+    const loopDeps: OneLoopDeps | null = this.env.ONE_LOOP !== '1' ? null : {
+      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql)), told: standInTold, life: claimsLifeView(memory),
+      outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, (send as { deliverAt?: number }).deliverAt); return { queued: true }; } },
+      now: Date.now, zone: () => clock.timezone, localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(),
+      notes: () => notesSection(waldoNotesBook(storage.sql).read()), lifeReview: upkeep.review, spendStop: stopSpend,
+      standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
+        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),
+      inventory: () => [
+        { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
+        { what: 'calendar', count: null, read_with: 'query_calendar, and query_phone_calendar for the phone' },
+        // Health shows only for an owner who lets Waldo use it (the consent ledger's health row); otherwise the map says it is
+        // off and names no tool. Until the ledger has answered for this owner, sharing body data lately stands in.
+        healthModelUse(storage.kv, Date.now()).readable ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
+        { what: 'memory and the life model', count: null, read_with: 'read_memory' },
+        { what: 'open loops and reminders', count: loops.list().length, read_with: 'read_notes' },
+      ],
+      consent: () => loops.proactivity().followups !== false,
+      quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
+      madeLines: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
+      untold: untoldBook(storage.sql),
+      // The lease scope is the run's currentness check: the responder checks it before every model call and tool step, so an
+      // owner's message fences the wake at its next safe point (ClosedRunError) and the wake is placed again after it.
+      run: async (trace, text, scope) => {
+        scope.admit();
         wakeEnds.set(trace, null); wakeMade.set(trace, []);
         try {
-          const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), wakeTools(this.env.UNDOABLE_INWARD === '1'), undefined, undefined,
-            await healthLogLines(), 'external', wakeRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
-          return { reply, end: wakeEnds.get(trace) ?? undefined };
+          const reply = await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), [...loopRunTools(this.env.UNDOABLE_INWARD === '1'), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], async () => { scope.admit(); }, undefined,
+            await healthLogLines(), 'external', loopRunRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
+          scope.admit();
+          return reply;
         } finally { wakeEnds.delete(trace); }
       },
-      deliver: lookDeliver,
-      // Each wake's row, and the month's running total of what wakes cost this owner (owner-local month), logged as numbers only
-      // so the cost target can be checked from staging; the admin console's spend section has the owner's whole model spend.
       record: row => {
-        wakeOutcomeBook(storage.sql).record(row);
-        const month = wakeCostMonth(storage.kv).add(localIso(row.at, clock.timezone).slice(0, 7), row.spend?.usd);
-        log({ trace: row.id, hop: 'wake_cost', ms: 0, ok: true, detail: `usd=${row.spend?.usd ?? 'unknown'} calls=${row.spend?.calls ?? 0} in=${row.spend?.input ?? 0} cached=${row.spend?.cached ?? 0} out=${row.spend?.output ?? 0} month=${month.month} month_wakes=${month.wakes} month_usd=${month.usd}` });
+        log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });
+        this.output().loopOutcome(row);
+        if (row.outcome === 'speak') announcedSpoke(row.fact_ids ?? []);
+        if (row.outcome !== 'failed' && row.outcome !== 'fenced' && row.outcome !== 'held_quiet' && row.outcome !== 'held_consent' && row.outcome !== 'held_spend') this.firstReportAfter(row.at);
       },
-      // A wake that ran settles what it read: its inbox rows, and the waiting mail on the records it was shown.
-      settleInbox: () => { if (inboxReadAt !== null) { wakeInbox.settle(inboxReadAt); updates.judgedThrough(inboxRecord); } },
-      chose: (trace, code) => log({ trace, hop: 'wake', ms: 0, ok: code !== 'failed', code }),
-      undoable: this.env.UNDOABLE_INWARD === '1', untold: wakeUntoldBook(storage.sql),
-      made: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
-    }) : null;
-    // What's new: on the first wake of each release this owner's Waldo reads the team's announcements for its environment and
-    // decides, for its owner, whether and how to say each one (announcements.ts). Code holds the capability truth check, the
-    // opt-out, the owner's limits and once-only; the model holds relevance, wording and timing. No message goes while no
-    // interruption limits are in force (PROACTIVE_GATE): the day card carries it then, at no interruption.
+      newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
+    };
+    const oneLoop = loopDeps === null ? null : { seed: () => seedLoop(loopDeps), run: (id: string) => runLoopTimer(loopDeps, id), syncDue: () => syncLoopDue(loopDeps) };
+    // What's new: on the first wake of each release the team's announcements for this environment become facts for the loop,
+    // once each (announcements.ts). Code holds the capability truth check and the opt-out; the loop holds relevance, wording and
+    // timing. Outcome reports are counts only, best effort, and off the owner's chain.
     const announcementCall = signedRpc(this.env);
-    // Outcome reports are counts only, best effort, and off the owner's chain.
     const announcementReport = (id: string, outcome: AnnouncementOutcome): void => {
       const doName = identity.get<string>('do_name');
       if (announcementCall && doName) this.ctx.waitUntil(announcementCall('announcement_report', `announcereport.owner.${doName}.${id}.${outcome}`, { p_do_name: doName, p_id: id, p_outcome: outcome })
         .then(() => undefined, () => undefined));
     };
-    const foldAnnouncements = (ids: readonly string[]) => { for (const id of announced.fold(ids)) announcementReport(id, 'folded'); };
-    // Whether what was decided may still be said, checked again whenever it is about to be: feature news is on for this owner,
-    // and the capability is still live for them (its switch, its prerequisites). A capability turned off since stays unsaid.
     const newsOn = () => this.env.WHATS_NEW === '1' && loops.proactivity().feature_news !== false;
     const announcementPrerequisite = (prerequisite: AnnouncementPrerequisite, trace: string) => ({
       app: async () => this.appBound(), whatsapp: async () => this.whatsappBound(), imessage: async () => this.imessageBound(),
       google: async () => (await accounts()).length > 0,
       health: async () => { const read = await healthContext.read(trace); return read !== null && read !== 'unknown'; },
     } satisfies Record<AnnouncementPrerequisite, () => Promise<boolean>>)[prerequisite]();
-    const stillLive = async (rows: readonly AnnouncementRow[], trace: string) => !newsOn() ? [] : (await Promise.all(rows.map(async row =>
-      switchOn(declaredSwitch(this.env, row.capability)) && (await Promise.all(requiresOf(row).map(prerequisite => announcementPrerequisite(prerequisite, trace)))).every(Boolean) ? [row] : []))).flat();
-    // At send time the owner still lets Waldo reach out, and each capability is still live for them; quiet hours defer it instead.
-    const announcementsCurrent = async (ids: readonly string[]) => {
-      const rows = announced.byIds(ids);
-      return reachesOut() && rows.length === ids.length && (await stillLive(rows, 'announcements:send')).length === rows.length;
+    const announcedSpoke = (factIds: readonly string[]) => {
+      const inbox = inboxStore(storage.sql);
+      for (const id of announcementsSpoken(announced, key => inbox.lastWithPrefix(key)?.seq ?? null, factIds)) announcementReport(id, 'messaged');
     };
     const announcementPass = async (): Promise<void> => {
       const doName = identity.get<string>('do_name'), pass = announcementPassKey(this.env.WALDO_RELEASE, Date.now()), environment = this.env.WALDO_ENVIRONMENT ?? 'development';
@@ -6866,85 +6521,16 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         book: announced, optedOut: () => loops.proactivity().feature_news === false,
         switchOn: capability => switchOn(declaredSwitch(this.env, capability)),
         has: prerequisite => announcementPrerequisite(prerequisite, trace),
-        hold: () => interrupts ? interrupts.book.hold({ consent: reachesOut(), quiet: quiet(), closed: interrupts.closed(), asks: false, urgent: false, limits: interrupts.limits() }) : 'no_limits',
-        decide: async (fresh, canSay, attempt) => this.asOwnerJob('heartbeat', `announcements:${attempt}`, async () => responder.prompt(`announcements:${attempt}`, owner, announcementPrompt(fresh, {
-          localNow: localIso(Date.now(), clock.timezone), canSay, limits: interrupts ? interrupts.book.line(interrupts.limits()) : '',
-          goals: claimStore(storage.sql).claims().filter(claim => claim.kind === 'goal').slice(-12).map(claim => `- ${claim.text}`).join('\n'),
-          style: channelStyle(PROACTIVE_READS[channel](storage.kv, proactiveBothDefault(this.env))),
-        }), async (_hop, work) => work(), [], undefined, undefined, await healthLogLines(), 'external', true)),
+        offer: announcement => { this.loopInbox().append({ dedupe_key: announcementFactKey(announcement.id), occurred_at: Date.now(), body: { kind: 'announcement', announcement_id: announcement.id, title: announcement.title, why: announcement.why } }); },
         transaction: work => storage.transactionSync(work),
-        deliver: async (id, ids, text, commit) => {
-          const spend = () => { commit(); interrupts?.book.spend(interrupts.limits(), false, id); };
-          // Already queued (a pass retried after its record was written): the interruption was spent then.
-          if (finalOutbox.records().some(record => record.id === id)) { storage.transactionSync(commit); return; }
-          const message = { id, trace, payload: { chat_id: owner, text: redactSecretUrls(text).text }, ownerSubject: String(owner), announcement: { ids },
-            doName, bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0] };
-          await finalOutbox.enqueueFenced(message, work => storage.transactionSync(() => { work(); spend(); }), supersededBy(message));
-        },
         report: announcementReport, now: () => Date.now(),
         chose: (code, detail) => {
           // A directory that cannot answer is asked again in an hour, not on every wake.
-          if (code === 'fetch_failed' || code === 'invalid_decision') identity.put(ANNOUNCEMENTS_RETRY_KEY, Date.now() + ANNOUNCEMENTS_RETRY_MS);
+          if (code === 'fetch_failed') identity.put(ANNOUNCEMENTS_RETRY_KEY, Date.now() + ANNOUNCEMENTS_RETRY_MS);
           log({ trace, hop: 'announcements', ms: 0, ok: code !== 'fetch_failed', code, ...(detail ? { detail } : {}) });
         },
       });
     };
-    // The look's tick: it starts a reader job only when something unasked could still go now (consent, quiet hours, the
-    // owner's day, a question waiting, the budget); otherwise it ends there, at no model cost. Either way it arms the next.
-    const interventionReview = async (entry: ScheduleEntry) => {
-      const trace = `${entry.id}:${entry.occurrence_at}`;
-      // The owner's heartbeat preference governs Waldo's own look too: off, the look ends and is not re-armed.
-      if (!interventions || !schedPrefs.enabled('heartbeat')) { await scheduler.cancelReadable(INTERVENTION_REVIEW_ID); return; }
-      const now = Date.now();
-      await armLook(now, true);
-      if (runGeneralWake) {
-        // A wake that fails has recorded its failed row and trace hop; the look armed above is its retry.
-        inboxReadAt = null; inboxRecord = 0; inboxKinds = [];
-        await runGeneralWake(trace, 'look', lookCause(entry)).catch((error: unknown) => log({ trace, hop: 'wake_error', ms: 0, ok: false, code: error instanceof Error ? error.name : 'unknown' }));
-        return;
-      }
-      const closed = interventions.book.hold({ consent: reachesOut(), quiet: quiet(), closed: interventions.closed(), asks: false, urgent: false, limits: interventions.limits() });
-      if (closed !== null) { log({ trace, hop: 'intervention_review', ms: 0, ok: true, code: `held_${closed}` }); return; }
-      const made = storage.transactionSync(() => {
-        if (workerRouteDown(modelAccess)) return 'held_breaker' as const;
-        const written = enqueueMachine(this.jobs(), interventionSpec({ surface: channel, timezone: clock.timezone, now, cause: lookCause(entry) }), heldTopicsOf(claimStore(storage.sql)));
-        if (written.code === 'enqueued') holdTaskJobsDue(storage.kv, now);
-        return written.code;
-      });
-      log({ trace, hop: 'intervention_review', ms: Date.now() - now, ok: true, code: made });
-      if (made === 'enqueued') await armTaskJobsWake(storage, Date.now());
-      // Looks are one per owner-local hour: a move or arrival that lands on this hour's look, or on one still running, is looked at in the next hour.
-      const cause = lookCause(entry);
-      if (cause && (made === 'existing' || made === 'held_open_job')) await armInterventionReview(scheduler, nextLookAt(nextLocalHour(now, clock.timezone), 0, clock.timezone, day => plans.window(day, clock.timezone)), true, cause);
-    };
-    // The look runs on its cadence; a move brings it to now, or to the owner's next day when theirs is over. Everything after is the
-    // look's own: the owner's limits, and the model judging whether the new place changes anything worth saying.
-    const lookNow = async (cause: 'place_moved' | 'arrived_home' | 'arrived_gym') => {
-      if (generalWakeOn) return wakeSoon('place', [cause]);
-      if (!interventions || !schedPrefs.enabled('heartbeat') || !armable('heartbeat')) return;
-      const now = Date.now();
-      if (!movePullAllowed(identity.get<number>(MOVE_PULL_KEY), now, interventionEveryMs(this.env.PROACTIVE_REVIEW_EVERY_MIN))) {
-        // Not looked at sooner, but the look already armed knows a phone moved, so the move is not lost.
-        const armed = scheduler.lookup(INTERVENTION_REVIEW_ID);
-        if (cause === 'place_moved' && armed.state === 'entry' && lookCause(armed.entry) !== 'place_moved') await armInterventionReview(scheduler, armed.entry.due_at, true, cause);
-        log({ trace: `${cause}:${now}`, hop: 'intervention_review', ms: 0, ok: true, code: cause === 'place_moved' ? 'held_move_within_cadence' : 'held_arrival_within_cadence' });
-        return;
-      }
-      // The pull is spent only once the look is armed: an arm that throws leaves this cadence's pull for the next move.
-      await armInterventionReview(scheduler, nextLookAt(now, 0, clock.timezone, day => plans.window(day, clock.timezone)), true, cause);
-      identity.put(MOVE_PULL_KEY, now);
-    };
-    const placeMoved = () => lookNow('place_moved');
-    const appOpened = async () => {
-      if (!generalWakeOn) return;
-      try {
-        const last = lastWakeRan();
-        if (last === undefined || Date.now() - last >= interventionEveryMs(this.env.PROACTIVE_REVIEW_EVERY_MIN) || wakeInbox.pending().length) await wakeSoon('app_open', ['app']);
-      } catch (error) {
-        log({ trace: `wake-inbox:${Date.now()}`, hop: 'wake_inbox', ms: 0, ok: false, code: error instanceof Error ? error.name : 'unknown' });
-      }
-    };
-    const placeArrived = (place: ArrivalPlace) => lookNow(place === 'home' ? 'arrived_home' : 'arrived_gym');
     const writeCard = async (entry: ScheduleEntry) => {
       const card = cardFor(entry.id);
       if (card === null) return;
@@ -6985,8 +6571,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const close = card.id === 'card:close', offering = close ? quests.verdictsDue() : [];
       const verdicts = new Map(await Promise.all(offering.map(async experiment => [experiment.id, await compareExperiment(experiment, quests.today(), readZones)] as const)));
       const questText = questCardContext(card.id, quests, verdicts), questsDue = close ? quests.due().map(quest => quest.id) : [], verdictsOffered = offering.map(experiment => experiment.id);
-      // New capabilities waiting to be told: this card carries them, and they count as told once it reaches the owner.
-      const announcing = await stillLive(announced.waiting(now), trace), announcementText = announcementCardSection(announcing), announcementIds = announcing.map(row => row.id);
       const waiting = waitingApprovals(desk.pending(now)), today = episodes.since(midnight, 30_000);
       const composed = await composeDayCard(card, now, clock.timezone, {
         google: client, connectable: !client && google.configured(),
@@ -7014,7 +6598,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           const capacityText = capacity ? [capacityContext(cardCapacityNote(memory, storage.kv, healthMemoryOn(identity), await healthContext.read(trace).then(read => read === 'unknown' ? read : read !== null)), recentBlocks(storage.sql, now, clock.timezone)),
             ...(budget ? [await capacityBudgetContext(now, clock.timezone, client, !client && google.configured(), recentMoves(storage.sql, now, clock.timezone))] : [])].join('\n\n') : undefined;
           text = (await ledgerJob(trace, composed.text, proposing ? [...DAY_CARD_TOOLS, ...proposes] : DAY_CARD_TOOLS, proposing ? proposes : undefined, actAhead || capacity || tomorrow || questText !== null || shaping !== '' ? 'plans' : undefined,
-            [shaping, capacityText, questText, announcementText].filter(Boolean).join('\n\n') || undefined, true, ownText)).trim();
+            [shaping, capacityText, questText].filter(Boolean).join('\n\n') || undefined, true, ownText)).trim();
         } finally {
           ownTextRuns.delete(trace);
           raised = this.whyHolder.collected ?? []; this.whyHolder.collected = undefined;
@@ -7025,15 +6609,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (explains) plans.why(day, card.id, skipped ? null : whyJson(mergedSteps(raised)));
         if (!skipped && outboxed) {
           // The day plan records the card sent, and folds the updates it covered, only once it is delivered (settleFinal).
-          // What it announces is held before the card is queued, so a queued card always holds it: a card that fails to queue
-          // releases it, and one lost before it was queued holds it only until the hold lapses.
-          announced.carded(announcementIds, now);
           // The card waits until it goes out or the owner's next card replaces it, with the day updates waiting before it.
-          try {
-            const queuedCard = { id: queued, trace, payload: { chat_id: owner, text: redactSecretUrls(text).text }, ownerSubject: String(owner),
-              doName: identity.get<string>('do_name') ?? '', dayCard: { day, card: card.id, foldUpTo: now, ...(questsDue.length ? { quests: questsDue } : {}), ...(verdictsOffered.length ? { verdicts: verdictsOffered } : {}), ...(announcementIds.length ? { announcements: announcementIds } : {}) } };
-            await finalOutbox.enqueue(queuedCard, { supersedes: supersededBy(queuedCard) });
-          } catch (error) { announced.uncard(announcementIds); throw error; }
+          const queuedCard = { id: queued, trace, payload: { chat_id: owner, text: redactSecretUrls(text).text }, ownerSubject: String(owner),
+            doName: identity.get<string>('do_name') ?? '', dayCard: { day, card: card.id, foldUpTo: now, ...(questsDue.length ? { quests: questsDue } : {}), ...(verdictsOffered.length ? { verdicts: verdictsOffered } : {}) } };
+          await finalOutbox.enqueue(queuedCard, { supersedes: supersededBy(queuedCard) });
           plans.waiting(day, card.id);
           await scheduler.rearm();
           log({ trace, hop: 'day_card', ms: Date.now() - started, ok: true, detail: `${card.id} queued`, text: { input: composed.text, output: text } });
@@ -7043,13 +6622,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (!skipped) {
           const receipt = await sentOrThrow(routedCall('sendMessage', { chat_id: owner, text, ...(replies.length ? { [APP_REPLIES]: replies } : {}), [APP_COPY_OF]: 'day_card', ...(card.id === 'card:brief' ? { [APP_NO_PUSH]: true } : {}) })) as { app_row_id?: unknown };
           // The Brief's answers to tap are the day's question: nothing else asks one until the owner answers.
-          if (replies.length) interrupts?.book.ask(`${card.id}:${day}`);
           if (typeof receipt.app_row_id === 'string') {
             appRow = receipt.app_row_id; plans.delivered(day, card.id, appRow, Date.now());
             if (otlp) rowTraces(this.ctx.storage.sql).link(appRow, trace, Date.now());
           }
         }
-        if (skipped) plans.skipped(day, card.id); else { plans.sent(day, card.id); quests.checkedIn(questsDue, verdictsOffered); foldAnnouncements(announcementIds); }
+        if (skipped) plans.skipped(day, card.id); else { plans.sent(day, card.id); quests.checkedIn(questsDue, verdictsOffered); }
         updates.fold(now);
         // Pushed only once the Brief has a row in the app chat and is recorded as sent, so a push can never cause a second Brief.
         if (appRow !== undefined && card.id === 'card:brief') await push('brief');
@@ -7088,6 +6666,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const surface = recordSurface(record, this.ctx.storage.kv.get<string>('whatsapp_subject'), { surface: channel, owner: String(owner) });
       noteUndelivered(this.ctx.storage.kv, record, surface, clock.timezone, Date.now());
       recordSendEnded(this.ctx.storage.kv, record, surface, Date.now());
+      if (this.env.ONE_LOOP === '1') this.output().settled(record, surface);
       if (record.reason === 'expired' || record.reason === 'superseded') {
         const now = Date.now(), kv = this.ctx.storage.kv, settings = loops.proactivity(), whatsapp = kv.get<string>('whatsapp_subject');
         const toWhatsApp = boundForWhatsApp(record, whatsapp);
@@ -7096,17 +6675,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           volumeLow: settings.volume === 'low', followupsOff: settings.followups === false }) });
       }
       if (record.mailFollowup) loops.settleReview(record);
-      // A prep note that reached the app raises its own push; elsewhere the message itself is the notification. The push runs
-      // beside the drain, so the record is marked settled without waiting on Expo and a restart does not push it again.
-      if (record.calendarPrep && delivered && channel === 'app') this.ctx.waitUntil(push('prep', undefined, prepPushBody({ title: record.calendarPrep.title, start: record.calendarPrep.start,
-        timezone: record.calendarPrep.timezone, named: this.env.PREP_PUSH_NAMES === '1' })));
-      // A revision counts once it reached the owner on any surface; its push, only from the app, beside the drain like a prep note's.
+      // A revision counts once it reached the owner on any surface; its push, only from the app, runs beside the drain, so the
+      // record is marked settled without waiting on Expo and a restart does not push it again.
       if (record.revision && delivered) plans.revised(record.revision.day, record.revision.card, Date.now(), record.id);
-      if (record.updatePush && delivered && REVISES_CARDS[channel]) this.ctx.waitUntil(push('update', undefined, record.updatePush.line, record.updatePush.card));
       // Any other record that reached the app is pushed once, as a message, now that every part is there. The surface is the
       // record's own, not the settling pass's: one pass also settles what it sent by Telegram. An in-place edit of a card tells
       // the owner nothing new, so it raises none.
-      if (delivered && surface && PUSHED_ON_DELIVERY[surface] && !record.calendarPrep && !record.updatePush && !record.inPlace) this.ctx.waitUntil(push('message'));
+      if (delivered && surface && PUSHED_ON_DELIVERY[surface] && !record.calendarPrep && !record.inPlace) this.ctx.waitUntil(push('message'));
       // An update card counts as sent, for the next main card, only once it reached the owner.
       if (record.update) {
         if (delivered) updates.pushed(record.update.recordId, record.payload.text, Date.now());
@@ -7114,13 +6689,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       }
       if (record.dayCard) {
         // A card the owner never saw keeps its day-plan row unsent and its updates for the next card.
-        if (delivered) { plans.sent(record.dayCard.day, record.dayCard.card); updates.fold(record.dayCard.foldUpTo); quests.checkedIn(record.dayCard.quests ?? [], record.dayCard.verdicts ?? []); foldAnnouncements(record.dayCard.announcements ?? []); } else announced.uncard(record.dayCard.announcements ?? []);
+        if (delivered) { plans.sent(record.dayCard.day, record.dayCard.card); updates.fold(record.dayCard.foldUpTo); quests.checkedIn(record.dayCard.quests ?? [], record.dayCard.verdicts ?? []); }
         log({ trace: record.trace, hop: 'day_card', ms: 0, ok: delivered, detail: `${record.dayCard.card} ${delivered ? 'delivered' : record.reason ?? record.status}` });
-      }
-      // News of a new capability counts as told once it reached the owner; one that never did waits for the next card.
-      if (record.announcement) {
-        if (delivered) for (const id of record.announcement.ids) announcementReport(id, 'messaged');
-        else announced.unsent(record.announcement.ids);
       }
       if (record.standingOrder && runs.byId(record.standingOrder.runId)?.status === 'running') {
         const unsent: Readonly<Record<string, string>> = { expired: 'order ran; its report expired unsent', surface_held: 'order ran; its report waits for your next message',
@@ -7133,16 +6703,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       }
       if (!record.reminder && !record.dayCard && !record.standingOrder) log({ trace: record.trace, hop: 'turn', ms: 0, ok: delivered, detail: delivered ? 'delivered' : 'delivery_unconfirmed' });
       if (record.heartbeat) {
-        settleHeartbeat(record, this.ctx.storage.sql, scheduler);
-        if (record.heartbeat.runId && runs.byId(record.heartbeat.runId)?.status === 'running') {
-          // The heartbeat's schedule run settled when the tick wrote the job, so a send that failed is told here, on the run of
-          // the send and on its own hop.
-          const [status, summary]: [Parameters<typeof runs.finish>[1], string] = forgetCancelled ? ['stopped', 'heartbeat not sent: it named something you asked me to forget']
-            : lapsedUnsent ? ['stopped', 'heartbeat not sent; your WhatsApp window stayed closed for 30 days']
-              : [delivered ? 'completed' : 'failed', delivered ? 'heartbeat sent' : partlySent ? 'heartbeat partly sent; the rest was not sent' : record.reason === 'provider_failed' ? 'heartbeat could not be delivered' : 'heartbeat delivery unconfirmed'];
-          runs.finish(record.heartbeat.runId, status, summary);
-          log({ trace: record.trace, hop: 'heartbeat_delivery', ms: 0, ok: delivered, detail: summary, ...(record.reason ? { code: record.reason } : {}) });
-        }
+        const sent = record.status === 'delivered';
+        if (sent) scheduler.settleDelivery(record.heartbeat.schedulerRunId, true); else scheduler.settleCancelled(record.heartbeat.schedulerRunId);
+        // Part of one an older release queued may already be on the owner's phone: that run says so, not "not sent".
+        const part = !sent && (partlySent || (record.deliveredParts ?? 0) > 0 || tookPart(record));
+        if (record.heartbeat.runId && runs.byId(record.heartbeat.runId)?.status === 'running') runs.finish(record.heartbeat.runId, sent ? 'completed' : part ? 'failed' : 'stopped', sent ? 'heartbeat sent' : part ? 'heartbeat partly sent; the rest was not sent' : 'check-back not sent: the heartbeat is retired');
       }
       if (record.reminder) {
         // Never sent: ended by forget, cancelled by the owner, or its WhatsApp number unlinked first. No delivery was attempted.
@@ -7169,16 +6734,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (delivered && record.reaction) await api.setMessageReaction({ chat_id: record.payload.chat_id,
         message_id: record.reaction.message_id, reaction: [{ type: 'emoji', emoji: record.reaction.emoji }] }).catch(() => undefined);
     };
-    // The welcome build's model calls run on the queue as an owner job, like the nightly pass; its reads run beside it.
-    // Each welcome call closes its own trace with a machine_turn root, so the trace exporter flushes it. The trace is per run:
-    // a build taken up again after a cut must not add to a trace an earlier run already closed.
-    const askWelcome = async (stage: WelcomeStage, text: string, version?: 2, detail = 'welcome') => {
-      const started = Date.now(), trace = `welcome:${stage}:${started}`;
-      let answered = false;
-      try { const said = await this.asOwnerJob('dreaming', `welcome:${stage}`, () => responder.welcome!(trace, stage, text, version)); answered = true; return said; }
-      finally { log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: answered, detail }); }
-    };
-    // The onboarding summary's one model call, as an owner job like a welcome stage. Never through this.serial: the onboarding
+    // The onboarding summary's one model call, as an owner job. Never through this.serial: the onboarding
     // route that asks for it already runs in the serial lane.
     const onboardingSummary = async (text: string) => {
       const started = Date.now(), trace = `onboarding-summary:${started}`;
@@ -7186,15 +6742,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       try { const said = await this.asOwnerJob('dreaming', 'onboarding:summary', () => responder.onboardingSummary!(trace, text)); answered = true; return said; }
       finally { log({ trace, hop: 'machine_turn', ms: Date.now() - started, ok: answered, detail: 'onboarding_summary' }); }
     };
-    const welcome = ownerWelcome({ sql: storage.sql, transaction: (work) => storage.transactionSync(work), claims: memory, now: Date.now, timezone: () => clock.timezone, healthMemory: () => healthMemoryOn(identity), healthRead, readZones: (from, to) => zonesRead({ from, to, history: true }), google,
-      goal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), question: id => summaryQuestion(storage.sql, id),
-      findings: () => findingStore(storage.sql, memory, consentLedger(storage.sql, consentSwitches(this.env)), Date.now),
-      // The build runs beside the serial lane, so each call queues on it.
-      ask: (stage, text, version) => this.serial(() => askWelcome(stage, text, version)),
-      join: () => joinConstellations('welcome'),
-      // The second build (WELCOME_V2) waits for a look-up still running, inside the tour's watch.
-      ...(this.env.WELCOME_V2 === '1' ? { v2: { lookupOpen: () => lookupOn
-        ? lookupPending({ book: this.jobs(), consent: lookupConsent(), started: lookupStarted }, ownerName(memory) !== null) : openLookup(this.jobs()) !== null } } : {}) });
     // The owner look-up (ONBOARDING_LOOKUP): written once the owner's yes and their name are both here, at most once a grant, and
     // stopped and fenced when the yes no longer counts. Its worker's page reads take the owner's serial lane, so it starts once
     // the owner's first reply is out (afterReply), or five minutes after it was written.
@@ -7247,31 +6794,38 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await finalOutbox.enqueueFenced({ id, trace, payload: { chat_id: owner, text }, ownerSubject: String(owner),
           doName: identity.get<string>('do_name') ?? '', bot: this.env.TELEGRAM_BOT_TOKEN?.split(':')[0] }, work => storage.transactionSync(() => { work(); commit(); }));
       },
-      ended: grant => { welcome.lateWeb(grant); this.continueWelcome(runtime); } });
-    // The first-week read (WELCOME_V2): its worker reads the owner's own mail threads, calendar, files and contacts; its findings
-    // come back through the welcome build's own call and admission, filed under mail. Its apply already runs in the jobs lane,
-    // inside the serial lane, so its call does not queue on it again.
-    const getToKnowOn = this.env.WELCOME_V2 === '1';
-    const getToKnowApply = getToKnowOn ? getToKnowApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work),
-      healthMemory: () => healthMemoryOn(identity), ask: text => askWelcome('mail', text, 2, 'get_to_know'), join: () => joinHere('get_to_know') }) : null;
-    const getToKnow: OwnerRuntime['getToKnow'] = {
-      reconcile: async () => {
-        if (!getToKnowOn) return;
-        const connected = ((await google.state?.().catch(() => [])) ?? []).some(account => account.error === null && (account.mail || account.calendar));
-        const made = storage.transactionSync(() => startGetToKnow({ book: this.jobs(), now: Date.now, surface: 'app', build: welcomeBuild(storage.sql, Date.now), held: heldTopicsOf(memory),
-          started: () => identity.get<number>(GET_TO_KNOW_STARTED_KEY) ?? null, markStarted: at => identity.put(GET_TO_KNOW_STARTED_KEY, at) }, connected));
-        if (made.code !== 'enqueued') { log({ trace: 'get_to_know', hop: 'get_to_know_skipped', ms: 0, ok: true, code: made.code }); return; }
-        log({ trace: `task:${made.job.id}`, hop: 'get_to_know_enqueued', ms: 0, ok: true, job_id: made.job.id, job_profile: 'reader' });
-        await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
+      ended: () => this.continueWelcome(runtime) });
+    const backfillClient = async (feature: 'mail' | 'calendar', account: string) => {
+      const client = await google.client(feature, undefined, undefined, account);
+      if (!client) throw new Error(`no ${feature} access for the backfill account`);
+      return client;
+    };
+    const backfill: OwnerRuntime['backfill'] = {
+      async mailPage(account, query, limit, pageToken) {
+        const page = await (await backfillClient('mail', account)).mailPage(query, limit, pageToken);
+        return { items: page.messages, next: page.next_page_token };
+      },
+      async calendarPage(account, from, to, pageToken) {
+        const client = await backfillClient('calendar', account);
+        if (!client.calendarPage) throw new Error('calendar paging unavailable on this connection');
+        const page = await client.calendarPage('primary', new Date(from).toISOString(), new Date(to).toISOString(), 250, false, pageToken);
+        return { items: page.events.map(event => ({ calendar_id: 'primary', event_id: event.id, etag: event.etag ?? '', title: event.title, starts_at: event.start || null, ends_at: event.end || null, cancelled: event.status === 'cancelled' })), next: page.next_page_token };
       },
     };
-    const runtime: OwnerRuntime = { welcome, onboardingSummary, lookup, getToKnow, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: heartbeatApply, update_sweep: updateSweepApply, meeting_prep: meetingPrepApply, owner_lookup: lookupApply, ...(interventionApply ? { intervention: interventionApply } : {}), ...(getToKnowApply ? { get_to_know_you: getToKnowApply } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, beat, noticeFailures, nightly, briefs, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, appOpened, healthTrigger, interventionReview, announcementPass, announcementsCurrent, placeMoved, placeArrived, watches, cards, updateCheck, calendarPrepCurrent, traces, log, google,
+    const ingressGoogle: OwnerRuntime['ingressGoogle'] = async connection => {
+      const account = (await accounts()).find(known => known.id === connection);
+      if (!account) return null;
+      const client = await google.client('mail', undefined, undefined, account.email) ?? await google.client('calendar', undefined, undefined, account.email);
+      return client?.mailFactsPage && client.calendarDelta ? client as never : null;
+    };
+    const runtime: OwnerRuntime = { oneLoop, upkeep, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), onboardingSummary, lookup, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: RETIRED_MACHINE_JOB, update_sweep: RETIRED_MACHINE_JOB, meeting_prep: RETIRED_MACHINE_JOB, owner_lookup: lookupApply, intervention: RETIRED_MACHINE_JOB, get_to_know_you: RETIRED_MACHINE_JOB, ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }),
+      ...upkeep.appliers, weekly_review: weeklyReviewApplier({ claims: memory, skills: ownerSkills(storage.sql, Date.now), now: Date.now, transaction: work => storage.transactionSync(work), rejected: (row, list) => log({ trace: `task:${row.id}`, hop: 'proposal_rejected', ms: 0, ok: false, job_id: row.id, detail: list.map(r => `${r.op}:${r.id ?? '-'}:${r.reason}`).join(',') }) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, noticeFailures, nightly, healthSamples, healthRecompute: healthRecomputeRun, reviseBriefForBody, healthChanged, healthTrigger, announcementPass, calendarFactsLanded, watches, cards, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;
         return replayHandlers.map(handler => handler.name === 'web_search' && unlocated ? unlocated : handler);
       },
-      monthSpend: () => spend?.(),
+      monthSpend: () => spend(), spendStop: stopSpend,
       replayApproval: approvalJobReplay({ current: (id, digest) => desk.replayCurrent(id, digest), handlers: () => replayHandlers,
         context: () => approvalReplayContext({ authenticatedUserId: ownerRef(), hasApproval: ownerToolApproval, sanitise, egressAllowlist: parseEgressAllowlistEnv(this.env.WALDO_EGRESS_ALLOWLIST) }) }),
       taskContext: () => { const egress = parseEgressAllowlistEnv(this.env.WALDO_EGRESS_ALLOWLIST); return { authenticatedUserId: ownerRef(), sanitise, ...(egress ? { egressAllowlist: egress } : {}) }; },
@@ -7344,7 +6898,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           if (action === 'schedule.set' && (!kind || (value !== 'on' && value !== 'off'))) return false;
           const was = kind === undefined ? undefined : schedPrefs.enabled(kind);
           if (action === 'schedule.set') schedPrefs.set(kind!, value === 'on'); else schedPrefs.reset();
-          await applySchedulePreferences(schedPrefs.all(), { scheduler, plans, timezone: clock.timezone, now, armable: await armableNow(), cancelMachine, alongHeartbeat: lookFollows, sweepCarriesUpdates }, action === 'schedule.set' ? kind : undefined);
+          await applySchedulePreferences(schedPrefs.all(), { scheduler, plans, timezone: clock.timezone, now, armable, cancelMachine }, action === 'schedule.set' ? kind : undefined);
           if (action === 'schedule.set') {
             log({ trace: `console:${now}`, hop: 'console_action', ms: 0, ok: true, detail: consoleActionTraceDetail(action, id) });
             return APP_SCHEDULE_RECEIPTS_V1[was === (value === 'on') ? (value === 'on' ? 'already_on' : 'already_off') : value === 'on' ? 'on' : 'off'];
@@ -7506,6 +7060,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       progressNote: (trace, input, scope) => responder.progressNote(trace, input, scope),
       get timezone() { return clock.timezone; }, ready };
     this.runtimes[channel] = runtime; this.runtimeOwners[channel] = owner;
+    // A welcome build an earlier release left building is finished once, by whichever runtime starts first, and the loop's onboarding run carries the owner on.
+    if (welcomeBuild(storage.sql).settle(Date.now())) this.ctx.waitUntil(this.onboardingRun(runtime, true).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
     return runtime;
   }
 }

@@ -44,9 +44,9 @@ describe('the staging profile', () => {
     for (const [name, cls] of Object.entries(STAGING_VAR_CLASSES)) expect(cls.why.length, name).toBeGreaterThan(10);
   });
 
-  it('reads staging as it is deployed: the harness loader, compaction on, the items forget barrier, semantic recall, memory selection, the chat model', () => {
+  it('reads staging as it is deployed: the harness loader, compaction on, the items forget barrier, semantic recall, the chat model', () => {
     const profile = stagingProfile(STAGING);
-    expect(profile).toMatchObject({ label: 'staging', model: OWNER_MODELS[modelProviderSetting(STAGING.WALDO_MODEL_PROVIDER)].chat, toolLoader: 'harness', forgetBarrier: 'items', semantic: true, memorySelection: true });
+    expect(profile).toMatchObject({ label: 'staging', model: OWNER_MODELS[modelProviderSetting(STAGING.WALDO_MODEL_PROVIDER)].chat, toolLoader: 'harness', forgetBarrier: 'items', semantic: true });
     expect(profile.compaction.enabled).toBe(true);
     expect(profile.toolSearch).toBeUndefined();
   });
@@ -60,8 +60,6 @@ describe('the staging profile', () => {
     // The history budget and the stepped target are the deploy's own, read as the Worker reads them.
     const tuned = stagingProfile({ ...STAGING, WALDO_CALL_CEILINGS: '1', WALDO_HISTORY_BUDGET_TOKENS: '14000', WALDO_STEPPED_WINDOW_TARGET: '0.7' }).compaction;
     expect([tuned.budgetTokens, tuned.steppedTarget]).toEqual([14_000, 0.7]);
-    expect(stagingProfile({ ...STAGING, MEMORY_SELECTION: '1' }).memorySelection).toBe(true);
-    expect(stagingProfile({ ...STAGING, MEMORY_SELECTION: '0' }).memorySelection).toBe(false);
   });
 
   it('runs the chat model of the provider staging runs, and a live run refuses a Claude staging it cannot judge apart', () => {
@@ -69,7 +67,7 @@ describe('the staging profile', () => {
     for (const value of ['anthropic', '']) {
       const claude = () => ({ ...STAGING, WALDO_MODEL_PROVIDER: value });
       expect(stagingProfile(claude()).model, value).toBe(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL);
-      expect(nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging' }, claude).candidate, value).toBe('recorded+staging+semantic+selection+prompt_v2');
+      expect(nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging' }, claude).candidate, value).toBe('recorded+staging+semantic+prompt_v2');
       expect(() => nightlyConfig({ ...LIVE, ...CLOUDFLARE }, claude), value).toThrow(/staging runs Claude/);
     }
   });
@@ -81,9 +79,9 @@ describe('the staging profile', () => {
 });
 
 describe('the staging profile in the run settings', () => {
-  it('turns the loader, compaction, the forget barrier, semantic recall, memory selection and the fallback route on, and names them on the card', () => {
+  it('turns the loader, compaction, the forget barrier, semantic recall and the fallback route on, and names them on the card', () => {
     const run = nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging' });
-    expect(run).toMatchObject({ toolLoader: 'harness', forgetBarrier: 'items', profile: 'staging', memorySelection: true, candidate: 'recorded+staging+semantic+selection+prompt_v2' });
+    expect(run).toMatchObject({ toolLoader: 'harness', forgetBarrier: 'items', profile: 'staging', candidate: 'recorded+staging+semantic+prompt_v2' });
     expect(run.embeddings).toBeTypeOf('function');
     expect(run.compaction?.enabled).toBe(true);
     expect(run.fallbackKey).toBeTypeOf('string');
@@ -91,7 +89,7 @@ describe('the staging profile in the run settings', () => {
 
   it('leaves the default run exactly as it was', () => {
     const run = nightlyConfig({ WALDO_EVAL_MODE: 'recorded' });
-    for (const key of ['toolLoader', 'forgetBarrier', 'profile', 'fallbackKey', 'compaction', 'toolSearch', 'embeddings', 'memorySelection']) expect(run).not.toHaveProperty(key);
+    for (const key of ['toolLoader', 'forgetBarrier', 'profile', 'fallbackKey', 'compaction', 'toolSearch', 'embeddings']) expect(run).not.toHaveProperty(key);
     expect(run.candidate).toBe('recorded');
   });
 
@@ -104,21 +102,21 @@ describe('the staging profile in the run settings', () => {
   it('refuses a profile that is not staging, and settings the profile would contradict', () => {
     expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'production' })).toThrow(/must be staging/);
     expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging', WALDO_EVAL_TOOL_SEARCH: 'on' })).toThrow(/leave WALDO_EVAL_TOOL_SEARCH/);
-    expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging', WALDO_EVAL_COMPACTION: 'on' })).toThrow(/leave WALDO_EVAL_TOOL_SEARCH, WALDO_EVAL_COMPACTION, WALDO_EVAL_SEMANTIC and WALDO_EVAL_MEMORY_SELECTION unset/);
+    expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging', WALDO_EVAL_COMPACTION: 'on' })).toThrow(/leave WALDO_EVAL_TOOL_SEARCH, WALDO_EVAL_COMPACTION and WALDO_EVAL_SEMANTIC unset/);
     expect(() => nightlyConfig({ ...LIVE, WALDO_EVAL_MODEL: OPENAI_GPT_6_1_SOL_MODEL }, OPENAI_STAGING)).toThrow(/staging chat model/);
   });
 
   it('holds the judge apart from the fallback models the trials can now meet', () => {
     expect(() => nightlyConfig({ ...LIVE, WALDO_EVAL_JUDGE_MODEL: WALDO_CHAT_FALLBACK_MODEL }, OPENAI_STAGING)).toThrow(/judge must differ/);
     expect(() => nightlyConfig({ ...LIVE, WALDO_EVAL_JUDGE_MODEL: WALDO_AUXILIARY_FALLBACK_MODEL }, OPENAI_STAGING)).toThrow(/judge must differ/);
-    expect(nightlyConfig({ ...LIVE, ...CLOUDFLARE }, OPENAI_STAGING)).toMatchObject({ toolLoader: 'harness', candidate: `${WALDO_CHAT_MODEL}+staging+semantic+selection+prompt_v2` });
+    expect(nightlyConfig({ ...LIVE, ...CLOUDFLARE }, OPENAI_STAGING)).toMatchObject({ toolLoader: 'harness', candidate: `${WALDO_CHAT_MODEL}+staging+semantic+prompt_v2` });
     // Without the profile a trial never meets a fallback model, so the earlier rule stands.
     const { WALDO_EVAL_PROFILE: _profile, ...plain } = LIVE;
     expect(() => nightlyConfig({ ...plain, WALDO_EVAL_JUDGE_MODEL: WALDO_CHAT_FALLBACK_MODEL })).not.toThrow();
   });
 
   it('gives the trials an embedder when staging turns semantic recall on, and names the leg on the card', () => {
-    const on = () => ({ ...OPENAI_STAGING(), MEMORY_SEMANTIC_RECALL: '1', MEMORY_SELECTION: '0' });
+    const on = () => ({ ...OPENAI_STAGING(), MEMORY_SEMANTIC_RECALL: '1' });
     const recorded = nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging' }, on);
     expect(recorded.candidate).toBe('recorded+staging+semantic+prompt_v2');
     expect(recorded.embeddings).toBeTypeOf('function');
@@ -135,16 +133,7 @@ describe('the staging profile in the run settings', () => {
     expect(nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_SEMANTIC: 'off' })).not.toHaveProperty('embeddings');
     expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_SEMANTIC: 'yes' })).toThrow(/must be on or off/);
     expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_SEMANTIC: 'on', WALDO_EVAL_MEMORY: 'raw_history' })).toThrow(/no claim store/);
-    expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging', WALDO_EVAL_SEMANTIC: 'on' })).toThrow(/leave .*WALDO_EVAL_SEMANTIC and WALDO_EVAL_MEMORY_SELECTION unset/);
-  });
-
-  it('shows the trials option B\'s memory when staging selects it, or when asked outside the profile, and names it on the card', () => {
-    expect(nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging' }, () => ({ ...STAGING, MEMORY_SELECTION: '1', MEMORY_SEMANTIC_RECALL: '0' }))).toMatchObject({ memorySelection: true, candidate: 'recorded+staging+selection+prompt_v2' });
-    expect(nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_MEMORY_SELECTION: 'on' })).toMatchObject({ memorySelection: true, candidate: 'recorded+selection' });
-    expect(nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_MEMORY_SELECTION: 'off' })).not.toHaveProperty('memorySelection');
-    expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_MEMORY_SELECTION: 'yes' })).toThrow(/must be on or off/);
-    expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_MEMORY_SELECTION: 'on', WALDO_EVAL_MEMORY: 'raw_history' })).toThrow(/no claim store/);
-    expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging', WALDO_EVAL_MEMORY_SELECTION: 'on' })).toThrow(/leave .*WALDO_EVAL_MEMORY_SELECTION unset/);
+    expect(() => nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging', WALDO_EVAL_SEMANTIC: 'on' })).toThrow(/leave .*WALDO_EVAL_SEMANTIC unset/);
   });
 
   it('refuses a fallback key the provider would refuse to read', () => {

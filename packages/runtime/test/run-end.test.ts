@@ -8,7 +8,6 @@ import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { reminderCheckBackText, loopCheckBackText } from '../src/channels/check-back';
 import { dayCardPrompt, DAY_CARDS } from '../src/prompt/day-cards';
-import { updateCardPrompt, mailFollowupPrompt } from '../src/prompt/update-cards';
 import { resultApplyText } from '../src/tasks/lane';
 import { retryTurnText } from '../src/tasks/retry-turn';
 import { createOwnerResponder } from '../src/channels/owner-turn';
@@ -110,8 +109,6 @@ describe('prompts for runs Waldo starts', () => {
       reminderCheckBackText('call the bank'),
       loopCheckBackText([{ id: 'l1', title: 'reply to Sam', due: null } as never], now, 'UTC'),
       ...[false, true].map((dayShape) => dayCardPrompt(DAY_CARDS.find((card) => card.id === 'card:midday')!, '2026-11-23T14:00', cardContext, false, dayShape)),
-      updateCardPrompt('2026-11-23T09:00', { changes: '- synthetic', ledger: '', feedback: '', volume: 'normal' }),
-      mailFollowupPrompt('2026-11-23T09:00', { id: 'l1', title: 'reply to Sam', due: '2026-11-23T10:00', source_ref: 'm1' } as never, ''),
       retryTurnText({ message_ref: 'm', text: 'hi', conversation_ref: 'c', said_at: now, promised_by: now } as never, 'UTC'),
       resultApplyText(taskRow),
       resultApplyText(taskRow, 'Waldo: the summary is ready.'),

@@ -11,15 +11,14 @@ import { TASK_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 
 // The owner look-up the owner's yes starts, end to end through the owner object's own routes: the yes and the setup answers
-// write one job, the first reply lets it start, the welcome build's web stage waits on it, and withdrawing the yes stops it.
-const model = vi.hoisted(() => ({ welcome: [] as string[], replies: 0 }));
+// write one job, the first reply lets it start, and withdrawing the yes stops it.
+const model = vi.hoisted(() => ({ replies: 0 }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete({ request }: LLMGatewayRequest) {
     const body = JSON.stringify(request);
-    if (body.includes('welcome_nodes')) model.welcome.push(body); else if (!body.includes('"name":"promotion"')) model.replies += 1;
-    const text = body.includes('welcome_nodes') ? '{"spots":[]}'
-      : body.includes('"name":"promotion"') ? '{"constellations":[],"links":[],"promoted":[]}'
+    if (!body.includes('"name":"promotion"')) model.replies += 1;
+    const text = body.includes('"name":"promotion"') ? '{"constellations":[],"links":[],"promoted":[]}'
       : body.includes('claim_ops') ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : 'Here is your week.';
     return { ok: true as const, data: { model: request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
@@ -30,7 +29,7 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 const OWNER_ID = '6c1f0d0e-2b7a-4c43-9a51-0d8f5e3b2a77';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 beforeEach(() => {
-  model.welcome = []; model.replies = 0;
+  model.replies = 0;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(String(input instanceof Request ? input.url : input))?.[1];
     const asked = init?.body ? JSON.parse(String(init.body)) as Record<string, string> : {};
@@ -43,7 +42,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-type Flags = Readonly<{ ONBOARDING_LOOKUP?: string; OWNER_LOOKUP?: string; WELCOME_V2?: string; BRAVE_SEARCH_API_KEY?: string }>;
+type Flags = Readonly<{ ONBOARDING_LOOKUP?: string; OWNER_LOOKUP?: string; BRAVE_SEARCH_API_KEY?: string }>;
 type Owner = InstanceType<typeof OwnerDO>;
 const ownerWith = async (flags: Flags, run: (h: Readonly<{ state: DurableObjectState; owner: Owner; book(): JobBook; app(path: string, body: unknown): Promise<Response>; jobs(): { id: string; status: string; brief_json: string; due_at: number | null }[]; hops(prefix: string): string[]; skipped(): string[] }>) => Promise<void>) => {
   const name = `lookup-owner-${crypto.randomUUID()}`;
@@ -75,7 +74,7 @@ const CANARIES = ['a1b2c3d4e5f60718', '1a2b3c4d5e6f7081', 'f0e1d2c3b4a59687'];
 const settle = () => new Promise(resolve => setTimeout(resolve, 150));
 
 it('the yes and the setup answers write one look-up job carrying only the name, and the first reply lets it start', async () => {
-  await ownerWith({ ONBOARDING_LOOKUP: '1', WELCOME_V2: '1' }, async ({ state, app, jobs, hops, skipped }) => {
+  await ownerWith({ ONBOARDING_LOOKUP: '1' }, async ({ state, app, jobs, hops, skipped }) => {
     await consents(app, true);
     await settle();
     // No name yet: the yes alone writes nothing, and says why without saying anything about the owner.
@@ -89,13 +88,6 @@ it('the yes and the setup answers write one look-up job carrying only the name, 
     expect(brief.machine.refs).toEqual(['name']);
     expect(brief.context).toContain('Asha');
     expect(job!.due_at).toBeGreaterThan(Date.now());
-    // The welcome build's web stage waits on the running look-up.
-    const stage = (name: string) => (JSON.parse(state.storage.sql.exec<{ stages_json: string }>('SELECT stages_json FROM welcome_builds').one().stages_json) as Record<string, { state: string }>)[name]!.state;
-    await vi.waitFor(() => expect(stage('setup')).toBe('done'), { timeout: 10_000, interval: 25 });
-    expect(model.welcome.some(body => body.includes('Source: what the owner look-up found'))).toBe(false);
-    // The build began before the job was written, and still waits for it: the web stage is pending, not settled empty.
-    const web = () => stage('web');
-    expect(web()).toBe('pending');
     // The owner's first message is answered before the look-up's worker may take the serial lane.
     const sent = await app('/app/v1/chat/main/messages', { client_message_id: 'lookup-first-message', text: 'Show me today as you see it.' });
     expect(sent.status).toBe(202);
@@ -134,62 +126,6 @@ it('with no name from setup, the name Google gave at sign-in starts the look-up,
     expect(enqueued).toEqual(['name:google']);
     // A name the owner gives at setup is not overwritten by Google's, and nothing calls it the owner's chosen name.
     expect(state.storage.sql.exec("SELECT 1 FROM claims WHERE source_ref = 'owner, first run: name'").toArray()).toEqual([]);
-  });
-});
-
-it('setup done with Google connected writes the first-week read once: a reader of the owner\'s own data, due after the tour', async () => {
-  await ownerWith({ WELCOME_V2: '1' }, async ({ state, app }) => {
-    await state.storage.put('google:accounts', [{ id: 'acct-1', email: 'asha@example.com', scopes: ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly'] }]);
-    await consents(app, false);
-    const reads = () => state.storage.sql.exec<{ status: string; profile: string; due_at: number | null }>("SELECT status, profile, due_at FROM task_jobs WHERE origin = 'machine:get_to_know_you'").toArray();
-    expect((await app('/app/v1/onboarding/answers', { request_id: 'gtk-answers-1', name: 'Asha' })).status).toBe(200);
-    await vi.waitFor(() => expect(reads()).toHaveLength(1), { timeout: 10_000, interval: 25 });
-    expect(reads()[0]).toMatchObject({ status: 'queued', profile: 'reader' });
-    expect(reads()[0]!.due_at).toBeGreaterThan(Date.now());
-    await app('/app/v1/onboarding/answers', { request_id: 'gtk-answers-2', name: 'Asha K' });
-    await settle();
-    expect(reads()).toHaveLength(1);
-    const skipped = state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'get_to_know_skipped'").toArray().map(row => row.note);
-    expect(skipped).toContain('started');
-  });
-});
-
-it('the first-week read\'s report is applied in the jobs lane: one welcome call over its findings, and the job settles', async () => {
-  await ownerWith({ WELCOME_V2: '1' }, async ({ state, owner, app, book }) => {
-    await state.storage.put('google:accounts', [{ id: 'acct-1', email: 'asha@example.com', scopes: ['https://www.googleapis.com/auth/calendar.events'] }]);
-    await consents(app, false);
-    await app('/app/v1/onboarding/answers', { request_id: 'gtk-apply-1', name: 'Asha' });
-    const read = () => state.storage.sql.exec<{ id: string; status: string }>("SELECT id, status FROM task_jobs WHERE origin = 'machine:get_to_know_you'").toArray();
-    await vi.waitFor(() => expect(read()).toHaveLength(1), { timeout: 10_000, interval: 25 });
-    // The welcome build's own calls finish first, so the one counted below is the read's.
-    await vi.waitFor(() => expect(JSON.parse(state.storage.sql.exec<{ stages_json: string }>('SELECT stages_json FROM welcome_builds').one().stages_json).setup.state).not.toMatch(/pending|reading/), { timeout: 10_000, interval: 25 });
-    const jobs = book(), ticket = jobs.startAttempt(read()[0]!.id)!;
-    expect(jobs.report(ticket, { status: 'done', summary: 'Read the first week.', proposals: [], left: [], findings: [{ text: 'Maya Iyer <maya@run.example> sends the weekly plan for the February half marathon.', source_ref: 'gmail:thr_coach' }] }, { rounds: 4, costUsd: 0 })).toBe('accepted');
-    const before = model.welcome.length;
-    await state.storage.put(TASK_JOBS_DUE_KEY, Date.now() - 1_000);
-    await state.storage.deleteAlarm();
-    await owner.alarm();
-    await vi.waitFor(() => expect(read()[0]!.status).toBe('applied'), { timeout: 10_000, interval: 25 });
-    const asked = model.welcome.slice(before);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain('in the owner\'s first week');
-    expect(asked[0]).toContain('[thr_coach]');
-  });
-});
-
-it('writes no first-week read with the second build off, or before Google is connected', async () => {
-  await ownerWith({}, async ({ state, app }) => {
-    await state.storage.put('google:accounts', [{ id: 'acct-1', email: 'asha@example.com', scopes: ['https://www.googleapis.com/auth/gmail.readonly'] }]);
-    await consents(app, false);
-    await app('/app/v1/onboarding/answers', { request_id: 'gtk-off-1', name: 'Asha' });
-    await settle();
-    expect(state.storage.sql.exec("SELECT 1 FROM task_jobs WHERE origin = 'machine:get_to_know_you'").toArray()).toEqual([]);
-  });
-  await ownerWith({ WELCOME_V2: '1' }, async ({ state, app }) => {
-    await consents(app, false);
-    await app('/app/v1/onboarding/answers', { request_id: 'gtk-nog-1', name: 'Asha' });
-    await vi.waitFor(() => expect(state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'get_to_know_skipped'").toArray().map(row => row.note)).toContain('no_google'), { timeout: 10_000, interval: 25 });
-    expect(state.storage.sql.exec("SELECT 1 FROM task_jobs WHERE origin = 'machine:get_to_know_you'").toArray()).toEqual([]);
   });
 });
 
@@ -286,7 +222,7 @@ it('the look-up worker\'s web search sends the search provider no location: only
 it('the look-up\'s end reaches the owner as one card on their surface, counting what it kept and naming none of it', async () => {
   // Midday in the owner's zone, outside quiet hours.
   vi.setSystemTime(Date.parse('2026-11-03T12:00:00Z'));
-  await ownerWith({ ONBOARDING_LOOKUP: '1', WELCOME_V2: '1' }, async ({ state, owner, book, app, jobs }) => {
+  await ownerWith({ ONBOARDING_LOOKUP: '1' }, async ({ state, owner, book, app, jobs }) => {
     await consents(app, true);
     await app('/app/v1/onboarding/answers', { request_id: 'lookup-answers-e', name: 'Asha' });
     await vi.waitFor(() => expect(jobs()).toHaveLength(1), { timeout: 10_000, interval: 25 });

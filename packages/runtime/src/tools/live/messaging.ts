@@ -3,7 +3,8 @@ import {
   sendMessageArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema,
   type SendMessageArgs, type ToolHandler, type ToolName, type ToolResult,
 } from '@waldo/contracts';
-import { askedStatus, askedBy, proposalStatus, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type MessageSendProposal, type ProposeOptions } from '../../channels/approvals';
+import { askedStatus, askedBy, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type MessageSendProposal, type ProposeOptions } from '../../channels/approvals';
+import { proposalStatus } from '../../channels/approval-status';
 import type { ToolDispatcherContext } from '../dispatcher';
 
 export type MessageDesk = Readonly<{

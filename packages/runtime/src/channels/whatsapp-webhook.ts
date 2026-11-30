@@ -1,3 +1,4 @@
+import { enqueueAtEdge, queuedEdge, type EdgeQueueEnv } from '../ingress/edge';
 import { consoleAuth } from '../identity/console-auth';
 import { hex, OwnerDirectoryError, ownerDirectory, signedRpc, type OwnerDirectory, type OwnerDirectoryEnv } from '../identity/owner-directory';
 import { newWhatsAppLinkToken, whatsappLinkDirectory, whatsappLinkTokenHash, whatsappLinkUrl, type WhatsAppLinkDirectory } from '../identity/whatsapp-link';
@@ -7,7 +8,7 @@ import { WHATSAPP_REENGAGEMENT_ERROR } from './whatsapp-window';
 import { publicOrigin, type PublicOriginEnv } from '../connectors/public-origin';
 import { CONSOLE_PATH } from './console';
 
-export type WhatsAppWebhookEnv = PublicOriginEnv & Readonly<{
+export type WhatsAppWebhookEnv = PublicOriginEnv & EdgeQueueEnv & Readonly<{
   OWNER_DO?: DurableObjectNamespace;
   WHATSAPP_VERIFY_TOKEN?: string;
   WHATSAPP_APP_SECRET?: string;
@@ -66,6 +67,8 @@ export const LINK_REPLIES: Readonly<Record<LinkOutcome, string>> = {
   number_held: 'This number is verified on another Waldo account, so it can\'t be linked to this one. Remove it from that account first, then send the code again.',
   uncertain: 'Linking could not be confirmed just now. Check your console before trying again.',
 };
+
+const sha256Hex = async (text: string): Promise<string> => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 export const WHATSAPP_WEBHOOK_PATH = '/whatsapp/webhook';
 
@@ -240,6 +243,15 @@ export const handleWhatsAppWebhook = async (
     if (route) {
       const headers: Record<string, string> = { 'x-waldo-origin': origin, 'x-waldo-whatsapp-subject': route.subject, 'x-waldo-do-name': route.doName };
       if (route.timezone) headers['x-waldo-timezone'] = route.timezone;
+      // ONE_LOOP with the ingress queue: the same admission, one hop later, through the queue (dedupe key: the message ids).
+      if (queuedEdge(env)) {
+        const ids = (Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: { id?: unknown }[] }).messages : []).map(m => String(m?.id ?? '')).join(',');
+        try {
+          await enqueueAtEdge(env, { do_name: route.doName, source: 'whatsapp', dedupe_key: `whatsapp:${await sha256Hex(`${route.subject}|${ids || JSON.stringify(value)}`)}`,
+            payload: { subject: route.subject, origin, ...(route.timezone ? { timezone: route.timezone } : {}), value: value as Record<string, unknown> } });
+        } catch (error) { console.log(JSON.stringify({ hop: 'whatsapp_enqueue', ok: false, error: String(error) })); unavailable = true; }
+        continue;
+      }
       try {
         const admitted = await owners.get(owners.idFromName(route.doName)).fetch('https://telegram-owner/whatsapp-admit', { method: 'POST', body: JSON.stringify(value), headers });
         if (!admitted.ok) { console.log(JSON.stringify({ hop: 'whatsapp_admit', ok: false, status: admitted.status })); if (!DEFINITE_ADMIT_REFUSALS.has(admitted.status)) unavailable = true; }
@@ -254,7 +266,6 @@ export const handleWhatsAppWebhook = async (
       // link preview, and the link itself is never logged.
       deferred.push((async () => {
         const reply = await textFirstReply(sender, origin, env, textFirst);
-        console.log(JSON.stringify({ hop: 'whatsapp_text_first', ok: true, replied: reply !== null }));
         if (reply) await sendWhatsAppText(createWhatsAppCaller(env.WHATSAPP_ACCESS_TOKEN!, env.WHATSAPP_PHONE_NUMBER_ID!), sender, reply);
       })().catch((error: unknown) => console.log(JSON.stringify({ hop: 'whatsapp_text_first', ok: false, ...sendFailure(error, debug) }))));
       continue;

@@ -14,7 +14,7 @@ const OWNER_TURN_ONLY = toolsWhere((record) => record.ownerTurnOnly);
 // past conversation, which its lean view leaves out, and closing a loop whose time has passed.
 export const LOOK_BACK_DIRECT: readonly ToolName[] = ['search_episodes', 'close_loop'];
 export const SCHEDULED_DIRECT: readonly ToolName[] = ['offer_replies', 'propose_action', 'propose_calendar_change', 'propose_calendar_plan', ...LOOK_BACK_DIRECT];
-// The update sweep's and triage's tools beyond the outside-text reads (update-sweep.ts; a test holds the two in step).
+// Triage's tools beyond the outside-text reads.
 const SWEEP_TOOLS: readonly ToolName[] = ['get_context', 'read_memory', 'search_episodes', 'open_loop', 'send_email', 'propose_calendar_change', 'propose_action'];
 export const SCHEDULED_MENU: readonly ToolName[] = [...new Set<ToolName>([...LOOP_CHECK_BACK_TOOLS, ...OUTSIDE_TEXT_JOB_TOOLS, ...SWEEP_TOOLS, ...SCHEDULED_DIRECT])]
   .filter((name) => !OWNER_TURN_ONLY.has(name)).sort();

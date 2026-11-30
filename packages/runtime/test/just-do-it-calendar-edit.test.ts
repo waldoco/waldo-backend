@@ -74,7 +74,7 @@ const appTurn = async (label: string, switches: Record<string, string>, startedA
     state.storage.kv.put('do_name', name); state.storage.kv.put('origin', 'https://app.fixture.invalid');
     await state.storage.put('google:accounts', [{ id: 'local:owner@example.test', email: 'owner@example.test', scopes: null, refresh_token: 'fictional-not-a-token' }]);
     // Notes Waldo saved while reading documents the owner shared (a profile doc, a personal-context doc): Waldo's read, not the
-    // owner's stated words, so recall marks them as possibly carrying someone else's words.
+    // owner's stated words, so reading them marks the turn as possibly carrying someone else's words.
     claimStore(state.storage.sql);
     for (const text of ['From the profile doc: the owner co-founded Waldo and works on Waldo in the evenings', 'From the personal-context doc: priority this month is Waldo agent work'])
       state.storage.sql.exec("INSERT INTO claims (kind, text, source, evidence, origin, status, created_at, last_seen_at, seen_count, verification_status) VALUES ('fact', ?, 'inferred', 'synthetic document note', 'agent', 'active', '2026-11-01', '2026-11-01', 1, 'provisional')", text);
@@ -88,6 +88,7 @@ const appTurn = async (label: string, switches: Record<string, string>, startedA
       expect((await app('/auth/code', { email: EMAIL })).status).toBe(200);
       const credential = (await (await app('/auth/verify', { email: EMAIL, code: '123456' })).json() as { credential: string }).credential;
       proof.outputs.push(
+        [{ type: 'function_call', call_id: 'notes', name: 'read_memory', arguments: JSON.stringify({ query: 'Waldo', limit: 5 }) }],
         [{ type: 'function_call', call_id: 'rename', name: 'propose_calendar_change', arguments: JSON.stringify({ action: 'move', event_id: 'ev-waldo', title: 'Waldo work',
           rename_to: 'Waldo work: agent fixes and health data fixes', start: proof.event.start, end: proof.event.end, reason: 'Says what tonight is for' }) }],
         [],
@@ -110,7 +111,7 @@ const appTurn = async (label: string, switches: Record<string, string>, startedA
 
 const STAGING = { AUTONOMOUS_BY_DEFAULT: '1', AUTONOMY_OWNER_TURNS: '1', HEALTH_EASE_WORKOUT: '1', CALENDAR_UNDO_CANCEL: '1', AUTONOMY_OWN_CALENDAR: '1', APPROVE_IN_CHAT: '1' };
 
-it('an app turn: the owner renames their own block that began an hour ago, after recalling notes from shared documents: made with no card, with an undo', async () => {
+it('an app turn: the owner renames their own block that began an hour ago, after reading notes from shared documents: made with no card, with an undo', async () => {
   const run = await appTurn('jdi-rename', STAGING);
   expect(proof.moved).toEqual([{ id: 'ev-waldo', start: proof.event.start, end: proof.event.end, etag: 'etag-1', title: 'Waldo work: agent fixes and health data fixes' }]);
   expect(run.ledger).toEqual([expect.objectContaining({ kind: 'calendar_change', status: 'done' })]);

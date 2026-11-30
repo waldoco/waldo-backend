@@ -79,8 +79,6 @@ export type OwnerResponder = Readonly<{
   // done is false when the conversation was not consolidated and must be offered again.
   // policy.health false keeps no health notes from this pass, or from the migration.
   consolidate(trace: string, day: string, sides?: Readonly<{ owner: string; shared: string; waldo: string; ownerMessages: readonly Readonly<{ ref: string; text: string }>[] }>, policy?: Readonly<{ health: boolean }>): Promise<Readonly<{ done: boolean; detail: string }>>;
-  // The model's reply over the day's calendar and mail changes (outside content), applied by the caller. Absent on fakes.
-  sourceClaims?(trace: string, updates: string, policy?: Readonly<{ health: boolean; people?: boolean }>): Promise<string>;
   // MEMORY_OUTCOME_LEARNING: the model's reply over what Waldo did on its own initiative and what became of it (memory/outcomes.ts),
   // applied by the caller. Absent on fakes.
   outcomeClaims?(trace: string, outcomes: string, policy: Readonly<{ health: boolean; body: boolean; outside: boolean }>): Promise<string>;
@@ -90,8 +88,6 @@ export type OwnerResponder = Readonly<{
   // With a gate, promote makes no model call when the memory it would read has the digest `last`, and hands the digest of
   // the memory it leaves to `promoted` once a promotion is applied.
   promote(trace: string, gate?: Readonly<{ last: string | undefined; promoted(digest: string): void }>, setup?: string): Promise<string>;
-  // One welcome-build stage's structured answer; its input and output never reach a trace. version 2 is the second build's.
-  welcome?(trace: string, stage: string, input: string, version?: 2): Promise<string>;
   // The onboarding summary with its open questions; its input and output never reach a trace.
   onboardingSummary?(trace: string, input: string): Promise<string>;
   planDay(trace: string, input: string): Promise<string>;

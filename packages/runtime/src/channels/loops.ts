@@ -19,13 +19,10 @@ export const DEFAULT_PROACTIVITY: Proactivity = { quiet_start: null, quiet_end: 
 // nothing; it keeps the taint of the run that set it and its place in a chain of such follow-ups.
 export type LoopOrigin = 'owner' | 'waldo';
 export type LoopAuthor = Readonly<{ origin: 'owner' }> | Readonly<{ origin: 'waldo'; taint: 'external' | null; chainDepth: number }>;
-// When and how often Waldo looks again is the model's call; a wake is a silent look, and speaking from it meets the owner's
-// limits at the heartbeat. Code holds one backstop that only a runaway loop reaches: one follow-up per heartbeat slot over a
-// rolling day. Each costs at most one check-back run, and past the owner's monthly spend ceiling runs move to the auxiliary
+// When and how often Waldo looks again is the model's call. Code holds one backstop that only a runaway loop reaches: one
+// follow-up per half hour over a rolling day. Each costs at most one check-back run, and past the owner's monthly spend ceiling runs move to the auxiliary
 // model, so a runaway is bounded in money as well as in count.
 export const SELF_LOOPS_PER_DAY = 48;
-// The one-shot heartbeat entry that wakes one follow-up at its due minute; its tick scans every due loop, as the grid's does.
-export const FOLLOWUP_WAKE_PREFIX = 'followup-wake:';
 const SELF_LOOP_AHEAD_MS = 366 * 86_400_000;
 // The owner's local due is read as if it were UTC, so a day of slack covers any zone.
 const ZONE_SLACK_MS = 86_400_000;
@@ -34,7 +31,8 @@ const LOOP_COLUMNS: readonly (readonly [string, string])[] = [
   ['note', 'TEXT'], ['wake_at', 'INTEGER'], ['origin', "TEXT NOT NULL DEFAULT 'owner'"], ['taint', 'TEXT'], ['chain_depth', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
-export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): number }>) => {
+// `changed` hears every open, re-date or close this book writes, after the write.
+export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): number; changed?(): void }>) => {
   sql.exec(`CREATE TABLE IF NOT EXISTS loops (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, due TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, closed_at INTEGER)`);
   sql.exec('CREATE TABLE IF NOT EXISTS observed_mail (source_ref TEXT PRIMARY KEY, thread_id TEXT NOT NULL, observed_at INTEGER NOT NULL, message_id TEXT NOT NULL, judged INTEGER NOT NULL DEFAULT 0, update_id INTEGER, attached INTEGER NOT NULL DEFAULT 0)');
@@ -59,6 +57,7 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
         if (existing) {
           if (existing.status === 'open' && (existing.due !== args.due || existing.title !== args.title)) {
             sql.exec("UPDATE loops SET title = ?, due = ? WHERE id = ? AND status = 'open'", args.title, args.due, existing.id);
+            deps.changed?.();
             return { ...existing, title: args.title, due: args.due };
           }
           return existing;
@@ -72,11 +71,12 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
         sql.exec('INSERT INTO loop_mail_sources (loop_id, source_ref) VALUES (?, ?)', loop.id, args.source_ref);
         sql.exec('UPDATE observed_mail SET attached = 1 WHERE source_ref = ?', args.source_ref);
       }
+      deps.changed?.();
       return { ...loop, ...(args.source_ref ? { source_ref: args.source_ref } : {}) };
     },
     close(id: string, outcome: CloseLoopArgs['outcome']): boolean {
       const closed = sql.exec("UPDATE loops SET status = ?, closed_at = ? WHERE id = ? AND status = 'open' RETURNING id", outcome, deps.now(), id).toArray().length > 0;
-      if (closed) sql.exec('UPDATE observed_mail SET attached = 0 WHERE source_ref IN (SELECT source_ref FROM loop_mail_sources WHERE loop_id = ?)', id);
+      if (closed) { sql.exec('UPDATE observed_mail SET attached = 0 WHERE source_ref IN (SELECT source_ref FROM loop_mail_sources WHERE loop_id = ?)', id); deps.changed?.(); }
       return closed;
     },
     get: (id: string): Loop | undefined => sql.exec<Loop>('SELECT * FROM loops WHERE id = ?', id).toArray()[0],
@@ -86,7 +86,6 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
       const due = sql.exec<{ due: string }>("SELECT due FROM loops WHERE id = ? AND status = 'open' AND due IS NOT NULL", id).toArray()[0]?.due;
       return due !== undefined && passedLocal(due, now, timezone) !== '';
     },
-    markWake(id: string, at: number): void { sql.exec('UPDATE loops SET wake_at = ? WHERE id = ?', at, id); },
     // A loop the mail follow-through opened from an observed source; an owner's loop, or an unknown id, is not.
     sourceBound: (id: string): boolean => sql.exec('SELECT 1 FROM loop_mail_sources WHERE loop_id = ?', id).toArray().length > 0,
     list: (status = 'open') => sql.exec<Loop>('SELECT l.*, s.source_ref FROM loops l LEFT JOIN loop_mail_sources s ON s.loop_id = l.id WHERE l.status = ? ORDER BY l.due IS NULL, l.due, l.created_at', status).toArray(),
@@ -153,10 +152,10 @@ export const isQuiet = (settings: Proactivity, now: number, timezone: string): b
     : clock >= settings.quiet_start || clock < settings.quiet_end;
 };
 
-// limits: the owner's daily number of unasked messages is in force (PROACTIVE_GATE); a number stored while it was is not
-// shown when it is not, so nothing promises a limit no code holds.
-export const proactivityLine = (settings: Proactivity, limits = false): string =>
-  `Proactivity: volume ${settings.volume}; ${settings.quiet_start ? `quiet hours ${settings.quiet_start}-${settings.quiet_end}` : 'no quiet hours'}${settings.followups === false ? '; follow-ups off' : ''}${settings.feature_news === false ? '; news of new capabilities off' : ''}${limits && settings.interruptions_per_day !== undefined ? `; ${settings.interruptions_per_day} unasked messages a day` : ''}`;
+// A daily number of unasked messages an earlier build stored is kept but never shown: no code holds such a limit, so nothing
+// promises one.
+export const proactivityLine = (settings: Proactivity): string =>
+  `Proactivity: volume ${settings.volume}; ${settings.quiet_start ? `quiet hours ${settings.quiet_start}-${settings.quiet_end}` : 'no quiet hours'}${settings.followups === false ? '; follow-ups off' : ''}${settings.feature_news === false ? '; news of new capabilities off' : ''}`;
 
 const ownCheck = (loop: Loop) => loop.origin === 'waldo' ? "(Waldo's own check) " : '';
 
@@ -205,14 +204,9 @@ export const openLoopsPrompt = (book: LoopBook, timezone: string, room: number, 
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 
-// closable names the loops a turn may close: a check-back turn holds only the ones it was given. null leaves every loop open
-// to the turn, as in an owner's own turn.
-// limits: PROACTIVE_GATE is on, so set_proactivity offers and takes the owner's daily number of unasked messages.
 // selfLoops (MODEL_SET_WAKES): a loop with no mail source opened by a run Waldo started is Waldo's own follow-up, under its
-// bounds; its chain is one deeper than the deepest own follow-up the run was given to check.
-// wake: arms the exact-time wake of one of Waldo's own follow-ups once it is recorded; it never fails the open.
-export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefined) => ReadonlySet<string> | null = () => null, limits = false, selfLoops = false,
-  wake?: (loop: Loop) => Promise<void>) => [
+// bounds.
+export const loopHandlers = (book: LoopBook, selfLoops = false) => [
   {
     name: 'open_loop',
     description: "Record something you took on for the owner (a check-back, a thing to find out, a follow-up); it stays in their ledger until closed. Use it whenever you say you will do something later, never to store information. A mail follow-up takes the observed source_ref and a due time.",
@@ -223,16 +217,14 @@ export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefin
     async handle(args, ctx) {
       const origin = ctx?.runOrigin;
       if (!selfLoops || origin === undefined || origin === 'owner') return { ok: true, data: book.open(args), source_taint: null };
-      const given = [...closable(ctx?.turnId) ?? []].map((id) => book.get(id)).filter((loop) => loop?.origin === 'waldo');
       let loop: Loop;
       try {
         // The follow-up carries what the run had read when it set it, not how the run started.
-        loop = book.open(args, { origin: 'waldo', taint: ctx?.toolArgSourceTaint === 'external' ? 'external' : null, chainDepth: 1 + Math.max(0, ...given.map((loop) => loop!.chain_depth ?? 0)) });
+        loop = book.open(args, { origin: 'waldo', taint: ctx?.toolArgSourceTaint === 'external' ? 'external' : null, chainDepth: 1 });
       } catch (error) {
         if (error instanceof SelfLoopRefused) return { ok: false, code: 'rejected', error: error.message };
         throw error;
       }
-      if (loop.origin === 'waldo') await wake?.(loop);
       return { ok: true, data: loop, source_taint: null };
     },
   } satisfies ToolHandler<OpenLoopArgs, Loop, ToolDispatcherContext>,
@@ -244,7 +236,6 @@ export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefin
     autonomy_gated: false,
     mutates_state: true,
     async handle({ id, outcome }, ctx) {
-      if (closable(ctx?.turnId)?.has(id) === false) return { ok: false, code: 'rejected', error: 'This check-back can close only the loops it was given.' };
       // An owner's loop answers with its title and due time, which the reply lists when the turn had read outside content.
       const owned = book.sourceBound(id) ? undefined : book.get(id);
       if (book.close(id, outcome)) return { ok: true, data: { id, closed: true, ...(owned ? { title: owned.title, ...(owned.due ? { due: owned.due } : {}) } : {}) }, source_taint: null };
@@ -257,13 +248,13 @@ export const loopHandlers = (book: LoopBook, closable: (turnId: string | undefin
   {
     name: 'set_proactivity',
     description: "Change when Waldo reaches out on its own: quiet hours. Only when the owner asks. Send quiet hours; keep the current value for anything they did not mention (it is in the ledger). Set followups false or true only when the owner asks to turn mail and calendar follow-ups off or back on; they are on by default and are the owner's off switch for what Waldo says unasked.",
-    schema: limits ? setProactivityArgsSchema : setProactivityArgsSchema.omit({ interruptions_per_day: true }),
+    schema: setProactivityArgsSchema.omit({ interruptions_per_day: true }),
     trigger_allowlist: allowlist('set_proactivity'),
     autonomy_gated: false,
     mutates_state: true,
     async handle(args) {
       const { interruptions_per_day: _held, ...rest } = book.setProactivity(args);
-      return { ok: true, data: limits ? { ...rest, ...(_held === undefined ? {} : { interruptions_per_day: _held }) } : rest, source_taint: null };
+      return { ok: true, data: rest, source_taint: null };
     },
   } satisfies ToolHandler<SetProactivityArgs, Proactivity, ToolDispatcherContext>,
 ];

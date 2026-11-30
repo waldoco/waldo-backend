@@ -9,6 +9,9 @@ import {
   healthSettingsV1Schema, HEALTH_PARTS_REVISION_V1, healthPartsV1Schema, HEALTH_BODY_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_DAY_LOAD_V2_VERSION_V1,
 } from '../../../contracts/src/app/health-ingest';
 import { healthHistoryView, historyWindowOf, partsOfShownPillars } from './app-health-history';
+import { healthHistoryChunkV1Schema, healthHistoryFinishV1Schema, healthHistoryProgressV1Schema, healthHistoryReceiptV1Schema, healthLongHistoryChangeV1Schema, healthLongHistoryStateV1Schema } from '../../../contracts/src/app/health-history';
+import { onboardingFact } from '../inbox/onboarding';
+import type { InboxFactInput } from '@waldo/contracts';
 import { rowFreshness } from './health-context';
 import { md5Hex } from './md5';
 import { produceHealthScores, type ProducerDeps } from '../health/producer';
@@ -22,6 +25,14 @@ type Rpc = (fn: string, message: string, args: Record<string, string | number>) 
 type ErrorCode = (typeof healthApiErrorV1Schema.shape.error.options)[number];
 export type AppHealthInput = Readonly<{
   request: Request; url: URL; doName: string; rpc: Rpc | null;
+  // The owner object's inbox, for the onboarding history upload's progress and finish facts (counts only, never readings).
+  onboardingFacts?: (facts: readonly InboxFactInput[]) => Promise<void>;
+  // The owner object's copy of health model use (ingress/health-consent.ts), fed from this plane's consents, the only record
+  // of them. Off is written before a model-use withdrawal reaches the database and must land; on is copied after, best effort.
+  healthModelUse?: (on: boolean) => Promise<void>;
+  // A provider whose storage consent was withdrawn is disconnected (its tokens revoked) by the owner object; its sync already
+  // stops on the missing consent. Best effort after the database answers: the owner can disconnect again from the app.
+  providerConsentWithdrawn?: (source: string) => Promise<void>;
   readBody: (request: Request, max: number) => Promise<Uint8Array | null>;
   // After a committed ingest the owner's derived rows are recomputed off the request path. The owner's Durable Object does
   // it, once for a run of uploads, in the owner's own zone; without a way to tell it, or when it cannot take the notice, the
@@ -314,6 +325,63 @@ const logRefusal = async (input: AppHealthInput, response: Response): Promise<Re
   return response;
 };
 
+// The onboarding history upload (contract app/health-history.ts): chunks go through the ordinary ingest in history mode, which
+// keeps the live anchor and records progress per kind; each new chunk and the finish are onboarding facts with counts only.
+const history = async (input: AppHealthInput, route: string): Promise<Response> => {
+  const { request, rpc, doName, readBody } = input;
+  if (route === '/history') return request.method === 'GET' ? settle(await invokeHealth(rpc, doName, 'history_progress', '{}'), healthHistoryProgressV1Schema) : refuse('unavailable', 405);
+  if (request.method !== 'POST') return refuse('unavailable', 405);
+  if (route === '/history/finish') {
+    const body = await readJson(request, healthHistoryFinishV1Schema, readBody);
+    if ('response' in body) return body.response;
+    let count: number | undefined;
+    if (body.data.outcome === 'done') {
+      const progress = healthHistoryProgressV1Schema.safeParse(await invokeHealth(rpc, doName, 'history_progress', '{}'));
+      if (!progress.success) return refuse('unavailable');
+      count = progress.data.kinds.reduce((sum, kind) => sum + kind.samples, 0);
+    }
+    if (!input.onboardingFacts) return refuse('unavailable');
+    try {
+      await input.onboardingFacts([onboardingFact('health', 'history', Date.now(), { event: 'finished', outcome: body.data.outcome === 'done' ? 'done' : 'skipped', ...(count !== undefined ? { count } : {}) })]);
+    } catch { return refuse('unavailable'); }
+    return reply({ outcome: body.data.outcome, ...(count !== undefined ? { samples: count } : {}) });
+  }
+  if (route !== '/history/chunk') return refuse('unavailable', 404);
+  const body = await readJson(request, healthHistoryChunkV1Schema, readBody);
+  if ('response' in body) return logRefusal(input, body.response);
+  if (!knownZone(body.data.timezone) || isHealthProviderSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
+  const { kind, cursor, last: _last, ...rest } = body.data;
+  const payload = JSON.stringify({ ...rest, history: { kind, cursor }, ...perSamplePayload({ samples: rest.samples, deletions: [] }) });
+  if (new TextEncoder().encode(payload).byteLength > HEALTH_INGEST_MAX_REQUEST_BYTES_V1) return logRefusal(input, refuse('invalid_request', 413));
+  const result = await invokeHealth(rpc, doName, 'ingest', payload);
+  const receipt = healthHistoryReceiptV1Schema.safeParse(result);
+  if (receipt.success && body.data.last && input.onboardingFacts) {
+    const progress = healthHistoryProgressV1Schema.safeParse(await invokeHealth(rpc, doName, 'history_progress', '{}'));
+    const total = progress.success ? progress.data.kinds.find(row => row.source === body.data.source && row.kind === kind)?.samples : undefined;
+    const fact = onboardingFact('health', `history:${body.data.source}:${kind}`, Date.now(), { event: 'chunk', signal: kind, ...(total !== undefined ? { count: total } : {}) });
+    const written = input.onboardingFacts([fact]).catch(() => { console.error('health history progress fact failed'); });
+    if (input.defer) input.defer(written); else await written;
+  }
+  // Scores are not recomputed per chunk: years of history change baselines, which the intake run reads once it is done.
+  return logRefusal(input, settle(result, healthHistoryReceiptV1Schema));
+};
+
+// Whether the plane's consent list says model use is on (any source's model_processing granted), off (asked, none granted),
+// or nothing (never asked), so an unasked owner keeps the stand-in.
+export const healthModelUseIn = (listed: unknown): boolean | null => {
+  const rows = (listed as { consents?: unknown } | null)?.consents;
+  if (!Array.isArray(rows)) return null;
+  const model = rows.filter((row: { purpose?: unknown }) => row?.purpose === 'model_processing') as { status?: unknown }[];
+  return model.length === 0 ? null : model.some(row => row.status === 'granted');
+};
+// Copies what the plane now says. An off that cannot land fails the request; an on is best effort (it only keeps health off).
+const copyModelUse = async (input: AppHealthInput, listed: unknown): Promise<boolean> => {
+  const on = healthModelUseIn(listed);
+  if (on === null) return true;
+  if (!input.healthModelUse) return on;
+  try { await input.healthModelUse(on); return true; } catch { console.error(JSON.stringify({ event: 'health_model_use_copy_failed' })); return on; }
+};
+
 export const handleAppHealth = async (input: AppHealthInput): Promise<Response> => {
   const { request, url, doName, rpc, readBody } = input;
   const route = url.pathname.slice(APP_HEALTH_PATH.length);
@@ -321,11 +389,15 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     '/consents': ['consent_grant', healthConsentGrantV1Schema, healthConsentChangeV1Schema],
     '/consents/withdraw': ['consent_withdraw', healthConsentWithdrawV1Schema, healthConsentChangeV1Schema],
     '/ingest': ['ingest', healthIngestV1Schema, healthIngestReceiptV1Schema],
+    '/long-history': ['long_history_change', healthLongHistoryChangeV1Schema, healthLongHistoryStateV1Schema],
   };
   if (route === '/consents' && request.method === 'GET') {
-    return answer(healthConsentView(await invokeHealth(rpc, doName, 'consent_list', '{}'), appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health')));
+    const listed = await invokeHealth(rpc, doName, 'consent_list', '{}');
+    if (!(await copyModelUse(input, listed))) return refuse('unavailable');
+    return answer(healthConsentView(listed, appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health')));
   }
   if (route === '/scores/history') return scoresHistory(input);
+  if (route === '/history' || route.startsWith('/history/')) return history(input, route);
   // The stated need is stored only while the coaching switch is on; off, the route is not served.
   if (route === '/settings') return input.coaching === true ? settings(input) : refuse('unavailable', 404);
   if (route === '/scores') return request.method === 'GET' ? scores(input) : refuse('unavailable', 405);
@@ -335,7 +407,22 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
   const [operation, requestSchema, responseSchema] = write;
   if (operation !== 'ingest') {
     const body = await readJson(request, requestSchema, readBody);
-    return 'response' in body ? body.response : settle(await invokeHealth(rpc, doName, operation, JSON.stringify(body.data)), responseSchema);
+    if ('response' in body) return body.response;
+    const modelUse = (body.data as { purpose?: unknown }).purpose === 'model_processing';
+    // Fail closed: the owner object stops reading health before the plane records a model-use withdrawal. If it cannot,
+    // nothing is withdrawn and the app retries; if the database then fails, health stays off until a consent read.
+    if (modelUse && operation === 'consent_withdraw') {
+      if (!input.healthModelUse) return refuse('unavailable');
+      try { await input.healthModelUse(false); } catch { return refuse('unavailable'); }
+    }
+    const result = await invokeHealth(rpc, doName, operation, JSON.stringify(body.data));
+    // Model use is owner-wide while consent is per source: the copy follows the whole list after any model-use change.
+    const changed = healthConsentChangeV1Schema.safeParse(result);
+    if (modelUse && changed.success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    if (operation === 'consent_withdraw' && changed.success && changed.data.consent.purpose === 'storage_compute' && isHealthProviderSourceV1(changed.data.consent.source) && input.providerConsentWithdrawn) {
+      await input.providerConsentWithdrawn(changed.data.consent.source).catch(() => { console.error(JSON.stringify({ event: 'provider_disconnect_failed', source: changed.data.consent.source })); });
+    }
+    return settle(result, responseSchema);
   }
   // A build that does not name health revision 3 keeps the all-or-nothing batch exactly.
   const perSample = appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health') >= HEALTH_PER_SAMPLE_REVISION_V1;

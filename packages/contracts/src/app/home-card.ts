@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { healthDayV1Schema } from './health-ingest';
 
-// GENERAL_WAKE: the one card the owner sees first on Home, "what matters now" in a few lines, written by Waldo's general wake.
+// The one card the owner sees first on Home, "what matters now" in a few lines, written by a run of Waldo's loop.
 // The app reads it on open with no model call. Plain words only: a card that holds a health reading is never kept. Read-only;
 // the owner comes from the authenticated session. A card for an earlier day reads as none.
 export const APP_HOME_CARD_PATH = '/app/v1/home-card';

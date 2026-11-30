@@ -1,0 +1,75 @@
+import {
+  deviceDayArgsSchema, queryHealthArgsSchema, EXTERNAL_SOURCE_TAINT, requestPhoneSyncArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, whatsNewSinceArgsSchema,
+  type DeviceDayArgs, type QueryHealthArgs, type RequestPhoneSyncArgs, type GetHealthBaselinesArgs, type PersonViewArgs, type ToolHandler, type ToolName, type WhatsNewSinceArgs,
+} from '@waldo/contracts';
+import type { AppSyncTopicV1 } from '../../../../contracts/src/app/sync';
+import type { InboxPort } from '../../inbox/store';
+import { deviceDay, personView, whatsNewSince } from '../../inbox/views';
+import type { ToolDispatcherContext } from '../dispatcher';
+import type { OwnerClock } from './get-context';
+import { readHealthBaselines, type HealthReadBook } from './health';
+
+const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
+const localDay = (at: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+
+// The inbox reads are registered only under ONE_LOOP, where the inbox is written. Mail and contact entries carry other people's words, so a result that may hold them is external.
+export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, health: HealthReadBook): readonly ToolHandler<never, unknown, ToolDispatcherContext>[] => {
+  const whatsNew: ToolHandler<WhatsNewSinceArgs, unknown, ToolDispatcherContext> = {
+    name: 'whats_new_since',
+    description: 'Every fact Waldo was told after a cursor (mail, calendar, device, place, weather, contacts, health arrivals, timers), oldest first, optionally only some kinds. Pages: pass back next until it is null. unreadable counts facts that could not be read.',
+    schema: whatsNewSinceArgsSchema, trigger_allowlist: allowlist('whats_new_since'), autonomy_gated: false,
+    async handle(args) { return { ok: true, data: whatsNewSince(inbox(), args.cursor, args.kinds, args.limit), source_taint: EXTERNAL_SOURCE_TAINT }; },
+  };
+  const person: ToolHandler<PersonViewArgs, unknown, ToolDispatcherContext> = {
+    name: 'person_view',
+    description: 'One person joined across what arrived: their contact entries, mail from any of their addresses, and calendar events naming them, newest last. Give their emails, a name, or both.',
+    schema: personViewArgsSchema, trigger_allowlist: allowlist('person_view'), autonomy_gated: false,
+    async handle(args) { return { ok: true, data: personView(inbox(), { emails: args.emails, ...(args.name ? { name: args.name } : {}) }, args.max), source_taint: EXTERNAL_SOURCE_TAINT }; },
+  };
+  const device: ToolHandler<DeviceDayArgs, unknown, ToolDispatcherContext> = {
+    name: 'device_day',
+    description: "One local day of the owner's phone, oldest first: places, weather, device events and app opens. The day is in the owner's time zone and must not be after today.",
+    schema: deviceDayArgsSchema, trigger_allowlist: allowlist('device_day'), autonomy_gated: false,
+    async handle(args) {
+      const today = localDay(clock.now(), clock.timezone);
+      if (args.day > today) return { ok: false, code: 'invalid_args', error: `day must not be after today (${today}) in the owner's time zone` };
+      return { ok: true, data: deviceDay(inbox(), args.day, clock.timezone), source_taint: null };
+    },
+  };
+  const baselines: ToolHandler<GetHealthBaselinesArgs, unknown, ToolDispatcherContext> = {
+    name: 'get_health_baselines',
+    description: "The owner's own usual range for up to eight health signals, from their recent days, to judge whether today is unusual for them. Signals read out of another record (sleep stages) have no baseline. The numbers stay in this turn and are never stored or logged.",
+    schema: getHealthBaselinesArgsSchema, trigger_allowlist: allowlist('get_health_baselines'), autonomy_gated: false, turn_only_output: true,
+    async handle(args) { return { ok: true, data: await readHealthBaselines(health, clock, args.signals), source_taint: null }; },
+  };
+  const query: ToolHandler<QueryHealthArgs, unknown, ToolDispatcherContext> = {
+    name: 'query_health',
+    description: "Aggregates over the owner's health history (never readings). view aggregate: one metric by day (up to 400 days per call), week, day of week or hour (whole history), with stats, trend and a lagged comparison. view daily: per-day, per-source rows, up to 8 signals and 400 days. sleep_midpoint is by day only. Turn-only: never stored.",
+    schema: queryHealthArgsSchema, trigger_allowlist: allowlist('query_health'), autonomy_gated: false, turn_only_output: true,
+    async handle(args) {
+      const consent = await health.consent();
+      if (consent.kind !== 'granted') return { ok: true, data: { state: 'unavailable', reason: consent.kind }, source_taint: null };
+      const read = args.view === 'aggregate' ? health.aggregate : health.daily;
+      if (!read) return { ok: true, data: { state: 'unavailable', reason: 'unsupported' }, source_taint: null };
+      if (args.view === 'daily') {
+        const rows = await health.daily!({ from: args.from, to: args.to, signals: args.signals ?? [] }).catch(() => null);
+        return rows === null ? { ok: false, code: 'transient', error: 'read_failed' } : { ok: true, data: rows, source_taint: null };
+      }
+      const answer = await health.aggregate!({
+        metric: args.metric!, ...(args.method ? { method: args.method } : {}), from: args.from, to: args.to, grain: args.grain!, stats: args.stats!,
+        ...(args.compare_metric ? { compare: { metric: args.compare_metric, ...(args.compare_method ? { method: args.compare_method } : {}), lag_days: args.lag_days! } } : {}),
+      });
+      return 'error' in answer ? { ok: false, code: answer.error === 'invalid_request' ? 'invalid_args' : answer.error === 'not_linked' ? 'not_found' : 'transient', error: answer.error } : { ok: true, data: answer, source_taint: null };
+    },
+  };
+  return [whatsNew, person, device, baselines, query] as never;
+};
+
+// The phone sync port (output/live-sync.ts phoneSyncPort): socket when the app is open, else a coalesced silent push; rate-limited.
+export type PhoneSync = Readonly<{ request(topics: readonly AppSyncTopicV1[]): Promise<string> }>;
+export const requestPhoneSyncHandler = (sync: PhoneSync): ToolHandler<RequestPhoneSyncArgs, unknown, ToolDispatcherContext> => ({
+  name: 'request_phone_sync',
+  description: "Ask the owner's phone to send what it holds now for some topics (health, today, form...), when a fact you need looks stale. It answers how the ask went (socket, push, coalesced, none, rate_limited); new data arrives later as facts, never in this result.",
+  schema: requestPhoneSyncArgsSchema, trigger_allowlist: allowlist('request_phone_sync'), autonomy_gated: false,
+  async handle(args) { return { ok: true, data: { route: await sync.request(args.topics) }, source_taint: null }; },
+});

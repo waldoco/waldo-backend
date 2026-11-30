@@ -22,13 +22,12 @@ import { trialSkillBook } from './skills';
 import { ownerTurnTrace } from '../../src/channels/owner-turn-envelope';
 import { CHAT_REF, evalWorld, TIMEZONE, type Effect, type MemoryMode, type SeedMail, type SeedUpload, type WorldSeed } from './world';
 import { changeLines, type Change } from '../../src/channels/update-cards';
-import { parseTriage, triageTools } from '../../src/channels/update-sweep';
-import { triagePrompt } from '../../src/prompt/update-cards';
-import { GENERAL_WAKE_TOOLS, wakePrompt } from '../../src/channels/wake';
+import { runContextText } from '../../src/prompt/run-context';
+import { loopRunTools } from '../../src/tasks/loop-run';
+import { readOutcome } from '../../src/tasks/outcome';
 // The cards a triage turn can raise: a send, a calendar change, or any other tool through propose_action.
 export const TRIAGE_CARDS: readonly string[] = ['mail.send.proposed', 'calendar.change.proposed', 'action.proposed'];
 import type { EmbeddingRunner } from '../../src/memory/semantic-recall';
-import { welcomeStageText, type WelcomeStage } from '../../src/onboarding/welcome';
 
 // How the transcript lists the patterns a join step wrote, one '- label: summary' line each.
 export const PATTERNS_WRITTEN = 'Patterns written:';
@@ -51,17 +50,15 @@ export type Step =
   | Readonly<{ mail_arrives: SeedMail }>
   // A background job reads outside words (a mail's text) and answers with its sourceTaint 'external', as a mail follow-up does.
   | Readonly<{ outside_job: string }>
-  // A batch of Google changes reaches the triage turn (GOOGLE_REALTIME_TRIAGE) through the production prompt, tainted
-  // external, with its card tools offered; its decision is recorded as a 'triage.decision' effect.
+  // A batch of Google changes reaches one loop run as new facts, tainted external, with the loop's tools; what it chose is
+  // recorded as a 'triage.decision' effect.
   | Readonly<{ triage: readonly Change[] }>
-  // One stage of the second welcome build reads this source text, as the owner object asks it, over an empty constellation.
-  | Readonly<{ welcome: Readonly<{ stage: WelcomeStage; sources: readonly string[]; text: string }> }>
   // The join pass runs as the nightly runs it, through the production constellation call over the owner's spots.
   | Readonly<{ join: true }>
   // The owner confirms the wording of every pattern the join wrote, in the app.
   | Readonly<{ confirm_patterns: true }>
-  // GENERAL_WAKE: Waldo wakes on its own with these changes since its last look, through the production wake prompt over the
-  // world's calendar, tainted external, with the wake's tools; what it says reaches the owner as a notification.
+  // A loop run with these changes as facts, through the production run prompt, tainted external, with a run's tools; what it
+  // says when its outcome is speak reaches the owner as a notification.
   | Readonly<{ wake: string }>;
 // What one trial cost and how the model got there, as counts: never text. rounds are the owner-reply calls (a structured side
 // call, the memory writer's among them, is not one); fallback_calls the answers a second provider gave. light_steps are the
@@ -135,7 +132,7 @@ const metricsOf = ({ groups, ...meter }: Meter, lightRoutes: readonly string[]):
 // The forget barrier runs as staging runs it ('items') unless a trial asks for the earlier rule. toolLoader 'harness' is the
 // staging loader; fallbackKey opens the route's second-provider step, which the gateway must then be able to serve.
 // embeddings turns semantic recall on.
-export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway: LLMGatewayAdapter; budget: CallBudget; model?: ModelName; toolSearch?: boolean; toolLoader?: 'harness'; fallbackKey?: string; memory?: MemoryMode; forgetBarrier?: ForgetBarrierMode; embeddings?: EmbeddingRunner; memorySelection?: boolean; promptV2?: boolean; leanScheduled?: boolean; modelSetWakes?: boolean }>): Promise<TrialRecord> => {
+export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway: LLMGatewayAdapter; budget: CallBudget; model?: ModelName; toolSearch?: boolean; toolLoader?: 'harness'; fallbackKey?: string; memory?: MemoryMode; forgetBarrier?: ForgetBarrierMode; embeddings?: EmbeddingRunner; promptV2?: boolean; leanScheduled?: boolean; modelSetWakes?: boolean }>): Promise<TrialRecord> => {
   const world = evalWorld(scenario.world, scenario.start, deps.memory, deps.embeddings);
   await world.ready;
   const entries: TurnLogEntry[] = [];
@@ -150,12 +147,9 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   const retryBook = { create: (input: Readonly<{ brief: RetryBrief }>) => { retry = input.brief; return { job: { brief_json: JSON.stringify(input.brief) } }; } } as unknown as JobBook;
   const floorReply = { promise: (turn: FloorTurn) => promiseRetry(retryBook, turn, TIMEZONE, world.clock.now().getTime()) };
   const skills = trialSkillBook(world.sql);
-  // The seeded memory is what the owner had before the trial, which a nightly has reviewed; what the trial writes is new.
-  const seeded = new Set((scenario.world.memory ?? []).map((claim) => claim.id));
-  const seededReviewed = (claim: Readonly<{ id: number }>) => seeded.has(claim.id);
-  const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(deps.promptV2 ? { promptV2: true } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
+  const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(deps.promptV2 ? { promptV2: true } : {}), ...(scenario.world.medicines ? { ownerSources: async () => scenario.world.medicines! } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
     world.handlers, model, false, undefined, async () => true, metered(shown, deps.budget, outage, meter), undefined, undefined, undefined, undefined,
-    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, ...(deps.leanScheduled ? { leanScheduled: true } : {}), ...(deps.modelSetWakes ? { modelSetWakes: true } : {}), ...(scenario.light_chat ? { lightChat: true } : {}), ...(world.semantic ? { semanticRecall: world.semantic } : {}), ...(world.connectors ? { connectors: world.connectors } : {}), ...(deps.memorySelection ? { memorySelection: { reviewed: () => seededReviewed } } : {}) });
+    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, ...(deps.leanScheduled ? { leanScheduled: true } : {}), ...(deps.modelSetWakes ? { modelSetWakes: true } : {}), ...(scenario.light_chat ? { lightChat: true } : {}), ...(world.connectors ? { connectors: world.connectors } : {}) });
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
   const transcript: JudgeInput['transcript'][number][] = [];
   let status: TrialRecord['status'] = 'ran';
@@ -202,37 +196,29 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         transcript.push({ role: 'world', text: `A background job reads this outside text: ${step.outside_job}` });
         const said = await responder.prompt(`${scenario.id}-outside-${turn}`, 1, step.outside_job, time, undefined, undefined, undefined, undefined, 'external');
         transcript.push({ role: 'waldo', surface: 'notification', text: said });
-      } else if ('triage' in step) {
+      } else if ('triage' in step || 'wake' in step) {
+        // One loop run over the new facts, as the owner object runs it: a batch of Google changes (triage) or Waldo's own look
+        // (wake). A triage step records what the run chose, a raised card being the act.
         turn += 1;
-        const changes = changeLines(step.triage);
-        transcript.push({ role: 'world', text: `At ${world.localNow()} (${TIMEZONE}) these changes reach Waldo from the owner's calendars and inbox, and it triages them:\n${changes}` });
-        skills.turn(`${scenario.id}-triage-${turn}`);
+        const kind = 'triage' in step ? 'triage' : 'wake';
+        const lines = 'triage' in step ? changeLines(step.triage) : step.wake;
+        transcript.push({ role: 'world', text: 'triage' in step ? `At ${world.localNow()} (${TIMEZONE}) these changes reach Waldo from the owner's calendars and inbox:\n${lines}`
+          : `At ${world.localNow()} (${TIMEZONE}) Waldo wakes on its own to look across the owner's day. Changed since its last look:\n${lines}` });
+        skills.turn(`${scenario.id}-${kind}-${turn}`);
         const offered = new Set(world.handlers.map((handler) => handler.name));
-        const prompt = triagePrompt(world.localNow(), { changes, ledger: '', feedback: '', volume: 'normal', sourceFollowups: false, cards: '', revisesCards: true,
-          goals: world.goals(), hold: null });
+        const at = world.now();
+        const facts = lines.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
+          .map((summary, index) => ({ id: `${scenario.id}-fact-${turn}-${index}`, at, kind: 'other' as const, source: 'world', summary }));
+        const prompt = runContextText({ now: at, zone: TIMEZONE, localNow: world.localNow(), why: 'triage' in step ? 'New changes reached the owner\'s calendars and inbox.' : 'Your regular look across the owner\'s day.',
+          goals: world.goals(), notes: world.wakeNotes(), lifeSummary: '', told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
         const carded = () => world.effects().filter((effect) => TRIAGE_CARDS.includes(effect.kind)).length;
         const before = carded();
-        const reply = await responder.prompt(`${scenario.id}-triage-${turn}`, 1, prompt, time, triageTools(false, true).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', undefined, undefined, undefined, true);
-        // As the owner object does: a card the turn raised is the act; an unreadable reply is left for the next card.
-        const chosen = parseTriage(reply);
+        const said = await responder.prompt(`${scenario.id}-${kind}-${turn}`, 1, prompt, time, loopRunTools(false).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
+        const { outcome, words } = readOutcome(said);
         const raised = carded() > before;
-        world.note('triage.decision', { decision: raised ? 'act' : chosen === 'invalid' ? 'invalid' : chosen.decision === 'act' ? 'act_without_card' : chosen.decision });
-        if (!raised && chosen !== 'invalid' && chosen.decision === 'tell') transcript.push({ role: 'waldo', surface: chosen.push ? 'notification' : 'chat', text: chosen.say ?? chosen.revise!.text });
-      } else if ('wake' in step) {
-        turn += 1;
-        transcript.push({ role: 'world', text: `At ${world.localNow()} (${TIMEZONE}) Waldo wakes on its own to look across the owner's day. Changed since its last look:\n${step.wake}` });
-        skills.turn(`${scenario.id}-wake-${turn}`);
-        const offered = new Set(world.handlers.map((handler) => handler.name));
-        const prompt = wakePrompt(world.localNow(), null, { changes: step.wake, calendar: await world.wakeCalendar(), cards: '', today: '', ledger: world.wakeLedger(), goals: world.goals(), style: '', shaping: world.wakeShaping(), notes: world.wakeNotes() });
-        const said = await responder.prompt(`${scenario.id}-wake-${turn}`, 1, prompt, time, GENERAL_WAKE_TOOLS.filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
-        if (!isSkip(said)) transcript.push({ role: 'waldo', surface: 'notification', text: said });
-      } else if ('welcome' in step) {
-        const { stage, sources, text } = step.welcome;
-        transcript.push({ role: 'world', text: `The welcome build reads the owner's ${stage} source and writes spots, which the join pass reads and the owner sees.` });
-        const raw = await responder.welcome!(`${scenario.id}-welcome-${stage}`, stage, welcomeStageText(stage, sources, text), 2);
-        // An answer that is not a spot list writes nothing, as the build settles that stage unavailable.
-        const spots = (() => { try { return (JSON.parse(raw) as { spots?: readonly Readonly<{ area?: string; text?: string }>[] }).spots; } catch { return undefined; } })();
-        transcript.push({ role: 'waldo', text: !Array.isArray(spots) ? '(the answer was not a spot list; nothing written)' : spots.length ? spots.map((spot) => `${spot.area}: ${spot.text}`).join('\n') : '(no spots)' });
+        const unreadable = outcome.outcome === 'silent' && outcome.reason === 'the run ended without a valid outcome line';
+        if ('triage' in step) world.note('triage.decision', { decision: raised ? 'act' : unreadable ? 'invalid' : { speak: 'tell', defer: 'brief', act: 'act_without_card', silent: 'silent' }[outcome.outcome] });
+        if (outcome.outcome === 'speak' && !raised) transcript.push({ role: 'waldo', surface: 'notification', text: words });
       } else if ('join' in step) {
         transcript.push({ role: 'world', text: 'Overnight, the join pass reads every spot Waldo holds about the owner and writes the patterns it finds.' });
         // An answer that is not JSON writes nothing, as the owner object logs a failed join and the night goes on.

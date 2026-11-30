@@ -5,7 +5,7 @@ import { guardArtifactLinks } from '../conversation/artifact-link-guard';
 import { redactSecretUrls } from './egress-guard';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 
-// GENERAL_WAKE: the one card the owner sees first on Home, written by the general wake, in a lazy owner-object table with one
+// The one card the owner sees first on Home, written by a loop run (write_home_card), in a lazy owner-object table with one
 // row. The app reads it on open with no model call. The row keeps whether the run that wrote it had read other people's words.
 type Sql = SqlStorage;
 export type HomeCard = Readonly<{ card_id: string; text: string; written_at: number; day: string; outside: boolean }>;

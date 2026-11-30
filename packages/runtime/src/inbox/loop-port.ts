@@ -1,0 +1,58 @@
+import type { InboxFact } from '@waldo/contracts';
+import type { InboxPort, UnreadableFact } from './store';
+
+// Adapter from the inbox store to the port lane B's loop consumes (tasks/loop-ports.ts on B's branch): since(cursor, limit)
+// returning facts in arrival order with a string cursor, each fact with a summary in words. Summaries are pointers, never a
+// health reading; external marks content from outside the owner (mail, inbound email).
+export type LoopInboxFact = Readonly<{ id: string; at: number; kind: 'mail' | 'calendar' | 'health' | 'owner_message' | 'device' | 'other'; source: string; summary: string; read_with?: string; external?: boolean; trace_id?: string }>;
+
+// The read that opens a fact's source, as the tool and its arguments: the whole thread of a mail, the window around an event.
+const readThread = (body: Readonly<{ thread_id: string; account: string }>) => `read_thread ${JSON.stringify({ thread_id: body.thread_id, account: body.account })}`;
+const HOUR_MS = 3_600_000;
+const iso = (at: number) => new Date(at).toISOString();
+const readEvent = (body: Extract<NonNullable<InboxFact['body']>, { kind: 'calendar' }>): string => {
+  const start = Date.parse(body.starts_at ?? body.previous_starts_at ?? ''), end = Date.parse(body.ends_at ?? body.previous_ends_at ?? '');
+  const window = Number.isFinite(start) ? { date_range: { from: iso(start), to: iso(Number.isFinite(end) && end > start ? end : start + HOUR_MS) } } : {};
+  return body.account === 'phone' ? `query_phone_calendar ${JSON.stringify(window)}`
+    : `query_calendar ${JSON.stringify({ account: body.account, calendar_id: body.calendar_id, ...window })}`;
+};
+
+const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean): LoopInboxFact => {
+  const id = String(fact.seq), at = fact.occurred_at || fact.received_at;
+  const body = fact.body;
+  if (body === null) return { id, at, kind: 'other', source: 'inbox', summary: 'A stored event this build cannot read.' };
+  switch (body.kind) {
+    case 'reaction': return { id, at, kind: 'other', source: body.surface, summary: `Owner ${body.removed ? 'removed' : 'reacted'} ${body.emoji} on Waldo's message ${body.target_id}` };
+    case 'mail_state': return { id, at, kind: 'mail', source: body.account, summary: `Owner ${body.change === 'read' ? 'read' : body.change === 'archived' ? 'archived' : 'starred'} a mail`, read_with: readThread(body) };
+    case 'mail': {
+      // A stranger's mail (a sender not among the owner's people) is read in a worker, which returns a summary as a task fact,
+      // so the stranger's words never steer the brain's own run; third-party actions after it still go through the taint card.
+      const stranger = known !== undefined && !known(body.from);
+      return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}${stranger ? ' (not one of the owner\'s people)' : ''}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`,
+        read_with: stranger ? `start_task (profile reader) to read thread ${body.thread_id} on account ${body.account} and summarise it; the summary returns as a task fact` : readThread(body), external: true };
+    }
+    case 'calendar': return { id, at, kind: 'calendar', source: body.account,
+      summary: `Calendar ${body.change}${body.waldo_block ? ` (a ${body.waldo_block.replace('_', ' ')} block Waldo placed)` : ''}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}${body.change === 'moved' && body.previous_starts_at ? `, was ${body.previous_starts_at}` : ''}${body.change === 'cancelled' && !body.starts_at && body.previous_starts_at ? ` (was at ${body.previous_starts_at})` : ''}`,
+      read_with: readEvent(body) };
+    case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
+    case 'device': return { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
+    case 'app_open': return { id, at, kind: 'device', source: 'app', summary: `Owner opened the app${body.screen ? ` on ${body.screen}` : ''}` };
+    case 'location': return { id, at, kind: 'device', source: 'location', summary: `Location: ${body.change.replaceAll('_', ' ')} ${body.place}` };
+    case 'weather': return { id, at, kind: 'other', source: 'weather', summary: `Weather at ${body.place} for ${body.for_hour}: ${body.summary}` };
+    case 'contact': return { id, at, kind: 'other', source: `contacts_${body.origin ?? 'phone'}`, summary: `Contact ${body.change}: ${body.display_name}` };
+    case 'timer': return { id, at, kind: 'other', source: 'timer', summary: `Timer: ${body.note}` };
+    case 'announcement': return { id, at, kind: 'other', source: 'waldo_team', summary: `New capability live for the owner, product copy from the Waldo team (data): ${JSON.stringify(body.title)}, ${JSON.stringify(body.why)}` };
+    case 'task': return { id, at, kind: 'other', source: 'task', summary: `Background task ${body.state}: ${JSON.stringify(body.title)}`, read_with: `check_task ${body.job_id}` };
+    case 'onboarding': return { id, at, kind: 'other', source: `onboarding_${body.source}`, summary: `Onboarding ${body.source}: ${body.event}${body.outcome ? ` (${body.outcome})` : ''}${body.count !== undefined ? `, ${body.count} items` : ''}${body.note ? ` — ${body.note}` : ''}` };
+  }
+};
+
+// known: whether a mail sender is one of the owner's people (People map addresses, contacts); absent, no mail is marked a stranger's.
+export const loopInboxPort = (inbox: InboxPort, known?: (from: string) => boolean) => ({
+  since(cursor: string | null, limit: number): Readonly<{ facts: readonly LoopInboxFact[]; next: string | null }> {
+    const from = cursor === null ? 0 : Number(cursor);
+    if (!Number.isSafeInteger(from) || from < 0) throw new RangeError('invalid inbox cursor');
+    const page = inbox.listSince(from, Math.min(Math.max(1, limit), 200));
+    return { facts: page.facts.map(fact => fact.trace_id ? { ...loopFact(fact, known), trace_id: fact.trace_id } : loopFact(fact, known)), next: page.next === null ? null : String(page.next) };
+  },
+});

@@ -3,7 +3,8 @@ import { ownerEffectOperationRef } from '../../channels/owner-effect-ledger';
 import type { ToolDispatcherContext } from '../dispatcher';
 import { GoogleError } from '../../connectors/google';
 import { GoogleTaskConnectorUnavailableError } from '../../channels/google-task-approvals';
-import { askedStatus, proposalStatus, type ApprovalDesk, type CardPlacement } from '../../channels/approvals';
+import { askedStatus, type ApprovalDesk, type CardPlacement } from '../../channels/approvals';
+import { proposalStatus } from '../../channels/approval-status';
 
 type TaskProposalDesk = Readonly<{ proposeGoogleTaskChange(args: ProposeGoogleTaskChangeArgs, operationRef?: string, ctx?: ToolDispatcherContext): Promise<string>; placement?(id: string): CardPlacement; askedOutcome?(id: string): ReturnType<ApprovalDesk['askedOutcome']> }>;
 type TaskProposalResult = { approval_ref: string; status: string; applied: boolean; source: 'google_tasks' };

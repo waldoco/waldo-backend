@@ -13,6 +13,20 @@ export { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, type Profile
 // attempt read.
 export const LOOKUP_READER: readonly ToolName[] = ['list_owner_findings', 'web_search', 'browse_page', 'record_owner_finding', 'read_tool_output'];
 export const LOOKUP_ORIGIN = `${MACHINE_ORIGIN}owner_lookup`;
+// The health intake's worker (onboarding/health-intake.ts): the turn-only health reads and nothing else, so it holds no way
+// out and no other private read. Their outputs are never kept in its checkpoint (brain.ts keptTurn).
+export const HEALTH_INTAKE_READER: readonly ToolName[] = ['query_health', 'get_health_baselines'];
+export const HEALTH_INTAKE_ORIGIN = `${MACHINE_ORIGIN}health_intake`;
+// The weekly review's worker (memory/weekly-review.ts): what Waldo knows, read with read_memory, and nothing else; its week's
+// data rides in its brief.
+export const WEEKLY_REVIEW_READER: readonly ToolName[] = ['read_memory', 'read_tool_output'];
+export const WEEKLY_REVIEW_ORIGIN = `${MACHINE_ORIGIN}weekly_review`;
+// The join's worker (memory/constellation-join.ts) reads the same way: its spots are in its brief at each attempt.
+export const CONSTELLATION_JOIN_ORIGIN = `${MACHINE_ORIGIN}constellation_join`;
+// So does the nightly memory pass (memory/memory-pass.ts): the day's turns are in its brief at each attempt.
+export const MEMORY_PASS_ORIGIN = `${MACHINE_ORIGIN}memory_pass`;
+// And the night's read of mail and calendar (memory/memory-sources.ts): the facts are in its brief at each attempt.
+export const MEMORY_SOURCES_ORIGIN = `${MACHINE_ORIGIN}memory_sources`;
 // The browser host serves one active run scope per owner, so these run in the brain's serial lane under the job's scope.
 export const BROWSER_TOOLS: ReadonlySet<ToolName> = new Set(['browse_page', 'browse_act']);
 
@@ -40,6 +54,8 @@ export const outsideInstructions = (row: Pick<JobRow, 'brief_json' | 'checkpoint
 // every call however the job came to hold both. The worker keeps the owner's data the brief was about.
 export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' | 'checkpoint_json'>): readonly ToolName[] => {
   if (row.origin === LOOKUP_ORIGIN) return LOOKUP_READER;
+  if (row.origin === HEALTH_INTAKE_ORIGIN) return HEALTH_INTAKE_READER;
+  if (row.origin === WEEKLY_REVIEW_ORIGIN || row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return WEEKLY_REVIEW_READER;
   if (isMachine(row)) return MACHINE_READER;
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;

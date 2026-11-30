@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { forgetWakeUntold, wakeUntoldBook, WITHHELD_CHANGE } from '../src/channels/wake';
+import { forgetUntold, untoldBook, WITHHELD_CHANGE } from '../src/tasks/loop-run';
 import type { ForgetStore } from '../src/memory/forget-purge';
 
 const { OwnerDO } = await import('../src/channels/owner-do');
@@ -12,11 +12,11 @@ const LINES = ['Reminder set for 2026-11-29 09:00: "call Priya Marsh about the l
 describe('a forget reaches the changes not yet told', () => {
   it('a forget removes the line that carries the forgotten text and keeps the rest, leaving nothing to retry', async () => {
     await runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('wake-untold-book')), async (_instance, state) => {
-      const book = wakeUntoldBook(state.storage.sql), lines = () => book.read().map(entry => entry.line);
+      const book = untoldBook(state.storage.sql), lines = () => book.read().map(entry => entry.line);
       expect(book.read()).toEqual([]);
       book.add(LINES);
       expect(lines()).toEqual(LINES);
-      expect(forgetWakeUntold(state.storage.sql, ['priya marsh'])).toBe(0);
+      expect(forgetUntold(state.storage.sql, ['priya marsh'])).toBe(0);
       expect(lines()).toEqual([LINES[1]]);
       // A line written after a message read the table stays when that message settles what it carried.
       const through = book.read().at(-1)!.seq;
@@ -31,7 +31,7 @@ describe('a forget reaches the changes not yet told', () => {
 
   it('the forget purge job reaches it: wake_untold is in the owner object\'s one list of stores a forget cleans', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('wake-untold-forget-stores')), async (_instance, state) => {
-      wakeUntoldBook(state.storage.sql).add(LINES);
+      untoldBook(state.storage.sql).add(LINES);
       const owner = new OwnerDO(state, { ...env, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined } as never);
       const stores = (owner as unknown as { forgetStores(): ForgetStore[] }).forgetStores();
       expect(stores.map(store => store.name)).toContain('wake_untold');

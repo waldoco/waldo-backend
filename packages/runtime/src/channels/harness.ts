@@ -4,7 +4,7 @@ import { modelCost } from '../llm/pricing';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 
-export const FIRE_TARGETS = ['card:brief', 'card:midday', 'card:close', 'fetch', 'briefs', 'nightly'] as const;
+export const FIRE_TARGETS = ['card:brief', 'card:midday', 'card:close', 'nightly'] as const;
 export type FireTarget = (typeof FIRE_TARGETS)[number];
 
 export type HarnessCommand =

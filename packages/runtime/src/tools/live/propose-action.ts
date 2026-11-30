@@ -5,7 +5,8 @@ import {
 } from '@waldo/contracts';
 import type { z } from 'zod';
 import type { RunEffectScope } from '../../channels/run-effect-scope';
-import { callWhy, proposalStatus, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
+import { callWhy, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
+import { proposalStatus } from '../../channels/approval-status';
 import { actsOnOutside } from '../run-authority';
 import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../../hooks/registry';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';
@@ -25,13 +26,13 @@ const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger)
 // What the host can do with an approved call: replayable names the tools an approval can run, and raisesOwnCard the
 // ones whose handler only raises the owner's card (send_message), which the model calls directly instead.
 // A proposal for any other tool is refused here, so the owner is never shown a card that cannot run.
-// claims reads the owner's memory, so a forget card can show what each id removes; loop reads the loop an id names, when
-// the turn may close it, so a close card names the loop it closes.
+// claims reads the owner's memory, so a forget card can show what each id removes; loop reads the loop an id names, so a
+// close card names the loop it closes.
 export type ProposeActionHost = Readonly<{
   replayable?(tool: ToolName): boolean;
   raisesOwnCard?(tool: ToolName): boolean;
   claims?(): readonly Readonly<{ id: number; text: string }>[];
-  loop?(id: string, turnId: string | undefined): Readonly<{ title: string; due: string | null; status: string }> | undefined;
+  loop?(id: string): Readonly<{ title: string; due: string | null; status: string }> | undefined;
 }>;
 // The host's answers read from its own handler set: an approval runs a tool the host holds unless its handler needs the
 // live turn that called it, which has ended by the time the owner taps.
@@ -96,7 +97,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     // The reasoning is the model's and can name any loop; the card names the one this id closes, from the store.
     if (tool.data === 'close_loop' && host.loop) {
       const { id, outcome } = frozen as CloseLoopArgs;
-      const loop = host.loop(id, ctx.turnId);
+      const loop = host.loop(id);
       if (loop === undefined) return { ok: false, error: `There is no loop with the id ${id} that this turn can close. Propose close_loop only with an id from the open loops listed in this turn.`, code: 'invalid_args' };
       if (loop.status !== 'open') return { ok: false, error: `Loop ${id} is already closed (${loop.status}), so there is nothing to ask the owner. If you meant another loop, propose it with an id from the open loops listed in this turn.`, code: 'rejected' };
       preview = [`${loop.title}${loop.due ? ` (due ${loop.due.replace('T', ' ')})` : ''}, as ${outcome}`];

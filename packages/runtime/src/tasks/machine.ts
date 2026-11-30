@@ -30,6 +30,8 @@ export type MachineSpec = Readonly<{
   inputDigest?: string;
   // When the worker may start, if later than now; and the tool rounds its whole run gets, if fewer than a task's.
   dueAt?: number; maxRounds?: number;
+  // deep runs the worker on the owner's main model; standard, the default, on the auxiliary one.
+  effort?: TaskBrief['effort'];
 }>;
 export type MachineEnqueued = Readonly<{ code: 'enqueued' | 'existing' | 'held_open_job'; job: JobRow }> | Readonly<{ code: 'held_topic' }>;
 
@@ -46,7 +48,7 @@ export const enqueueMachine = (book: JobBook, spec: MachineSpec, held: readonly 
   const brief: TaskBrief = {
     ...spec.text,
     context: fenced('Data fetched for this job', items.map(({ ref, detail }) => `- [${ref}] ${detail}`).join('\n')).trim(),
-    effort: 'standard', ...(spec.timezone === undefined ? {} : { timezone: spec.timezone }), started_at: spec.now,
+    effort: spec.effort ?? 'standard', ...(spec.timezone === undefined ? {} : { timezone: spec.timezone }), started_at: spec.now,
     // A change detector over the data the job was started on, not a guard against an adversary, so MD5 is enough.
     machine: {
       job: spec.job, input_digest: spec.inputDigest ?? md5Hex(JSON.stringify(items)), scope: spec.scope, refs: items.map(item => item.ref),
@@ -110,7 +112,7 @@ export type MachineNote = (key: string, text: string, settle: () => void) => Pro
 const MACHINE_WORK: Readonly<Record<MachineJob, string>> = {
   heartbeat: 'check-back on your open loops', update_sweep: 'scan of your mail and calendar for updates',
   meeting_prep: 'prep for an upcoming meeting', owner_lookup: 'look-up of your public profile', intervention: 'look across your day',
-  get_to_know_you: 'first read of your mail, calendar and files',
+  get_to_know_you: 'first read of your mail, calendar and files', health_intake: 'first read of your health history', weekly_review: 'weekly review of what I know about you', constellation_join: 'joining what I know into your map', memory_pass: 'nightly read of what we talked about', memory_sources: 'nightly read of your mail and calendar',
 };
 export const machineStoppedNote = (job: MachineJob, why: string): string => `My background ${MACHINE_WORK[job]} stopped before it finished, because ${why}. I'll try it again on its next run.`;
 const DAY_MS = 24 * 60 * 60_000;

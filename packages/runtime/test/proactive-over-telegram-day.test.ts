@@ -1,5 +1,5 @@
 // A whole day of Waldo's own sends (PROACTIVE_OVER_TELEGRAM) for an owner still linked on Telegram and bound on the app and
-// WhatsApp: the Brief, a reminder, a loop check-back, a task report, an update card and a Google reconnect notice each go where
+// WhatsApp: the Brief, a reminder, a task report and a Google reconnect notice each go where
 // the owner chose, and none reaches Telegram. With the switch off, the same scenario reaches Telegram, so each case discriminates.
 // The model is scripted per kind, the directory answers from fixtures, WhatsApp's Graph API is the wire and Telegram's sends are
 // recorded; a task worker is stood in for: its start is recorded and its report is written to the job book as the worker's would be.
@@ -8,10 +8,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { dayPlanBook } from '../src/channels/day-cards';
-import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
 import { traceBook } from '../src/channels/harness';
-import { HEARTBEAT_ID } from '../src/channels/heartbeat';
-import { loopBook } from '../src/channels/loops';
 import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
 import { reminderBook } from '../src/channels/reminders';
 import { FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
@@ -28,9 +25,7 @@ import { presenceAuthority } from './helpers/directory-presence';
 // Each kind's model turn answers with its own text, so a delivery names the kind that made it.
 const REPLY = 'Fixture reply: two meetings, a free hour after lunch.';
 const REMINDER = 'Fixture reminder: the plants want water now.';
-const CHECK_BACK = 'Fixture check-back: the supplier call happened and the notes come tomorrow.';
 const REPORT = 'Fixture report: two vendors fit, vendor A is cheaper.';
-const UPDATE = 'Fixture update: the planning sync moved to two.';
 const EMAIL = 'owner@example.test';
 const RECONNECT = reconnectNoticeText('app', EMAIL);
 vi.mock('../src/channels/telegram-turn', async load => {
@@ -39,8 +34,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const reply = (text: string) => ({ ok: true as const, data: { model: request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.response_format) return reply(request.response_format.name === 'task_source_scope' ? '{"decision":"retain","sources":[]}' : '{}');
     const last = JSON.stringify(request.messages.at(-1)?.content ?? '');
-    return reply(last.includes('[Reminder due now') ? REMINDER : last.includes('[Check-back due now') ? CHECK_BACK
-      : last.includes('A background task you started has finished') ? REPORT : last.includes('[Update check,') ? UPDATE : REPLY);
+    return reply(last.includes('[Reminder due now') ? REMINDER
+      : last.includes('A background task you started has finished') ? REPORT : REPLY);
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -53,8 +48,8 @@ vi.mock('../src/channels/telegram-api', async load => {
     return method === 'sendMessage' ? { message_id: 91, chat: { id: payload.chat_id } } : method === 'getMe' ? { username: 'fixture_bot' } : true;
   } };
 });
-// The owner's one Google account: its reads find a moved meeting, nothing, or a grant that died (invalid_grant, then a 401).
-const grant = vi.hoisted(() => ({ mode: 'quiet' as 'quiet' | 'changed' | 'dead' }));
+// The owner's one Google account: its reads find nothing, or a grant that died (invalid_grant, then a 401).
+const grant = vi.hoisted(() => ({ mode: 'quiet' as 'quiet' | 'dead' }));
 vi.mock('../src/connectors/google', async load => {
   const original = await load<typeof import('../src/connectors/google')>();
   return { ...original, googleClient: (_app: unknown, _tokens: unknown, _fetch: unknown, health: ((error: string) => void) | undefined) => {
@@ -65,9 +60,7 @@ vi.mock('../src/connectors/google', async load => {
     };
     return {
       events: () => read(() => []), newMail: () => read(() => []),
-      changedEvents: () => read(() => grant.mode === 'changed'
-        ? [{ id: 'event-sync', title: 'Planning sync', start: new Date(Date.now() + 3 * 3_600_000).toISOString(), end: new Date(Date.now() + 4 * 3_600_000).toISOString(), all_day: false, status: 'confirmed', created: new Date(Date.now() - 60_000).toISOString() }]
-        : []),
+      changedEvents: () => read(() => []),
       calendarPage: () => read(() => ({ events: [], next_page_token: null, fetched_count: 0, observed_at: new Date().toISOString() })),
     };
   } };
@@ -135,14 +128,6 @@ const passes = async (owner: Owner, state: DurableObjectState, count: number) =>
   }
 };
 const schedulerOf = (state: DurableObjectState) => new Scheduler(state.storage.sql, state.storage, productionDeps());
-const FOUND = { status: 'done' as const, summary: 'Checked.', findings: [{ text: 'The supplier wrote after the call: notes come tomorrow.', source_ref: 'msg-9' }], proposals: [], left: [] };
-// Every worker the jobs lane started reports what it found; the next pass applies it.
-const reportWorkers = async (state: DurableObjectState): Promise<number> => {
-  const book = jobBook(state.storage.sql, { now: Date.now, newId: () => crypto.randomUUID().slice(0, 12), newToken: () => crypto.randomUUID() });
-  const accepted = world.started.splice(0).filter(ticket => book.report(ticket, FOUND, { rounds: 1, costUsd: 0 }) === 'accepted').length;
-  await state.storage.put(TASK_JOBS_DUE_KEY, Date.now());
-  return accepted;
-};
 // Waits for the work the runtime's boot queued behind the object's serial order (the day plan that arms the cards).
 const booted = async (owner: Owner, surface: 'app' | 'whatsapp') => {
   const inner = owner as unknown as { setup(channel: string): { ready: Promise<unknown> }; serial(work: () => Promise<void>): Promise<void> };
@@ -151,7 +136,7 @@ const booted = async (owner: Owner, surface: 'app' | 'whatsapp') => {
   await inner.serial(async () => undefined);
 };
 
-type Kind = 'brief' | 'reminder' | 'checkBack' | 'taskReport' | 'update' | 'reconnect';
+type Kind = 'brief' | 'reminder' | 'taskReport' | 'reconnect';
 // Each kind sets itself up in a fresh owner object and runs the passes that take it to the owner.
 const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, state: DurableObjectState): Promise<void> }>>> = {
   brief: { text: REPLY, run: async (owner, state) => {
@@ -169,14 +154,6 @@ const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, st
     await passes(owner, state, 4);
     expect(state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE kind = 'reminder'").toArray().map(row => row.status)).not.toContain('armed');
   } },
-  // A past-due loop: the heartbeat tick writes a reader job, its worker reports a finding, and the apply turn writes the check-back.
-  checkBack: { text: CHECK_BACK, run: async (owner, state) => {
-    loopBook(state.storage.sql, { now: Date.now, newId: () => 'supplier' }).open({ title: 'Check how the supplier call went', due: '2026-01-01T09:00' });
-    await schedulerOf(state).schedule({ id: HEARTBEAT_ID, kind: 'heartbeat', payloadRefs: { id: HEARTBEAT_ID }, occurrenceAt: Date.now() - 1, dueAt: Date.now() - 1 });
-    for (let pass = 0; pass < 4 && world.started.length === 0; pass++) await passes(owner, state, 1);
-    expect(await reportWorkers(state)).toBe(1);
-    await passes(owner, state, 5);
-  } },
   // A background task the owner started, finished by its worker: the jobs lane tells the owner once.
   taskReport: { text: REPORT, run: async (owner, state) => {
     const book = jobBook(state.storage.sql, { now: Date.now, newId: () => 'a1b2c3d4e5f6', newToken: () => 'tok-day' });
@@ -187,43 +164,30 @@ const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, st
     await passes(owner, state, 5);
     expect(book.get(job.id)!.status).toBe('applied');
   } },
-  // The event-brief sweep's update check: the first sweep seeds the cursors, the second finds a moved meeting and writes a job.
-  update: { text: UPDATE, run: async (owner, state) => {
-    await state.storage.put('google:accounts', [{ id: `local:${EMAIL}`, email: EMAIL, refresh_token: 'synthetic-offline-only', scopes: ['https://www.googleapis.com/auth/calendar.events'] }]);
-    for (const mode of ['quiet', 'changed'] as const) {
-      grant.mode = mode;
-      await schedulerOf(state).schedule({ id: BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: BRIEF_SWEEP_ID }, occurrenceAt: Date.now() - 1, dueAt: Date.now() - 1, recurrence: null });
-      for (let pass = 0; pass < 4 && state.storage.sql.exec("SELECT id FROM schedule WHERE id = ? AND status = 'armed' AND due_at <= ?", BRIEF_SWEEP_ID, Date.now()).toArray().length; pass++) await passes(owner, state, 1);
-    }
-    for (let pass = 0; pass < 4 && world.started.length === 0; pass++) await passes(owner, state, 1);
-    expect(await reportWorkers(state)).toBe(1);
-    await passes(owner, state, 5);
-  } },
   // A scheduled read on a grant that died queues one reconnect notice for the owner.
   reconnect: { text: RECONNECT, run: async (owner, state) => {
     await state.storage.put('google:accounts', [{ id: `local:${EMAIL}`, email: EMAIL, refresh_token: 'synthetic-offline-only', scopes: ['https://www.googleapis.com/auth/calendar.events'] }]);
-    for (const mode of ['quiet', 'dead'] as const) {
-      grant.mode = mode;
-      await schedulerOf(state).schedule({ id: BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: BRIEF_SWEEP_ID }, occurrenceAt: Date.now() - 1, dueAt: Date.now() - 1, recurrence: null });
-      for (let pass = 0; pass < 4 && state.storage.sql.exec("SELECT id FROM schedule WHERE id = ? AND status = 'armed' AND due_at <= ?", BRIEF_SWEEP_ID, Date.now()).toArray().length; pass++) await passes(owner, state, 1);
-    }
+    grant.mode = 'dead';
+    dayPlanBook(state.storage.sql).save(new Date().toISOString().slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned by the fixture' });
+    await schedulerOf(state).schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
+    await passes(owner, state, 1);
     await vi.waitFor(() => expect(Object.keys(state.storage.kv.get<Record<string, number>>('google:reauth-noticed') ?? {})).toEqual([`local:${EMAIL}`]), { timeout: 5_000, interval: 20 });
     await passes(owner, state, 4);
   } },
 };
 const ALL = Object.keys(KINDS) as Kind[];
-// Choice "both" copies to WhatsApp what the scheduled pass delivers and the outbox records it marks as copied: a check-back,
-// an update card, a task report and a reconnect notice. Meeting prep and pause notices stay in the app.
-const COPIED: ReadonlySet<Kind> = new Set(['brief', 'reminder', 'checkBack', 'update', 'taskReport', 'reconnect']);
+// Choice "both" copies to WhatsApp what the scheduled pass delivers and the outbox records it marks as copied:
+// a task report and a reconnect notice. Pause notices stay in the app.
+const COPIED: ReadonlySet<Kind> = new Set(['brief', 'reminder', 'taskReport', 'reconnect']);
 const inApp = (state: DurableObjectState, text: string) => appRows(state).includes(JSON.stringify(text).slice(1, -1));
 const onWhatsApp = (text: string) => world.texts.some(sent => sent.includes(text));
 
 describe('a day of Waldo\'s own sends for an owner still linked on Telegram, with the switch on', { timeout: 60_000 }, () => {
-  it('Brief, reminder, check-back, task report and reconnect notice all reach the app (and WhatsApp where copied) with choice both, and nothing reaches Telegram', async () => {
+  it('Brief, reminder, task report and reconnect notice all reach the app (and WhatsApp where copied) with choice both, and nothing reaches Telegram', async () => {
     const name = 'day-both-full';
     await ownerOn(name, linked(name, { ...withWhatsApp, [PROACTIVE_SURFACE_KEY]: 'both' }), ON, async (owner, state) => {
-      for (const kind of ['brief', 'reminder', 'checkBack', 'taskReport', 'reconnect'] as const) await KINDS[kind].run(owner, state);
-      for (const kind of ['brief', 'reminder', 'checkBack', 'taskReport', 'reconnect'] as const) {
+      for (const kind of ['brief', 'reminder', 'taskReport', 'reconnect'] as const) await KINDS[kind].run(owner, state);
+      for (const kind of ['brief', 'reminder', 'taskReport', 'reconnect'] as const) {
         expect(inApp(state, KINDS[kind].text), `${kind} in the app transcript`).toBe(true);
         if (COPIED.has(kind)) expect(onWhatsApp(KINDS[kind].text), `${kind} on WhatsApp`).toBe(true);
       }

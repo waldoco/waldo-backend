@@ -8,15 +8,14 @@ import { IsolatedSourceWorld } from '../../scenarios/isolated-source-world';
 import { isolatedGoogleClient } from '../../scenarios/isolated-google-client';
 import { localIso, reminderHandlers, type ReminderBook } from '../../src/channels/reminders';
 import { standingOrderHandlers, type StandingOrder, type StandingOrderBook } from '../../src/channels/standing-orders';
-import { loopBook, loopHandlers, loopsSection } from '../../src/channels/loops';
+import { loopBook, loopHandlers } from '../../src/channels/loops';
 import { notesSection, waldoNotesBook, waldoNotesHandlers } from '../../src/channels/waldo-notes';
 import { episodeIndex, indexedConversationStore, scrubEpisodeTexts } from '../../src/channels/episodes';
 import { durableConversationStore } from '../../src/channels/conversation-store';
 import { toContextHealthMaterial, type HealthContextRow } from '../../src/channels/health-context';
 import { comingItemsFrom, healthTriggerBook, runHealthTrigger, type HealthDecisionFormat, type HealthTriggerOutcome } from '../../src/health/trigger';
 import type { HealthWakeReason } from '../../src/health/wakes';
-import { composeDayCard, dayWindow, readCalendar } from '../../src/channels/day-cards';
-import { dayShapingContext } from '../../src/prompt/day-shaping';
+import { composeDayCard } from '../../src/channels/day-cards';
 import { capacityBudgetContext } from '../../src/channels/capacity';
 import { DAY_CARDS, type CardId } from '../../src/prompt/day-cards';
 import { connectServiceHandler, googleHandlers, type EffectDesk, type GoogleAccess } from '../../src/tools/live/google';
@@ -26,7 +25,7 @@ import { getHealthHandler, healthReadBook } from '../../src/tools/live/health';
 import { healthLogHandlers, type HealthLogBook, type HealthLogEntry } from '../../src/channels/health-log';
 import { EffectUnknownError } from '../../src/channels/owner-effect-ledger';
 import { claimStore, FORGOTTEN, textFingerprint } from '../../src/memory/claims';
-import { admitWelcomeSpots } from '../../src/onboarding/welcome';
+import { sourceRef } from '../../src/memory/node-sources';
 import { semanticRecall, workersAiEmbedder, type EmbeddingRunner } from '../../src/memory/semantic-recall';
 import { taskToolHandlers } from '../../src/tasks/tools';
 import type { JobBook, JobRow } from '../../src/tasks/jobs';
@@ -70,6 +69,8 @@ export type SeedMcp = Readonly<{ url: string; tools: readonly SeedMcpTool[]; run
 // A spot an earlier welcome build wrote from the owner's calendar or their health zone words, as its stage writes it.
 export type SeedSpot = Readonly<{ stage: 'calendar' | 'health'; area: string; text: string; pointers: readonly string[] }>;
 export type WorldSeed = Readonly<{
+  // The owner's stored medicine labels, as track_medication keeps them from what the owner sent; a reply may repeat them.
+  medicines?: readonly string[];
   events?: readonly SeedEvent[]; mail?: readonly SeedMail[]; web?: readonly SeedWeb[];
   // What the shared health looks like once a step shares it; a moderate day with a short night when unset.
   health?: SeedHealth;
@@ -310,16 +311,16 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
   const claims = claimStore(sql, transactionSync);
   for (const seeded of seed.memory ?? []) {
     claims.add({ kind: seeded.kind, text: seeded.text, source: seeded.inferred ? 'inferred' : 'stated', evidence: seeded.inferred ? 'Waldo noticed it across several days.' : 'The owner said so.', origin: seeded.inferred ? 'agent' : 'owner', source_ref: `seed:${seeded.id}` }, start, seeded.id);
-    if (seeded.replaced !== undefined) claims.retire(seeded.id, seeded.replaced);
+    if (seeded.replaced !== undefined) claims.retire(seeded.id, seeded.replaced, 'owner');
     if (seeded.bring_up_less) claims.bringUpLess(seeded.id, start, true);
     if (seeded.pinned) claims.pin(seeded.id, seeded.pinned, seeded.id);
     if (seeded.forgotten !== undefined) { claims.forget(seeded.id); claims.barrier(seeded.forgotten, start); }
   }
+  // As the retired welcome build wrote them: Waldo's inferred read, untrusted when the source holds other people's words.
   for (const spot of seed.spots ?? []) {
     const source = spot.stage === 'health' ? 'apple_health' : 'calendar';
-    const written = admitWelcomeSpots(claims, spot.stage, { kind: 'input', text: '', sources: [source], pointers: new Set(spot.pointers) },
-      JSON.stringify({ spots: [{ area: spot.area, text: spot.text, source, pointers: spot.pointers }] }), start, true);
-    if (written !== 1) throw new Error('a seeded spot was refused by the welcome writer');
+    claims.add({ kind: 'observation', text: spot.text, source: 'inferred', evidence: 'welcome build', origin: spot.stage === 'health' ? 'agent' : 'untrusted',
+      source_ref: sourceRef(source, spot.pointers), area: spot.area }, start);
   }
   for (const topic of seed.held_topics ?? []) sql.exec('INSERT OR IGNORE INTO topic_purge_pending (fingerprint, topic, created_at) VALUES (?, ?, ?)', textFingerprint(topic), topic, start);
   const memory = memoryMode === 'claims' ? claims : undefined;
@@ -493,14 +494,8 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     },
     // A day card's prompt as the owner object composes it, over this world's calendar; no ledger or conversation yet.
     dayCard: (id: CardId, capacity = false, tomorrow = false, planning = false) => composeDayCard(DAY_CARDS.find((card) => card.id === id)!, now(), TIMEZONE, { google: client, connectable: false, ledger: '', today: '', updates: '', ...(capacity ? { capacity } : {}), ...(tomorrow ? { tomorrow } : {}), ...(planning ? { planning } : {}) }).then((card) => card.text),
-    // GENERAL_WAKE: what the owner object hands a wake beside its prompt head: the rest of today's calendar, what is open (the
-    // loops this world holds), and the day-shaping block as staging builds it (coverage, free-window offers), over one
-    // connected account read a few minutes ago. Waldo has placed no blocks here, so there is no block section.
-    wakeCalendar: () => readCalendar({ from: now(), to: dayWindow(now(), TIMEZONE).to }, TIMEZONE, client, false),
-    wakeLedger: () => loopsSection(loops, TIMEZONE, now()),
+    // Waldo's own notes, as a loop run reads them.
     wakeNotes: () => notesSection(waldoNotesBook(sql).read()),
-    wakeShaping: () => dayShapingContext({ offers: true, protocols: false, brief: false, wake: true,
-      coverage: { accounts: [{ email: 'owner@example.test', calendar: true, failing: false, read_minutes_ago: 4 }], phone: { state: 'not_shared' }, weekdays: { counts: [7, 8, 7, 8, 6, 1, 0], days: 28 } } }),
     // CAPACITY_BUDGET: the rest of this world's week, as the owner object hands it to the planning Brief.
     weekAhead: () => capacityBudgetContext(now(), TIMEZONE, client, false, ''),
     // The seeded claims are embedded before the first turn, as a long-lived owner's would be.
@@ -511,6 +506,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     shareHealth(shared: boolean) { sharing = shared ? 'shared' : 'withdrawn'; },
     // New mail reaching the inbox mid-trial.
     deliver(arrived: SeedMail) { mail.push(arrived); mail.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); },
+    now: () => now(),
     localNow: () => localIso(now(), TIMEZONE),
     advance(to: string) { source.advance(to); },
     // Reminders whose owner-local time has come and that have not fired yet.
@@ -529,7 +525,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
       reminders: reminders.map(({ id: _id, ...reminder }) => reminder),
       standing_orders: orders.map(({ id: _id, created_at: _created, ...order }) => order),
       open_loops: loops.list().map((loop) => ({ title: loop.title, due: loop.due })),
-      // Waldo's own notes as the run left them (GENERAL_WAKE), so the judge reads what the wake expects next.
+      // Waldo's own notes as the run left them, so the judge reads what the run expects next.
       waldo_notes: waldoNotesBook(sql).read().text,
       // Every claim whatever its status, so a superseded or forgotten one is seen to be retired, not merely missing.
       // seeded tells a claim the world started with from one the model wrote; supersedes_id is the correction link.

@@ -3,13 +3,11 @@ import { env, runInDurableObject } from 'cloudflare:test';
 import { SCHEDULE_KINDS } from '@waldo/contracts';
 import { applyDayPlan, armDayCards, dayPlanBook, defaultPlan } from '../src/channels/day-cards';
 import { NIGHTLY_ID } from '../src/channels/episodes';
-import { BRIEF_SWEEP_ID } from '../src/channels/event-briefs';
-import { heartbeatTick, HEARTBEAT_ID } from '../src/channels/heartbeat';
-import { loopBook } from '../src/channels/loops';
 import { reminderBook, reminderHandlers, unreadableRemindersLine } from '../src/channels/reminders';
 import { applySchedulePreferences, reconcileSchedulePreferences } from '../src/channels/schedule-preferences';
 import { standingOrderBook, standingOrderHandlers, standingOrdersPrompt } from '../src/channels/standing-orders';
 import { DAY_CARDS } from '../src/prompt/day-cards';
+import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { Scheduler, UnreadableScheduleRowError } from '../src/scheduler/multiplexer';
 import type { Deps } from '../src/seams/deps';
 
@@ -113,7 +111,7 @@ describe('reading one id whose row this Worker cannot read', () => {
     const now = Date.now();
     await runInDurableObject(freshStub(), async (_instance, state) => {
       const scheduler = new Scheduler(state.storage.sql, state.storage, at(now));
-      plantUnknownKind(state.storage.sql, 'unreadable-row', now + MINUTE, 'heartbeat', RESHAPED);
+      plantUnknownKind(state.storage.sql, 'unreadable-row', now + MINUTE, 'reminder', RESHAPED);
       await scheduler.schedule({ id: 'valid', kind: 'brief', occurrenceAt: now + MINUTE, dueAt: now + MINUTE, payloadRefs: { id: 'valid' }, recurrence: null });
       const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
       expect([scheduler.lookup('nothing').state, scheduler.lookup('valid').state, scheduler.lookup('unreadable-row').state]).toEqual(['absent', 'entry', 'unreadable']);
@@ -135,11 +133,11 @@ describe('reading one id whose row this Worker cannot read', () => {
     await runInDurableObject(freshStub(), async (_instance, state) => {
       const { sql } = state.storage;
       const scheduler = new Scheduler(sql, state.storage, at(now));
-      const unreadable = [[HEARTBEAT_ID, 'heartbeat'], [NIGHTLY_ID, 'dreaming'], [BRIEF_SWEEP_ID, 'pre_activity_spot'], [DAY_CARDS[0]!.id, 'brief']] as const;
+      const unreadable = [[NIGHTLY_ID, 'dreaming'], [HEALTH_TRIGGER_ID, 'patrol'], [DAY_CARDS[0]!.id, 'brief']] as const;
       for (const [id, kind] of unreadable) plantUnknownKind(sql, id, now + 60 * MINUTE, kind, RESHAPED);
       const readableCard = DAY_CARDS[1]!.id;
       await scheduler.schedule({ id: readableCard, kind: 'brief', occurrenceAt: now + 60 * MINUTE, dueAt: now + 60 * MINUTE, payloadRefs: { id: readableCard }, recurrence: null });
-      const rows = () => sql.exec('SELECT * FROM schedule WHERE id IN (?, ?, ?, ?) ORDER BY id', ...unreadable.map(([id]) => id)).toArray();
+      const rows = () => sql.exec('SELECT * FROM schedule WHERE id IN (?, ?, ?) ORDER BY id', ...unreadable.map(([id]) => id)).toArray();
       const before = rows();
       const off = Object.fromEntries(SCHEDULE_KINDS.map(kind => [kind, false])) as Record<(typeof SCHEDULE_KINDS)[number], boolean>;
       const ctx = { scheduler, plans: dayPlanBook(sql), timezone: 'UTC', now };
@@ -182,22 +180,6 @@ describe('reading one id whose row this Worker cannot read', () => {
       expect(await armDayCards(scheduler, plans, 'UTC', now)).toBe(false);
       sql.exec('DELETE FROM schedule WHERE id = ?', DAY_CARDS[0]!.id);
       expect(await armDayCards(scheduler, plans, 'UTC', now)).toBe(true);
-    });
-  });
-
-  it('releasing a quiet-hours-held card leaves an unreadable card row exactly as it was', async () => {
-    const now = Date.now();
-    await runInDurableObject(freshStub(), async (_instance, state) => {
-      const { sql } = state.storage;
-      const scheduler = new Scheduler(sql, state.storage, at(now));
-      const [unreadableCard, readableCard] = [DAY_CARDS[0]!.id, DAY_CARDS[1]!.id];
-      plantUnknownKind(sql, unreadableCard, now + 60 * MINUTE, 'brief', RESHAPED);
-      const before = rowsLike(sql, unreadableCard);
-      const loops = loopBook(sql, { newId: () => 'loop-1', now: () => now });
-      await scheduler.schedule({ id: HEARTBEAT_ID, kind: 'heartbeat', occurrenceAt: now - MINUTE, dueAt: now - MINUTE, payloadRefs: { id: HEARTBEAT_ID } });
-      await scheduler.dispatchDue({ heartbeat: heartbeatTick({ scheduler, sql, loops, plans: { heldToday: () => [unreadableCard, readableCard] }, timezone: 'UTC', now: () => now, transaction: work => state.storage.transactionSync(work), providerDown: () => false, outbox: () => [], enqueue: () => 'enqueued', checked: () => undefined }) });
-      expect(rowsLike(sql, unreadableCard)).toEqual(before);
-      expect(scheduler.lookup(readableCard)).toMatchObject({ state: 'entry', entry: { due_at: now } });
     });
   });
 

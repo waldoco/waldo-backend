@@ -354,6 +354,15 @@ export const readThreadArgsSchema = z.strictObject({
 }).refine(args => (args.body_message_id === undefined) === (args.body_offset === undefined), { error: 'body_message_id and body_offset go together', path: ['body_offset'] })
   .refine(args => args.body_message_id === undefined || args.cursor === undefined, { error: 'a body continuation does not take a thread cursor', path: ['cursor'] });
 export type ReadThreadArgs = z.infer<typeof readThreadArgsSchema>;
+// One file attached to one mail: the message id and part_id read_thread lists it under. offset continues a long file.
+export const readMailAttachmentArgsSchema = z.strictObject({
+  account: z.email().optional(),
+  thread_id: z.string().min(1).max(256),
+  message_id: z.string().min(1).max(128),
+  part_id: z.string().regex(/^[0-9.]{1,64}$/),
+  offset: z.int().min(0).max(100_000_000).optional(),
+});
+export type ReadMailAttachmentArgs = z.infer<typeof readMailAttachmentArgsSchema>;
 
 // 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
 // with the update_task args.
@@ -444,6 +453,10 @@ export const readMemoryClaimSchema = z.strictObject({
   // When the fact began to hold and, once something replaced it, when it stopped.
   valid_from: z.string().nullable().optional(),
   valid_to: z.string().nullable().optional(),
+  // How sure Waldo is of the claim, in the words "What Waldo knows" shows, and where it was learned (internal ids the model may
+  // read with their tools; never a reading).
+  confidence: z.strictObject({ level: z.enum(['high', 'medium', 'low']), reason: z.string().min(1) }).optional(),
+  learned_from: z.array(z.strictObject({ kind: z.string().min(1), ref: z.string().min(1), label: z.string().min(1) })).optional(),
 });
 export const readMemoryResultSchema = z.strictObject({
   claims: z.array(readMemoryClaimSchema),

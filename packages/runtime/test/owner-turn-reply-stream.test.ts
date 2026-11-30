@@ -38,8 +38,8 @@ const scripted = (scripts: Partial<Record<Provider, readonly Step[]>>) => {
   return { gateway, requests };
 };
 
-const responder = (gateway: LLMGatewayAdapter, log: (entry: TurnLogEntry) => void = () => undefined) => {
-  const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic', primary: 'openai' }];
+const responder = (gateway: LLMGatewayAdapter, log: (entry: TurnLogEntry) => void = () => undefined, ownerSources?: () => Promise<readonly string[]>) => {
+  const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic', primary: 'openai', ...(ownerSources ? { ownerSources } : {}) }];
   args[3] = log; args[4] = { timezone: 'Asia/Kolkata', now: () => new Date('2026-10-20T08:20:00Z') }; args[5] = [getContextHandler({ timezone: 'Asia/Kolkata', now: () => new Date('2026-10-20T08:20:00Z') })]; args[10] = gateway; args[18] = ['👌'];
   return createOwnerResponder(...args);
 };
@@ -90,6 +90,34 @@ it('a reply the artifact-link guard rewrites never shows the link, and what show
   expect(shown.length).toBeGreaterThan(0);
   for (const text of shown) { expect(text).not.toContain('art:'); expect(reply.startsWith(text)).toBe(true); }
   expect(outcome).toMatchObject({ outcome: 'matched', stopped: 'artifact_link' });
+});
+
+it('a dosed answer on the last round never shows its amount, and its draft is withdrawn so the rewrite replaces it whole', async () => {
+  const dosed = `${words(70)} For the headache, take 400 mg of ibuprofen with food. ${words(70, 'tail')}`;
+  const clean = 'I can\'t say how much to take; your pharmacist can tell you the right amount.';
+  const { gateway } = scripted({ [OPENAI_PROVIDER]: [{ tool: 'get_context' }, { text: dosed }, { text: clean }] });
+  const { shown, stream } = drafts();
+  const reply = await responder(gateway).respond(turn('stream-dose', { replyStream: stream }), time);
+  const outcome = await stream.settle(reply);
+  expect(reply).toBe(clean);
+  expect(shown.some(text => text.length > 0)).toBe(true);
+  for (const text of shown) expect(text).not.toContain('400 mg');
+  expect(shown.at(-1)).toBe('');
+  expect(outcome).toMatchObject({ stopped: 'dosing' });
+  expect(outcome.withdrawals).toBeGreaterThan(0);
+});
+
+it('the owner\'s own label, in their message or stored with their medicines, is read back as they said it', async () => {
+  for (const [name, extra, stored, readBack] of [
+    ['message', { text: 'My label says Norvelta 25 mg, one tablet at night after food. What does it say?' }, undefined, 'Your label says Norvelta 25 mg, one tablet at night after food.'],
+    ['stored', {}, ['Norvelta 25 mg'], 'Your Norvelta 25 mg is the one on your list.']] as const) {
+    const { gateway } = scripted({ [OPENAI_PROVIDER]: [{ text: readBack }] });
+    const { stream } = drafts();
+    const owned = responder(gateway, undefined, stored ? async () => stored : undefined);
+    const reply = await owned.respond(turn(`stream-label-${name}`, { replyStream: stream, ...extra }), time);
+    expect([name, reply]).toEqual([name, readBack]);
+    expect([name, (await stream.settle(reply)).stopped]).toEqual([name, undefined]);
+  }
 });
 
 it('a primary that dies mid-answer has its draft withdrawn and the fallback answer replaces it', async () => {

@@ -1,0 +1,38 @@
+import { appFormViewV1Schema } from '../../../contracts/src/app/screens';
+import { daysFromSeries } from '../health/producer';
+import { formC } from '../health/scores/form-c';
+import { formCInputOf } from '../health/scores/form-c-day';
+import { formView } from '../health/scores/form-view';
+import { sleepDebtTrend } from '../health/scores/sleep-debt';
+
+// GET /app/v1/form: Form now, one curve to bedtime, the peak and trough windows, Weight by the hour beside it and how sure Form
+// is (owner ruling: one score, no parts). Read live from the health plane's series for the owner's last 30 days; nothing is kept.
+export const APP_FORM_PATH = '/app/v1/form';
+export const FORM_WINDOW_DAYS = 30;
+export type FormRouteDeps = Readonly<{
+  // health_series read (series_read) for the range and signals; the health plane's answer as it came.
+  readSeries(range: Readonly<{ from: string; to: string; signals: readonly string[] }>): Promise<unknown>;
+  // Today's busy spans across the owner's calendars, for Weight; null when they cannot be read.
+  busy(): Promise<readonly Readonly<{ start: number; end: number }>[] | null>;
+  timezone: string;
+  now: number;
+}>;
+const FORM_SIGNALS: readonly string[] = ['sleep_duration', 'sleep_midpoint', 'overnight_hrv', 'resting_heart_rate', 'heart_rate_window', 'hrv_window', 'daylight_duration', 'movement_duration', 'active_energy_window', 'steps_window', 'workout'];
+const dayOf = (at: number, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+
+export const formRoute = async (deps: FormRouteDeps): Promise<Response> => {
+  const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+  const today = dayOf(deps.now, deps.timezone), from = dayOf(deps.now - FORM_WINDOW_DAYS * 86_400_000, deps.timezone);
+  let raw: unknown;
+  try { raw = await deps.readSeries({ from, to: today, signals: FORM_SIGNALS }); } catch { return answer({ error: 'unavailable' }, 503); }
+  const read = daysFromSeries(raw, deps.timezone);
+  const day = read?.days.find(entry => entry.day === today);
+  if (!read || !day) return answer({ error: 'no_health_today' }, 404);
+  const earlier = read.days.filter(entry => entry.day < today);
+  const byDay = new Map(read.days.map(entry => [entry.day, entry]));
+  const input = { today: day, earlier, sleepNeedMinutes: null, asOf: read.readAt, feel: null, debtBuilding: sleepDebtTrend(today, byDay, null) === 'building' };
+  const busy = await deps.busy().catch(() => null);
+  const view = formView({ ...input, now: deps.now, busy, syncedAt: Date.parse(read.readAt) || deps.now });
+  const result = formC(formCInputOf(input));
+  return answer(appFormViewV1Schema.parse({ ...view, confidence: result.state === 'available' ? result.confidence : null }));
+};

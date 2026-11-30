@@ -5,10 +5,11 @@ import {
 } from '../../../contracts/src/app/device-context';
 import { isTimeZone, localDayWindow } from '../health/scores/time';
 import { md5Hex } from './md5';
-import type { Change } from './update-cards';
+import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
+import type { InboxPort } from '../inbox/store';
 
 // The owner's phone calendars (DEVICE_CALENDAR), held in the owner's object, the only writer: the calendar consent and its
-// epochs, the latest snapshot per phone, and the changes between two snapshots waiting for the update judge. The contract is
+// epochs and the latest snapshot per phone; each later snapshot's changes become calendar facts in the inbox. The contract is
 // device-context.ts (device calendar). Consent and data live together so a withdrawal deletes in the same transaction.
 // Nothing here logs an event, a title or a calendar name.
 
@@ -18,9 +19,7 @@ const DAY_MS = 24 * HOUR_MS;
 const PHONE_KEPT_MS = 30 * DAY_MS;
 const ENDED_KEPT_MS = DAY_MS;
 const RECEIPTS_KEPT_MS = 7 * DAY_MS;
-// The changes one snapshot hands the judge; past this, one line says how many more there were.
-const CHANGES_PER_SNAPSHOT = 25;
-// Changes waiting for a sweep that never comes (an owner with no Google account) are kept at most this long.
+// device_calendar_changes is no longer written (its reader, the update sweep, is gone): rows left from before age out here.
 const PENDING_KEPT_MS = 2 * DAY_MS;
 
 export type DeviceCalendarError = 'invalid_request' | 'consent_required' | 'consent_withdrawn' | 'epoch_conflict' | 'idempotency_conflict';
@@ -41,7 +40,8 @@ const instantOf = (time: string, timezone: string) => (time.length === 10 ? loca
 const PHONE_REF = 'phone:';
 export const phoneEventRef = (deviceId: string, eventId: string) => `${PHONE_REF}${md5Hex(`${deviceId}\u0000${eventId}`).slice(0, 16)}`;
 
-export const deviceCalendarBook = (sql: Sql, now: () => number) => {
+// inbox (ONE_LOOP): each snapshot's changes are also written as per-event calendar facts in the snapshot's own transaction.
+export const deviceCalendarBook = (sql: Sql, now: () => number, inbox?: Pick<InboxPort, 'append'>) => {
   sql.exec(`CREATE TABLE IF NOT EXISTS device_calendar_consent (purpose TEXT PRIMARY KEY, epoch INTEGER NOT NULL, granted_at INTEGER, withdrawn_at INTEGER)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS device_calendar_requests (request_id TEXT PRIMARY KEY, operation TEXT NOT NULL, digest TEXT NOT NULL, response TEXT NOT NULL, at INTEGER NOT NULL)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS device_calendar_phones (device_id TEXT PRIMARY KEY, platform TEXT NOT NULL, timezone TEXT NOT NULL, times_only INTEGER NOT NULL,
@@ -73,10 +73,15 @@ export const deviceCalendarBook = (sql: Sql, now: () => number) => {
     sql.exec('DELETE FROM device_calendar_requests WHERE at < ?', now() - RECEIPTS_KEPT_MS);
     sql.exec('INSERT INTO device_calendar_requests (request_id, operation, digest, response, at) VALUES (?, ?, ?, ?, ?)', requestId, operation, digest, JSON.stringify(response), now());
   };
-  // Everything the phones sent, including the changes the update sweep already recorded for the next card: those rows keep
-  // only the changes that came from elsewhere. What already reached the owner as a message stays in their history.
+  // Everything the phones sent: their events, their calendar facts in the inbox, and the changes an older build's update sweep
+  // recorded for the next card (those rows keep only the changes that came from elsewhere). What already reached the owner as
+  // a message stays in their history.
   const purge = () => {
     for (const table of ['device_calendar_phones', 'device_calendar_events', 'device_calendar_changes']) sql.exec(`DELETE FROM ${table}`);
+    if (sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inbox_facts'").toArray().length) {
+      const prefix = `calendar:${PHONE_ACCOUNT}:`;
+      sql.exec('DELETE FROM inbox_facts WHERE dedupe_key >= ? AND dedupe_key < ?', prefix, `${prefix}\u{10ffff}`);
+    }
     sql.exec("DELETE FROM device_calendar_requests WHERE operation = 'ingest'");
     if (sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'update_cards'").toArray().length) {
       sql.exec(`UPDATE update_cards SET changes = (SELECT json_group_array(json(value)) FROM json_each(update_cards.changes) WHERE coalesce(json_extract(value, '$.ref'), '') NOT LIKE '${PHONE_REF}%')
@@ -146,7 +151,7 @@ export const deviceCalendarBook = (sql: Sql, now: () => number) => {
       }
       const before = new Map(sql.exec<StoredEvent>('SELECT * FROM device_calendar_events WHERE device_id = ?', snapshot.device_id).toArray().map(row => [row.device_event_id, row]));
       const names = new Map(snapshot.calendars.map(calendar => [calendar.calendar_id, calendar]));
-      const changes = phone ? changesBetween(snapshot, before, names, at) : [];
+      if (phone && inbox) for (const fact of phoneCalendarFacts(snapshot, before, at)) inbox.append(fact);
       // A complete snapshot replaces the phone's events. One cut at its cap replaces only what it sent and what sat on a calendar
       // no longer shared: the rest is unknown, so it stays as last seen.
       if (snapshot.complete) sql.exec('DELETE FROM device_calendar_events WHERE device_id = ?', snapshot.device_id);
@@ -164,14 +169,7 @@ export const deviceCalendarBook = (sql: Sql, now: () => number) => {
           complete = excluded.complete, window_from = excluded.window_from, window_to = excluded.window_to, observed_at = excluded.observed_at, received_at = excluded.received_at,
           calendars = excluded.calendars`,
         snapshot.device_id, snapshot.platform, snapshot.timezone, snapshot.times_only ? 1 : 0, snapshot.complete ? 1 : 0, from, to, observed, at, JSON.stringify(snapshot.calendars));
-      for (const change of changes) sql.exec('INSERT INTO device_calendar_changes (at, change) VALUES (?, ?)', at, JSON.stringify(change));
       return answer('accepted');
-    },
-    // What the update sweep takes in its own transaction: the waiting changes, oldest first, once.
-    takeChanges(): readonly Change[] {
-      const rows = sql.exec<{ id: number; change: string }>('SELECT id, change FROM device_calendar_changes ORDER BY id').toArray();
-      if (rows.length) sql.exec('DELETE FROM device_calendar_changes WHERE id <= ?', rows[rows.length - 1]!.id);
-      return rows.map(row => JSON.parse(row.change) as Change);
     },
     stored(): DeviceCalendarStoredV1 {
       prune();
@@ -203,38 +201,48 @@ export type DeviceCalendarBook = ReturnType<typeof deviceCalendarBook>;
 // What one phone's snapshot changed against its last: an event new to it, one whose times, title, place or availability moved,
 // and, when the snapshot is complete, one gone from inside its window. Only events that have not ended are news. Titles are
 // compared only when both snapshots carried one, so turning "times only" on or off is not a change.
-const changesBetween = (snapshot: DeviceCalendarSnapshotV1, before: ReadonlyMap<string, StoredEvent>, names: ReadonlyMap<string, Readonly<{ name?: string; account_type: string }>>, at: number): readonly Change[] => {
+// One phone snapshot against the last one, as calendar facts on the same path as Google's (inbox/calendar.ts): created,
+// moved with the times it had, updated, or cancelled with the times it had. Account 'phone', the phone's calendar id, and the
+// event's stable ref (never the OS id). Keyed on the event's version, so a replayed or repeated snapshot writes nothing new.
+// The first snapshot from a phone is its baseline and writes none, as is the removal of a calendar the owner stopped sharing.
+export const PHONE_ACCOUNT = 'phone';
+type PhoneEventShape = Readonly<{ calendar_id: string; start: string; end: string; all_day: boolean; title?: string | null; location?: string | null; availability: string }>;
+export const phoneCalendarFacts = (snapshot: DeviceCalendarSnapshotV1, before: ReadonlyMap<string, StoredEvent>, at: number): readonly InboxFactInput[] => {
   const from = Date.parse(snapshot.window.from), to = Date.parse(snapshot.window.to);
-  const zone = snapshot.timezone, time = (value: string) => instantOf(value, zone);
-  // Every phone change may be a Google event under another id: one the batch's Google changes name by UID is dropped later.
-  const detail = (id: string, event: Readonly<{ calendar_id: string; start: string; end: string; all_day: boolean; title?: string | null; location?: string | null; availability: string }>) => JSON.stringify({
-    id, ...(event.title ? { title: event.title } : {}), start: event.start, end: event.end, all_day: event.all_day, ...(event.location ? { location: event.location } : {}),
-    availability: event.availability, source: 'phone', ...(names.get(event.calendar_id)?.name ? { calendar: names.get(event.calendar_id)!.name } : {}), account_type: names.get(event.calendar_id)?.account_type ?? 'other',
-    may_be_on_google: true });
-  const uid = (value: string | null | undefined) => (value ? { uid: value } : {});
-  const changes: Change[] = [];
+  const time = (value: string) => instantOf(value, snapshot.timezone);
+  const names = new Set(snapshot.calendars.map(calendar => calendar.calendar_id));
+  const fact = (eventId: string, event: PhoneEventShape, change: 'created' | 'updated' | 'moved' | 'cancelled', was?: StoredEvent): InboxFactInput => {
+    const ref = phoneEventRef(snapshot.device_id, eventId);
+    const version = md5Hex(JSON.stringify([change, event.start, event.end, event.all_day, event.title ?? null, event.location ?? null, event.availability])).slice(0, 16);
+    const starts = time(event.start);
+    return {
+      dedupe_key: inboxDedupeKey.calendar(PHONE_ACCOUNT, event.calendar_id, ref, version),
+      occurred_at: Number.isFinite(starts) && starts > 0 ? starts : at,
+      body: { kind: 'calendar', account: PHONE_ACCOUNT, calendar_id: event.calendar_id, event_id: ref, change, title: (event.title ?? '').slice(0, 1024),
+        starts_at: event.start.slice(0, 40), ends_at: event.end.slice(0, 40), ...(was ? { previous_starts_at: was.start_at.slice(0, 40), previous_ends_at: was.end_at.slice(0, 40) } : {}) },
+    };
+  };
+  const facts: InboxFactInput[] = [];
   const seen = new Set<string>();
   for (const event of snapshot.events) {
     seen.add(event.device_event_id);
     if (time(event.end) <= at) continue;
-    const id = phoneEventRef(snapshot.device_id, event.device_event_id), was = before.get(event.device_event_id);
-    if (!was) { changes.push({ source: 'calendar', kind: 'added', detail: detail(id, event), ref: id, ...uid(event.ical_uid) }); continue; }
-    const titleChanged = !!was.title && !!event.title && was.title !== event.title;
+    const was = before.get(event.device_event_id);
+    if (!was) { facts.push(fact(event.device_event_id, event, 'created')); continue; }
     const moved = time(was.start_at) !== time(event.start) || time(was.end_at) !== time(event.end) || (was.all_day === 1) !== event.all_day;
-    const placeChanged = !!was.location && !!event.location && was.location !== event.location;
-    if (!moved && !titleChanged && !placeChanged && was.availability === event.availability) continue;
-    changes.push({ source: 'calendar', kind: 'changed', detail: detail(id, event), ref: id, ...uid(event.ical_uid), before: { start: was.start_at, end: was.end_at, all_day: was.all_day === 1, title_changed: titleChanged } });
+    // A phone sharing times only sends no title or location: a text missing on either side is the sharing mode, not a change.
+    const differs = (now: string | null, then: string | null) => now !== null && then !== null && now !== then;
+    const other = differs(event.title ?? null, was.title) || differs(event.location ?? null, was.location) || event.availability !== was.availability;
+    if (moved) facts.push(fact(event.device_event_id, event, 'moved', was));
+    else if (other) facts.push(fact(event.device_event_id, event, 'updated'));
   }
-  // An event on a calendar the owner stopped sharing is not cancelled: it is simply no longer Waldo's to see.
   if (snapshot.complete) for (const was of before.values()) {
     if (seen.has(was.device_event_id) || !names.has(was.calendar_id) || time(was.end_at) <= at || time(was.start_at) >= to || time(was.end_at) <= from) continue;
-    const id = phoneEventRef(snapshot.device_id, was.device_event_id);
-    changes.push({ source: 'calendar', kind: 'cancelled', detail: detail(id, { ...was, start: was.start_at, end: was.end_at, all_day: was.all_day === 1 }), ref: id, ...uid(was.ical_uid),
-      before: { start: was.start_at, end: was.end_at, all_day: was.all_day === 1, title_changed: false } });
+    facts.push(fact(was.device_event_id, { ...was, start: was.start_at, end: was.end_at, all_day: was.all_day === 1 }, 'cancelled', was));
   }
-  if (changes.length <= CHANGES_PER_SNAPSHOT) return changes;
-  return [...changes.slice(0, CHANGES_PER_SNAPSHOT), { source: 'calendar', kind: 'more', detail: JSON.stringify({ more_phone_changes: changes.length - CHANGES_PER_SNAPSHOT }) }];
+  return facts;
 };
+
 
 
 

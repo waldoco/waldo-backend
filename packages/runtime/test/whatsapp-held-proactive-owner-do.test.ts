@@ -17,35 +17,24 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
-import { applyAndSend, reportMachineJobs } from './helpers/heartbeat-job';
 import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 
 const CARD = 'The Daily Brief\nOne call at 15:00; keep the morning clear.';
 const REPORT = 'Checked the forecast: dry all day.';
-const UPDATE = 'Lunch moved to 13:00.';
 // Counts the job turns by the prompt each one opens with; the runtime's other model calls answer 'Noted.'.
 // slowReportMs moves the clock on while a report turn runs, as a turn that browses for minutes does.
 // reportOnce: later runs of the order find nothing to report, so they queue nothing.
-const model = vi.hoisted(() => ({ cards: 0, reports: 0, updates: 0, slowReportMs: 0, reportOnce: false }));
+const model = vi.hoisted(() => ({ cards: 0, reports: 0, slowReportMs: 0, reportOnce: false }));
 const realNow = Date.now;
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: LLMGatewayRequest) {
     const asked = request.request.messages.at(-1)?.content ?? '';
     const text = asked.includes('[Scheduled card "The Daily Brief"') ? (model.cards += 1, CARD)
-      : asked.includes('[Standing order due now') ? (model.reports += 1, model.slowReportMs && ((shift: number) => { const before = Date.now; Date.now = () => before() + shift; })(model.slowReportMs), model.reportOnce && model.reports > 1 ? '' : REPORT)
-        : asked.includes('[Update check,') ? (model.updates += 1, UPDATE) : 'Noted.';
+      : asked.includes('[Standing order due now') ? (model.reports += 1, model.slowReportMs && ((shift: number) => { const before = Date.now; Date.now = () => before() + shift; })(model.slowReportMs), model.reportOnce && model.reports > 1 ? '' : REPORT) : 'Noted.';
     return { ok: true as const, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
-});
-const calendar = vi.hoisted(() => ({ changed: false }));
-vi.mock('../src/connectors/google', async load => {
-  const original = await load<typeof import('../src/connectors/google')>();
-  return { ...original, googleClient: (...args: Parameters<typeof original.googleClient>) => args[0].clientId !== 'held-fixture' ? original.googleClient(...args) : ({
-    changedEvents: async () => calendar.changed ? [{ id: 'lunch', title: 'Lunch', start: '2026-10-17T13:00:00Z', end: '2026-10-17T14:00:00Z', all_day: false, status: 'confirmed', created: '2026-10-01T08:00:00Z' }] : [],
-    newMail: async () => [], events: async () => [],
-  }) };
 });
 const { OwnerDO } = await import('../src/channels/owner-do');
 
@@ -58,7 +47,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 const wire = { events: [] as string[], wamid: 0 };
 beforeEach(() => {
-  model.cards = 0; model.reports = 0; model.updates = 0; model.slowReportMs = 0; model.reportOnce = false; Date.now = realNow; calendar.changed = false; wire.events = []; wire.wamid = 0;
+  model.cards = 0; model.reports = 0; model.slowReportMs = 0; model.reportOnce = false; Date.now = realNow; wire.events = []; wire.wamid = 0;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
@@ -521,48 +510,6 @@ describe('scheduled cards and reports for a WhatsApp-only owner', { timeout: 20_
       });
       expect(runs()).toEqual([{ status: 'completed', summary: 'order reported' }]);
       expect(outbox()).toMatchObject([{ status: 'delivered' }]);
-    });
-  });
-
-  it.each([
-    ['closed', 30 * HOUR, 0],
-    ['open', HOUR, 1],
-  ] as const)('writes an update card only while the window is open (%s)', async (window, wrote, sent) => {
-    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`wa-update-${window}`)), async (_instance, state) => {
-      claimStore(state.storage.sql);
-      ensureSchema(state.storage);
-      traceBook(state.storage.sql);
-      state.storage.kv.put('do_name', `wa-update-${window}`);
-      state.storage.kv.put('whatsapp_subject', SUBJECT);
-      state.storage.kv.put('wa_last_inbound_ms', Date.now() - wrote);
-      await state.storage.put('origin', 'https://fixture.invalid');
-      await state.storage.put('google:accounts', [{ id: 'local:owner@example.test', email: 'owner@example.test', refresh_token: 'fixture', scopes: ['https://www.googleapis.com/auth/calendar.events'] }]);
-      // The directory says WhatsApp is the owner's surface, so the alarm runs their jobs lane and outbox there.
-      const owner = new OwnerDO(state, { ...env, ...directory, ...whatsapp, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined,
-        GOOGLE_CLIENT_ID: 'held-fixture', GOOGLE_CLIENT_SECRET: 'fixture' });
-      const runtime = (owner as unknown as { setup(channel: string): { updateCheck(trace: string): Promise<void> } }).setup('whatsapp');
-      try {
-        await runtime.updateCheck('seed');
-        calendar.changed = true;
-        await runtime.updateCheck('changed');
-        // Only an open window writes a sweep job. Its worker reports (stood in for here), the next pass's apply queues the
-        // card, and the pass after sends it.
-        expect(reportMachineJobs(state.storage.sql)).toHaveLength(sent);
-        await applyAndSend(owner as unknown as { alarm(): Promise<void> }, state.storage.kv);
-        expect(model.updates).toBe(sent);
-        expect(wire.events.filter(event => event.startsWith('text:'))).toEqual(sent ? [expect.stringContaining(UPDATE)] : []);
-        // The change is kept either way; only a card that reached the owner is recorded as pushed, which on WhatsApp is once
-        // Meta reports it arrived.
-        expect(state.storage.sql.exec<{ pushed: number }>('SELECT pushed FROM update_cards ORDER BY id').toArray()).toEqual([{ pushed: 0 }]);
-        if (sent) {
-          const ids = (state.storage.kv.get<{ providerMessageIds?: (string | null)[] }[]>('telegram_final_outbox_v1') ?? []).flatMap(record => record.providerMessageIds ?? []).filter((id): id is string => !!id);
-          const response = await owner.fetch(new Request('https://telegram-owner/whatsapp-status', { method: 'POST', headers: { 'x-waldo-whatsapp-subject': SUBJECT },
-            body: JSON.stringify({ delivered: ids.map(id => ({ id, at: Date.now() })) }) }));
-          expect(response.status).toBe(200);
-          await (owner as unknown as { serial(work: () => Promise<void>): Promise<void> }).serial(async () => undefined);
-        }
-        expect(state.storage.sql.exec<{ pushed: number }>('SELECT pushed FROM update_cards ORDER BY id').toArray()).toEqual([{ pushed: sent }]);
-      } finally { await state.storage.deleteAlarm(); }
     });
   });
 });

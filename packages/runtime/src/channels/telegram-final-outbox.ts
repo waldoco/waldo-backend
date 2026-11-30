@@ -5,6 +5,7 @@ import type { RunEffectScope } from './run-effect-scope';
 import { TelegramRejection, TELEGRAM_MESSAGE_MAX_CHARS, sendTelegramFinal, splitTelegramText, type TelegramFinalPayload } from './telegram-api';
 import { redactSecretUrls } from './egress-guard';
 import { telegramRichReply } from './rich-format';
+import { loopRecord } from '../tasks/loop-ports';
 
 export const FINAL_OUTBOX_KEY = 'telegram_final_outbox_v1';
 // One report per occurrence: the producer and the scheduler both find a queued report by this id.
@@ -30,6 +31,8 @@ export type CalendarPrepReceipt = { connectionId: string; calendarId: 'primary';
 export type FinalRecord = {
   id: string; trace: string; payload: FinalPayload; digest: string;
   expiresAt?: number; bot?: string;
+  // A send the run deferred ("tell them at 18:00"): the outbox holds it until this time and no wake or flush sends it sooner.
+  deliverAt?: number;
   // The app thread this message belongs in (a task started there); the app route writes it there while the thread is open.
   appThread?: string;
   // An answer to work the owner asked for (a task's report), addressed to the chat they asked in: it goes there whichever surface
@@ -113,6 +116,14 @@ export type DeliveryAck = DeliveryReceipt | 'held' | 'refused' | null;
 // A failure may name the provider's closed reason (whatsappFailureReason); it ends provider_failed either way, the reason beside it.
 export type SurfaceStatus = Readonly<{ id: string; kind: 'arrived' | 'refused' | 'failed'; at: number; reason?: string }>;
 // Telegram's acknowledgement names the message and the chat it landed in, which must be the record's own.
+// When a new record is first due: shortly, or at its deliver-at. A deliver-at past the record's expiry could never be sent.
+export const firstDue = (input: Pick<FinalRecord, 'deliverAt' | 'expiresAt'>, now: number): number => {
+  if (input.deliverAt !== undefined && (!Number.isSafeInteger(input.deliverAt) || (input.expiresAt !== undefined && input.deliverAt >= input.expiresAt))) {
+    throw new Error('final outbox deliver-at is invalid or after expiry');
+  }
+  return Math.max(now + 250, input.deliverAt ?? 0);
+};
+
 export const telegramReceipt = (result: unknown, chatId: number): DeliveryAck => {
   const ack = result as { message_id?: unknown; chat?: { id?: unknown } } | undefined;
   return Number.isSafeInteger(ack?.message_id) && (ack!.message_id as number) > 0 && ack?.chat?.id === chatId ? { messageId: ack!.message_id as number } : null;
@@ -192,7 +203,7 @@ export class TelegramFinalOutbox {
       rows = rows.filter((_, i) => i !== index);
     }
     supersede(rows, options?.supersedes);
-    rows.push({ ...input, payload: { ...input.payload }, parts: payloadParts(input.payload), digest: hash, status: 'pending', dueAt: this.now() + 250, createdAt: this.now(), attempts: 0 });
+    rows.push({ ...input, payload: { ...input.payload }, parts: payloadParts(input.payload), digest: hash, status: 'pending', dueAt: firstDue(input, this.now()), createdAt: this.now(), attempts: 0 });
     await this.save(rows);
   }
   // Hash before entering the caller-owned atomic fence. The caller commits inbox closure
@@ -211,7 +222,7 @@ export class TelegramFinalOutbox {
         rows = rows.filter((_, i) => i !== index);
       }
       supersede(rows, supersedes);
-      rows.push({ ...input, payload: { ...input.payload }, parts: payloadParts(input.payload), digest: hash, status: 'pending', dueAt: this.now() + 250, createdAt: this.now(), attempts: 0 });
+      rows.push({ ...input, payload: { ...input.payload }, parts: payloadParts(input.payload), digest: hash, status: 'pending', dueAt: firstDue(input, this.now()), createdAt: this.now(), attempts: 0 });
       this.kv.put(FINAL_OUTBOX_KEY, rows);
       this.kv.put(FINAL_OUTBOX_DUE_KEY, this.due(rows));
     });
@@ -231,7 +242,7 @@ export class TelegramFinalOutbox {
   async wake(addressed: (record: FinalRecord) => boolean): Promise<number> {
     const rows = this.records(), now = this.now();
     let pending = 0;
-    for (const row of rows) if (row.status === 'pending' && addressed(row)) { pending += 1; row.dueAt = Math.min(row.dueAt, now); }
+    for (const row of rows) if (row.status === 'pending' && addressed(row)) { pending += 1; row.dueAt = Math.max(Math.min(row.dueAt, now), row.deliverAt ?? 0); }
     if (pending) await this.save(rows);
     return pending;
   }
@@ -558,9 +569,9 @@ const redactSourceFinalEntries = (kv: Kv, texts: readonly string[], marker: stri
 };
 export const redactMailFollowupEntries = (kv: Kv, texts: readonly string[], marker: string, scope?: RunEffectScope) => redactSourceFinalEntries(kv, texts, marker, scope, row => !!row.mailFollowup);
 export const redactCalendarPrepEntries = (kv: Kv, texts: readonly string[], marker: string, scope?: RunEffectScope) => redactSourceFinalEntries(kv, texts, marker, scope, row => !!row.calendarPrep);
-// Day cards, standing-order reports, heartbeat check-backs and reminder messages are written by the model from the
+// Day cards, standing-order reports, heartbeat check-backs, a loop run's messages and reminder messages are written by the model from the
 // calendar, mail, ledger, memory and conversation, and they can wait here for the owner (WhatsApp outside its window), so
 // owner forget reaches them the same way. A reminder's message is such a copy too: the model writes it from the note and
 // what its read tools find. Only the waiting message is cancelled; the reminder itself is the owner's and stays.
 export const redactJobReportEntries = (kv: Kv, texts: readonly string[], marker: string, scope?: RunEffectScope) => redactSourceFinalEntries(kv, texts, marker, scope,
-  row => !!row.dayCard || !!row.standingOrder || !!row.heartbeat || !!row.reminder || !!row.update || !!row.announcement);
+  row => !!row.dayCard || !!row.standingOrder || !!row.heartbeat || !!row.reminder || !!row.update || !!row.announcement || loopRecord(row));

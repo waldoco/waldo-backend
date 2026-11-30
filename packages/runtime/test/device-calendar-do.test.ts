@@ -2,17 +2,13 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { buildSessionState } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import type { CalendarChange, GoogleClient, MailItem } from '../src/connectors/google';
 import { deviceCalendarBook, deviceCalendarRequest } from '../src/channels/device-calendar';
-import { updateBook } from '../src/channels/update-cards';
-import { updateSweepCheck } from '../src/channels/update-sweep';
-import { jobBook, taskBrief, type JobRow } from '../src/tasks/jobs';
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../src/tools/live/phone-calendar';
 import { dispatchTool } from '../src/tools/dispatcher';
 import { sanitise } from '../src/scribe/sanitiser';
 
-// The owner object's side: the routes answer from the book in one transaction, the update sweep takes the phone's changes
-// with its own, and the read tool leaves out what Google already shows by iCal UID. Synthetic events, ids and times.
+// The owner object's side: the routes answer from the book in one transaction, and the read tool leaves out what Google
+// already shows by iCal UID. Synthetic events, ids and times.
 const NOW = Date.parse('2026-11-09T06:00:00Z');
 const DEVICE = '0c9d6a7e-1f2b-4c3d-8e9f-0a1b2c3d4e5f';
 const meeting = { device_event_id: '1042', calendar_id: '7', start: '2026-11-09T09:00:00Z', end: '2026-11-09T10:00:00Z', all_day: false, title: 'Ops review', availability: 'busy', ical_uid: 'shared-uid@example.test' };
@@ -42,25 +38,6 @@ describe('the owner object\'s phone-calendar routes', () => {
     expect((await ask(post('', snapshot([meeting]), { 'idempotency-key': 'another-key-0001' }))).status).toBe(400);
     expect((await ask(post('/consents/batch', { ...grant, signal: 'place' }))).status).toBe(400);
     expect((await ask(post('/nowhere', {}))).status).toBe(404);
-  }));
-
-  it('a phone change waits for the update sweep and becomes part of its one job, once', () => inObject(async (state) => {
-    const sql = state.storage.sql, phone = deviceCalendarBook(sql, () => NOW), tx = <T,>(work: () => T) => state.storage.transactionSync(work);
-    phone.grant(grant, 'g');
-    phone.ingest(snapshot([meeting, standup]) as never, 'a');
-    phone.ingest(snapshot([standup]) as never, 'b');
-    let n = 0;
-    const jobs = jobBook(sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
-    const updates = updateBook(sql);
-    updates.mark('mail_since', NOW - 600_000); updates.mark('calendar_since', NOW - 600_000);
-    const google = { changedEvents: async (): Promise<CalendarChange[]> => [], newMail: async (): Promise<MailItem[]> => [] } as unknown as GoogleClient;
-    const check = () => updateSweepCheck({ updates, jobs, google, now: NOW, day: '2026-11-09', timezone: 'UTC', surface: 'app', sourceFollowups: false, phone,
-      gate: () => null, providerDown: () => false, transaction: tx, enqueued: () => undefined, held: () => [], dayChanged: async () => undefined });
-    expect((await check()).code).toBe('enqueued');
-    const [job] = sql.exec<JobRow>('SELECT * FROM task_jobs').toArray();
-    expect(taskBrief(job!).context).toContain('calendar cancelled');
-    expect(taskBrief(job!).context).toContain('Ops review');
-    expect(phone.takeChanges()).toEqual([]);
   }));
 
   it('the read tool leaves out a phone event Google shows under the same iCal UID, and says what it could not compare', () => inObject(async (state) => {

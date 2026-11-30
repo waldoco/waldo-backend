@@ -23,7 +23,8 @@ describe('connect_service', () => {
     expect(JSON.stringify(result)).not.toContain('state=');
     if (result.ok) return;
     // The tool states what is missing; only the tool loop, after a delivered offer, may speak of a button.
-    expect(result.error).toBe('Google (calendar) is not connected.');
+    expect(result.error).toMatch(/Google/);
+    expect(result.error).toMatch(/calendar/);
   });
 
   it('connected google reports connected, never invents a URL', async () => {

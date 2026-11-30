@@ -176,14 +176,14 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
     await consoleOf('harness-no-directory', { ...ON, SUPABASE_PROJECT_URL: undefined, SUPABASE_PUBLISHABLE_KEY: undefined, WALDO_ROUTER_HMAC_SECRET: undefined } as never, async (send, _state, owner) => {
       vi.spyOn(owner as unknown as { runHarness(): Promise<string> }, 'runHarness').mockResolvedValue('Fired.');
       expect(((await (await send('', undefined, 'GET')).json()) as { commands: string[] }).commands).toEqual(['/trace', '/e2e', '/usage', '/heldrows', '/ledger', '/langfuse', '/fire']);
-      expect([await output(await send('/fire fetch')), await output(await send('/fire fetch'))]).toEqual(['Fired.', 'Fired.']);
+      expect([await output(await send('/fire nightly')), await output(await send('/fire nightly'))]).toEqual(['Fired.', 'Fired.']);
     });
   });
 
   it('spends a read before asking the directory, so a non-admin repeating /fire is stopped by the read budget', async () => {
     await consoleOf('harness-owner-repeats', ON, async send => {
       const statuses: number[] = [];
-      for (let n = 0; n < 100; n += 1) statuses.push((await send('/fire fetch')).status);
+      for (let n = 0; n < 100; n += 1) statuses.push((await send('/fire nightly')).status);
       expect(statuses.slice(0, 10).every(status => status === 403)).toBe(true);
       expect(statuses.at(-1)).toBe(429);
       expect(wire.adminAsks).toBeLessThan(90);
@@ -195,7 +195,7 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
       const ran = vi.spyOn(owner as unknown as { runHarness(): Promise<string> }, 'runHarness');
       wire.admin = 'outage';
       expect(((await (await send('', undefined, 'GET')).json()) as { commands: string[] }).commands).toEqual(['/trace', '/e2e', '/usage', '/heldrows', '/ledger']);
-      expect((await send('/fire fetch')).status).toBe(503);
+      expect((await send('/fire nightly')).status).toBe(503);
       expect(ran).not.toHaveBeenCalled();
     });
   });
@@ -204,14 +204,14 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-07T09:00:00Z') });
     await consoleOf('harness-spacing', ON, async (send, _state, owner) => {
       vi.spyOn(owner as unknown as { runHarness(): Promise<string> }, 'runHarness').mockResolvedValue('Fired.');
-      expect(await output(await send('/fire fetch'))).toBe('Fired.');
-      const refused = await send('/fire fetch');
+      expect(await output(await send('/fire nightly'))).toBe('Fired.');
+      const refused = await send('/fire nightly');
       expect([refused.status, refused.headers.get('retry-after')]).toEqual([429, String(FIRE_SPACING_MS / 1000)]);
       // More refusals than the action budget's 20 a minute: had they spent it, the other jobs would be refused below.
-      for (let n = 0; n < 25; n += 1) expect((await send('/fire fetch')).status).toBe(429);
-      for (const target of FIRE_TARGETS.filter(name => name !== 'fetch')) expect([target, (await send(`/fire ${target}`)).status]).toEqual([target, 200]);
+      for (let n = 0; n < 25; n += 1) expect((await send('/fire nightly')).status).toBe(429);
+      for (const target of FIRE_TARGETS.filter(name => name !== 'nightly')) expect([target, (await send(`/fire ${target}`)).status]).toEqual([target, 200]);
       vi.setSystemTime(Date.now() + FIRE_SPACING_MS);
-      expect(await output(await send('/fire fetch'))).toBe('Fired.');
+      expect(await output(await send('/fire nightly'))).toBe('Fired.');
     });
   });
 
@@ -228,7 +228,7 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
       expect(statuses.slice(0, FIRE_DAILY_LIMIT).every(status => status === 200)).toBe(true);
       expect(statuses.slice(FIRE_DAILY_LIMIT).every(status => status === 429)).toBe(true);
       vi.setSystemTime(start + 24 * 60 * 60_000);
-      expect((await send('/fire fetch')).status).toBe(200);
+      expect((await send('/fire nightly')).status).toBe(200);
     });
   });
 
@@ -237,8 +237,8 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
       const lines: string[] = [];
       vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')); });
       vi.spyOn(owner as unknown as { asOwnerJob(): Promise<void> }, 'asOwnerJob').mockRejectedValue(new TypeError('synthetic internal detail'));
-      const said = await output(await send('/fire fetch'));
-      expect(said).toMatch(/^Fired fetch; it failed \(TypeError\)\.\n/);
+      const said = await output(await send('/fire nightly'));
+      expect(said).toMatch(/^Fired nightly; it failed \(TypeError\)\.\n/);
       expect([said, lines.join('\n')].join('\n')).not.toContain('synthetic internal detail');
       expect(state.storage.sql.exec<{ note: string | null }>('SELECT note FROM trace_log').toArray().map(row => row.note).join('\n')).not.toContain('synthetic internal detail');
     });
