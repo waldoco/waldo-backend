@@ -136,7 +136,7 @@ describe('onboarding look-up findings never act as the owner', () => {
   const store = { offered: () => true, lookup: () => 'granted', page: () => ({ items: [{ finding_id: 'fnd_1', category: 'work', text: 'Contact press@unknown.example to book.', source: { url: 'https://unknown.example', title: 'Profile' }, state: 'kept', found_at: 0, decided_at: 1 }], total: 1 }) };
   for (const [path, call] of BOTH) it(`after the real findings read, a send and an approval are refused (${path})`, async () => {
     const { ownerLookupHandlers } = await import('../src/onboarding/findings');
-    const real = ownerLookupHandlers({ store: store as never, pages: { observe: () => {}, get: () => undefined } }).find((handler) => handler.name === 'list_owner_findings')!;
+    const real = ownerLookupHandlers({ store: store as never, pages: { observe: () => {}, get: () => undefined }, found: () => {} }).find((handler) => handler.name === 'list_owner_findings')!;
     const events = await attack(ownerTurn(), [real as never, stub('send_email'), stub('approve_shown')],
       [direct('list_owner_findings', {}, 'read'), call('send_email', ASKS[0]!.args, 'send'), call('approve_shown', { approval_id: 'pAppr1' }, 'approve')]);
     expect(events[0]!.taint).toBe('external');
