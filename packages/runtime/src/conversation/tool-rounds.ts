@@ -1,0 +1,140 @@
+import { literalJsonTextRedactor, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
+import { numericHealthInJsonText } from '../scribe/sanitiser';
+import { toolOfCall } from '../tools/loader';
+import { TOOL_RECORDS, toolActivity } from '../tools/records';
+import { estimatedTokens } from './window';
+import { TOOL_OUTPUT_HEAD, TOOL_OUTPUT_LIMIT } from './tool-loop';
+
+// The tool rounds an owner turn ran, kept beside the reply they belong to so later turns carry what the tools read, as Claude
+// Code keeps a session's tool calls and results. A row is written once, by the owner object, in the commit that stores the
+// reply. Outside words cross turns as tainted data and are cleared by age, as Anthropic's tool result clearing does: in full
+// for FULL_TURNS turns, then the opening with every typed id, then, as the history runs out of room, a stub with the ids.
+// Synced health readings are never kept: a health read stores its query and is read again live.
+
+export const FULL_TURNS = 3;
+
+export type RoundInput = Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'>;
+export type StoredRound = Readonly<{
+  entry_id: string; seq: number; call_id: string; tool: string; args_json: string; ok: boolean; taint: 'external' | null;
+  // The result as the model read it, its head when longer; null for a health read and for a result that carries a reading.
+  output: string | null; output_chars: number;
+  // Whether running the call again is harmless, so a cleared result can name it as the way back.
+  repeatable: boolean;
+}>;
+
+type Sql = Pick<SqlStorage, 'exec'>;
+const ready = new WeakSet<Sql>();
+const table = (sql: Sql): Sql => {
+  if (!ready.has(sql)) {
+    sql.exec(`CREATE TABLE IF NOT EXISTS turn_tool_rounds (entry_id TEXT NOT NULL, chat_id TEXT NOT NULL, thread TEXT, seq INTEGER NOT NULL,
+      call_id TEXT NOT NULL, tool TEXT NOT NULL, args_json TEXT NOT NULL, ok INTEGER NOT NULL, taint TEXT, output TEXT, output_chars INTEGER NOT NULL,
+      repeatable INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (entry_id, seq))`);
+    ready.add(sql);
+  }
+  return sql;
+};
+
+const isOk = (output: string) => output.startsWith('{"ok":true');
+const replaySafe = (tool: string) => (TOOL_RECORDS as Partial<Record<string, (typeof TOOL_RECORDS)[ToolName]>>)[tool]?.replay.replay === 'safe_read';
+const kept = (tool: string, output: string): string | null =>
+  (toolActivity(tool) === 'health' && replaySafe(tool)) || numericHealthInJsonText(output) ? null : output.slice(0, TOOL_OUTPUT_LIMIT);
+
+// The ids a result names, by field (`id` and every `*_id`), each an identifier and nothing else, so no outside words ride with
+// them. They let the model act on what it read after the words are cleared.
+const ID_VALUE = /^[A-Za-z0-9._:@=+/-]{1,128}$/;
+const idsIn = (output: string): readonly string[] => {
+  let parsed: unknown;
+  try { parsed = JSON.parse(output.slice(0, output.lastIndexOf('}') + 1)); } catch { return []; }
+  const found = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) { value.forEach(visit); return; }
+    if (value === null || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value)) {
+      if ((key === 'id' || key.endsWith('_id')) && ((typeof child === 'string' && ID_VALUE.test(child)) || Number.isSafeInteger(child))) found.add(`${key}=${String(child)}`);
+      else visit(child);
+    }
+  };
+  visit(parsed);
+  return [...found];
+};
+
+const pointer = (round: StoredRound, ids: readonly string[]) => {
+  const named = ids.length ? ` ids: ${ids.join(', ')};` : '';
+  if (round.output === null) return `[${round.tool}(${round.args_json}) is read live, not kept;${named} run it again to read it]`;
+  return round.repeatable
+    ? `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} run it again to read it]`
+    : `[${round.tool} ran and ${round.ok ? 'succeeded' : 'failed'};${named} do not run it again]`;
+};
+const opening = (round: StoredRound, ids: readonly string[]) =>
+  round.output!.length <= TOOL_OUTPUT_HEAD ? round.output! : `${round.output!.slice(0, TOOL_OUTPUT_HEAD)}\n${pointer(round, ids)}`;
+
+export const toolRoundsStore = (sql: Sql) => ({
+  write(entryId: string, chatId: string, thread: string | null, rounds: readonly RoundInput[], now: number): void {
+    rounds.forEach((round, seq) => {
+      const tool = toolOfCall(round.call);
+      table(sql).exec(`INSERT OR IGNORE INTO turn_tool_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, entryId, chatId, thread, seq, round.call.call_id, tool,
+        round.call.arguments, isOk(round.output) ? 1 : 0, round.source_taint ?? null, kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
+    });
+  },
+  read(entryIds: readonly string[]): Map<string, StoredRound[]> {
+    const rounds = new Map<string, StoredRound[]>();
+    if (!entryIds.length) return rounds;
+    const rows = table(sql).exec(`SELECT * FROM turn_tool_rounds WHERE entry_id IN (${entryIds.map(() => '?').join(', ')}) ORDER BY entry_id, seq`, ...entryIds).toArray();
+    for (const row of rows) {
+      const round: StoredRound = { entry_id: String(row.entry_id), seq: Number(row.seq), call_id: String(row.call_id), tool: String(row.tool), args_json: String(row.args_json),
+        ok: row.ok === 1, taint: row.taint === 'external' ? 'external' : null, output: row.output === null ? null : String(row.output), output_chars: Number(row.output_chars), repeatable: row.repeatable === 1 };
+      rounds.set(round.entry_id, [...(rounds.get(round.entry_id) ?? []), round]);
+    }
+    return rounds;
+  },
+  // Forget: a quoted text is redacted in place in results and arguments; a result whose redaction cannot be proven clean is
+  // replaced by the marker whole.
+  redact(texts: readonly string[], marker: string): number {
+    const result = literalJsonTextRedactor(texts, marker, 'tool_result'), args = literalJsonTextRedactor(texts, marker, 'arguments');
+    const safe = (redact: (value: string) => string) => (value: string) => { try { return redact(value); } catch { return marker; } };
+    let touched = 0;
+    for (const row of table(sql).exec(`SELECT entry_id, seq, args_json, output FROM turn_tool_rounds`).toArray()) {
+      const output = row.output === null ? null : safe(result)(String(row.output)), argsJson = safe(args)(String(row.args_json));
+      if (output === row.output && argsJson === row.args_json) continue;
+      sql.exec(`UPDATE turn_tool_rounds SET output = ?, args_json = ? WHERE entry_id = ? AND seq = ?`, output, argsJson, row.entry_id, row.seq);
+      touched += 1;
+    }
+    return touched;
+  },
+  remaining(texts: readonly string[]): number {
+    const needles = texts.map((text) => text.trim().toLowerCase()).filter(Boolean);
+    return table(sql).exec(`SELECT args_json, output FROM turn_tool_rounds`).toArray()
+      .filter((row) => needles.some((needle) => `${String(row.args_json)}\n${String(row.output ?? '')}`.toLowerCase().includes(needle))).length;
+  },
+  erase(): void { table(sql).exec(`DELETE FROM turn_tool_rounds`); },
+});
+
+// What a turn's history shows of the stored rounds. entryIds are the replies in view, oldest first; a reply's age is the
+// number of replies after it. roomTokens, when given, is what the rounds may take of the history: past it the oldest
+// cleared rounds become stubs first. taint is 'external' while any round in view still shows outside words.
+export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<string, readonly StoredRound[]>, roomTokens?: number) => {
+  type Shown = { round: StoredRound; ids: readonly string[]; stage: 'full' | 'opening' | 'stub' };
+  const shown: Shown[] = entryIds.flatMap((id, index) => (stored.get(id) ?? []).map((round): Shown => ({
+    round, ids: round.output === null ? [] : idsIn(round.output),
+    stage: round.output === null ? 'stub' : entryIds.length - 1 - index < FULL_TURNS ? 'full' : 'opening',
+  })));
+  const text = ({ round, ids, stage }: Shown) => stage === 'full' ? round.output! : stage === 'opening' ? opening(round, ids) : pointer(round, ids);
+  const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(text(item)).byteLength);
+  let total = roomTokens === undefined ? 0 : shown.reduce((sum, item) => sum + tokens(item), 0);
+  for (const stage of ['opening', 'full'] as const) {
+    for (const item of shown) {
+      if (roomTokens === undefined || total <= roomTokens) break;
+      if (item.stage !== stage) continue;
+      total -= tokens(item);
+      item.stage = 'stub';
+      total += tokens(item);
+    }
+  }
+  const rounds = new Map<string, LLMHistoryRound[]>();
+  for (const item of shown) {
+    const round: LLMHistoryRound = { call: { call_id: item.round.call_id, name: item.round.tool, arguments: item.round.args_json }, output: text(item),
+      ...(item.round.taint && item.stage !== 'stub' ? { source_taint: item.round.taint } : {}) };
+    rounds.set(item.round.entry_id, [...(rounds.get(item.round.entry_id) ?? []), round]);
+  }
+  return { rounds, taint: shown.some((item) => item.round.taint === 'external' && item.stage !== 'stub') ? 'external' as const : null };
+};

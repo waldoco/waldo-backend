@@ -1,0 +1,82 @@
+// The tool rounds an owner turn ran are kept beside the reply they belong to, so later turns carry what the tools read: in
+// full for three turns, then the opening with every typed id, then a stub with those ids. Ids are never lost, a round that
+// still shows outside words taints the turn reading it and a stub does not, a health read keeps only its query, and
+// forget and erase reach every row.
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { FULL_TURNS, roundsInView, toolRoundsStore, type RoundInput } from '../src/conversation/tool-rounds';
+
+const inStore = (name: string, work: (store: ReturnType<typeof toolRoundsStore>) => void | Promise<void>) =>
+  runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => work(toolRoundsStore(state.storage.sql)));
+
+const mail = (callId: string, body: string): RoundInput => ({
+  call: { call_id: callId, name: 'search_communication', arguments: '{"query":"venue"}' },
+  output: JSON.stringify({ ok: true, data: { messages: [{ message_id: `msg-${callId}`, thread_id: `thr-${callId}`, subject: 'Venue options', body }] } }),
+  source_taint: 'external',
+});
+const write = (callId: string): RoundInput => ({ call: { call_id: callId, name: 'set_reminder', arguments: '{"text":"call the venue","at":"2026-12-01T09:00"}' }, output: '{"ok":true,"data":{"id":"rem-9"}}' });
+const health = (callId: string): RoundInput => ({ call: { call_id: callId, name: 'get_health', arguments: '{"days":7}' }, output: '{"ok":true,"data":{"sleep_hours":7.5}}' });
+
+describe('tool rounds', () => {
+  it('keeps a round in full for three turns, then its opening and ids, then a stub with ids when room runs out', async () => {
+    await inStore('rounds-ages', (store) => {
+      const body = 'The hall seats eighty. '.repeat(400);
+      store.write('reply-1', 'main', null, [mail('c1', body)], 1_000);
+      const ids = ['reply-1', 'reply-2', 'reply-3', 'reply-4', 'reply-5'];
+      const view = (newest: number, roomTokens?: number) => roundsInView(ids.slice(0, newest), store.read(ids.slice(0, newest)), roomTokens);
+      for (let newest = 1; newest <= FULL_TURNS; newest += 1) {
+        const shown = view(newest).rounds.get('reply-1')![0]!;
+        expect(shown.output).toBe(mail('c1', body).output);
+        expect(view(newest).taint).toBe('external');
+      }
+      const opening = view(FULL_TURNS + 1).rounds.get('reply-1')![0]!;
+      expect(opening.output.length).toBeLessThan(mail('c1', body).output.length);
+      expect(opening.output).toContain('message_id=msg-c1');
+      expect(opening.output).toContain('thread_id=thr-c1');
+      expect(opening.output.startsWith(mail('c1', body).output.slice(0, 200))).toBe(true);
+      expect(view(FULL_TURNS + 1).taint).toBe('external');
+      const stub = view(FULL_TURNS + 2, 50).rounds.get('reply-1')![0]!;
+      expect(stub.output).not.toContain('The hall seats');
+      expect(stub.output).toContain('message_id=msg-c1');
+      expect(stub.output).toContain('search_communication');
+      expect(stub.call).toEqual(mail('c1', body).call);
+      // A stub carries no outside words, so the turn that reads it is not tainted by it.
+      expect(view(FULL_TURNS + 2, 50).taint).toBeNull();
+    });
+  });
+
+  it('never repeats a write from its pointer, and keeps a health read as its query only', async () => {
+    await inStore('rounds-write-health', (store) => {
+      store.write('reply-1', 'main', null, [write('w1'), health('h1')], 1_000);
+      const row = store.read(['reply-1']).get('reply-1')!;
+      expect(row.find((stored) => stored.call_id === 'h1')!.output).toBeNull();
+      const shown = roundsInView(['reply-1'], store.read(['reply-1'])).rounds.get('reply-1')!;
+      expect(shown.find((round) => round.call.call_id === 'h1')!.output).not.toMatch(/7\.5/);
+      expect(shown.find((round) => round.call.call_id === 'h1')!.output).toContain('get_health');
+      const later = roundsInView(['reply-1', 'a', 'b', 'c', 'd'], store.read(['reply-1']), 10).rounds.get('reply-1')!;
+      expect(later.find((round) => round.call.call_id === 'w1')!.output).toMatch(/do not run it again/);
+      expect(later.find((round) => round.call.call_id === 'w1')!.output).toContain('id=rem-9');
+    });
+  });
+
+  it('withholds any output that carries a health reading, whatever tool read it', async () => {
+    await inStore('rounds-health-in-mail', (store) => {
+      store.write('reply-1', 'main', null, [mail('c1', 'Your resting heart rate was 52 bpm at the clinic.')], 1_000);
+      expect(store.read(['reply-1']).get('reply-1')![0]!.output).toBeNull();
+    });
+  });
+
+  it('forget redacts a quoted topic in place, and erase removes every row', async () => {
+    await inStore('rounds-forget', (store) => {
+      store.write('reply-1', 'main', null, [mail('c1', 'Plans for the Lotus Hall party.')], 1_000);
+      store.write('reply-2', 'main', 'thread-x', [write('w1')], 2_000);
+      expect(store.remaining(['Lotus Hall'])).toBe(1);
+      expect(store.redact(['Lotus Hall'], '[forgotten]')).toBe(1);
+      expect(store.remaining(['Lotus Hall'])).toBe(0);
+      expect(store.read(['reply-1']).get('reply-1')![0]!.output).toContain('[forgotten]');
+      store.erase();
+      expect(store.read(['reply-1', 'reply-2']).size).toBe(0);
+    });
+  });
+});

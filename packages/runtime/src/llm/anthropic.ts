@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { validModelCredential } from './credential-shape';
-import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
+import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMHistoryRound, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
 import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
 import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD } from '../prompt/messaging-behavior';
@@ -307,14 +307,18 @@ function attachmentBlock(file: LLMAttachment): Anthropic.ContentBlockParam | nul
 // Null when an attachment has no Messages API block; the caller refuses the request before any call.
 function messagesInput(request: LLMRequest, replayThinking: boolean): Anthropic.MessageParam[] | null {
   const history: Array<{ role: 'user' | 'assistant'; content: Anthropic.ContentBlockParam[] }> = [];
+  // Roles alternate on the wire: consecutive same-role entries join one message as separate blocks.
+  const add = (role: 'user' | 'assistant', block: Anthropic.ContentBlockParam) => {
+    const last = history[history.length - 1];
+    if (last && last.role === role) last.content.push(block);
+    else history.push({ role, content: [block] });
+  };
   for (const message of request.messages) {
+    // An earlier reply's own calls, each followed by its result, then its words.
+    for (const turn of message.prior_rounds ?? []) { add('assistant', toolUse(turn)); add('user', toolResult(turn)); }
     // The Messages API refuses an empty text block, so an empty entry is left out rather than sent (or cache-marked).
     if (message.content.trim().length === 0) continue;
-    const last = history[history.length - 1];
-    const block: Anthropic.TextBlockParam = { type: 'text', text: message.content };
-    // Roles alternate on the wire: consecutive same-role entries join one message as separate blocks.
-    if (last && last.role === message.role) last.content.push(block);
-    else history.push({ role: message.role, content: [block] });
+    add(message.role, { type: 'text', text: message.content });
   }
   const files: Anthropic.ContentBlockParam[] = [];
   for (const file of request.attachments ?? []) {
@@ -346,13 +350,17 @@ function messagesInput(request: LLMRequest, replayThinking: boolean): Anthropic.
       role: 'assistant',
       content: [
         ...replayed,
-        ...round.turns.filter((turn) => !covered.has(turn.call.call_id)).map((turn): Anthropic.ToolUseBlockParam => ({ type: 'tool_use', id: turn.call.call_id, name: turn.call.name, input: toolInput(turn.call.arguments) })),
+        ...round.turns.filter((turn) => !covered.has(turn.call.call_id)).map(toolUse),
       ],
     });
-    history.push({ role: 'user', content: round.turns.map((turn): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: turn.call.call_id, content: turn.output })) });
+    history.push({ role: 'user', content: round.turns.map(toolResult) });
   }
   return history;
 }
+
+const historyRounds = (request: LLMRequest): readonly LLMHistoryRound[] => request.messages.flatMap((message) => message.prior_rounds ?? []);
+const toolUse = (turn: LLMHistoryRound): Anthropic.ToolUseBlockParam => ({ type: 'tool_use', id: turn.call.call_id, name: turn.call.name, input: toolInput(turn.call.arguments) });
+const toolResult = (turn: LLMHistoryRound): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: turn.call.call_id, content: turn.output });
 
 // A turn carrying the model's output items opens a round; the parallel calls that follow it belong to that round. A turn
 // whose items were not kept carries an empty list, and still opens its round.
@@ -394,6 +402,7 @@ function calledWithoutLoading(request: LLMRequest): Set<string> {
       if (!replayed.has(turn.call.call_id)) rebuilt.add(turn.call.name);
     }
   }
+  for (const turn of historyRounds(request)) { called.add(turn.call.name); rebuilt.add(turn.call.name); }
   return new Set([...called].filter((name) => rebuilt.has(name) || !loaded.has(name)));
 }
 
@@ -414,7 +423,7 @@ function toolsParams(request: LLMRequest): Pick<Anthropic.MessageCreateParams, '
     // The installed SDK types the search tool and defer_loading only on the beta surface; the Messages API takes them.
     return { tools: [{ type: 'tool_search_tool_bm25_20251119', name: 'tool_search_tool_bm25' } as unknown as Anthropic.Tool, ...tools] };
   }
-  const replayed = [...new Set((request.tool_turns ?? []).map((turn) => turn.call.name))];
+  const replayed = [...new Set([...(request.tool_turns ?? []), ...historyRounds(request)].map((turn) => turn.call.name))];
   if (replayed.length === 0) return {};
   return {
     tools: replayed.map((name): Anthropic.Tool => ({ name, description: 'Not offered this round.', input_schema: { type: 'object' } })),

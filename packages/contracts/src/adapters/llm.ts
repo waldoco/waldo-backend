@@ -3,11 +3,6 @@ import { z } from 'zod';
 import type { AdapterResult } from '../core/error';
 import { modelNameSchema, PROVIDER_OF, reasoningEffortSchema } from '../model/roster';
 
-export const llmMessageSchema = z.strictObject({
-  role: z.enum(['user', 'assistant']),
-  content: z.string().min(1),
-});
-export type LLMMessage = z.infer<typeof llmMessageSchema>;
 
 export const llmAttachmentSchema = z.strictObject({
   kind: z.enum(['image', 'file']),
@@ -75,6 +70,20 @@ export const llmToolTurnSchema = z.strictObject({
   prior_items: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 export type LLMToolTurn = z.infer<typeof llmToolTurnSchema>;
+
+// The tool calls an earlier assistant reply made before it was written, with their results as a later turn may read them, so
+// the model keeps what its tools read and the ids it may act on again. Only call records: a round's provider items (its
+// reasoning, its signed thinking) never cross turns.
+export const llmHistoryRoundSchema = llmToolTurnSchema.omit({ prior_items: true });
+export type LLMHistoryRound = z.infer<typeof llmHistoryRoundSchema>;
+
+export const llmMessageSchema = z.strictObject({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().min(1),
+  // On an assistant message: the rounds that reply ran, rendered before its words.
+  prior_rounds: z.array(llmHistoryRoundSchema).optional(),
+});
+export type LLMMessage = z.infer<typeof llmMessageSchema>;
 
 // No credential field exists here by design: provider keys live in the gateway BYOK store,
 // never in the contract or Worker env (ADR-0069 §5.2).
