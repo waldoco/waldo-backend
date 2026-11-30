@@ -4,10 +4,7 @@ import {it,expect} from 'vitest';
 import {messagingSystemPrompt} from '../src/prompt/messaging-behavior';
 it('requires independent checks before constrained recommendations',()=>{
  const prompt=messagingSystemPrompt([]);
- expect(prompt).toContain('check every option against every explicit constraint independently');
- expect(prompt).toContain('use the latest stated values');
- expect(prompt).toContain('do not carry over the verdict');
- expect(prompt).toContain('Verify arithmetic and time comparisons before answering');
+ expect(prompt).toContain('Check each option against every constraint they gave, with the latest values, and verify arithmetic and times before you answer.');
 });
 
 import {vi} from 'vitest';
@@ -23,7 +20,6 @@ it('real owner pipeline keeps swapped latest values and verification rule in pro
  await responder.respond(ownerTyped({traceId:'new',conversationRef:'fixture',surface:'telegram',text:latest}),time);
  const input=JSON.stringify(captured.inputs.at(-1));
  expect(input).toContain(latest);
- expect(input).toContain('check every option against every explicit constraint independently');
- expect(input).toContain('do not carry over the verdict');
+ expect(input).toContain('Check each option against every constraint they gave, with the latest values, and verify arithmetic and times before you answer.');
  // Mock proves input fidelity and prompt presence, never correct model arithmetic.
 });

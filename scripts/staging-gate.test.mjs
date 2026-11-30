@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { STAGING_WORKER_URL, deployedWorker, edgeFunctionCheck, edgeFunctionFacts, evaluateProbe, functionSlugs, main, verdict, versionFacts } from './staging-gate.mjs';
+import { STAGING_WORKER_URL, deployedWorker, edgeFreshness, edgeImportClosure, edgeFunctionCheck, importChanges, edgeFunctionFacts, evaluateProbe, functionSlugs, main, verdict, versionFacts } from './staging-gate.mjs';
 
 const V1 = '11111111-1111-4111-8111-111111111111';
 const V2 = '22222222-2222-4222-8222-222222222222';
@@ -203,4 +203,26 @@ test('healthz fails after 3 tries of a stale release, and never retries without 
   const untargeted = stubProbes(t, ['unreleased']);
   assert.equal(await main([], {}, async () => { throw new Error('must not wait'); }), 1);
   assert.equal(untargeted(), 1);
+});
+
+test('an edge function\'s import closure follows relative .ts imports and stays inside the repo', () => {
+  const files = edgeImportClosure('connector-proxy');
+  assert.ok(files.includes('supabase/functions/connector-proxy/index.ts'));
+  assert.ok(files.includes('packages/runtime/src/connectors/google.ts'));
+  assert.ok(files.every((file) => !file.startsWith('..') && file.endsWith('.ts')));
+});
+
+test('an edge function is stale when code it imports differs from the branch at its deploy', () => {
+  const deployed = { updatedAt: '2026-11-05T08:35:26.073Z' };
+  assert.deepEqual(edgeFreshness(deployed, { files: ['packages/runtime/src/connectors/google.ts'] }),
+    ['FAIL', '1 imported file(s) differ from the branch at the edge deploy 2026-11-05T08:35:26.073Z (packages/runtime/src/connectors/google.ts): redeploy it from this SHA']);
+  assert.deepEqual(edgeFreshness(deployed, { files: [] }), ['PASS', 'imported code unchanged since the edge deploy 2026-11-05T08:35:26.073Z']);
+  assert.equal(edgeFreshness(deployed, { shallow: true })[0], 'UNAVAILABLE');
+  assert.equal(edgeFreshness({ missing: true }, { files: ['x'] }), null);
+});
+
+test('the 5 November connector-proxy would have failed against this checkout; the redeployed one passes', () => {
+  const closure = edgeImportClosure('connector-proxy');
+  assert.equal(edgeFreshness({ updatedAt: '2026-11-05T08:35:26.073Z' }, importChanges(closure, '2026-11-05T08:35:26.073Z'))[0], 'FAIL');
+  assert.deepEqual(importChanges([], '2026-11-05T08:35:26.073Z'), { files: [] });
 });

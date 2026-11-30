@@ -138,9 +138,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" offers propose_calendar_plan to owner turns: a day plan's new blocks on one card, added in one
   // tap (approvals revision 9). Off unless "1"; a card already raised stays decidable with it off.
   CALENDAR_PLAN?: string;
-  // "1" gives owner turns the behavior prompt's version 2: writing guidance per medium (chat, mail, documents) and how to
-  // stay ahead of the owner's day. Off unless "1".
-  WALDO_PROMPT_V2?: string;
   // "1": the progress watchdog checks running background jobs in the owner's alarm pass and its console read reports enabled.
   WALDO_WATCHDOG?: string;
   AUTONOMY_OWN_CALENDAR?: string;

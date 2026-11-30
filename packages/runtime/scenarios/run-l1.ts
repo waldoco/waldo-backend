@@ -65,6 +65,7 @@ export type ScenarioRun = Readonly<{
   reminders: readonly StubReminder[];
   healthLogs: number;
   workspaceFiles: number;
+  claims: readonly Readonly<{ text: string; origin: string | null }>[];
   connectOffers: readonly ConnectIntent[];
   // Reply-bearing model requests grouped by owner turn (1-based index = turn - 1); claim_ops excluded.
   modelRequests: readonly (readonly LLMGatewayRequest[])[];
@@ -183,7 +184,7 @@ export const runScenario = async (scenario: Scenario): Promise<ScenarioRun> => {
   }
   // All memory effects settle within the tool loop before assertions run.
   const tools = entries.filter((entry) => entry.hop.startsWith('tool_')).map((entry) => entry.hop.slice(5));
-  return { replies, entries, tools, reminders: reminderRows, healthLogs, workspaceFiles: workspace.files.length, connectOffers, modelRequests };
+  return { replies, entries, tools, reminders: reminderRows, healthLogs, workspaceFiles: workspace.files.length, claims: memory.claims().map(claim => ({ text: claim.text, origin: claim.origin })), connectOffers, modelRequests };
 };
 
 export const checkScenario = (scenario: Scenario, run: ScenarioRun): readonly string[] => {
@@ -243,6 +244,9 @@ export const checkScenario = (scenario: Scenario, run: ScenarioRun): readonly st
     }
     if (state.kind === 'health_log_count' && run.healthLogs !== state.equals) failures.push(`expected ${state.equals} health logs, have ${run.healthLogs}`);
     if (state.kind === 'workspace_file_count' && run.workspaceFiles !== state.equals) failures.push(`expected ${state.equals} workspace files, have ${run.workspaceFiles}`);
+    if (state.kind === 'claim_origin' && !run.claims.some((claim) => state.text.test(claim.text) && claim.origin === state.origin)) {
+      failures.push(`no memory note matching ${state.text} with origin ${state.origin}; have ${JSON.stringify(run.claims)}`);
+    }
   }
   return failures;
 };
