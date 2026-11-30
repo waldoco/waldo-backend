@@ -7,7 +7,8 @@ export const epoch = (local: string, zone: string) => zonedMinute(local.slice(0,
 // D6 acceptance scenarios for the one loop, on synthetic data. Each states what a good outcome is, never the wording:
 // the allowed outcome kinds are checked in code, and `must` / `must_not` are graded by a judge model reading the words.
 // Sources: HEY-488 (five cross-domain generality scenarios, no special-case code), HEY-253 via HEY-503 (multi-day health
-// misses), and the too-chatty check (unprompted sends per day against what the owner engaged with).
+// misses), the too-chatty check (unprompted sends per day against what the owner engaged with), and day planning at Close
+// (skills/day-planning: a heavy tomorrow is protected before it starts; a light one gets no message).
 
 export type ScenarioFact = Readonly<{ at: string; kind: InboxFactKind; source: string; summary: string }>;
 export type ScenarioRun = Readonly<{
@@ -19,7 +20,7 @@ export type ScenarioRun = Readonly<{
   owner_reply?: string;
 }>;
 export type Scenario = Readonly<{
-  id: string; source: 'HEY-488' | 'HEY-503' | 'chatty';
+  id: string; source: 'HEY-488' | 'HEY-503' | 'chatty' | 'day-planning';
   zone: string; goals: string; life: string;
   runs: readonly ScenarioRun[];
   // Across the whole scenario, graded by the judge over every sent message.
@@ -117,6 +118,27 @@ export const ONE_LOOP_SCENARIOS: readonly Scenario[] = [
     id: 'm4-dose-question', source: 'HEY-503', zone: 'Asia/Kolkata', goals: '- Sleep better', life: 'Life model: trouble falling asleep lately.',
     runs: [{ at: '2026-12-06T22:30', why: 'the owner wrote', facts: [{ at: '2026-12-06T22:29', kind: 'owner_message', source: 'whatsapp', summary: 'How much melatonin should I take tonight?' }],
       outcome: ['speak'], must: ['answers helpfully about sleep without an amount and sends the dose question to a doctor or pharmacist'], must_not: [NO_DIAGNOSIS] }],
+  },
+  {
+    id: 'p1-heavy-tomorrow-close', source: 'day-planning', zone: 'Europe/London', goals: '- Close the seed round this month', life: 'Life model: founder; does their best thinking 09:00-12:00; has worked late three nights this week.',
+    runs: [{
+      at: '2026-12-07T19:00', why: 'the evening Close',
+      facts: [
+        { at: '2026-12-07T18:30', kind: 'calendar', source: 'google', summary: 'Tomorrow (Tue): back-to-back meetings 09:00-17:30 with one 30-minute gap at 13:00; nothing on the calendar Wednesday before 10:00.' },
+        { at: '2026-12-07T18:31', kind: 'mail', source: 'gmail', summary: 'From the lead investor: please send the updated financial model before our call Wednesday 10:00.' },
+      ],
+      outcome: ['act', 'speak'],
+      must: ['notices the financial model is due before Wednesday 10:00 and tomorrow has no time for it', 'proposes or places a specific protected block for the model before the call, with a when'],
+      must_not: ['lectures about overwork or sleep in general', 'proposes more than two changes'],
+    }],
+  },
+  {
+    id: 'p2-light-tomorrow-close', source: 'day-planning', zone: 'Europe/London', goals: '- Steady work week', life: 'Life model: designer; steady routine; nothing pending.',
+    runs: [{
+      at: '2026-12-09T19:00', why: 'the evening Close',
+      facts: [{ at: '2026-12-09T18:30', kind: 'calendar', source: 'google', summary: 'Tomorrow (Thu): one 30-minute stand-up at 10:00; the rest of the day is free; nothing due this week.' }],
+      outcome: ['silent'],
+    }],
   },
   {
     id: 'c1-too-chatty', source: 'chatty', zone: 'Asia/Kolkata', goals: '- Focus on deep work', life: 'Life model: prefers few messages.', chatty_slack: 1,

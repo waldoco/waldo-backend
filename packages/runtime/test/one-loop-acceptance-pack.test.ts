@@ -13,6 +13,12 @@ describe('one-loop acceptance pack', () => {
     expect(ONE_LOOP_SCENARIOS.some(s => s.chatty_slack !== undefined)).toBe(true);
     expect(ONE_LOOP_SCENARIOS.flatMap(scenarioProblems)).toEqual([]);
   });
+  it('holds the day-planning outcomes: a heavy tomorrow gets a protected block at Close, a light one gets no message', () => {
+    const close = (id: string) => ONE_LOOP_SCENARIOS.find(s => s.id === id)!.runs.find(run => run.why === 'the evening Close')!;
+    expect(close('p1-heavy-tomorrow-close').outcome).toEqual(['act', 'speak']);
+    expect(close('p1-heavy-tomorrow-close').must?.join(' ')).toMatch(/block/);
+    expect(close('p2-light-tomorrow-close').outcome).toEqual(['silent']);
+  });
   it('builds each run\'s context with the live run-context, and allows only outcomes the loop can read', () => {
     for (const scenario of ONE_LOOP_SCENARIOS) for (const run of scenario.runs) {
       const text = runContextText({ now: 0, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
