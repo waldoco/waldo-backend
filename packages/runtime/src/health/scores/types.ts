@@ -35,7 +35,8 @@ export interface SleepRecord extends Span {
 }
 export interface DemandInputs {
   readonly meetingMinutes: number | null;
-  readonly messageCount: number | null;
+  // Waldo's minutes of work the day's mail asks (inbox/mail-weight.ts); null on a day nothing was weighed.
+  readonly mailMinutes: number | null;
   readonly openTaskMinutes: number | null;
   readonly physicalLoad: number | null;
 }

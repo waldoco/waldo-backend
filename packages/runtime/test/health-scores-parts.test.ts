@@ -97,7 +97,7 @@ describe('parts: which parts there are, and why one is not', () => {
     expect(partOf(noHrv, 'recovery', 'hrv')).toEqual({ key: 'hrv', state: 'unavailable', reason: 'no_reading' });
     const noDaylight = withParts(syntheticInput(syntheticRun(25, i => (i === 0 ? { hourly: syntheticDay(0).hourly.map(bucket => ({ ...bucket, daylightMinutes: null })) } : {}))));
     expect(partOf(noDaylight, 'form', 'daylight')).toEqual({ key: 'daylight', state: 'unavailable', reason: 'no_reading' });
-    const noCalendar = withParts(syntheticInput(syntheticRun(25, i => (i === 0 ? { demand: { meetingMinutes: null, messageCount: null, openTaskMinutes: null, physicalLoad: null } } : {}))));
+    const noCalendar = withParts(syntheticInput(syntheticRun(25, i => (i === 0 ? { demand: { meetingMinutes: null, mailMinutes: null, openTaskMinutes: null, physicalLoad: null } } : {}))));
     expect(partOf(noCalendar, 'weight', 'calendar')).toEqual({ key: 'calendar', state: 'unavailable', reason: 'no_reading' });
     for (const scores of [noHrv, noDaylight, noCalendar]) for (const pillar of PILLARS) for (const row of scores.components?.[pillar] ?? []) if (row.state === 'unavailable') expect(Object.keys(row).sort()).toEqual(['key', 'reason', 'state']);
   });

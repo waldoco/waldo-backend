@@ -1,5 +1,7 @@
 import type { InboxFact } from '@waldo/contracts';
 import { localIso } from '../channels/reminders';
+import { MAIL_WEIGHT_MAX_MINUTES } from '@waldo/contracts';
+import type { MailWeightBook } from '../inbox/mail-weight';
 import type { InboxPort } from '../inbox/store';
 import type { JobBook, JobRow } from '../tasks/jobs';
 import { taskBrief } from '../tasks/jobs';
@@ -17,6 +19,9 @@ import { fromAddress } from './people';
 // holds, so a forget between the two still holds. The mark is an inbox sequence number and moves only once the facts are
 // applied. A first run starts at what arrived in the last day. The first-connect backfill is passed over: the first
 // constellation reads it, and its facts are known by the trace they share with the backfill's onboarding page facts.
+// With weighMail on, the worker also estimates, in minutes, the work each mail asks of the owner (Weight's mail input,
+// inbox/mail-weight.ts), for mail the loop left unweighed; those estimates are written as Waldo's, never over a row that
+// already holds one.
 export const MEMORY_SOURCES_THROUGH_KEY = 'memory_sources_through_v1';
 const RUNS_KEY = 'memory_sources_runs_v1';
 const DEADLINE_MS = 30 * 60_000;
@@ -34,10 +39,10 @@ type Runs = Readonly<{ night: string; started: number; through: number; attempts
 type Source = InboxFact & Readonly<{ body: Extract<InboxFact['body'], { kind: 'mail' | 'calendar' }> }>;
 const isSource = (fact: ReturnType<InboxPort['get']>): fact is Source => !!fact && fact.body !== null && (fact.body.kind === 'mail' || fact.body.kind === 'calendar');
 
-// One fact as the worker reads it, stamped with the owner's local time.
+// One fact as the worker reads it, stamped with the owner's local time; a mail carries its number for weigh.
 const line = (fact: Source, timezone: string): string => {
   const at = `[${localIso(fact.occurred_at || fact.received_at, timezone)}]`, body = fact.body;
-  if (body.kind === 'mail') return `${at} Mail from ${body.from}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''}`;
+  if (body.kind === 'mail') return `#${fact.seq} ${at} Mail from ${body.from}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''}`;
   const was = body.previous_starts_at ? ` (was ${body.previous_starts_at})` : '';
   return `${at} Calendar ${body.change}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}${was}`;
 };
@@ -64,8 +69,19 @@ const seqsOf = (row: JobRow): readonly number[] => (taskBrief(row).machine?.refs
 const kept = (inbox: Pick<InboxPort, 'get'>, seqs: readonly number[], held: (text: string) => boolean, timezone: string) =>
   seqs.flatMap(seq => { const fact = inbox.get(seq); return isSource(fact) ? [{ seq, fact, text: line(fact, timezone) }] : []; }).filter(each => !held(each.text));
 
-export type MemorySourcesStartDeps = Readonly<{ book: JobBook; kv: Kv; inbox: Pick<InboxPort, 'listSince' | 'get' | 'latest' | 'tracedBy'>; now: number; night: string; timezone: string; surface: string; held: readonly string[]; heldText(text: string): boolean; people: boolean }>;
+export type MemorySourcesStartDeps = Readonly<{ book: JobBook; kv: Kv; inbox: Pick<InboxPort, 'listSince' | 'get' | 'latest' | 'tracedBy'>; now: number; night: string; timezone: string; surface: string; held: readonly string[]; heldText(text: string): boolean; people: boolean; weighMail?: boolean }>;
 export type MemorySourcesStart = MachineEnqueued | Readonly<{ code: 'quiet' | 'night_capped' }> | Readonly<{ code: 'skipped'; facts: number }>;
+
+const WEIGH_RULE = `For each mail (#N), estimate the minutes of the owner's work it asks, 0 to ${MAIL_WEIGHT_MAX_MINUTES}: who sent it, any deadline, how fast they usually answer such mail, what they push back on. 0 for mail that asks nothing. List them in weigh as { fact: N, minutes, reason, due_at? }, reason in a few words.`;
+type Weigh = Readonly<{ fact: number; minutes: number; reason: string; due_at?: number }>;
+// The worker's estimates that name a mail this job read, with whole minutes in range and a reason; anything else is dropped.
+const weighsOf = (proposal: Record<string, unknown>, mails: ReadonlyMap<number, Source>): readonly Weigh[] =>
+  (Array.isArray(proposal.weigh) ? proposal.weigh as unknown[] : []).flatMap(entry => {
+    const { fact, minutes, reason, due_at } = (entry ?? {}) as Record<string, unknown>;
+    const due = typeof due_at === 'string' ? Date.parse(due_at) : Number.NaN;
+    return typeof fact === 'number' && mails.has(fact) && Number.isInteger(minutes) && (minutes as number) >= 0 && (minutes as number) <= MAIL_WEIGHT_MAX_MINUTES
+      && typeof reason === 'string' && reason.trim() ? [{ fact, minutes: minutes as number, reason: reason.trim().slice(0, 200), ...(Number.isFinite(due) ? { due_at: due } : {}) }] : [];
+  });
 
 export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesStart => {
   const stored = deps.kv.get<number>(MEMORY_SOURCES_THROUGH_KEY);
@@ -103,11 +119,11 @@ export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesS
     deps.kv.put(RUNS_KEY, { night: deps.night, started, through: past, attempts: 0 } satisfies Runs);
     return { code: 'skipped', facts: chunk.length };
   }
-  const goal = [SOURCE_MEMORY_INSTRUCTION, ...(deps.people ? [SOURCE_PEOPLE_RULE] : []),
+  const goal = [SOURCE_MEMORY_INSTRUCTION, ...(deps.people ? [SOURCE_PEOPLE_RULE] : []), ...(deps.weighMail ? [WEIGH_RULE] : []),
     'The changes and Waldo\'s memory are in the memory section of this brief; read more of the memory with read_memory.'].join('\n');
   const made = enqueueMachine(deps.book, {
     job: 'memory_sources', scope: 'owner', key: `machine:memory_sources:${mark}:${attempts}`, surface: deps.surface, effort: 'deep',
-    text: { title: 'Learning from today\'s mail and calendar', goal, done_when: `Finish with one ${MEMORY_PASS_PROPOSAL} proposal whose args hold add, the claims to add (empty when nothing should stay).` },
+    text: { title: 'Learning from today\'s mail and calendar', goal, done_when: `Finish with one ${MEMORY_PASS_PROPOSAL} proposal whose args hold add, the claims to add (empty when nothing should stay)${deps.weighMail ? ', and weigh, your minutes for each mail' : ''}.` },
     items: chunk.map(seq => ({ ref: `${FACT}${seq}`, detail: 'a mail or calendar change' })),
     now: deps.now, deadlineAt: deps.now + DEADLINE_MS, maxRounds: MAX_ROUNDS,
   }, deps.held);
@@ -128,6 +144,8 @@ export const memorySourcesBrief = (deps: MemorySourcesViewDeps, row: JobRow): st
 export type MemorySourcesApplierDeps = Readonly<{
   claims: ClaimStore; kv: Kv; inbox: Pick<InboxPort, 'get' | 'listSince'>; held(): (text: string) => boolean; timezone: string;
   now(): number; transaction<T>(work: () => T): T; health(): boolean; people(): boolean;
+  // Weight's mail record, when the night weighs mail.
+  weights?: MailWeightBook;
   // After each apply: more is true while facts wait behind the mark (the caller starts the next chunk), false once read.
   after(more: boolean): void;
   log(detail: string): void;
@@ -158,6 +176,19 @@ export const memorySourcesApplier = (deps: MemorySourcesApplierDeps): MachineHan
         detail = applyClaimOps(deps.claims, ops, new Date(deps.now()).toISOString(), 'outside content, the night\'s read of mail and calendar', undefined,
           { shared, outside: true, sharedParts: facts.map(each => ({ ref: factRef(each.fact, deps.timezone), text: each.text })) }, false, undefined, undefined, undefined, scope);
         for (const mail of heard) deps.claims.people.heardFrom(mail.address, mail.at);
+        const weights = deps.weights;
+        if (weights) {
+          const mails = new Map(facts.flatMap(({ seq, fact }) => fact.body.kind === 'mail' ? [[seq, fact] as const] : []));
+          let weighed = 0;
+          for (const entry of weighsOf(proposal as Record<string, unknown>, mails)) {
+            const fact = mails.get(entry.fact)!, body = fact.body as Extract<Source['body'], { kind: 'mail' }>;
+            if (weights.weighed(body.account, body.message_id)) continue;
+            weights.weigh({ account: body.account, message_id: body.message_id, thread_id: body.thread_id, received_at: fact.occurred_at || fact.received_at,
+              minutes: entry.minutes, reason: entry.reason, by: 'waldo', ...(entry.due_at === undefined ? {} : { due_at: entry.due_at }) }, deps.timezone);
+            weighed += 1;
+          }
+          detail = `${detail} weighed${weighed}`;
+        }
       }
       const last = seqs.at(-1);
       if (last !== undefined && last > mark) deps.kv.put(MEMORY_SOURCES_THROUGH_KEY, last);

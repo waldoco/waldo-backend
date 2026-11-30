@@ -21,6 +21,9 @@ export type ProducerDeps = Readonly<{
   compute: (input: DailyScoresInput) => DailyScores;
   // Busy minutes per local day across the owner's calendars, for Weight. Absent, failing or late, Weight is unavailable.
   readDemand?: (range: { from: string; to: string; timezone: string }) => Promise<unknown>;
+  // Minutes of work the mail of each local day asks, as Waldo weighed it (inbox/mail-weight.ts): totals only, never a mail,
+  // a sender or a reason. A day nothing was weighed on is absent, so it reads as no reading rather than a light day.
+  readMailDemand?: (range: { from: string; to: string }) => ReadonlyMap<string, number>;
   demandGraceMs?: number;
   // Told the owner's local today when its row moved to another zone word, against the same sources. It carries the day
   // only: no pillar, zone or score. A failure here never fails the write.
@@ -610,13 +613,15 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     const read = demand && await demand;
     if (read && read.kind !== 'answer') console.log(JSON.stringify({ hop: 'weight_demand', ok: false, code: read.kind === 'late' ? 'demand_late' : 'demand_failed' }));
     const busy = busyByDay(read?.kind === 'answer' ? read.answer : null);
+    const mail = deps.readMailDemand?.(range) ?? null;
+    const mailOn = (day: string) => mail?.get(day) ?? null;
     const recordsOf = (chosen: Source) => {
       const { days: readingDays, zoneChanged: travelled, overlapped } = daysOf(chosen.readings, at.timezone);
-      const days = readingDays.map((day): DayRecord => ({ ...day, demand: { meetingMinutes: busy.get(day.day)?.minutes ?? null, messageCount: null, openTaskMinutes: null, physicalLoad: overlapped.has(day.day) ? null : physicalLoadOf(day) } }));
+      const days = readingDays.map((day): DayRecord => ({ ...day, demand: { meetingMinutes: busy.get(day.day)?.minutes ?? null, mailMinutes: mailOn(day.day), openTaskMinutes: null, physicalLoad: overlapped.has(day.day) ? null : physicalLoadOf(day) } }));
       // A day the calendar reports and the phone sent nothing for still counts toward Weight. It carries no health reading,
       // so Recovery, Form and sleep debt read it as missing, and its physical load is unknown.
       for (const [day, { minutes }] of busy) {
-        if (!days.some(d => d.day === day)) days.push({ day, timezone: at.timezone, sleep: null, overnightHrv: [], restingHeartRate: [], hourly: [], workouts: [], demand: { meetingMinutes: minutes, messageCount: null, openTaskMinutes: null, physicalLoad: null } });
+        if (!days.some(d => d.day === day)) days.push({ day, timezone: at.timezone, sleep: null, overnightHrv: [], restingHeartRate: [], hourly: [], workouts: [], demand: { meetingMinutes: minutes, mailMinutes: mailOn(day), openTaskMinutes: null, physicalLoad: null } });
       }
       return { readingDays, travelled, days };
     };

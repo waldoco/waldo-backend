@@ -363,6 +363,18 @@ export const readMailAttachmentArgsSchema = z.strictObject({
   offset: z.int().min(0).max(100_000_000).optional(),
 });
 export type ReadMailAttachmentArgs = z.infer<typeof readMailAttachmentArgsSchema>;
+// Waldo's estimate of the work one mail asks of the owner, in minutes, with its reason in words; due_at is the deadline the
+// mail sets, when it sets one. owner_said: the owner gave this figure in their own words this turn.
+export const MAIL_WEIGHT_MAX_MINUTES = 240;
+export const weighMailArgsSchema = z.strictObject({
+  account: z.email(),
+  message_id: z.string().min(1).max(128),
+  minutes: z.int().min(0).max(MAIL_WEIGHT_MAX_MINUTES),
+  reason: z.string().trim().min(1).max(200),
+  due_at: iso8601Schema.optional(),
+  owner_said: z.boolean().optional(),
+});
+export type WeighMailArgs = z.infer<typeof weighMailArgsSchema>;
 
 // 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
 // with the update_task args.

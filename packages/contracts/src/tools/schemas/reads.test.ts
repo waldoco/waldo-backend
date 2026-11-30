@@ -7,7 +7,7 @@ import {
   callMcpToolResultSchema,
   connectServiceArgsSchema,
   executeActionArgsSchema,
-  getCommunicationArgsSchema, readMailAttachmentArgsSchema, readThreadArgsSchema, searchCommunicationArgsSchema, searchContactsArgsSchema, contactMatchSchema,
+  getCommunicationArgsSchema, readMailAttachmentArgsSchema, weighMailArgsSchema, readThreadArgsSchema, searchCommunicationArgsSchema, searchContactsArgsSchema, contactMatchSchema,
   queryAvailabilityArgsSchema,
   getContextArgsSchema,
   getCrsArgsSchema,
@@ -585,6 +585,15 @@ describe('searchCommunicationArgs / readThreadArgs (A1)', () => {
     expect(searchCommunicationArgsSchema.safeParse({ query: '' }).success).toBe(false);
     expect(searchCommunicationArgsSchema.safeParse({ query: 'x', limit: 21 }).success).toBe(false);
     expect(searchCommunicationArgsSchema.safeParse({ query: 'x', extra: 1 }).success).toBe(false);
+  });
+  it('weigh_mail takes minutes up to four hours and a reason', () => {
+    const args = { account: 'owner@example.com', message_id: 'm1', minutes: 45, reason: 'Board deck due Friday' };
+    expect(weighMailArgsSchema.safeParse(args).success).toBe(true);
+    expect(weighMailArgsSchema.safeParse({ ...args, due_at: '2026-12-04T12:00:00Z', owner_said: true }).success).toBe(true);
+    expect(weighMailArgsSchema.safeParse({ ...args, minutes: 241 }).success).toBe(false);
+    expect(weighMailArgsSchema.safeParse({ ...args, minutes: 1.5 }).success).toBe(false);
+    expect(weighMailArgsSchema.safeParse({ ...args, reason: ' ' }).success).toBe(false);
+    expect(weighMailArgsSchema.safeParse({ ...args, word: 'heavy' }).success).toBe(false);
   });
   it('read_mail_attachment names one part of one message', () => {
     expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1', part_id: '1.2', offset: 40_000 }).success).toBe(true);
