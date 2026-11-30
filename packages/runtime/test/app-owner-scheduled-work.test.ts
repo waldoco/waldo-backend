@@ -63,6 +63,7 @@ beforeEach(() => {
       wire.telegramSent.push({ chat_id: sent.chat_id, text: sent.text });
       return Response.json({ ok: true, result: { message_id: 40 + wire.telegramSent.length, chat: { id: sent.chat_id } } });
     }
+    if (/\/rest\/v1\/rpc\/health_night_read$/.test(url)) return Response.json({ night: null });
     wire.other.push(url);
     return new Response('unexpected', { status: 500 });
   });
