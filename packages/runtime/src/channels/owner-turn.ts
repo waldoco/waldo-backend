@@ -540,7 +540,7 @@ export const createOwnerResponder = (
     const response = result.ok ? result.response : undefined;
     const metadataOnly = transientDecision || purpose.startsWith('memory') || purpose.startsWith('task_source') || purpose === 'compaction';
     // The source pass runs apart from any owner turn, for the nightly run and the daytime pass alike, so its spend is background.
-    const costKind = purpose === 'memory_nightly_sources' || purpose === 'memory_nightly_outcomes' ? { cost_kind: 'background' as const } : {};
+    const costKind = purpose === 'memory_nightly_outcomes' ? { cost_kind: 'background' as const } : {};
     // The floor line is answered by no provider: every attempt failed, and the last failure is why the floor ran.
     const floor = result.ok && result.fallback_step === 'template';
     const served = floor ? undefined : result.attempts.at(-1);

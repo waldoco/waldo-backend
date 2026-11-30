@@ -1,7 +1,6 @@
-import { nextDay, type DayWindow } from './interruptions';
 import { localIso } from './reminders';
 
-// NIGHT_RULE: whether it is night for the owner right now. Night follows the phone's sleep focus first; without a fresh one,
+// Whether it is night for the owner right now, as information every run reads. Night follows the phone's sleep focus first; without a fresh one,
 // the health plane's yes or no about the owner's usual sleep (waldo.health_night_read, computed there from their recent
 // nights). Code states the fact; what is urgent enough to reach them at night is the model's call. Only the yes or no is
 // held, in memory for the runs that read it: no sleep time, duration or count is stored or logged (ADR-0081).
@@ -12,7 +11,7 @@ import { localIso } from './reminders';
 export const FOCUS_KEY = 'device_focus_v1';
 export type FocusState = 'sleeping' | 'focused' | 'off';
 export type FocusRecord = Readonly<{ state: FocusState; until: number }>;
-// source: what decided it. none: no focus in force and no sleep pattern, so the owner's day (Brief to Close) holds as before.
+// source: what decided it. none: no focus in force and no sleep pattern.
 export type NightFact = Readonly<{ night: boolean; source: 'focus' | 'sleep' | 'none' }>;
 
 // Device clocks drift; a report a few minutes ahead of the server is still now. A report that reaches Waldo later than
@@ -27,12 +26,16 @@ export const nightFact = (focus: FocusRecord | undefined, sleepNight: boolean | 
   return sleepNight === null ? { night: false, source: 'none' } : { night: sleepNight, source: 'sleep' };
 };
 
+// The owner's day on their own plan: when it opens (their Brief) and closes (their Close).
+export type DayWindow = (day: string) => Readonly<{ opens: number; closes: number }>;
+const nextDay = (day: string): string => new Date(Date.parse(`${day}T12:00:00Z`) + 24 * 3_600_000).toISOString().slice(0, 10);
+
 // The next turn of the owner's day: their Brief before it opens, their Close inside it, the next Brief after it.
 export const nextTurn = (now: number, timezone: string, window: DayWindow): number => {
   const day = localIso(now, timezone).slice(0, 10), { opens, closes } = window(day);
   return now < opens ? opens : now < closes ? closes : window(nextDay(day)).opens;
 };
-// When a message held for the night may go: the owner's next Brief, the morning on their own day plan.
+// The morning: the owner's next Brief on their own day plan. A sleep focus counts until then.
 export const morningAt = (now: number, timezone: string, window: DayWindow): number => {
   const day = localIso(now, timezone).slice(0, 10), { opens } = window(day);
   return now < opens ? opens : window(nextDay(day)).opens;
@@ -55,7 +58,7 @@ export const focusReport = (kv: Kv, report: Readonly<{ state: FocusState; at: st
 export const nightLine = (fact: NightFact): string => fact.night
   ? `It is night for the owner now (${fact.source === 'focus' ? 'their phone\'s sleep focus is on' : 'it is their usual time asleep'}). Only what cannot wait for the morning goes to them now. Anything else waits for their morning Brief: leave yourself a follow-up for then (open_loop) so it is not lost. Say in end_run why what you sent could not wait, or what you held for the morning.`
   : fact.source === 'none'
-    ? 'Waldo cannot tell yet whether it is night for the owner: no focus report from their phone and no sleep pattern. Unasked messages wait outside their day, Brief to Close, as before; say so in end_run when that is why you held one.'
+    ? 'Waldo cannot tell yet whether it is night for the owner: no focus report from their phone and no sleep pattern.'
     : '';
 
 // The health plane's answer, kept in memory only and read again when it goes stale. fact() never waits: until the first answer

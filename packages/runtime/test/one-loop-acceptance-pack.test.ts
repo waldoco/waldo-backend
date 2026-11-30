@@ -16,7 +16,7 @@ describe('one-loop acceptance pack', () => {
   it('builds each run\'s context with the live run-context, and allows only outcomes the loop can read', () => {
     for (const scenario of ONE_LOOP_SCENARIOS) for (const run of scenario.runs) {
       const text = runContextText({ now: 0, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
-        told: [], facts: run.facts.map((fact, i) => ({ id: String(i), at: 0, kind: fact.kind, source: fact.source, summary: fact.summary })), moreFacts: false, timers: [], standingFacts: [], inventory: [] });
+        told: [], facts: run.facts.map((fact, i) => ({ id: String(i), at: 0, kind: fact.kind, source: fact.source, summary: fact.summary })), nextCursor: null, timers: [], standingFacts: [], inventory: [] });
       for (const fact of run.facts) expect(text).toContain(fact.summary);
       for (const outcome of run.outcome) {
         const line = outcome === 'defer' ? '{"outcome":"defer","until":"2026-12-01T09:00","note":"n"}' : outcome === 'silent' ? '{"outcome":"silent","reason":"r"}' : `{"outcome":"${outcome}"}`;

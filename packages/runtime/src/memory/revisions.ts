@@ -25,4 +25,3 @@ export const restoreRevision = (claims: Pick<ClaimStore, 'versions' | 'correct'>
     origin: 'owner', source_ref: ref, ...(current.department ? { department: current.department } : {}), ...(current.baseline ? { baseline: true } : {}) };
   return claims.correct(id, restored, at) ? 'applied' : 'not_found';
 };
-

@@ -63,7 +63,29 @@ export const ingressPayload = async (message: IngressMessage, spill?: IngressSpi
 };
 
 export type IngressDelivery = (doName: string, messages: readonly IngressMessage[]) => Promise<void>;
-export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number }>) => void;
+// Why a delivery failed, as a closed code. Only the error's message survives the owner object's RPC boundary, and it can
+// carry provider text (an address in a Google error), so it is matched here and never logged.
+export type IngressFailure = 'google_auth' | 'google_forbidden' | 'google_rate' | 'google_unavailable' | 'google_other' | 'provider_shape'
+  | 'no_mail_access' | 'spill_missing' | 'owner_unavailable' | 'schema' | 'storage' | 'code' | 'other';
+export const ingressFailure = (error: unknown): IngressFailure => {
+  const text = error instanceof Error ? error.message : '';
+  const status = /^google (\d{3}):/.exec(text)?.[1];
+  if (/^google token failed/.test(text) || status === '401') return 'google_auth';
+  if (status === '403') return 'google_forbidden';
+  if (status === '429') return 'google_rate';
+  if (status?.startsWith('5') || /^google token transient/.test(text)) return 'google_unavailable';
+  if (status || /^google token/.test(text)) return 'google_other';
+  if (/^invalid (Gmail|Calendar) .*(response|request)$/.test(text) || text === 'mail baseline unavailable') return 'provider_shape';
+  if (text === 'no mail access for this connection') return 'no_mail_access';
+  if (text === 'ingress payload missing') return 'spill_missing';
+  if (text === 'owner object cannot take ingress yet' || text === 'owner objects unavailable') return 'owner_unavailable';
+  // A contract parse (a Zod issue list), the owner object's SQLite, or a programming error: matched on the opening words.
+  if (/^\[\s*\{/.test(text)) return 'schema';
+  if (/^SQLITE_|^no such (table|column)|constraint failed/.test(text)) return 'storage';
+  if (/^Cannot read properties of|is not a function$|is not iterable$/.test(text)) return 'code';
+  return 'other';
+};
+export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number; cause?: IngressFailure; do_name?: string }>) => void;
 
 // Messages are grouped per owner, so each owner's Durable Object is called once per batch (backpressure); one owner's failure
 // never holds another's. A malformed body is acked and logged (retrying cannot fix it). A failed delivery retries that
@@ -80,9 +102,10 @@ export const consumeIngress = async (batch: Readonly<{ messages: readonly Queued
     try {
       await deliver(doName, entries.map(entry => entry.body));
       for (const { message, body } of entries) { message.ack(); log({ event: 'ingress_delivered', trace_id: body.trace_id, source: body.source, attempts: message.attempts }); }
-    } catch {
+    } catch (error) {
+      const cause = ingressFailure(error);
       for (const { message, body } of entries) {
-        log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id: body.trace_id, source: body.source, attempts: message.attempts });
+        log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id: body.trace_id, source: body.source, attempts: message.attempts, cause, do_name: doName });
         message.retry({ delaySeconds: Math.min(300, 5 * 2 ** Math.min(message.attempts, 6)) });
       }
     }

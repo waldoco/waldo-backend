@@ -152,10 +152,10 @@ export const isQuiet = (settings: Proactivity, now: number, timezone: string): b
     : clock >= settings.quiet_start || clock < settings.quiet_end;
 };
 
-// limits: the owner's daily number of unasked messages is in force (PROACTIVE_GATE); a number stored while it was is not
-// shown when it is not, so nothing promises a limit no code holds.
-export const proactivityLine = (settings: Proactivity, limits = false): string =>
-  `Proactivity: volume ${settings.volume}; ${settings.quiet_start ? `quiet hours ${settings.quiet_start}-${settings.quiet_end}` : 'no quiet hours'}${settings.followups === false ? '; follow-ups off' : ''}${settings.feature_news === false ? '; news of new capabilities off' : ''}${limits && settings.interruptions_per_day !== undefined ? `; ${settings.interruptions_per_day} unasked messages a day` : ''}`;
+// A daily number of unasked messages an earlier build stored is kept but never shown: no code holds such a limit, so nothing
+// promises one.
+export const proactivityLine = (settings: Proactivity): string =>
+  `Proactivity: volume ${settings.volume}; ${settings.quiet_start ? `quiet hours ${settings.quiet_start}-${settings.quiet_end}` : 'no quiet hours'}${settings.followups === false ? '; follow-ups off' : ''}${settings.feature_news === false ? '; news of new capabilities off' : ''}`;
 
 const ownCheck = (loop: Loop) => loop.origin === 'waldo' ? "(Waldo's own check) " : '';
 
@@ -204,10 +204,9 @@ export const openLoopsPrompt = (book: LoopBook, timezone: string, room: number, 
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 
-// limits: PROACTIVE_GATE is on, so set_proactivity offers and takes the owner's daily number of unasked messages.
 // selfLoops (MODEL_SET_WAKES): a loop with no mail source opened by a run Waldo started is Waldo's own follow-up, under its
 // bounds.
-export const loopHandlers = (book: LoopBook, limits = false, selfLoops = false) => [
+export const loopHandlers = (book: LoopBook, selfLoops = false) => [
   {
     name: 'open_loop',
     description: "Record something you took on for the owner (a check-back, a thing to find out, a follow-up); it stays in their ledger until closed. Use it whenever you say you will do something later, never to store information. A mail follow-up takes the observed source_ref and a due time.",
@@ -249,13 +248,13 @@ export const loopHandlers = (book: LoopBook, limits = false, selfLoops = false) 
   {
     name: 'set_proactivity',
     description: "Change when Waldo reaches out on its own: quiet hours. Only when the owner asks. Send quiet hours; keep the current value for anything they did not mention (it is in the ledger). Set followups false or true only when the owner asks to turn mail and calendar follow-ups off or back on; they are on by default and are the owner's off switch for what Waldo says unasked.",
-    schema: limits ? setProactivityArgsSchema : setProactivityArgsSchema.omit({ interruptions_per_day: true }),
+    schema: setProactivityArgsSchema.omit({ interruptions_per_day: true }),
     trigger_allowlist: allowlist('set_proactivity'),
     autonomy_gated: false,
     mutates_state: true,
     async handle(args) {
       const { interruptions_per_day: _held, ...rest } = book.setProactivity(args);
-      return { ok: true, data: limits ? { ...rest, ...(_held === undefined ? {} : { interruptions_per_day: _held }) } : rest, source_taint: null };
+      return { ok: true, data: rest, source_taint: null };
     },
   } satisfies ToolHandler<SetProactivityArgs, Proactivity, ToolDispatcherContext>,
 ];
