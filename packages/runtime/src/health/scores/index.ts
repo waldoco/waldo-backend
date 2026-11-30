@@ -70,7 +70,7 @@ export const computeDailyScores = (input: DailyScoresInput): DailyScores => {
   // With HEALTH_FORM_V11 the provisional engine serves form.v11 (design C), the one Form the row, the model and the Form screen
   // read; it has no parts. Otherwise form.v10, and the earlier engine keeps its candidate.
   const form = provisional && input.formV11 === true && input.asOf !== null
-    ? servedForm({ today: target, earlier: prior, sleepNeedMinutes: input.sleepNeedMinutes, asOf: input.asOf, feel: null, debtBuilding: debt.state !== 'unavailable' && debt.trend === 'building' })
+    ? servedForm({ today: target, earlier: prior, sleepNeedMinutes: input.sleepNeedMinutes, asOf: input.asOf, feel: input.feel ?? null, debtBuilding: debt.state !== 'unavailable' && debt.trend === 'building' })
     : formScore(target, prior, input.sleepNeedMinutes, input.asOf, provisional, detail);
   const weight = weightScore(target, prior, provisional, detail);
   const scores: DailyScores = {

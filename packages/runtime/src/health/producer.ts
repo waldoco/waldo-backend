@@ -26,6 +26,8 @@ export type ProducerDeps = Readonly<{
   // Minutes of work the mail of each local day asks, as Waldo weighed it (inbox/mail-weight.ts): totals only, never a mail,
   // a sender or a reason. A day nothing was weighed on is absent, so it reads as no reading rather than a light day.
   readMailDemand?: (range: { from: string; to: string }) => ReadonlyMap<string, number>;
+  // The owner's latest feel tap of a local day (health/feel.ts). Read for today's row only; form.v11 takes it.
+  readFeel?: (day: string) => Promise<1 | 2 | 3 | 4 | 5 | null>;
   demandGraceMs?: number;
   // Told the owner's local today when its row moved to another zone word, against the same sources. It carries the day
   // only: no pillar, zone or score. A failure here never fails the write.
@@ -672,7 +674,8 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     for (const targetDay of [shiftDay(today, -1), today]) {
       const chosen = chooseFor(targetDay);
       const { readingDays, travelled, days } = recordsOf(chosen);
-      const input: DailyScoresInput = { access: 'granted', targetDay, days, sleepNeedMinutes: stated.minutes, asOf: series.readAt };
+      const feel = targetDay === today && deps.readFeel ? await deps.readFeel(targetDay).catch(() => null) : null;
+      const input: DailyScoresInput = { access: 'granted', targetDay, days, sleepNeedMinutes: stated.minutes, asOf: series.readAt, ...(feel ? { feel } : {}) };
       const scores = deps.compute({ ...input, ...(ask.parts ? { parts: true } : {}), ...(ask.usual ? { usual: true } : {}) });
       provisional ||= scores.windows !== undefined;
       const nothingToShow = [scores.recovery, scores.form, scores.weight].every(p => p.state === 'unavailable');

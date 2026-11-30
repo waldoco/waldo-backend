@@ -54,6 +54,15 @@ describe('GET /app/v1/form', () => {
     }
     expect((await (await formRoute({ ...deps(series()), readScores: async () => { throw new Error('down'); } })).json() as { form: number | null }).form).not.toBeNull();
   });
+  it('reads today\'s feel tap into Form: the basis says it rests on what the owner told too', async () => {
+    const days: string[] = [];
+    const feel = { add: async () => 'stored' as const, read: async (day: string) => { days.push(day); return 1 as const; } };
+    const told = await (await formRoute({ ...deps(series()), feel })).json() as { form: number; basis: string };
+    const plain = await (await formRoute(deps(series()))).json() as { form: number };
+    expect(told.basis).toBe('measured_and_told');
+    expect(told.form).toBeLessThan(plain.form);
+    expect(days).toEqual([TODAY]);
+  });
   it('no readings today is 404, a failed read is 503', async () => {
     expect((await formRoute(deps({ access: 'granted', read_at: READ_AT, sources: [] }))).status).toBe(404);
     expect((await formRoute(deps(new Error('down')))).status).toBe(503);

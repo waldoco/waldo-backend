@@ -1,5 +1,5 @@
 import { healthDepartment } from '../memory/claims';
-import { appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Schema, appKnowsHistoryV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
+import { appFeelTapRequestV1Schema, appFeelTapResultV1Schema, appPauseRequestV1Schema, appPauseStateV1Schema, appKnowsEditRequestV1Schema, appKnowsHistoryV1Schema, appKnowsPageV1Schema, appOnboardingProgressV1Schema, appSkillEditRequestV1Schema, appSkillsPageV1Schema } from '../../../contracts/src/app/screens';
 import { appRunningPageV1Schema, appRunningStopRequestV1Schema } from '../../../contracts/src/app/activity';
 import type { SourceProgress } from '../inbox/onboarding';
 import { healthHistoryProgressV1Schema } from '../../../contracts/src/app/health-history';
@@ -11,7 +11,7 @@ import type { JobRow } from '../tasks/jobs';
 import { isMachine, taskBrief } from '../tasks/jobs';
 import { endpointLimit } from './endpoint-limits';
 import { ownerPause } from './pause';
-import { APP_FORM_PATH, formRoute, type FormRouteDeps } from './form-route';
+import { APP_FORM_FEEL_PATH, APP_FORM_PATH, formRoute, type FormRouteDeps } from './form-route';
 import type { ToldTodayStore } from './told-today';
 
 // The rebuild's app screens over the stores other lanes own: background work (the job book), the life model (claims), the owner's
@@ -27,7 +27,7 @@ export const APP_SKILLS_EDIT_PATH = '/app/v1/skills/edit';
 export const APP_ONBOARDING_PROGRESS_PATH = '/app/v1/onboarding/progress';
 export const APP_FIRST_REPORT_PATH = '/app/v1/onboarding/first-report';
 export const APP_PAUSE_PATH = '/app/v1/pause';
-export const SCREEN_APP_PATHS: readonly string[] = [APP_FORM_PATH, APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_KNOWS_HISTORY_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH, APP_FIRST_REPORT_PATH, APP_PAUSE_PATH];
+export const SCREEN_APP_PATHS: readonly string[] = [APP_FORM_PATH, APP_FORM_FEEL_PATH, APP_RUNNING_PATH, APP_RUNNING_STOP_PATH, APP_KNOWS_PATH, APP_KNOWS_EDIT_PATH, APP_KNOWS_HISTORY_PATH, APP_SKILLS_PATH, APP_SKILLS_EDIT_PATH, APP_ONBOARDING_PROGRESS_PATH, APP_FIRST_REPORT_PATH, APP_PAUSE_PATH];
 
 export type ScreenPorts = Readonly<{
   jobs(): Readonly<{ open(): readonly JobRow[]; cancel(id: string, reason: 'owner'): boolean }>;
@@ -116,6 +116,17 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
     proposed: skill.proposal ? { body: skill.proposal, why: 'Waldo proposed this edit.', at: ports.now() } : null, updated_at: ports.now() })) }));
   if (path === APP_PAUSE_PATH && get) return answer(appPauseStateV1Schema.parse({ paused_until: ownerPause(ports.kv).until(ports.now()) }));
   if (!post) return answer({ error: 'method' }, 405);
+  if (path === APP_FORM_FEEL_PATH) {
+    const refused = limited('card_action'); if (refused) return refused;
+    const parsed = appFeelTapRequestV1Schema.safeParse(await read(request));
+    if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
+    const form = ports.form();
+    if (!form.feel) return answer({ error: 'unavailable' }, 503);
+    const at = ports.now(), day = new Intl.DateTimeFormat('en-CA', { timeZone: form.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+    const outcome = await form.feel.add({ value: parsed.data.value as 1 | 2 | 3 | 4 | 5, day, at: new Date(at).toISOString() });
+    if (outcome === 'unavailable') return answer({ error: 'unavailable' }, 503);
+    return answer(appFeelTapResultV1Schema.parse({ stored: outcome === 'stored', reason: outcome === 'stored' ? null : 'consent_required' }));
+  }
   if (path === APP_PAUSE_PATH) {
     const refused = limited('card_action'); if (refused) return refused;
     const parsed = appPauseRequestV1Schema.safeParse(await read(request));

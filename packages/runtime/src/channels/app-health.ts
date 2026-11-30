@@ -15,6 +15,7 @@ import type { InboxFactInput } from '@waldo/contracts';
 import { rowFreshness } from './health-context';
 import { md5Hex } from './md5';
 import { produceHealthScores, type ProducerDeps } from '../health/producer';
+import { feelBook } from '../health/feel';
 
 // The app's health routes. The Worker validates request shape against the app contract and signs a call that binds the
 // operation, the owner and the digest of the exact payload it sends; the database owns consent, epochs, idempotency,
@@ -284,6 +285,7 @@ const recompute = ({ rpc, doName, defer, notifySamples, compute, readDemand, not
     writeContext: payload => invokeHealth(rpc, doName, 'context_write', payload),
     readScores: day => invokeHealth(rpc, doName, 'scores_read', JSON.stringify({ day })),
     readHistory: days => invokeHealth(rpc, doName, 'scores_history', JSON.stringify({ days })),
+    readFeel: day => feelBook((operation, payload) => invokeHealth(rpc, doName, operation, payload)).read(day),
     compute,
     ...(trainingLoad ? { trainingLoad } : {}),
     ...(scoreParts ? { scoreParts } : {}),

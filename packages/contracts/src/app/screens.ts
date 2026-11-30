@@ -33,6 +33,11 @@ export const appFormViewV1Schema = z.strictObject({
   age: appFactAgeV1Schema,
 });
 
+// The feel tap (POST /app/v1/form/feel, additive): how the owner says they feel right now, 1 to 5, an input to Form. Kept on the
+// health plane only under the owner's health storage consent; without it nothing is kept and the answer says so.
+export const appFeelTapRequestV1Schema = z.strictObject({ request_id: z.string().min(1).max(80), value: z.int().min(1).max(5) });
+export const appFeelTapResultV1Schema = z.strictObject({ stored: z.boolean(), reason: z.enum(['consent_required']).nullable() });
+
 // "What Waldo knows": the life model (a health entry names its department when Waldo has filed it under one), one entry per claim, editable by the owner. An owner's correction wins over Waldo's
 // inference and every revision keeps its history (revisions counts them).
 export const appKnowsKindV1Schema = z.enum(['profile', 'people', 'projects', 'spots', 'constellation', 'health']);
