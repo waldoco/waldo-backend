@@ -5,6 +5,7 @@ import { computeAdmission } from '../delivery-gate/gate';
 import type { DeliveryGateStore } from '../delivery-gate/store';
 import type { FormZone, LoadZone, RecoveryZone } from '../../../contracts/src/health/crs';
 import { rowFreshness } from '../channels/health-context';
+import { toRowZone } from '../../../contracts/src/health/zone-bridge';
 import { isQuiet, type Proactivity } from '../channels/loops';
 import { localIso, localToEpoch } from '../channels/reminders';
 import { nextDailyLocalOccurrence } from '../scheduler/multiplexer';
@@ -270,10 +271,13 @@ export const healthCardBudget = (store: DeliveryGateStore, owner: string, timezo
 export const healthWordsOf = (view: HealthTriggerView | null): readonly string[] => {
   if (view === null) return [];
   const zones = [view.now, ...(view.before ? [view.before.zones] : [])];
-  const labels = zones.flatMap(z => (['recovery', 'form', 'load'] as const).flatMap(score => {
-    const zone = z[score];
-    return zone === null ? [] : [`${score} ${zone}`, `${zone} ${score}`];
-  }));
+  // Each zone by the view's word ("recovery compromised") and the stored row's ("low recovery"), Weight by both its names.
+  const phrases = (names: readonly string[], zone: string) => names.flatMap(name => [`${name} ${zone}`, `${zone} ${name}`]);
+  const labels = zones.flatMap(z => [
+    ...(z.recovery === null ? [] : [...phrases(['recovery'], z.recovery), ...phrases(['recovery'], toRowZone('recovery', z.recovery))]),
+    ...(z.form === null ? [] : [...phrases(['form'], z.form), ...phrases(['form'], toRowZone('form', z.form))]),
+    ...(z.load === null ? [] : phrases(['load', 'weight'], z.load)),
+  ]);
   // A signal outside the owner's usual range is named by its subject ("wrist temperature") in the run's own words.
   const signals = DRIVER_SUBJECTS.filter(subject => view.drivers.some(phrase => phrase.startsWith(subject)));
   return [...new Set([...labels, ...signals, ...view.drivers])];
