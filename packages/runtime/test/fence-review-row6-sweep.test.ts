@@ -27,9 +27,10 @@ const cardFree = async (ctx: Parameters<typeof taintedCallNeedsOwnerApproval>[3]
 // draft_email: a Gmail draft the owner sends or deletes; the scribe refuses a health reading in it after outside content.
 // remember, rewrite_notes, write_home_card, record_owner_finding: Waldo's read, marked untrusted or unconfirmed, never the
 // owner's word, and each refuses a health reading. import_memories and the two narrowing settings are owner-turn only.
-// skills_load changes instructions, never tools. cancel_* one at a time quote what went.
+// skills_load changes instructions, never tools. cancel_* one at a time quote what went. weigh_mail keeps Waldo's minutes
+// estimate for one mail, marked Waldo's unless the owner's words this turn carry the figure; it feeds the Weight score only.
 const WALDO_RUN_CARD_FREE: readonly ToolName[] = ['cancel_standing_order', 'cancel_task', 'draft_email', 'import_memories', 'pause_autonomy', 'record_owner_finding',
-  'remember', 'revoke_standing_grant', 'rewrite_notes', 'skills_load', 'write_home_card'];
+  'remember', 'revoke_standing_grant', 'rewrite_notes', 'skills_load', 'weigh_mail', 'write_home_card'];
 // On the owner's own turn the owner_inward writes into their own space also run, except a task that could hold mail and web.
 const OWNER_TURN_CARD_FREE: readonly ToolName[] = [...WALDO_RUN_CARD_FREE, ...(['create_artifact', 'log_meal', 'log_workout', 'restore_artifact', 'revise_artifact',
   'set_reminder', 'steer_task', 'track_responsibility', 'update_todo', 'workspace_write'] as const)].sort();
