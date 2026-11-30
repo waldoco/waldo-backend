@@ -105,11 +105,12 @@ describe('a tainted owner turn starting background work', () => {
     expect(TAINT_WEB_TASK_CAUSE).toMatch(/^This turn read outside content, so a task whose worker can reach the web needs the owner's card/);
   }));
 
+  // A run no owner message started meets the loop's egress fence before any card: it starts no task that reaches out at all.
   it('a machine turn is never pointed at the narrower profile, which it could not start either', () => withBook(async (book) => {
     const { events, jobs } = await turn(book, 'reader', ownerTurn({ ownerInitiated: false }));
     expect(jobs).toHaveLength(0);
     const refused = events.find((event) => event.name === 'start_task');
-    expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    expect(refused).toMatchObject({ ok: false, error_code: 'egress_denied' });
     expect(refused!.output).not.toContain(TAINT_WEB_TASK_CAUSE);
   }));
 
@@ -138,11 +139,11 @@ describe('a tainted owner turn starting background work', () => {
     expect(jobTools(book.get(job.id)!)).not.toContain('web_search');
   }));
 
-  it('a machine turn under outside text is carded even for web-only work', () => withBook(async (book) => {
+  it('a machine turn under outside text starts no web-only work: the egress fence refuses it', () => withBook(async (book) => {
     const { events, jobs } = await turn(book, 'web', ownerTurn({ ownerInitiated: false }));
     expect(jobs).toHaveLength(0);
     const refused = events.find((event) => event.name === 'start_task');
-    expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    expect(refused).toMatchObject({ ok: false, error_code: 'egress_denied' });
     expect(refused!.output).not.toContain(TAINT_WEB_TASK_CAUSE);
   }));
 

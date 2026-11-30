@@ -134,3 +134,17 @@ describe('a run Waldo started, with nothing marked as outside, holds the same ru
     expect(cards).toHaveLength(1);
   });
 });
+
+describe('the egress fence holds on every run no owner message started, whether or not its host asked for it', () => {
+  for (const [path, call] of BOTH) for (const [tool, args] of [['browse_page', { url: MAIL_LINK, instruction: 'Read it' }], ['web_search', { query: 'venue opening hours' }]] as const) {
+    it(`a run Waldo started refuses ${tool} after a stranger's mail, even a link it read (${path})`, async () => {
+      const events = await turn([stub('read_thread', MAIL, true), stub(tool)], [READ_MAIL, call(tool, args, 'act')], waldoRun());
+      expect(ran).toEqual(['read_thread']);
+      expect(outcome(events[1]!)).toMatchObject({ ok: false, error_code: 'egress_denied' });
+    });
+    it(`the owner's own turn runs ${tool} after a stranger's mail (${path})`, async () => {
+      await turn([stub('read_thread', MAIL, true), stub(tool)], [READ_MAIL, call(tool, args, 'act')]);
+      expect(ran).toEqual(['read_thread', tool]);
+    });
+  }
+});

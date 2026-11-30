@@ -45,7 +45,8 @@ describe('a late answer to the owner\'s own message runs as that owner turn', ()
     const late = await run(LATE);
     expect(late.offered).toEqual(expect.arrayContaining(['remember', 'forget_memory', 'track_medication', 'search_history']));
     const job = await run(undefined);
-    for (const name of ['forget_memory', 'track_medication', 'search_history']) expect(job.offered).not.toContain(name);
+    for (const name of ['forget_memory', 'track_medication']) expect(job.offered).not.toContain(name);
+    expect(job.offered).toContain('search_history');
   });
 
   it('a plain job holding remember keeps only Waldo\'s own note, never the owner\'s words', async () => {

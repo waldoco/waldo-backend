@@ -39,7 +39,10 @@ const ARGS: Readonly<Record<string, unknown>> = {
   propose_standing_grant: { class: 'calendar.move_own_block', window: { from: '09:00', to: '12:00' }, weekdays: [1, 2, 3, 4, 5] },
   revoke_standing_grant: { class: 'calendar.move_own_block' },
 };
-const FORMERLY_OWNER_TURN_ONLY = [...toolsWhere((record) => record.ownerTurnOnly)].sort() as ToolName[];
+// The 23 tools only the owner's own turn held when B15 began; search_history has since become an ordinary read for every run.
+const FORMERLY_OWNER_TURN_ONLY = ['approve_shown', 'attach_file', 'connect_app', 'import_memories', 'list_medications', 'log_medication', 'owner_message_heard',
+  'pause_autonomy', 'propose_standing_grant', 'raise_approval', 'react_to_message', 'read_import', 'review_experiment', 'revoke_standing_grant', 'search_history',
+  'send_progress_note', 'set_experiment', 'set_quest', 'set_sleep_need', 'show_chart', 'show_health_chart', 'stop_medication', 'track_medication'] as ToolName[];
 const OWNER_WORD = [...toolsWhere((record) => record.ownerWord === true)].sort() as ToolName[];
 
 const ran: string[] = [];
@@ -73,6 +76,7 @@ const parsed = (event: ToolLoopEvent) => JSON.parse(event.output.split('\n[')[0]
 describe('one catalogue: a run Waldo starts reaches what only the owner\'s turn held', () => {
   it('names the 23 formerly owner-only tools and the 10 taken only from the owner\'s word', () => {
     expect(FORMERLY_OWNER_TURN_ONLY).toHaveLength(23);
+    expect([...toolsWhere((record) => record.ownerTurnOnly)].sort()).toEqual(FORMERLY_OWNER_TURN_ONLY.filter((tool) => tool !== 'search_history'));
     expect(OWNER_WORD).toEqual(['approve_shown', 'log_medication', 'propose_standing_grant', 'revoke_standing_grant', 'set_proactivity', 'set_schedule_preference', 'set_sleep_need',
       'set_standing_order', 'stop_medication', 'track_medication']);
     expect(Object.keys(ARGS).sort()).toEqual(FORMERLY_OWNER_TURN_ONLY);
