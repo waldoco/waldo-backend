@@ -43,8 +43,6 @@ export type FormCResult =
   | Readonly<{ state: 'unavailable'; algorithm_version: typeof FORM_C_ALGORITHM; reason: 'no_inputs' | 'stale_inputs' }>;
 
 const feelScore = (feel: Feel) => (feel - 1) * 25;
-// More movement than usual never lowers Form, and on its own never raises it (research 4.5); less lowers it.
-const movementScore = (z: number) => Math.min(50, higherIsBetter(z));
 
 export const formC = (input: FormCInput): FormCResult => {
   const stale = input.dataAgeHours !== null && input.dataAgeHours > FRESH_HOURS;
@@ -55,8 +53,10 @@ export const formC = (input: FormCInput): FormCResult => {
   const strainScore = input.strain && mean([lowerIsBetter(input.strain.heartRateZ), ...(input.strain.hrvZ === null ? [] : [higherIsBetter(input.strain.hrvZ)])]);
   if (measured && strainScore !== null) daytime.push({ score: strainScore, share: 1 });
   if (measured && input.daylightZ !== null) daytime.push({ score: higherIsBetter(input.daylightZ), share: 1 });
-  if (measured && input.movementZ !== null) daytime.push({ score: movementScore(input.movementZ), share: 1 });
   if (input.feel !== null) daytime.push({ score: feelScore(input.feel), share: input.debtBuilding ? 0.5 : 1 });
+  // Less movement than usual lowers Form. More never lowers it and on its own never raises it (research 4.5), so it is left
+  // out of the daytime mean, where a fixed 50 would drag a good day down; alone, it puts the level at usual.
+  if (measured && input.movementZ !== null && (input.movementZ < 0 || daytime.length === 0)) daytime.push({ score: Math.min(50, higherIsBetter(input.movementZ)), share: 1 });
   const weighted = (parts: readonly { score: number; share: number }[]) => parts.reduce((sum, part) => sum + part.score * part.share, 0) / parts.reduce((sum, part) => sum + part.share, 0);
 
   const levels = [
@@ -82,8 +82,9 @@ export const priorShape = (hoursAwake: number, debtBuilding: boolean): number =>
   const homeostatic = -0.5 * t;
   const circadian = 6 * Math.cos((2 * Math.PI * (t - 8)) / 24);
   const dip = -3 * Math.cos((2 * Math.PI * (t - 7.5)) / 12);
-  // Debt lowers the whole curve and steepens the fall: the SAFTE reservoir idea, as energy-windows.ts shortens peaks.
-  return inertia + homeostatic * (debtBuilding ? 1.5 : 1) + circadian + dip - (debtBuilding ? 5 : 0);
+  // Debt steepens the fall and (formForecast) narrows the windows, as energy-windows.ts shortens peaks. It does not lower the
+  // level: the forecast starts at the level measured now, which already carries the short nights, so a constant here cancels.
+  return inertia + homeostatic * (debtBuilding ? 1.5 : 1) + circadian + dip;
 };
 
 export type ForecastPoint = Readonly<{ at: number; score: number }>;

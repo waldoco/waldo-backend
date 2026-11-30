@@ -30,6 +30,16 @@ describe('form.v11 (design C)', () => {
   it('more movement than usual never lowers Form', () => {
     expect(scoreOf({ ...body, movementZ: 2 }).score).toBe(scoreOf(body).score);
   });
+  it('more movement than usual is neutral on a good day too: it never drags the daytime mean down (FORM_SPEC C9)', () => {
+    const good = { ...body, strain: { heartRateZ: -1, hrvZ: 1 }, daylightZ: 1, feel: 4 as const };
+    expect(scoreOf({ ...good, movementZ: 2 }).score).toBe(scoreOf({ ...good, movementZ: null }).score);
+    expect(scoreOf({ ...good, movementZ: -1.5 }).score).toBeLessThan(scoreOf({ ...good, movementZ: null }).score);
+    // Alone, it neither raises nor lowers: the level sits at usual.
+    expect(scoreOf({ ...body, recoveryParts: [], strain: null, daylightZ: null, movementZ: 1.5 }).score).toBe(50);
+  });
+  it('building debt changes the curve by its steeper fall alone, with no constant that cancels out of the forecast (FORM_SPEC C10)', () => {
+    for (const t of [0, 3, 8, 14]) expect(priorShape(t, true) - priorShape(t, false)).toBeCloseTo(-0.25 * t, 10);
+  });
   it('awake heart rate above usual after a run of meetings lowers Form', () => {
     expect(scoreOf({ ...body, strain: { heartRateZ: 1.5, hrvZ: -1 } }).score).toBeLessThan(scoreOf(body).score);
   });
