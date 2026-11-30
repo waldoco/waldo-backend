@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(25);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -41,6 +41,8 @@ select pg_temp.at('apple','steps_window','s1','2026-11-02',8,1000), pg_temp.at('
   pg_temp.at('apple','steps_window','s4','2026-11-09',8,4000);
 select is(pg_temp.q('{"metric":"steps_window"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-02','n',1,'mean',3000),jsonb_build_object('key','2026-11-03','n',1,'mean',1000),jsonb_build_object('key','2026-11-09','n',1,'mean',4000)),'a day sums its windows per source and takes the larger source, never both');
 select is(pg_temp.q('{"metric":"steps_window","grain":"week","stats":["mean","count"]}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-02','n',2,'mean',2000),jsonb_build_object('key','2026-11-09','n',1,'mean',4000)),'weeks bucket the day values');
+select is((select jsonb_build_array(b->'key', b->'n', round((b->>'mean')::numeric, 2)) from jsonb_array_elements(pg_temp.q('{"metric":"steps_window","grain":"month","stats":["mean","count"]}')->'buckets') b),jsonb_build_array('2026-11-01',3,2666.67),'months bucket the day values, keyed by the first of the month');
+select ok(pg_temp.q('{"metric":"steps_window","grain":"month","from":"1990-01-01","to":"2026-11-15"}') ? 'buckets','a month grain takes the whole history in one call');
 select is(pg_temp.q('{"metric":"steps_window","grain":"dow","stats":["median","p10","p90"]}')->'buckets'->0,jsonb_build_object('key','1','n',2,'median',3500,'p10',3100,'p90',3900),'day of week with median and percentiles');
 select is(pg_temp.q('{"metric":"steps_window","grain":"hour"}')->'buckets'->0,jsonb_build_object('key','8','n',4,'mean',2125),'the hour grain folds readings by local start hour');
 select is(round((pg_temp.q('{"metric":"steps_window","stats":["trend"]}')->'trend'->>'slope_per_day')::numeric,2),round((select regr_slope(v,x) from (values (3000.0,0.0),(1000.0,1.0),(4000.0,7.0)) t(v,x))::numeric,2),'the trend is the slope of day values per day');

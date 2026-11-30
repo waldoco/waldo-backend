@@ -27,7 +27,7 @@ describe('inbox views, people seed and event log', () => {
       inbox.append(mail(2, 'Bo <bo@example.com>', Date.parse('2026-11-29T09:05:00Z')));
       inbox.append({ dedupe_key: inboxDedupeKey.weather('pune', '2026-11-29T10'), occurred_at: Date.parse('2026-11-29T04:00:00Z'), body: { kind: 'weather', place: 'Pune', summary: 'Clear, warm', for_hour: '2026-11-29T10' } });
       inbox.append({ dedupe_key: 'loc:1', occurred_at: Date.parse('2026-11-28T20:00:00Z'), body: { kind: 'location', place: 'Gym', change: 'arrived' } });
-      const ana = personView(inbox, { emails: ['ana@example.com'], name: 'Ana Test' });
+      const ana = personView(inbox, { emails: ['ana@example.com'], names: ['Ana Test'] });
       expect([ana.contacts.length, ana.mail.map(f => f.body.kind === 'mail' && f.body.message_id)]).toEqual([2, ['m1']]);
       const day = deviceDay(inbox, '2026-11-29', 'Asia/Kolkata');
       expect([day.weather.length, day.places.length]).toEqual([1, 1]);

@@ -23,7 +23,7 @@ const day = (i: number, over: Partial<DayRecord> = {}): DayRecord => {
     overnightHrv: [{ value: USUAL.overnight + wobble(i, 6), method: 'rmssd' }],
     restingHeartRate: [{ value: USUAL.resting + wobble(i, 2), method: 'provider_resting_daily' }],
     hourly: hourly(d, i), workouts: [],
-    demand: { meetingMinutes: 240 + wobble(i, 40), messageCount: 30 + wobble(i, 5), openTaskMinutes: 120 + wobble(i, 20), physicalLoad: 100 + wobble(i, 10) },
+    demand: { meetingMinutes: 240 + wobble(i, 40), mailMinutes: 30 + wobble(i, 5), openTaskMinutes: 120 + wobble(i, 20), physicalLoad: 100 + wobble(i, 10) },
     vitals: { breathingRate: USUAL.breathing + wobble(i, 0.6), bloodOxygen: USUAL.oxygen + wobble(i, 1), awakeMinutes: USUAL.awake + wobble(i, 8), walkingHeartRate: USUAL.walking + wobble(i, 3), wristTemperature: [{ value: USUAL.temperature + wobble(i, 0.3), method: 'absolute' }] },
     ...over,
   };
@@ -39,7 +39,7 @@ export const goldenScoreInputs = (): Readonly<Record<string, DailyScoresInput>> 
   first_day_only: input(run(1), { sleepNeedMinutes: null }),
   missing_target_sleep: input(run(21, i => (i === 0 ? { sleep: null } : {}))),
   sdnn_only: input(run(20, i => ({ overnightHrv: [{ value: 40 + wobble(i, 5), method: 'sdnn' }], hourly: hourly(addDays(TARGET, -i), i, 'sdnn') }))),
-  no_calendar: input(run(20, () => ({ demand: { meetingMinutes: null, messageCount: null, openTaskMinutes: null, physicalLoad: null } }))),
+  no_calendar: input(run(20, () => ({ demand: { meetingMinutes: null, mailMinutes: null, openTaskMinutes: null, physicalLoad: null } }))),
   two_nights_missing: input(run(21).filter((_, i) => i !== 3 && i !== 8)),
   short_sleeper: input(run(30, i => ({ sleep: { startAt: `${addDays(addDays(TARGET, -i), -1)}T23:00:00.000Z`, endAt: `${addDays(TARGET, -i)}T05:00:00.000Z`, asleepMinutes: 360 + wobble(i, 10), midpointMinute: 120 } })), { sleepNeedMinutes: null }),
   no_access: input(run(21), { access: 'consent_required' }),

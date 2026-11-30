@@ -38,13 +38,34 @@ export type FormCInput = Readonly<{
 
 export type FormBasis = 'measured' | 'measured_and_told' | 'from_what_you_told_me';
 export type FormCResult =
-  | Readonly<{ state: 'available'; algorithm_version: typeof FORM_C_ALGORITHM; score: number; zone: FormZone; basis: FormBasis; confidence: 'high' | 'medium' | 'low';
+  | Readonly<{ state: 'available'; algorithm_version: typeof FORM_C_ALGORITHM; score: number; zone: FormZone; basis: FormBasis; confidence: ConfidenceWord; coverage: number;
       notes: readonly ('feels_fine_carrying_debt' | 'session_done_response_not_learned')[] }>
   | Readonly<{ state: 'unavailable'; algorithm_version: typeof FORM_C_ALGORITHM; reason: 'no_inputs' | 'stale_inputs' }>;
 
 const feelScore = (feel: Feel) => (feel - 1) * 25;
-// More movement than usual never lowers Form, and on its own never raises it (research 4.5); less lowers it.
-const movementScore = (z: number) => Math.min(50, higherIsBetter(z));
+
+// Form's one confidence (owner ruling: a word with reasons on every Form result). How much of Form was measured: the night and
+// the daytime heart both, one of them, or only what the owner said. The row keeps it times its source's confidence, and every
+// reader (the model, the app, the Form screen) turns that number into the word with confidenceBand, so all say the same.
+export const formCoverage = (input: Pick<FormCInput, 'recoveryParts' | 'strain'>, measured: boolean): number =>
+  !measured ? 0.3 : input.recoveryParts.length && input.strain ? 1 : input.recoveryParts.length || input.strain ? 0.6 : 0.4;
+export type ConfidenceWord = 'high' | 'medium' | 'low';
+export const confidenceBand = (confidence: number | null): ConfidenceWord => confidence === null ? 'low' : confidence >= 0.66 ? 'high' : confidence >= 0.33 ? 'medium' : 'low';
+// Why Form is no surer, from what the stored pillar names: the signals it used, how settled its baseline is, its source.
+export const FORM_CONFIDENCE_REASONS = ['night_not_measured', 'daytime_heart_not_measured', 'only_what_you_told_me', 'baseline_still_forming', 'source_less_certain'] as const;
+export type FormConfidenceReason = (typeof FORM_CONFIDENCE_REASONS)[number];
+const NIGHT_SIGNALS = ['sleep', 'hrv', 'resting_heart_rate'];
+// sourceConfidence is null where the reader cannot tell the source (a stored row keeps the product only).
+export const formConfidenceReasons = (pillar: Readonly<{ signals: readonly string[]; baselineState: string | null; sourceConfidence: number | null }>): FormConfidenceReason[] => {
+  const night = pillar.signals.some(signal => NIGHT_SIGNALS.includes(signal)), day = pillar.signals.includes('stress');
+  return [
+    ...(!night && !day && pillar.signals.length === 0 ? ['only_what_you_told_me' as const] : []),
+    ...(night ? [] : ['night_not_measured' as const]),
+    ...(day ? [] : ['daytime_heart_not_measured' as const]),
+    ...(pillar.baselineState === 'provisional' ? ['baseline_still_forming' as const] : []),
+    ...(pillar.sourceConfidence !== null && pillar.sourceConfidence < 1 ? ['source_less_certain' as const] : []),
+  ];
+};
 
 export const formC = (input: FormCInput): FormCResult => {
   const stale = input.dataAgeHours !== null && input.dataAgeHours > FRESH_HOURS;
@@ -55,8 +76,10 @@ export const formC = (input: FormCInput): FormCResult => {
   const strainScore = input.strain && mean([lowerIsBetter(input.strain.heartRateZ), ...(input.strain.hrvZ === null ? [] : [higherIsBetter(input.strain.hrvZ)])]);
   if (measured && strainScore !== null) daytime.push({ score: strainScore, share: 1 });
   if (measured && input.daylightZ !== null) daytime.push({ score: higherIsBetter(input.daylightZ), share: 1 });
-  if (measured && input.movementZ !== null) daytime.push({ score: movementScore(input.movementZ), share: 1 });
   if (input.feel !== null) daytime.push({ score: feelScore(input.feel), share: input.debtBuilding ? 0.5 : 1 });
+  // Less movement than usual lowers Form. More never lowers it and on its own never raises it (research 4.5), so it is left
+  // out of the mean, where a fixed 50 would drag a good day or a good night down; with nothing else measured, the level is usual.
+  if (measured && input.movementZ !== null && (input.movementZ < 0 || (daytime.length === 0 && input.recoveryParts.length === 0))) daytime.push({ score: Math.min(50, higherIsBetter(input.movementZ)), share: 1 });
   const weighted = (parts: readonly { score: number; share: number }[]) => parts.reduce((sum, part) => sum + part.score * part.share, 0) / parts.reduce((sum, part) => sum + part.share, 0);
 
   const levels = [
@@ -65,12 +88,13 @@ export const formC = (input: FormCInput): FormCResult => {
   ];
   const score = Math.round(clampScore(mean(levels)));
   const basis: FormBasis = !measured ? 'from_what_you_told_me' : input.feel === null ? 'measured' : 'measured_and_told';
-  const confidence = !measured ? 'low' : input.recoveryParts.length && input.strain ? 'high' : 'medium';
+  const coverage = formCoverage(input, measured);
+  const confidence = confidenceBand(coverage);
   const notes = [
     ...(input.debtBuilding && input.feel !== null && input.feel >= 4 ? ['feels_fine_carrying_debt' as const] : []),
     ...(input.workoutDone ? ['session_done_response_not_learned' as const] : []),
   ];
-  return { state: 'available', algorithm_version: FORM_C_ALGORITHM, score, zone: formZone(score), basis, confidence, notes };
+  return { state: 'available', algorithm_version: FORM_C_ALGORITHM, score, zone: formZone(score), basis, confidence, coverage, notes };
 };
 
 // The group-level shape of a waking day in score points, by hours since waking: alertness as the circadian process less
@@ -82,8 +106,9 @@ export const priorShape = (hoursAwake: number, debtBuilding: boolean): number =>
   const homeostatic = -0.5 * t;
   const circadian = 6 * Math.cos((2 * Math.PI * (t - 8)) / 24);
   const dip = -3 * Math.cos((2 * Math.PI * (t - 7.5)) / 12);
-  // Debt lowers the whole curve and steepens the fall: the SAFTE reservoir idea, as energy-windows.ts shortens peaks.
-  return inertia + homeostatic * (debtBuilding ? 1.5 : 1) + circadian + dip - (debtBuilding ? 5 : 0);
+  // Debt steepens the fall and (formForecast) narrows the windows, as energy-windows.ts shortens peaks. It does not lower the
+  // level: the forecast starts at the level measured now, which already carries the short nights, so a constant here cancels.
+  return inertia + homeostatic * (debtBuilding ? 1.5 : 1) + circadian + dip;
 };
 
 export type ForecastPoint = Readonly<{ at: number; score: number }>;

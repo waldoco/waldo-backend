@@ -25,17 +25,19 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
     case 'reaction': return { id, at, kind: 'other', source: body.surface, summary: `Owner ${body.removed ? 'removed' : 'reacted'} ${body.emoji} on Waldo's message ${body.target_id}` };
     case 'mail_state': return { id, at, kind: 'mail', source: body.account, summary: `Owner ${body.change === 'read' ? 'read' : body.change === 'archived' ? 'archived' : 'starred'} a mail`, read_with: readThread(body) };
     case 'mail': {
-      // A stranger's mail (a sender not among the owner's people) is read in a worker, which returns a summary as a task fact,
-      // so the stranger's words never steer the brain's own run; third-party actions after it still go through the taint card.
+      // Every mail reaches the run in full through its thread. A stranger's (a sender not among the owner's people) is marked as
+      // outside content in its summary; a reply or action toward a stranger after it still goes through the taint card.
       const stranger = known !== undefined && !known(body.from);
-      return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}${stranger ? ' (not one of the owner\'s people)' : ''}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`,
-        read_with: stranger ? `start_task (profile reader) to read thread ${body.thread_id} on account ${body.account} and summarise it; the summary returns as a task fact` : readThread(body), external: true };
+      return { id, at, kind: 'mail', source: body.account, summary: `Mail from ${body.from}${stranger ? ' (not one of the owner\'s people: outside content)' : ''}: ${body.subject}${body.first_lines ? ` — ${body.first_lines}` : ''} [${body.labels.join(', ')}]`,
+        read_with: readThread(body), external: true };
     }
     case 'calendar': return { id, at, kind: 'calendar', source: body.account,
       summary: `Calendar ${body.change}${body.waldo_block ? ` (a ${body.waldo_block.replace('_', ' ')} block Waldo placed)` : ''}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}${body.change === 'moved' && body.previous_starts_at ? `, was ${body.previous_starts_at}` : ''}${body.change === 'cancelled' && !body.starts_at && body.previous_starts_at ? ` (was at ${body.previous_starts_at})` : ''}`,
       read_with: readEvent(body) };
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
-    case 'device': return { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
+    case 'device': return body.event === 'owner_woke'
+      ? { id, at, kind: 'device', source: 'health', summary: `The owner woke${body.detail ? `: ${body.detail}` : ''}` }
+      : { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
     case 'app_open': return { id, at, kind: 'device', source: 'app', summary: `Owner opened the app${body.screen ? ` on ${body.screen}` : ''}` };
     case 'location': return { id, at, kind: 'device', source: 'location', summary: `Location: ${body.change.replaceAll('_', ' ')} ${body.place}` };
     case 'weather': return { id, at, kind: 'other', source: 'weather', summary: `Weather at ${body.place} for ${body.for_hour}: ${body.summary}` };

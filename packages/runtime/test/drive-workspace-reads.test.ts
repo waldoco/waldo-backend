@@ -52,12 +52,12 @@ it('recent files and single-file reads include shared drives',async()=>{
  expect(get!.searchParams.get('supportsAllDrives')).toBe('true');
 });
 
-it('the read_drive tool hands Sheet CSV to the model and says it is the first sheet',async()=>{
+it('the read_drive tool reads a Sheet whole, every sheet, and an older connector still hands its CSV',async()=>{
  const file={id,name:'Budget',mimeType:'application/vnd.google-apps.spreadsheet',modifiedTime:at,webViewLink:null,size:null};
  const account={connection_id:'selected',email:null};
  const result={file,text:'Month,Spend\nJan,120\n',contentMimeType:'text/csv' as const,version:'4',truncated:false,returnedBytes:20,observedAt:at};
  const h=readDriveHandler({client:async()=>({account,driveReadFileContent:async()=>result}) as unknown as GoogleClient},true,true);
- expect(h.description).toContain('first sheet');
+ expect(h.description).toContain('every sheet');
  const ctx={authenticatedUserId:'owner',turnId:'t',trigger:'user_message' as const,session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise};
  const out=await h.handle(readDriveArgsSchema.parse({action:'content',file_id:id,connection_id:'selected',expected_modified_time:at}),ctx as never);
  expect(out).toMatchObject({ok:true,data:{contentMimeType:'text/csv',text:'Month,Spend\nJan,120\n'}});

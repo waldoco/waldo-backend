@@ -62,7 +62,7 @@ describe('live sync', () => {
     client.accept();
     const message = JSON.parse(await hello);
     expect(message.type).toBe('hello');
-    expect(message.handshake.contracts.find((c: { contract: string }) => c.contract === 'health')).toMatchObject({ state: 'behind', app: 5, server: 15 });
+    expect(message.handshake.contracts.find((c: { contract: string }) => c.contract === 'health')).toMatchObject({ state: 'behind', app: 5, server: 16 });
   });
   it('fact age counts from when the source observed it, else from the sync', () => {
     expect(factAge(T - 60_000, T - 1_000, T)).toEqual({ observed_at: T - 60_000, synced_at: T - 1_000, age_ms: 60_000 });

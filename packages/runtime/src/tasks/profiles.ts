@@ -17,10 +17,16 @@ export const LOOKUP_ORIGIN = `${MACHINE_ORIGIN}owner_lookup`;
 // out and no other private read. Their outputs are never kept in its checkpoint (brain.ts keptTurn).
 export const HEALTH_INTAKE_READER: readonly ToolName[] = ['query_health', 'get_health_baselines'];
 export const HEALTH_INTAKE_ORIGIN = `${MACHINE_ORIGIN}health_intake`;
-// The weekly review's worker (memory/weekly-review.ts): what Waldo knows, read with read_memory, and nothing else; its week's
-// data rides in its brief.
-export const WEEKLY_REVIEW_READER: readonly ToolName[] = ['read_memory', 'read_tool_output'];
+// The memory workers' reader (owner ruling, 30 November 2026): the weekly review, the nightly passes and the constellation
+// join read what Waldo knows and check it against the sources (mail with its files, both calendars, health under the owner's
+// consent) before they strengthen or retire a claim. No write, send, approve or way out: what they learn comes back as a
+// proposal the brain applies. Health outputs are never kept in a checkpoint (brain.ts keptTurn).
+export const MEMORY_READER: readonly ToolName[] = [
+  'read_memory', 'read_tool_output', 'get_communication', 'search_communication', 'read_thread', 'read_mail_attachment',
+  'query_calendar', 'query_phone_calendar', 'query_health', 'get_health_baselines',
+];
 export const WEEKLY_REVIEW_ORIGIN = `${MACHINE_ORIGIN}weekly_review`;
+// The weekly review's worker (memory/weekly-review.ts); its week is in its brief.
 // The join's worker (memory/constellation-join.ts) reads the same way: its spots are in its brief at each attempt.
 export const CONSTELLATION_JOIN_ORIGIN = `${MACHINE_ORIGIN}constellation_join`;
 // So does the nightly memory pass (memory/memory-pass.ts): the day's turns are in its brief at each attempt.
@@ -55,7 +61,7 @@ export const outsideInstructions = (row: Pick<JobRow, 'brief_json' | 'checkpoint
 export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' | 'checkpoint_json'>): readonly ToolName[] => {
   if (row.origin === LOOKUP_ORIGIN) return LOOKUP_READER;
   if (row.origin === HEALTH_INTAKE_ORIGIN) return HEALTH_INTAKE_READER;
-  if (row.origin === WEEKLY_REVIEW_ORIGIN || row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return WEEKLY_REVIEW_READER;
+  if (row.origin === WEEKLY_REVIEW_ORIGIN || row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return MEMORY_READER;
   if (isMachine(row)) return MACHINE_READER;
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;

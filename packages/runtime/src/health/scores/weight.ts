@@ -6,7 +6,7 @@ import { partRows, PART_ORDER } from './parts';
 import type { Absent, DayRecord, DemandInputs, UsedSignal, WeightResult } from './types';
 
 const FIELDS = [
-  ['calendar', 'meetingMinutes', 0.35], ['tasks', 'openTaskMinutes', 0.3], ['messages', 'messageCount', 0.15],
+  ['calendar', 'meetingMinutes', 0.35], ['tasks', 'openTaskMinutes', 0.3], ['messages', 'mailMinutes', 0.15],
 ] as const satisfies readonly (readonly [UsedSignal, keyof DemandInputs, number])[];
 const PHYSICAL_LOAD_SHARE = 0.2;
 

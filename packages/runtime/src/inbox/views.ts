@@ -1,5 +1,6 @@
 import type { InboxFact } from '@waldo/contracts';
 import type { InboxPort, UnreadableFact } from './store';
+import { fromAddress } from '../memory/people';
 
 // Deep reads the model can call mid-run (owner, 29 Nov: "tools deep enough"). Pure reads over the inbox; the catalogue
 // registers them. Every one pages rather than truncating, and says what it could not read.
@@ -34,22 +35,26 @@ const scanAll = (inbox: InboxPort, keep: (fact: InboxFact) => boolean, max: numb
   return out.slice(-max);
 };
 
-// One joined view of a person: their contact entries and the mail facts from or naming any of their addresses, newest last.
-export const personView = (inbox: InboxPort, person: Readonly<{ emails: readonly string[]; name?: string }>, max = 50) => {
-  const emails = person.emails.map(email => email.toLowerCase()).filter(Boolean);
-  const name = person.name?.toLowerCase().trim();
-  const matches = (text: string) => emails.some(email => text.toLowerCase().includes(email)) || (!!name && name.length > 2 && text.toLowerCase().includes(name));
+// One joined view of a person, newest last: their contact entries (by address or their exact name), mail sent from one of
+// their addresses (the sender's address, compared whole), and calendar events whose title names them as a whole word. A title
+// is only a mention, so each event says matched_by name_in_title and the model judges whether it is this person.
+const words = (text: string): string => ` ${text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()} `;
+export const personView = (inbox: InboxPort, person: Readonly<{ emails: readonly string[]; names?: readonly string[] }>, max = 50) => {
+  const emails = new Set(person.emails.map(email => email.trim().toLowerCase()).filter(Boolean));
+  const names = (person.names ?? []).map(name => name.trim()).filter(Boolean);
+  const exact = new Set(names.map(name => name.toLowerCase()));
+  const named = (title: string) => names.some(name => words(title).includes(words(name)));
   const facts = scanAll(inbox, fact => {
     const body = fact.body;
-    if (body.kind === 'contact') return (body.emails ?? []).some(email => emails.includes(email.toLowerCase())) || (!!name && body.display_name.toLowerCase() === name);
-    if (body.kind === 'mail') return matches(body.from);
-    if (body.kind === 'calendar') return !!name && body.title.toLowerCase().includes(name);
+    if (body.kind === 'contact') return (body.emails ?? []).some(email => emails.has(email.toLowerCase())) || exact.has(body.display_name.trim().toLowerCase());
+    if (body.kind === 'mail') { const from = fromAddress(body.from); return from !== null && emails.has(from); }
+    if (body.kind === 'calendar') return named(body.title);
     return false;
   }, max * 3);
   return {
     contacts: facts.filter(fact => fact.body.kind === 'contact'),
     mail: facts.filter(fact => fact.body.kind === 'mail').slice(-max),
-    calendar: facts.filter(fact => fact.body.kind === 'calendar').slice(-max),
+    calendar: facts.filter(fact => fact.body.kind === 'calendar').slice(-max).map(fact => ({ fact, matched_by: 'name_in_title' as const })),
   };
 };
 

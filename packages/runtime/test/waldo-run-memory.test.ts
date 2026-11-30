@@ -33,12 +33,10 @@ describe('remember in a run Waldo started', () => {
     });
   });
 
-  it('keeps what it read from outside content only as a note learned from outside content, where those are kept', async () => {
+  it('keeps what it read from outside content only as a note learned from outside content', async () => {
     await withSql('waldo-run-outside', async (sql) => {
       const plain = claimStore(sql);
-      expect(await rememberIn(sql, plain).handle(NOTE as never, runCtx({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: false });
-      const outside = withOutsideNotes(plain);
-      expect(await rememberIn(sql, outside).handle(NOTE as never, runCtx({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: true, data: { source: 'outside' } });
+      expect(await rememberIn(sql, plain).handle(NOTE as never, runCtx({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: true, data: { source: 'outside' } });
       expect(plain.allClaims().map((claim) => claim.origin)).toEqual(['untrusted']);
     });
   });
@@ -147,15 +145,9 @@ describe('a Brief over the owner\'s calendar', () => {
     return { offered: (asked[0]!.tools ?? []).map((tool) => tool.name), answer: JSON.stringify(asked.at(-1)), claims: store.allClaims() };
   });
 
-  it('is offered remember, but keeps nothing while notes learned from outside content are off', async () => {
-    const { offered, answer, claims } = await brief('brief-outside-off', false);
+  it('is offered remember, and keeps the note as learned from outside content', async () => {
+    const { offered, claims } = await brief('brief-outside', false);
     expect(offered).toContain('remember');
-    expect(answer).toContain('keeps no note from it');
-    expect(claims).toEqual([]);
-  });
-
-  it('keeps the note as learned from outside content where those notes are on', async () => {
-    const { claims } = await brief('brief-outside-on', true);
     expect(claims.map((claim) => claim.origin)).toEqual(['untrusted']);
   });
 
@@ -164,9 +156,8 @@ describe('a Brief over the owner\'s calendar', () => {
     expect(claims.map((claim) => claim.origin)).toEqual(['agent']);
   });
 
-  it('of the owner\'s own text is outside once it reads a mail: it keeps no note while those notes are off', async () => {
-    const { answer, claims } = await brief('brief-own-text-reads-mail', false, true, true);
-    expect(answer).toContain('keeps no note from it');
-    expect(claims).toEqual([]);
+  it('of the owner\'s own text is outside once it reads a mail: its note is kept as learned from outside content', async () => {
+    const { claims } = await brief('brief-own-text-reads-mail', false, true, true);
+    expect(claims.map((claim) => claim.origin)).toEqual(['untrusted']);
   });
 });
