@@ -16,9 +16,9 @@ export const APP_PRIVACY_NOTICE_VERSION_V1 = 1;
 export const APP_TERMS_URL_V1 = 'https://www.heywaldo.in/terms';
 export const APP_PRIVACY_NOTICE_URL_V1 = 'https://www.heywaldo.in/privacy';
 export const APP_ONBOARDING_MAX_REQUEST_BYTES_V1 = 4096;
-// The setup answers carry up to eight answers in the owner's own words, so their route takes more: the longest valid body,
+// The setup answers carry up to nine answers in the owner's own words, so their route takes more: the longest valid body,
 // in characters JSON spells out as six bytes each, fits.
-export const APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1 = 16384;
+export const APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1 = 32768;
 
 const epoch = z.int().nonnegative();
 const count = z.int().nonnegative();
@@ -222,9 +222,12 @@ export const appFindingResultV1Schema = z.strictObject({
 // it is by when there is one (a race, an event). Waldo keeps it as one of the owner's quests, so every turn, the Brief and the
 // quests list read it from there; held.goal says whether that quest is open. null clears it (the quest is closed). A build below
 // revision 5 is refused goal as invalid_request and does not find it in held. Naming 5 turns on 4 and 3 with it.
+// Onboarding revision 6 (`onboarding=6`) adds meals: how the owner tracks what they eat, if they do, in their own words, kept as
+// their own fact as they wrote it. A build below revision 6 is refused meals as invalid_request and does not find it in held.
 export const APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 = 2;
 export const APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 = 4;
 export const APP_ONBOARDING_SETUP_GOAL_REVISION_V1 = 5;
+export const APP_ONBOARDING_SETUP_MEALS_REVISION_V1 = 6;
 export const APP_SETUP_OWN_WORDS_MAX_V1 = 280;
 export const appSetupDayShapeV1Schema = z.enum(['meetings', 'focus', 'fixed', 'varies']);
 export const appSetupSlipV1Schema = z.enum(['replies', 'overlaps', 'promises', 'breaks', 'evenings']);
@@ -253,7 +256,7 @@ const pickedOnce = <Choice extends z.ZodEnum>(choice: Choice) =>
 const picks = <Choice extends z.ZodEnum>(choice: Choice) => z.strictObject({ picked: pickedOnce(choice), own_words: ownWords });
 const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(day => { const at = Date.parse(`${day}T00:00:00Z`); return Number.isFinite(at) && new Date(at).toISOString().startsWith(day); }, 'a real calendar day');
 export const appSetupGoalV1Schema = z.strictObject({ own_words: ownWords.min(1), by: calendarDay.nullable() });
-const SETUP_ANSWERS = ['name', 'day', 'slips', 'wearable', 'matters', 'spots', 'protect', 'rope', 'season', 'low', 'train', 'goal'] as const;
+const SETUP_ANSWERS = ['name', 'day', 'slips', 'wearable', 'matters', 'spots', 'protect', 'rope', 'season', 'low', 'train', 'goal', 'meals'] as const;
 export const appSetupAnswersRequestV1Schema = z.strictObject({
   request_id: requestId,
   name: z.string().trim().min(1).max(80).nullable().optional(),
@@ -268,6 +271,7 @@ export const appSetupAnswersRequestV1Schema = z.strictObject({
   low: picks(appSetupLowV1Schema).nullable().optional(),
   train: picks(appSetupTrainV1Schema).nullable().optional(),
   goal: appSetupGoalV1Schema.nullable().optional(),
+  meals: z.strictObject({ own_words: ownWords.min(1) }).nullable().optional(),
 }).refine(request => SETUP_ANSWERS.some(answer => request[answer] !== undefined), 'name at least one answer');
 // Whether a build reading `revision` may send this request: below revision 2 it names none of the later answers; below revision 4
 // it names no training: not the matter, not its spots, not train.
@@ -280,29 +284,32 @@ const namesTraining = (request: AppSetupAnswersRequestV1): boolean =>
 export const appSetupAnswersFitRevision = (request: AppSetupAnswersRequestV1, revision: number): boolean =>
   (revision >= APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 || APP_SETUP_ANSWERS_REVISION_TWO_V1.every(answer => request[answer] === undefined))
   && (revision >= APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 || !namesTraining(request))
-  && (revision >= APP_ONBOARDING_SETUP_GOAL_REVISION_V1 || request.goal === undefined);
+  && (revision >= APP_ONBOARDING_SETUP_GOAL_REVISION_V1 || request.goal === undefined)
+  && (revision >= APP_ONBOARDING_SETUP_MEALS_REVISION_V1 || request.meals === undefined);
 // held says, for each answer, whether Waldo holds it as an owner fact now, read back after the write. The revision 2 answers
 // are present exactly for a build that declares it, and train exactly for a build that declares revision 4, except in a replay
 // of an answer recorded before them.
 const revisionTwoHeld = { matters: z.boolean(), spots: z.boolean(), protect: z.boolean(), rope: z.boolean(), season: z.boolean(), low: z.boolean() };
 const trainingHeld = { train: z.boolean() };
 const goalHeld = { goal: z.boolean() };
+const mealsHeld = { meals: z.boolean() };
 export const appSetupAnswersResultV1Schema = z.strictObject({
   request_id: requestId,
   held: z.strictObject({
     name: z.boolean(), day: z.boolean(), slips: z.boolean(), wearable: z.boolean(),
     ...z.strictObject(revisionTwoHeld).partial().shape, ...z.strictObject(trainingHeld).partial().shape, ...z.strictObject(goalHeld).partial().shape,
+    ...z.strictObject(mealsHeld).partial().shape,
   }),
   replayed: z.boolean(),
 });
 // A result as a build reading `revision` parses it: below revision 2, held names the first four answers only; below revision 4,
-// it leaves train out; below revision 5, goal.
+// it leaves train out; below revision 5, goal; below revision 6, meals.
 export const appSetupAnswersResultAtRevision = (result: AppSetupAnswersResultV1, revision: number): AppSetupAnswersResultV1 => {
-  if (revision < APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 && Object.keys(result.held).some(key => Object.hasOwn(revisionTwoHeld, key) || Object.hasOwn(trainingHeld, key) || Object.hasOwn(goalHeld, key))) {
+  if (revision < APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 && Object.keys(result.held).some(key => Object.hasOwn(revisionTwoHeld, key) || Object.hasOwn(trainingHeld, key) || Object.hasOwn(goalHeld, key) || Object.hasOwn(mealsHeld, key))) {
     const { name, day, slips, wearable } = result.held;
     return { ...result, held: { name, day, slips, wearable } };
   }
-  const leftOut = [...(revision < APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 ? ['train'] : []), ...(revision < APP_ONBOARDING_SETUP_GOAL_REVISION_V1 ? ['goal'] : [])]
+  const leftOut = [...(revision < APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 ? ['train'] : []), ...(revision < APP_ONBOARDING_SETUP_GOAL_REVISION_V1 ? ['goal'] : []), ...(revision < APP_ONBOARDING_SETUP_MEALS_REVISION_V1 ? ['meals'] : [])]
     .filter(key => Object.hasOwn(result.held, key));
   if (!leftOut.length) return result;
   return { ...result, held: Object.fromEntries(Object.entries(result.held).filter(([key]) => !leftOut.includes(key))) as AppSetupAnswersResultV1['held'] };

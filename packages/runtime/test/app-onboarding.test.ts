@@ -1149,3 +1149,20 @@ describe('answers one at a time (onboarding revision 6)', () => {
     }, { summarise, loops: { open: () => ({ id: 'l1' }) as never }, followUps: () => { starts.push(worker!.start()); } });
   });
 });
+
+describe('the meals answer (onboarding revision 6)', () => {
+  it('is kept as the owner\'s own words, refused below revision 6, and cleared with null', () => owner(async ({ storage, send, act }) => {
+    await act({ action: 'start' }); await act(agree);
+    const said = 'I log lunch in an app, nothing else';
+    const early = await send('/app/v1/onboarding/answers', { request_id: 'meals-answer-0', meals: { own_words: said } }, 'POST', 'approvals=4,onboarding=5');
+    expect(early.status).toBe(400);
+    const kept = await send('/app/v1/onboarding/answers', { request_id: 'meals-answer-1', meals: { own_words: said } }, 'POST', 'approvals=4,onboarding=6');
+    expect(await kept.json()).toMatchObject({ held: { meals: true } });
+    const facts = () => claimStore(storage.sql).claims().filter(claim => claim.source_ref === 'owner, first run: meals').map(claim => claim.text);
+    expect(facts()).toHaveLength(1);
+    expect(facts()[0]).toContain(`"${said}"`);
+    const cleared = await send('/app/v1/onboarding/answers', { request_id: 'meals-answer-2', meals: null }, 'POST', 'approvals=4,onboarding=6');
+    expect(await cleared.json()).toMatchObject({ held: { meals: false } });
+    expect(facts()).toEqual([]);
+  }));
+});

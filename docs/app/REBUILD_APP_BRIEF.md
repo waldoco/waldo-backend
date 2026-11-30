@@ -80,6 +80,7 @@ Health is core to Waldo (owner ruling, 29 Nov). The onboarding steps, in order:
 
    Each row shows its state and counts, never content.
 3. The core set, asked in a fixed order: the goal first, then what they want help with, their work rhythm, their training (only if picked) and what breaks a day. Drop the separate setup "day" questions; Waldo's follow-ups under work rhythm cover them. The backend still accepts `day`, which is the work-rhythm answer.
+   - **Meals** (revision 6): `meals: { own_words }` on the answers route, how the owner tracks what they eat, kept as they wrote it. `null` clears it; `held.meals` reports it. A build below revision 6 is refused it.
    - **Send each answer as it is given:** one `POST /app/v1/onboarding/answers` per answer, carrying only that field. A partial request is valid. Each answer goes into what Waldo knows (the owner's profile) when the request returns, and starts Waldo's look at it. Batching answers to the end loses the follow-ups.
    - **Not on the app's main branch yet:** main calls none of `POST /app/v1/onboarding/summary`, `POST /app/v1/onboarding/summary/questions` or `GET /app/v1/onboarding/follow-ups` (with the way-out). These are revision 6, still to build in the app.
    - The summary and the follow-ups never ask the same thing twice: each is written knowing every question setup already asked and what the owner said to it.

@@ -429,13 +429,29 @@ describe('setup answers, onboarding revision 5: the goal', () => {
     expect(appSetupAnswersResultAtRevision(result, 1)).toEqual({ ...result, held: { name: true, day: false, slips: false, wearable: true } });
     for (const revision of [5, 6]) expect(appSetupAnswersResultAtRevision(result, revision)).toBe(result);
   });
-  it('fits the longest answers, the goal among them, under the answers route cap', () => {
+  it('meals (revision 6): the owner\'s own words, set, cleared with null, and named only by a build that declares 6', () => {
+    const meals = { request_id: 'setup-answers-06', meals: { own_words: 'I log lunch in an app, nothing else' } };
+    accepted(appSetupAnswersRequestV1Schema, [meals, { request_id: 'setup-answers-06', meals: null }]);
+    rejected(appSetupAnswersRequestV1Schema, [{ ...meals, meals: { own_words: '' } }, { ...meals, meals: { own_words: '   ' } }, { ...meals, meals: { own_words: 'x'.repeat(281) } },
+      { ...meals, meals: 'I log lunch' }, { ...meals, meals: { own_words: 'I log lunch', picked: [] } }]);
+    const parsed = appSetupAnswersRequestV1Schema.parse(meals);
+    for (const revision of [1, 2, 3, 4, 5]) expect([revision, appSetupAnswersFitRevision(parsed, revision)]).toEqual([revision, false]);
+    expect(appSetupAnswersFitRevision(parsed, 6)).toBe(true);
+    const held = { name: true, day: false, slips: false, wearable: true, matters: true, spots: true, protect: false, rope: true, season: true, low: false, train: true, goal: true, meals: true };
+    const result = { request_id: 'setup-answers-06', held, replayed: false };
+    accepted(appSetupAnswersResultV1Schema, [result]);
+    rejected(appSetupAnswersResultV1Schema, [{ ...result, held: { ...held, meals: 'yes' } }]);
+    const { meals: _meals, ...five } = held;
+    expect(appSetupAnswersResultAtRevision(result, 5)).toEqual({ ...result, held: five });
+    expect(appSetupAnswersResultAtRevision(result, 6)).toBe(result);
+  });
+  it('fits the longest answers, the goal and meals among them, under the answers route cap', () => {
     const words = '\u0001'.repeat(280), longest = {
       request_id: 'x'.repeat(80), name: `a${'\u0001'.repeat(79)}`, day: { shape: 'varies', own_words: words }, slips: { picked: ['replies', 'overlaps', 'promises', 'breaks', 'evenings'], own_words: words },
       wearable: 'garmin', matters: { picked: ['sleep', 'energy', 'stress', 'schedule', 'mail', 'promises', 'training'], own_words: words }, spots: appSetupSpotV1Schema.options,
       protect: { picked: ['workouts', 'family', 'meals', 'mornings', 'focus'], own_words: words }, rope: 'suggest', season: { choice: 'none', own_words: words },
       low: { picked: ['focus', 'patience', 'sleep', 'push', 'cancel'], own_words: words }, train: { picked: ['early', 'lunch', 'evening', 'weekend', 'gap'], own_words: words },
-      goal: { own_words: words, by: '2027-03-14' },
+      goal: { own_words: words, by: '2027-03-14' }, meals: { own_words: words },
     };
     accepted(appSetupAnswersRequestV1Schema, [longest]);
     expect(appJsonWireBytes(longest)).toBeLessThanOrEqual(APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1);

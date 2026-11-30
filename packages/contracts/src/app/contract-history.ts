@@ -53,7 +53,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     3: 'Each listed consent carries the copy version the server requires now.',
     4: 'The owner\'s training: training as a matter, its spots, and when they train.',
     5: 'The goal: what the owner is working toward, in their own words, and by when.',
-    6: 'Waldo\'s follow-ups inside each core item, and a way out that leaves the rest for later. Send each answer as it is given, one per request; the day questions are folded into work rhythm (day is its answer).',
+    6: 'Waldo\'s follow-ups inside each core item, and a way out that leaves the rest for later. Send each answer as it is given, one per request; the day questions are folded into work rhythm (day is its answer). Adds the meals answer.',
   },
 });
 
