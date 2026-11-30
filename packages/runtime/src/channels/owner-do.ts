@@ -17,7 +17,8 @@ import { weeklyReviewApplier } from '../memory/weekly-review';
 import { nightUpkeep } from '../memory/night-upkeep';
 import { onboardingGoal } from '../onboarding/goal';
 import { setupJoinContext, summaryQuestion } from '../onboarding/summary';
-import { BACKFILL_STARTED_KEY, firstReportGate, SETUP_DONE_AT_KEY } from '../onboarding/report-gate';
+import { BACKFILL_STARTED_KEY } from '../onboarding/report-gate';
+import { firstReportAfter } from '../onboarding/first-report-after';
 import { chatChannelLinks } from './chat-channel-links';
 import type { IMessageProof, WhatsAppProof } from './dashboard-phone';
 import { enrollAtTap, iMessageNumberView } from './imessage/enrollment';
@@ -108,6 +109,7 @@ import { TelegramFinalOutbox, standingOrderFinalId, tookPart, observeSurfaceStat
 import { focusReport, morningAt, nextTurn, nightLine, nightWatch } from './night';
 import { ANNOUNCEMENTS_CHECKED_KEY, ANNOUNCEMENTS_RETRY_KEY, ANNOUNCEMENTS_RETRY_MS, announcementFactKey, announcementPassKey, announcementBook, announcementsFeedSchema, announcementsSpoken, runAnnouncementPass, switchOn, WHATS_NEW_WINDOW_MS, whatsNewSection, type AnnouncementOutcome, type AnnouncementPrerequisite } from './announcements';
 import { forgetUntold, forgetWakeReasons, loopRunRole, loopRunTools, untoldBook } from '../tasks/loop-run';
+import { setupFollowUps, type SetupFollowUps } from '../onboarding/follow-ups';
 import { forgetWaldoNotes, notesSection, waldoNotesBook, waldoNotesHandlers } from './waldo-notes';
 import { forgetHomeCard, homeCardAnswer, homeCardBook, homeCardHandler } from './home-card';
 import { APP_HOME_CARD_PATH } from '../../../contracts/src/app/home-card';
@@ -254,7 +256,6 @@ import { getScreenTimeHandler, screenTimeReadBook } from '../tools/live/screen-t
 import { deviceContextReadBook, getDeviceContextHandler } from '../tools/live/device-context';
 import { APP_DEVICE_CALENDAR_PATH, deviceCalendarBook, deviceCalendarRequest, type DeviceCalendarBook } from './device-calendar';
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../tools/live/phone-calendar';
-import { noteOwnerEditsOfFacts } from './waldo-blocks';
 import { weatherTools } from '../tools/live/weather';
 import { cacheApiWeatherCache } from '../connectors/weatherkit';
 import { NUMBERED_REPLY, appApprovalPartFor, appApprovalParts, approvalDesk, endCardWaits, forgetWaitingCards, forgetTrails, ledgerSummary, taskAskRef, withdrawRunCards, type ApprovalDesk, type CallbackQuery } from './approvals';
@@ -349,7 +350,6 @@ import { pollWanted, safetyReads } from '../ingress/safety-reads';
 import { healthModelUse, setHealthModelUse } from '../ingress/health-consent';
 import { counter } from '../observability/counters';
 import type { MailCursorBook } from '../inbox/mail';
-import { firstReport } from '../output/first-report';
 import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from '../memory/owner-edits';
 import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
@@ -394,6 +394,7 @@ type OwnerRuntime = Readonly<{
   owner: number;
   // ONE_LOOP: one pass of the loop book's due runs; null with the switch off.
   oneLoop: Readonly<{ seed(): Promise<void>; run(id: string): Promise<unknown> }> | null;
+  setupFollowUps: SetupFollowUps;
   upkeep: ReturnType<typeof nightUpkeep>;
   // The Google client for one connection id, as the ingress converters read mail and calendar deltas with; null once gone.
   ingressGoogle(connection: string): Promise<(Required<Pick<GoogleClient, 'mailFactsPage' | 'calendarDelta'>> & Pick<GoogleClient, 'mailDelta'>) | null>;
@@ -2237,10 +2238,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             goal:onboardingGoal(this.ctx.storage.kv,{set:(args,user)=>this.setup('app').quests.set(args,user),open:()=>this.setup('app').quests.open()},()=>this.ctx.storage.kv.get<string>('owner_principal_ref')??name),
             loops:loopBook(this.ctx.storage.sql,{newId:()=>crypto.randomUUID().slice(0,8),now:Date.now}),healthMemory:()=>healthMemoryOn(this.ctx.storage.kv),
             summarise:input=>this.setup('app').onboardingSummary(input),
+            followUps:()=>{this.ctx.waitUntil(this.setup('app').setupFollowUps.start().then(()=>undefined,()=>undefined));},
+            appendFacts:facts=>this.appendFacts(facts),...(this.env.WALDO_FILE_TOOLS==='1'?{keepUpload:uploadKeeper(()=>workspaceOwnerHost(this.env,this.ctx.storage,this.ctx.id.toString(),name),name)}:{}),
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:(finished=false)=>{this.bindAppSubject(name);if(this.ctx.storage.kv.get(SETUP_DONE_AT_KEY)===undefined)this.ctx.storage.kv.put(SETUP_DONE_AT_KEY,Date.now());const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
+            setupDone:(finished=false)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -3746,16 +3749,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const outcome = applyOwnerKnowsEdit(claimStore(this.ctx.storage.sql, work => this.ctx.storage.transactionSync(work)), edit, new Date().toISOString());
     return outcome;
   }
-  // The first report (output/first-report.ts) is taken once, at the end of the first loop run that started after every source
-  // started for this owner finished, or after the 24-hour backstop with what exists (onboarding/report-gate.ts).
-  private firstReportAfter(runStartedAt: number): void {
-    const sql = this.ctx.storage.sql, kv = this.ctx.storage.kv, memory = claimStore(sql), now = Date.now(), oldest = sql.exec<{ at: string | null }>('SELECT MIN(created_at) AS at FROM claims').one().at;
-    const gate = firstReportGate({ setupAt: kv.get<number>(SETUP_DONE_AT_KEY) ?? null, oldestMemoryAt: oldest ? Date.parse(oldest) : null, backfillStarted: kv.get<number>(BACKFILL_STARTED_KEY) !== undefined,
-      sharesHealth: healthModelUse(kv, now).readable, progress: onboardingProgress(inboxStore(sql, Date.now)), intakePending: healthIntakePending(this.jobs(), kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null),
-      lastFinishedAt: sql.exec<{ at: number | null }>("SELECT MAX(occurred_at) AS at FROM inbox_facts WHERE kind = 'onboarding' AND json_extract(body, '$.event') = 'finished'").one().at, runStartedAt, now });
-    if (gate.kind === 'take' && firstReport(sql).take([...memory.claims(), ...memory.claims('promoted')], now) && gate.missing.length)
-      toldToday(sql).recordWaldo({ id: 'first-report', at: now, surface: null, kind: 'did', text: 'Wrote your first report with what had arrived after a day', reason: `still missing: ${gate.missing.join(', ')}` });
-  }
+  // The first report, once its gate opens (onboarding/report-gate.ts).
+  private firstReportAfter(runStartedAt: number): void { firstReportAfter(this.ctx.storage.sql, this.ctx.storage.kv, this.jobs(), this.ctx.storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, runStartedAt, Date.now()); }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
     return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
@@ -6117,7 +6112,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     });
     // ONE_LOOP: the night's consolidation, its catch-ups and the join run as workers instead; an old catch-up row settles.
     const workersRemember = this.env.ONE_LOOP === '1', joinSetup = () => setupJoinContext(memory, () => healthMemoryOn(identity), () => onboardingGoal(storage.kv, quests, ownerRef).line(), id => summaryQuestion(storage.sql, id)) ?? undefined;
-    const upkeep = nightUpkeep({ book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, nightly: () => schedPrefs.enabled('nightly'), health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
+    // Onboarding's follow-ups: one machine job per new set of setup answers; its worker proposes, the brain keeps them once.
+    const followUps = setupFollowUps({ sql: storage.sql, book: () => this.jobs(), claims: memory, loops, goal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), healthMemory: () => healthMemoryOn(identity), now: Date.now,
+      newId: () => crypto.randomUUID(), transaction: work => storage.transactionSync(work), wake: due => armTaskJobsWake(storage, due), log: entry => log({ trace: 'onboarding:follow_ups', hop: 'setup_follow_ups', ms: 0, ok: true, code: entry.code, ...(entry.detail ? { detail: entry.detail } : {}) }) });
+    const upkeep = nightUpkeep({ setupBrief: row => followUps.brief(row), book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, nightly: () => schedPrefs.enabled('nightly'), health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
     const nightlyPass = recordedRun(runs, 'nightly', NIGHTLY_RUN, async (entry: ScheduleEntry) => {
       const trace = `${entry.id}:${entry.occurrence_at}`;
       const started = Date.now();
@@ -6178,7 +6176,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         readContext: readModelHealth, noted: startedAt => (this.env.WORKOUT_WAKE === '1' && workoutStillFresh(storage.kv.get(WORKOUT_NOTED_KEY), startedAt) ? ['workout_ended'] : []) } });
     const calendarFactsLanded: OwnerRuntime['calendarFactsLanded'] = async facts => {
       const now = Date.now();
-      if (this.env.BLOCK_LIFECYCLE === '1') noteOwnerEditsOfFacts(storage.sql, facts, now);
       const today = (at: string | null | undefined) => !!at && (at.length === 10 ? at : localIso(Date.parse(at), clock.timezone).slice(0, 10)) === localIso(now, clock.timezone).slice(0, 10);
       if (!facts.some(fact => { const at = [fact.starts_at, fact.ends_at, fact.previous_starts_at, fact.previous_ends_at]; return at.some(today) || (fact.change === 'cancelled' && !at.some(Boolean)); })) return;
       const done = (ok: boolean) => (code: string) => log({ trace: `calendar:${now}`, hop: 'health_calendar_change', ms: 0, ok, code });
@@ -6546,7 +6543,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const client = await google.client('mail', undefined, undefined, account.email) ?? await google.client('calendar', undefined, undefined, account.email);
       return client?.mailFactsPage && client.calendarDelta ? client as never : null;
     };
-    const runtime: OwnerRuntime = { oneLoop, upkeep, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), onboardingSummary, lookup, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: RETIRED_MACHINE_JOB, update_sweep: RETIRED_MACHINE_JOB, meeting_prep: RETIRED_MACHINE_JOB, owner_lookup: lookupApply, intervention: RETIRED_MACHINE_JOB, get_to_know_you: RETIRED_MACHINE_JOB, ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }),
+    const runtime: OwnerRuntime = { oneLoop, upkeep, setupFollowUps: followUps, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), onboardingSummary, lookup, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: RETIRED_MACHINE_JOB, update_sweep: RETIRED_MACHINE_JOB, meeting_prep: RETIRED_MACHINE_JOB, owner_lookup: lookupApply, setup_follow_ups: followUps.applier, intervention: RETIRED_MACHINE_JOB, get_to_know_you: RETIRED_MACHINE_JOB, ...(oneLoop ? { health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }),
       ...upkeep.appliers, weekly_review: weeklyReviewApplier({ claims: memory, skills: ownerSkills(storage.sql, Date.now), now: Date.now, transaction: work => storage.transactionSync(work), rejected: (row, list) => log({ trace: `task:${row.id}`, hop: 'proposal_rejected', ms: 0, ok: false, job_id: row.id, detail: list.map(r => `${r.op}:${r.id ?? '-'}:${r.reason}`).join(',') }) }) } : {}) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, noticeFailures, nightly, healthSamples, healthRecompute: healthRecomputeRun, healthChanged, healthTrigger, announcementPass, calendarFactsLanded, watches, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
