@@ -132,10 +132,10 @@ describe('the Brief proposes with the steps behind it', () => {
     const { approvals, rows } = await brief('why-brief-health', '1', claim => [
       { verb: 'read', label: 'Read your goal for the half', source: { kind: 'memory_node', ref: String(claim) } },
       { verb: 'read', label: 'HRV 38 ms, so an easy run', source: { kind: 'memory_node', ref: String(claim) } },
-      { verb: 'read', label: 'Recovery at 42, so the run moves', source: { kind: 'memory_node', ref: String(claim) } },
+      { verb: 'read', label: 'Moved 2 meetings to protect your form', source: { kind: 'memory_node', ref: String(claim) } },
     ]);
-    expect(JSON.stringify(rows)).not.toMatch(/38 ms|at 42/);
-    expect(approvals[0]!.why?.map(step => step.label)).toEqual(['Read your goal for the half']);
+    expect(JSON.stringify(rows)).not.toMatch(/38 ms/);
+    expect(approvals[0]!.why?.map(step => step.label)).toEqual(['Read your goal for the half', 'Moved 2 meetings to protect your form']);
   });
 
   it('with the switch off the tool takes no steps: its definition is as before and a call carrying them proposes nothing', async () => {
