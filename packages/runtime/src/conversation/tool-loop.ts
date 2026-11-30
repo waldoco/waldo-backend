@@ -310,6 +310,12 @@ export async function runToolLoop(input: Readonly<{
   let healthFenced = false;
   let outsideFenced = false;
   const healthTurns = new Map<LLMToolTurn, Promise<boolean>>();
+  // What a link must stand in, word for word, to open after outside content (hooks/registry.ts): what this run has read and the
+  // owner's own message. A child loop adds its reads to its parent's: both are what the turn has read.
+  const reading = input.ctx as { inContext?: (text: string) => boolean; ownerMessage?: { words?: string }; memoryTurn?: { current?: { text?: string } } };
+  const outerReading = reading.inContext;
+  reading.inContext = (text) => text.length > 0 && ([reading.ownerMessage?.words, reading.memoryTurn?.current?.text, ...turns.map((turn) => turn.output)]
+    .some((held) => held?.includes(text) === true) || outerReading?.(text) === true);
   let exit: LoopExit = 'completed';
   let replyFenced = false;
   // Taint the turn started with came from somewhere this loop did not see.
