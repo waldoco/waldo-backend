@@ -7,10 +7,11 @@ import { productionDeps } from '../src/seams/deps';
 import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
-import { toolNameSchema } from '@waldo/contracts';
-import { fitsPromptBudget } from '../src/prompt/fit-prompt';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, toolNameSchema } from '@waldo/contracts';
+import { fitsPromptBudget, jobPromptChars } from '../src/prompt/fit-prompt';
 import { INBOX_PAGE, RUN_CONTEXT_CAP, quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { readOutcome } from '../src/tasks/outcome';
+import { OversizeError } from '../src/llm/call-ceiling';
 import { runLease } from '../src/tasks/run-lease';
 
 const inObject = <T>(name: string, work: (sql: SqlStorage, storage: DurableObjectStorage) => Promise<T> | T) =>
@@ -118,6 +119,36 @@ describe('one loop pass: a long backlog pages, never drops', () => {
       expect(prompt).toContain(`cursor f${shown.length}`);
       expect(h.deps.lease.cursor()).toBe(`f${shown.length}`);
       expect(h.rows[0]!.facts).toBe(shown.length);
+    });
+
+    await inObject('page-oversize', async (sql, storage) => {
+      // A call over its model's window comes back oversize: the run tries again on half the page, and the cursor moves only
+      // past what the run that answered was shown.
+      const facts = (text: string) => [...text.matchAll(/mail (\d+) /g)].length;
+      const h = harness(sql, storage, (text) => { if (facts(text) > 12) throw new OversizeError(); return '{"outcome":"silent","reason":"nothing to say"}'; });
+      for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} short` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.prompts.map(facts)).toEqual([50, 25, 12]);
+      expect(h.rows).toHaveLength(1);
+      expect(h.rows[0]).toMatchObject({ outcome: 'silent', facts: 12 });
+      expect(h.deps.lease.cursor()).toBe('f12');
+      expect(h.prompts.at(-1)).toContain('cursor f12');
+    });
+
+    await inObject('page-model', async (sql, storage) => {
+      // The page is sized from the model that runs it, so a large window sees more of the same facts.
+      const model = ANTHROPIC_CLAUDE_SONNET_5_5_MODEL;
+      expect(jobPromptChars(model)).toBeGreaterThan(RUN_CONTEXT_CAP * 2);
+      const h = harness(sql, storage, () => '{"outcome":"silent","reason":"nothing to say"}', { model });
+      const wide = 'x'.repeat(Math.ceil(RUN_CONTEXT_CAP / 20));
+      for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} ${wide}` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      const prompt = h.prompts[0]!;
+      expect(fitsPromptBudget(prompt, jobPromptChars(model))).toBe(true);
+      expect(fitsPromptBudget(prompt, RUN_CONTEXT_CAP)).toBe(false);
+      expect(h.rows[0]!.facts).toBe(INBOX_PAGE);
     });
   });
 });
