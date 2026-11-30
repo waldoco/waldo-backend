@@ -82,7 +82,7 @@ const appOpen = z.object({ kind: z.literal('app_open'), device_id: id, screen: t
 
 // From the phone's address book or Google contacts; seeds the People map as evidence the brain weighs, never authority.
 const contact = z.object({
-  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200),
+  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200), label: text(100).optional(),
   emails: z.array(z.string().max(320)).max(10).optional(), phones: z.array(z.string().max(32)).max(10).optional(), organisation: text(200).optional(),
 }).strict();
 
