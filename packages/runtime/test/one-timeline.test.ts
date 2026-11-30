@@ -9,8 +9,8 @@ import type { AppInboxRecord } from '../src/channels/app-inbox';
 import { traceBook } from '../src/channels/harness';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
+import { reminderBook } from '../src/channels/reminders';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
@@ -21,8 +21,8 @@ import { TelegramOwnerInbox } from '../src/channels/telegram-owner-inbox';
 import { persistInboxWake } from '../src/scheduler/alarm-slot';
 
 const REPLY = 'Noted.';
-const BRIEF = 'Clear morning, one call at 3.';
-const CARD_MARK = '[Scheduled card "The Daily Brief"';
+const REMINDED = 'Time to call Sam about the venue.';
+const REMINDER_MARK = '[Reminder due now';
 const SUMMARY = 'Earlier on WhatsApp: the owner trains at the gym at 7 every weekday.';
 const model = vi.hoisted(() => ({ asked: [] as string[], compacted: [] as string[], summary: '', hold: undefined as ((signal?: AbortSignal) => Promise<void>) | undefined }));
 vi.mock('../src/channels/telegram-turn', async load => {
@@ -37,7 +37,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
     // The owner asks to forget: the model calls forget_memory once, then answers.
     if (String(request.messages.at(-1)?.content ?? '').includes('Forget everything about Priya') && !request.tool_turns?.length)
       return reply('', [{ call_id: 'forget-priya', name: 'forget_memory', arguments: JSON.stringify({ topic: 'Priya', scope_note: 'my sister' }) }]);
-    return reply(String(request.messages.at(-1)?.content ?? '').includes(CARD_MARK) ? BRIEF : REPLY);
+    return reply(String(request.messages.at(-1)?.content ?? '').includes(REMINDER_MARK) ? REMINDED : REPLY);
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -70,6 +70,7 @@ beforeEach(() => {
     if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'health_log_recent') return Response.json([]);
     if (url === 'https://graph.facebook.com/v26.0/fictional-phone-id/messages') {
       const body = JSON.parse(String(init?.body)) as { to: string; type: string; text?: { body: string } };
@@ -369,15 +370,15 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
     });
   });
 
-  it('the Brief, which lands in the app transcript, is in the owner\'s next WhatsApp turn', async () => {
-    await withOwner('one-timeline-brief', { ...ON, WALDO_JOB_OUTCOME_ROWS: '1' }, async (owner, state, _restart, alarm) => {
-      dayPlanBook(state.storage.sql).save(new Date().toISOString().slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned by the fixture' });
-      await new Scheduler(state.storage.sql, state.storage, productionDeps())
-        .schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
+  it('a reminder, which lands in the app transcript, is in the owner\'s next WhatsApp turn', async () => {
+    await withOwner('one-timeline-reminder', { ...ON, WALDO_JOB_OUTCOME_ROWS: '1' }, async (owner, state, _restart, alarm) => {
+      state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+      await reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'timeline')
+        .set({ note: 'call Sam about the venue', at: new Date(Date.now() - 60_000).toISOString().slice(0, 16), repeat: 'none' });
       for (let pass = 0; pass < 3; pass++) { await alarm(); await state.storage.deleteAlarm(); }
-      expect(timeline(state).map(row => row.appPayload)).toContain(BRIEF);
+      expect(timeline(state).map(row => row.appPayload)).toContain(REMINDED);
       await saysOnWhatsApp(owner(), 'Thanks. Anything I should prep?');
-      expect(model.asked.at(-1)).toContain(BRIEF);
+      expect(model.asked.at(-1)).toContain(REMINDED);
     });
   });
 

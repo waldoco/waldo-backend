@@ -1,19 +1,21 @@
 // What Waldo sends and when, from the app's settings: the day view's schedule_controls and its schedule.set action (controls
 // revision 16), through the Worker and the owner's Durable Object, on the receipt-bearing path proactivity.set uses (auth, owner
 // check, revision, request_id). Each schedule turns on and off where the scheduler reads it; the Brief and the Close take the
-// owner's time, which today's card follows at once. The clock is mocked: the owner's zone is UTC.
+// owner's time, which the loop's baseline rows for today follow at once. The clock is mocked: the owner's zone is UTC.
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { APP_CONTROLS_CLAIM_CONTROLS_REVISION, APP_CONTROLS_QUESTS_REVISION, APP_CONTROLS_SCHEDULE_REVISION, APP_SCHEDULE_RECEIPTS_V1, appControlProjectionV1Schema, appControlResultV1Schema } from '../../contracts/src/app/controls';
+import { APP_CONTROLS_CLAIM_CONTROLS_REVISION, APP_CONTROLS_QUESTS_REVISION, APP_CONTROLS_SCHEDULE_REVISION, APP_SCHEDULE_RECEIPTS_V1, appControlProjectionV1Schema, appControlResultV1Schema, appScheduleTimeReceiptV1 } from '../../contracts/src/app/controls';
 import { APP_CONTRACT_HEADER } from '../../contracts/src/app/core';
 import { OwnerDO } from '../src/channels/owner-do';
 import { handleApp } from '../src/channels/app-api';
-import { dayPlanBook } from '../src/channels/day-cards';
+import { cardFor, dayPlanBook } from '../src/channels/day-cards';
 import { schedulePreferences } from '../src/channels/schedule-preferences';
 import { loopBook } from '../src/channels/loops';
 import { questBook } from '../src/channels/quests';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
+import { loopJobs, seedBaseline } from '../src/tasks/loop-jobs';
+import { ensureSchema } from '../src/tracer/schema';
 
 vi.mock('../src/channels/telegram-api', async load => ({ ...await load<typeof import('../src/channels/telegram-api')>(), createTelegramCaller: () => async () => { throw Error('No Telegram binding exists'); } }));
 
@@ -24,7 +26,7 @@ type Directory = { whatsapp: 'linked' | 'not_linked' | 'down' };
 type App = (path: string, body?: unknown) => Promise<Response>;
 type World = { app: App; storage: DurableObjectStorage; directory: Directory };
 
-const fixture = async (run: (world: World) => Promise<void>, options: { revision?: number; bound?: boolean; wake?: boolean; confirmed?: boolean } = {}) => {
+const fixture = async (run: (world: World) => Promise<void>, options: { revision?: number; bound?: boolean; confirmed?: boolean } = {}) => {
   const name = `app-schedule-owner-${crypto.randomUUID()}`, stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   await runInDurableObject(stub, async (_unused, state) => {
     let hash: string | undefined, live = false;
@@ -49,15 +51,18 @@ const fixture = async (run: (world: World) => Promise<void>, options: { revision
       if (fn === 'app_session_authority') return Response.json(live && a.p_do_name === name && a.p_session_hash === hash ? { owner_id: OWNER, do_name: name, session_hash: hash, state_version: 0, admission_revision: '1', expires_at: expires } : null);
       if (fn === 'workspace_owner_binding') return Response.json({ owner_id: OWNER, environment: 'staging', namespace: 'schedule-app-owner', do_name: name, do_id: state.id.toString(), state_version: 0, mapping_version: 1 });
       if (fn === 'health_plane' || fn === 'health_context_read') return Response.json(null);
+      if (fn === 'health_night_read') return Response.json({ night: null });
       if (fn === 'google_connections' || fn === 'connections_list') return Response.json([]);
       throw Error(`Unlisted fixture RPC ${fn}`);
     });
     const settings = { ...env, TELEGRAM_BOT_TOKEN: undefined, WALDO_OWNER_TELEGRAM_ID: undefined, OPENAI_API_KEY: 'synthetic-model-key', COMMON_OWNER_TASKS: '0', COMMON_BROWSER_REGISTRATION: undefined, WALDO_ENVIRONMENT: 'staging',
       WALDO_OWNER_DO_NAMESPACE: 'schedule-app-owner', WALDO_OWNER_TIMEZONE: 'UTC', SUPABASE_PROJECT_URL: DIRECTORY, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: SECRET,
-      WHATSAPP_ACCESS_TOKEN: 'synthetic-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: '100000000000001', GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, WAKE_BRIEF: options.wake ? '1' : undefined };
+      WHATSAPP_ACCESS_TOKEN: 'synthetic-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: '100000000000001', GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined };
     // A set-up owner: the zone is confirmed, so the app's runtime arms the day's own jobs.
     state.storage.kv.put('timezone', 'UTC'); if (options.confirmed !== false) state.storage.kv.put('timezone_confirmed', true);
     const instance = new OwnerDO(state, settings as never);
+    // Today's and tomorrow's baseline, as the loop seeds it on every alarm pass once the zone is confirmed.
+    ensureSchema(state.storage); if (options.confirmed !== false) await seedBaseline(jobs(state.storage), NOW, 'UTC');
     if (options.bound !== false) state.storage.kv.put('whatsapp_subject', WHATSAPP);
     const routed = { ...settings, OWNER_DO: { idFromName: (n: string) => env.OWNER_DO!.idFromName(n), get: () => ({ fetch: (r: Request) => instance.fetch(r) }) } } as never;
     let credential: string | undefined;
@@ -87,7 +92,10 @@ const set = async (app: App, id: string, value: string, revision: string, reques
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 };
 const receipt = (body: Record<string, unknown>) => appControlResultV1Schema.parse(body).receipt;
-const due = (storage: DurableObjectStorage, id: string) => { const found = new Scheduler(storage.sql, storage, productionDeps()).lookup(id); return found.state === 'entry' ? found.entry.due_at : null; };
+const jobs = (storage: DurableObjectStorage) => loopJobs(storage.sql, new Scheduler(storage.sql, storage, productionDeps()), Date.now);
+// When the loop's baseline run for a slot comes due on a day, as its row says.
+const baseline = (storage: DurableObjectStorage, slot: 'brief' | 'close', day = '2026-11-06') => jobs(storage).get(`baseline:${slot}:${day}`)?.due_at ?? null;
+const timeReceipt = (card: 'card:brief' | 'card:close', time: string, today: Parameters<typeof appScheduleTimeReceiptV1>[0]['today']) => appScheduleTimeReceiptV1({ card, time, today, noLaterThan: false });
 const NOW = Date.parse('2026-11-06T05:00:00Z');
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
 afterEach(() => vi.useRealTimers());
@@ -98,7 +106,7 @@ it('lists the live schedules and the Brief and Close times, never a retired one 
     expect(day.data.schedule_controls).toEqual([
       { id: 'daily_brief', on: true, accepts: 'on_off', time: null, no_later_than: false }, { id: 'followups', on: true, accepts: 'on_off', time: null, no_later_than: false },
       { id: 'nightly', on: true, accepts: 'on_off', time: null, no_later_than: false },
-      { id: 'card:brief', on: true, accepts: 'time', time: '08:00', no_later_than: false }, { id: 'card:close', on: true, accepts: 'time', time: '21:30', no_later_than: false },
+      { id: 'card:brief', on: true, accepts: 'time', time: cardFor('card:brief')!.defaultTime, no_later_than: false }, { id: 'card:close', on: true, accepts: 'time', time: cardFor('card:close')!.defaultTime, no_later_than: false },
     ]);
     // The strict app.v1 object still names all five, so an older build reads it unchanged.
     expect(Object.keys(day.data.schedules).sort()).toEqual(['daily_brief', 'event_briefs', 'followups', 'heartbeat', 'nightly']);
@@ -113,25 +121,20 @@ it('lists the live schedules and the Brief and Close times, never a retired one 
 });
 
 it('turns each schedule off and back on where the scheduler reads it, with a receipt for each, and says when nothing changed', async () => {
-  await fixture(async ({ app, storage }) => {
+  await fixture(async ({ app }) => {
     for (const id of ['daily_brief', 'followups', 'nightly']) {
       let day = await dayView(app);
       expect([id, receipt((await set(app, id, 'off', day.revision)).body)]).toEqual([id, APP_SCHEDULE_RECEIPTS_V1.off]);
       day = await dayView(app);
       expect([id, day.data.schedules[id], day.data.schedule_controls!.find(row => row.id === id)!.on]).toEqual([id, false, false]);
       expect([id, receipt((await set(app, id, 'off', day.revision)).body)]).toEqual([id, APP_SCHEDULE_RECEIPTS_V1.already_off]);
-      if (id === 'daily_brief') {
-        // Off stops the day cards: no entry is left to wake, and the times say they follow it.
-        expect([due(storage, 'card:brief'), due(storage, 'card:close')]).toEqual([null, null]);
-        expect(day.data.schedule_controls!.filter(row => row.accepts === 'time').map(row => row.on)).toEqual([false, false]);
-      }
+      // The Brief and Close times say they follow the daily Brief switch.
+      if (id === 'daily_brief') expect(day.data.schedule_controls!.filter(row => row.accepts === 'time').map(row => row.on)).toEqual([false, false]);
       day = await dayView(app);
       expect([id, receipt((await set(app, id, 'on', day.revision)).body)]).toEqual([id, APP_SCHEDULE_RECEIPTS_V1.on]);
       expect([id, (await dayView(app)).data.schedules[id]]).toEqual([id, true]);
       expect([id, receipt((await set(app, id, 'on', (await dayView(app)).revision)).body)]).toEqual([id, APP_SCHEDULE_RECEIPTS_V1.already_on]);
     }
-    // On again, today's cards still to come are armed again.
-    expect([due(storage, 'card:brief'), due(storage, 'card:close')]).toEqual([Date.parse('2026-11-06T08:00:00Z'), Date.parse('2026-11-06T21:30:00Z')]);
   });
 });
 
@@ -139,32 +142,34 @@ it('a new Brief time moves today\'s Brief once, keeps it for every day, and a re
   await fixture(async ({ app, storage }) => {
     const day = await dayView(app);
     const saved = await set(app, 'card:brief', '07:10', day.revision, 'schedule-brief-0001');
-    expect([saved.status, receipt(saved.body), saved.body.duplicate]).toEqual([200, { state: 'recorded', message: 'Saved. Your Brief comes at 7:10am.' }, false]);
-    expect(due(storage, 'card:brief')).toBe(Date.parse('2026-11-06T07:10:00Z'));
+    expect([saved.status, receipt(saved.body), saved.body.duplicate]).toEqual([200, timeReceipt('card:brief', '07:10', 'planned'), false]);
+    expect([baseline(storage, 'brief'), baseline(storage, 'brief', '2026-11-07')]).toEqual([Date.parse('2026-11-06T07:10:00Z'), Date.parse('2026-11-07T07:10:00Z')]);
     expect(dayPlanBook(storage.sql).pins()).toEqual({ 'card:brief': '07:10' });
     const replayed = await set(app, 'card:brief', '07:10', day.revision, 'schedule-brief-0001');
     expect([replayed.status, receipt(replayed.body), replayed.body.duplicate]).toEqual([200, receipt(saved.body), true]);
+    expect(baseline(storage, 'brief')).toBe(Date.parse('2026-11-06T07:10:00Z'));
     const after = await dayView(app);
     expect(after.data.schedule_controls!.find(row => row.id === 'card:brief')).toEqual({ id: 'card:brief', on: true, accepts: 'time', time: '07:10', no_later_than: false });
-    expect(after.data.cards.find(card => card.id === 'card:brief')).toMatchObject({ time: '07:10', pin: '07:10' });
     // The old read is stale now: a change made since cannot be overwritten blind.
     expect((await set(app, 'card:close', '22:00', day.revision)).status).toBe(409);
-    expect(receipt((await set(app, 'card:brief', '07:10', after.revision)).body).message).toBe('Your Brief already comes at 7:10am.');
+    expect(receipt((await set(app, 'card:brief', '07:10', after.revision)).body)).toEqual(timeReceipt('card:brief', '07:10', 'unchanged'));
   });
 });
 
-it('a time set just past now sends today\'s card now, once; the Close reads 9:30pm', async () => {
+it('a time set just past now runs today\'s Brief now, once; the Close reads 9:30pm', async () => {
   await fixture(async ({ app, storage }) => {
-    expect(receipt((await set(app, 'card:brief', '04:30', (await dayView(app)).revision)).body).message).toBe("Saved. Your Brief comes at 4:30am. Today's is on its way now.");
-    expect(due(storage, 'card:brief')).toBe(NOW);
-    expect(receipt((await set(app, 'card:close', '21:30', (await dayView(app)).revision)).body).message).toBe('Saved. Your Close comes at 9:30pm.');
+    expect(receipt((await set(app, 'card:brief', '04:30', (await dayView(app)).revision)).body)).toEqual(timeReceipt('card:brief', '04:30', 'now'));
+    expect([baseline(storage, 'brief'), baseline(storage, 'brief', '2026-11-07')]).toEqual([NOW, Date.parse('2026-11-07T04:30:00Z')]);
+    expect(receipt((await set(app, 'card:close', '21:30', (await dayView(app)).revision)).body)).toEqual(timeReceipt('card:close', '21:30', 'planned'));
+    expect(baseline(storage, 'close')).toBe(Date.parse('2026-11-06T21:30:00Z'));
   });
 });
 
 it('a new time inside quiet hours says it waits for them to end', async () => {
   await fixture(async ({ app, storage }) => {
     loopBook(storage.sql, { newId: () => 'x', now: Date.now }).setProactivity({ quiet_start: '22:00', quiet_end: '07:00', volume: 'normal' });
-    expect(receipt((await set(app, 'card:close', '23:15', (await dayView(app)).revision)).body).message).toBe('Saved. Your Close comes at 11:15pm. That is inside your quiet hours, so it waits until they end.');
+    expect(receipt((await set(app, 'card:close', '23:15', (await dayView(app)).revision)).body)).toEqual(timeReceipt('card:close', '23:15', 'quiet'));
+    expect(baseline(storage, 'close')).toBe(Date.parse('2026-11-06T23:15:00Z'));
   });
 });
 
@@ -172,16 +177,11 @@ it('before the owner confirms their zone, a new time is kept and the receipt say
   await fixture(async ({ app, storage }) => {
     const day = await dayView(app);
     expect(day.data.schedule_controls!.find(row => row.id === 'card:brief')?.on).toBe(true);
-    expect(receipt((await set(app, 'card:brief', '07:10', day.revision)).body).message).toBe('Saved. Your Brief comes at 7:10am. Your day cards start once you confirm your time zone.');
+    expect(receipt((await set(app, 'card:brief', '07:10', day.revision)).body)).toEqual(timeReceipt('card:brief', '07:10', 'zone'));
     expect(dayPlanBook(storage.sql).pins()).toEqual({ 'card:brief': '07:10' });
+    // The loop's rows wait for the zone: nothing is armed for today's Brief.
+    expect(baseline(storage, 'brief')).toBeNull();
   }, { confirmed: false });
-});
-
-it('with WAKE_BRIEF, the Brief time is the latest it comes, in the receipt and the projection', async () => {
-  await fixture(async ({ app }) => {
-    expect(receipt((await set(app, 'card:brief', '07:10', (await dayView(app)).revision)).body).message).toBe('Saved. Your Brief comes by 7:10am, earlier when you wake before then.');
-    expect((await dayView(app)).data.schedule_controls!.find(row => row.id === 'card:brief')?.no_later_than).toBe(true);
-  }, { wake: true });
 });
 
 it('refuses an unknown schedule, a time for an on/off schedule and a malformed time with the fixed refusal, changing nothing', async () => {
@@ -191,7 +191,7 @@ it('refuses an unknown schedule, a time for an on/off schedule and a malformed t
       const refused = await set(app, id, value, day.revision);
       expect([id, value, refused.status, refused.body]).toEqual([id, value, 400, { error: 'invalid_action' }]);
     }
-    expect([dayPlanBook(storage.sql).pins(), due(storage, 'card:brief')]).toEqual([{}, Date.parse('2026-11-06T08:00:00Z')]);
+    expect([dayPlanBook(storage.sql).pins(), baseline(storage, 'brief'), baseline(storage, 'close')]).toEqual([{}, Date.parse('2026-11-06T07:30:00Z'), Date.parse('2026-11-06T21:00:00Z')]);
   });
 });
 

@@ -11,7 +11,7 @@ import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
-// the old proactive kinds stand down, and the alarm re-arms for the loop book's next job.
+// a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
 const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
@@ -44,18 +44,20 @@ beforeEach(() => {
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
     if (fn === 'app_session_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string; p_session_hash: string }; return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 }); }
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     return new Response('unexpected', { status: 500 });
   });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const drive = (name: string, oneLoop: boolean, fenceMidRun = false, google = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   if (fenceMidRun) model.toolFirst = true;
   if (fenceMidRun) model.onCall = sent => { if (sent.includes('This run:')) runLease(state.storage.sql, Date.now).fenceForOwner(); };
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
   state.storage.kv.put('do_name', name);
   state.storage.kv.put('app_subject', String(appSubjectFor(name)));
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+  if (google) await state.storage.put('google:accounts', [{ id: 'g-1', email: 'owner@example.test', refresh_token: 'synthetic-refresh' }]);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   await scheduler.schedule({ id: 'brief-seed', kind: 'brief', payloadRefs: { id: 'brief-seed' }, occurrenceAt: NOW - 60 * 60_000, dueAt: NOW - 60 * 60_000 });
   const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
@@ -69,23 +71,34 @@ const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDura
       loopDue: scheduler.nextWake(),
       job: book().get('follow_up:seed:0'),
       nextBaseline: book().get(`baseline:brief:${DAY}`),
+      briefRow: scheduler.read('brief-seed'),
       hops: state.storage.sql.exec<{ hop: string; note: string | null }>("SELECT hop, note FROM trace_log WHERE hop IN ('one_loop', 'schedule_entry')").toArray(),
     };
   } finally { await state.storage.deleteAlarm(); }
 });
 
 describe('ONE_LOOP through the owner object', () => {
-  it('runs the due loop job once over the run context, stands the old look down, and re-arms for the next job', async () => {
+  it('runs the due loop job once over the run context, drains a retired Brief row, and re-arms for the next job', async () => {
     const outcome = await drive('one-loop-on', true);
     const loopRuns = model.requests.filter(text => text.includes('This run: Check whether the deck went out.'));
     expect(loopRuns).toHaveLength(1);
     expect(loopRuns[0]).toContain('New since the last run');
+    // The inventory names each source a tool offered here reads; look-up findings wait for their consent, Drive for its account.
+    expect(loopRuns[0]).not.toContain('contacts and the people');
+    expect(loopRuns[0]).not.toContain('look-up findings');
+    expect(loopRuns[0]).not.toContain('Drive and Docs');
     expect(outcome.job).toMatchObject({ status: 'done' });
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
-    expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'held_one_loop' });
+    expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'retired_kind' });
+    expect(outcome.briefRow).toBeNull();
     expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse(`${DAY}T07:30:00Z`) });
     expect(outcome.alarm).not.toBeNull();
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse(`${DAY}T07:30:00Z`));
+  });
+  it('with a Google account connected, the run is told contacts exist and the tool that reads them', async () => {
+    await drive('one-loop-inventory-google', true, false, true);
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'));
+    expect(run).toContain('- contacts and the people the owner has emailed: search_contacts');
   });
   it('an owner message that arrives mid-wake fences it at the next safe point: nothing goes out and the wake is placed again', async () => {
     const outcome = await drive('one-loop-fenced', true, true);
@@ -114,8 +127,11 @@ describe('ONE_LOOP console lines', () => {
   };
   it('a successful run prints one run_end line with its composer phases, and no hop that succeeded', async () => {
     const lines = await printed('one-loop-console-ok', false);
-    const run = lines.filter(line => String(line.trace).startsWith('loop_'));
+    // Besides run_end, a run prints its loop_run_start line and one model_served line per model call; neither is a hop.
+    const run = lines.filter(line => String(line.trace).startsWith('loop_') && line.hop !== undefined);
     expect(run.map(line => line.hop)).toEqual(['run_end']);
+    expect(lines.filter(line => line.event === 'loop_run_start')).toEqual([expect.objectContaining({ trace: run[0]!.trace, held: null })]);
+    expect(lines.filter(line => line.event === 'model_served').length).toBeGreaterThan(0);
     expect(Object.keys(run[0]!.composer_phase as object).length).toBeGreaterThan(0);
     expect(lines.filter(line => line.ok === true && line.hop !== 'run_end' && line.hop !== undefined && 'trace' in line && line.hop !== 'alarm')).toEqual([]);
     expect(lines.some(line => line.hop === 'alarm' && line.code === 'nothing_due')).toBe(false);

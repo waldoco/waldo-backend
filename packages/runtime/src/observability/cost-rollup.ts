@@ -43,11 +43,6 @@ export const costRollupEnabled = (env: Readonly<{ WALDO_COST_LEDGER_SYNC?: strin
 
 export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow | null => {
   const day = new Date(at).toISOString().slice(0, 10);
-  // A paid tool the spend ceiling held: one call on model held:<tool>, costing nothing.
-  if (entry.hop === 'spend_hold') {
-    const tool = entry.code?.match(/^spend_ceiling_reached:([a-z_]+)$/)?.[1];
-    return tool ? { day, kind: entry.cost_kind ?? 'turn', model: `held:${tool}`, run_kind: runKindOf(entry.trace), calls: 1, input: 0, output: 0, cached: 0, cache_write: 0, web_searches: 0, browser_ms: 0, sandbox_ms: 0, broker_calls: 0, usd: 0 } : null;
-  }
   const { usage } = entry;
   const browserMs = entry.browser_ms ?? 0;
   const sandboxMs = entry.sandbox_ms ?? 0;
@@ -57,6 +52,19 @@ export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow 
     calls: usage ? 1 : 0, input: usage?.input ?? 0, output: usage?.output ?? 0, cached: usage?.cached ?? 0, cache_write: usage?.cache_write ?? 0,
     web_searches: usage?.web_searches ?? 0, browser_ms: browserMs, sandbox_ms: sandboxMs, broker_calls: 0,
     usd: usage ? modelCost(usage)?.total ?? 0 : 0,
+  };
+};
+
+// One line per model call that answered, for the Worker log: who served it, for which run, its tokens and cost, and whether the
+// route left its first provider or model (a same-model retry is not a fallback). No text, and no owner identity but the owner
+// object's name. A failed call, a billed failed attempt and the template floor are not served calls.
+export const modelServedLine = (entry: TurnLogEntry) => {
+  if (!entry.ok || !entry.usage || !entry.hop.startsWith('llm_') || entry.hop.endsWith('_attempt')) return null;
+  const run = runKindOf(entry.trace), { usage } = entry;
+  return {
+    event: 'model_served' as const, owner: entry.owner, provider: entry.provider, model: usage.model, role: run === 'chat' ? 'reply' : run,
+    cost_kind: entry.cost_kind ?? 'turn', input: usage.input, output: usage.output, cached: usage.cached, cache_write: usage.cache_write ?? 0,
+    usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
   };
 };
 

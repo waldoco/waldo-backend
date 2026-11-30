@@ -13,7 +13,7 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 
 // Night through the real owner object: the phone's focus route, and night as information a run reads, never a hold on an
-// unasked message (here an event push). The line a run reads is night.test.ts. The owner's day here is the default Brief 08:00 to Close 21:30, UTC.
+// unasked message (here an event push). The line a run reads is night.test.ts. The owner's day here is the loop's default Brief 07:30 to Close 21:00, UTC.
 const EXPO_TOKEN = 'ExponentPushToken[synthetic-fixture-token]';
 const INSTALLATION = '0f1e2d3c-4b5a-4968-8776-655443322110';
 const OWNER_ID = '4c5d6e7f-8091-4a2b-8c3d-4e5f6a7b8c9d';
@@ -118,11 +118,11 @@ describe('the phone\'s focus route', () => {
       expect(answer).toEqual({ status: 200, body: { state: 'sleeping', changed: true } });
       expect(appDeviceFocusResultV1Schema.safeParse(answer.body).success).toBe(true);
       // A sleep focus holds until the owner's next Brief, even when it starts inside their day.
-      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 8, 0) });
+      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 7, 30) });
       expect(await focus(owner, 'night-focus-golden', { state: 'sleeping', at })).toEqual({ status: 200, body: { state: 'sleeping', changed: false } });
       expect(await focus(owner, 'night-focus-golden', { state: 'off', at: new Date(NOON).toISOString() })).toEqual({ status: 200, body: { state: 'off', changed: true } });
       // Off or another focus holds until the next turn of the day: here the Close.
-      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'off', until: Date.UTC(2026, 10, 9, 21, 30) });
+      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'off', until: Date.UTC(2026, 10, 9, 21, 0) });
     });
   });
 
@@ -165,7 +165,7 @@ describe('no sleep time or number is kept', () => {
         await settle();
         const kept = storedText(state);
         for (const shown of [reported.toISOString(), String(reported.getTime()), 'sleeping","at']) expect(kept).not.toContain(shown);
-        expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 8, 0) });
+        expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 7, 30) });
         const logged = logs.flatMap(spy => spy.mock.calls.map(call => call.map(String).join(' '))).join('\n');
         for (const shown of [reported.toISOString(), String(reported.getTime()), 'sleeping', 'night_read']) expect(logged).not.toContain(shown);
         expect(wire.nightReads).toEqual([{ timezone: 'UTC' }]);
