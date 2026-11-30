@@ -115,9 +115,9 @@ export const WHATSAPP_COPY_PREFIX = 'whatsapp-copy:';
 export const IMESSAGE_COPY_PREFIX = 'imessage-copy:';
 
 // What held a record that ended unsent (expired, or superseded by a newer one), read when it ended: a closed WhatsApp window
-// (for a record bound there), quiet hours, low volume or follow-ups off; `waited` when none of those holds now, as with the
+// (for a record bound there), quiet hours or follow-ups off; `waited` when none of those holds now, as with the
 // owner's limits or a long queue.
-export type ExpiryFacts = Readonly<{ windowClosed: boolean; quiet: boolean; volumeLow: boolean; followupsOff: boolean }>;
+export type ExpiryFacts = Readonly<{ windowClosed: boolean; quiet: boolean; followupsOff: boolean }>;
 export const recordKind = (record: FinalRecord): string =>
   record.id.startsWith(WHATSAPP_COPY_PREFIX) ? 'whatsapp_copy' : record.dayCard ? 'day_card' : record.revision ? 'revision'
     : record.update ? 'update_card' : record.calendarPrep ? 'meeting_prep' : record.mailFollowup ? 'mail_followup'
@@ -126,7 +126,7 @@ export const recordKind = (record: FinalRecord): string =>
           : record.answersOwner ? 'answer' : record.notice ? 'notice' : 'message';
 // A closed code for a record that ended unsent, so those endings can be told apart by cause, kind and hold.
 export const expiredCode = (record: FinalRecord, facts: ExpiryFacts): string => `${record.reason === 'superseded' ? 'superseded' : 'expired'}:${recordKind(record)}:${
-  facts.windowClosed ? 'window_closed' : facts.quiet ? 'quiet' : facts.volumeLow ? 'volume_low' : facts.followupsOff ? 'followups_off' : 'waited'}`;
+  facts.windowClosed ? 'window_closed' : facts.quiet ? 'quiet' : facts.followupsOff ? 'followups_off' : 'waited'}`;
 
 // Whether a record goes to WhatsApp: a copy, or a record bound to the owner's WhatsApp number.
 export const boundForWhatsApp = (record: Pick<FinalRecord, 'id' | 'ownerSubject'>, whatsappSubject: string | undefined): boolean =>

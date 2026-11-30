@@ -203,6 +203,8 @@ export type RestBlocks = Readonly<{ blocks: readonly Readonly<{ start: string; e
 export type CalendarItem = Readonly<{ id: string; title: string; start: string; end: string; all_day: boolean; location?: string; description?: string; attendees?: number; etag?: string; operation_marker?: string;
   status?: 'confirmed' | 'tentative' | 'cancelled'; updated?: string; recurring_event_id?: string; original_start?: string; source_url?: string; attendee_names?: readonly string[];
   attendee_emails?: readonly string[]; conference_url?: string; attachments?: readonly CalendarAttachment[]; owner_status?: 'organizer' | 'accepted';
+  // Google's own kind for the event (default, focusTime, outOfOffice, workingLocation, fromGmail, birthday).
+  event_type?: string;
   // The event carries the private mark Waldo writes on the events it creates.
   waldo_made?: true;
   // The event's iCal UID, the one id a phone calendar shares with Google for the same meeting.
@@ -614,7 +616,7 @@ type RenderedBody = Readonly<{ text: string; source: 'plain' | 'html'; links: re
 const mailAttachmentsOf = (payload: GmailPayload): AttachmentMeta[] => {
   const found: AttachmentMeta[] = [];
   const walk = (part: GmailPayload) => {
-    if (attachedFile(part) && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0, ...(part.partId ? { part_id: part.partId.slice(0, 64) } : {}) });
+    if (attachedFile(part) && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0, ...(part.partId ? { part_id: part.partId.slice(0, 64) } : {}) }); // fence: schema (attachment name and type fields)
     part.parts?.forEach(walk);
   };
   walk(payload);
@@ -1289,7 +1291,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       const bytes = b64urlBytes(data);
       let binary = '';
       for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-      return { filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: bytes.length, data_base64: btoa(binary) };
+      return { filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: bytes.length, data_base64: btoa(binary) }; // fence: schema (attachment name and type fields)
     },
     async tasks(status, limit) {
       const url = new URL('https://tasks.googleapis.com/tasks/v1/lists/@default/tasks');
@@ -1406,6 +1408,7 @@ const toItem = (event: GoogleEvent, details: boolean, ownerStatus: boolean): Cal
   ...(event.description?.trim() ? { description: event.description.trim() } : {}),
   ...(event.attendees?.length ? { attendees: event.attendees.length } : {}),
   ...(event.etag ? { etag: event.etag } : {}),
+  ...(typeof event.eventType === 'string' && event.eventType.length > 0 && event.eventType.length <= 64 ? { event_type: event.eventType } : {}),
   // Waldo's markers are 64 lowercase hex characters; any other value there isn't Waldo's, so it is never reported as one.
   ...(typeof event.extendedProperties?.private?.waldoOperation === 'string' && /^[0-9a-f]{64}$/.test(event.extendedProperties.private.waldoOperation) ? { operation_marker: event.extendedProperties.private.waldoOperation } : {}),
   ...(event.extendedProperties?.private?.waldoMade === '1' ? { waldo_made: true as const } : {}),
@@ -1485,7 +1488,7 @@ const historyChanges = (records: readonly GmailHistoryRecord[]): Readonly<{ adde
 };
 
 type GoogleEvent = {
-  id: string; iCalUID?: string; etag?: string; status?: string; transparency?: string; summary?: string; location?: string; description?: string; created?: string; updated?: string; recurringEventId?: string; originalStartTime?: { dateTime?: string; date?: string }; htmlLink?: string;
+  id: string; iCalUID?: string; etag?: string; eventType?: string; status?: string; transparency?: string; summary?: string; location?: string; description?: string; created?: string; updated?: string; recurringEventId?: string; originalStartTime?: { dateTime?: string; date?: string }; htmlLink?: string;
   recurrence?: string[];
   start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string };
   extendedProperties?: { private?: Record<string,string> };

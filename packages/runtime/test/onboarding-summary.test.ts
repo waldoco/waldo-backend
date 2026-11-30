@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { claimStore } from '../src/memory/claims';
 import { loopBook, openLoopsPrompt } from '../src/channels/loops';
 import { isSetupRef } from '../src/onboarding/first-run';
-import { ONBOARDING_SUMMARIES_PER_DAY, onboardingSummary, setupJoinContext, setupText, summaryInput, summaryQuestion, SUMMARY_SCHEMA } from '../src/onboarding/summary';
+import { chargeSetupSummary, onboardingSummary, SETUP_SPEND_USD, setupJoinContext, setupText, summaryInput, summaryQuestion, SUMMARY_SCHEMA } from '../src/onboarding/summary';
 import { holdTopic } from './helpers/pending-topic';
 import { openAIStrictParameters } from '../src/llm/strict-schema';
 
@@ -40,6 +40,23 @@ describe('onboarding summary', () => {
     });
   });
 
+  it('a claim from the owner\'s own notes or memory file is read as their own words, apart from what a chat export inferred', async () => {
+    await withSql(async (sql, transaction) => {
+      const claims = claimStore(sql, transaction), at = new Date(T0).toISOString();
+      claims.add({ kind: 'preference', text: 'Keeps mornings for deep work.', source: 'stated', evidence: 'the owner in their own notes: "mornings are for deep work"', origin: 'owner', source_ref: 'import:notes:abcd1234:doc' }, at);
+      claims.add({ kind: 'fact', text: 'Runs a design studio.', source: 'inferred', evidence: 'the owner in their Claude export: "I run a design studio"', origin: 'agent', source_ref: 'import:claude:abcd1234:conv1' }, at);
+      const text = summaryInput({ claims, healthMemory: () => true, goal: () => null });
+      const own = text.indexOf("the owner's own words"), others = text.indexOf('which those assistants wrote');
+      expect(own).toBeGreaterThan(-1);
+      expect(others).toBeGreaterThan(-1);
+      expect(text.indexOf('Keeps mornings for deep work.')).toBeGreaterThan(own);
+      expect(text.indexOf('Keeps mornings for deep work.') < others || own > others).toBe(true);
+      expect(text.indexOf('Runs a design studio.')).toBeGreaterThan(others);
+      expect(text.slice(own, others > own ? others : undefined)).not.toContain('Runs a design studio.');
+      expect(text.slice(others, own > others ? own : undefined)).not.toContain('Keeps mornings for deep work.');
+    });
+  });
+
   it('with health kept out of memory, reads no constellation drawn from health: not one in body or mind, not one resting on a health read', async () => {
     await withSql(async (sql, transaction) => {
       const claims = claimStore(sql, transaction), at = new Date(T0).toISOString();
@@ -71,7 +88,7 @@ describe('onboarding summary', () => {
     });
   });
 
-  it('drops a question carrying a reading or too long, refuses a summary carrying one, and bounds the day\'s writes', async () => {
+  it('drops a question carrying a reading or too long, refuses a summary carrying one, and bounds setup\'s spend', async () => {
     await withSql(async (sql, transaction) => {
       let n = 0;
       const book = onboardingSummary(sql, { now: () => T0, newId: () => `abcdefgh${n++}`, transaction, claims: claimStore(sql, transaction), loops: loopBook(sql, { newId: () => 'loop1', now: () => T0 }) });
@@ -80,7 +97,15 @@ describe('onboarding summary', () => {
       expect(transaction(() => book.write('not json'))).toBe('refused');
       expect(transaction(() => book.write(reply('You keep mornings for training.', 'Is your resting heart rate usually 60 bpm?', 'x'.repeat(161), 'Who do you plan your week with?', 'a', 'b', 'c', 'd', 'e')))).toBe('written');
       expect(book.view().questions.map((question) => question.text)).toEqual(['Who do you plan your week with?', 'a', 'b', 'c', 'd']);
-      for (let write = 1; write < ONBOARDING_SUMMARIES_PER_DAY; write += 1) expect(book.room()).toBe(true), transaction(() => book.write(reply('Again.')));
+      // Writes are not counted: what setup's calls billed is, against the setup budget.
+      for (let write = 1; write < 8; write += 1) transaction(() => book.write(reply('Again.')));
+      expect(book.room()).toBe(true);
+      transaction(() => book.charge(SETUP_SPEND_USD - 0.01));
+      expect(book.room()).toBe(true);
+      // A summary call's billed cost reaches the same total from the owner object's log; other traces charge nothing.
+      chargeSetupSummary(sql, 'loop_123', 1);
+      expect(book.room()).toBe(true);
+      chargeSetupSummary(sql, 'onboarding-summary:123', 0.02);
       expect(book.room()).toBe(false);
     });
   });

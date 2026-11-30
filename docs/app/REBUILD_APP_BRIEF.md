@@ -8,7 +8,7 @@ Status of the backend side, branch `claude/rebuild-output-bef594`: the contracts
 
 Send `x-waldo-app-contract` on every request, as today. Add the new names when you build each screen:
 
-`health=15,chat=11,approvals=9,auth=2,autonomy=1,controls=27,onboarding=5,activity=1,cards=1,sync=1,screens=1`
+`health=15,chat=11,approvals=9,auth=2,autonomy=1,controls=27,onboarding=6,activity=1,cards=1,sync=1,screens=1`
 
 The current build pins `health=5,chat=7`. The backend now answers that with a handshake (section 3) instead of serving old shapes silently.
 
@@ -28,7 +28,7 @@ The current build pins `health=5,chat=7`. The backend now answers that with a ha
 ## 4. Silent push while the app is closed
 
 - The backend sends an Expo push with no title, body or sound: `_contentAvailable: true` on iOS, data-only on Android. Its `data` is `{ waldo_sync: 1, topics, seq }` (`appSyncPushDataV1Schema`).
-- At most one every 5 minutes (the topics in between are merged) and at most 48 a day.
+- At most one every 20 minutes (Apple asks for two or three background pushes an hour); the topics in between are merged into the next, so nothing is dropped and there is no daily count.
 - Handle it in a background task:
   - iOS: `expo-notifications` background notification handler plus `expo-task-manager`.
   - Android: a headless task. Read the topics named, then complete within about 25 s.
@@ -54,7 +54,7 @@ Synced data carries `appFactAgeV1Schema`: `{ observed_at, synced_at, age_ms }`. 
 | Form view | `appFormViewV1Schema`: Form now, its curve to bedtime, peak and trough windows, Weight by the hour drawn beside it, Recovery, Waldo's one-line note, age | none |
 | Activity log | `appActivityPageV1Schema`: everything Waldo did, said first, or chose not to do, newest first, with reason, live undo and the owner's feedback; page with `?before=` | `appActivityUndoRequestV1Schema` |
 | Cards | the approval cards as today, plus `appQuestionCardV1Schema` (Waldo asked a question; the same run resumes with the answer) | `appQuestionAnswerRequestV1Schema`, `appCardReplyRequestV1Schema` (reply in words to any card). Editing an approval's draft is the existing approvals edit; the backend now records the edit as feedback |
-| What Waldo knows | `appKnowsPageV1Schema`: life-model entries, with health entries by department. Show `confidence_level` and `confidence_reason` as words ("Medium: inferred, seen 3 times"), never a number. Both are optional and nullable. Show nothing for an empty `evidence` array | `appKnowsEditRequestV1Schema` (correct, confirm, retire, add). The owner's correction wins |
+| What Waldo knows | `appKnowsPageV1Schema`: life-model entries, with health entries by department. Show `confidence_level` and `confidence_reason` as words ("Medium: inferred, seen 3 times"), never a number. Both are optional and nullable. Show nothing for an empty `evidence` array. `revisions` counts an entry's revisions; `GET /app/v1/knows/history?id=` (`appKnowsHistoryV1Schema`) lists them, oldest first, and the current one is marked | `appKnowsEditRequestV1Schema` (correct, confirm, retire, add). The owner's correction wins |
 | Skills | `appSkillsPageV1Schema`, with Waldo's proposed edit beside the current text | `appSkillEditRequestV1Schema` |
 | Consent | `appConsentPageV1Schema` from `GET /app/v1/consent`: contacts and location, each with its use, retention and `how_to_delete`. Health is not on this page (section 6b) | To turn a source on or off, `POST /app/v1/phone-context/consent` (`phoneContextConsentChangeV1Schema`, with `phone_context.storage_epoch` or `phone_context.model_epoch` as `expected_epoch`, matching the purpose). Re-read the page after withdrawing storage. Turning storage off deletes that source's data |
 
@@ -79,9 +79,18 @@ Health is core to Waldo (owner ruling, 29 Nov). The onboarding steps, in order:
    - then mail, calendar, contacts, look-up and memory import.
 
    Each row shows its state and counts, never content.
-3. The summary with open questions, on the existing onboarding summary paths (onboarding revision 5, unchanged).
-4. The tour.
-5. The first report (`GET /app/v1/onboarding/first-report`): a dated snapshot of what Waldo knows at the end of onboarding. It returns 404 until Waldo has taken it.
+3. The core set, asked in a fixed order: the goal first, then what they want help with, their work rhythm, their training (only if picked) and what breaks a day. Drop the separate setup "day" questions; Waldo's follow-ups under work rhythm cover them. The backend still accepts `day`, which is the work-rhythm answer.
+   - **Meals** (revision 6): `meals: { own_words }` on the answers route, how the owner tracks what they eat, kept as they wrote it. `null` clears it; `held.meals` reports it. A build below revision 6 is refused it.
+   - **Send each answer as it is given:** one `POST /app/v1/onboarding/answers` per answer, carrying only that field. A partial request is valid. Each answer goes into what Waldo knows (the owner's profile) when the request returns, and starts Waldo's look at it. Batching answers to the end loses the follow-ups.
+   - **Not on the app's main branch yet:** main calls none of `POST /app/v1/onboarding/summary`, `POST /app/v1/onboarding/summary/questions` or `GET /app/v1/onboarding/follow-ups` (with the way-out). These are revision 6, still to build in the app.
+   - The summary and the follow-ups never ask the same thing twice: each is written knowing every question setup already asked and what the owner said to it.
+   - **Waldo's follow-ups** (onboarding revision 6). After each core answer Waldo thinks in the background. Do not wait and show no spinner: move straight to the next fixed question. Read `GET /app/v1/onboarding/follow-ups` (`appOnboardingFollowUpsV1Schema`) on every `activity` sync while onboarding is on screen (the backend sends one when new follow-ups land), and slot a follow-up in after its item when it appears. Waldo starts thinking a merge window (about 2 minutes) after an answer, so expect follow-ups to arrive a few minutes later.
+   - A follow-up is one line in Waldo's voice: it shows it understood and asks the next thing. Show it as Waldo's reply. A tapped answer keeps its fixed reply. Waldo asks as many per core item as it judges the item needs (the list is bounded on the wire at 20 per item). `basis` says what it drew on (answers, mail, calendar or health). Never pre-fill a core answer.
+   - Answer or leave one for later on `POST /app/v1/onboarding/summary/questions` with its `id`, as for the summary's questions.
+   - **Way out:** once `way_out` is true, offer a way out in Waldo's voice. `POST /app/v1/onboarding/follow-ups/way-out` (`appOnboardingWayOutRequestV1Schema`) turns every open question into an open loop Waldo raises in normal use, and answers `deferred` with the count. Before the core set is answered it answers 409 `not_started`. Finishing onboarding (the `complete` action) does the same. A follow-up that arrives after that goes straight to an open loop.
+4. The summary with open questions, on the existing onboarding summary paths. When setup's spend budget is used up, the summary POST answers `unavailable`, as before.
+5. The tour.
+6. The first report (`GET /app/v1/onboarding/first-report`): a dated snapshot of what Waldo knows at the end of onboarding. It returns 404 until Waldo has taken it.
 
 The first report:
 - The loop takes it once and sends one notice (the one-time first-report notice).

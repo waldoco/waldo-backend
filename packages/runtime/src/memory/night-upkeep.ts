@@ -2,7 +2,7 @@ import { CONSTELLATION_DIGEST_KEY, type EpisodeIndex } from '../channels/episode
 import { barrierMemory } from '../context-composer/forget-barrier';
 import type { InboxPort } from '../inbox/store';
 import type { ToldRow } from '../output/told-today';
-import type { JobBook } from '../tasks/jobs';
+import type { JobBook, JobRow } from '../tasks/jobs';
 import { localDay } from '../tasks/loop-jobs';
 import type { MachineEnqueued, MachineHandler } from '../tasks/machine';
 import type { MemoryReview } from './review-timers';
@@ -27,6 +27,8 @@ export type NightUpkeepDeps = Readonly<{
   now(): number; zone(): string; nightly(): boolean; health(): boolean; setup(): string | undefined; told(since: number): readonly ToldRow[];
   wake(due: number): Promise<void>; log: UpkeepLog;
   flags: Readonly<{ validity: boolean; sources: boolean; people: boolean }>;
+  // Onboarding's follow-up worker reads its own brief (onboarding/follow-ups.ts).
+  setupBrief?(row: Pick<JobRow, 'brief_json'>): string;
 }>;
 
 export const nightUpkeep = (deps: NightUpkeepDeps) => {
@@ -60,7 +62,7 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
       await woke(deps.transaction(() => startWeeklyReview({ book: deps.book(), now: deps.now(), surface: 'app', held: held(), told: deps.told(deps.now() - WEEK_MS), timezone: deps.zone() })));
     },
     brief: (text: string, row: Parameters<typeof memoryBriefFor>[2]) => memoryBriefFor({ claims: () => [...deps.memory.claims(), ...deps.memory.claims('promoted')], visible, setup: deps.setup,
-      memoryPass: { episodes: deps.episodes, ...viewOf() }, memorySources: { inbox: deps.inbox, people: deps.flags.people, ...viewOf() } }, text, row),
+      memoryPass: { episodes: deps.episodes, ...viewOf() }, memorySources: { inbox: deps.inbox, people: deps.flags.people, ...viewOf() }, ...(deps.setupBrief ? { setupFollowUps: deps.setupBrief } : {}) }, text, row),
     appliers: {
       constellation_join: constellationJoinApplier({ visible, setup: deps.setup, now: deps.now, transaction: deps.transaction,
         joined: digest => deps.kv.put(CONSTELLATION_DIGEST_KEY, digest), log: detail => deps.log({ trace: 'memory:join', hop: 'constellation', ms: 0, ok: true, detail }) }),

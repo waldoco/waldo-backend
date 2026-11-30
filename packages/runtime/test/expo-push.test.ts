@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { APPROVAL_PUSH_CATEGORY, pushNotificationSchema } from '../../contracts/src/ui/notification';
-import { ownerPush, PUSHES, pushReceipts, RECEIPT_AFTER_MS, REPLY_PUSH_DAILY_LIMIT, UNASKED_PUSH_BACKSTOP, type OwnerPushDeps, type PushTarget } from '../src/channels/expo-push';
+import { ownerPush, PUSHES, pushReceipts, RECEIPT_AFTER_MS, REPLY_PUSH_COALESCE_MS, UNASKED_PUSHES_PER_HOUR, type OwnerPushDeps, type PushTarget } from '../src/channels/expo-push';
 
 const EXPO = 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]', OTHER = 'ExpoPushToken[bbbbbbbbbbbbbbbbbbbb]';
 const ACCESS = 'synthetic-expo-access';
@@ -120,12 +120,12 @@ describe('pushing the owner\'s app', () => {
     }
   });
 
-  it('a failed or refused send is logged and never thrown, and a reply\'s still counts against its backstop', async () => {
+  it('a failed or refused send is logged and never thrown, and a reply\'s still starts its coalescing window', async () => {
     const down = fixture({ send: (async () => { throw new Error('network'); }) as unknown as typeof fetch });
     await expect(down.push('brief')).resolves.toBeUndefined();
     expect(down.logged).toEqual([{ code: 'send_failed', count: 0 }]);
     await down.push('reply');
-    expect(down.store.get('app_push_reply_budget_v1')).toEqual({ day: '2026-10-13', sent: 1 });
+    expect(down.store.get('app_push_reply_last_v2')).toBe(down.clock.now);
     const refused = fixture({ send: (async () => new Response('', { status: 429 })) as unknown as typeof fetch });
     await refused.push('brief');
     expect(refused.logged).toEqual([{ code: 'send_refused', count: 0 }]);
@@ -195,33 +195,35 @@ describe('a message or a reply in the app chat', () => {
     expect(logged).toEqual([{ code: 'sent', count: 1 }]);
   });
 
-  it('a reply goes in quiet hours, since the owner just wrote, on its own backstop against a sender loop, which unasked pushes never touch', async () => {
+  it('a reply goes in quiet hours, since the owner just wrote; replies close together coalesce into one push, with no daily count', async () => {
     const { push, posted, logged } = fixture({ quiet: () => true });
     await push('reply');
     expect(posted[0]!.body).toEqual([{ to: EXPO, body: 'Waldo replied', data: { trigger: 'event' }, sound: 'default' }]);
+    expect(logged).toEqual([{ code: 'sent', count: 1 }]);
     const busy = fixture();
     for (let n = 0; n < 30; n += 1) await busy.push('message');
     await busy.push('reply');
     expect(busy.logged.at(-1)).toEqual({ code: 'sent', count: 1 });
-    for (let n = 1; n < REPLY_PUSH_DAILY_LIMIT; n += 1) await busy.push('reply');
+    // A reply in parts, or a second reply right after, is the same "Waldo replied": one push.
+    busy.clock.now += REPLY_PUSH_COALESCE_MS - 1;
     await busy.push('reply');
-    expect(busy.logged.at(-1)).toEqual({ code: 'daily_limit', count: 0 });
-    expect(logged).toEqual([{ code: 'sent', count: 1 }]);
+    expect(busy.logged.at(-1)).toEqual({ code: 'coalesced', count: 0 });
+    // A long conversation keeps pushing: there is no daily count to run out.
+    for (let n = 0; n < 100; n += 1) { busy.clock.now += REPLY_PUSH_COALESCE_MS; await busy.push('reply'); expect(busy.logged.at(-1)).toEqual({ code: 'sent', count: 1 }); }
   });
 
-  it('unasked pushes keep no daily count, only a backstop a sender loop reaches: it is counted before the send, by the owner\'s day, apart from replies', async () => {
-    let day = '2026-10-13';
-    const loop = fixture({ today: () => day, send: (async () => { throw new Error('synthetic'); }) as unknown as typeof fetch });
-    for (let n = 0; n < UNASKED_PUSH_BACKSTOP; n += 1) await loop.push(n % 2 ? 'message' : 'update');
-    expect(loop.logged.filter(entry => entry.code === 'send_failed')).toHaveLength(UNASKED_PUSH_BACKSTOP);
+  it('unasked pushes keep no daily count, only an hourly loop breaker a sender loop reaches: counted before the send, apart from replies', async () => {
+    const loop = fixture({ send: (async () => { throw new Error('synthetic'); }) as unknown as typeof fetch });
+    for (let n = 0; n < UNASKED_PUSHES_PER_HOUR; n += 1) await loop.push(n % 2 ? 'message' : 'update');
+    expect(loop.logged.filter(entry => entry.code === 'send_failed')).toHaveLength(UNASKED_PUSHES_PER_HOUR);
     await loop.push('brief');
     expect(loop.logged.at(-1)).toEqual({ code: 'loop_backstop', count: 0 });
     await loop.push('reply');
     expect(loop.logged.at(-1)).toEqual({ code: 'send_failed', count: 0 });
-    day = '2026-10-14';
+    // The breaker counts the last hour, not the day: an hour on, pushes go again.
+    loop.clock.now += 60 * 60_000;
     await loop.push('message');
     expect(loop.logged.at(-1)).toEqual({ code: 'send_failed', count: 0 });
-    expect(UNASKED_PUSH_BACKSTOP).toBeGreaterThanOrEqual(REPLY_PUSH_DAILY_LIMIT);
   });
 
   it('only an approval push carries a category', async () => {

@@ -166,16 +166,28 @@ const pageBinding = (body: unknown): Record<string, string> | null => {
 
 type BrowserAction = Readonly<{ selector: string; description: string; method?: string; arguments?: string[] }>;
 
-// The deterministic irreversible line (owner law: hard safety lines only, judgment stays with
-// the model). Anything that looks like it commits something off-page stops the run cold;
-// approval-bound submits are B-tool-3, not a guess here.
-const IRREVERSIBLE = /\b(submit|pay|payment|purchase|checkout|order|book|buy|send|post|publish|delete|remove|transfer|confirm|sign up|register|log[- ]?in|sign[- ]?(in|up)|signup|add to (cart|bag|basket)|subscribe|donate|authori[sz]e|reserve|enroll|rsvp|get started|continue with)\b/i;
-// Default-deny on the method: only these in-page, non-committing methods run. press (Enter submits a form), selectOption,
-// check, drag, upload and any method we do not recognise stop the run like an irreversible step. Not 'continue' or 'next':
-// those are ordinary reading steps (pagination), and a wrong stop there costs the research.
+// The card-before-commit fence (owner ruling, 30 November): a step that would commit something off the page waits for the
+// owner's card or stops; the link's words decide nothing ("Order history", "Book reviews" and "Remove filter" are reading).
+// A step commits when:
+// - its method is not an in-page, non-committing one (default deny: submit, press, which submits a form on Enter,
+//   selectOption, check, drag, upload and anything unrecognised);
+// - it is structurally a submit or a payment: a submit control, a button or input inside a form, or a payment field (the
+//   standard cc- autocomplete tokens);
+// - or the model declared the task a commit (commits: true) and the step presses a button or control.
+// browse_act opens public pages in a fresh session with none of the owner's sign-ins or saved payments, so committing anything
+// there needs a form or a sign-in, which this catches.
 const SAFE_METHODS = new Set(['click', 'scroll', 'scrollTo', 'nextChunk', 'prevChunk', 'hover', 'fill', 'type', 'focus']);
-const isIrreversible = (action: BrowserAction): boolean =>
-  action.method === 'submit' || !SAFE_METHODS.has(action.method ?? '') || IRREVERSIBLE.test(action.description) || IRREVERSIBLE.test(action.method ?? '');
+const SUBMIT_CONTROL = /type\s*=\s*["']?submit|\binput\[type=["']?(submit|image)/i;
+const PAYMENT_FIELD = /autocomplete\s*=\s*["']?cc-/i;
+const FORM_CONTROL = /\/form(\[\d+\])?\/(.*\/)?(button|input)(\[\d+\])?$|\bform\b[^,]*\s(button|input)\b/i;
+const PRESSABLE = /(^|[\/\s>])(button|input)(\[\d+\])?$|\[role=["']?button|^(xpath=)?.*\/(button|input)(\[\d+\])?$/i;
+const commits = (action: BrowserAction, declared: boolean): boolean => {
+  const method = action.method ?? '';
+  if (method === 'submit' || !SAFE_METHODS.has(method)) return true;
+  if (SUBMIT_CONTROL.test(action.selector) || PAYMENT_FIELD.test(action.selector)) return true;
+  if (method === 'click' && FORM_CONTROL.test(action.selector)) return true;
+  return declared && method === 'click' && PRESSABLE.test(action.selector);
+};
 
 export type BrowseActResult = Readonly<{
   url: string;
@@ -195,13 +207,13 @@ export const browseActHandler = (
   fetcher: typeof fetch = fetch,
 ): ToolHandler<BrowseActArgs, BrowseActResult, ToolDispatcherContext> => ({
   name: 'browse_act',
-  description: 'Open a public web page in a real browser and take a few small in-page actions (click, type, scroll) toward a task, when reading the page with browse_page is not enough, then report what the page shows. Capped steps. It stops before a step that looks like it would submit, pay, send, book, delete, sign in or otherwise commit something, and reports instead. That check is a safety net, not a guarantee: do not use this tool for those actions.',
+  description: 'Open a public web page in a real browser and take a few small in-page actions (click, type, scroll) toward a task, when reading the page with browse_page is not enough, then report what the page shows. Capped steps. Set commits to true when the task is meant to submit, pay, send, book, sign up or otherwise commit something: every button press then waits for the owner\'s approval card. Without it, a step that submits a form, presses Enter, picks an option or touches a payment field still stops for a card or a report.',
   schema: browseActArgsSchema,
   trigger_allowlist: allowlist('browse_act'),
   autonomy_gated: false,
   mutates_state: true,
   eligible: () => apiKey && projectId ? { ok: true } : { ok: false, reason: 'not_configured' },
-  async handle({ url, task, max_actions, command }: BrowseActArgs, ctx) {
+  async handle({ url, task, max_actions, command, commits: declared }: BrowseActArgs, ctx) {
     if (command) return { ok: false, code: 'rejected', error: 'Typed browser commands require a configured current task host.', source_taint: 'external' };
     if (!apiKey || !projectId) return { ok: false, code: 'auth_failed', error: 'Browsing is not set up on this Waldo yet.', source_taint: 'external' };
     const headers = { 'x-bb-api-key': apiKey, 'x-bb-project-id': projectId, 'content-type': 'application/json', ...(modelApiKey ? { 'x-model-api-key': modelApiKey } : {}) };
@@ -233,7 +245,7 @@ export const browseActHandler = (
         const observeBody = (await observed.json()) as { success?: boolean; data?: { result?: BrowserAction[] } };
         const action = observeBody.data?.result?.[0];
         if (!observeBody.success || !action) { stopped = step === 0 ? 'no_action_found' : 'task_done'; break; }
-        if (isIrreversible(action)) {
+        if (commits(action, declared === true)) {
           if (proposeSubmit) {
             // Capture the exact binding from the page NOW; the executor re-reads and compares before acting.
             const bind = await call(`/v1/sessions/${session}/extract`, {

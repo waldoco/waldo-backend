@@ -10,7 +10,7 @@ export type MemoryImportUpload = Readonly<{ source: ImportSource; fileId: string
 const WHAT: Readonly<Record<ImportSource, string>> = { chatgpt: 'a ChatGPT export or memory file', claude: 'a Claude export or memory file', notes: 'their own notes about themselves' };
 
 export const memoryImportFact = (upload: MemoryImportUpload): InboxFactInput => {
-  const name = Array.from(upload.path.split('/').at(-1) ?? '').slice(0, 120).join('');
+  const name = Array.from(upload.path.split('/').at(-1) ?? '').slice(0, 120).join(''); // fence: schema (a file name in the fact's note)
   const note = `The owner uploaded ${WHAT[upload.source]} (${name}). Read it with read_import (source ${upload.source}, file_id ${upload.fileId}, revision ${upload.revision}) and keep what matters with import_memories, labelled as from their ${IMPORT_SOURCE_NAMES[upload.source]}.`;
   return onboardingFact('memory_import', `${upload.fileId}:${upload.revision}`, upload.at, { event: 'page', count: 1, note }, upload.traceId);
 };

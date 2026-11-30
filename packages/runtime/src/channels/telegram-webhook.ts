@@ -25,8 +25,9 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   LANGFUSE_CAPTURE_TEXT?: string;
   // 'on' sends per-day spend to waldo.cost_ledger_daily after each turn; anything else keeps it off.
   WALDO_COST_LEDGER_SYNC?: string;
-  // An invited owner's monthly spend ceiling in USD (llm/cost-ledger.ts ownerCeilingUsd); unset or invalid reads as 25.
-  OWNER_SPEND_CEILING_USD?: string;
+  // Comma-separated directory owner ids the monthly hard stop never holds (llm/cost-ledger.ts spendUnlimited). Set as a secret
+  // per environment, never in wrangler.jsonc; a list with any entry that is not a UUID exempts nobody.
+  SPEND_UNLIMITED_OWNERS?: string;
   // 'on' turns conversation compaction on for the app chat; anything else keeps the plain window.
   WALDO_COMPACTION?: string;
   // '1' cuts chat history in steps and holds the start between cuts, so the provider's cache keeps the leading history.
@@ -79,6 +80,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // '1' has the health producer write today's Form curve, measured and then projected, on today's derived row, for the app's
   // calendar day; anything else writes none.
   HEALTH_FORM_CURVE?: string;
+  // With HEALTH_PROVISIONAL_SCORES, the stored row's Form is form.v11 (owner ruling 17). Off unless "1".
+  HEALTH_FORM_V11?: string;
   // '1' has the health decision reason from the reviewed health protocols (skills/health-protocols), read through the
   // owner's next day, in the chat role. Anything else keeps the decision as it was.
   HEALTH_ACTIONS?: string;
@@ -125,27 +128,16 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" lets a typed /stop on iMessage stop the running turn, the messages waiting ahead of it and the owner's background work.
   // Off, it runs as any message does.
   IMESSAGE_STOP?: string;
-  // "1" lets a night that just ended, from an app upload or a WHOOP sync, give a Brief still to come one model turn: send it now,
-  // earlier, or keep it, never later. WAKE_BRIEF_FRESH_MIN (default 180) is how fresh the night's end must be;
-  // WAKE_BRIEF_TURNS_PER_DAY (default 3) caps the turns. Off unless "1".
+  // "1" notes a night that just ended, from an app upload or a WHOOP sync, when its end is fresher than WAKE_BRIEF_FRESH_MIN
+  // (default 180). Off unless "1".
   WAKE_BRIEF?: string;
   WAKE_BRIEF_FRESH_MIN?: string;
-  WAKE_BRIEF_TURNS_PER_DAY?: string;
   // WORKOUT_WAKE: an upload with a workout that just ended wakes the health trigger once that day, which may propose one change
   // to the rest of the day around recovery, or none. Off unless "1"; the owner's health proposals preference still governs it.
   WORKOUT_WAKE?: string;
-  // "1" has the morning Brief end with the rest of the day laid out in time blocks after its paragraph. Off unless "1".
-  BRIEF_DAY_PLAN?: string;
-  // "1" offers propose_calendar_plan to owner turns and the planning Brief: a day plan's new blocks on one card, added in one
+  // "1" offers propose_calendar_plan to owner turns: a day plan's new blocks on one card, added in one
   // tap (approvals revision 9). Off unless "1"; a card already raised stays decidable with it off.
   CALENDAR_PLAN?: string;
-  // "1" keeps a nightly capacity note in memory (how much real work the owner sustains, and when they think best) and has the
-  // Brief and the Close plan deep work and a weekly reset from it. Off unless "1".
-  CAPACITY_PLAN?: string;
-  // "1" has the Close name tomorrow's best hours for focus and put what would protect them on approval cards. Off unless "1".
-  TOMORROW_TODAY?: string;
-  // "1" has the planning Brief, with CAPACITY_PLAN on, move what can give on an overloaded day to a lighter day this week, on its one card. Off unless "1".
-  CAPACITY_BUDGET?: string;
   // "1": the progress watchdog checks running background jobs in the owner's alarm pass and its console read reports enabled.
   WALDO_WATCHDOG?: string;
   AUTONOMY_OWN_CALENDAR?: string;
@@ -323,7 +315,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   MEMORY_BODY_PATTERNS?: string;
   MEMORY_VALIDITY?: string;
   // "1": the nightly pass may merge and rewrite notes (memory/claims.ts withOutsideNotes). Every store recalls notes learned from mail and calendar, labelled.
-  MEMORY_OUTSIDE_NOTES?: string;
   MEMORY_CLAIM_CONTROLS?: string;
   MEMORY_USED_SHOWN?: string;
   // Opt-in only after mixed-inbox privacy and live usefulness acceptance.
@@ -334,18 +325,10 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // '1' puts every unasked message (triage's act and tell, health proposals) under one set of owner limits: quiet hours, one
   // question waiting, a daily budget the owner can change, the gap between two, and a small urgent allowance past the budget.
   // Anything else keeps each kind's own budget. The three numbers below are the deployment's defaults.
-  // The urgent allowance past a daily number the owner set for themselves (default 1).
-  // '1' has Waldo act ahead: the update sweep's worker prepares the move (a drafted reply, a calendar change) and triage offers
-  // it on one card or stays silent, in the chat role, writing for the owner's surface; and the day shape the owner approved
-  // (a Check-in only when the plan slipped, with its decision on a card; a Close that ends the day). Anything else: as before.
-  PROACTIVE_ACT_AHEAD?: string;
   // An owner who chose no proactive surface and has WhatsApp bound gets proactive work on the app and WhatsApp both.
   PROACTIVE_BOTH_DEFAULT?: string;
-  // '1' has an event notice that reaches the app chat raise one push, under quiet hours and the owner's own limits.
+  // '1' has an event notice that reaches the app chat raise one push, under quiet hours and the owner's follow-ups setting.
   EVENT_PUSH?: string;
-  // "1": when today's first health row is written after the Daily Brief reached the owner, one turn reads it against the Brief
-  // and may revise it (in place where cards can be edited). Once a day. Off unless "1".
-  BRIEF_BODY_REVISION?: string;
   // "1": Waldo knocks on a closed WhatsApp window at most once in 24 hours while something waits, and looks again each day
   // instead of once per closed window. Off unless "1".
   WHATSAPP_DAILY_KNOCK?: string;

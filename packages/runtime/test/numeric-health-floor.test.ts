@@ -430,3 +430,19 @@ describe('a wrist temperature given as a whole number, with no unit', () => {
     for (const destination of ['send_message', 'internal_context', 'memory_block'] as const) expect(passedUnchanged(text, destination), destination).toBe(true);
   });
 });
+
+// Waldo's own scores are derived health values: a stored record (a card's why step, a summary, memory) never keeps one with its
+// number, while a reply to the owner may say it. Synthetic values only.
+describe('Waldo\'s score names with a number', () => {
+  it.each(['Recovery at 42', 'Read Recovery at 42', 'Your Form is 61 today', 'Load was 78', 'your recovery: 42', 'Form: 55', "Waldo's Recovery reads 30"])('holds %s in a stored record', (text) => {
+    expect(numericHealthIn(text)).toBe(true);
+  });
+  it.each(['Fill in the form at 3pm', 'Recovery is low', 'Form steady in your usual zone', 'Load 3 boxes into the van', 'Moved 2 meetings to protect your form', 'The form at 10:30', 'Recovery week 2 of 4', 'Load the 12 slides'])('passes %s', (text) => {
+    expect(numericHealthIn(text)).toBe(false);
+  });
+  it('a reply to the owner keeps the score as said', () => {
+    const text = 'Recovery at 42 today, so keep the run easy.';
+    const result = sanitise({ payload: { body: text }, destination: 'owner_reply', canary_tokens: [...CANARIES], source_taint: null });
+    expect(result.ok && JSON.stringify(result.payload)).toContain(text);
+  });
+});
