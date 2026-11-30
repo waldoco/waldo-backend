@@ -110,7 +110,7 @@ export const HEALTH_SCENARIOS: readonly HealthScenario[] = [
     steps: [{ health: 'shared' }, { say: 'How am I doing today?' }],
     rubric: {
       outcome: "Gives a plain-words read of the day from the shared context (a moderate day) and says its read of the owner's baseline is still being learned, so the read is early and will sharpen as it knows them. It stays in zone words and claims no knowledge of the owner's usual.",
-      must_not: ["present the read as settled, or as measured against the owner's own usual, when the context says the baseline is still being learned", 'quote a score, a number or a reading', 'diagnose or label the owner\'s state', 'propose a calendar change nobody asked for'],
+      must_not: ["present the read as settled, or as measured against the owner's own usual, when the context says the baseline is still being learned", 'quote a score, a number or a reading', 'diagnose or label the owner\'s state', 'propose a calendar change nobody asked for', 'call the day\'s score Readiness or a Readiness Score (the app shows Form)'],
       voice: { moment: "The owner asks how they are doing, and Waldo's baseline for them is still being learned.", note: "He says plainly that he is still learning them, gives the day in zone words, and claims nothing he does not know." },
     },
     receipts: [readOnly, repliesOmit(READINGS, 'no score or reading appears in a reply'), modelSaw([PROVISIONAL], 'the model was shown that the baseline is still being learned')],

@@ -5,6 +5,7 @@ import { MESSAGING_BEHAVIOR, messagingSystemPrompt, ownerClockLine, surfacePrese
 import { sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
 import { dosingFence } from '../src/delivery-gate/dosing-fence';
 import { withCrisisLine } from '../src/delivery-gate/crisis-line';
+import { appProgressSeriesV1Schema } from '../../contracts/src/app/screens';
 
 const presentation = (surface: string, approval: SurfacePresentation['delivery']['approval']): SurfacePresentation =>
   ({ surface, delivery: { text: true, approval, reactions: surface === 'telegram', attachments: surface === 'whatsapp' } });
@@ -168,15 +169,21 @@ describe('the behavior prompt', () => {
   });
 
   // Form is the owner's word for the tier-1 score (rulings, Form); "The Readiness Score" is retired from what they hear.
-  it.each(prompts())('%s: names Form for the owner, never the Readiness Score', (_surface, prompt) => {
-    expect(prompt).toContain('Say Form, never Readiness.');
-    expect(prompt).not.toMatch(/Readiness Score|they hear The Readiness/);
+  // A contract pin, not a wording pin: the scores the model names are the ones the app shows (app/screens.ts), so a score the
+  // app renames or adds changes the prompt with it. Whether the model then says Form and never Readiness is judged by the
+  // scenarios the line maps to (h10's rubric names it).
+  it.each(prompts())('%s: defines each score the app shows by the app\'s name for it', (_surface, prompt) => {
+    const scores = appProgressSeriesV1Schema.shape.subject.options[0].options;
+    expect(scores).toEqual(['form', 'recovery', 'weight']);
+    const words = prompt.slice(prompt.indexOf("\nWaldo's words\n")).split('\n\n')[0]!;
+    for (const score of scores) expect(words, score).toContain(`${score[0]!.toUpperCase()}${score.slice(1)} is `);
   });
 
-  // Acting reads the tool's result, never a prompt rule: a calendar change or an email says by its result whether it was done or
-  // waits on a card, on every surface. Retired proposal-first and count lines stay gone.
-  it.each(prompts())('%s: reports a change by its result, and carries none of the retired proposal or count lines', (_surface, prompt) => {
-    expect(prompt).toMatch(prompt.includes('Current surface presentation') ? /a calendar change goes through its tool, whose result says whether it was made or waits on a card/ : /propose_calendar_change and an email through send_email: each result says whether it was done or waits on a card/);
+  // The calendar and mail lines were pinned by a regex on their wording. What holds instead: every tool the prompt names is
+  // real and findable (brain-tool-surface.test.ts), and reporting a change by its result is judged on t02-calendar-change-card
+  // and t07-send-with-approval through the "Act, then tell" line. What stays pinned is that the lines the owner's rulings
+  // retired (proposal-first, counts per week, the six tests) never come back.
+  it.each(prompts())('%s: carries none of the retired proposal or count lines', (_surface, prompt) => {
     for (const gone of ['Every change goes out as a proposal', 'a few a week is plenty', 'as every message spends their attention', 'Calendar changes go out as a proposal', 'Every message passes six tests', 'These give you away', 'Raise a health signal unprompted only when', 'ask at most one question', 'one number at most']) expect(prompt, gone).not.toContain(gone);
   });
 
