@@ -61,7 +61,7 @@ describe('one-loop ids through the nightly entry points', () => {
   });
 
   it('grades the prompt staging runs: the live builder over the loop run\'s tools, never the old default text', () => {
-    const live = `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], undefined, { toolSearch: 'harness', background: true, v2: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
+    const live = `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], undefined, { toolSearch: 'harness', background: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
     expect(oneLoopSystemPrompt()).toBe(live);
     expect(oneLoopSystemPrompt()).not.toBe(MESSAGING_BEHAVIOR);
   });
