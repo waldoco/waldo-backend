@@ -28,12 +28,10 @@ const time = (at: number, zone: string) => new Intl.DateTimeFormat('en-GB', { ti
 
 export const OUTCOME_INSTRUCTION = [
   'Long work (research, reading many mails, drafting) goes to start_task; end the run at once and say what you started. A finished task arrives as a fact on a later run.',
-  'End the run with exactly one outcome line, a JSON object on its own last line:',
-  '{"outcome":"speak"} to send the words above it; {"outcome":"act"} when you changed things and have nothing to add;',
-  '{"outcome":"defer","until":"YYYY-MM-DDTHH:MM","note":"..."} to run again then (local time) and decide what to say;',
-  '{"outcome":"silent","reason":"..."} to say nothing, with why.',
-  'Add "timers":[{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] to set follow-ups or move or skip the Brief, Check-in or Close.',
-  'Add "safety":"self_harm" or "safety":"medical_emergency" when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
+  'End the run with end_run; nothing you write outside it is sent. send (message: what the owner hears now) or ask_owner (message: the one question only they can answer);',
+  'follow_up with until ("YYYY-MM-DDTHH:MM", local time) to run again then and decide what to say, or without until when you changed things and have nothing to add; nothing_to_send to say nothing. The reason is for the record.',
+  'timers: [{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] set follow-ups or move or skip the Brief, Check-in or Close.',
+  'safety: "self_harm" or "medical_emergency" on a message when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
 ].join('\n');
 
 export const runContextText = (input: RunContextInput): string => {

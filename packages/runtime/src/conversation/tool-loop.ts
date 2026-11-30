@@ -153,6 +153,9 @@ export async function runToolLoop(input: Readonly<{
   onRunEnd?: (end: RunEnd) => void;
   // Each receipt line as the change is made, so a run that fails later still leaves what it changed.
   onInward?: (line: string) => void;
+  // Applied to the model's words before the receipts are listed under them, so a pass that reads the words' own last line
+  // (the chat's safety flag) still finds it there.
+  finishWords?: (words: string) => string;
   // Shared tool-round budget across a parent turn and its children (subagent orchestration
   // spec): when present, every offered round in EVERY loop holding the same object decrements
   // it, so a turn's stated round cap is absolute - children can never dispatch past it. The
@@ -320,7 +323,7 @@ export async function runToolLoop(input: Readonly<{
   const close = (settled: LoopExit, end: RunEnd, reply: string): string => {
     input.onSettle?.(settled);
     input.onRunEnd?.(inward.length ? { ...end, inward: [...inward] } : end);
-    return withInwardReceipts(reply, inward);
+    return withInwardReceipts(input.finishWords ? input.finishWords(reply) : reply, inward);
   };
   for (let round = 0; ; round += 1) {
     const timeLeft = deadline - Date.now();
@@ -573,7 +576,7 @@ export async function runToolLoop(input: Readonly<{
       }
       // The model's own end: the calls before it in this response ran, nothing after it does.
       const chosen = result.ok && !input.remote ? chosenEnd(call.name, call.arguments) : null;
-      if (chosen) return close('completed', { reason: chosen.outcome, why: chosen.reason }, guardArtifactLinks(replyOfEnd(chosen), receiptUrls));
+      if (chosen) return close('completed', { reason: chosen.outcome, why: chosen.reason, chosen }, guardArtifactLinks(replyOfEnd(chosen), receiptUrls));
     }
     await input.afterRound?.(turns);
   }

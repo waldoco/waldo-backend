@@ -13,6 +13,7 @@ import { runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../sr
 import { runLease } from '../src/tasks/run-lease';
 import { ensureSchema } from '../src/tracer/schema';
 import type { MailCursor } from '../src/inbox/mail';
+import { sends } from './helpers/run-end';
 
 const ZONE = 'Asia/Kolkata';
 const T0 = zonedMinute('2026-11-30', 7 * 60, ZONE);
@@ -45,7 +46,7 @@ describe('one trace from webhook to delivery', () => {
         jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox: loopInboxPort(store), told: memoryToldToday(), outbox,
         life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-        run: async () => 'The contract mail is in.\n{"outcome":"speak"}', record: row => { rows.push(row); }, newId: () => String(++id),
+        run: async () => sends('The contract mail is in.'), record: row => { rows.push(row); }, newId: () => String(++id),
       };
       await seedLoop(deps);
       clock.now = zonedMinute('2026-11-30', 450, ZONE);

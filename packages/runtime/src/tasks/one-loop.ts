@@ -2,12 +2,12 @@ import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-t
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
-import { deriveContextBudgetChars, MODEL_CONTEXT_SPECS, SANITISE_DESTINATION_POLICIES, type ModelName } from '@waldo/contracts';
+import { deriveContextBudgetChars, MODEL_CONTEXT_SPECS, SANITISE_DESTINATION_POLICIES, type EndRunArgs, type ModelName, type RunTimer } from '@waldo/contracts';
 import { fitsPromptBudget } from '../prompt/fit-prompt';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
 import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
-import { readOutcome, type RunOutcome, type Timer } from './outcome';
+import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
@@ -50,7 +50,8 @@ export type OneLoopDeps = Readonly<{
   spendStop?: (work: 'loop_run') => boolean;
   // One log line as each run starts: what started it (its job's kind) and what held it, if anything. A log line only.
   started?(line: LoopRunStart): void;
-  run: (trace: string, text: string, scope: RunEffectScope) => Promise<string>;
+  // The run's end_run call, or null when it closed without one.
+  run: (trace: string, text: string, scope: RunEffectScope) => Promise<EndRunArgs | null>;
   record: (row: OutcomeRow) => void;
   newId: () => string;
   runMs?: number;
@@ -81,9 +82,9 @@ export const quietEndsAt = (start: string | null, end: string | null, now: numbe
 
 const epochOf = (local: string, zone: string) => zonedMinute(local.slice(0, 10), Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)), zone);
 
-const applyTimers = async (deps: OneLoopDeps, timers: readonly Timer[] | undefined, jobId: string) => {
+const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId: string) => {
   const floor = deps.now() + MIN_TIMER_MS;
-  for (const [index, timer] of (timers ?? []).entries()) {
+  for (const [index, timer] of timers.entries()) {
     if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
     if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
@@ -135,12 +136,12 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     deps.record(row('failed', error instanceof Error ? error.name : null));
     throw error;
   };
-  let reply: string;
-  try { reply = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); }
+  let end: EndRunArgs | null;
+  try { end = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); }
   catch (error) { return failed(error); }
   const made = deps.madeLines?.(trace) ?? [];
-  const { outcome, words } = readOutcome(reply);
-  await applyTimers(deps, outcome.timers, job.id);
+  const { outcome, words, timers } = outcomeOfEnd(end);
+  await applyTimers(deps, timers, job.id);
   let settled: OutcomeRow = row(outcome.outcome, outcome.outcome === 'silent' ? outcome.reason : outcome.outcome === 'defer' ? outcome.note : null);
   let told = false;
   let dose: DosingCheck;

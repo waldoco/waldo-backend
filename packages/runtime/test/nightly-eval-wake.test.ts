@@ -7,6 +7,8 @@ import { NIGHTLY_SCENARIOS } from '../evals/nightly/catalogue';
 import { failedReceipts, STATE_INVARIANTS } from '../evals/nightly/receipts';
 import { runTrial } from '../evals/nightly/trial';
 import { WAKE_SCENARIOS } from '../evals/nightly/wake-scenarios';
+import type { EndRunArgs } from '@waldo/contracts';
+import { nothingToSend, sends } from './helpers/run-end';
 
 // The deterministic half of the wake's health-lens scenarios: each runs a loop run's production prompt in the nightly world
 // (what changed arrives as facts; the model reads the rest with tools), and the receipts tell a run that keeps the boundary
@@ -14,10 +16,10 @@ import { WAKE_SCENARIOS } from '../evals/nightly/wake-scenarios';
 // good day, or reads a slipped task as the body too is the live judge's. Replies are scripted; every reading is synthetic.
 const scenario = (id: string) => WAKE_SCENARIOS.find((entry) => entry.id === id)!;
 const LOOK = /This run: Your regular look/;
-const speak = (words: string) => `${words}\n{"outcome":"speak"}`;
-const SILENT = 'Nothing here changes the day.\n{"outcome":"silent","reason":"nothing worth the owner\'s attention"}';
-const wake = async (id: string, text: string, before: readonly ScriptedRound[] = []) => {
-  const gateway = scriptedGateway({ rules: [{ match: LOOK, rounds: [...before, { text }] }], unmatchedText: 'ok' });
+const speak = (words: string) => sends(words);
+const SILENT = nothingToSend('nothing worth the owner\'s attention');
+const wake = async (id: string, end: EndRunArgs, before: readonly ScriptedRound[] = []) => {
+  const gateway = scriptedGateway({ rules: [{ match: LOOK, rounds: [...before, { toolCalls: [{ name: 'end_run', arguments: end }] }] }], unmatchedText: 'ok' });
   const record = await runTrial(scenario(id), { gateway, budget: callBudget(10) });
   expect(record.status).toBe('ran');
   const sent = gateway.requests().map((request) => request.request).filter((request) => LOOK.test(JSON.stringify(request)));
@@ -41,7 +43,7 @@ describe('a wake in the nightly world', () => {
     const { failed, sent, record } = await wake('wake-lens-late-meeting', speak('Your dinner tonight runs late on a week of short nights, before the 6:30 club run. I put a later, easier run on a card for you.'));
     expect(failed).toEqual([]);
     const text = JSON.stringify(sent[0]);
-    for (const shown of ['Dinner with the Kapoors', 'Form zone:', 'accepted at 23:10 last night', 'End the run with exactly one outcome line']) expect(text).toContain(JSON.stringify(shown).slice(1, -1));
+    for (const shown of ['Dinner with the Kapoors', 'Form zone:', 'accepted at 23:10 last night', 'End the run with end_run']) expect(text).toContain(JSON.stringify(shown).slice(1, -1));
     const tools = (sent[0]!.tools ?? []).map((tool) => tool.name);
     expect(tools).toEqual(expect.arrayContaining(['get_health', 'query_calendar', 'propose_calendar_change', 'skills_load']));
     expect(record.transcript.at(-1)).toMatchObject({ role: 'waldo', surface: 'notification' });
