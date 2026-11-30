@@ -73,7 +73,7 @@ const healthLanded = z.object({
 const device = z.object({
   kind: z.literal('device'),
   device_id: id,
-  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed']),
+  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed', 'sleep_plan_changed']),
   detail: text(200).optional(),
 }).strict();
 

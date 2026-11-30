@@ -17,6 +17,8 @@ import { APP_HEALTH_PATH, handleAppHealth, invokeHealth } from './app-health';
 import { APP_DEVICE_CONTEXT_PATH, handleAppDeviceContext } from './app-device-context';
 import { APP_SCREEN_TIME_PATH, handleAppScreenTime } from './app-screen-time';
 import { APP_PHONE_CONTEXT_PATH, handlePhoneContext } from '../ingress/phone-context-route';
+import { APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_POWER_PATH, APP_DEVICE_SIGNAL_MAX_REQUEST_BYTES_V1, APP_DEVICE_SLEEP_PLAN_PATH } from '../../../contracts/src/app/device-signals';
+const DEVICE_SIGNAL_PATHS: ReadonlySet<string> = new Set([APP_DEVICE_POWER_PATH, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_SLEEP_PLAN_PATH]);
 import { consentPage } from '../output/consent-page';
 
 export const APP_CONSENT_PATH = '/app/v1/consent';
@@ -53,7 +55,7 @@ const MAX_BODY_BYTES = 8192;
 const authRevision = (request: Request) => appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'auth');
 
 // APP_ID_TOKEN_SIGNIN "1" serves Sign in with Apple and Google; otherwise the route answers 404 and the app offers the email code.
-type AppEnv = OwnerDirectoryEnv & PublicOriginEnv & OpenSignupEnv & EdgeQueueEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; SCREEN_TIME?: string; PHONE_CONTEXT?: string; APP_CONTEXT_RATE_LIMITER?: RateLimit; DEVICE_PLACE?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string }>;
+type AppEnv = OwnerDirectoryEnv & PublicOriginEnv & OpenSignupEnv & EdgeQueueEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; SCREEN_TIME?: string; PHONE_CONTEXT?: string; DEVICE_SIGNALS?: string; APP_CONTEXT_RATE_LIMITER?: RateLimit; DEVICE_PLACE?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string }>;
 
 const UPLOAD_READ_MS = 60_000;
 // Errors before authentication share one shape so the app cannot learn who is invited.
@@ -362,6 +364,18 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
     return handlePhoneContext(op, body, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now,
       facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); } });
+  }
+  // Device signals (power, app opens, sleep plan) spend their own per-owner budget and are answered by the owner's object, which
+  // keeps their receipts and facts. Off, the routes are not there.
+  if (DEVICE_SIGNAL_PATHS.has(url.pathname)) {
+    if (env.DEVICE_SIGNALS !== '1') return fail(404);
+    if (request.method !== 'POST') return fail(405);
+    try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-device-signals:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
+    const body = await readBoundedBody(request, APP_DEVICE_SIGNAL_MAX_REQUEST_BYTES_V1);
+    if (!body) return fail(413);
+    const forwarded = new Request(`https://telegram-owner${url.pathname}`, { method: 'POST', body,
+      headers: { 'x-waldo-do-name': who.doName, 'x-waldo-app-session-hash': await linkCodeHash(sessionIdOf(who.credential)!), 'content-type': 'application/json' } });
+    try { return await owners.get(owners.idFromName(who.doName)).fetch(forwarded); } catch { return fail(503); }
   }
   // Device context spends its own per-owner budget. Off, the routes are not there.
   if (url.pathname === APP_DEVICE_CONTEXT_PATH || url.pathname.startsWith(`${APP_DEVICE_CONTEXT_PATH}/`)) {
