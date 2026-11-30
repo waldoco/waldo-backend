@@ -6,6 +6,8 @@ import { dayLoadV2, type PassiveInput } from './scores/passive-load';
 import { ENERGY_WINDOWS_VERSION } from './scores/energy-windows';
 import { formCurve, formProjection, withProjection, type FormCurvePoint, type StoredFormCurve } from './scores/form-curve';
 import { stressCurve } from './scores/stress-curve';
+import { FORM_C_ALGORITHM } from './scores/form-c';
+import type { StoredForm } from './scores/form-view';
 import { shiftDay } from './scores/time';
 import { trainingLoad, type TrainingLoad, type WorkoutLoad } from './scores/training-load';
 import { formZone, heldZone, recoveryZone, weightZone } from './scores/zones';
@@ -521,6 +523,19 @@ const rowOf = (day: string, scores: DailyScores, basis: RowSource, readAt: strin
 
 // The row this one replaces: the same day's, written by an earlier upload. A day's first row, a read that fails and an answer
 // for another day are no row.
+// Today's stored Form when it is form.v11, as the Form screen reads it (form-view.ts): the row's score, confidence, activation,
+// the signals it used and how settled its baseline is. Any other version, an unavailable Form, another day or an unreadable
+// answer is none, and the screen computes the same method itself.
+export const storedFormOf = (answer: unknown, day: string): StoredForm | null => {
+  const row = asRecord(asRecord(answer)?.scores);
+  const form = asRecord(row?.form);
+  if (row?.day !== day || !form || form.algorithm_version !== FORM_C_ALGORITHM || typeof form.score !== 'number' || !Number.isFinite(form.score)) return null;
+  const activation = form.activation === 'accepted' ? 'accepted' : 'candidate_unaccepted';
+  const signals = asRecord(form.used)?.signals;
+  const state = asRecord(form.baseline)?.state;
+  return { score: form.score, confidence: typeof form.confidence === 'number' && Number.isFinite(form.confidence) ? form.confidence : null, activation,
+    signals: Array.isArray(signals) ? signals.filter((signal): signal is string => typeof signal === 'string') : [], baselineState: typeof state === 'string' ? state : null, sourceConfidence: null };
+};
 const storedBefore = async (read: ProducerDeps['readScores'], day: string): Promise<Record<string, unknown> | null> => {
   try {
     const same = asRecord(asRecord(await read?.(day))?.scores);

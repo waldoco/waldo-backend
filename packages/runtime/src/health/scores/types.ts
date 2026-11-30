@@ -77,6 +77,8 @@ export interface DailyScoresInput {
   // owner's usual bands (usual); every score, zone and coverage in it is the same as with them off.
   readonly parts?: boolean;
   readonly usual?: boolean;
+  // With provisional, Form is form.v11 (design C, no parts) instead of form.v10 (HEALTH_FORM_V11).
+  readonly formV11?: boolean;
 }
 
 export interface Unavailable { readonly state: 'unavailable'; readonly reason: UnavailableReason }

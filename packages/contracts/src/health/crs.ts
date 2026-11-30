@@ -143,6 +143,8 @@ const derivedViewCommon = {
   trend: z.enum(['improving', 'steady', 'declining', 'insufficient']),
   freshness: z.enum(['fresh', 'stale']),
   confidence_band: z.enum(['high', 'medium', 'low']),
+  // Why the Form shown is no surer, from what its stored pillar used. Absent where the row names nothing to say.
+  confidence_reasons: z.array(z.enum(['night_not_measured', 'daytime_heart_not_measured', 'only_what_you_told_me', 'baseline_still_forming', 'source_less_certain'])).min(1).max(5).optional(),
   // The day the scores are for. Absent on a view built before it existed.
   as_of_day: healthAsOfDaySchema.optional(),
 } as const;

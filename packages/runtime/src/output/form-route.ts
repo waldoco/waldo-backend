@@ -1,7 +1,5 @@
 import { appFormViewV1Schema } from '../../../contracts/src/app/screens';
-import { daysFromSeries } from '../health/producer';
-import { formC } from '../health/scores/form-c';
-import { formCInputOf } from '../health/scores/form-c-day';
+import { daysFromSeries, storedFormOf } from '../health/producer';
 import { formView } from '../health/scores/form-view';
 import { sleepDebtTrend } from '../health/scores/sleep-debt';
 
@@ -16,6 +14,9 @@ export type FormRouteDeps = Readonly<{
   busy(): Promise<readonly Readonly<{ start: number; end: number }>[] | null>;
   timezone: string;
   now: number;
+  // The health plane's stored row for a day (health_scores_read), as the producer reads it. With it, a form.v11 row is the
+  // Form the screen shows (owner ruling 17: one Form from one row); without it, or with any other row, the screen computes it.
+  readScores?(day: string): Promise<unknown>;
 }>;
 const FORM_SIGNALS: readonly string[] = ['sleep_duration', 'sleep_midpoint', 'overnight_hrv', 'resting_heart_rate', 'heart_rate_window', 'hrv_window', 'daylight_duration', 'movement_duration', 'active_energy_window', 'steps_window', 'workout'];
 const dayOf = (at: number, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
@@ -31,8 +32,6 @@ export const formRoute = async (deps: FormRouteDeps): Promise<Response> => {
   const earlier = read.days.filter(entry => entry.day < today);
   const byDay = new Map(read.days.map(entry => [entry.day, entry]));
   const input = { today: day, earlier, sleepNeedMinutes: null, asOf: read.readAt, feel: null, debtBuilding: sleepDebtTrend(today, byDay, null) === 'building' };
-  const busy = await deps.busy().catch(() => null);
-  const view = formView({ ...input, now: deps.now, busy, syncedAt: Date.parse(read.readAt) || deps.now });
-  const result = formC(formCInputOf(input));
-  return answer(appFormViewV1Schema.parse({ ...view, confidence: result.state === 'available' ? result.confidence : null }));
+  const [busy, stored] = await Promise.all([deps.busy().catch(() => null), deps.readScores ? deps.readScores(today).then(row => storedFormOf(row, today), () => null) : null]);
+  return answer(appFormViewV1Schema.parse(formView({ ...input, now: deps.now, busy, syncedAt: Date.parse(read.readAt) || deps.now, stored })));
 };

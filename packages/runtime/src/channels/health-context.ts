@@ -29,6 +29,7 @@ import type { ContextHealthMaterial, ZoneHealthMaterial } from '../context-compo
 import { TRAINING_LOAD_PHRASES } from '../health/scores/training-load';
 import { shiftDay } from '../health/scores/time';
 import { STEADY_SCORE_MOVE } from '../health/scores/zones';
+import { confidenceBand as confidenceBandOf, formConfidenceReasons } from '../health/scores/form-c';
 import type { OwnerClock } from '../tools/live/get-context';
 import { localIso } from './reminders';
 import { md5Hex } from './md5';
@@ -484,9 +485,16 @@ export function toContextHealthMaterial(
     // An expired row is absence for the prompt, as no row is, unless the partial block says how old it is.
     if (freshness === 'expired') return null;
 
-    const confidence = typeof context.confidence === 'number' && Number.isFinite(context.confidence) ? context.confidence : null;
-    const confidenceBand: FormHealthView['confidence_band'] =
-      confidence === null ? 'low' : confidence >= 0.66 ? 'high' : confidence >= 0.33 ? 'medium' : 'low';
+    // Form's one confidence (owner ruling 17): a Form shown is as sure as its own pillar says, the number the app's Form screen
+    // reads too; a Recovery view, or an older row whose Form keeps none, falls back to the row's (Recovery's).
+    const numberOf = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+    const formShownHere = zone !== undefined && formVersion !== null;
+    const confidence = (formShownHere ? numberOf(isRecord(context.form) ? context.form['confidence'] : undefined) : null) ?? numberOf(context.confidence);
+    const confidenceBand: FormHealthView['confidence_band'] = confidenceBandOf(confidence);
+    const used = formShownHere && isRecord(context.form) && isRecord(context.form['used']) ? context.form['used']['signals'] : undefined;
+    const reasons = Array.isArray(used)
+      ? formConfidenceReasons({ signals: used.filter((signal): signal is string => typeof signal === 'string'), baselineState: pillarBaselineState(context.form) ?? null, sourceConfidence: null })
+      : [];
 
     // Only the pillars the prompt names are labelled, and only when the row labels them.
     const states = [
@@ -502,7 +510,7 @@ export function toContextHealthMaterial(
     const { form: _form, ...notShownBesideForm } = notShown;
     const missingPillars = formShown ? notShownBesideForm : notShown;
     const common = {
-      authority: 'backend' as const, trend, freshness, confidence_band: confidenceBand, as_of_day: asOfDayOf(context.day, clock),
+      authority: 'backend' as const, trend, freshness, confidence_band: confidenceBand, ...(reasons.length ? { confidence_reasons: reasons } : {}), as_of_day: asOfDayOf(context.day, clock),
       provenance_refs: [`hpr_${md5Hex(`health-context.${context.id}`)}`], destination_eligibility: ['trigger_prompt' as const],
       ...(states.length === 0 ? {} : { baseline_state: Object.fromEntries(states) }),
       ...(sleepDebt === undefined ? {} : { sleep_debt: sleepDebt }),

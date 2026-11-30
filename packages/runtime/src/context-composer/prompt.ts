@@ -216,7 +216,7 @@ export function renderHealth(health: ContextHealthMaterial | null, absent?: Heal
       ? `Form zone: ${health.view.form_zone}.`
       : `Recovery zone: ${health.view.recovery_zone}.`,
     `Trend: ${health.view.trend}. Freshness: ${health.view.freshness}${health.view.as_of_day === undefined ? '' : `; these scores are ${SCORE_DAY_WORDS[health.view.as_of_day]}`}.`,
-    `Confidence: ${health.view.confidence_band}. Missing components: ${missing}.`,
+    `Confidence: ${health.view.confidence_band}${health.view.confidence_reasons === undefined ? '' : ` (${health.view.confidence_reasons.map(reason => CONFIDENCE_REASON_WORDS[reason]).join('; ')})`}. Missing components: ${missing}.`,
     `Recovery: ${health.narrative.recovery_descriptor}. Load: ${health.narrative.load_descriptor ?? 'unavailable'}.`,
     ...renderMissingPillars(health.view.missing_pillars),
     ...renderInventory(health.view.inventory),
@@ -277,6 +277,9 @@ function renderPartialHealth(view: PartialHealthView, daySummary: string, highSt
   ].join('\n');
 }
 
+// Why Form is no surer, in words.
+const CONFIDENCE_REASON_WORDS = { night_not_measured: 'no night reading', daytime_heart_not_measured: 'no daytime heart reading', only_what_you_told_me: 'only what the owner said',
+  baseline_still_forming: 'the owner\'s own baseline is still forming', source_less_certain: 'from a less certain source' } as const;
 // The day a scored view is for, in words.
 const SCORE_DAY_WORDS = { today: "today's", yesterday: "yesterday's", earlier: 'from an earlier day' } as const;
 // What body data exists, kind by kind, in words: how often it carries a value, how recent the newest is and how fresh that makes
