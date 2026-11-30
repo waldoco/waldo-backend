@@ -80,7 +80,7 @@ const weighsOf = (proposal: Record<string, unknown>, mails: ReadonlyMap<number, 
     const { fact, minutes, reason, due_at } = (entry ?? {}) as Record<string, unknown>;
     const due = typeof due_at === 'string' ? Date.parse(due_at) : Number.NaN;
     return typeof fact === 'number' && mails.has(fact) && Number.isInteger(minutes) && (minutes as number) >= 0 && (minutes as number) <= MAIL_WEIGHT_MAX_MINUTES
-      && typeof reason === 'string' && reason.trim() ? [{ fact, minutes: minutes as number, reason: reason.trim().slice(0, 200), ...(Number.isFinite(due) ? { due_at: due } : {}) }] : [];
+      && typeof reason === 'string' && reason.trim() ? [{ fact, minutes: minutes as number, reason: reason.trim().slice(0, 200), ...(Number.isFinite(due) ? { due_at: due } : {}) }] : []; // fence: schema (a proposal's reason field)
   });
 
 export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesStart => {

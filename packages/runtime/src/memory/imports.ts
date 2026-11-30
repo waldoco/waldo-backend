@@ -61,7 +61,7 @@ const readDocument = (bytes: Uint8Array, file: ImportFile): readonly ImportedCon
   let whole: string;
   try { whole = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes); } catch { return null; }
   const messages = whole.split(/\r?\n\s*\r?\n/).map(paragraph => paragraph.trim()).filter(Boolean).map(paragraph => ({ text: paragraph, at: file.updated_at }));
-  return [{ id: DOCUMENT_ID, title: Array.from(file.path.split('/').at(-1) ?? '').slice(0, 200).join(''), at: file.updated_at, messages }];
+  return [{ id: DOCUMENT_ID, title: Array.from(file.path.split('/').at(-1) ?? '').slice(0, 200).join(''), at: file.updated_at, messages }]; // fence: schema (a document title)
 };
 
 // null when the bytes are not that assistant's export at all, so the model is told so instead of reading an empty one.
@@ -225,7 +225,7 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
           // already withheld a reading it found in the arguments, so this runs before the quote is matched.
           const reading = [item.text, item.evidence_quote].some(value => numericHealthIn(value) || value.includes(HEALTH_SPAN_MARKER));
           if (reading && !read.document) { outcomes[index] = { status: 'refused', reason: 'health_value' }; continue; }
-          if ([item.text, item.evidence_quote].some(value => value.includes(HEALTH_SPAN_MARKER))) { outcomes[index] = { status: 'refused', reason: 'health_value_withheld' }; continue; }
+          if ([item.text, item.evidence_quote].some(value => value.includes(HEALTH_SPAN_MARKER))) { outcomes[index] = { status: 'refused', reason: 'health_value_withheld' }; continue; } // fence: health readings kept out of long-term memory
           if (reading && deps.store.keepsHealth?.() === false) { outcomes[index] = { status: 'refused', reason: 'health_memory_off' }; continue; }
           if (!conversation.messages.some(message => quotedIn(message.text, item.evidence_quote))) { outcomes[index] = { status: 'refused', reason: 'quote_not_in_owner_messages' }; continue; }
           if (blocked(item.text) || blocked(item.evidence_quote)) { outcomes[index] = { status: 'refused', reason: 'forgotten' }; continue; }

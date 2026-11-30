@@ -99,7 +99,7 @@ const DESIGN = item({ id: 'provider-event-design', title: 'Synthetic design revi
 const ONE_ON_ONE = item({ id: 'provider-event-one-on-one', title: 'Synthetic one to one', start: '2026-10-03T11:00:00Z', end: '2026-10-03T11:30:00Z',
   attendees: 3, attendee_names: ['Pat Fixture'], attendee_emails: ['pat@example.test'] });
 const DECLINED_ONLY = item({ id: 'provider-event-declined', title: 'Synthetic declined sync', start: '2026-10-03T12:00:00Z', end: '2026-10-03T12:30:00Z', attendees: 2 });
-const FOCUS = item({ id: 'provider-event-focus', title: 'Synthetic writing block', start: '2026-10-03T07:00:00Z', end: '2026-10-03T08:30:00Z' });
+const FOCUS = item({ id: 'provider-event-focus', title: 'Synthetic writing block', start: '2026-10-03T07:00:00Z', end: '2026-10-03T08:30:00Z', event_type: 'focusTime' });
 const HOLIDAY = item({ id: 'provider-event-holiday', title: 'Synthetic holiday', start: '2026-10-03', end: '2026-10-04', all_day: true });
 const CANCELLED = item({ id: 'provider-event-cancelled', title: 'Synthetic cancelled sync', start: '2026-10-03T10:00:00Z', end: '2026-10-03T10:30:00Z', status: 'cancelled' });
 
@@ -116,7 +116,8 @@ describe('GET /app/v1/calendar/day', () => {
         calendar: { state: 'available', read_at: new Date(AT).toISOString() }, form: { state: 'unavailable', reason: 'intraday_inputs_unavailable' } });
       expect(body.events.map(event => event.title)).toEqual(['Synthetic writing block', 'Synthetic design review', 'Synthetic one to one', 'Synthetic declined sync']);
       expect(body.events.slice(2).map(event => [event.category, event.attendees])).toEqual([['meeting', { names: ['Pat Fixture'], more: 0 }], ['other', null]]);
-      expect(body.events[0]).toMatchObject({ start: '2026-10-03T07:00:00.000Z', end: '2026-10-03T08:30:00.000Z', category: 'other', attendees: null, detail: null, badges: [] });
+      // The category is the event's own kind in Google: a focus block is deep work, whatever its title says.
+      expect(body.events[0]).toMatchObject({ start: '2026-10-03T07:00:00.000Z', end: '2026-10-03T08:30:00.000Z', category: 'deep_work', attendees: null, detail: null, badges: [] });
       expect(body.events[1]).toMatchObject({ start: '2026-10-03T08:30:00.000Z', end: '2026-10-03T09:30:00.000Z', category: 'meeting', detail: 'Room 4',
         attendees: { names: ['Asha Fixture', 'Ravi Fixture', 'Mina Fixture'], more: 2 }, badges: [] });
       for (const event of body.events) expect(event.id).toMatch(/^evt_[0-9a-f]{32}$/);

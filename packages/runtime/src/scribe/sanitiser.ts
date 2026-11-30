@@ -349,11 +349,19 @@ const proseReadings = (text: string): Found[] => {
   const plain = unemphasised(text);
   return [...OWNER_HEALTH_READINGS.flatMap((pattern) => found(pattern, view)), ...PLAIN_READINGS.flatMap((pattern) => found(pattern, plain))];
 };
+// Waldo's own scores with their number ("Recovery at 42", "your Form is 61"): derived health values, which a stored record never
+// keeps. Only this persistence floor holds them; a reply to the owner may say them. The name opens a sentence or follows an
+// owner's possessive, a word or separator ties it to the number (a bare "Form 16" is a class), and the number ends the reading,
+// so "the form at 3pm" and "load 3 boxes" pass.
+const SCORE_READINGS: readonly RegExp[] = [
+  new RegExp(String.raw`(?:^|[\n.;!?]\s*|\b(?:your|my|his|her|their|the\s+owner'?s|waldo'?s|read)\s+)(?:form|recovery|load)\b(?:\s+score)?(?:\s*(?:[:=~→↓↑]|->|\b(?:${READING_WORDS}|at)\b))+\s*\d{1,3}(?![\d:.])(?=\s*(?:$|[,;.!?)]|[-–—]|\b(?:today|tonight|now|this|yesterday|so|and|but|after|before|since|which|on|out\s+of)\b|\/))`, 'i'),
+];
 // Each reading in text, as the words the floor matched, in ASCII digits whatever digits the text was written in.
 const numericHealthReadings = (written: string): string[] => {
   const text = asciiDigits(written);
   return [
     ...proseReadings(text).map((reading) => reading.text),
+    ...SCORE_READINGS.flatMap((pattern) => everyMatch(pattern, text)),
     ...RAW_SENSOR_PATTERNS.flatMap((pattern) => everyMatch(pattern, text)).filter((field) => SERIALIZED_FIELD.test(field)),
   ];
 };

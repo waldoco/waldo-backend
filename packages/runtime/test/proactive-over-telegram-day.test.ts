@@ -1,5 +1,5 @@
 // A whole day of Waldo's own sends (PROACTIVE_OVER_TELEGRAM) for an owner still linked on Telegram and bound on the app and
-// WhatsApp: the Brief, a reminder, a task report and a Google reconnect notice each go where
+// WhatsApp: a reminder, a task report and a Google reconnect notice each go where
 // the owner chose, and none reaches Telegram. With the switch off, the same scenario reaches Telegram, so each case discriminates.
 // The model is scripted per kind, the directory answers from fixtures, WhatsApp's Graph API is the wire and Telegram's sends are
 // recorded; a task worker is stood in for: its start is recorded and its report is written to the job book as the worker's would be.
@@ -7,7 +7,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
 import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
 import { reminderBook } from '../src/channels/reminders';
@@ -82,6 +81,7 @@ beforeEach(() => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: JSON.parse(String(init?.body)).p_do_name, state_version: 1, admission_revision: '2' });
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (fn === 'health_context_read' || fn === 'health_plane' || fn === 'presence_hint') return Response.json(null);
@@ -128,26 +128,9 @@ const passes = async (owner: Owner, state: DurableObjectState, count: number) =>
   }
 };
 const schedulerOf = (state: DurableObjectState) => new Scheduler(state.storage.sql, state.storage, productionDeps());
-// Waits for the work the runtime's boot queued behind the object's serial order (the day plan that arms the cards).
-const booted = async (owner: Owner, surface: 'app' | 'whatsapp') => {
-  const inner = owner as unknown as { setup(channel: string): { ready: Promise<unknown> }; serial(work: () => Promise<void>): Promise<void> };
-  await inner.setup(surface).ready;
-  await new Promise(resolve => setTimeout(resolve, 50));
-  await inner.serial(async () => undefined);
-};
-
-type Kind = 'brief' | 'reminder' | 'taskReport' | 'reconnect';
+type Kind = 'reminder' | 'taskReport' | 'reconnect';
 // Each kind sets itself up in a fresh owner object and runs the passes that take it to the owner.
 const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, state: DurableObjectState): Promise<void> }>>> = {
-  brief: { text: REPLY, run: async (owner, state) => {
-    await booted(owner, state.storage.kv.get(PROACTIVE_SURFACE_KEY) === 'whatsapp' ? 'whatsapp' : 'app');
-    const today = new Date().toISOString().slice(0, 10);
-    dayPlanBook(state.storage.sql).save(today, { card: 'card:brief', time: '00:00', reason: 'planned by the fixture' });
-    await schedulerOf(state).schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
-    await passes(owner, state, 4);
-    // The card counts as sent only once its surface reports arrival (WhatsApp's status webhook), so only the run is checked here.
-    expect(state.storage.sql.exec("SELECT id FROM schedule WHERE id = 'card:brief' AND status = 'armed' AND due_at <= ?", Date.now()).toArray()).toEqual([]);
-  } },
   reminder: { text: REMINDER, run: async (owner, state) => {
     await reminderBook(state.storage.sql, schedulerOf(state), { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'rem-day')
       .set({ note: 'water the plants', at: new Date(Date.now() - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
@@ -164,13 +147,18 @@ const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, st
     await passes(owner, state, 5);
     expect(book.get(job.id)!.status).toBe('applied');
   } },
-  // A scheduled read on a grant that died queues one reconnect notice for the owner.
+  // A calendar read on a grant that died queues one reconnect notice. It is read on the runtime the alarm pass runs the owner's
+  // scheduled work on: the surface their own sends go to, or the app for a Telegram owner it copies to Telegram.
   reconnect: { text: RECONNECT, run: async (owner, state) => {
     await state.storage.put('google:accounts', [{ id: `local:${EMAIL}`, email: EMAIL, refresh_token: 'synthetic-offline-only', scopes: ['https://www.googleapis.com/auth/calendar.events'] }]);
     grant.mode = 'dead';
-    dayPlanBook(state.storage.sql).save(new Date().toISOString().slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned by the fixture' });
-    await schedulerOf(state).schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
-    await passes(owner, state, 1);
+    const inner = owner as unknown as { ownerSurface(): string; appWithTelegramCopy(channel: string): boolean;
+      setup(channel: string): { ready: Promise<unknown>; google: { client(feature: 'calendar'): Promise<{ events(from: string, to: string, max: number, all: boolean): Promise<unknown> } | null> } } };
+    const surface = inner.ownerSurface(), runtime = inner.setup(inner.appWithTelegramCopy(surface) ? 'app' : surface);
+    await runtime.ready;
+    const client = await runtime.google.client('calendar');
+    expect(client).not.toBeNull();
+    await expect(client!.events(new Date().toISOString(), new Date(Date.now() + 3_600_000).toISOString(), 10, false)).rejects.toThrow('invalid_grant');
     await vi.waitFor(() => expect(Object.keys(state.storage.kv.get<Record<string, number>>('google:reauth-noticed') ?? {})).toEqual([`local:${EMAIL}`]), { timeout: 5_000, interval: 20 });
     await passes(owner, state, 4);
   } },
@@ -178,16 +166,16 @@ const KINDS: Readonly<Record<Kind, Readonly<{ text: string; run(owner: Owner, st
 const ALL = Object.keys(KINDS) as Kind[];
 // Choice "both" copies to WhatsApp what the scheduled pass delivers and the outbox records it marks as copied:
 // a task report and a reconnect notice. Pause notices stay in the app.
-const COPIED: ReadonlySet<Kind> = new Set(['brief', 'reminder', 'taskReport', 'reconnect']);
+const COPIED: ReadonlySet<Kind> = new Set(['reminder', 'taskReport', 'reconnect']);
 const inApp = (state: DurableObjectState, text: string) => appRows(state).includes(JSON.stringify(text).slice(1, -1));
 const onWhatsApp = (text: string) => world.texts.some(sent => sent.includes(text));
 
 describe('a day of Waldo\'s own sends for an owner still linked on Telegram, with the switch on', { timeout: 60_000 }, () => {
-  it('Brief, reminder, task report and reconnect notice all reach the app (and WhatsApp where copied) with choice both, and nothing reaches Telegram', async () => {
+  it('reminder, task report and reconnect notice all reach the app (and WhatsApp where copied) with choice both, and nothing reaches Telegram', async () => {
     const name = 'day-both-full';
     await ownerOn(name, linked(name, { ...withWhatsApp, [PROACTIVE_SURFACE_KEY]: 'both' }), ON, async (owner, state) => {
-      for (const kind of ['brief', 'reminder', 'taskReport', 'reconnect'] as const) await KINDS[kind].run(owner, state);
-      for (const kind of ['brief', 'reminder', 'taskReport', 'reconnect'] as const) {
+      for (const kind of ALL) await KINDS[kind].run(owner, state);
+      for (const kind of ALL) {
         expect(inApp(state, KINDS[kind].text), `${kind} in the app transcript`).toBe(true);
         if (COPIED.has(kind)) expect(onWhatsApp(KINDS[kind].text), `${kind} on WhatsApp`).toBe(true);
       }

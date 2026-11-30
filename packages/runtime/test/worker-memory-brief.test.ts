@@ -29,7 +29,7 @@ describe('a worker\'s brief of what Waldo knows', () => {
       const host = taskHost({
         book, now: () => T0, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'] }),
         handlers: () => [handler('search_communication'), handler('read_memory'), handler('web_search')] as unknown as ReturnType<TaskHostDeps['handlers']>,
-        serialBrowser: (_scope, run) => run(), releaseBrowser: () => undefined, log: () => undefined, spend: () => undefined, wake: async () => undefined,
+        serialBrowser: (_scope, run) => run(), releaseBrowser: () => undefined, log: () => undefined, wake: async () => undefined,
         replayApproval: async () => { throw new Error('no replays here'); },
         memoryBrief: text => workerMemoryBrief(claims.claims(), text),
       });

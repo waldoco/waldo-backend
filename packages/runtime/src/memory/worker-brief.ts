@@ -1,5 +1,5 @@
 import type { JobRow } from '../tasks/jobs';
-import { CONSTELLATION_JOIN_ORIGIN, MEMORY_PASS_ORIGIN, MEMORY_SOURCES_ORIGIN } from '../tasks/profiles';
+import { CONSTELLATION_JOIN_ORIGIN, MEMORY_PASS_ORIGIN, MEMORY_SOURCES_ORIGIN, SETUP_FOLLOW_UPS_ORIGIN } from '../tasks/profiles';
 import { memoryPassBrief, type MemoryPassViewDeps } from './memory-pass';
 import { memorySourcesBrief, type MemorySourcesViewDeps } from './memory-sources';
 import type { Claim, ClaimStore } from './claims';
@@ -28,9 +28,11 @@ export const workerMemoryBrief = (claims: readonly Claim[], taskText: string): s
 };
 
 // Which brief a worker gets: the join reads its spots and constellations here, the nightly pass its day's turns beside memory
-// and the night's source read its mail and calendar facts (only on a deploy that offers them); every other worker gets the inventory above.
-export const memoryBriefFor = (deps: Readonly<{ claims(): readonly Claim[]; visible(): ClaimStore; setup?(): string | undefined; memoryPass?: MemoryPassViewDeps; memorySources?: MemorySourcesViewDeps }>, taskText: string, row: Pick<JobRow, 'origin' | 'brief_json'>): string =>
+// the night's source read its mail and calendar facts (only on a deploy that offers them), and onboarding's follow-ups the
+// owner's setup answers as they are now; every other worker gets the inventory above.
+export const memoryBriefFor = (deps: Readonly<{ claims(): readonly Claim[]; visible(): ClaimStore; setup?(): string | undefined; memoryPass?: MemoryPassViewDeps; memorySources?: MemorySourcesViewDeps; setupFollowUps?(row: Pick<JobRow, 'brief_json'>): string }>, taskText: string, row: Pick<JobRow, 'origin' | 'brief_json'>): string =>
   row.origin === CONSTELLATION_JOIN_ORIGIN ? joinBrief(deps.visible(), deps.setup?.())
+    : row.origin === SETUP_FOLLOW_UPS_ORIGIN && deps.setupFollowUps ? deps.setupFollowUps(row)
     : row.origin === MEMORY_PASS_ORIGIN && deps.memoryPass ? memoryPassBrief(deps.memoryPass, row as JobRow)
     : row.origin === MEMORY_SOURCES_ORIGIN && deps.memorySources ? memorySourcesBrief(deps.memorySources, row as JobRow)
       : workerMemoryBrief(deps.claims(), taskText);

@@ -3,7 +3,6 @@ import { gateTraceEntry, resolveCaptureText } from '../src/observability/trace-p
 import { otlpTurnExporter, type TraceContext } from '../src/observability/otlp-turns';
 import { traceBook } from '../src/channels/harness';
 import { consoleActionTraceDetail } from '../src/channels/console';
-import { dayPlanTraceDetail } from '../src/channels/day-cards';
 import type { TurnLogEntry } from '../src/channels/telegram-listener';
 
 // Synthetic marker that must never survive the privacy gate: if any sink leaks free-form
@@ -234,22 +233,6 @@ describe('trace privacy canary', () => {
 
     const consoleLines = JSON.stringify({ ...gated, text: undefined });
     expect(consoleLines).not.toContain(MARKER);
-  });
-
-  it('producer-to-sinks: day_plan detail keeps the count, never the owner\'s planned times', async () => {
-    const entry: TurnLogEntry = {
-      trace: 't-day', hop: 'day_plan', ms: 0, ok: true,
-      detail: dayPlanTraceDetail([{ card: 'morning' as never, time: MARKER, reason: 'x' }]),
-    };
-    const gated = gateTraceEntry(entry, false);
-    expect(gated.detail).toBe('1 planned');
-
-    const bodies = await exportBodies([gated], false);
-    expect(bodies).not.toContain(MARKER);
-    const sink = noteSink();
-    traceBook(sink.sql).record(gated, Date.now());
-    expect(sink.notes.join('\n')).not.toContain(MARKER);
-    expect(JSON.stringify({ ...gated, text: undefined })).not.toContain(MARKER);
   });
 
   it('consoleActionTraceDetail keeps integer target ids and drops everything else', () => {

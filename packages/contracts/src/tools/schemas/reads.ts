@@ -289,7 +289,7 @@ export const calendarPageSchema = z.strictObject({
     location:z.string().max(2000).optional(),description:z.string().optional(),attendees:z.int().min(0).optional(),etag:z.string().max(1024).optional(),operation_marker:z.string().min(1).max(1024).optional(),
     status:z.enum(['confirmed','tentative','cancelled']).optional(),updated:iso8601Schema.optional(),recurring_event_id:z.string().max(1024).optional(),original_start:iso8601Schema.optional(),source_url:z.string().max(2048).optional(),attendee_names:z.array(z.string().max(320)).max(50).optional(),
     attendee_emails:z.array(z.string().min(1).max(320)).max(20).optional(),conference_url:z.string().max(2048).optional(),attachments:z.array(z.strictObject({title:z.string().min(1).max(255),file_id:z.string().max(1024).optional()})).max(20).optional(),
-    owner_status:z.enum(['organizer','accepted']).optional(),waldo_made:z.literal(true).optional(),ical_uid:z.string().min(1).max(1024).optional(),
+    owner_status:z.enum(['organizer','accepted']).optional(),event_type:z.string().min(1).max(64).optional(),waldo_made:z.literal(true).optional(),ical_uid:z.string().min(1).max(1024).optional(),
   }).refine(event => {
     const time = event.all_day ? z.iso.date() : iso8601Schema;
     return time.safeParse(event.start).success && time.safeParse(event.end).success && Date.parse(event.start) < Date.parse(event.end);
@@ -489,8 +489,8 @@ export type ReadMemoryResult = z.infer<typeof readMemoryResultSchema>;
 // full. The two never mix: a request names exactly one, and date_range is search-only.
 // (limit carries a schema default, so it is inert in exact-source mode, not rejected.)
 const searchEpisodesFields = {
-  query: z.string().min(1).max(500).optional(),
-  ref: z.string().min(1).max(200).optional(),
+  query: z.string().min(1).max(500).optional().describe('Keywords to search for. A snippet is a fragment of its turn; compare the times before taking a hit as the latest.'),
+  ref: z.string().min(1).max(200).optional().describe('A ref from a hit, alone without query: returns that stored turn in full, or null if there is none.'),
   limit: z.int().min(1).max(20).default(5),
   date_range: dateRangeSchema.optional(),
 };
@@ -578,6 +578,7 @@ export const browseActArgsSchema = z.strictObject({
   task: z.string().min(1).max(1000),
   max_actions: z.int().min(1).max(5).default(3),
   command: browserTaskCommandSchema.optional(),
+  commits: z.boolean().optional().describe('True when the task is meant to submit, pay, send, book or otherwise commit something; every button press then waits for the owner\'s card.'),
 });
 export type BrowseActArgs = z.infer<typeof browseActArgsSchema>;
 

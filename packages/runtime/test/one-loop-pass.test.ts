@@ -191,6 +191,41 @@ describe('one loop pass', () => {
       expect(h.rows[0]!.outcome).toBe('held_consent');
     });
   });
+  it('every run logs one start line: its trigger from the job\'s kind, and what held it, if anything', async () => {
+    await inObject('pass-start-lines', async (sql, storage) => {
+      const starts: unknown[] = [];
+      let quiet: number | null = null, consent = true, spent = false;
+      const h = harness(sql, storage, () => 'x\n{"outcome":"silent","reason":"nothing new"}', {
+        started: line => { starts.push(line); }, quietUntil: () => quiet, consent: () => consent, spendStop: () => spent,
+      });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      const at = h.clock.now - 1_000;
+      for (const [id, kind] of [['baseline:brief:2026-11-30', 'baseline'], ['facts:1', 'facts'], ['follow_up:x:0', 'follow_up'], ['defer:y', 'defer']] as const) {
+        await h.deps.jobs.arm({ id, kind, due_at: at, note: 'n', set_by: 'model' });
+      }
+      for (const id of ['baseline:brief:2026-11-30', 'facts:1', 'follow_up:x:0', 'defer:y']) await runLoopTimer(h.deps, id);
+      expect(starts).toEqual(['baseline', 'facts', 'timer', 'timer'].map(trigger => ({ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger, held: null })));
+      starts.length = 0;
+      const held = async (id: string) => { await h.deps.jobs.arm({ id, kind: 'follow_up', due_at: at, note: 'n', set_by: 'model' }); await runLoopTimer(h.deps, id); };
+      quiet = h.clock.now + 60_000; await held('follow_up:q:0');
+      consent = false; await held('follow_up:c:0');
+      spent = true; await held('follow_up:s:0');
+      expect(starts).toEqual(['quiet', 'consent', 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
+    });
+  });
+  it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {
+    await inObject('pass-brief-off', async (sql, storage) => {
+      const h = harness(sql, storage, () => 'x\n{"outcome":"silent","reason":"nothing new"}', { briefOff: () => true });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(0);
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'skipped', set_by: 'owner', reason: 'the owner turned the daily Brief off' });
+      h.clock.now = zonedMinute('2026-11-30', 13 * 60 + 1, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      expect(h.deps.jobs.get('baseline:check_in:2026-11-30')).toMatchObject({ status: 'done' });
+    });
+  });
   it('a fenced run puts its job back and leaves the cursor for the next run', async () => {
     await inObject('pass-4', async (sql, storage) => {
       const h = harness(sql, storage, () => { throw new ClosedRunError(); });
@@ -333,6 +368,19 @@ describe('merge window', () => {
       jobs.complete(first.id);
       now += 1;
       expect((await jobs.factsArrived()).id).not.toBe(first.id);
+    });
+  });
+  it('a fact the owner is waiting on pulls the burst\'s wake forward, never back', async () => {
+    await inObject('merge-urgent', async (sql, storage) => {
+      let now = 5_000;
+      const jobs = loopJobs(sql, schedulerAt(sql, storage, () => now), () => now);
+      const first = await jobs.factsArrived();
+      now += 10_000;
+      const urgent = await jobs.factsArrived(0);
+      expect(urgent.id).toBe(first.id);
+      expect(urgent.due_at).toBe(now);
+      // A later ordinary fact joins the same wake and does not push it back out.
+      expect(await jobs.factsArrived()).toMatchObject({ id: first.id, due_at: now });
     });
   });
 });

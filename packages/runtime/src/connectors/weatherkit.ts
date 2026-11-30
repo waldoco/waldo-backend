@@ -79,7 +79,7 @@ const forecastOf = (body: unknown, timezone: string, fetchedAt: string): Forecas
       ...(finite(day.precipitationAmount) && day.precipitationAmount >= 0 ? { precipitation_mm: day.precipitationAmount } : {}),
       ...(text(day.sunrise) ? { sunrise: day.sunrise } : {}), ...(text(day.sunset) ? { sunset: day.sunset } : {}),
     }];
-  }).slice(0, WEATHER_DAYS_MAX);
+  }).slice(0, WEATHER_DAYS_MAX); // fence: schema (the weather result holds at most WEATHER_DAYS_MAX days, all WeatherKit returns)
   if (days.length === 0) return null;
   const now = current && finite(current.temperature) && text(current.conditionCode) && Number.isInteger(current.uvIndex)
     ? { temperature_c: current.temperature, condition: current.conditionCode, uv_index: current.uvIndex as number } : undefined;
