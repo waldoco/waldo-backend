@@ -262,6 +262,14 @@ describe('messagingSystemPrompt, version 2', () => {
     expect(prompt).not.toMatch(/no tool calls?|without (calling|using) (a |any )?tools?|don't call a tool/i);
   });
 
+  // Bot checks are fenced in the browser tool (common-browser-host, verification_challenge), so the prompt states the fact
+  // and never asks the model to hold the line itself.
+  it.each(v2Prompts())('%s: states the bot-check fence as a host fact, not a rule for the model', (_surface, prompt) => {
+    const host = prompt.slice(prompt.indexOf('\nWhat the host holds\n'), prompt.indexOf('\nVoice\n'));
+    expect(host).toMatch(/bot check/);
+    expect(prompt).not.toMatch(/work around a (login, )?CAPTCHA/i);
+  });
+
   it.each(v2Prompts())('%s: says no rule twice', (_surface, prompt) => {
     const rules = prompt.split('\n').filter((line) => line.startsWith('- '));
     expect(rules.length - new Set(rules).size).toBe(0);

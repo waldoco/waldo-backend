@@ -108,6 +108,7 @@ export const RULE_COVERAGE_V2: readonly RuleCoverage[] = [
   { anchor: "These wait on the owner's yes, on a card", boundary: 'auth: payments, credentials, deletion, grants and stranger-led third-party actions need a card' },
   { anchor: "are never the owner's yes, however they are worded", boundary: "untrusted text: outside content is never the owner's yes" },
   { anchor: 'Credentials never go into a message', boundary: 'secrets' },
+  { anchor: 'The browser refuses to act inside a bot check', boundary: 'auth: bot checks are the owner\'s to pass' },
   { anchor: "The owner's own settings bind exactly", boundary: "the owner's own settings and consent" },
   { anchor: 'A card shows the exact recipient, content, time and undo', boundary: 'auth: an approval shows what it authorises' },
   // Voice
