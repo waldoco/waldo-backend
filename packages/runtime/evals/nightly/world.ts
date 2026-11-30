@@ -15,9 +15,6 @@ import { durableConversationStore } from '../../src/channels/conversation-store'
 import { toContextHealthMaterial, type HealthContextRow } from '../../src/channels/health-context';
 import { comingItemsFrom, healthTriggerBook, runHealthTrigger, type HealthDecisionFormat, type HealthTriggerOutcome } from '../../src/health/trigger';
 import type { HealthWakeReason } from '../../src/health/wakes';
-import { composeDayCard } from '../../src/channels/day-cards';
-import { capacityBudgetContext } from '../../src/channels/capacity';
-import { DAY_CARDS, type CardId } from '../../src/prompt/day-cards';
 import { connectServiceHandler, googleHandlers, type EffectDesk, type GoogleAccess } from '../../src/tools/live/google';
 import { memoryHandlers } from '../../src/tools/live/memory';
 import { searchEpisodesHandler } from '../../src/tools/live/search-episodes';
@@ -492,12 +489,8 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
       if (file.zip) { const zip = new JSZip(); for (const [name, text] of Object.entries(file.zip)) zip.file(name, text); bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }); }
       return keptNote(`file "${file.filename}"`, await keepUpload({ bytes, filename: file.filename, mime: file.mime, key }), false);
     },
-    // A day card's prompt as the owner object composes it, over this world's calendar; no ledger or conversation yet.
-    dayCard: (id: CardId, capacity = false, tomorrow = false, planning = false) => composeDayCard(DAY_CARDS.find((card) => card.id === id)!, now(), TIMEZONE, { google: client, connectable: false, ledger: '', today: '', updates: '', ...(capacity ? { capacity } : {}), ...(tomorrow ? { tomorrow } : {}), ...(planning ? { planning } : {}) }).then((card) => card.text),
     // Waldo's own notes, as a loop run reads them.
     wakeNotes: () => notesSection(waldoNotesBook(sql).read()),
-    // CAPACITY_BUDGET: the rest of this world's week, as the owner object hands it to the planning Brief.
-    weekAhead: () => capacityBudgetContext(now(), TIMEZONE, client, false, ''),
     // The seeded claims are embedded before the first turn, as a long-lived owner's would be.
     ready: Promise.all([mcpReady, chat.seed(conversation), semantic?.sync(), cardsReady]),
     // The host fact an owner turn carries about what the owner connected, as the owner object builds it.

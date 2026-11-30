@@ -3,23 +3,24 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { appSubjectFor } from '../src/channels/app-api';
-import { dayCardsWhy, dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
+import { reminderBook } from '../src/channels/reminders';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { appApprovalAtRevision, appApprovalV1Schema, type AppApprovalV1 } from '../../contracts/src/app/approvals';
 
-// "Why this changed" end to end: the Brief reads memory, proposes a change with the steps behind it, and the card and the
-// day card carry only the steps the turn's own reads stand behind, at the time of those reads.
+// "Why this changed" end to end: a run Waldo starts on outside text (a reminder set while reading an email) reads memory,
+// proposes a change with the steps behind it, and the card carries only the steps the run's own reads stand behind, at the
+// time of those reads.
 const fixture = vi.hoisted(() => ({ requests: [] as string[], round: 0, why: [] as unknown[], claim: 0 }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway: LLMGatewayAdapter = { async complete(request) {
     const sent = JSON.stringify(request.request);
     const reply = (data: object) => ({ ok: true as const, data: { model: request.request.model, text: '', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0, ...data } });
-    if (!sent.includes('[Scheduled card')) return reply({ text: 'SKIP' });
+    if (!sent.includes(OUTSIDE_REMINDER)) return reply({ text: 'SKIP' });
     fixture.requests.push(sent);
     fixture.round += 1;
     // read_thread fails here (no Google account): a call that failed stands behind no step, though its arguments name the thread.
@@ -28,15 +29,15 @@ vi.mock('../src/channels/telegram-turn', async load => {
       tool: 'set_reminder', args: { note: 'Leave for the half-marathon training run', at: '2026-10-24T17:30' }, reasoning: 'Your goal is the half in December.',
       why: fixture.why,
     }) }] });
-    return reply({ text: 'The Brief: one run to protect today.' });
+    return reply({ text: 'Your training run is on your card to set.' });
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
 const { OwnerDO } = await import('../src/channels/owner-do');
+const OUTSIDE_REMINDER = 'It was set while Waldo was reading outside content';
 
 const OWNER_ID = '5d6e7f80-91a2-4b3c-8d4e-5f6a7b8c9d0e';
 const AT = Date.parse('2026-10-24T08:00:00Z');
-const DAY = '2026-10-24';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 
 beforeEach(() => {
@@ -48,6 +49,7 @@ beforeEach(() => {
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' });
     if (fn === 'health_log_recent') return Response.json([]);
     if (fn === 'health_context_read') return Response.json({ context: null, previous: null });
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'assert_channel_presence') return Response.json(false);
     return Response.json(true);
   });
@@ -55,9 +57,9 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 type Owner = Readonly<{ setup(channel: string): { ready: Promise<unknown>; desk: { approvals(now: number): Promise<readonly AppApprovalV1[]> } }; alarm(): Promise<void>; serial(work: () => Promise<void>): Promise<void> }>;
-type Brief = Readonly<{ approvals: readonly AppApprovalV1[]; rows: readonly Record<string, SqlStorageValue>[]; dayWhy: ReturnType<typeof dayCardsWhy>; readAt: number; offered: string }>;
+type Proposed = Readonly<{ approvals: readonly AppApprovalV1[]; rows: readonly Record<string, SqlStorageValue>[]; readAt: number; offered: string }>;
 
-const brief = async (name: string, trail: '1' | '0', why: (claim: number) => unknown[]): Promise<Brief> => {
+const checkBack = async (name: string, trail: '1' | '0', why: (claim: number) => unknown[]): Promise<Proposed> => {
   const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   return runInDurableObject(stub, async (_instance, state) => {
     const originalNow = Date.now;
@@ -75,9 +77,8 @@ const brief = async (name: string, trail: '1' | '0', why: (claim: number) => unk
       await owner.setup('app').ready;
       await owner.serial(async () => undefined);
       state.storage.sql.exec('DELETE FROM schedule');
-      dayPlanBook(state.storage.sql).save(DAY, { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await new Scheduler(state.storage.sql, state.storage, productionDeps())
-        .schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: AT - 1000, dueAt: AT - 1000, recurrence: null });
+      await reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(AT - 3_600_000) }, () => 'outside-1')
+        .set({ note: 'Training run tonight per the club email', at: new Date(AT - 60_000).toISOString().slice(0, 16), repeat: 'none' }, { outside: true });
       state.storage.kv.put('owner_alarm_last_v1', 1);
       await owner.alarm();
       expect(fixture.round).toBe(3);
@@ -85,7 +86,7 @@ const brief = async (name: string, trail: '1' | '0', why: (claim: number) => unk
       const approvals = await owner.setup('app').desk.approvals(Date.now());
       const offered = fixture.requests[0]!;
       const readAt = state.storage.sql.exec<{ at: number }>("SELECT json_extract(why_json, '$[0].at') AS at FROM ledger WHERE why_json IS NOT NULL").toArray()[0]?.at ?? 0;
-      return { approvals, rows, dayWhy: dayCardsWhy(dayPlanBook(state.storage.sql), DAY), readAt, offered };
+      return { approvals, rows, readAt, offered };
     } finally { Date.now = originalNow; await state.storage.deleteAlarm(); }
   });
 };
@@ -98,9 +99,9 @@ const CLAIMED = (claim: number) => [
   { verb: 'prepared', label: 'Found an evening slot for the run', source: { kind: 'memory_node', ref: String(claim) } },
 ];
 
-describe('the Brief proposes with the steps behind it', () => {
-  it('keeps the steps its reads stand behind, on the card and on the Brief, and drops the one nothing read', async () => {
-    const { approvals, rows, dayWhy, readAt, offered } = await brief('why-brief', '1', CLAIMED);
+describe('a run Waldo starts proposes with the steps behind it', () => {
+  it('keeps the steps its reads stand behind on the card, and drops the one nothing read', async () => {
+    const { approvals, rows, readAt, offered } = await checkBack('why-brief', '1', CLAIMED);
     expect(offered).toContain('"why"');
     expect(rows).toHaveLength(1);
     const [card] = approvals;
@@ -112,24 +113,22 @@ describe('the Brief proposes with the steps behind it', () => {
     expect(readAt).toBe(AT);
     expect(appApprovalV1Schema.safeParse(card).success).toBe(true);
     expect(appApprovalAtRevision(card!, 7).why).toBeUndefined();
-    expect(dayWhy.get('card:brief')).toEqual(card?.why);
     // The trail is beside the card, never in what the owner approves.
     expect(String(rows[0]!.payload_json)).not.toContain('Read your goal');
     expect(String(rows[0]!.payload_json)).not.toContain('"why"');
     expect(String(rows[0]!.summary)).not.toContain('Read your goal');
   });
 
-  it('a card whose every step stands on nothing carries no trail, and neither does the Brief', async () => {
-    const { approvals, dayWhy } = await brief('why-brief-none', '1', () => [
+  it('a card whose every step stands on nothing carries no trail', async () => {
+    const { approvals } = await checkBack('why-brief-none', '1', () => [
       { verb: 'checked', label: 'Found the 3pm clash', source: { kind: 'calendar_event', ref: 'evt-3pm' } },
     ]);
     expect(approvals).toHaveLength(1);
     expect(approvals[0]!.why).toBeUndefined();
-    expect(dayWhy.size).toBe(0);
   });
 
   it('a step whose line carries a health reading is dropped, and never stored', async () => {
-    const { approvals, rows } = await brief('why-brief-health', '1', claim => [
+    const { approvals, rows } = await checkBack('why-brief-health', '1', claim => [
       { verb: 'read', label: 'Read your goal for the half', source: { kind: 'memory_node', ref: String(claim) } },
       { verb: 'read', label: 'HRV 38 ms, so an easy run', source: { kind: 'memory_node', ref: String(claim) } },
       { verb: 'read', label: 'Recovery at 42, so the run moves', source: { kind: 'memory_node', ref: String(claim) } },
@@ -139,10 +138,9 @@ describe('the Brief proposes with the steps behind it', () => {
   });
 
   it('with the switch off the tool takes no steps: its definition is as before and a call carrying them proposes nothing', async () => {
-    const { approvals, rows, dayWhy, offered } = await brief('why-brief-off', '0', CLAIMED);
+    const { approvals, rows, offered } = await checkBack('why-brief-off', '0', CLAIMED);
     expect(offered).not.toContain('"why"');
     expect(rows).toHaveLength(0);
     expect(approvals).toHaveLength(0);
-    expect(dayWhy.size).toBe(0);
   });
 });

@@ -4,8 +4,7 @@ import type { Scheduler, ScheduleExecutors } from '../scheduler/multiplexer';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { TOOL_PERMISSIONS, triggerTypeSchema } from '@waldo/contracts';
 import { DAY_CARDS } from '../prompt/day-cards';
-import { applyDayPlan, defaultPlan, type DayPlanBook } from './day-cards';
-import { localIso } from './reminders';
+import { type DayPlanBook } from './day-cards';
 import { armNightly, NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from './episodes';
 import type { LoopBook } from './loops';
 import type { MachineJob } from '../tasks/jobs';
@@ -72,25 +71,16 @@ export type ScheduleApplyContext = Readonly<{ scheduler: Scheduler; plans: DayPl
 
 // Bring the scheduler in line with the preferences: off cancels the entries, on arms them again.
 export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: ScheduleApplyContext, only?: ScheduleKind): Promise<void> => {
-  const { scheduler, plans, timezone, now } = ctx;
+  const { scheduler, timezone, now } = ctx;
   const want = (kind: ScheduleKind) => (only === undefined || only === kind) && (!prefs[kind] || (ctx.armable?.(kind) ?? true));
   if (want('nightly')) { if (prefs.nightly) await armNightly(scheduler, timezone, now); else for (const id of [NIGHTLY_ID, NIGHTLY_CATCH_UP_ID, MEMORY_DAYTIME_ID]) await scheduler.cancelReadable(id); }
   // Health proposals are armed by a zone change, never by the clock, so on arms nothing.
   if (want('health_proposals') && !prefs.health_proposals) await scheduler.cancelReadable(HEALTH_TRIGGER_ID);
-  if (want('daily_brief')) {
-    if (prefs.daily_brief) await applyDayPlan(scheduler, plans, timezone, now, defaultPlan(DAY_CARDS), true, true);
-    else for (const card of DAY_CARDS) await scheduler.cancelReadable(card.id);
-  }
+  // The Brief, Check-in and Close are the loop's baseline (tasks/loop-jobs.ts): on arms nothing here, and off clears any card row
+  // an older release left.
+  if (want('daily_brief') && !prefs.daily_brief) for (const card of DAY_CARDS) await scheduler.cancelReadable(card.id);
 };
 
-// Re-plan every day card for today in the new zone after the zone changes: the time already planned for that date where
-// one exists, the default otherwise, pins kept. Entries armed in the old zone can name another date, so a card that is not
-// armed again (it already went out today) keeps no entry.
-export const replanDayCards = async (scheduler: Scheduler, plans: DayPlanBook, timezone: string, now: number): Promise<void> => {
-  const planned = new Map(plans.read(localIso(now, timezone).slice(0, 10)).map(({ card, time, reason }) => [card, { card, time, reason }]));
-  const handled = new Set((await applyDayPlan(scheduler, plans, timezone, now, defaultPlan(DAY_CARDS).map(card => planned.get(card.card) ?? card))).map(entry => entry.card));
-  for (const card of DAY_CARDS) if (!handled.has(card.id)) await scheduler.cancelReadable(card.id);
-};
 
 // Cancel-only pass for kinds that are off. Run at startup: a stop between saving a preference and cancelling
 // its entries must not leave a due entry behind. It never arms anything.

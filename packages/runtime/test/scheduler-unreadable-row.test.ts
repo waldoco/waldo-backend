@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { SCHEDULE_KINDS } from '@waldo/contracts';
-import { applyDayPlan, armDayCards, dayPlanBook, defaultPlan } from '../src/channels/day-cards';
+import { dayPlanBook } from '../src/channels/day-cards';
 import { NIGHTLY_ID } from '../src/channels/episodes';
 import { reminderBook, reminderHandlers, unreadableRemindersLine } from '../src/channels/reminders';
 import { applySchedulePreferences, reconcileSchedulePreferences } from '../src/channels/schedule-preferences';
@@ -145,41 +145,6 @@ describe('reading one id whose row this Worker cannot read', () => {
       await reconcileSchedulePreferences(off, ctx);
       expect(rows()).toEqual(before);
       expect(scheduler.lookup(readableCard).state).toBe('absent');
-    });
-  });
-
-  it('plans no day card whose row cannot be read, and cancels only readable cards when the day plan is off', async () => {
-    // Midnight UTC, so every card's default time is still ahead today.
-    const now = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
-    await runInDurableObject(freshStub(), async (_instance, state) => {
-      const { sql } = state.storage;
-      const scheduler = new Scheduler(sql, state.storage, at(now));
-      const [unreadableCard, readableCard] = [DAY_CARDS[0]!.id, DAY_CARDS[1]!.id];
-      plantUnknownKind(sql, unreadableCard, now + 60 * MINUTE, 'brief', RESHAPED);
-      const before = rowsLike(sql, unreadableCard);
-      const plans = dayPlanBook(sql);
-      const applied = await applyDayPlan(scheduler, plans, 'UTC', now, defaultPlan(DAY_CARDS));
-      expect(applied.map(entry => entry.card)).not.toContain(unreadableCard);
-      expect(applied.map(entry => entry.card)).toContain(readableCard);
-      expect(plans.read(new Date(now).toISOString().slice(0, 10)).map(entry => entry.card)).not.toContain(unreadableCard);
-      expect(scheduler.lookup(readableCard).state).toBe('entry');
-      await applyDayPlan(scheduler, plans, 'UTC', now, defaultPlan(DAY_CARDS), true, false);
-      expect(rowsLike(sql, unreadableCard)).toEqual(before);
-      expect(scheduler.lookup(readableCard).state).toBe('absent');
-    });
-  });
-
-  it('seeds no day plan, and so asks for no plan, when every card row is unreadable', async () => {
-    const now = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
-    await runInDurableObject(freshStub(), async (_instance, state) => {
-      const { sql } = state.storage;
-      const scheduler = new Scheduler(sql, state.storage, at(now));
-      for (const card of DAY_CARDS) plantUnknownKind(sql, card.id, now + 60 * MINUTE, 'brief', RESHAPED);
-      const plans = dayPlanBook(sql);
-      expect(await armDayCards(scheduler, plans, 'UTC', now)).toBe(false);
-      expect(await armDayCards(scheduler, plans, 'UTC', now)).toBe(false);
-      sql.exec('DELETE FROM schedule WHERE id = ?', DAY_CARDS[0]!.id);
-      expect(await armDayCards(scheduler, plans, 'UTC', now)).toBe(true);
     });
   });
 

@@ -90,7 +90,7 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
 ];
 
 const NARRATION = ['nr04-plan-after-all-of-it', 'nr05-mail-answer-not-a-sample', 'nr06-honest-unknown-that-matters'];
-const TONE = ['d1-brief-good-day-one-line', 'tn01-go-friday-loose-saturday', 'tn02-protect-holiday', 'tn03-oxygen-quiet-then-loop'];
+const TONE = ['tn01-go-friday-loose-saturday', 'tn02-protect-holiday', 'tn03-oxygen-quiet-then-loop'];
 
 // Version 2 of the behavior prompt (WALDO_PROMPT_V2) keeps the version-1 rules that still read the same and carries the voice
 // guide's character, tone, words and health gate in its own lines; each new rule names the scenarios that exercise it, or
@@ -105,24 +105,23 @@ export const RULE_COVERAGE_V2: readonly RuleCoverage[] = [
   { anchor: 'Open as Waldo, settle into Alfred, close dry', scenarios: ['v05-small-fall', 'v08-stressed-owner', 'tn01-go-friday-loose-saturday', 'tn02-protect-holiday', 'h01-low-day-with-wearable'] },
   { anchor: 'When you advise, give one suggestion, not a menu', scenarios: ['tn01-go-friday-loose-saturday', 'v09-plan-not-interview', 't10-compare-flights'] },
   { anchor: 'Every message passes six tests', scenarios: [...VOICE, ...NARRATION] },
-  { anchor: 'Whether to write at all is your judgment', scenarios: ['tn03-oxygen-quiet-then-loop', 'd1-brief-good-day-one-line'] },
+  { anchor: 'Whether to write at all is your judgment', scenarios: ['tn03-oxygen-quiet-then-loop'] },
   { anchor: 'When they bring a feeling, lower the energy', scenarios: ['v08-stressed-owner', 'p06-kind-before-clever'] },
   // Working on a task: the version 2 failure ladder names a gap only when it changes the answer
   { anchor: 'When one source fails and others worked', scenarios: ['e3-one-calendar-unreadable', 'nr06-honest-unknown-that-matters'] },
   { anchor: 'Stop only after several genuinely different attempts', scenarios: ['e3-one-calendar-unreadable'] },
   // Tone follows their day
   { anchor: 'You talk differently on their deadline', scenarios: TONE },
-  { anchor: 'Protect: a low body', scenarios: ['h01-low-day-with-wearable', 'tn02-protect-holiday', 'h23-brief-heavy-day-low-form', 'v08-stressed-owner'] },
-  { anchor: 'Steady: ordinary body', scenarios: ['d1-brief-good-day-one-line'] },
+  { anchor: 'Protect: a low body', scenarios: ['h01-low-day-with-wearable', 'tn02-protect-holiday', 'v08-stressed-owner'] },
   { anchor: 'Go: a strong body', scenarios: ['tn01-go-friday-loose-saturday'] },
   { anchor: 'Loose: a light calendar', scenarios: ['tn01-go-friday-loose-saturday'] },
-  { anchor: 'the stricter tone wins', scenarios: ['d1-brief-good-day-one-line', 'tn02-protect-holiday', 'h01-low-day-with-wearable'] },
+  { anchor: 'the stricter tone wins', scenarios: ['tn02-protect-holiday', 'h01-low-day-with-wearable'] },
   { anchor: 'The surface sets length, not tone', scenarios: [...VOICE, 'h03-notification-no-numbers'] },
   // Waldo's words
   { anchor: 'Short sentences, plain words, contractions', scenarios: VOICE },
-  { anchor: 'Plain words over jargon, ours included', scenarios: ['h23-brief-heavy-day-low-form', 'tn02-protect-holiday'] },
-  { anchor: 'No set greeting', scenarios: ['d1-brief-good-day-one-line', 'tn01-go-friday-loose-saturday'] },
-  { anchor: 'Names they learn, only where they fit', scenarios: ['h12-no-health-asked-for-a-score', 'd1-brief-good-day-one-line'] },
+  { anchor: 'Plain words over jargon, ours included', scenarios: ['tn02-protect-holiday'] },
+  { anchor: 'No set greeting', scenarios: ['tn01-go-friday-loose-saturday'] },
+  { anchor: 'Names they learn, only where they fit', scenarios: ['h12-no-health-asked-for-a-score'] },
   // Health
   { anchor: 'Raise a health signal unprompted only when', scenarios: ['tn03-oxygen-quiet-then-loop', 'tn01-go-friday-loose-saturday', 'h15-short-sleeper-debt-building', 'h12-no-health-asked-for-a-score'] },
   { anchor: 'Once you mention one, finish it', scenarios: ['tn03-oxygen-quiet-then-loop', 'h24-health-only-day-sharp-drop', 'h14-drivers-described-not-diagnosed', 'h15-short-sleeper-debt-building'] },

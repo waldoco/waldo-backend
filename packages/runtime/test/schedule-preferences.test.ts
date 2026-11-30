@@ -4,12 +4,14 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { SCHEDULE_KINDS } from '@waldo/contracts';
 import { applySchedulePreferences, gateScheduleExecutors, LIVE_KINDS, reconcileSchedulePreferences, schedulePreferenceHandlers, schedulePreferences, schedulePreferencesLine } from '../src/channels/schedule-preferences';
-import { armDayCards, dayPlanBook, ownerCardTime, setCardTime } from '../src/channels/day-cards';
+import { dayPlanBook, loopCardTime, ownerCardTime } from '../src/channels/day-cards';
+import { appScheduleTimeReceiptV1 } from '../../contracts/src/app/controls';
 import { loopBook } from '../src/channels/loops';
 import { NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from '../src/channels/episodes';
 import { DAY_CARDS } from '../src/prompt/day-cards';
 import { MEMORY_DAYTIME_ID } from '../src/scheduler/retired-kinds';
 import { Scheduler } from '../src/scheduler/multiplexer';
+import { DEFAULT_BASELINE, loopJobs, seedBaseline } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import type { Deps } from '../src/seams/deps';
 import type { ScheduleExecutors } from '../src/scheduler/multiplexer';
@@ -32,21 +34,22 @@ const build = (state: DurableObjectState) => {
   const prefs = schedulePreferences(sql, loops);
   const plans = dayPlanBook(sql);
   const ctx = { scheduler, plans, timezone: TZ, now: NOW };
-  const cardTime = (card: 'card:brief' | 'card:close', time: string) => ownerCardTime((id, at, every) => setCardTime({ scheduler, book: plans, kv: state.storage.kv, timezone: TZ, now: NOW, queued: () => false,
-    enabled: prefs.enabled('daily_brief'), quiet: () => false }, id, at, every), card, time, false);
+  // The owner's time moves the loop's baseline rows, as the owner object wires it.
+  const jobs = loopJobs(sql, scheduler, () => NOW);
+  const cardTime = (card: 'card:brief' | 'card:close', time: string) => ownerCardTime((id, at, every) => loopCardTime({ jobs, book: plans, timezone: TZ, now: NOW, quiet: () => false }, id, at, every), card, time, false);
   const [tool] = schedulePreferenceHandlers(prefs, () => ctx, cardTime);
   const call = (args: unknown) => (tool!.handle as (input: unknown) => Promise<unknown>)(tool!.schema.parse(args));
   const ids = () => [NIGHTLY_ID, OLD_BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].filter((id) => scheduler.read(id) !== null);
-  return { scheduler, loops, prefs, plans, ctx, call, ids };
+  return { scheduler, jobs, loops, prefs, plans, ctx, call, ids };
 };
 
 describe('schedule preferences', () => {
-  it('defaults everything on and arms every out-of-the-box entry', async () => {
+  it('defaults everything on and arms the nightly pass; the Brief, Check-in and Close are the loop\'s, not rows here', async () => {
     await withOwner(async ({ prefs, ctx, ids }) => {
       expect(Object.values(prefs.all()).every(Boolean)).toBe(true);
       expect(Object.keys(prefs.all())).toEqual([...SCHEDULE_KINDS]);
       await applySchedulePreferences(prefs.all(), ctx);
-      expect(ids().sort()).toEqual([NIGHTLY_ID, ...DAY_CARDS.map((card) => card.id)].sort());
+      expect(ids()).toEqual([NIGHTLY_ID]);
     });
   });
 
@@ -87,9 +90,9 @@ describe('schedule preferences', () => {
       expect(ids()).toEqual([NIGHTLY_ID]);
       await call({ action: 'reset' });
       expect(Object.values(prefs.all()).every(Boolean)).toBe(true);
-      expect(ids().length).toBe(1 + DAY_CARDS.length);
+      expect(ids()).toEqual([NIGHTLY_ID]);
       await applySchedulePreferences(prefs.all(), ctx);
-      expect(ids().length).toBe(1 + DAY_CARDS.length);
+      expect(ids()).toEqual([NIGHTLY_ID]);
     });
   });
 
@@ -205,39 +208,30 @@ describe('schedule preferences survive an interrupt between the save and the can
 });
 
 describe('the owner sets the Brief or the Close time in chat', () => {
-  // 02:00 UTC is 07:30 in Kolkata: the Brief is still due at 08:00 and the Close at 21:30.
-  const local = (clock: string) => Date.parse(`2026-10-07T${clock}:00+05:30`);
-  it('keeps the time every day, moves today\'s card at once and hands the model the receipt to say', async () => {
-    await withOwner(async ({ scheduler, plans, call }) => {
-      await armDayCards(scheduler, plans, TZ, NOW);
-      expect(await call({ action: 'time', card: 'close', time: '22:15' })).toMatchObject({ ok: true, data: { said: 'Saved. Your Close comes at 10:15pm.' } });
-      expect([plans.pins(), scheduler.read('card:close')?.due_at]).toEqual([{ 'card:close': '22:15' }, local('22:15')]);
-      // Past now while today's Brief is still due at 08:00: it goes now, once, and the time holds from tomorrow.
-      expect(await call({ action: 'time', card: 'brief', time: '07:10' })).toMatchObject({ ok: true, data: { said: "Saved. Your Brief comes at 7:10am. Today's is on its way now." } });
-      expect(scheduler.read('card:brief')?.due_at).toBe(NOW);
-      expect(await call({ action: 'time', card: 'brief', time: '07:10' })).toMatchObject({ ok: true, data: { said: 'Your Brief already comes at 7:10am.' } });
+  // 02:00 UTC is 07:30 in Kolkata, on 7 October.
+  const DAY = '2026-10-07';
+  const local = (clock: string) => Date.parse(`${DAY}T${clock}:00+05:30`);
+  const said = (card: 'card:brief' | 'card:close', time: string, today: Parameters<typeof appScheduleTimeReceiptV1>[0]['today']) => appScheduleTimeReceiptV1({ card, time, today, noLaterThan: false }).message;
+  it('keeps the time every day, moves today\'s baseline row at once and hands the model the receipt to say', async () => {
+    await withOwner(async ({ jobs, plans, call }) => {
+      // Today's Brief is still to come at 08:00, so an earlier time already past sends it now.
+      await seedBaseline(jobs, NOW, TZ, { ...DEFAULT_BASELINE, brief: 8 * 60 });
+      expect(await call({ action: 'time', card: 'close', time: '22:15' })).toMatchObject({ ok: true, data: { said: said('card:close', '22:15', 'planned') } });
+      expect([plans.pins(), jobs.get(`baseline:close:${DAY}`)?.due_at]).toEqual([{ 'card:close': '22:15' }, local('22:15')]);
+      expect(await call({ action: 'time', card: 'brief', time: '07:10' })).toMatchObject({ ok: true, data: { said: said('card:brief', '07:10', 'now') } });
+      expect(jobs.get(`baseline:brief:${DAY}`)?.due_at).toBe(NOW);
+      expect(await call({ action: 'time', card: 'brief', time: '07:10' })).toMatchObject({ ok: true, data: { said: said('card:brief', '07:10', 'unchanged') } });
     });
   });
 
-  it('with the day cards off, keeps the time and says they are off', async () => {
-    await withOwner(async ({ plans, call }) => {
-      await call({ action: 'off', kind: 'daily_brief' });
-      expect(await call({ action: 'time', card: 'brief', time: '06:45' })).toMatchObject({ ok: true, data: { said: 'Saved. Your Brief comes at 6:45am. Your day cards are off; it comes at this time once you turn them on.' } });
-      expect(plans.pins()).toEqual({ 'card:brief': '06:45' });
-    });
-  });
-
-  it('refuses honestly, changing nothing, where the card row cannot be read or no time writer is wired', async () => {
-    await withOwner(async ({ scheduler, plans, call }) => {
-      scheduler.lookup = () => ({ state: 'unreadable' });
-      expect(await call({ action: 'time', card: 'brief', time: '07:10' })).toMatchObject({ ok: false, code: 'rejected', error: 'That cannot be changed right now. Try again later.' });
-      expect(plans.pins()).toEqual({});
-    });
+  it('refuses honestly, changing nothing, where no time writer is wired', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`sched-prefs-${sequence++}`)), async (_i, state) => {
       ensureSchema(state.storage);
+      const plans = dayPlanBook(state.storage.sql);
       const prefs = schedulePreferences(state.storage.sql, loopBook(state.storage.sql, { newId: () => 'l1', now: () => NOW }));
-      const [tool] = schedulePreferenceHandlers(prefs, () => ({ scheduler: new Scheduler(state.storage.sql, manualAlarmStorage(state.storage), deps()), plans: dayPlanBook(state.storage.sql), timezone: TZ, now: NOW }));
+      const [tool] = schedulePreferenceHandlers(prefs, () => ({ scheduler: new Scheduler(state.storage.sql, manualAlarmStorage(state.storage), deps()), plans, timezone: TZ, now: NOW }));
       expect(await (tool!.handle as (input: unknown) => Promise<unknown>)(tool!.schema.parse({ action: 'time', card: 'brief', time: '07:10' }))).toMatchObject({ ok: false, code: 'rejected' });
+      expect(plans.pins()).toEqual({});
     });
   });
 });

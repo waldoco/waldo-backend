@@ -3,17 +3,17 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { appSubjectFor } from '../src/channels/app-api';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
 import { reminderBook } from '../src/channels/reminders';
+import { FINAL_OUTBOX_KEY } from '../src/channels/telegram-final-outbox';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 
 // Scheduled jobs compose as the owner the directory admits for this Durable Object, whichever surface binds it.
-const CARD_TEXT = 'Your morning is clear until noon.';
 const REMINDER_TEXT = 'Time to call Sam.';
+const DENTIST_TEXT = 'Time to book the dentist.';
 // duringModel runs inside each model call, after the job's admission and before its reply is published.
 const fixture = vi.hoisted(() => ({ requests: [] as string[], duringModel: undefined as ((content: string) => void) | undefined }));
 vi.mock('../src/channels/telegram-turn', async load => {
@@ -24,8 +24,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const format = request.request.response_format?.name;
     fixture.duringModel?.(content);
     const text = format === 'task_source_scope' ? '{"decision":"retain","sources":[]}'
-      : content.includes('[Scheduled card') ? CARD_TEXT
-      : content.includes('[Reminder due now') ? REMINDER_TEXT : 'SKIP';
+      : content.includes('[Reminder due now') ? (content.includes('book the dentist') ? DENTIST_TEXT : REMINDER_TEXT) : 'SKIP';
     return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -40,7 +39,6 @@ const OWNERS: Readonly<Record<string, string>> = { 'jobs-contrast-other': OTHER_
 const PRESENCE_ID = '8e6f7081-9bac-4dbe-8f10-3b4c5d6e7f80';
 const FIXTURE_PRINCIPAL = 'prn_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const AT = Date.parse('2026-10-03T09:00:00Z');
-const DAY = '2026-10-03';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 type Answer = 'current' | 'revoked' | 'outage';
 const wire = { telegramAuthority: 'current' as Answer, runtimeAuthority: 'current' as Answer, presenceRevision: '3', presenceOwner: undefined as string | undefined,
@@ -67,6 +65,7 @@ beforeEach(() => {
     if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
     if (fn === 'health_log_recent') return Response.json([]);
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (/^https:\/\/api\.telegram\.org\/bot[^/]+\/sendMessage$/.test(url)) {
       wire.telegramSent.push((JSON.parse(String(init?.body)) as { text: string }).text);
@@ -97,7 +96,7 @@ const withOwner = async (name: string, binding: Binding, run: (owner: Owner, sta
         WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: binding.directory ? undefined : '7' }) as unknown as Owner;
       if (binding.telegram) await owner.setup('telegram').ready;
       if (binding.app) await owner.setup('app').ready;
-      // Boot work (memory migration, the day plan) is queued behind setup; let it finish before counting the alarm's asks.
+      // Boot work (the memory migration) is queued behind setup; let it finish before counting the alarm's asks.
       await owner.serial(async () => undefined);
       state.storage.sql.exec('DELETE FROM schedule');
       fixture.requests = []; wire.asked = []; wire.telegramSent = [];
@@ -106,17 +105,15 @@ const withOwner = async (name: string, binding: Binding, run: (owner: Owner, sta
   });
 };
 
-const dueBrief = async (state: DurableObjectState) => {
-  dayPlanBook(state.storage.sql).save(DAY, { card: 'card:brief', time: '00:00', reason: 'planned' });
-  await new Scheduler(state.storage.sql, state.storage, productionDeps())
-    .schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: AT - 1000, dueAt: AT - 1000, recurrence: null });
-};
-const dueReminder = async (state: DurableObjectState) => {
+const REMINDER_ID = 'reminder:rem-1';
+const dueReminder = async (state: DurableObjectState, note = 'call Sam', id = 'rem-1', minutesAgo = 30) => {
   const earlier = () => new Date(AT - 3_600_000);
-  await reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: earlier }, () => 'rem-1')
-    .set({ note: 'call Sam', at: new Date(AT - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
+  await reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: earlier }, () => id)
+    .set({ note, at: new Date(AT - minutesAgo * 60_000).toISOString().slice(0, 16), repeat: 'none' });
 };
 const schedulePass = async (owner: Owner, state: DurableObjectState) => { state.storage.kv.put('owner_alarm_last_v1', 1); await owner.alarm(); };
+// A Telegram-only owner's scheduled reply leaves through the final outbox, which the transport lane sends after the pass.
+const queuedForTelegram = (state: DurableObjectState) => (state.storage.kv.get<{ payload: { chat_id: unknown; text: string } }[]>(FINAL_OUTBOX_KEY) ?? []).map(record => [record.payload.chat_id, record.payload.text]);
 const requestFor = (marker: string) => fixture.requests.find(sent => sent.includes(marker));
 const armed = (state: DurableObjectState) => state.storage.sql.exec<{ id: string }>('SELECT id FROM schedule').toArray().map(row => row.id);
 const admissionLog = (state: DurableObjectState) => state.storage.sql.exec<{ ok: number; note: string | null }>("SELECT ok, note FROM trace_log WHERE hop = 'scheduled_admission'").toArray();
@@ -130,15 +127,13 @@ const expectOwnerRequest = (marker: string, principal = OWNER_PRINCIPAL) => {
 };
 
 describe('scheduled jobs run as the owner the directory admits', () => {
-  it('a Telegram-bound owner\'s Brief and reminder compose as that owner, admitted through the Telegram presence', async () => {
+  it('a Telegram-bound owner\'s reminder composes as that owner, admitted through the Telegram presence', async () => {
     await withOwner('jobs-telegram-owner', { telegram: true, app: false, directory: true }, async (owner, state) => {
-      await dueBrief(state);
       await dueReminder(state);
       await schedulePass(owner, state);
-      expectOwnerRequest('[Scheduled card');
       expectOwnerRequest('[Reminder due now');
       expect(new Set(wire.asked.filter(fn => fn.endsWith('_authority')))).toEqual(new Set(['common_owner_authority']));
-      expect(wire.telegramSent).toEqual([CARD_TEXT]);
+      expect(queuedForTelegram(state)).toEqual([[7, REMINDER_TEXT]]);
     });
   });
 
@@ -184,11 +179,11 @@ describe('scheduled jobs run as the owner the directory admits', () => {
     });
   });
 
-  it('an app-bound owner\'s Brief composes as that owner, resolved once through the runtime authority', async () => {
+  it('an app-bound owner\'s reminder composes as that owner, resolved once through the runtime authority', async () => {
     await withOwner('jobs-app-owner', { telegram: false, app: true, directory: true }, async (owner, state) => {
-      await dueBrief(state);
+      await dueReminder(state);
       await schedulePass(owner, state);
-      expectOwnerRequest('[Scheduled card');
+      expectOwnerRequest('[Reminder due now');
       expect(wire.asked).not.toContain('common_owner_authority');
       expect(wire.asked.filter(fn => fn === 'owner_runtime_authority').length).toBeGreaterThan(0);
     });
@@ -196,10 +191,10 @@ describe('scheduled jobs run as the owner the directory admits', () => {
 
   it('an owner on both surfaces composes as the account owner', async () => {
     await withOwner('jobs-dual-owner', { telegram: true, app: true, directory: true }, async (owner, state) => {
-      await dueBrief(state);
+      await dueReminder(state);
       await schedulePass(owner, state);
-      expectOwnerRequest('[Scheduled card');
-      expect(wire.telegramSent).toEqual([CARD_TEXT]);
+      expectOwnerRequest('[Reminder due now');
+      expect(wire.telegramSent).toEqual([REMINDER_TEXT]);
     });
   });
 
@@ -222,13 +217,13 @@ describe('scheduled jobs run as the owner the directory admits', () => {
 
   it('with no directory configured the fixture owner stands and nothing asks a directory', async () => {
     await withOwner('jobs-no-directory', { telegram: true, app: false, directory: false }, async (owner, state) => {
-      await dueBrief(state);
+      await dueReminder(state);
       await schedulePass(owner, state);
-      const request = requestFor('[Scheduled card');
+      const request = requestFor('[Reminder due now');
       expect(request).toContain(`waldo:${FIXTURE_PRINCIPAL}`);
       expect(request).not.toContain(OWNER_PRINCIPAL);
       expect(wire.asked).toEqual([]);
-      expect(wire.telegramSent).toEqual([CARD_TEXT]);
+      expect(queuedForTelegram(state)).toEqual([[7, REMINDER_TEXT]]);
     });
   });
 
@@ -238,11 +233,11 @@ describe('scheduled jobs run as the owner the directory admits', () => {
   ] as const)('a %s owner the directory no longer admits runs no job and keeps the job armed', async (_label, binding, authority) => {
     await withOwner(`jobs-revoked-${authority}`, binding, async (owner, state) => {
       wire[authority] = 'revoked';
-      await dueBrief(state);
+      await dueReminder(state);
       await schedulePass(owner, state);
       expect(fixture.requests).toEqual([]);
       expect(wire.telegramSent).toEqual([]);
-      expect(armed(state)).toContain('card:brief');
+      expect(armed(state)).toContain(REMINDER_ID);
       if (binding.telegram) expect(admissionLog(state)).toEqual([{ ok: 0, note: 'dormant' }]);
     });
   });
@@ -265,31 +260,43 @@ describe('scheduled jobs run as the owner the directory admits', () => {
     });
   });
 
+  it('a pass runs each due job as the owner it admitted', async () => {
+    await withOwner('jobs-owner-steady-pass', { telegram: true, app: false, directory: true }, async (owner, state) => {
+      await dueReminder(state, 'call Sam', 'rem-1', 30);
+      await dueReminder(state, 'book the dentist', 'rem-2', 10);
+      await schedulePass(owner, state);
+      expectOwnerRequest('call Sam');
+      expectOwnerRequest('book the dentist');
+      expect(queuedForTelegram(state)).toEqual([[7, REMINDER_TEXT], [7, DENTIST_TEXT]]);
+    });
+  });
+
   it('a pass never runs a job as an owner other than the one it admitted', async () => {
     await withOwner('jobs-owner-changes-mid-pass', { telegram: true, app: false, directory: true }, async (owner, state) => {
-      await dueBrief(state);
-      await dueReminder(state);
-      fixture.duringModel = content => { if (content.includes('[Scheduled card')) wire.presenceOwner = OTHER_ID; };
+      await dueReminder(state, 'call Sam', 'rem-1', 30);
+      await dueReminder(state, 'book the dentist', 'rem-2', 10);
+      fixture.duringModel = content => { if (content.includes('call Sam')) wire.presenceOwner = OTHER_ID; };
       await schedulePass(owner, state);
-      expectOwnerRequest('[Scheduled card');
-      expect(requestFor('[Reminder due now')).toBeUndefined();
+      expectOwnerRequest('call Sam');
+      expect(requestFor('book the dentist')).toBeUndefined();
       expect(fixture.requests.join()).not.toContain(`prn_${OTHER_ID.replaceAll('-', '')}`);
       expect(wire.telegramSent).toEqual([]);
+      expect(queuedForTelegram(state)).toEqual([]);
     });
   });
 
   it('a directory outage holds a Telegram-bound owner\'s jobs, and the next pass runs them as the owner', async () => {
     await withOwner('jobs-outage', { telegram: true, app: false, directory: true }, async (owner, state) => {
       wire.telegramAuthority = 'outage';
-      await dueBrief(state);
+      await dueReminder(state);
       await schedulePass(owner, state);
       expect(fixture.requests).toEqual([]);
-      expect(armed(state)).toContain('card:brief');
+      expect(armed(state)).toContain(REMINDER_ID);
       expect(admissionLog(state)).toEqual([{ ok: 0, note: 'retry' }]);
       wire.telegramAuthority = 'current';
       await schedulePass(owner, state);
-      expectOwnerRequest('[Scheduled card');
-      expect(wire.telegramSent).toEqual([CARD_TEXT]);
+      expectOwnerRequest('[Reminder due now');
+      expect(queuedForTelegram(state)).toEqual([[7, REMINDER_TEXT]]);
     });
   });
 });

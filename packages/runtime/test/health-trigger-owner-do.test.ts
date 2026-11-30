@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APPROVAL_PUSH_CATEGORY } from '../../contracts/src/ui/notification';
 import type { CalendarItem } from '../src/connectors/google';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { loopBook } from '../src/channels/loops';
 import { schedulePreferences } from '../src/channels/schedule-preferences';
 import { standingGrants } from '../src/channels/standing-grants';
@@ -85,6 +84,7 @@ beforeEach(() => {
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: body.p_do_name, state_version: 1, admission_revision: '5' });
     if (fn === 'health_context_read') return Response.json(fixture.health);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'app_push_targets') { fixture.targetsAsked += 1; return Response.json([{ installation_id: '41000000-0000-4000-8000-000000000001', device_epoch: 1, token: 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]' }]); }
     if (String(input instanceof Request ? input.url : input) === LANGFUSE_URL) { fixture.otlp.push(String(init?.body)); return Response.json({}); }
     if (String(input instanceof Request ? input.url : input) === 'https://exp.host/--/api/v2/push/send') { fixture.pushes.push(JSON.parse(String(init?.body))); return Response.json({ data: [{ status: 'ok', id: 'ticket' }] }); }
@@ -320,15 +320,7 @@ describe('the health-only note on the owner object', () => {
     }
   });
 
-  it('holds the note, before any model call, once the Close has gone out or the owner turned update cards off', async () => {
-    await withOwner(async ({ state, pass, notify }) => {
-      dayPlanBook(state.storage.sql).sent('2026-10-21', 'card:close');
-      await notify();
-      await pass();
-      expect([notices().length, queued(state)]).toEqual([0, []]);
-      expect(runs(state)).toMatchObject([{ outcome: 'notice_held' }]);
-    }, ON);
-    fixture.requests = [];
+  it('holds the note, before any model call, once the owner turned update cards off', async () => {
     await withOwner(async ({ state, pass, notify }) => {
       loopBook(state.storage.sql, { newId: () => 'fixture', now: () => Date.now() }).setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', followups: false });
       await notify();

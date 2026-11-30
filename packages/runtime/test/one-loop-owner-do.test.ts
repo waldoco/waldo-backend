@@ -11,7 +11,7 @@ import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
-// the old proactive kinds stand down, and the alarm re-arms for the loop book's next job.
+// a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
 const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
@@ -44,6 +44,7 @@ beforeEach(() => {
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
     if (fn === 'app_session_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string; p_session_hash: string }; return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 }); }
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     return new Response('unexpected', { status: 500 });
   });
 });
@@ -69,20 +70,22 @@ const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDura
       loopDue: scheduler.nextWake(),
       job: book().get('follow_up:seed:0'),
       nextBaseline: book().get(`baseline:brief:${DAY}`),
+      briefRow: scheduler.read('brief-seed'),
       hops: state.storage.sql.exec<{ hop: string; note: string | null }>("SELECT hop, note FROM trace_log WHERE hop IN ('one_loop', 'schedule_entry')").toArray(),
     };
   } finally { await state.storage.deleteAlarm(); }
 });
 
 describe('ONE_LOOP through the owner object', () => {
-  it('runs the due loop job once over the run context, stands the old look down, and re-arms for the next job', async () => {
+  it('runs the due loop job once over the run context, drains a retired Brief row, and re-arms for the next job', async () => {
     const outcome = await drive('one-loop-on', true);
     const loopRuns = model.requests.filter(text => text.includes('This run: Check whether the deck went out.'));
     expect(loopRuns).toHaveLength(1);
     expect(loopRuns[0]).toContain('New since the last run');
     expect(outcome.job).toMatchObject({ status: 'done' });
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
-    expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'held_one_loop' });
+    expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'retired_kind' });
+    expect(outcome.briefRow).toBeNull();
     expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse(`${DAY}T07:30:00Z`) });
     expect(outcome.alarm).not.toBeNull();
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse(`${DAY}T07:30:00Z`));

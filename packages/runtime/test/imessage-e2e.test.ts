@@ -23,7 +23,6 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import type { ScheduleEntry } from '@waldo/contracts';
 import { reminderDue, remindInTwoHours, scheduleNext } from './helpers/reminder-wake';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { ensureSchema } from '../src/tracer/schema';
 import { TelegramFinalOutbox, outboxRunNotes } from '../src/channels/telegram-final-outbox';
 import { observeIMessageReports } from '../src/channels/imessage/scheduled-route';
@@ -1212,7 +1211,6 @@ const iMessageOnly = async (w: Awaited<ReturnType<typeof world>>) => {
   await afterOneReply(w);
   await runInDurableObject(w.ownerStub, async (_i, state) => { state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true); });
 };
-const DAY = () => new Date().toISOString().slice(0, 10);
 // One alarm pass runs the due job; once the outbox's quarter-second hold on a new record passes, the next passes hand it to the
 // bridge. Answers what the host pulled.
 // The scripted reply holds until the bridge has pulled the message: on a slow runner the job's model call can land after
@@ -1466,21 +1464,6 @@ it('an iMessage-only owner\'s two-part reminder whose second part never went say
     expect(deliveryRecords(state).filter((row) => row.reminder)).toMatchObject([{ status: 'blocked', reason: 'provider_failed', arrived: [true, false] }]);
     expect(reminderRunSummaries(state)).toEqual([{ status: 'failed', summary: 'reminder partly sent; the rest was not sent' }]);
   });
-});
-
-it('an iMessage-only owner\'s morning brief goes out on iMessage and counts as sent only once the bridge reports it', async () => {
-  const w = await world();
-  await iMessageOnly(w);
-  await runInDurableObject(w.ownerStub, async (_i, state) => {
-    dayPlanBook(state.storage.sql).save(DAY(), { card: 'card:brief', time: '00:00', reason: 'planned' });
-    await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
-  });
-  const brief = 'Morning. Two things on today.';
-  const delivery = await scheduledOnIMessage(w, brief);
-  const sent = (state: DurableObjectState) => dayPlanBook(state.storage.sql).read(DAY()).find((row) => row.card === 'card:brief')?.sent;
-  await runInDurableObject(w.ownerStub, async (_i, state) => expect(sent(state)).toBeFalsy());
-  await hostReports(w, delivery);
-  await runInDurableObject(w.ownerStub, async (_i, state) => expect(sent(state)).toBeTruthy());
 });
 
 // An iMessage-only owner's runtime arms their own scheduled work (memory), as a WhatsApp-only owner's runtime does, and

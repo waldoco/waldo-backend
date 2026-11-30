@@ -8,11 +8,8 @@ import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { deliveredLately, fitsScheduledMenu, leanWindow, recentExchangeText, SCHEDULED_DIRECT, SCHEDULED_MENU, UNCONFIRMED_MARK } from '../src/channels/scheduled-run';
 import { CONVERSATION_INPUT_BUDGET_TOKENS, estimateMessageTokens } from '../src/conversation/window';
-import { toContextHealthMaterial, type HealthContextRow } from '../src/channels/health-context';
 import { ownerJobAdmission } from '../src/identity/surface-owner-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
-import { scrubTraceHealth, HEALTH_WITHHELD } from '../src/observability/trace-health-scrub';
-import { DAY_CARDS, dayPlanInput } from '../src/prompt/day-cards';
 import { EGRESS_READ_TOOLS } from '../src/tasks/profiles';
 import { ownerTyped } from './helpers/owner-typed';
 import { ConversationTree } from '@waldo/contracts';
@@ -49,7 +46,7 @@ const fake = (name: string) => ({ name: name as ToolName, description: `The ${na
 const TOOLS = [...new Set([...SCHEDULED_MENU, 'web_search', 'browse_page', 'send_message'])].filter((name) => name !== 'get_context').map(fake);
 
 type Script = (request: LLMRequest, index: number) => Readonly<{ text: string; tool?: string; args?: string }>;
-const harness = async ({ lean, entries = chain(), script = () => ({ text: 'SKIP' }), health, loader = false, wakes = false, sent }: { lean: boolean; entries?: ConversationEntry[]; script?: Script; health?: boolean; loader?: boolean; wakes?: boolean; sent?: readonly Readonly<{ at: number; text: string }>[] }) => {
+const harness = async ({ lean, entries = chain(), script = () => ({ text: 'SKIP' }), loader = false, wakes = false, sent }: { lean: boolean; entries?: ConversationEntry[]; script?: Script; loader?: boolean; wakes?: boolean; sent?: readonly Readonly<{ at: number; text: string }>[] }) => {
   const requests: LLMRequest[] = [];
   const logs: TurnLogEntry[] = [];
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
@@ -63,7 +60,6 @@ const harness = async ({ lean, entries = chain(), script = () => ({ text: 'SKIP'
   // Staging runs the harness tool loader: core tools up front, the rest named in the system text's catalogue.
   const args: Parameters<typeof createOwnerResponder> = [loader ? { openaiApiKey: 'fixture', toolLoader: 'harness' } : 'fixture'];
   args[1] = store; args[3] = (entry) => logs.push(entry); args[5] = TOOLS as never; args[7] = false; args[10] = gateway;
-  if (health !== undefined) args[17] = async () => health ? toContextHealthMaterial(HEALTH_ROW, { timezone: 'UTC', now: () => new Date() }) : null;
   args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief sent 07:30; Check-in due 13:00.', ...(lean ? { leanScheduled: true } : {}), ...(wakes ? { modelSetWakes: true } : {}), ...(sent ? { waldoSent: () => sent } : {}) };
   return { requests, logs, store, owner: createOwnerResponder(...args) };
 };
@@ -347,47 +343,6 @@ describe('the recent exchange a lean run reads', () => {
     expect(used).toBeLessThanOrEqual(budget);
     expect(window.exchange.messages.at(-1)!.content).toBe('waldo answer 40');
     expect(window.exchange.messages.length).toBeLessThan(80);
-  });
-});
-
-const HEALTH_ROW: HealthContextRow = {
-  context: { id: 'ctx-1', day: new Date().toISOString().slice(0, 10), form: { score: 72, zone: 'good', drivers: ['sleep below baseline'], confidence: 0.8 },
-    recovery: { score: 70, zone: 'good' }, weight: { score: 45, zone: 'moderate' }, drivers: ['sleep below baseline'], confidence: 0.8, freshness: 'fresh', tags: [],
-    compiled_at: new Date(Date.now() - 3_600_000).toISOString() },
-  previous: null,
-};
-describe('the day plan and the wake decision with the lean view on', () => {
-  const input = dayPlanInput({ localNow: '2026-11-16T06:40', calendar: 'No events.', cards: DAY_CARDS, proactivity: 'Quiet hours 23:00-07:00' });
-  const planned = async (lean: boolean, health: boolean) => {
-    const { owner, requests, logs } = await harness({ lean, health });
-    await owner.planDay('day-plan:1', input);
-    return { content: requests.at(-1)!.messages[0]!.content, logs };
-  };
-
-  it('reads the owner\'s shared health before the planning input', async () => {
-    const { content } = await planned(true, true);
-    expect(content.endsWith(input)).toBe(true);
-    expect(content).toContain('Shared health today (derived by the app from the owner\'s own wearable data):\nForm zone: steady.');
-    expect(content.indexOf('Shared health today')).toBeLessThan(content.indexOf(input));
-  });
-
-  it('says plainly that none is available when the owner shares none, and invents nothing', async () => {
-    const { content } = await planned(true, false);
-    expect(content).toContain('No derived health context is available for this invocation.');
-    expect(content).not.toContain('Form zone:');
-  });
-
-  it('reads no health with the switch off', async () => {
-    const { content } = await planned(false, true);
-    expect(content).not.toContain('Shared health today');
-    expect(content).not.toContain('No derived health context');
-  });
-
-  it('keeps the health paragraph out of the trace', async () => {
-    const { logs } = await planned(true, true);
-    const entry = scrubTraceHealth(logs.find((log) => log.hop === 'llm_day_plan')!);
-    expect(entry.text!.input).toContain(HEALTH_WITHHELD);
-    expect(entry.text!.input).not.toContain('Form zone:');
   });
 });
 

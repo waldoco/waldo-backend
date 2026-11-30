@@ -406,18 +406,6 @@ export const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    id: 'scheduler-day-plan',
-    category: 'scheduler',
-    turns: ['@plan Plan today. Wake 07:00, wind-down 22:30. Calendar: Standup 10:00.'],
-    llm: [
-      { match: /Plan today/, rounds: [{ text: '{"cards":[{"id":"card:brief","at":"07:15"},{"id":"card:close","at":"22:00"}]}' }] },
-    ],
-    assert: {
-      hops: [{ hop: 'llm_day_plan', ok: true }],
-      replies: [/card:brief/],
-    },
-  },
-  {
     // A site's bot check is a structured block: the model reads why and the next rung in the refusal's fix, and switches
     // source instead of retrying the same page. The stable prompt names the rungs in order.
     id: 'rung-challenge-switches-source',
