@@ -1,8 +1,9 @@
-import { literalJsonTextRedactor, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
+import { literalJsonTextRedactor, type ConversationModelMessage, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
 import { numericHealthInJsonText } from '../scribe/sanitiser';
 import { toolOfCall } from '../tools/loader';
 import { TOOL_RECORDS, toolActivity } from '../tools/records';
-import { estimatedTokens } from './window';
+import { COMPACTION, type CompactionSettings } from './compaction';
+import { estimatedTokens, type ConversationWindowStats } from './window';
 import { TOOL_OUTPUT_HEAD, TOOL_OUTPUT_LIMIT } from './tool-loop';
 
 // The tool rounds an owner turn ran, kept beside the reply they belong to so later turns carry what the tools read, as Claude
@@ -12,6 +13,8 @@ import { TOOL_OUTPUT_HEAD, TOOL_OUTPUT_LIMIT } from './tool-loop';
 // Synced health readings are never kept: a health read stores its query and is read again live.
 
 export const FULL_TURNS = 3;
+// What one call and its result add as two provider blocks, beside their text.
+const ROUND_FRAMING_TOKENS = 16;
 
 export type RoundInput = Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'>;
 export type StoredRound = Readonly<{
@@ -113,7 +116,8 @@ export const toolRoundsStore = (sql: Sql) => ({
 
 // What a turn's history shows of the stored rounds. entryIds are the replies in view, oldest first; a reply's age is the
 // number of replies after it. roomTokens, when given, is what the rounds may take of the history: past it the oldest
-// cleared rounds become stubs first. taint is 'external' while any round in view still shows outside words.
+// cleared rounds become stubs first, then the full ones. tokens is what the rounds shown cost; taint is 'external' while any
+// round in view still shows outside words.
 export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<string, readonly StoredRound[]>, roomTokens?: number) => {
   type Shown = { round: StoredRound; ids: readonly string[]; stage: 'full' | 'opening' | 'stub' };
   const shown: Shown[] = entryIds.flatMap((id, index) => (stored.get(id) ?? []).map((round): Shown => ({
@@ -121,8 +125,8 @@ export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<st
     stage: round.output === null ? 'stub' : entryIds.length - 1 - index < FULL_TURNS ? 'full' : 'opening',
   })));
   const text = ({ round, ids, stage }: Shown) => stage === 'full' ? round.output! : stage === 'opening' ? opening(round, ids) : pointer(round, ids);
-  const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(text(item)).byteLength);
-  let total = roomTokens === undefined ? 0 : shown.reduce((sum, item) => sum + tokens(item), 0);
+  const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(`${item.round.tool}${item.round.args_json}${text(item)}`).byteLength) + ROUND_FRAMING_TOKENS;
+  let total = shown.reduce((sum, item) => sum + tokens(item), 0);
   for (const stage of ['opening', 'full'] as const) {
     for (const item of shown) {
       if (roomTokens === undefined || total <= roomTokens) break;
@@ -138,5 +142,24 @@ export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<st
       ...(item.round.taint && item.stage !== 'stub' ? { source_taint: item.round.taint } : {}) };
     rounds.set(item.round.entry_id, [...(rounds.get(item.round.entry_id) ?? []), round]);
   }
-  return { rounds, taint: shown.some((item) => item.round.taint === 'external' && item.stage !== 'stub') ? 'external' as const : null };
+  return { rounds, tokens: total, taint: shown.some((item) => item.round.taint === 'external' && item.stage !== 'stub') ? 'external' as const : null };
+};
+
+// A chat's history with the rounds behind each reply. Old results are cleared to stubs before the history reaches the
+// compaction trigger, and the stats count the rounds as shown, so the trigger compacts only when clearing was not enough,
+// as Claude Code clears old tool results before it summarises.
+export const historyWithRounds = <M extends ConversationModelMessage>(
+  history: Readonly<{ messages: readonly M[]; entryIds: readonly string[]; stats: ConversationWindowStats }>,
+  stored: ReadonlyMap<string, readonly StoredRound[]>,
+  settings: Pick<CompactionSettings, 'triggerFraction'> = COMPACTION,
+): Readonly<{ messages: readonly (M & { prior_rounds?: LLMHistoryRound[] })[]; stats: ConversationWindowStats; taint: 'external' | null }> => {
+  const room = Math.max(Math.floor(settings.triggerFraction * history.stats.budget_tokens) - history.stats.estimated_tokens, 0);
+  const replies = history.entryIds.filter((id, index) => history.messages[index]!.role === 'assistant');
+  const view = roundsInView(replies, stored, room);
+  if (view.rounds.size === 0) return { messages: history.messages, stats: history.stats, taint: null };
+  const messages = history.messages.map((message, index) => {
+    const rounds = view.rounds.get(history.entryIds[index]!);
+    return rounds ? { ...message, prior_rounds: rounds } : message;
+  });
+  return { messages, stats: { ...history.stats, estimated_tokens: history.stats.estimated_tokens + view.tokens }, taint: view.taint };
 };

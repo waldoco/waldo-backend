@@ -113,18 +113,24 @@ export const surfaceLabelled = labelled({ ...COMPACTION, surfaceLabels: true });
 // The model's view of a chain. Without a live compaction row, or with the switch off, this is the plain window. With one,
 // the summary is always kept and the rows after the span are windowed against what the summary leaves of the budget.
 // windowFrom is the start the chain's last turn kept, read by the stepped window only.
-export const compactedHistory = (tree: ConversationTree, leafId: string, startRef?: string, settings: CompactionSettings = COMPACTION, windowFrom?: string): Readonly<{ messages: readonly ConversationModelMessage[]; stats: CompactedStats }> => {
+// entryIds names the row behind each message, the live summary's row first when there is one.
+export const compactedHistory = (tree: ConversationTree, leafId: string, startRef?: string, settings: CompactionSettings = COMPACTION, windowFrom?: string): Readonly<{ messages: readonly ConversationModelMessage[]; entryIds: readonly string[]; stats: CompactedStats }> => {
   const entries = chainFrom(tree, leafId, startRef).map(labelled(settings));
   const live = settings.enabled ? liveCompaction(tree, leafId, startRef) : null;
   const window = (rows: readonly ConversationEntry[], budgetTokens: number) => settings.steppedWindow ? steppedWindow(rows, budgetTokens, settings.steppedTarget, windowFrom) : windowModelMessages(conversationModelMessages(rows), budgetTokens);
+  // Both windows keep the newest rows, so the kept messages are the last of the rows that render one.
+  const keptIds = (rows: readonly ConversationEntry[], kept: number) => {
+    const ids = rows.filter((row) => conversationModelMessages([row]).length > 0).map((row) => row.id);
+    return ids.slice(ids.length - kept);
+  };
   if (!live) {
     const plain = window(entries, settings.budgetTokens);
-    return { messages: plain.messages, stats: { ...plain.stats, compacted: 0 } };
+    return { messages: plain.messages, entryIds: keptIds(entries, plain.stats.kept), stats: { ...plain.stats, compacted: 0 } };
   }
   const summary = compactionMessage(live, summaryText(live));
   const after = entries.slice(entries.findIndex((entry) => entry.id === live.covers!.to_id) + 1);
   const tail = window(after, Math.max(settings.budgetTokens - estimateMessageTokens(summary), 0));
-  return { messages: [summary, ...tail.messages], stats: { ...tail.stats, estimated_tokens: tail.stats.estimated_tokens + estimateMessageTokens(summary), compacted: 1, ...(settings.steppedWindow ? { head: live.id } : {}) } };
+  return { messages: [summary, ...tail.messages], entryIds: [live.id, ...keptIds(after, tail.stats.kept)], stats: { ...tail.stats, estimated_tokens: tail.stats.estimated_tokens + estimateMessageTokens(summary), compacted: 1, ...(settings.steppedWindow ? { head: live.id } : {}) } };
 };
 
 // The owner's own exchange on a chain: inputs entirely in the owner's own words, and Waldo's reply to each (the row the
