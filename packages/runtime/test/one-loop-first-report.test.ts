@@ -1,5 +1,5 @@
 import { env, runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
 import { inboxStore } from '../src/inbox/store';
 import { onboardingFact } from '../src/inbox/onboarding';
@@ -11,6 +11,9 @@ import { toldToday } from '../src/output/told-today';
 // The first report waits only on the sources started for this owner, has a 24-hour backstop, and never comes for an owner who
 // used Waldo before setup was recorded. Every claim is synthetic.
 const T = Date.parse('2026-11-29T09:00:00Z'), SETUP = T - 3_600_000;
+// The gate's backstop reads the clock, so the clock is fixed an hour after setup.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T); });
+afterEach(() => { vi.useRealTimers(); });
 const world = (name: string, run: (w: { owner: { firstReportAfter(at: number): void }; state: DurableObjectState; report: () => readonly string[] | null }) => void) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_i, state) => {
     const owner = new OwnerDO(state, { ...env, ONE_LOOP: '1' } as never) as unknown as { firstReportAfter(at: number): void };
