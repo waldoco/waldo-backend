@@ -66,8 +66,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
 
   WALDO_STREAM_REPLIES: gap('the trial calls respond directly and shows no streamed draft; streaming changes delivery, not the words [inference]'),
   WALDO_DAY_STATE: gap('the day-card gate it holds is not run in a trial'),
-  PROACTIVE_GATE: gap('the owner\'s interruption limits act on the update sweep and health trigger, which a trial does not run'),
-  PROACTIVE_URGENT_PER_DAY: gap('the default urgent allowance past that budget; no trial runs an unasked message'),
   PROACTIVE_OVER_TELEGRAM: gap('where unasked messages go for an owner still linked on Telegram; no trial runs an unasked message or a Telegram owner'),
   PROACTIVE_BOTH_DEFAULT: gap('where unasked messages go for an owner with WhatsApp bound; no trial runs an unasked message'),
   BRIEF_BODY_REVISION: gap('the world writes no health row after the Brief, so a Brief revised for late body data is not modelled; staging has it on'),
@@ -127,7 +125,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   BLOCK_LIFECYCLE: gap('Waldo\'s blocks come from the approval ledger and the update sweep, which a trial does not run; no case judges the block lifecycle yet'),
   DEVICE_WEATHER: gap('the world serves no weather and the trial offers no get_weather; staging has it on once the WeatherKit secrets are set'),
   ARRIVAL_LOOK: gap('the world serves no device place, so no phone arrives anywhere; staging has it on'),
-  NIGHT_RULE: gap('the world reports no phone focus and serves no sleep pattern, and the hold acts on the update sweep, which a trial does not run'),
   ONBOARDING_LOOKUP: gap('no trial runs onboarding or the background owner look-up; staging has it on'),
   HEALTH_ACTIONS: gap('the health trigger\'s decision is not run in a trial; the trial\'s skill book always offers health-protocols, as staging does'),
   HEALTH_COACHING: gap('the trial offers no set_sleep_need, and the world serves synthetic health with no stated sleep need'),

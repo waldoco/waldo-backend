@@ -12,9 +12,8 @@ import { ensureSchema } from '../src/tracer/schema';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 
-// NIGHT_RULE through the real owner object: the phone's focus route, and night taking the place of the owner's day (Brief to
-// Close) for an unasked message, here an event push, which is never urgent. The model's urgent sends are the triage turn's
-// (update-sweep.test.ts); the book's rule is night.test.ts. The owner's day here is the default Brief 08:00 to Close 21:30, UTC.
+// Night through the real owner object: the phone's focus route, and night as information a run reads, never a hold on an
+// unasked message (here an event push). The line a run reads is night.test.ts. The owner's day here is the default Brief 08:00 to Close 21:30, UTC.
 const EXPO_TOKEN = 'ExponentPushToken[synthetic-fixture-token]';
 const INSTALLATION = '0f1e2d3c-4b5a-4968-8776-655443322110';
 const OWNER_ID = '4c5d6e7f-8091-4a2b-8c3d-4e5f6a7b8c9d';
@@ -59,7 +58,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 type Owner = Readonly<{ setup(channel: string): { ready: Promise<unknown> }; fetch(request: Request): Promise<Response>; alarm(): Promise<void> }>;
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));
-const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) => Promise<void>, extra: Readonly<Record<string, string>> = { NIGHT_RULE: '1' }) =>
+const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) => Promise<void>, extra: Readonly<Record<string, string>> = {}) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     try {
       claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -69,7 +68,7 @@ const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) 
       state.storage.kv.put('timezone_confirmed', true);
       await state.storage.put('origin', 'https://fixture.invalid');
       const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined,
-        EXPO_ACCESS_TOKEN: 'synthetic-expo-access', OWNER_SURFACE_DEFAULT: '1', EVENT_PUSH: '1', PROACTIVE_GATE: '1', ...extra }) as unknown as Owner;
+        EXPO_ACCESS_TOKEN: 'synthetic-expo-access', OWNER_SURFACE_DEFAULT: '1', EVENT_PUSH: '1', ...extra }) as unknown as Owner;
       await owner.setup('app').ready;
       await run(owner, state);
     } finally { await state.storage.deleteAlarm(); }
@@ -92,7 +91,7 @@ const storedText = (state: DurableObjectState) => {
   const tables = state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'").toArray().map(row => row.name);
   return [...kv, ...tables.flatMap(table => state.storage.sql.exec(`SELECT * FROM "${table}"`).toArray().map(row => JSON.stringify(row)))].join('\n');
 };
-// An event push under the night rule: whether it went, and the push's own log code.
+// An event push at a given time: whether it went, and the push's own log code.
 const pushAt = async (name: string, at: number, before: (owner: Owner) => Promise<void> = async () => undefined) => {
   vi.setSystemTime(at);
   wire.pushes = []; wire.nightReads = [];
@@ -136,71 +135,24 @@ describe('the phone\'s focus route', () => {
       expect(state.storage.kv.get(FOCUS_KEY)).toBeUndefined();
     });
   });
-
-  it('with NIGHT_RULE off the route is not there, nothing is stored and the health plane is not asked', async () => {
-    await withOwner('night-focus-off', async (owner, state) => {
-      expect((await focus(owner, 'night-focus-off', { state: 'sleeping', at: new Date(NOON).toISOString() })).status).not.toBe(200);
-      await settle();
-      expect(state.storage.kv.get(FOCUS_KEY)).toBeUndefined();
-      expect(wire.nightReads).toEqual([]);
-    }, { NIGHT_RULE: '0' });
-  });
 });
 
-describe('an unasked message under the night rule', () => {
+describe('night holds no unasked message', () => {
   const sleeping = (name: string) => async (owner: Owner) => {
     expect((await focus(owner, name, { state: 'sleeping', at: new Date(Date.now()).toISOString() })).status).toBe(200);
   };
-  const up = (name: string) => async (owner: Owner) => {
-    expect((await focus(owner, name, { state: 'off', at: new Date(Date.now()).toISOString() })).status).toBe(200);
-  };
 
-  it('night by the phone\'s sleep focus holds a push that is not urgent, even inside the owner\'s day', async () => {
-    expect(await pushAt('night-held-focus', NOON, sleeping('night-held-focus'))).toEqual({ pushed: 0, codes: ['held_closed'] });
-  });
-
-  it('a sleep focus turned on before the Close still holds after it, though the usual night has not begun', async () => {
-    wire.night = false;
-    const result = await pushAt('night-early-bed', Date.UTC(2026, 10, 9, 21, 0), async (owner) => {
-      await sleeping('night-early-bed')(owner);
-      vi.setSystemTime(Date.UTC(2026, 10, 9, 21, 45));
-    });
-    expect(result).toEqual({ pushed: 0, codes: ['held_closed'] });
-  });
-
-  it('night by the owner\'s usual sleep holds it too, with no focus report', async () => {
+  it('a sleep focus in force, the owner\'s usual sleep, or no signal outside the owner\'s day: the push goes each time', async () => {
+    expect(await pushAt('night-focus-goes', NOON, sleeping('night-focus-goes'))).toEqual({ pushed: 1, codes: ['sent'] });
     wire.night = true;
-    expect(await pushAt('night-held-pattern', LATE)).toEqual({ pushed: 0, codes: ['held_closed'] });
-  });
-
-  it('focus off in the daytime: the push goes as normal', async () => {
-    wire.night = true;
-    expect(await pushAt('night-day-off', NOON, up('night-day-off'))).toEqual({ pushed: 1, codes: ['sent'] });
-  });
-
-  it('night known and not night after the Close: night replaces the owner\'s day, so the push goes', async () => {
-    wire.night = false;
-    expect(await pushAt('night-late-awake', LATE)).toEqual({ pushed: 1, codes: ['sent'] });
-  });
-
-  it('no signal (no focus, too few nights): the owner\'s day holds as before', async () => {
-    expect(await pushAt('night-none-day', NOON)).toEqual({ pushed: 1, codes: ['sent'] });
-    expect(await pushAt('night-none-late', LATE)).toEqual({ pushed: 0, codes: ['held_closed'] });
-  });
-
-  it('with NIGHT_RULE off a sleep pattern changes nothing', async () => {
-    wire.night = true;
-    vi.setSystemTime(NOON);
-    await withOwner('night-switch-off', async (owner) => {
-      expect((await event(owner, 'night-switch-off-ev')).status).toBe(200);
-      await vi.waitFor(() => expect(wire.pushes).toHaveLength(1));
-      expect(wire.nightReads).toEqual([]);
-    }, { NIGHT_RULE: '0' });
+    expect(await pushAt('night-pattern-goes', LATE)).toEqual({ pushed: 1, codes: ['sent'] });
+    wire.night = null;
+    expect(await pushAt('night-none-goes', LATE)).toEqual({ pushed: 1, codes: ['sent'] });
   });
 });
 
 describe('no sleep time or number is kept', () => {
-  it('after a focus report, a sleep read and a held push, no stored row or log line carries the report\'s time, and the read asks only the zone', async () => {
+  it('after a focus report, a sleep read and a push, no stored row or log line carries the report\'s time, and the read asks only the zone', async () => {
     wire.night = true;
     vi.setSystemTime(LATE);
     const reported = new Date(LATE - 120_000);

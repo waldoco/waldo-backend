@@ -153,10 +153,10 @@ Everything in this section must exist before the cutover.
 - [ ] E2. Delete the two-stage jobs: the reader worker plus apply turn.
 - [ ] E3. Delete the per-job prompt modules: day cards, update cards, machine-job briefs, capacity, and day shaping.
 - [ ] E4. Delete the duplicated checks:
-  - `NIGHT_RULE`;
+  - `NIGHT_RULE` (done: night is information for every owner, the hold and switch cut, E4 commit);
   - the volume branches;
   - the class caps and send budget;
-  - the interrupt book's holds.
+  - the interrupt book's holds (done: `interruptions.ts` and `PROACTIVE_GATE` owner limits deleted, E4 commit).
 - [ ] E5. Delete relevance selection, so nothing in code chooses what a run sees:
   - the composer's selection and recall scoring;
   - the 3-day health-tool window;

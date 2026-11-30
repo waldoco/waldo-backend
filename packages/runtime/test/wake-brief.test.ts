@@ -2,7 +2,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { applyDayPlan, applyWake, armDayCards, dayPlanBook, parseWakeReply, SET_FOR_TODAY, takeWakeTurn, wakeTarget, wakeTurnsPerDay, MOVED_EARLIER } from '../src/channels/day-cards';
-import { reopensAt } from '../src/channels/interruptions';
 import { sleepJustEnded, wakeFreshMs, wakeNoteStillFresh } from '../src/health/wake-notice';
 import { nightScoredToday } from '../src/health/wakes';
 import { DAY_CARDS, dayCardPrompt, dayPlanInput, PROSE_RULE, SCHEDULE_RULE } from '../src/prompt/day-cards';
@@ -87,12 +86,12 @@ describe('the wake turn moves only a Brief still to come, and never later', () =
     await owner(tz, midnight, async (scheduler, book) => {
       await applyDayPlan(scheduler, book, tz, midnight, [{ card: 'card:brief', time: '08:30', reason: 'usually up at 8' }]);
       const window = (day: string) => book.window(day, tz);
-      expect(reopensAt(kolkata('06:40'), tz, window)).toBe(kolkata('08:30'));
+      expect(window('2026-11-04').opens).toBe(kolkata('08:30'));
       expect(await applyWake(scheduler, book, tz, kolkata('06:40'), 'now')).toBe(true);
       expect(scheduler.read('card:brief')?.due_at).toBe(kolkata('06:40'));
       expect(book.read('2026-11-04').find(row => row.card === 'card:brief')).toMatchObject({ time: '06:40', reason: MOVED_EARLIER, state: 'pending' });
       // No app delivery yet: a WhatsApp or iMessage owner's day opens at the wake all the same.
-      expect(reopensAt(kolkata('06:41'), tz, window)).toBeNull();
+      expect(window('2026-11-04').opens).toBe(kolkata('06:40'));
       expect(scheduler.read('card:midday')?.due_at).toBe(kolkata('14:00'));
     });
   });
