@@ -55,6 +55,19 @@ export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow 
   };
 };
 
+// One line per model call that answered, for the Worker log: who served it, for which run, its tokens and cost, and whether the
+// route left its first provider or model (a same-model retry is not a fallback). No text, and no owner identity but the owner
+// object's name. A failed call, a billed failed attempt and the template floor are not served calls.
+export const modelServedLine = (entry: TurnLogEntry) => {
+  if (!entry.ok || !entry.usage || !entry.hop.startsWith('llm_') || entry.hop.endsWith('_attempt')) return null;
+  const run = runKindOf(entry.trace), { usage } = entry;
+  return {
+    event: 'model_served' as const, owner: entry.owner, provider: entry.provider, model: usage.model, role: run === 'chat' ? 'reply' : run,
+    cost_kind: entry.cost_kind ?? 'turn', input: usage.input, output: usage.output, cached: usage.cached, cache_write: usage.cache_write ?? 0,
+    usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
+  };
+};
+
 const SUMMED = ['calls', 'input', 'output', 'cached', 'cache_write', 'web_searches', 'browser_ms', 'sandbox_ms', 'broker_calls', 'usd'] as const;
 const sameBucket = (a: CostRollupRow, b: CostRollupRow) => a.day === b.day && a.kind === b.kind && a.model === b.model
   // A row an earlier DO version left pending has no run_kind; it joins the bucket it would have joined before.

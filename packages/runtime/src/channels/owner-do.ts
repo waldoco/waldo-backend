@@ -167,7 +167,7 @@ import { FIRE_TARGETS, parseHarnessCommand, traceBook, type HarnessCommand, type
 import { langfuseOtlpConfig, otlpTurnExporter } from '../observability/otlp-turns';
 import { turnAbortedEntry, type AbortedTurn } from '../observability/turn-aborted';
 import { ownerTraceId, ownerTraceSalt, rowTraces, syncRatingScore, type RatingScoreChange } from '../observability/langfuse-scores';
-import { costRollup, costRollupEnabled } from '../observability/cost-rollup';
+import { costRollup, costRollupEnabled, modelServedLine } from '../observability/cost-rollup';
 import { spendStop, spendUnlimited, type SpendStop } from '../llm/cost-ledger';
 import { barrierMemory, type ForgetBarrierMode } from '../context-composer/forget-barrier';
 import { errorClass, gateTraceEntry, resolveCaptureText } from '../observability/trace-privacy';
@@ -4701,7 +4701,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         identity.get<string>('do_name') ?? '', String(owner)), captureText);
       traces.record(enriched, deps.now());
       const shown = consoleEntry(enriched, composerPhases, this.env.ONE_LOOP === '1');
-      if (shown) console.log(JSON.stringify({ ...shown, text: undefined }));
+      for (const line of [shown && { ...shown, text: undefined }, modelServedLine(enriched)]) if (line) console.log(JSON.stringify(line));
       if (costs.record(enriched, deps.now())) this.ctx.waitUntil(costs.flush());
       if (exportTurn) this.ctx.waitUntil(exportTurn(enriched).catch((error: unknown) => {
         const note = String(error);
