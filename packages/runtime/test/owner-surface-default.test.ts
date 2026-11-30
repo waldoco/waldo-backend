@@ -76,6 +76,7 @@ beforeEach(() => {
       if (op === 'calendar_watch') return Response.json({ data: { channelId: 'surface-channel', resourceId: 'res-1', expiration: Date.now() + 86_400_000 } });
       return Response.json({ data: [] });
     }
+    if (fn === 'health_night_read') return Response.json({ night: null });
     world.unlisted.push(fn ?? url);
     return new Response('unexpected', { status: 500 });
   });

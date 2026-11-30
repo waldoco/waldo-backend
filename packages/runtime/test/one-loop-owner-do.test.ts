@@ -28,7 +28,9 @@ const { runLease } = await import('../src/tasks/run-lease');
 
 const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
-const NOW = Date.parse('2026-11-30T05:00:00Z');
+// The scheduler's alarm runs on the real clock, so the test's day is tomorrow: every time it arms is still to come.
+const DAY = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+const NOW = Date.parse(`${DAY}T05:00:00Z`);
 
 beforeEach(() => {
   model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes';
@@ -66,7 +68,7 @@ const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDura
       alarm: await state.storage.getAlarm(),
       loopDue: scheduler.nextWake(),
       job: book().get('follow_up:seed:0'),
-      nextBaseline: book().get('baseline:brief:2026-11-30'),
+      nextBaseline: book().get(`baseline:brief:${DAY}`),
       hops: state.storage.sql.exec<{ hop: string; note: string | null }>("SELECT hop, note FROM trace_log WHERE hop IN ('one_loop', 'schedule_entry')").toArray(),
     };
   } finally { await state.storage.deleteAlarm(); }
@@ -81,9 +83,9 @@ describe('ONE_LOOP through the owner object', () => {
     expect(outcome.job).toMatchObject({ status: 'done' });
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
     expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'held_one_loop' });
-    expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse('2026-11-30T07:30:00Z') });
+    expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse(`${DAY}T07:30:00Z`) });
     expect(outcome.alarm).not.toBeNull();
-    expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse('2026-11-30T07:30:00Z'));
+    expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse(`${DAY}T07:30:00Z`));
   });
   it('an owner message that arrives mid-wake fences it at the next safe point: nothing goes out and the wake is placed again', async () => {
     const outcome = await drive('one-loop-fenced', true, true);
