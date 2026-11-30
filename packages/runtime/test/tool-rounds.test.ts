@@ -1,7 +1,6 @@
 // The tool rounds an owner turn ran are kept beside the reply they belong to, so later turns carry what the tools read: in
-// full for three turns, then the opening with every typed id, then a stub with those ids. Ids are never lost, a round that
-// still shows outside words taints the turn reading it and a stub does not, a health read keeps only its query, and
-// forget and erase reach every row.
+// full for three turns, then a stub with every typed id and the way back to the whole result. Ids are never lost, an outside
+// round taints the turn reading it at every stage, a health read keeps only its query, and forget and erase reach every row.
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
@@ -20,7 +19,7 @@ const write = (callId: string): RoundInput => ({ call: { call_id: callId, name: 
 const health = (callId: string): RoundInput => ({ call: { call_id: callId, name: 'get_health', arguments: '{"days":7}' }, output: '{"ok":true,"data":{"sleep_hours":7.5}}' });
 
 describe('tool rounds', () => {
-  it('keeps a round in full for three turns, then its opening and ids, then a stub with ids when room runs out', async () => {
+  it('keeps a round in full for three turns, then a stub with its ids, and stubs a newer one early only when room runs out', async () => {
     await inStore('rounds-ages', (store) => {
       const body = 'The hall seats eighty. '.repeat(400);
       store.write('reply-1', 'main', null, [mail('c1', body)], 1_000);
@@ -31,20 +30,17 @@ describe('tool rounds', () => {
         expect(shown.output).toBe(`${EXTERNAL_LABEL('search_communication')}${mail('c1', body).output}`);
         expect(view(newest).taint).toBe('external');
       }
-      const opening = view(FULL_TURNS + 1).rounds.get('reply-1')![0]!;
-      expect(opening.output.length).toBeLessThan(mail('c1', body).output.length);
-      expect(opening.output).toContain('message_id=msg-c1');
-      expect(opening.output).toContain('thread_id=thr-c1');
-      expect(opening.output.startsWith(`${EXTERNAL_LABEL('search_communication')}${mail('c1', body).output.slice(0, 200)}`)).toBe(true);
-      expect(view(FULL_TURNS + 1).taint).toBe('external');
-      const stub = view(FULL_TURNS + 2, 50).rounds.get('reply-1')![0]!;
-      expect(stub.output).not.toContain('The hall seats');
-      expect(stub.output).toContain('message_id=msg-c1');
-      expect(stub.output).toContain('search_communication');
-      expect(stub.call).toEqual(mail('c1', body).call);
-      // A stub still carries values from outside (its ids and arguments), so it keeps its round's taint.
-      expect(stub.source_taint).toBe('external');
-      expect(view(FULL_TURNS + 2, 50).taint).toBe('external');
+      for (const [newest, room] of [[FULL_TURNS + 1, undefined], [1, 50]] as const) {
+        const stub = view(newest, room).rounds.get('reply-1')![0]!;
+        expect(stub.output).not.toContain('The hall seats');
+        expect(stub.output).toContain('message_id=msg-c1');
+        expect(stub.output).toContain('thread_id=thr-c1');
+        expect(stub.output).toMatch(/search_communication.*run it again/);
+        expect(stub.call).toEqual(mail('c1', body).call);
+        // A stub still carries values from outside (its ids and arguments), so it keeps its round's taint.
+        expect(stub.source_taint).toBe('external');
+        expect(view(newest, room).taint).toBe('external');
+      }
     });
   });
 
@@ -145,6 +141,16 @@ describe('tool rounds', () => {
         expect(kept).toContain(HEALTH_SPAN_MARKER);
         expect(numericHealthInJsonText(kept)).toBe(false);
       }
+    });
+  });
+
+  it('keeps the note the tool loop put on a long result, so a later turn is told the result was cut', async () => {
+    await inStore('rounds-cut-note', (store) => {
+      const note = '\n[cut: 2400 more characters not shown; narrow the request]';
+      const long: RoundInput = { call: { call_id: 'l1', name: 'search_communication', arguments: '{"query":"venue"}' }, source_taint: 'external',
+        output: `${JSON.stringify({ ok: true, data: { text: 'Venue options. '.repeat(1200) } }).slice(0, 16_000)}${note}` };
+      store.write('reply-1', 'main', null, [long], 1_000);
+      expect(store.read(['reply-1']).get('reply-1')![0]!.output).toBe(long.output);
     });
   });
 

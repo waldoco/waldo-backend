@@ -4,12 +4,12 @@ import { toolOfCall } from '../tools/loader';
 import { TOOL_RECORDS, toolActivity } from '../tools/records';
 import { COMPACTION, type CompactionSettings } from './compaction';
 import { estimatedTokens, type ConversationWindowStats } from './window';
-import { TOOL_OUTPUT_HEAD, TOOL_OUTPUT_LIMIT } from './tool-loop';
 
 // The tool rounds an owner turn ran, kept beside the reply they belong to so later turns carry what the tools read, as Claude
 // Code keeps a session's tool calls and results. A row is written once, by the owner object, in the commit that stores the
 // reply. Outside words cross turns as tainted data and are cleared by age, as Anthropic's tool result clearing does: in full
-// for FULL_TURNS turns, then the opening with every typed id, then, as the history runs out of room, a stub with the ids.
+// for FULL_TURNS turns, then a stub with every typed id and the way back to the whole result (the stored copy, or running a
+// read again); a newer round is stubbed early only when the history runs out of room.
 // Synced health readings are never kept: a health read stores its query and is read again live.
 
 export const FULL_TURNS = 3;
@@ -23,7 +23,8 @@ const ROUND_FRAMING_TOKENS = 16;
 export type RoundInput = Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'>;
 export type StoredRound = Readonly<{
   entry_id: string; seq: number; call_id: string; tool: string; args_json: string; ok: boolean; taint: 'external' | null;
-  // The result as the model read it, its head when longer; null for a health read and for a result that carries a reading.
+  // The result as the model read it, which the tool loop has already bounded; null for a health read and for a result that
+  // still carries a reading once its readings are taken out.
   output: string | null; output_chars: number;
   // Whether running the call again is harmless, so a cleared result can name it as the way back.
   repeatable: boolean;
@@ -45,21 +46,22 @@ const isOk = (output: string) => output.startsWith('{"ok":true');
 const replaySafe = (tool: string) => (TOOL_RECORDS as Partial<Record<string, (typeof TOOL_RECORDS)[ToolName]>>)[tool]?.replay.replay === 'safe_read';
 // An outside round's arguments that carry a reading are not kept: a health number from outside is never stored.
 const keptArguments = (round: RoundInput): string => round.source_taint === 'external' && numericHealthInJsonText(round.call.arguments) ? '{}' : round.call.arguments;
-// A reading in a stored copy is withheld where it stands, in a string or as a field's value, so the rest of the result is
-// kept. A copy the floor still finds a reading in after that, one spread across fields say, is not kept at all.
-const withheldReadings = (value: unknown, key?: string): unknown =>
+// fence: health readings kept out of long-term memory. A reading in a stored copy is withheld where it stands, in a string
+// or as a field's value, so the rest of the result is kept. A copy the floor still finds a reading in after that, one spread
+// across fields say, is not kept at all.
+const withheldReadings = (value: unknown, key?: string): unknown => // fence: health readings kept out of long-term memory
   typeof value === 'string' ? redactNumericHealth(value, HEALTH_SPAN_MARKER)
-    : Array.isArray(value) ? value.map((item) => withheldReadings(item, key))
-      : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, withheldReadings(inner, name)]))
+    : Array.isArray(value) ? value.map((item) => withheldReadings(item, key)) // fence: health readings kept out of long-term memory
+      : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, withheldReadings(inner, name)])) // fence: health readings kept out of long-term memory
         : key !== undefined && numericHealthIn(JSON.stringify({ [key]: value })) ? HEALTH_SPAN_MARKER : value;
 const withoutReadings = (output: string): string | null => {
   if (!numericHealthInJsonText(output)) return output;
   let rest: string;
-  try { rest = JSON.stringify(withheldReadings(JSON.parse(output))); } catch { rest = redactNumericHealth(output, HEALTH_SPAN_MARKER); }
+  try { rest = JSON.stringify(withheldReadings(JSON.parse(output))); } catch { rest = redactNumericHealth(output, HEALTH_SPAN_MARKER); } // fence: health readings kept out of long-term memory
   return numericHealthInJsonText(rest) ? null : rest;
 };
 const kept = (tool: string, output: string): string | null =>
-  toolActivity(tool) === 'health' && replaySafe(tool) ? null : withoutReadings(output)?.slice(0, TOOL_OUTPUT_LIMIT) ?? null;
+  toolActivity(tool) === 'health' && replaySafe(tool) ? null : withoutReadings(output);
 
 // The ids a result names, by field (`id`, every `*_id`, and `stored_output`, the copy read_tool_output pages), each an
 // identifier with no address in it. They let the model act on what it read after the words are cleared, and read a stored
@@ -87,9 +89,9 @@ const APPROVAL_FIELD: Readonly<Record<string, string>> = {
   send_email: 'proposal_id', send_agent_mail: 'proposal_id', send_message: 'proposal_id', propose_calendar_change: 'proposal_id', propose_calendar_plan: 'proposal_id', call_mcp_tool: 'proposal_id',
   browse_act: 'proposal_id', propose_google_task_change: 'approval_ref', raise_approval: 'approval_id',
 };
-// The approval a proposing tool's output names; '' when the output can't be read or names a malformed id, so it is
-// withheld; null when it names none; undefined for a tool that never proposes. A raise_approval list names none but is the
-// desk as it was, so it is withheld too.
+// The approval a proposing tool's output names; '' when the output can't be read or names a malformed id, so it shows as
+// not on the desk; null when it names none; undefined for a tool that never proposes. A raise_approval list names none but
+// is the desk as it was, so it shows as not on the desk too.
 export const approvalNamed = (tool: string, output: string): string | null | undefined => {
   const field = APPROVAL_FIELD[tool];
   if (field === undefined) return undefined;
@@ -110,8 +112,8 @@ export const deskStatesFor = async (stored: ReadonlyMap<string, readonly StoredR
   const states = await Promise.all(ids.map(async (id) => [id, await state(id).catch(() => null)] as const));
   return new Map(states.flatMap(([id, found]) => found ? [[id, found] as const] : []));
 };
-// A proposal shows the desk's state now, never what the tool reported when it proposed; one the desk cannot answer for is
-// withheld. Both are Waldo's own words, so neither carries the result's taint.
+// A proposal shows the desk's state now, never what the tool reported when it proposed; one the desk cannot answer for
+// says it is not on the desk. Both are Waldo's own words, so neither carries the result's taint.
 const proposalText = (round: StoredRound, desk: DeskStates | undefined): string | undefined => {
   const id = round.output === null ? undefined : approvalNamed(round.tool, round.output);
   if (id === undefined || id === null) return undefined;
@@ -128,8 +130,6 @@ const pointer = (round: StoredRound, ids: readonly string[]) => {
     ? `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} run it again to read it]`
     : `[${round.tool} ran and ${round.ok ? 'succeeded' : 'failed'};${named} do not run it again]`;
 };
-const opening = (round: StoredRound, ids: readonly string[]) =>
-  round.output!.length <= TOOL_OUTPUT_HEAD ? round.output! : `${round.output!.slice(0, TOOL_OUTPUT_HEAD)}\n${pointer(round, ids)}`;
 
 export const toolRoundsStore = (sql: Sql) => ({
   write(entryId: string, chatId: string, thread: string | null, rounds: readonly RoundInput[], now: number): void {
@@ -178,26 +178,24 @@ export const toolRoundsStore = (sql: Sql) => ({
 // cleared rounds become stubs first, then the full ones. desk holds the approval desk's current states (deskStatesFor).
 // tokens is what the rounds shown cost; taint is 'external' while any round from outside is in view, at any stage.
 export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<string, readonly StoredRound[]>, roomTokens?: number, desk?: DeskStates) => {
-  type Shown = { round: StoredRound; ids: readonly string[]; stage: 'full' | 'opening' | 'stub'; fixed?: string };
+  type Shown = { round: StoredRound; ids: readonly string[]; stage: 'full' | 'stub'; fixed?: string };
   const shown: Shown[] = entryIds.flatMap((id, index) => (stored.get(id) ?? []).map((round): Shown => {
     const fixed = proposalText(round, desk);
     if (fixed !== undefined) return { round, ids: [], stage: 'stub', fixed };
-    return { round, ids: round.output === null ? [] : idsIn(round.output), stage: round.output === null ? 'stub' : entryIds.length - 1 - index < FULL_TURNS ? 'full' : 'opening' };
+    return { round, ids: round.output === null ? [] : idsIn(round.output), stage: round.output === null ? 'stub' : entryIds.length - 1 - index < FULL_TURNS ? 'full' : 'stub' };
   }));
   const text = ({ round, ids, stage, fixed }: Shown) => fixed
-    ?? `${round.taint ? EXTERNAL_LABEL(round.tool) : ''}${stage === 'full' ? round.output! : stage === 'opening' ? opening(round, ids) : pointer(round, ids)}`;
+    ?? `${round.taint ? EXTERNAL_LABEL(round.tool) : ''}${stage === 'full' ? round.output! : pointer(round, ids)}`;
   // A desk line is untainted, so an outside round shown by one keeps none of the arguments outside words may have shaped.
   const args = ({ round, fixed }: Shown) => fixed !== undefined && round.taint === 'external' ? '{}' : round.args_json;
   const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(`${item.round.tool}${args(item)}${text(item)}`).byteLength) + ROUND_FRAMING_TOKENS;
   let total = shown.reduce((sum, item) => sum + tokens(item), 0);
-  for (const stage of ['opening', 'full'] as const) {
-    for (const item of shown) {
-      if (roomTokens === undefined || total <= roomTokens) break;
-      if (item.stage !== stage) continue;
-      total -= tokens(item);
-      item.stage = 'stub';
-      total += tokens(item);
-    }
+  for (const item of shown) {
+    if (roomTokens === undefined || total <= roomTokens) break;
+    if (item.stage !== 'full') continue;
+    total -= tokens(item);
+    item.stage = 'stub';
+    total += tokens(item);
   }
   const rounds = new Map<string, LLMHistoryRound[]>();
   for (const item of shown) {
