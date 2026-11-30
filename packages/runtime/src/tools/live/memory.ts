@@ -16,6 +16,7 @@ import { ownerParts, type MemoryOwnerTurn } from '../owner-words';
 import { importedQuote, importSourceOf } from '../../memory/import-ref';
 import type { OwnerWordsCheck } from '../../memory/owner-words-check';
 import { ClosedRunError } from '../../channels/run-effect-scope';
+import { forgetPlans } from '../../memory/forget-plans';
 
 export type { MemoryOwnerTurn };
 export type MemoryToolContext = ToolDispatcherContext & {
@@ -50,6 +51,8 @@ type Dependencies = Readonly<{
   // In a turn that read no outside content, a quote that is not the owner's exact words keeps the claim as Waldo's inference
   // instead of failing, and a correction may name the claim it replaces by its text (replaces_text). The owner's chat sets it.
   forgiving?: boolean;
+  // Owner ruling 15: forget_memory first returns a plan for the owner to see, and forgets on their yes in a later message.
+  confirmFirst?: boolean;
 }>;
 const PEOPLE_OFF = 'The people map is not on for this owner yet, so memory holds no people; read or forget by query, topic or claim ids instead.';
 const fail = (error: string) => ({ ok: false as const, code: 'invalid_args' as const, error, source_taint: null });
@@ -295,9 +298,16 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         for (const claim of selected) { const size = new TextEncoder().encode(JSON.stringify(claim)).byteLength; if (bytes + size > READ_BUDGET_BYTES) omitted_claim_ids.push(claim.id); else { claims.push(claim); bytes += size; } }
         return shown({ claims, omitted_claim_ids, complete: omitted_claim_ids.length === 0, authority: 'context_only_not_action_approval' }, claims);
       } },
-    { ...base('forget_memory', 'Remove selected owner memory by ids, literal topic in the current owner message, an exact stored owner-message span using UTF-16 offsets, one person, or import_source for everything brought in from one assistant\'s export. scope_note describes the requested scope.'), schema: forgetMemoryArgsSchema, mutates_state: true,
+    { ...base('forget_memory', `Remove selected owner memory by ids, literal topic in the current owner message, an exact stored owner-message span using UTF-16 offsets, one person, or import_source for everything brought in from one assistant\'s export. scope_note describes the requested scope.${deps.confirmFirst ? ' Find what to forget with your reads first; this returns a plan to show the owner, and only plan_id, after their yes in a later message, forgets.' : ''}`), schema: forgetMemoryArgsSchema, mutates_state: true,
       async handle(args: ForgetMemoryArgs, ctx) {
         await ready(ctx); const turn = admitted(ctx);
+        const plans = forgetPlans(deps.sql);
+        const plan = args.plan_id === undefined ? null : plans.read(args.plan_id, Date.parse(now()));
+        if (args.plan_id !== undefined) {
+          if (!deps.confirmFirst || !plan) return fail('That forget plan is unknown, already used or more than a day old. Plan again from what the owner asked.');
+          if (!turn) return fail('A forget plan runs only on the owner\'s own yes. Ask them.');
+          if (plan.messageRef === turn.current.message_ref) return fail('Nothing is forgotten yet: show the owner the plan and run it only on their yes, in their next message.');
+        }
         // A forget by ids from a turn that read outside text runs only from the owner's card. That replay has no
         // conversation turn; the dispatcher has matched it to the approved call, and ids need none to select. A topic, span,
         // whole import or person selects more than the card's ids show, so none of them runs from a replay.
@@ -305,6 +315,9 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         if (!turn && !approvedById) return fail('Authenticated owner memory context is unavailable.');
         const claims = store.allClaims(); const selected = new Map<number, Claim>(); const texts = new Set<string>();
         for (const id of args.claim_ids ?? []) { const claim = claims.find(row => row.id === id); if (!claim) return fail('A claim id does not belong to this owner store.'); selected.set(id, claim); }
+        // A confirmed plan forgets what it froze: the ids still held, and the words the owner named.
+        for (const id of plan?.claimIds ?? []) { const claim = claims.find(row => row.id === id); if (claim) selected.set(id, claim); }
+        for (const text of plan?.texts ?? []) texts.add(text);
         if (args.topic) {
           if (!turn || !ownerParts(turn.current).some(part => part.includes(args.topic!))) return fail('Forget topic is not a literal substring of the current owner message.');
           if (!forgettableTopic(args.topic)) return fail('That topic is too short to forget by itself: it would also be removed wherever it appears in unrelated text, so nothing was forgotten. Pass a longer phrase from the owner message, or read memory and pass claim_ids.');
@@ -322,7 +335,7 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         if (args.import_source) for (const claim of claims) if (importSourceOf(claim.source_ref) === args.import_source) selected.set(claim.id, claim);
         // One person: every claim about them, and their name and addresses as words the owner named, so the purge sweeps every store
         // for them and a later pass cannot bring them back. Another name they share with someone else memory holds is left alone.
-        let personNameSwept = false;
+        let personNameSwept = plan?.personSwept ?? false;
         if (args.person !== undefined) {
           if (!deps.people) return fail(PEOPLE_OFF);
           if (!turn) return fail('A person is forgotten only from the owner\'s own message. Ask the owner to say who to forget.');
@@ -350,12 +363,26 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         // A background task that carries it counts too: the purge job cancels the task and redacts its row. So does archived
         // history, which the purge job redacts.
         const inTasks = selected.size === 0 && (jobsCarry(deps.sql, purged) || archiveCarries(deps.sql, purged));
+        const literal = plan?.literal ?? (args.topic !== undefined || args.source !== undefined);
+        // The plan: nothing is deleted, barred or hidden. A forget from an owner's card (a turn that read outside content) is
+        // already their yes and runs at once.
+        if (deps.confirmFirst && !plan && !approvedById) {
+          if (!turn) return fail('A forget is planned only from the owner\'s own message. Ask them what to forget.');
+          if (selected.size === 0 && !inHistory && !inTasks && texts.size === 0) return fail('No stored memory carries that topic or span. Read memory, then pass claim_ids or a literal topic that appears in the stored text.');
+          const kept = [...selected.keys()].sort((a, b) => a - b);
+          const id = plans.save({ messageRef: turn.current.message_ref, claimIds: kept, texts: purged, personSwept: personNameSwept, literal }, Date.parse(now()));
+          return success({ plan_id: id, forgotten_yet: false, scope_note: args.scope_note,
+            notes: kept.map(claim => ({ id: claim, text: selected.get(claim)!.text })), words: purged,
+            elsewhere: purged.length ? 'Every other place holding these words as whole words goes too: Waldo\'s notes, the told-today record, tool results, chat history, the life model and the constellation.' : 'Only these notes, and where their exact wording is repeated.',
+            reply: 'Nothing is forgotten yet. Tell the owner briefly what will be forgotten (how many notes, and what about) and ask for a yes. On their yes in their next message, call forget_memory with this plan_id alone.' });
+        }
         await ready(ctx);
         let touched = false; let deletedWith: readonly number[] = [];
         // Custody before destruction: the purge records the texts in custody, then deletes the claims and cleans the claims
         // table and its derived rows, all in one commit. The stores outside it are cleaned by the forget purge job, handed every
         // text after the commit; until it settles, the forget barrier keeps them out of the model's view.
         const commit = () => {
+          if (plan) plans.drop(plan.id);
           for (const text of texts) store.barrier(text, now());
           for (const id of selected.keys()) store.forget(id);
           const purge = store.purge([...selected.keys()], now(), purged, words), counts = purge.receipt;
@@ -372,7 +399,7 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         if (selected.size === 0 && !touched) return fail('No stored memory carries that topic or span. Read memory, then pass claim_ids or a literal topic that appears in the stored text.');
         // Chat history is redacted by exact text. A topic or span names the literal the owner said, so restatements carrying it are swept too; an id alone only knows the saved wording, and a reworded copy elsewhere (an earlier reply, a summary) is not reached. The receipt says which one happened.
         // A person's name is swept only when it is theirs alone and long enough to name them (people.forgetTexts).
-        const swept = args.topic !== undefined || args.source !== undefined || personNameSwept;
+        const swept = literal || personNameSwept;
         const history = swept
           ? 'older chat messages carrying the forgotten words have those words hidden'
           : 'older chat history is hidden only where it quotes the saved wording exactly; a restated or reworded copy may remain, and forgetting by the literal topic from the owner message sweeps those';

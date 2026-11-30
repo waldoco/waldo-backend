@@ -22,6 +22,7 @@ const TABLES: Record<string, Row> = {
   wake_untold: purged('forget-wake-untold.test.ts'),
   told_today: purged('forget-told-today.test.ts'),
   first_report: purged('forget-first-report.test.ts'),
+  forget_plans: purged('forget-plan-then-yes.test.ts'),
   owner_questions: purged('forget-owner-questions.test.ts'),
   reminder_outside: exempt('a reminder id, kept while that reminder\'s note was written after outside text; no owner text'),
   reminder_outside_set: exempt('the times reminders were set after outside text, for UNDOABLE_INWARD\'s runaway backstop; times only, kept a day'),
