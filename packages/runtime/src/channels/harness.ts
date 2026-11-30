@@ -41,7 +41,6 @@ export const E2E_STEPS: readonly Readonly<{ step: string; hops: readonly string[
   { step: 'Memory update', hops: ['memory'], scope: 'request' },
   { step: 'Memory migration', hops: ['memory_backup', 'memory_migration'], scope: 'job' },
   { step: 'Reminder fired', hops: ['reminder'], scope: 'job' },
-  { step: 'Day plan', hops: ['day_plan'], scope: 'job' },
   { step: 'Brief / midday / close card', hops: ['day_card'], scope: 'job' },
   { step: 'Fetch update card', hops: ['update_card'], scope: 'job' },
   { step: 'Pre-event brief', hops: ['brief_sweep'], scope: 'job' },

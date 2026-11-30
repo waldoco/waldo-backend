@@ -6,10 +6,8 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
 import { standingOrderBook } from '../src/channels/standing-orders';
-import { updateBook } from '../src/channels/update-cards';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
@@ -18,16 +16,14 @@ import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 
-const CARD = 'The Daily Brief\nOne call at 15:00; keep the morning clear.';
 const REPORT = 'Checked the forecast: dry all day.';
-const KNOCK = 'template:waldo_proactive_update';
 const REPLY_KNOCK = 'template:waldo_update_ready';
-const model = vi.hoisted(() => ({ card: null as string | null }));
+const model = vi.hoisted(() => ({ report: null as string | null }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: LLMGatewayRequest) {
     const asked = request.request.messages.at(-1)?.content ?? '';
-    const text = asked.includes('[Scheduled card "The Daily Brief"') ? model.card ?? CARD : asked.includes('[Standing order due now') ? REPORT : 'Noted.';
+    const text = asked.includes('[Standing order due now') ? model.report ?? REPORT : 'Noted.';
     return { ok: true as const, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -39,18 +35,18 @@ const SUBJECT = '15550003333';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 const whatsapp = { WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id', WHATSAPP_REENGAGE_TEMPLATE: 'waldo_update_ready', WHATSAPP_REENGAGE_TEMPLATE_LANGUAGE: 'en', WHATSAPP_PROACTIVE_TEMPLATE: 'waldo_proactive_update', WHATSAPP_PROACTIVE_TEMPLATE_LANGUAGE: 'en' };
 const HOUR = 60 * 60_000;
-const today = () => new Date().toISOString().slice(0, 10);
-const CARD_ID = () => `day-card:${today()}:card:brief`;
+const REPORT_ID = expect.stringMatching(/^standing-order:order:ord1:\d+$/);
 
 // Meta refuses a text in `refuse` at the send itself with 131047, as when its clock closed the window before ours.
 // `knockStall` holds the next template send open until the test releases it, so a request can land while a pass waits on it.
 const wire = { events: [] as string[], wamid: 0, refuse: new Set<string>(), knockStall: null as null | { reached: () => void; until: Promise<void> } };
 beforeEach(() => {
-  model.card = null; wire.events = []; wire.wamid = 0; wire.refuse = new Set(); wire.knockStall = null;
+  model.report = null; wire.events = []; wire.wamid = 0; wire.refuse = new Set(); wire.knockStall = null;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (url === 'https://graph.facebook.com/v26.0/fictional-phone-id/messages') {
       const body = JSON.parse(String(init?.body)) as { to: string; type: string; template?: { name: string }; text?: { body: string } };
@@ -72,14 +68,13 @@ let startedAt = '';
 type Record = { id: string; status: string; reason?: string; failure?: string; providerMessageIds?: (string | null)[] };
 type Run = { status: string; summary: string | null };
 
-// Unless a test says otherwise the owner last wrote an hour ago, so by our clock the window is open. Today's cards are already
-// planned, so the runtime's boot neither plans nor arms them: only what a test schedules fires.
+// Unless a test says otherwise the owner last wrote an hour ago, so by our clock the window is open. Only what a test schedules
+// fires.
 const owned = async (name: string, script: (steps: Readonly<{
   alarms(passes: number): Promise<void>;
   reply(): Promise<void>;
   // Runs the step with the clock moved forward, as when the owner next writes much later.
   later<T>(ms: number, step: () => Promise<T>): Promise<T>;
-  card(): Promise<void>;
   order(): Promise<void>;
   // The order is cancelled after its report is queued, so no later report replaces that one.
   endOrder(): void;
@@ -94,10 +89,7 @@ const owned = async (name: string, script: (steps: Readonly<{
   ids(): (string | null)[];
   texts(): string[];
   held(): string[];
-  update(): void;
-  folded(): number[];
   forget(text: string): Promise<boolean | string>;
-  planned(): { sent: boolean; state?: string } | undefined;
   runs(): Run[];
   outbox(): Record[];
   // The lines waiting for the owner's next turn about what did not reach them.
@@ -115,8 +107,6 @@ const owned = async (name: string, script: (steps: Readonly<{
     state.storage.kv.put('do_name', doName);
     state.storage.kv.put('whatsapp_subject', SUBJECT);
     state.storage.kv.put('wa_last_inbound_ms', Date.now() - wrote);
-    const plans = dayPlanBook(state.storage.sql);
-    for (const card of ['card:brief', 'card:midday', 'card:close'] as const) plans.save(today(), { card, time: null, reason: 'planned by the fixture' });
     const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
     const owner = new OwnerDO(state, { ...env, ...directory, ...whatsapp, ...switches, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
     const turn = vi.spyOn(owner as unknown as { turn(): Promise<void> }, 'turn').mockImplementation(async () => { wire.events.push('turn'); });
@@ -145,7 +135,6 @@ const owned = async (name: string, script: (steps: Readonly<{
           Date.now = () => now() + ms;
           try { return await step(); } finally { Date.now = now; }
         },
-        card: async () => { await scheduler.schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: null }); },
         // A daily order set an hour ago for half an hour ago, so its first run is due now.
         order: async () => {
           const clock = { timezone: 'UTC', now: () => new Date(Date.now() - HOUR) };
@@ -173,15 +162,12 @@ const owned = async (name: string, script: (steps: Readonly<{
         sends: () => [...state.storage.kv.list<{ [key: string]: unknown }>({ prefix: 'send_outcome:' })].map(([, row]) => row),
         ledger: () => (owner as unknown as { setup(channel: string): { ledger(): Promise<string> } }).setup('whatsapp').ledger(),
         held: () => [...state.storage.kv.list<{ body: { text: string } }>({ prefix: 'wa_held:' })].map(([, record]) => record.body.text),
-        update: () => { updateBook(state.storage.sql).record(today(), Date.now() - 60_000, [{ source: 'calendar', kind: 'added', detail: '{"title":"Lunch"}' }], null); },
-        folded: () => state.storage.sql.exec<{ folded: number }>('SELECT folded FROM update_cards ORDER BY id').toArray().map(row => row.folded),
         forget: async text => {
           const memory = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
           memory.add({ kind: 'fact', text, source: 'stated', evidence: `"${text}"`, origin: 'owner' }, new Date().toISOString());
           const runtime = (owner as unknown as { setup(channel: string): { act(input: { action: 'spot.forget'; id: string; value: string }): Promise<boolean | string> } }).setup('whatsapp');
           return runtime.act({ action: 'spot.forget', id: String(memory.claims()[0]!.id), value: '' });
         },
-        planned: () => dayPlanBook(state.storage.sql).read(today()).find(row => row.card === 'card:brief'),
         runs: () => state.storage.sql.exec<Run>("SELECT status, summary FROM background_runs WHERE kind = 'standing_order' ORDER BY started_at").toArray(),
         outbox: () => records().map(({ id, status, reason, failure, providerMessageIds }) => ({ id, status, ...(reason ? { reason } : {}), ...(failure ? { failure } : {}), ...(providerMessageIds ? { providerMessageIds } : {}) })),
       });
@@ -189,82 +175,72 @@ const owned = async (name: string, script: (steps: Readonly<{
   });
 };
 
-// The clock is pinned. A scenario schedules its card a minute before the current time and expects it to wait until the end of
-// that day. On the real clock, when that minute crossed midnight UTC (a start just after it, or the step that moves the clock a
-// day and a minute on from a start just before it), the card belonged to the day before and had already expired. One start
-// on each side of midnight, clear of that minute, covers a day change. Each alarm pass waits out the 250 ms a queued record
+// The clock is pinned. A scenario's order falls due half an hour before the current time, and some expect its report to wait
+// past the end of that day. One start on each side of midnight covers a day change. Each alarm pass waits out the 250 ms a queued record
 // takes to fall due, so these run past the 5 s default.
 describe.each([['just after midnight', '2026-10-22T00:30:00Z'], ['just before midnight', '2026-10-21T23:30:00Z']])('a WhatsApp send Meta refuses for the window our check let through (%s)', { timeout: 20_000 }, (_side, start) => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(start), shouldAdvanceTime: true }); startedAt = start; });
   afterEach(() => { vi.useRealTimers(); });
-  it('a card refused at the send waits in the outbox, goes out once on the reply, and is recorded only when Meta says it arrived', async () => {
-    await owned('wa-refused-at-send', async ({ alarms, reply, card, status, ids, texts, held, update, folded, planned, outbox }) => {
-      wire.refuse.add(CARD);
-      update();
-      await card();
+  it('a report refused at the send waits in the outbox, goes out once on the reply, and is recorded only when Meta says it arrived', async () => {
+    await owned('wa-refused-at-send', async ({ alarms, reply, order, status, ids, texts, held, runs, outbox }) => {
+      wire.refuse.add(REPORT);
+      await order();
       await alarms(3);
-      // Meta's refusal closes the window: one knock, and the card stays in the outbox's custody, not the held store.
-      expect(wire.events).toEqual([`refused:${CARD}`, KNOCK]);
+      // Meta's refusal closes the window: one knock, and the report stays in the outbox's custody, not the held store.
+      expect(wire.events).toEqual([`refused:${REPORT}`, REPLY_KNOCK]);
       expect(held()).toEqual([]);
-      expect(outbox()).toEqual([{ id: CARD_ID(), status: 'pending', reason: 'window_refused' }]);
-      expect(planned()).toMatchObject({ sent: false });
-      expect(folded()).toEqual([0]);
+      expect(outbox()).toEqual([{ id: REPORT_ID, status: 'pending', reason: 'window_refused' }]);
+      expect(runs()).toEqual([{ status: 'running', summary: null }]);
       // Later passes neither send nor knock again while the window is closed.
       await alarms(2);
-      expect(wire.events).toEqual([`refused:${CARD}`, KNOCK]);
+      expect(wire.events).toEqual([`refused:${REPORT}`, REPLY_KNOCK]);
 
-      wire.refuse.delete(CARD);
+      wire.refuse.delete(REPORT);
       await reply();
-      expect(wire.events).toEqual([`refused:${CARD}`, KNOCK, `text:${CARD}`, 'turn']);
+      expect(wire.events).toEqual([`refused:${REPORT}`, REPLY_KNOCK, `text:${REPORT}`, 'turn']);
       // Meta accepted it; that alone is not a delivery a later refusal could not undo.
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'accepted' }]);
-      expect(planned()).toMatchObject({ sent: false });
-      expect(folded()).toEqual([0]);
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'accepted' }]);
+      expect(runs()).toEqual([{ status: 'running', summary: null }]);
 
       await status('delivered', ids());
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'delivered' }]);
-      expect(planned()).toMatchObject({ sent: true, state: 'sent' });
-      expect(folded()).toEqual([1]);
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'delivered' }]);
+      expect(runs()).toEqual([{ status: 'completed', summary: 'order reported' }]);
       await alarms(2);
-      expect(texts()).toEqual([CARD]);
+      expect(texts()).toEqual([REPORT]);
     });
   });
 
-  it('a card Meta accepted and then refused by status goes back to the outbox, out once on the reply, recorded only on arrival', async () => {
-    await owned('wa-refused-by-status', async ({ alarms, reply, card, status, ids, texts, held, update, folded, planned, outbox }) => {
-      update();
-      await card();
+  it('a report Meta accepted and then refused by status goes back to the outbox, out once on the reply, recorded only on arrival', async () => {
+    await owned('wa-refused-by-status', async ({ alarms, reply, order, status, ids, texts, held, runs, outbox }) => {
+      await order();
       await alarms(3);
-      expect(wire.events).toEqual([`text:${CARD}`]);
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'accepted' }]);
-      expect(planned()).toMatchObject({ sent: false });
-      expect(folded()).toEqual([0]);
+      expect(wire.events).toEqual([`text:${REPORT}`]);
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'accepted' }]);
 
       const [first] = ids();
       await status('refused', [first!]);
-      expect(wire.events).toEqual([`text:${CARD}`, KNOCK]);
+      expect(wire.events).toEqual([`text:${REPORT}`, REPLY_KNOCK]);
       expect(held()).toEqual([]);
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'pending', reason: 'window_refused' }]);
-      expect(planned()).toMatchObject({ sent: false });
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'pending', reason: 'window_refused' }]);
+      expect(runs()).toEqual([{ status: 'running', summary: null }]);
       // Meta delivers status callbacks again; a repeat changes nothing, and passes before the reply send nothing.
       await status('refused', [first!]);
       await alarms(2);
-      expect(wire.events).toEqual([`text:${CARD}`, KNOCK]);
+      expect(wire.events).toEqual([`text:${REPORT}`, REPLY_KNOCK]);
 
       await reply();
-      expect(wire.events).toEqual([`text:${CARD}`, KNOCK, `text:${CARD}`, 'turn']);
+      expect(wire.events).toEqual([`text:${REPORT}`, REPLY_KNOCK, `text:${REPORT}`, 'turn']);
       const [second] = ids();
       expect(second).not.toBe(first);
-      expect(planned()).toMatchObject({ sent: false });
+      expect(runs()).toEqual([{ status: 'running', summary: null }]);
 
       await status('delivered', [second!]);
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'delivered', providerMessageIds: [second] }]);
-      expect(planned()).toMatchObject({ sent: true, state: 'sent' });
-      expect(folded()).toEqual([1]);
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'delivered', providerMessageIds: [second] }]);
+      expect(runs()).toEqual([{ status: 'completed', summary: 'order reported' }]);
       // A late copy of the first refusal neither reopens nor resends what arrived.
       await status('refused', [first!]);
       await alarms(2);
-      expect(texts()).toEqual([CARD, CARD]);
+      expect(texts()).toEqual([REPORT, REPORT]);
       expect(outbox()).toMatchObject([{ status: 'delivered' }]);
     });
   });
@@ -287,29 +263,28 @@ describe.each([['just after midnight', '2026-10-22T00:30:00Z'], ['just before mi
     });
   });
 
-  it.each(['at the send', 'by status'] as const)('a refused card nothing replaced goes out when the owner writes only after its day (%s)', async refusal => {
-    await owned(`wa-refused-stale-${refusal.replace(' ', '-')}`, async ({ alarms, reply, later, card, status, ids, texts, update, planned, outbox, notes }) => {
-      if (refusal === 'at the send') wire.refuse.add(CARD);
-      update();
-      await card();
+  it.each(['at the send', 'by status'] as const)('a refused report nothing replaced goes out when the owner writes only after its day (%s)', async refusal => {
+    await owned(`wa-refused-stale-${refusal.replace(' ', '-')}`, async ({ alarms, reply, later, order, status, ids, texts, runs, outbox, notes }) => {
+      if (refusal === 'at the send') wire.refuse.add(REPORT);
+      await order();
       await alarms(3);
       if (refusal === 'by status') await status('refused', ids());
       expect(outbox()).toMatchObject([{ status: 'pending', reason: 'window_refused' }]);
 
-      wire.refuse.delete(CARD);
+      wire.refuse.delete(REPORT);
       await later(24 * HOUR, reply);
-      expect(texts()).toEqual(refusal === 'by status' ? [CARD, CARD] : [CARD]);
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'accepted' }]);
-      expect(planned()).toMatchObject({ sent: false });
+      expect(texts()).toEqual(refusal === 'by status' ? [REPORT, REPORT] : [REPORT]);
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'accepted' }]);
+      expect(runs()).toEqual([{ status: 'running', summary: null }]);
       expect(notes()).toEqual([]);
     });
   });
 
-  it('refusals of a split card\'s parts that arrive out of order still resend the parts in order', async () => {
+  it('refusals of a split report\'s parts that arrive out of order still resend the parts in order', async () => {
     const parts = ['a'.repeat(3000), 'b'.repeat(3000)];
-    model.card = parts.join('\n\n');
-    await owned('wa-refused-split-order', async ({ alarms, reply, card, status, ids, texts, planned }) => {
-      await card();
+    model.report = parts.join('\n\n');
+    await owned('wa-refused-split-order', async ({ alarms, reply, order, status, ids, texts, runs }) => {
+      await order();
       await alarms(3);
       expect(texts()).toEqual(parts);
       const [head, tail] = ids();
@@ -319,19 +294,19 @@ describe.each([['just after midnight', '2026-10-22T00:30:00Z'], ['just before mi
       expect(texts()).toEqual([...parts, ...parts]);
       expect(wire.events.at(-1)).toBe('turn');
       await status('delivered', ids());
-      expect(planned()).toMatchObject({ sent: true });
+      expect(runs()).toEqual([{ status: 'completed', summary: 'order reported' }]);
     });
   });
 
-  it('when one part of a split card arrived and the other was refused, the reply resends only the refused part', async () => {
+  it('when one part of a split report arrived and the other was refused, the reply resends only the refused part', async () => {
     const parts = ['a'.repeat(3000), 'b'.repeat(3000)];
-    model.card = parts.join('\n\n');
-    await owned('wa-refused-split-tail', async ({ alarms, reply, card, status, ids, texts, planned, outbox }) => {
-      await card();
+    model.report = parts.join('\n\n');
+    await owned('wa-refused-split-tail', async ({ alarms, reply, order, status, ids, texts, runs, outbox }) => {
+      await order();
       await alarms(3);
       const [head, tail] = ids();
       await status('delivered', [head!]);
-      expect(planned()).toMatchObject({ sent: false });
+      expect(runs()).toEqual([{ status: 'running', summary: null }]);
       await status('refused', [tail!]);
       await reply();
       expect(texts()).toEqual([...parts, parts[1]]);
@@ -340,51 +315,51 @@ describe.each([['just after midnight', '2026-10-22T00:30:00Z'], ['just before mi
       expect(resent).not.toBe(tail);
       await status('delivered', [resent!]);
       expect(outbox()).toMatchObject([{ status: 'delivered' }]);
-      expect(planned()).toMatchObject({ sent: true });
+      expect(runs()).toEqual([{ status: 'completed', summary: 'order reported' }]);
     });
   });
 
-  it('a card the owner forgot something from after Meta accepted it is cancelled, not resent, when Meta then refuses it', async () => {
-    await owned('wa-refused-forgotten', async ({ alarms, reply, card, status, ids, texts, forget, planned, outbox }) => {
-      await card();
+  it('a report the owner forgot something from after Meta accepted it is cancelled, not resent, when Meta then refuses it', async () => {
+    await owned('wa-refused-forgotten', async ({ alarms, reply, order, status, ids, texts, forget, runs, outbox }) => {
+      await order();
       await alarms(3);
-      expect(await forget('keep the morning clear')).toBe(true);
+      expect(await forget('dry all day')).toBe(true);
       await status('refused', ids());
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'blocked', reason: 'owner_forget' }]);
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'blocked', reason: 'owner_forget' }]);
       await reply();
-      expect(texts()).toEqual([CARD]);
-      expect(planned()).toMatchObject({ sent: false });
+      expect(texts()).toEqual([REPORT]);
+      expect(runs().map(run => run.status)).not.toContain('completed');
     });
   });
 
-  it('a card Meta accepted and then failed for another reason ends unsent and is never resent', async () => {
-    await owned('wa-failed-other', async ({ alarms, reply, card, status, ids, texts, planned, outbox, notes }) => {
-      await card();
+  it('a report Meta accepted and then failed for another reason ends unsent and is never resent', async () => {
+    await owned('wa-failed-other', async ({ alarms, reply, order, status, ids, texts, runs, outbox, notes }) => {
+      await order();
       await alarms(3);
       await status('failed', ids());
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'blocked', reason: 'provider_failed' }]);
-      expect(planned()).toMatchObject({ sent: false });
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'blocked', reason: 'provider_failed' }]);
+      expect(runs().map(run => run.status)).not.toContain('completed');
       await reply();
-      expect(texts()).toEqual([CARD]);
-      // The owner's next turn will read that the Brief never reached them.
-      expect(notes()).toEqual([expect.stringContaining('[Delivery: your day card (brief) for WhatsApp')]);
+      expect(texts()).toEqual([REPORT]);
+      // The owner's next turn will read that the report never reached them.
+      expect(notes()).toEqual([expect.stringContaining('[Delivery: your standing order for WhatsApp')]);
       expect(notes()[0]).toContain('did not reach the owner (the provider refused it)');
     });
   });
 
-  it('a card Meta failed for want of a payment method (131042) ends naming that reason, is never resent, and the owner\'s next turn reads why', async () => {
-    await owned('wa-failed-payment', async ({ alarms, reply, card, status, ids, texts, outbox, notes, sends, ledger }) => {
-      await card();
+  it('a report Meta failed for want of a payment method (131042) ends naming that reason, is never resent, and the owner\'s next turn reads why', async () => {
+    await owned('wa-failed-payment', async ({ alarms, reply, order, status, ids, texts, outbox, notes, sends, ledger }) => {
+      await order();
       await alarms(3);
       await status('failed', ids(), Date.now(), 131042);
-      expect(outbox()).toMatchObject([{ id: CARD_ID(), status: 'blocked', reason: 'provider_failed', failure: 'whatsapp_payment_required' }]);
+      expect(outbox()).toMatchObject([{ id: REPORT_ID, status: 'blocked', reason: 'provider_failed', failure: 'whatsapp_payment_required' }]);
       await reply();
-      expect(texts()).toEqual([CARD]);
-      expect(notes()).toEqual([expect.stringContaining('[Delivery: your day card (brief) for WhatsApp')]);
+      expect(texts()).toEqual([REPORT]);
+      expect(notes()).toEqual([expect.stringContaining('[Delivery: your standing order for WhatsApp')]);
       expect(notes()[0]).toContain("did not reach the owner (WhatsApp refused it: Waldo's WhatsApp account has no payment method)");
       // The ending is recorded by its code, and the next run reads it.
-      expect(sends()).toEqual([expect.objectContaining({ id: CARD_ID(), kind: 'day_card', surface: 'whatsapp', outcome: 'failed', code: 'whatsapp_payment_required' })]);
-      expect(await ledger()).toContain('day card to WhatsApp: failed (whatsapp_payment_required)');
+      expect(sends()).toEqual([expect.objectContaining({ id: REPORT_ID, kind: 'standing_order', surface: 'whatsapp', outcome: 'failed', code: 'whatsapp_payment_required' })]);
+      expect(await ledger()).toContain('standing order to WhatsApp: failed (whatsapp_payment_required)');
     });
   });
 
@@ -477,31 +452,28 @@ describe.each([['just after midnight', '2026-10-22T00:30:00Z'], ['just before mi
     });
   });
 
-  it('a card and a report still waiting for Meta\'s report never hold back their next occurrence', async () => {
-    await owned('wa-accepted-next', async ({ alarms, later, card, order, outbox, runs }) => {
-      await card();
+  it('a report still waiting for Meta\'s report never holds back its next occurrence', async () => {
+    await owned('wa-accepted-next', async ({ alarms, later, order, outbox, runs }) => {
       await order();
       await alarms(4);
-      expect(outbox().map(record => record.status)).toEqual(['accepted', 'accepted']);
-      // The phone stays off. A day later the next card and the order's next run go ahead (the window has closed by then, so
-      // they wait in the outbox for the owner's next message), and the earlier two still wait for their report.
-      await later(24 * HOUR + 60_000, async () => { await card(); await alarms(4); });
-      expect(outbox().filter(record => record.id.startsWith('day-card:')).map(record => record.status)).toEqual(['accepted', 'pending']);
-      expect(outbox().filter(record => record.id.startsWith('standing-order:')).map(record => record.status)).toEqual(['accepted', 'pending']);
+      expect(outbox().map(record => record.status)).toEqual(['accepted']);
+      // The phone stays off. A day later the order's next run goes ahead (the window has closed by then, so its report waits in
+      // the outbox for the owner's next message), and the earlier one still waits for its report.
+      await later(24 * HOUR + 60_000, () => alarms(4));
+      expect(outbox().map(record => record.status)).toEqual(['accepted', 'pending']);
       expect(runs()).toEqual([{ status: 'running', summary: null }, { status: 'running', summary: null }]);
     });
   });
 
-  it('an arrival that lands while an alarm pass waits on its knock is kept, and records the card', async () => {
-    await owned('wa-arrival-during-knock', async ({ alarms, later, card, order, report, settled, ids, planned, outbox }) => {
-      await card();
+  it('an arrival that lands while an alarm pass waits on its knock is kept, and records the report', async () => {
+    await owned('wa-arrival-during-knock', async ({ alarms, later, order, report, settled, ids, runs, outbox }) => {
+      await order();
       await alarms(3);
       const [first] = ids();
       let release!: () => void;
       const reached = new Promise<void>(resolve => { wire.knockStall = { reached: resolve, until: new Promise<void>(go => { release = go; }) }; });
-      await later(24 * HOUR, async () => {
-        // A day on the window has closed: the order's report waits, and the pass that holds it knocks.
-        await order();
+      await later(24 * HOUR + 60_000, async () => {
+        // A day on the window has closed: the order's next report waits, and the pass that holds it knocks.
         const passes = alarms(4);
         await reached;
         await report('delivered', [first!]);
@@ -509,39 +481,38 @@ describe.each([['just after midnight', '2026-10-22T00:30:00Z'], ['just before mi
         await passes;
         await settled();
       });
-      expect(outbox().find(record => record.id.startsWith('day-card:'))).toMatchObject({ status: 'delivered' });
-      expect(planned()).toMatchObject({ sent: true, state: 'sent' });
+      expect(outbox().find(record => record.providerMessageIds?.includes(first!))).toMatchObject({ status: 'delivered' });
+      expect(runs()[0]).toEqual({ status: 'completed', summary: 'order reported' });
     });
   });
 
   it('a report that comes after a record has ended changes nothing, however often Meta repeats it', async () => {
-    await owned('wa-status-after-end', async ({ alarms, reply, card, status, ids, texts, planned, folded, update, outbox }) => {
-      update();
-      await card();
+    await owned('wa-status-after-end', async ({ alarms, reply, order, status, ids, texts, runs, outbox }) => {
+      await order();
       await alarms(3);
       const [first] = ids();
       await status('delivered', [first!]);
       await status('delivered', [first!]);
       expect(outbox()).toMatchObject([{ status: 'delivered' }]);
-      expect(folded()).toEqual([1]);
+      expect(runs()).toEqual([{ status: 'completed', summary: 'order reported' }]);
       await status('failed', [first!]);
       await status('refused', [first!]);
       await reply();
       expect(outbox()).toMatchObject([{ status: 'delivered' }]);
-      expect(planned()).toMatchObject({ sent: true, state: 'sent' });
-      expect(texts()).toEqual([CARD]);
+      expect(runs()).toEqual([{ status: 'completed', summary: 'order reported' }]);
+      expect(texts()).toEqual([REPORT]);
     });
     wire.events = [];
-    await owned('wa-status-after-failure', async ({ alarms, later, card, status, ids, texts, planned, outbox }) => {
-      await card();
+    await owned('wa-status-after-failure', async ({ alarms, later, order, status, ids, texts, runs, outbox }) => {
+      await order();
       await alarms(3);
       const [first] = ids();
       await status('failed', [first!]);
       expect(outbox()).toMatchObject([{ status: 'blocked', reason: 'provider_failed' }]);
       await later(24 * HOUR, () => status('delivered', [first!]));
       expect(outbox()).toMatchObject([{ status: 'blocked', reason: 'provider_failed' }]);
-      expect(planned()).toMatchObject({ sent: false });
-      expect(texts()).toEqual([CARD]);
+      expect(runs()).toEqual([{ status: 'stopped', summary: 'order ran; its report could not be delivered' }]);
+      expect(texts()).toEqual([REPORT]);
     });
   });
 });

@@ -4,9 +4,8 @@ import type { AppWhyV1 } from '../../../contracts/src/app/why';
 import { DAY_CARDS, type CardId, type DayCard } from '../prompt/day-cards';
 import { calendarPromptProjection, type CalendarItem, type GoogleClient } from '../connectors/google';
 import { type Scheduler } from '../scheduler/multiplexer';
-import { DEFAULT_BASELINE, ownerBaselineTime, type BaselineSlot, type BaselineTimes, type LoopJobs } from '../tasks/loop-jobs';
+import { DEFAULT_BASELINE, ownerBaselineTime, type BaselineTimes, type LoopJobs } from '../tasks/loop-jobs';
 import { localIso, localToEpoch } from './reminders';
-import type from './episodes';
 import { localDayWindow } from '../health/scores/time';
 import { APP_CARD_EXCERPT_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, appScheduleTimeReceiptV1, type AppScheduleTimeTodayV1, type APP_SCHEDULE_TIME_IDS_V1 } from '../../../contracts/src/app/controls';
 
@@ -215,13 +214,13 @@ export type CardTimeToday = AppScheduleTimeTodayV1 | 'unreadable';
 
 // ONE_LOOP: the owner's card times are the loop's baseline. A pinned time (card_pins) is the slot's every-day time; the rest
 // keep the loop's defaults.
-const SLOT_OF: Readonly<Record<CardId, BaselineSlot>> = { 'card:brief': 'brief', 'card:midday': 'check_in', 'card:close': 'close' };
 const minuteOf = (time: string | undefined): number | null => time !== undefined && isClock(time) ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : null;
-export const pinnedBaseline = (pins: Readonly<Record<string, string>>): BaselineTimes => ({
-  brief: minuteOf(pins['card:brief']) ?? DEFAULT_BASELINE.brief,
-  check_in: minuteOf(pins['card:midday']) ?? DEFAULT_BASELINE.check_in,
-  close: minuteOf(pins['card:close']) ?? DEFAULT_BASELINE.close,
-});
+export const pinnedBaseline = (pins: Readonly<Record<string, string>>): BaselineTimes =>
+  Object.fromEntries(DAY_CARDS.map(card => [card.slot, minuteOf(pins[card.id]) ?? DEFAULT_BASELINE[card.slot]])) as BaselineTimes;
+// The owner's day turns as their controls show them: each one's every-day time, pinned or the loop's default.
+export const cardTimesView = (pins: Readonly<Record<string, string>>) => DAY_CARDS.map(card => ({
+  id: card.id, name: card.name, defaultTime: card.defaultTime, time: pins[card.id] ?? card.defaultTime,
+  reason: pins[card.id] ? 'pinned by you' : 'default time', sent: false, pin: pins[card.id] ?? null }));
 // The owner's Brief, Check-in or Close time under ONE_LOOP: pinned for every day, or for today only, on the loop's own rows.
 // armable is false while an app owner's zone is unconfirmed: the loop's rows wait for it.
 export const loopCardTime = async (deps: Readonly<{ jobs: LoopJobs; book: DayPlanBook; timezone: string; now: number; armable?: boolean; quiet: (at: number) => boolean }>,
@@ -229,7 +228,7 @@ export const loopCardTime = async (deps: Readonly<{ jobs: LoopJobs; book: DayPla
   if (every && deps.book.pins()[id] === time) return 'unchanged';
   if (every) deps.book.pin(id, time);
   if (deps.armable === false) return 'zone';
-  const today = await ownerBaselineTime(deps.jobs, SLOT_OF[id], minuteOf(time)!, deps.now, deps.timezone, every);
+  const today = await ownerBaselineTime(deps.jobs, cardFor(id)!.slot, minuteOf(time)!, deps.now, deps.timezone, every);
   return today === 'planned' && deps.quiet(localToEpoch(`${localIso(deps.now, deps.timezone).slice(0, 10)}T${time}`, deps.timezone)) ? 'quiet' : today;
 };
 

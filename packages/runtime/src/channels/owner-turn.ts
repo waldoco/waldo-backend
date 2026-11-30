@@ -36,7 +36,6 @@ import { CHAT_SAFETY_INSTRUCTION, withChatSafety } from '../conversation/safety-
 export const DOSE_WITHHELD_REPLY = "I can't tell you how much of a medicine or supplement to take. Your doctor or pharmacist can, and I can help you get the question ready for them.";
 import { localTrustedBriefContextComposer, localTrustedBriefScheduleInput, localTrustedBriefTurnSnapshot, type LocalSystemSkillBinding } from '../llm/run-loop-adapters';
 import type { HealthRead } from '../context-composer/types';
-import { renderHealth } from '../context-composer/prompt';
 import { BYTES_PER_TOKEN_EST, estimatedTokens } from '../conversation/window';
 import { JoinedConversationPath } from '../conversation/joined-path';
 import { COMPACTION, COMPACTION_INSTRUCTION, chainCarriesOutside, compactedHistory, compactionDue, compactionId, compactionPlan, compactionRow, liveCompaction, seedBasePlan, ownerExchangeHistory, ownerRowsSince, planWithout, supersededCompaction, type CompactedStats, type CompactionFlush, type SpanMemory } from '../conversation/compaction';
@@ -476,7 +475,6 @@ export const createOwnerResponder = (
       if (!transientDecision && skills && expectedProcedure !== undefined) await skills.assertProcedureCurrent(expectedProcedure, CANARIES);
       return result;
     } } : adapter;
-    const sanitise = safety.sanitise;
     // The light step reads the owner's provider breaker and never moves it: a slow light model must not push the chat model off its provider.
     const breaker = light ? { isOpen: (provider: Parameters<typeof circuitBreaker.isOpen>[0]) => circuitBreaker.isOpen(provider), recordSuccess: () => {}, recordFailure: () => {} }
       : observedBreaker(circuitBreaker, (provider) => log({ trace, hop: 'provider_breaker', ms: 0, ok: false, code: 'circuit_open', detail: provider }));
@@ -578,10 +576,6 @@ export const createOwnerResponder = (
     return response!;
   };
   const ask = async (...args: Parameters<typeof complete>) => (await complete(...args)).text;
-  const dayPlanHealth = async (trace: string): Promise<string> => {
-    const shared = await health?.(trace) ?? null;
-    return shared === 'unreadable' ? renderHealth(null, 'unreadable') : shared ? `${SHARED_HEALTH_LABEL}\n${renderHealth(shared)}` : renderHealth(null);
-  };
   const control = turnControl();
   const tree = new ConversationTree();
   let pending: readonly LLMAttachment[] | undefined;
