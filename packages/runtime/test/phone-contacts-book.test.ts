@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { ContactsUploadV2, PhoneContactV2 } from '../../contracts/src/app/contacts-location';
-import { PHONE_CONTACTS_DO_PATH, phoneContactRef, phoneContactsBook, phoneContactsRequest } from '../src/channels/phone-contacts';
+import { contactFactsForgetStore, PHONE_CONTACTS_DO_PATH, phoneContactRef, phoneContactsBook, phoneContactsRequest } from '../src/channels/phone-contacts';
 import { inboxStore } from '../src/inbox/store';
 
 // Synthetic contacts: made-up names, numbers and addresses.
@@ -144,6 +144,20 @@ describe('the phone contacts book', () => {
     });
   });
 
+  it('the forget purge deletes contact facts that name a forgotten person, with their search rows, and keeps the rest', async () => {
+    await inBook((book, inbox, sql) => {
+      grant(book);
+      book.upload(upload(), 'a');
+      book.upload(upload({ mode: 'delta', upserts: [{ ...ana, label: 'Ma' }, zed] }), 'b');
+      inbox.append({ dedupe_key: 'contact:google:people/9:v1', occurred_at: NOW, body: { kind: 'contact', origin: 'google', change: 'updated', contact_ref: 'people/9', display_name: 'Ana Fixture', emails: ['ana@example.test'] } });
+      expect(contactFactsForgetStore(sql).run(['Ana Fixture', 'ana@example.test'])).toBe(0);
+      const left = inbox.listSince(0, 200).facts.filter(fact => fact.body?.kind === 'contact').map(fact => (fact.body as { display_name: string }).display_name);
+      expect(left).toEqual(['Zed Fixture']);
+      expect(sql.exec("SELECT count(*) AS n FROM inbox_search WHERE text LIKE '%Ana%'").one().n).toBe(0);
+      expect(contactFactsForgetStore(sql).run([])).toBe(0);
+    });
+  });
+
   it('keeps a person the owner had Waldo forget out of reads, facts and known addresses, even when the phone sends them again', async () => {
     await inBook((book, inbox, _sql, bars) => {
       grant(book);
@@ -159,16 +173,12 @@ describe('the phone contacts book', () => {
     });
   });
 
-  it('stores with no inbox (the loop off), and a declined step finishes contacts as skipped', async () => {
+  it('stores with no inbox (the loop off)', async () => {
     await runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`phone-contacts-noinbox-${n += 1}`)), (_i, state) => {
       const book = phoneContactsBook(state.storage.sql, { now: () => NOW, barred: () => false });
       grant(book);
       expect(book.upload(upload(), 'a')).toMatchObject({ status: 'stored', stored: 2 });
       expect(book.count()).toBe(2);
-    });
-    await inBook((book, inbox) => {
-      book.skipped(NOW);
-      expect(inbox.listSince(0, 200).facts.map(fact => fact.body)).toEqual([{ kind: 'onboarding', source: 'contacts', event: 'finished', outcome: 'skipped' }]);
     });
   });
 });

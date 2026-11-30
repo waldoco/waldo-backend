@@ -205,8 +205,6 @@ export const phoneContactsBook = (sql: Sql, deps: PhoneContactsBookDeps) => {
       keep(body.request_id, digest, answer);
       return answer;
     },
-    // The owner declined the contacts step: onboarding finishes for contacts with nothing read.
-    skipped(at: number): void { append([onboardingFact('contacts', 'declined', at, { event: 'finished', outcome: 'skipped' })]); },
     // How many contacts a run can read, for the run's inventory; null while model use is off.
     count(): number | null {
       if (!readable()) return null;
@@ -246,6 +244,26 @@ export const phoneContactsBook = (sql: Sql, deps: PhoneContactsBookDeps) => {
   };
 };
 export type PhoneContactsBook = ReturnType<typeof phoneContactsBook>;
+
+// The forget purge's store for contact facts in the inbox (phone and Google): a fact naming a forgotten person (in its name,
+// label, an address or a number) is deleted with its search row. The book itself keeps the row, hidden by the bar, so a phone
+// that still holds the person does not bring them back.
+export const contactFactsForgetStore = (sql: Sql): Readonly<{ name: string; run: (texts: readonly string[]) => number }> => ({
+  name: 'contact_facts',
+  run(texts) {
+    const words = texts.map(text => text.trim().toLowerCase()).filter(Boolean);
+    if (!words.length || !sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inbox_facts'").toArray().length) return 0;
+    const search = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inbox_search'").toArray().length > 0;
+    for (const { seq, body } of sql.exec<{ seq: number; body: string }>("SELECT seq, body FROM inbox_facts WHERE kind = 'contact'").toArray()) {
+      const fact = JSON.parse(body) as { display_name?: string; label?: string; emails?: string[]; phones?: string[] };
+      const fields = [fact.display_name ?? '', fact.label ?? '', ...(fact.emails ?? []), ...(fact.phones ?? [])].map(field => field.toLowerCase());
+      if (!words.some(word => fields.some(field => field.includes(word)))) continue;
+      if (search) sql.exec('DELETE FROM inbox_search WHERE ref = ?', `fact:${seq}`);
+      sql.exec('DELETE FROM inbox_facts WHERE seq = ?', seq);
+    }
+    return 0;
+  },
+});
 
 // The contacts half of the app's phone-context routes, answered by the owner's object behind the Worker's session check and
 // rate limit: the contacts consents, a contacts consent change and an upload. Each body is checked against the contract here,
