@@ -1,3 +1,4 @@
+import { withChatSafety } from '../src/conversation/safety-flag';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
@@ -204,6 +205,20 @@ describe('agent mail inbound', () => {
       expect(cards).toHaveLength(1);
       expect(cards[0]!.body.text).toContain('Lunch at the place in the mail');
       expect(sends().some(entry => entry.body.text.includes('asks me to log a lunch'))).toBe(true);
+    });
+  });
+
+  it('mail the owner writes to Waldo gets the crisis fence: the instruction is in its prompt, and a flagged reply reaches them with the country line and no flag line', async () => {
+    await withOwner(async ({ passes }) => {
+      const flagged = "I'm here, and I'm staying with you.\n{\"safety\":\"self_harm\"}";
+      proof.replies.push(flagged);
+      expect(await deliver({ body: 'I do not see the point of going on.' })).toBe('admitted');
+      await passes();
+      expect(mailText()).toContain("Its From line is the owner's own address");
+      expect(mailText()).toContain('stay with them, and end your reply with one more line');
+      const said = sends().map(entry => String(entry.body.text)).find(text => text.includes("I'm staying with you."));
+      expect(said).toBe(withChatSafety(flagged, 'UTC', null));
+      expect(said).not.toContain('"safety"');
     });
   });
 
