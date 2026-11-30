@@ -143,7 +143,9 @@ describe('learning from blocks and offers', () => {
     expect(BLOCK_LIFECYCLE_INSTRUCTION).toMatch(/offer to move the block .* never to delete it/);
     expect(BLOCK_LIFECYCLE_INSTRUCTION).toMatch(/leave it alone/);
     expect(BLOCK_LIFECYCLE_INSTRUCTION).toMatch(/offer to cancel it/);
-    expect(CLOSE_CALIBRATION_INSTRUCTION).toMatch(/not every evening/);
+    // Asking is judged by whether the answer would sharpen the plan, not by a count (B10).
+    expect(CLOSE_CALIBRATION_INSTRUCTION).toMatch(/only when the answer would sharpen how you plan/);
+    expect(CLOSE_CALIBRATION_INSTRUCTION).not.toMatch(/at most/);
     expect(CLOSE_CALIBRATION_INSTRUCTION).toMatch(/never a hidden score/);
   });
 });

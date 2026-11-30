@@ -66,17 +66,20 @@ describe('the day-shaping context', () => {
     expect(dayShapingContext({ coverage: null, offers: false, protocols: true })).toBe('');
   });
 
-  it('protocol moves are grade A or B, one a day, in words, never a reading, never onto a full day, and a cutoff is a reminder', () => {
+  // Pacing follows the owner's lens ("One change at a time"), not a daily count (B10, CONTEXT_SWEEP N50).
+  it('protocol moves are grade A or B, one change at a time, in words, never a reading, never onto a full day, and a cutoff is a reminder', () => {
     expect(PROTOCOL_INSTRUCTION).toMatch(/grade A or B/i);
-    expect(PROTOCOL_INSTRUCTION).toMatch(/at most one/i);
+    expect(PROTOCOL_INSTRUCTION).toMatch(/One change at a time/);
+    expect(PROTOCOL_INSTRUCTION).not.toMatch(/at most one|a day, and only/i);
     expect(PROTOCOL_INSTRUCTION).toMatch(/never a reading/i);
     expect(PROTOCOL_INSTRUCTION).toMatch(/full day/);
     expect(PROTOCOL_INSTRUCTION).toMatch(/reminder in the plan.s words, not a block/);
     expect(PROTOCOL_INSTRUCTION).toMatch(/no health word/i);
   });
 
-  it('a window gets at most one thing, silence is fine, a soon window is a line with three answers and a later one a card', () => {
-    expect(FREE_WINDOW_INSTRUCTION).toMatch(/at most one/i);
+  it('a window gets what deserves it, silence is fine, a soon window is a line with three answers and a later one a card', () => {
+    expect(FREE_WINDOW_INSTRUCTION).not.toMatch(/at most one/i);
+    expect(FREE_WINDOW_INSTRUCTION).toMatch(/One block for one window/);
     expect(FREE_WINDOW_INSTRUCTION).toMatch(/offer "free_window"/);
     expect(FREE_WINDOW_INSTRUCTION).toMatch(/Do it, Not now or Keep it free/);
     expect(FREE_WINDOW_INSTRUCTION).toMatch(/say nothing/i);
