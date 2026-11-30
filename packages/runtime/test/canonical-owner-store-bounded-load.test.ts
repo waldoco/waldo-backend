@@ -3,6 +3,7 @@ import { ConversationTree, type ConversationCovers, type ConversationEntry, type
 import { canonicalOwnerConversationStore } from '../src/conversation/canonical-owner-store';
 import { appTranscriptPage, appTranscriptPageRead } from '../src/channels/app-api';
 import { COMPACTION, compactedHistory, compactionPlan, liveCompaction, ownerRowsSince, supersededCompaction, type CompactionSettings } from '../src/conversation/compaction';
+import { BYTES_PER_TOKEN_EST, CONVERSATION_INPUT_BUDGET_TOKENS } from '../src/conversation/window';
 
 const PRINCIPAL = 'prn_10000000000000000000000000000001', TENANT = 'tnt_1', THREAD = 'thr_bounded';
 const MAIN = `owner:${PRINCIPAL}`, THREAD_CHAT = `owner:${PRINCIPAL}:${THREAD}`, IMESSAGE = 'imessage-1';
@@ -291,7 +292,7 @@ describe('each path the read follows is needed', () => {
   });
 
   it('a retried owner message keeps its whole window under a did-not-finish row as large as the budget, left as the stored leaf', async () => {
-    const rows = [...chain(500), row('retry', `${MAIN}-u499-reply`, 'user', text('retried question')), row('retry-did-not-finish', 'retry', 'assistant', text('did not finish', 360_000))];
+    const rows = [...chain(500), row('retry', `${MAIN}-u499-reply`, 'user', text('retried question')), row('retry-did-not-finish', 'retry', 'assistant', text('did not finish', Math.floor(CONVERSATION_INPUT_BUDGET_TOKENS * BYTES_PER_TOKEN_EST * 0.9)))];
     const { view } = await equivalent(stored(rows, 'retry-did-not-finish'), MAIN, { retry: 'retry' });
     expect(view.messages.length).toBeGreaterThan(150);
   });

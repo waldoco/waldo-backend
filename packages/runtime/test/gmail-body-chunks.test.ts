@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildSessionState, readThreadArgsSchema } from '@waldo/contracts';
+import { buildSessionState, MODEL_CONTEXT_MAX_CHARS, readThreadArgsSchema } from '@waldo/contracts';
 import { b64url, googleClient } from '../src/connectors/google';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { sanitise } from '../src/scribe/sanitiser';
@@ -231,10 +231,11 @@ describe('read_thread arguments', () => {
   });
 });
 
-// Health readings are replaced by markers, so a dense body can grow past the scribe's limit. That one message is withheld;
+// Health readings are replaced by markers, so a dense body can grow past the scribe's limit (the largest model window; each
+// "steps: 3 " grows by about 18 characters). That one message is withheld;
 // the rest of the thread reads, and a retry cannot help, so it is not reported as transient.
 describe('a body the scribe refuses', () => {
-  const dense = 'steps: 3 '.repeat(22_000);
+  const dense = 'steps: 3 '.repeat(Math.ceil(MODEL_CONTEXT_MAX_CHARS / 18));
   it('is withheld on its own, and the other messages in the thread are still read', async () => {
     const result = await reader(thread([plain('m1', dense), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10 } as never);
     expect(result).toMatchObject({ ok: true });

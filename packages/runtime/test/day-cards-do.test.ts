@@ -27,15 +27,17 @@ describe('scheduled day cards', () => {
   it('keeps the card prompt inside the provider budget when the ledger and update backlog are huge', async () => {
     const google = { events: async () => [{ id: 'e1', title: 'Investor call', start: '2026-09-24T10:00:00+05:30', end: '2026-09-24T10:30:00+05:30', all_day: false, description: '' }] } as unknown as GoogleClient;
     const lines = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}-${index} ${'x'.repeat(200)}`).join('\n');
-    const ledger = lines('ledger', 4000);
-    const updates = lines('update', 4000);
-    const { text: prompt } = await composeDayCard(cardFor('card:close')!, now, tz, { google, connectable: false, ledger, today: lines('today', 100), updates });
     const limit = deriveContextBudgetChars(WALDO_AUXILIARY_MODEL, SANITISE_DESTINATION_POLICIES.internal_context.max_chars);
+    // Each of the two is past the job prompt's half of the budget on its own.
+    const count = Math.ceil(limit / 2 / 200);
+    const ledger = lines('ledger', count);
+    const updates = lines('update', count);
+    const { text: prompt } = await composeDayCard(cardFor('card:close')!, now, tz, { google, connectable: false, ledger, today: lines('today', 100), updates });
     expect(JSON.stringify([{ role: 'user', content: prompt }]).length).toBeLessThanOrEqual(limit / 2);
     expect(prompt).toContain('Investor call');
     expect(prompt).toContain('The Close');
     expect(prompt).toContain('ledger-0 ');
-    expect(prompt).toContain('update-3999 ');
+    expect(prompt).toContain(`update-${count - 1} `);
     expect(prompt).not.toContain('update-0 ');
     expect(prompt).toMatch(/\d+ (older|later) lines omitted/);
   });
@@ -179,7 +181,7 @@ describe('day-plan memory budget', () => {
   it('never shows claim evidence, so oversized evidence cannot crowd out the profile', async () => {
     await withMemory('day-plan-recall-room', (store) => {
       add(store, 'Quiet hours small routine', 'short evidence');
-      add(store, 'Quiet hours huge routine', 'x'.repeat(limit * 2));
+      add(store, 'Quiet hours huge routine', 'x'.repeat(1_000_000));
       const content = composeDayPlanInput(input, store);
       expect(wireSize(content)).toBeLessThanOrEqual(limit);
       expect(content).toContain('Quiet hours small routine');
