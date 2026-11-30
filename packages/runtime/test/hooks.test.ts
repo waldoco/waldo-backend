@@ -240,6 +240,7 @@ describe('hook registry', () => {
         'get_communication',
         'search_communication',
         'read_thread',
+        'read_mail_attachment',
         'get_tasks',
         'get_master_metrics',
         'get_context',

@@ -210,7 +210,7 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         const facts = lines.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
           .map((summary, index) => ({ id: `${scenario.id}-fact-${turn}-${index}`, at, kind: 'other' as const, source: 'world', summary }));
         const prompt = runContextText({ now: at, zone: TIMEZONE, localNow: world.localNow(), why: 'triage' in step ? 'New changes reached the owner\'s calendars and inbox.' : 'Your regular look across the owner\'s day.',
-          goals: world.goals(), notes: world.wakeNotes(), lifeSummary: '', told: [], facts, moreFacts: false, timers: [], standingFacts: [], inventory: [] });
+          goals: world.goals(), notes: world.wakeNotes(), lifeSummary: '', told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
         const carded = () => world.effects().filter((effect) => TRIAGE_CARDS.includes(effect.kind)).length;
         const before = carded();
         const said = await responder.prompt(`${scenario.id}-${kind}-${turn}`, 1, prompt, time, loopRunTools(false).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);

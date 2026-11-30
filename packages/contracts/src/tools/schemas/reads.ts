@@ -354,6 +354,15 @@ export const readThreadArgsSchema = z.strictObject({
 }).refine(args => (args.body_message_id === undefined) === (args.body_offset === undefined), { error: 'body_message_id and body_offset go together', path: ['body_offset'] })
   .refine(args => args.body_message_id === undefined || args.cursor === undefined, { error: 'a body continuation does not take a thread cursor', path: ['cursor'] });
 export type ReadThreadArgs = z.infer<typeof readThreadArgsSchema>;
+// One file attached to one mail: the message id and part_id read_thread lists it under. offset continues a long file.
+export const readMailAttachmentArgsSchema = z.strictObject({
+  account: z.email().optional(),
+  thread_id: z.string().min(1).max(256),
+  message_id: z.string().min(1).max(128),
+  part_id: z.string().regex(/^[0-9.]{1,64}$/),
+  offset: z.int().min(0).max(100_000_000).optional(),
+});
+export type ReadMailAttachmentArgs = z.infer<typeof readMailAttachmentArgsSchema>;
 
 // 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
 // with the update_task args.

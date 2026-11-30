@@ -1,12 +1,16 @@
 import type { FinalRecord } from '../channels/telegram-final-outbox';
 import type { ToldSurface, WaldoEntry } from './told-today';
 
-// The parts of a record that reached the owner, by index. A surface that reports arrival (iMessage) counts the parts it
-// reported arriving; any other counts the parts it took. A record that ended delivered has all of them.
-export const partsReached = (record: Pick<FinalRecord, 'status' | 'parts' | 'arrived' | 'deliveredParts'>): readonly number[] => {
+// The parts of a record that reached the owner, by index. A record that ended delivered has all of them. A surface that
+// reports arrival (WhatsApp, iMessage: arrivalBy) takes a part before it reaches the phone and can still fail it, so only the
+// parts it reported arriving count, never the parts it merely took. A part held in a surface's custody (surface_held) did not
+// reach the owner, and which earlier parts did cannot be told, so none counts. Any other surface delivers a part when it takes
+// it: the parts it took count.
+export const partsReached = (record: Pick<FinalRecord, 'status' | 'parts' | 'arrived' | 'arrivalBy' | 'deliveredParts' | 'reason'>): readonly number[] => {
   const indexes = [...Array(record.parts?.length || 1).keys()];
   if (record.status === 'delivered') return indexes;
-  if (record.arrived?.length) return indexes.filter(index => record.arrived![index] === true);
+  if (record.arrivalBy !== undefined || record.arrived?.length) return indexes.filter(index => record.arrived?.[index] === true);
+  if (record.reason === 'surface_held') return [];
   return indexes.filter(index => index < (record.deliveredParts ?? 0));
 };
 export const PARTLY_SENT = 'only this part reached the owner; the rest of the message did not';

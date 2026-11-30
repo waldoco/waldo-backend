@@ -112,6 +112,8 @@ export const EXTERNAL_ORIGIN_TOOLS: readonly ToolName[] = [
   'search_communication',
   'search_contacts',
   'read_thread',
+  // read_mail_attachment: a file someone attached to a mail is their words.
+  'read_mail_attachment',
   'get_tasks',
   'web_search',
   'read_document',

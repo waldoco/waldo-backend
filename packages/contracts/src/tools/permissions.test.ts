@@ -165,6 +165,7 @@ describe('toolName', () => {
       'query_health',
       'set_health_baseline',
       'request_phone_sync',
+      'read_mail_attachment',
     ]);
   });
 
@@ -209,6 +210,7 @@ describe('TOOL_PERMISSIONS', () => {
         'get_communication',
         'search_communication',
         'read_thread',
+        'read_mail_attachment',
         'get_tasks',
         'get_master_metrics',
         'get_context',
@@ -231,6 +233,7 @@ describe('TOOL_PERMISSIONS', () => {
         'get_communication',
         'search_communication',
         'read_thread',
+        'read_mail_attachment',
         'get_tasks',
         'get_master_metrics',
         'get_context',
@@ -250,6 +253,7 @@ describe('TOOL_PERMISSIONS', () => {
         'get_communication',
         'search_communication',
         'read_thread',
+        'read_mail_attachment',
         'get_tasks',
         'get_master_metrics',
         'get_context',
@@ -311,6 +315,7 @@ describe('TOOL_PERMISSIONS', () => {
         'search_communication',
         'search_contacts',
         'read_thread',
+        'read_mail_attachment',
         'get_tasks',
         'get_master_metrics',
         'get_context',
