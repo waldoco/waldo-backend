@@ -5,14 +5,21 @@ import { runToolLoop, type ToolLoopEvent } from '../src/conversation/tool-loop';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { USE_TOOL, harnessToolLoader } from '../src/tools/loader';
+import { toolsWhere } from '../src/tools/records';
 import { runToolRefusal, type RunToolFacts } from '../src/tools/run-authority';
 
-// Each row is a tool a run is not offered today (owner-turn.ts handler filter). With one catalogue every run is shown it, so
-// the call itself must be refused for what the run is: by a direct call and through use_tool alike, before the tool runs.
+// Each row is a tool some runs may not use. Every run is shown the same catalogue, so the call itself is refused for what the
+// run is: by a direct call and through use_tool alike, before the tool runs.
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const OPEN: RunToolFacts = { ownerTurn: true, chat: false, memoryWrites: true, workspaceOpen: true, longToTask: false };
 const ARGS: Readonly<Partial<Record<ToolName, unknown>>> = {
-  send_progress_note: { text: 'Working on it.' },
+  approve_shown: { approval_id: 'p1' },
+  set_sleep_need: { minutes: 480 },
+  track_medication: { name: 'Vitamin D', times: ['08:00'] },
+  log_medication: { medication_id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', status: 'taken' },
+  stop_medication: { medication_id: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
+  propose_standing_grant: { class: 'calendar.move_own_block', window: { from: '09:00', to: '12:00' }, weekdays: [1, 2, 3, 4, 5] },
+  revoke_standing_grant: { class: 'calendar.move_own_block' },
   end_run: { outcome: 'nothing_to_send', reason: 'Nothing new since the last run.' },
   workspace_read: { file_id: 'file-1', revision: 1 },
   read_drive: { action: 'recent' },
@@ -20,7 +27,8 @@ const ARGS: Readonly<Partial<Record<ToolName, unknown>>> = {
   forget_memory: { topic: 'deep work', scope_note: 'the deep work note' },
 };
 const ROWS: readonly Readonly<{ tool: ToolName; run: Partial<RunToolFacts>; code: string }>[] = [
-  { tool: 'send_progress_note', run: { ownerTurn: false }, code: 'owner_turn_only' },
+  ...(['approve_shown', 'set_sleep_need', 'track_medication', 'log_medication', 'stop_medication', 'propose_standing_grant', 'revoke_standing_grant'] as const)
+    .map((tool) => ({ tool, run: { ownerTurn: false }, code: 'needs_owner_word' })),
   { tool: 'end_run', run: { chat: true }, code: 'not_in_chat' },
   { tool: 'workspace_read', run: { workspaceOpen: false }, code: 'workspace_closed' },
   { tool: 'read_drive', run: { longToTask: true }, code: 'use_start_task' },
@@ -92,7 +100,14 @@ describe('runToolRefusal', () => {
     expect(runToolRefusal('read_notes', { ownerTurn: false, chat: false, memoryWrites: false, workspaceOpen: false, longToTask: true })).toBeNull();
   });
   it('gives the one refusal shape, with the catalogue text', () => {
-    expect(runToolRefusal('send_progress_note', { ...OPEN, ownerTurn: false })).toEqual(toolError('owner_turn_only'));
+    expect(runToolRefusal('track_medication', { ...OPEN, ownerTurn: false })).toEqual(toolError('needs_owner_word'));
+  });
+  // Every tool a run with no owner message could not reach before; all but the owner's-word tools are now its to call.
+  it('refuses a Waldo run only the owner-word tools among those that were owner-turn only', () => {
+    const waldo: RunToolFacts = { ...OPEN, ownerTurn: false };
+    const refused = [...toolsWhere((record) => record.ownerTurnOnly)].filter((tool) => runToolRefusal(tool, waldo) !== null).sort();
+    expect(refused).toEqual(['approve_shown', 'log_medication', 'propose_standing_grant', 'revoke_standing_grant', 'set_sleep_need', 'stop_medication', 'track_medication']);
+    for (const tool of ['read_import', 'import_memories', 'search_history', 'set_quest', 'list_medications', 'raise_approval'] as const) expect(runToolRefusal(tool, waldo), tool).toBeNull();
   });
   it('lets remember run on a Waldo run whose memory writes are on, as its own note, but never forget_memory', () => {
     const waldo = { ...OPEN, ownerTurn: false };

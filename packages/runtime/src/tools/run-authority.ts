@@ -15,11 +15,11 @@ export const actsOnOutside = (ctx: Readonly<{ toolArgSourceTaint?: unknown; runO
 // owner turn's own setting; a Waldo run's notes). workspaceOpen: a live owner run scope holds the workspace. longToTask: long
 // tools run as background tasks here.
 export type RunToolFacts = Readonly<{ ownerTurn: boolean; chat: boolean; memoryWrites: boolean; workspaceOpen: boolean; longToTask: boolean }>;
-const OWNER_TURN_ONLY = toolsWhere((record) => record.ownerTurnOnly);
+const OWNER_WORD = toolsWhere((record) => record.ownerWord === true);
 const WORKSPACE = toolsWhere((record) => record.brain === 'workspace');
 const LONG = toolsWhere((record) => record.long);
 export const runToolRefusal = (tool: ToolName, run: RunToolFacts): ToolError | null => {
-  if (OWNER_TURN_ONLY.has(tool) && !run.ownerTurn) return toolError('owner_turn_only');
+  if (OWNER_WORD.has(tool) && !run.ownerTurn) return toolError('needs_owner_word');
   if (tool === END_RUN_TOOL && run.chat) return toolError('not_in_chat');
   if (WORKSPACE.has(tool) && !run.workspaceOpen) return toolError('workspace_closed');
   if (LONG.has(tool) && run.longToTask) return toolError('use_start_task');

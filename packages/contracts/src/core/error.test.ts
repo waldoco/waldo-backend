@@ -97,7 +97,7 @@ describe('iso8601', () => {
 });
 
 describe('run refusals: a tool every run is shown, refused on this call by what the run is', () => {
-  const RUN_REFUSALS = ['owner_turn_only', 'not_in_chat', 'workspace_closed', 'use_start_task', 'memory_writes_off'] as const;
+  const RUN_REFUSALS = ['needs_owner_word', 'not_in_chat', 'workspace_closed', 'use_start_task', 'memory_writes_off'] as const;
   it('is a dispatcher refusal in the one refusal shape, never retryable as is', () => {
     for (const code of RUN_REFUSALS) {
       expect(toolErrorSchema.safeParse(toolError(code)).success, code).toBe(true);
