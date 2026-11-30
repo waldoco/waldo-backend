@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConversationTree, type ConversationEntry } from '@waldo/contracts';
 import { COMPACTION, compactedHistory, compactionDue, compactionPlan, compactionRow } from '../src/conversation/compaction';
-import { historyWithRounds, type StoredRound } from '../src/conversation/tool-rounds';
+import { EXTERNAL_LABEL, historyWithRounds, type StoredRound } from '../src/conversation/tool-rounds';
 import { estimatedTokens } from '../src/conversation/window';
 
 const row = (id: string, parentId: string | null, role: 'user' | 'assistant', text: string): ConversationEntry => ({
@@ -62,7 +62,7 @@ describe('history with tool rounds', () => {
     const reply = (id: string) => history.messages[view.entryIds.indexOf(id)]!;
     expect(reply('a1').prior_rounds![0]!.output).not.toContain('The hall seats');
     expect(reply('a1').prior_rounds![0]!.output).toContain('message_id=msg-a1');
-    expect(reply('a6').prior_rounds![0]!.output).toBe(mail('a6', 2_000).output);
+    expect(reply('a6').prior_rounds![0]!.output).toBe(`${EXTERNAL_LABEL('search_communication')}${mail('a6', 2_000).output}`);
     expect(reply('a6').content).toContain('answer 6');
     expect(history.taint).toBe('external');
   });
