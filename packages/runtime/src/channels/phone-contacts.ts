@@ -227,6 +227,15 @@ export const phoneContactsBook = (sql: Sql, deps: PhoneContactsBookDeps) => {
       const page = rows.slice(start, start + limit);
       return { contacts: page.map(contactOf), next: start + limit < rows.length ? start + limit : null, total: rows.length };
     },
+    // The contacts that are one person: any of their addresses, or their name or label exactly. Empty while model use is off.
+    matching(person: Readonly<{ emails: readonly string[]; names: readonly string[] }>): readonly BookContact[] {
+      if (!readable()) return [];
+      const emails = new Set(person.emails.map(email => email.trim().toLowerCase()).filter(Boolean));
+      const names = new Set(person.names.map(name => name.trim().toLowerCase()).filter(Boolean));
+      return sql.exec<Row>('SELECT device_id, contact_ref, display_name, label, phones, emails, organisation FROM phone_contacts').toArray()
+        .filter(row => !hidden(row) && ((JSON.parse(row.emails) as string[]).some(email => emails.has(email)) || names.has(row.display_name.trim().toLowerCase()) || (row.label !== null && names.has(row.label.trim().toLowerCase()))))
+        .map(contactOf);
+    },
     // Addresses in the book, for whether a mail sender is one of the owner's people. This decides a fence, not what the model
     // sees, so it stands while the book is stored.
     addresses(): ReadonlySet<string> {

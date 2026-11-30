@@ -329,12 +329,14 @@ export const searchCommunicationArgsSchema = z.strictObject({
 });
 export type SearchCommunicationArgs = z.infer<typeof searchCommunicationArgsSchema>;
 
-// People search over the owner's own contacts and "other contacts" (people they have mailed).
-// Google matches name and address prefixes; the result carries names and addresses only.
+// People search over the owner's phone contacts, their Google contacts and "other contacts" (people they have mailed).
+// Google matches name and address prefixes and returns names and addresses only. With no query, the phone's whole book is
+// read a page at a time from cursor.
 export const searchContactsArgsSchema = z.strictObject({
   account: z.email().optional(),
-  query: z.string().min(1).max(100),
-  limit: z.int().min(1).max(10).default(5),
+  query: z.string().min(1).max(100).optional(),
+  cursor: z.int().min(0).max(100_000).optional(),
+  limit: z.int().min(1).max(50).default(5),
 });
 export type SearchContactsArgs = z.infer<typeof searchContactsArgsSchema>;
 // A match carries a name and addresses only; there is no field for phone, organisation or photo.

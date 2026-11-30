@@ -602,7 +602,9 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
     trigger_allowlist: allowlist('search_contacts'),
     autonomy_gated: false,
     requires_connector: true,
-    handle: ({ query, limit, account }: SearchContactsArgs, ctx?: ToolDispatcherContext) => readAccounts(google, 'search_contacts', 'contacts', ctx, { account, limit }, 10, null, async (client, limit) => {
+    // Google matches a name or address; the phone's book is the one read with no query (tools/live/contacts.ts).
+    handle: ({ query, limit, account }: SearchContactsArgs, ctx?: ToolDispatcherContext) => !query ? Promise.resolve({ ok: false as const, code: 'invalid_args' as const, error: 'Google contacts need a name or an address to search for.', source_taint: null })
+      : readAccounts(google, 'search_contacts', 'contacts', ctx, { account, limit: Math.min(limit, 10) }, 10, null, async (client, limit) => {
       if (!client.searchContacts) throw connectorLacks('search contacts');
       // Only the contract's fields are picked, so a phone, organisation or photo can never ride along. The contract's
       // address check runs before an address is kept or counted: a refused address never takes one of a person's three
