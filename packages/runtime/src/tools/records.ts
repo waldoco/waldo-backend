@@ -12,7 +12,7 @@ export const BRAIN_NAMESPACES = {
   memory: 'Memory upkeep and history: forget_memory when the owner asks to forget something, list_owner_findings and record_owner_finding for what Waldo found about the owner on the public web, memory about one topic with its evidence, search_episodes for past conversations, search_history for past runs, tasks and decided cards, read_tool_output for stored tool output, chat threads, and owner_message_heard for a newer message the owner sent during this turn.',
   health: "Health logs and scores: log a meal or workout, list what was logged, delete_health_log to remove a log, and the owner's derived scores.",
   phone: "The owner's phones: get_screen_time for daily screen time, get_device_context for each phone's time zone and city, get_weather for today's and tomorrow's weather there.",
-  inbox: "What arrived, read deep: whats_new_since for every fact after a cursor, device_day for one local day of the owner's phone, and request_phone_sync to ask a phone to send what it holds now.",
+  inbox: "What arrived, read deep: whats_new_since for every fact after a cursor, read_mail_attachment for a file on a mail, device_day for one local day of the owner's phone, and request_phone_sync to ask a phone to send what it holds.",
   medicines: "The owner's medicines: track_medication for reminder times and the count on hand, log_medication when they say taken or skipped, list_medications, and stop_medication.",
   quests: "The owner's quests: set_quest to start or change a goal they chose to work toward with you (a training block, steadier sleep, coming back after illness), its plan, check-in pace and state; set_experiment to try one change inside a quest for a few weeks and record the keep or drop verdict the owner agrees to; review_experiment to compare its days with their usual in zone words.",
   reminders: 'Follow-ups and background work: start_task for long work that reports back later, check_task for how one stands, steer_task, where it is offered, to change one while it runs, close_loop when an open loop is done, tracked responsibilities, and cancel_task to stop a background task.',
@@ -137,6 +137,7 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   search_communication: { brain: 'core', scope: 'deny', concurrent: true, probe: 'strip', paid: false, ownerTurnOnly: false, long: false, claim: null, replay: read() },
   search_contacts: { brain: 'mail', scope: 'deny', concurrent: true, probe: 'strip', paid: false, ownerTurnOnly: false, long: false, claim: null, replay: read() },
   read_thread: { brain: 'core', scope: 'deny', concurrent: true, probe: 'strip', paid: false, ownerTurnOnly: false, long: false, claim: null, replay: read() },
+  read_mail_attachment: { brain: 'inbox', scope: 'deny', concurrent: true, probe: 'strip', paid: false, ownerTurnOnly: false, long: false, claim: null, replay: read() },
   get_tasks: { brain: 'calendar', scope: 'deny', concurrent: true, probe: 'strip', paid: false, ownerTurnOnly: false, long: false, claim: null, replay: read() },
   get_master_metrics: { brain: 'health', scope: 'deny', concurrent: false, probe: 'keep', paid: false, ownerTurnOnly: false, long: false, claim: null, replay: read() },
   get_context: { brain: 'core', scope: 'allow', concurrent: true, probe: 'keep', paid: false, ownerTurnOnly: false, long: false, claim: null, replay: read('pure clock read (tools/live/get-context.ts)') },
@@ -304,7 +305,7 @@ export const brainTools = (tools: readonly LLMTool[], toolSearch: boolean): Pick
 // The kind of work the owner sees a running tool doing (app chat=3 `activity`). Not the brain placement: most of the
 // slow reads (mail search, calendar, web, health) sit in core. Every tool is named so a new one fails the build here too.
 const TOOL_ACTIVITY: Readonly<Record<ToolName, AppChatActivityKind>> = {
-  search_communication: 'mail', read_thread: 'mail', get_communication: 'mail', search_contacts: 'mail', send_email: 'mail', send_agent_mail: 'mail', draft_email: 'mail', archive_thread: 'mail', delete_message: 'mail', restore_message: 'mail',
+  search_communication: 'mail', read_thread: 'mail', read_mail_attachment: 'mail', get_communication: 'mail', search_contacts: 'mail', send_email: 'mail', send_agent_mail: 'mail', draft_email: 'mail', archive_thread: 'mail', delete_message: 'mail', restore_message: 'mail',
   query_calendar: 'calendar', query_phone_calendar: 'calendar', query_availability: 'calendar', propose_calendar_change: 'calendar', propose_calendar_plan: 'calendar', propose_schedule: 'calendar',
   get_tasks: 'tasks', propose_google_task_change: 'tasks', write_task: 'tasks', update_task: 'tasks',
   web_search: 'web', browse_page: 'web', browse_act: 'web',

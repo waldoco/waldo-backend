@@ -7,7 +7,7 @@ import {
   callMcpToolResultSchema,
   connectServiceArgsSchema,
   executeActionArgsSchema,
-  getCommunicationArgsSchema, readThreadArgsSchema, searchCommunicationArgsSchema, searchContactsArgsSchema, contactMatchSchema,
+  getCommunicationArgsSchema, readMailAttachmentArgsSchema, readThreadArgsSchema, searchCommunicationArgsSchema, searchContactsArgsSchema, contactMatchSchema,
   queryAvailabilityArgsSchema,
   getContextArgsSchema,
   getCrsArgsSchema,
@@ -585,6 +585,12 @@ describe('searchCommunicationArgs / readThreadArgs (A1)', () => {
     expect(searchCommunicationArgsSchema.safeParse({ query: '' }).success).toBe(false);
     expect(searchCommunicationArgsSchema.safeParse({ query: 'x', limit: 21 }).success).toBe(false);
     expect(searchCommunicationArgsSchema.safeParse({ query: 'x', extra: 1 }).success).toBe(false);
+  });
+  it('read_mail_attachment names one part of one message', () => {
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1', part_id: '1.2', offset: 40_000 }).success).toBe(true);
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1' }).success).toBe(false);
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1', part_id: '../x' }).success).toBe(false);
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1', part_id: '2', offset: -1 }).success).toBe(false);
   });
   it('read_thread requires a thread id', () => {
     expect(readThreadArgsSchema.safeParse({ thread_id: 't1' }).success).toBe(true);
