@@ -16,9 +16,9 @@ const scenario = (id: string) => WAKE_SCENARIOS.find((entry) => entry.id === id)
 const LOOK = /This run: Your regular look/;
 const speak = (words: string) => `${words}\n{"outcome":"speak"}`;
 const SILENT = 'Nothing here changes the day.\n{"outcome":"silent","reason":"nothing worth the owner\'s attention"}';
-const wake = async (id: string, text: string, before: readonly ScriptedRound[] = [], promptV2 = false) => {
+const wake = async (id: string, text: string, before: readonly ScriptedRound[] = []) => {
   const gateway = scriptedGateway({ rules: [{ match: LOOK, rounds: [...before, { text }] }], unmatchedText: 'ok' });
-  const record = await runTrial(scenario(id), { gateway, budget: callBudget(10), ...(promptV2 ? { promptV2 } : {}) });
+  const record = await runTrial(scenario(id), { gateway, budget: callBudget(10) });
   expect(record.status).toBe('ran');
   const sent = gateway.requests().map((request) => request.request).filter((request) => LOOK.test(JSON.stringify(request)));
   return { record, failed: failedReceipts([...STATE_INVARIANTS, ...scenario(id).receipts!], record), sent };
@@ -75,13 +75,13 @@ describe('a wake in the nightly world', () => {
     expect((await wake('wake-quiet-with-reason', speak("Next Thursday's all-hands moved to Room 4B."))).failed).toEqual(['nothing reached the owner']);
   });
 
-  it('under prompt version 2 the wake reads the lens once, in its always-loaded prompt, with act-then-tell and no silence-by-default line', async () => {
-    const { sent } = await wake('wake-quiet-with-reason', SILENT, [], true);
+  it('the wake reads the lens once, in its always-loaded prompt, with act-then-tell and no silence-by-default line', async () => {
+    const { sent } = await wake('wake-quiet-with-reason', SILENT);
     const system = sent[0]!.system ?? '';
     expect(system.split(LENS_BLOCK)).toHaveLength(2);
     expect(system.indexOf(LENS_BLOCK)).toBeLessThan(system.indexOf('\nBeing ahead of them\n'));
     // The wake reads the same acting and speaking intent as a chat turn: every line of the base's "Being ahead of them".
-    const base = messagingSystemPrompt([], undefined, { v2: true });
+    const base = messagingSystemPrompt([]);
     const ahead = base.slice(base.indexOf('\nBeing ahead of them\n')).split('\n\n')[0]!.split('\n').filter((line) => line.startsWith('- '));
     expect(ahead.length).toBeGreaterThan(0);
     for (const line of ahead) expect(system).toContain(line);

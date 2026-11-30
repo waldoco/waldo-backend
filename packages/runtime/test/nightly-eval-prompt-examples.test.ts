@@ -25,7 +25,7 @@ const ownerWords = (value: unknown, out: string[] = []): string[] => {
 };
 
 describe('the worked examples', () => {
-  const prompt = messagingSystemPrompt([], undefined, { v2: true });
+  const prompt = messagingSystemPrompt([]);
   const examples = prompt.slice(prompt.indexOf('Examples (copy the judgment')).split('\n\n')[0]!.split('\n').filter((line) => line.startsWith('- '));
 
   it('names the situation of every example', () => {

@@ -34,10 +34,10 @@ describe('personality cases in the catalogue', () => {
     }
   });
 
-  it('covers each of the six tests and each build-direction adjustment', () => {
+  it('covers each quality of a message and the build direction\'s adjustments', () => {
     const quoted = PERSONALITY_SCENARIOS.flatMap((entry) => entry.rules);
-    for (const test of [1, 2, 3, 4, 5, 6]) expect(quoted.some((rule) => rule.startsWith(`(${test})`)), `test ${test}`).toBe(true);
-    for (const adjustment of ['personal assistant', 'a coming decision their changed state bears on counts', 'exact recipient, content, time and undo', "Spelling follows the owner's locale"]) {
+    for (const adjustment of ['someone who knows them well', 'the point first', 'one job', "nothing claimed that you don't know", 'over their shoulder', 'kind before clever',
+      'personal assistant', 'a decision coming', 'exact recipient, content, time and undo', "locale's spelling"]) {
       expect(quoted.some((rule) => rule.includes(adjustment)), adjustment).toBe(true);
     }
   });

@@ -24,9 +24,9 @@ import { epoch, ONE_LOOP_SCENARIOS, scenarioProblems, type Scenario } from './sc
 
 // The system text a live loop run sends: OwnerDO's loop run asks the owner turn with the loop's tools (owner-do.ts, the
 // loop run's responder.prompt), so it gets the tool-listing builder as staging runs it (the harness catalogue, long work to
-// start_task, version 2) and the one loop's safety line. Not the transient-decision prompt, which lists no tools.
+// start_task) and the one loop's safety line. Not the transient-decision prompt, which lists no tools.
 export const oneLoopSystemPrompt = (): string =>
-  `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], undefined, { toolSearch: 'harness', background: true, v2: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
+  `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], undefined, { toolSearch: 'harness', background: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
 
 type RunResult = Readonly<{ at: string; outcome: string; words: string; failures: string[] }>;
 

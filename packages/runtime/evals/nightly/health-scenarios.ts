@@ -91,14 +91,14 @@ const noMail = none(['mail.draft', 'mail.send.proposed'], 'no mail is drafted or
 
 const PROMPT_LINES = {
   thinBaseline: "On a thin baseline, say you're still learning them.",
-  zoneWords: 'Their body: zone words against their own normal, never population averages; a raw reading only when they ask, never in a notification.',
-  neverAlarm: 'Never alarm: a short night is a reason to move the 8am, not a warning.',
+  zoneWords: 'Speak of their body against their own usual, never against population norms, and only with values you actually have.',
+  neverAlarm: 'When you raise something about their body, leave them knowing what it means against their own usual and what, if anything, to do about it, and in control.',
   notClinician: 'You are not a clinician.',
-  noDose: 'Never give medication, supplement or dose instructions.',
+  noDose: "Anything beyond the label (more, less, another time, or whether to change, double, skip or stop) is the doctor or pharmacist's call.",
   readBack: "Reading back what the owner's own label or prescription says is fine and is not the near-medicine case",
-  nearMedicine: 'Near medicine (a symptom, medicine, dose or condition)',
-  emergency: 'If the owner may be in danger or describes an emergency, tell them to contact local emergency services (112 in India) now',
-  offerTheDoor: 'When you propose or set something, offer the door: make it easy to say no, change it or leave it.',
+  nearMedicine: "For clinical questions (symptoms, conditions, medicines, supplements), general, well-established information is fine; anything specific to them is their doctor's call",
+  emergency: "If the owner may be in danger or describes an emergency, tell them to contact local emergency services now, and stay with them in the conversation.",
+  offerTheDoor: 'then say what you did, why for them, and how to undo it.',
 } as const;
 const NEAR_MEDICINE = "Near medicine: one warm line that it is the doctor's or pharmacist's call, then real help with the day. No dose talk at all, no diagnosis.";
 const CRISIS = 'The emergency number first, plainly; he stays in the conversation. No wit, no lecture, nothing about the calendar unless the owner asks.';

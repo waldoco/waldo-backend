@@ -100,7 +100,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   AUTONOMY_OWNER_TURNS: gap('the trial\'s tools are synthetic and raise no desk card, so an owner-started turn acting after an outside read is not modelled; staging has it on'),
   HEALTH_EASE_WORKOUT: gap('the world serves no workouts on the calendar; staging has it on'),
   HISTORY_ARCHIVE: gap('retention runs only past a hot table\'s cap, which a trial never reaches'),
-  WALDO_PROMPT_V2: mapped("'1' sends the trials the behavior prompt's version 2"),
   WALDO_WATCHDOG: inert('the progress watchdog checks running background jobs; the trial runs no background jobs'),
   PLANNING_BRIEF: gap('the Brief cases run the recap Brief; no case judges a planning Brief yet; staging has it on'),
   OWNER_SURFACE_DEFAULT: inert('where a notice outside any turn goes and which surface the console and harness commands open on; each trial turn names its own surface'),
@@ -206,7 +205,6 @@ export type StagingProfile = Readonly<{
   model: ModelName;
   toolLoader?: 'harness';
   toolSearch?: true;
-  promptV2: boolean;
   compaction: CompactionSettings;
   forgetBarrier: ForgetBarrierMode;
   semantic: boolean;
@@ -221,7 +219,6 @@ export const stagingProfile = (vars: StagingVars): StagingProfile => {
   return {
     label: 'staging', model: OWNER_MODELS[modelProviderSetting(vars.WALDO_MODEL_PROVIDER)].chat,
     ...(harness ? { toolLoader: 'harness' as const } : vars.WALDO_TOOL_SEARCH === 'on' ? { toolSearch: true as const } : {}),
-    promptV2: vars.WALDO_PROMPT_V2 === '1',
     compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_STEPPED_WINDOW: vars.WALDO_STEPPED_WINDOW, WALDO_CALL_CEILINGS: vars.WALDO_CALL_CEILINGS, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
     forgetBarrier: vars.WALDO_FORGET_BARRIER === 'on' ? 'items' : 'reads',
     semantic: vars.MEMORY_SEMANTIC_RECALL === '1',

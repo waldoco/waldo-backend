@@ -12,7 +12,7 @@ describe('the one-loop pack prompt', () => {
     expect(system).toContain('\nWhat the host holds\n');
     expect(system.endsWith(CHAT_SAFETY_INSTRUCTION)).toBe(true);
     expect(system).not.toContain('Tools available in this chat: none.');
-    expect(system.startsWith(messagingSystemPrompt([], undefined, { v2: true }))).toBe(false);
+    expect(system.startsWith(messagingSystemPrompt([]))).toBe(false);
   });
 
   it('carries the loop run\'s tools in its catalogue, phone sync included', () => {
