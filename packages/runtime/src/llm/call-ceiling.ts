@@ -33,6 +33,11 @@ const fittedHistory = (request: LLMRequest, ceiling: number): LLMRequest['messag
   return null;
 };
 
+// What a caller that builds its own input throws when the call came back oversize, so it can send less and try again.
+export class OversizeError extends Error {
+  override readonly name = 'OversizeError';
+}
+
 export const withCallCeiling = (inner: LLMGatewayAdapter): LLMGatewayAdapter => ({
   ...inner,
   complete: async (input) => {

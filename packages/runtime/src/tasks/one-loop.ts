@@ -2,8 +2,9 @@ import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-t
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
-import { deriveContextBudgetChars, MODEL_CONTEXT_SPECS, SANITISE_DESTINATION_POLICIES, type ModelName } from '@waldo/contracts';
-import { fitsPromptBudget } from '../prompt/fit-prompt';
+import { MODEL_CONTEXT_SPECS, type ModelName } from '@waldo/contracts';
+import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
+import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
 import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
@@ -17,10 +18,9 @@ import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 // lease), the owner's own quiet hours (a message held until they end, never dropped), and a loop breaker on timers.
 
 export const INBOX_PAGE = 50;
-// The job-prompt seam (owner-turn) cuts the middle of any job text over half the model's context budget. The run sizes its
-// page under the smallest such cap of any model, so new facts are paged, never cut.
-export const RUN_CONTEXT_CAP = Math.floor(Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as ModelName[])
-  .map(model => deriveContextBudgetChars(model, SANITISE_DESTINATION_POLICIES.internal_context.max_chars))) / 2);
+// The job-prompt seam (owner-turn) cuts the middle of any job text over jobPromptChars. A run sizes its page under that for
+// the model that runs it, so new facts are paged, never cut; a runner that names no model gets the smallest on the roster.
+export const RUN_CONTEXT_CAP = Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as ModelName[]).map(jobPromptChars));
 // A loop run's trace starts with this, and a task the run starts carries that trace as its origin (tasks/brain.ts).
 export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
@@ -28,6 +28,8 @@ export const MIN_TIMER_MS = 5 * 60_000;
 
 export type OneLoopDeps = Readonly<{
   jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
+  // The model the run goes to, which sizes its page of new facts.
+  model?: ModelName;
   now: () => number; zone: () => string; baseline?: () => BaselineTimes;
   // The owner's open loops, whose due times wake runs (loop-jobs.ts syncLoopDueWakes).
   openLoops?: () => readonly DueLoop[];
@@ -110,8 +112,8 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
   let shown = page.facts, text = contextFor(shown);
-  while (shown.length > 0 && !fitsPromptBudget(text, RUN_CONTEXT_CAP)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
-  const cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  const cap = deps.model === undefined ? RUN_CONTEXT_CAP : jobPromptChars(deps.model);
+  while (shown.length > 0 && !fitsPromptBudget(text, cap)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
   const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
   // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
   // the alarm. A fenced run is placed again shortly instead.
@@ -128,8 +130,16 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     throw error;
   };
   let reply: string;
-  try { reply = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); }
-  catch (error) { return failed(error); }
+  // A call over its model's window is tried again on half the page; the facts left out are the next run's.
+  for (;;) {
+    try { reply = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); break; }
+    catch (error) {
+      if (!(error instanceof OversizeError) || shown.length === 0) return failed(error);
+      shown = shown.slice(0, Math.floor(shown.length / 2));
+      text = contextFor(shown);
+    }
+  }
+  const cursor = shown.at(-1)?.id ?? deps.lease.cursor();
   const made = deps.madeLines?.(trace) ?? [];
   const { outcome, words } = readOutcome(reply);
   await applyTimers(deps, outcome.timers, job.id);
