@@ -1,5 +1,5 @@
 import type {NativeHandoffMetadata} from './native-browser-handoff';
-import { triggerTypeSchema, TOOL_PERMISSIONS, browserSessionSchema, browsePageArgsSchema, browseActArgsSchema, type BrowseActArgs, type BrowserSession, type ToolHandler, type BrowsePageArgs, type LLMAttachment, LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
+import { triggerTypeSchema, TOOL_PERMISSIONS, TOOL_SPILL_VIEW_MAX_CHARS, browserSessionSchema, browsePageArgsSchema, browseActArgsSchema, type BrowseActArgs, type BrowserSession, type ToolHandler, type BrowsePageArgs, type LLMAttachment, LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
 import type { BrowserWorker } from '@cloudflare/playwright';
 import type { CloudflareBrowserSdkLoader } from './public-fixture-browser';
 import { cloudflareGeneralBrowser,GeneralBrowserError } from './cloudflare-general-browser';
@@ -37,6 +37,18 @@ export type CommonBrowserConfiguration = Readonly<{
 // for the bounded intent/cleanup metadata added after observation publication.
 export const COMMON_BROWSER_CHECKPOINT_BYTES=128*1024;
 const OBSERVATION_ELEMENT_LIMIT=64;
+// An observation past the dispatcher's inline size is stored whole for read_tool_output; the model is shown every ref it
+// can act on and as much of the page text as the view has room for. The accessibility snapshot stays in the stored copy.
+const SPILL_TEXT_NOTE='The page text is longer than shown here: text_opening is its start. Read the rest from the stored copy with read_tool_output.';
+const observationSpill=(data:unknown)=>{
+ const {text,accessibility_snapshot:_,...rest}=data as {text:string;accessibility_snapshot?:string};
+ if(typeof text!=='string')throw Error('not a browser observation');
+ const shown={...rest,text_chars:text.length,text_opening:'',next:SPILL_TEXT_NOTE};
+ let room=TOOL_SPILL_VIEW_MAX_CHARS-JSON.stringify(shown).length,end=0;
+ for(const char of text){room-=JSON.stringify(char).length-2;if(room<0)break;end+=char.length;}
+ if(end===0&&text.length>0)throw Error('no room for the page text');
+ return {...shown,text_opening:text.slice(0,end)};
+};
 const MODEL_PDF_BYTES=8*1024*1024;
 const encodedCheckpointBytes=(record:BrowserRecord)=>new TextEncoder().encode(JSON.stringify(record)).byteLength;
 export const COMMON_BROWSER_DUE='common_browser_due_v1';
@@ -167,12 +179,12 @@ export function commonBrowserHost(options:Readonly<{
    let binary='';for(const byte of observed.image.bytes)binary+=String.fromCharCode(byte);
    attach({kind:'image',filename:`browser-${observed.observation.revision}.${observed.image.mime_type==='image/png'?'png':'jpg'}`,mime_type:observed.image.mime_type,data_base64:btoa(binary)});
   }
-  return {ok:true as const,data:{...observed.observation,session_handle:record.session.id,text:observed.observation.text.slice(0,8000),elements:observed.observation.elements.slice(0,OBSERVATION_ELEMENT_LIMIT),tabs:observed.observation.tabs.slice(0,8),
+  return {ok:true as const,data:{...observed.observation,session_handle:record.session.id,text:observed.observation.text,elements:observed.observation.elements.slice(0,OBSERVATION_ELEMENT_LIMIT),tabs:observed.observation.tabs.slice(0,8),
    field_values:observed.state.elements.slice(0,OBSERVATION_ELEMENT_LIMIT).flatMap((element,index)=>['input','textarea','select'].includes(element.tag)&&!['password','file','hidden'].includes(element.type)?[{ref:observed.observation.elements[index]!.ref,name:element.name,value:element.value}]:[]),
    ...(observed.image?{}:{text_only:true,image_notice:'The screenshot was over the size limit, so no image of this page is attached. Use its text, accessibility_snapshot and element refs; any attached images are from earlier pages.'}),
    ...(latest.action?.state==='uncertain'||latest.action?.state==='prepared'?{action_outcome:'uncertain'}:{})},source_taint:'external' as const};
  };
- const handler:ToolHandler<BrowsePageArgs,unknown,ToolDispatcherContext>={name:'browse_page',description:'Read a granted public page in the retained task browser. Returns a bounded observation; its screenshot reaches the model as an image. No login, page writes or submit.',schema:browsePageArgsSchema,trigger_allowlist:triggerTypeSchema.options.filter(trigger=>TOOL_PERMISSIONS[trigger].includes('browse_page')),autonomy_gated:false,
+ const handler:ToolHandler<BrowsePageArgs,unknown,ToolDispatcherContext>={name:'browse_page',spill:observationSpill,description:'Read a granted public page in the retained task browser. Returns a bounded observation; its screenshot reaches the model as an image. No login, page writes or submit.',schema:browsePageArgsSchema,trigger_allowlist:triggerTypeSchema.options.filter(trigger=>TOOL_PERMISSIONS[trigger].includes('browse_page')),autonomy_gated:false,
   async handle(args,ctx){sessionEnded=false;
    try{
     await ctx.assertTaskSourceCurrent?.();const grant=await granted();
@@ -213,7 +225,7 @@ export function commonBrowserHost(options:Readonly<{
   const proposalId=await proposer.propose({url:permit.url,action:{selector:elementRef,description:'Send this form',method:'click'},binding,steps:[],request:{url:form.action,method:'POST',fields:[...new Set(form.fields.map(([name])=>name))]},approvalExpiresAt:permit.expiresAt,form:{taskId:grant.taskId,sessionId:record.session.id,permitId:permit.id}});
   return {ok:true as const,data:{session_handle:record.session.id,stopped:'approval_pending',proposal_id:proposalId,answers:form.answers,notice:'Nothing was sent yet. The owner has an approval card with these answers and the form\'s address; end this turn and tell them. Approving sends this form once, from this same page; read the page afterwards to see the result. Any change to the page before they approve makes the card send nothing, so do not act on this page meanwhile.'},source_taint:'external' as const};
  };
- const actionHandler:ToolHandler<BrowseActArgs,unknown,ToolDispatcherContext>={name:'browse_act',description:'Interact with the current Cloudflare public page using observed refs: goto, back, read, inspect, type, click, select, set_checked, scroll. Download observed HTTP GET attachment links into the private owner workspace. File selection, page sends and native submits are unsupported. Unknown outcomes block repeated effects; read evidence before deciding what completed.',schema:browseActArgsSchema,trigger_allowlist:triggerTypeSchema.options.filter(trigger=>TOOL_PERMISSIONS[trigger].includes('browse_act')),autonomy_gated:false,
+ const actionHandler:ToolHandler<BrowseActArgs,unknown,ToolDispatcherContext>={name:'browse_act',spill:observationSpill,description:'Interact with the current Cloudflare public page using observed refs: goto, back, read, inspect, type, click, select, set_checked, scroll. Download observed HTTP GET attachment links into the private owner workspace. File selection, page sends and native submits are unsupported. Unknown outcomes block repeated effects; read evidence before deciding what completed.',schema:browseActArgsSchema,trigger_allowlist:triggerTypeSchema.options.filter(trigger=>TOOL_PERMISSIONS[trigger].includes('browse_act')),autonomy_gated:false,
   async handle(args,ctx){let storageKey:string|undefined,digest:string|undefined;sessionEnded=false;
    try{
     if(options.config.retainInteractions!==true)throw Error('retained interaction capability unavailable');
