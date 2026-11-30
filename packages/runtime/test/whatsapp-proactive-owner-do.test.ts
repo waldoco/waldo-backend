@@ -59,6 +59,7 @@ beforeEach(() => {
       if (wire.stall && body.text?.body === wire.stall.text) { wire.stall.reached(); await wire.stall.until; }
       return Response.json({ messaging_product: 'whatsapp', contacts: [{ input: body.to, wa_id: body.to.replace(/^\+/, '') }], messages: [{ id: `wamid.out.${wire.wamid}` }] });
     }
+    if (/\/rest\/v1\/rpc\/health_night_read$/.test(url)) return Response.json({ night: null });
     wire.other.push(url);
     return new Response('unexpected', { status: 500 });
   });
