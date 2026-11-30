@@ -4,7 +4,7 @@ import {
   appConsentWithdrawV1Schema, appFindingActionV1Schema, appFindingListQueryV1Schema, appFindingListV1Schema, appFindingResultV1Schema,
   appOnboardingActionV1Schema, appOnboardingResultV1Schema, appOnboardingV1Schema, appSetupAnswersFitRevision, appSetupAnswersRequestV1Schema, appSetupAnswersResultAtRevision, appSetupAnswersResultV1Schema,
   type AppSetupAnswersResultV1, appOnboardingQuestionActionV1Schema, appOnboardingQuestionResultV1Schema, appOnboardingSummaryRequestV1Schema,
-  appOnboardingSummaryResultV1Schema, appOnboardingSummaryV1Schema,
+  appOnboardingSummaryResultV1Schema, appOnboardingSummaryV1Schema, appOnboardingFollowUpsV1Schema, appOnboardingWayOutRequestV1Schema, appOnboardingWayOutResultV1Schema,
 } from '../../../contracts/src/app/onboarding';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import type { AppConsentStateV1 } from '../../../contracts/src/app/onboarding';
@@ -14,6 +14,7 @@ import { claimStore } from '../memory/claims';
 import { consentLedger, type ConsentLedger } from '../onboarding/consent-ledger';
 import { findingStore, type FindingStore } from '../onboarding/findings';
 import { firstRun, type FirstRun, type FirstRunHost } from '../onboarding/first-run';
+import { coreSetAnswered } from '../onboarding/core-set';
 import { ONBOARDING_SUMMARY_BUDGET_MS, onboardingSummary, summaryInput, summaryQuestion, type OnboardingSummary } from '../onboarding/summary';
 import { bodyDigest, requestBook, type RequestBook } from '../onboarding/request-book';
 import { loopBook } from './loops';
@@ -22,7 +23,8 @@ import { proactiveSurface, setProactiveSurface } from './proactive-surface';
 
 const CHANNELS_PATH = '/app/v1/onboarding/channels', CHANNEL_LINK_PATH = '/app/v1/onboarding/channel-link', ANSWERS_PATH = '/app/v1/onboarding/answers';
 const SUMMARY_PATH = '/app/v1/onboarding/summary', QUESTIONS_PATH = '/app/v1/onboarding/summary/questions';
-export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
+const FOLLOW_UPS_PATH = '/app/v1/onboarding/follow-ups', WAY_OUT_PATH = '/app/v1/onboarding/follow-ups/way-out';
+export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, FOLLOW_UPS_PATH, WAY_OUT_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
 
 export type AppOnboardingHost = Readonly<{
   firstRun: FirstRun; consent: ConsentLedger; findings: FindingStore; requests: RequestBook;
@@ -47,8 +49,15 @@ export type AppOnboardingHost = Readonly<{
   assertCurrent(): Promise<void>;
   // The onboarding summary and its open questions, and the one model call that writes it (outside any transaction). Absent where
   // this host has no model, and the summary routes are then not found.
-  summary?: Readonly<{ book: OnboardingSummary; write(): Promise<string> }>;
+  // wayOutOpen: the core set is answered, so the way-out may close setup's questions.
+  summary?: Readonly<{ book: OnboardingSummary; write(): Promise<string>; wayOutOpen(): boolean }>;
+  // An answer to a core item, or to one of Waldo's follow-ups, landed: Waldo thinks about it in the background
+  // (onboarding/follow-ups.ts). Nothing waits on it.
+  followUps?(): void;
 }>;
+// The answers that are core items (onboarding/core-set.ts): the goal, what they want help with, their work rhythm, their
+// training and what breaks a day.
+const CORE_ANSWERS = ['goal', 'matters', 'day', 'train', 'slips'] as const;
 
 // The two grants the first run reads from the health plane, by source and purpose. Only the fields it decides on are read, so a
 // source the health plane learns later never makes the step unreadable.
@@ -89,6 +98,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
       return answer(appOnboardingChannelsV1Schema.parse({ surface: host.proactiveSurface(), channels } satisfies AppOnboardingChannelsV1));
     }
     if (path === SUMMARY_PATH && !url.search) return host.summary ? answer(appOnboardingSummaryV1Schema.parse(host.summary.book.view())) : problem('not_found');
+    if (path === FOLLOW_UPS_PATH && !url.search) return host.summary ? answer(appOnboardingFollowUpsV1Schema.parse({ follow_ups: host.summary.book.pending(), way_out: host.summary.wayOutOpen() })) : problem('not_found');
     if (path === '/app/v1/consents' && !url.search) return answer(appConsentListV1Schema.parse(appConsentListAtRevision(host.consent.list(), appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'onboarding'))));
     if (path === '/app/v1/findings') {
       if ([...url.searchParams.keys()].some(key => url.searchParams.getAll(key).length !== 1)) return problem('invalid_request');
@@ -99,8 +109,8 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     }
     return path.startsWith('/app/v1/') && APP_ONBOARDING_PATHS.includes(path) ? reply({ error: 'method_not_allowed' }, 405) : problem('not_found');
   }
-  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
-  if ((path === SUMMARY_PATH || path === QUESTIONS_PATH) && !host.summary) return problem('not_found');
+  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, WAY_OUT_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
+  if ((path === SUMMARY_PATH || path === QUESTIONS_PATH || path === WAY_OUT_PATH) && !host.summary) return problem('not_found');
   // A result is recorded whole and answered at the revision the asking build reads, so a replay suits whichever build asks. A
   // build below the setup answers' revision keeps the cap and the fields it always had.
   const revision = appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'onboarding');
@@ -123,6 +133,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     : path === ANSWERS_PATH ? appSetupAnswersRequestV1Schema.safeParse(raw)
     : path === SUMMARY_PATH ? appOnboardingSummaryRequestV1Schema.safeParse(raw)
     : path === QUESTIONS_PATH ? appOnboardingQuestionActionV1Schema.safeParse(raw)
+    : path === WAY_OUT_PATH ? appOnboardingWayOutRequestV1Schema.safeParse(raw)
     : path === '/app/v1/consents' ? appConsentGrantV1Schema.safeParse(raw)
     : path === '/app/v1/consents/withdraw' ? appConsentWithdrawV1Schema.safeParse(raw)
     : appFindingActionV1Schema.safeParse(raw);
@@ -139,7 +150,8 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const action = appOnboardingActionV1Schema.parse(body);
     const error = await host.firstRun.act(action);
     if (error) return problem(error);
-    if (action.action === 'complete') host.setupDone?.(true);
+    // Finishing onboarding closes setup's questions: what is still open is left for later, as open loops.
+    if (action.action === 'complete') { if (host.summary) host.transaction(() => host.summary!.book.close()); host.setupDone?.(true); }
     if (action.action === 'agreements.accept') host.lookupChanged?.();
     return record(appOnboardingResultV1Schema.parse({ request_id: action.request_id, onboarding: await host.firstRun.view(), replayed: false }));
   }
@@ -149,12 +161,18 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const answers = appSetupAnswersRequestV1Schema.parse(body);
     const held = host.transaction(() => host.firstRun.saveAnswers(answers));
     host.setupDone?.();
+    if (CORE_ANSWERS.some(answer => answers[answer] != null)) host.followUps?.();
     return record(appSetupAnswersResultV1Schema.parse({ request_id: answers.request_id, held, replayed: false }));
   }
-  if (path === SUMMARY_PATH || path === QUESTIONS_PATH) {
+  if (path === SUMMARY_PATH || path === QUESTIONS_PATH || path === WAY_OUT_PATH) {
     // What the owner said and what Waldo read of them: nothing is written before the agreements, as with the answers.
     if (!host.consent.stepsOpen()) return problem('agreements_required');
     const summary = host.summary!;
+    if (path === WAY_OUT_PATH) {
+      if (!summary.wayOutOpen()) return problem('not_started');
+      const deferred = host.transaction(() => summary.book.close());
+      return record(appOnboardingWayOutResultV1Schema.parse({ request_id: body.request_id, deferred, replayed: false }));
+    }
     if (path === SUMMARY_PATH) {
       if (!summary.book.room()) return problem('unavailable');
       // The model call runs outside any transaction; only what passes the hard lines is written.
@@ -166,8 +184,8 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const outcome = host.transaction(() => action.action === 'answer' ? summary.book.answer(action.question_id, action.text) : summary.book.defer(action.question_id));
     if (outcome === 'not_found') return problem('not_found');
     if (outcome === 'decided') return problem('completed');
-    // An answer is a setup answer: the first build reads it with the others.
-    if (outcome === 'answered') host.setupDone?.();
+    // An answer is a setup answer: the first build reads it with the others. One to a follow-up may earn the next.
+    if (outcome === 'answered') { host.setupDone?.(); if (summary.book.itemOf(action.question_id) !== null) host.followUps?.(); }
     return record(appOnboardingQuestionResultV1Schema.parse({ request_id: action.request_id, question_id: action.question_id, outcome, replayed: false }));
   }
   if (path === '/app/v1/consents') {
@@ -231,6 +249,7 @@ export type OwnerOnboardingDeps = Readonly<{
   summarise?(input: string, signal: AbortSignal): Promise<string>;
   loops?: Pick<ReturnType<typeof loopBook>, 'open'>;
   healthMemory?(): boolean;
+  followUps?(): void;
 }>;
 // Quiet hours run from this time until the Brief, so nothing but the Brief opens the owner's morning.
 export const FIRST_RUN_QUIET_FROM = '22:00';
@@ -281,6 +300,7 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
   // The call is bounded here, whoever wires it: past the budget the route answers unavailable and the owner's lane moves on.
   const summaryHost = (summarise: (input: string, signal: AbortSignal) => Promise<string>, loops: Pick<ReturnType<typeof loopBook>, 'open'>) => ({
     book: onboardingSummary(sql, { now, newId: () => crypto.randomUUID().replaceAll('-', ''), transaction, claims, loops }),
+    wayOutOpen: () => coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null),
     write: async () => {
       const abort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -313,6 +333,6 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
   return {
     firstRun: firstRun(sql, consent, claims, firstRunHost, now), consent, findings, requests: requestBook(sql, now), chat: deps.chat, signedInRecently: deps.signedInRecently, ...(deps.setupDone ? { setupDone: deps.setupDone } : {}), ...(deps.lookupChanged ? { lookupChanged: deps.lookupChanged } : {}), proactiveSurface: firstRunHost.proactiveSurface, now, transaction,
     assertCurrent: deps.assertCurrent, forgetFinding, withdrawLookup,
-    ...(deps.summarise && deps.loops ? { summary: summaryHost(deps.summarise, deps.loops) } : {}),
+    ...(deps.summarise && deps.loops ? { summary: summaryHost(deps.summarise, deps.loops) } : {}), ...(deps.followUps ? { followUps: deps.followUps } : {}),
   };
 };

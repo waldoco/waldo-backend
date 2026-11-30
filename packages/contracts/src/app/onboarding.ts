@@ -335,9 +335,33 @@ export const appOnboardingQuestionActionV1Schema = z.discriminatedUnion('action'
 ]);
 export const appOnboardingQuestionResultV1Schema = z.strictObject({ request_id: requestId, question_id: appOnboardingQuestionIdV1Schema, outcome: z.enum(['answered', 'deferred']), replayed: z.boolean() });
 
+// Onboarding revision 6 (`onboarding=6`): Waldo's follow-ups. The app asks the core set in its fixed order (goal first, then
+// what they want help with, their work rhythm, their training, what breaks a day). After each answer Waldo thinks in the
+// background, and a narrowing follow-up inside that item slots in when it is ready, at most two per item; nothing waits on it.
+// GET follow-ups lists the ones still open, oldest first per item in core order. Each is one line in Waldo's voice that shows it
+// understood the answer and asks the next thing; it is never pre-filled and never carries a number about the owner's body.
+// basis says what it drew on beyond the owner's answers. It is answered or left for later on the summary's questions route by
+// its id. way_out is true once the core set is answered: the way-out then turns every open question (follow-ups and the
+// summary's) into an open loop Waldo raises in normal use, as finishing onboarding does; it answers not_started before that.
+// These are new paths: a build that does not call them is unchanged.
+export const APP_ONBOARDING_FOLLOW_UPS_REVISION_V1 = 6;
+export const APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1 = 2;
+export const appOnboardingCoreItemV1Schema = z.enum(['goal', 'help', 'rhythm', 'training', 'breaks']);
+export const appOnboardingFollowUpBasisV1Schema = z.enum(['answers', 'mail', 'calendar', 'health']);
+export const appOnboardingFollowUpV1Schema = z.strictObject({
+  id: appOnboardingQuestionIdV1Schema, item: appOnboardingCoreItemV1Schema, text: z.string().min(1).max(APP_ONBOARDING_QUESTION_MAX_CHARS_V1),
+  basis: appOnboardingFollowUpBasisV1Schema, written_at: z.int().nonnegative(),
+});
+export const appOnboardingFollowUpsV1Schema = z.strictObject({
+  follow_ups: z.array(appOnboardingFollowUpV1Schema).max(appOnboardingCoreItemV1Schema.options.length * APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1),
+  way_out: z.boolean(),
+});
+export const appOnboardingWayOutRequestV1Schema = z.strictObject({ request_id: requestId });
+export const appOnboardingWayOutResultV1Schema = z.strictObject({ request_id: requestId, deferred: count, replayed: z.boolean() });
+
 // channel.linked marks the channel step done once the owner directory shows that provider linked, as health.connected does for health.
 // A client acts on `error` only. stale_version: the grant named a copy that is no longer current. agreements_required: a step
-// that needs the accepted agreements came first (the summary routes too). not_started: the run must be started first. not_connected: health.connected
+// that needs the accepted agreements came first (the summary routes too). not_started: the run must be started first, or (the way-out) the core set is not answered yet. not_connected: health.connected
 // found no live health consent, or channel.linked found the provider not linked. not_offered: this server cannot link that chat
 // channel, or does not offer the look-up, or holds the agreements back. agreements_required also answers a look-up grant made before the privacy notice. completed: the run is finished and changes go through the controls, or an open question from the summary was already answered or left for later. not_found: also the summary routes where this server cannot write one (hide the step). unavailable: also a summary the model could not write now, or the day's few are spent (retry later, or skip the step). request_reused: a
 // request_id came back with a different body. not_found: no such finding. step_up_required (403): a link code needs a sign-in
@@ -355,6 +379,8 @@ export const appOnboardingRoutesV1 = [
   { method: 'GET', path: '/app/v1/onboarding/summary', response: appOnboardingSummaryV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/onboarding/summary', request: appOnboardingSummaryRequestV1Schema, response: appOnboardingSummaryResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/summary/questions', request: appOnboardingQuestionActionV1Schema, response: appOnboardingQuestionResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
+  { method: 'GET', path: '/app/v1/onboarding/follow-ups', response: appOnboardingFollowUpsV1Schema, authenticated: true, success_status: 200 },
+  { method: 'POST', path: '/app/v1/onboarding/follow-ups/way-out', request: appOnboardingWayOutRequestV1Schema, response: appOnboardingWayOutResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/channel-link', request: appChannelLinkRequestV1Schema, response: appChannelLinkCodeV1Schema, authenticated: true, success_status: 200, max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'GET', path: '/app/v1/consents', response: appConsentListV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/consents', request: appConsentGrantV1Schema, response: appConsentChangeV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
@@ -382,3 +408,6 @@ export type AppSetupAnswersResultV1 = z.infer<typeof appSetupAnswersResultV1Sche
 export type AppSetupGoalV1 = z.infer<typeof appSetupGoalV1Schema>;
 export type AppOnboardingSummaryV1 = z.infer<typeof appOnboardingSummaryV1Schema>;
 export type AppOnboardingQuestionActionV1 = z.infer<typeof appOnboardingQuestionActionV1Schema>;
+export type AppOnboardingCoreItemV1 = z.infer<typeof appOnboardingCoreItemV1Schema>;
+export type AppOnboardingFollowUpV1 = z.infer<typeof appOnboardingFollowUpV1Schema>;
+export type AppOnboardingFollowUpsV1 = z.infer<typeof appOnboardingFollowUpsV1Schema>;

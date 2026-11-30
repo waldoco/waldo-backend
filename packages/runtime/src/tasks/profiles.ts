@@ -27,6 +27,9 @@ export const CONSTELLATION_JOIN_ORIGIN = `${MACHINE_ORIGIN}constellation_join`;
 export const MEMORY_PASS_ORIGIN = `${MACHINE_ORIGIN}memory_pass`;
 // And the night's read of mail and calendar (memory/memory-sources.ts): the facts are in its brief at each attempt.
 export const MEMORY_SOURCES_ORIGIN = `${MACHINE_ORIGIN}memory_sources`;
+// Waldo's onboarding follow-ups (onboarding/follow-ups.ts): the setup answers are in its brief at each attempt, and it reads
+// the owner's mail, calendar, health and memory with the machine reader's private reads, with no way out.
+export const SETUP_FOLLOW_UPS_ORIGIN = `${MACHINE_ORIGIN}setup_follow_ups`;
 // The browser host serves one active run scope per owner, so these run in the brain's serial lane under the job's scope.
 export const BROWSER_TOOLS: ReadonlySet<ToolName> = new Set(['browse_page', 'browse_act']);
 

@@ -13,11 +13,11 @@ import { consentLedger, CURRENT_CONSENT_VERSION } from '../src/onboarding/consen
 import { findingStore } from '../src/onboarding/findings';
 import { recordSignupName } from '../src/onboarding/first-run';
 import { episodeIndex } from '../src/channels/episodes';
-import { ONBOARDING_SUMMARY_BUDGET_MS } from '../src/onboarding/summary';
+import { ONBOARDING_SUMMARY_BUDGET_MS, onboardingSummary } from '../src/onboarding/summary';
 
 let sequence = 0;
 type Calls = { acts: unknown[]; admitted: string[]; rpc: number; hidden: (readonly string[])[] };
-type Fakes = Partial<Pick<OwnerOnboardingDeps, 'rpc' | 'act' | 'admit' | 'chat' | 'assertCurrent' | 'hideText' | 'stopLookup' | 'lookupOffered' | 'agreementsOffered' | 'now' | 'signedInRecently' | 'summarise' | 'loops' | 'healthMemory' | 'setupDone'>>;
+type Fakes = Partial<Pick<OwnerOnboardingDeps, 'rpc' | 'act' | 'admit' | 'chat' | 'assertCurrent' | 'hideText' | 'stopLookup' | 'lookupOffered' | 'agreementsOffered' | 'now' | 'signedInRecently' | 'summarise' | 'loops' | 'healthMemory' | 'setupDone' | 'goal' | 'followUps'>>;
 const NO_CHAT: ChatChannels = { offered: async () => false, linked: async () => 'unknown', issue: async () => null };
 const owner = <T>(fn: (o: { storage: DurableObjectStorage; calls: Calls; send(path: string, body?: unknown, method?: string, contract?: string): Promise<Response>; act(body: Record<string, unknown>): Promise<Response> }) => Promise<T>, fakes: Fakes = {}) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`app-onboarding-${sequence++}`)), async (_instance, state) => {
@@ -31,6 +31,7 @@ const owner = <T>(fn: (o: { storage: DurableObjectStorage; calls: Calls; send(pa
       act: fakes.act ?? (async action => { calls.acts.push(action); if (action.action === 'timezone.set') state.storage.kv.put('timezone_confirmed', true); return true; }),
       admit: fakes.admit ?? (async client => { calls.admitted.push(client); return true; }),
       ...(fakes.summarise ? { summarise: fakes.summarise } : {}), ...(fakes.loops ? { loops: fakes.loops } : {}), ...(fakes.healthMemory ? { healthMemory: fakes.healthMemory } : {}), ...(fakes.setupDone ? { setupDone: fakes.setupDone } : {}),
+      ...(fakes.goal ? { goal: fakes.goal } : {}), ...(fakes.followUps ? { followUps: fakes.followUps } : {}),
     };
     const send = (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', contract?: string) =>
       appOnboardingRequest(new Request(`https://telegram-owner${path}`, { method, headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(contract ? { [APP_CONTRACT_HEADER]: contract } : {}) },
@@ -987,5 +988,61 @@ describe('onboarding summary routes', () => {
       expect(aborted).toBe(true);
       expect(await (await send('/app/v1/onboarding/summary')).json()).toMatchObject({ state: 'none' });
     }, { summarise: (_input, signal) => new Promise(() => { signal.addEventListener('abort', () => { aborted = true; }); }), loops: { open: () => { throw new Error('unused'); } } });
+  });
+});
+
+describe('onboarding follow-ups (revision 6)', () => {
+  const summarise = async () => JSON.stringify({ summary: 'You keep mornings for focus.', questions: [{ text: 'Who do you plan your week with?' }] });
+  const goalFake = () => {
+    let held: string | null = null;
+    return { set: (goal: { own_words: string } | null) => { held = goal?.own_words ?? null; }, held: () => held !== null, line: () => held };
+  };
+
+  it('a core answer asks for one background refresh, whatever else the request carries; an answer outside the core set asks for none', async () => {
+    let refreshed = 0;
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' });
+      await act(agree);
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-1', name: 'Asha' });
+      expect(refreshed).toBe(0);
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-2', day: { shape: 'focus', own_words: 'Mornings are for deep work' }, slips: { picked: ['replies'], own_words: '' } });
+      expect(refreshed).toBe(1);
+      // A replayed request is the same answer: nothing more to think about.
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-2', day: { shape: 'focus', own_words: 'Mornings are for deep work' }, slips: { picked: ['replies'], own_words: '' } });
+      expect(refreshed).toBe(1);
+    }, { summarise, loops: { open: () => ({ id: 'l1' }) as never }, followUps: () => { refreshed += 1; } });
+  });
+
+  it('lists Waldo\'s open follow-ups, answers one on the questions route, and the way-out opens only once the core set is answered', async () => {
+    const opened: string[] = [];
+    let refreshed = 0;
+    await owner(async ({ storage, send, act }) => {
+      await act({ action: 'start' });
+      await act(agree);
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toEqual({ follow_ups: [], way_out: false });
+      expect(await (await send('/app/v1/onboarding/follow-ups/way-out', { request_id: 'way-out-0001' })).json()).toEqual({ error: 'not_started' });
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-1', day: { shape: 'focus', own_words: 'Mornings are for deep work' } }, 'POST', 'onboarding=5');
+      const claims = claimStore(storage.sql, work => storage.transactionSync(work));
+      let ids = 0;
+      const book = onboardingSummary(storage.sql, { now: () => 5_000, newId: () => `followup${ids++}`, transaction: work => storage.transactionSync(work), claims, loops: { open: () => ({ id: 'l0' }) as never } });
+      storage.transactionSync(() => book.propose([{ item: 'rhythm', text: 'Deep work in the mornings — do meetings ever land there?', basis: 'answers' }], () => false));
+      const listed = await (await send('/app/v1/onboarding/follow-ups')).json() as { follow_ups: { id: string; item: string; text: string; basis: string }[]; way_out: boolean };
+      expect(listed).toMatchObject({ way_out: false, follow_ups: [{ item: 'rhythm', text: 'Deep work in the mornings — do meetings ever land there?', basis: 'answers' }] });
+      const answered = await send('/app/v1/onboarding/summary/questions', { request_id: 'follow-answer-1', question_id: listed.follow_ups[0]!.id, action: 'answer', text: 'Sometimes on Mondays.' });
+      expect(await answered.json()).toMatchObject({ outcome: 'answered' });
+      expect(refreshed).toBe(2);
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toEqual({ follow_ups: [], way_out: false });
+      // The rest of the core set: the goal, what they want help with and what breaks a day.
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-2', goal: { own_words: 'Ship the book', by: null }, matters: { picked: ['schedule'], own_words: '' }, slips: { picked: ['replies'], own_words: '' } }, 'POST', 'onboarding=5');
+      storage.transactionSync(() => book.propose([{ item: 'breaks', text: 'Replies slip — is it mail or chat that piles up?', basis: 'answers' }], () => false));
+      expect(await (await send('/app/v1/onboarding/summary', { request_id: 'summary-0001' })).json()).toMatchObject({ replayed: false });
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toMatchObject({ way_out: true });
+      const out = await send('/app/v1/onboarding/follow-ups/way-out', { request_id: 'way-out-0002' });
+      expect(await out.json()).toEqual({ request_id: 'way-out-0002', deferred: 2, replayed: false });
+      expect(opened).toEqual([expect.stringContaining('Who do you plan your week with?'), expect.stringContaining('Replies slip — is it mail or chat that piles up?')]);
+      expect(opened.every(title => title.includes('Waldo\'s question from setup (not the owner\'s words)'))).toBe(true);
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toEqual({ follow_ups: [], way_out: true });
+      expect(await (await send('/app/v1/onboarding/follow-ups/way-out', { request_id: 'way-out-0002' })).json()).toMatchObject({ deferred: 2, replayed: true });
+    }, { summarise, goal: goalFake() as never, followUps: () => { refreshed += 1; }, loops: { open: (args: { title: string }) => { opened.push(args.title); return { id: `l${opened.length}` } as never; } } });
   });
 });

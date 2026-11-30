@@ -53,7 +53,9 @@ describe('sync contract and version handshake', () => {
     expect(handshake.update_recommended).toBe(true);
   });
   it('a current app is told nothing changed; an unknown contract name is kept; a bad header reads every contract at 1', () => {
-    const current = appSyncHandshake('health=15,chat=11,approvals=9,auth=2,autonomy=1,controls=27,onboarding=5,activity=1,cards=1,sync=1,screens=1,future=3', T);
+    const current = appSyncHandshake('health=15,chat=11,approvals=9,auth=2,autonomy=1,controls=27,onboarding=6,activity=1,cards=1,sync=1,screens=1,future=3', T);
+    // A build on onboarding 5 is behind by the follow-ups, and told what they are.
+    expect(appSyncHandshake('onboarding=5', T).contracts.find(c => c.contract === 'onboarding')!.changes).toEqual([{ revision: 6, summary: expect.stringContaining('follow-ups') }]);
     expect(current.update_recommended).toBe(false);
     expect(current.contracts.find(c => c.contract === 'future')!.state).toBe('unknown_to_server');
     expect(current.contracts.every(c => c.contract === 'future' || c.state === 'current')).toBe(true);

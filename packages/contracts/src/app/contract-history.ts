@@ -6,7 +6,7 @@ import { APP_CARDS_CONTRACT_REVISION } from './cards';
 import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_HEALTH_CHART_REVISION } from './core';
 import { HEALTH_PASSIVE_LOAD_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION } from './controls';
-import { APP_ONBOARDING_SETUP_GOAL_REVISION_V1 } from './onboarding';
+import { APP_ONBOARDING_FOLLOW_UPS_REVISION_V1 } from './onboarding';
 import { APP_SCREENS_CONTRACT_REVISION } from './screens';
 import { appContractHeaderV1Schema } from './core';
 import type { AppContractStandingV1, AppSyncHandshakeV1 } from './sync';
@@ -18,7 +18,7 @@ import { APP_SYNC_CONTRACT_REVISION } from './sync';
 export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
   health: HEALTH_PASSIVE_LOAD_REVISION_V1, chat: APP_CHAT_HEALTH_CHART_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
-  controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_SETUP_GOAL_REVISION_V1,
+  controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_FOLLOW_UPS_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
 };
 
@@ -47,6 +47,13 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     9: 'A thread carries the cards its background tasks wait on.',
     10: 'A free-window offer carries a free_window part.',
     11: 'A chart of the owner\'s own readings is a chart_series part, drawn from live points.',
+  },
+  onboarding: {
+    2: 'The rest of the setup conversation: what the owner wants a hand with, their spots, what to protect, how far Waldo goes, their season and what goes first when they run low.',
+    3: 'Each listed consent carries the copy version the server requires now.',
+    4: 'The owner\'s training: training as a matter, its spots, and when they train.',
+    5: 'The goal: what the owner is working toward, in their own words, and by when.',
+    6: 'Waldo\'s follow-ups inside each core item, and a way out that leaves the rest for later.',
   },
 });
 

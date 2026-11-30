@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { claimStore } from '../src/memory/claims';
 import { loopBook, openLoopsPrompt } from '../src/channels/loops';
 import { isSetupRef } from '../src/onboarding/first-run';
-import { ONBOARDING_SUMMARIES_PER_DAY, onboardingSummary, setupJoinContext, setupText, summaryInput, summaryQuestion, SUMMARY_SCHEMA } from '../src/onboarding/summary';
+import { chargeSetupSummary, onboardingSummary, SETUP_SPEND_USD, setupJoinContext, setupText, summaryInput, summaryQuestion, SUMMARY_SCHEMA } from '../src/onboarding/summary';
 import { holdTopic } from './helpers/pending-topic';
 import { openAIStrictParameters } from '../src/llm/strict-schema';
 
@@ -71,7 +71,7 @@ describe('onboarding summary', () => {
     });
   });
 
-  it('drops a question carrying a reading or too long, refuses a summary carrying one, and bounds the day\'s writes', async () => {
+  it('drops a question carrying a reading or too long, refuses a summary carrying one, and bounds setup\'s spend', async () => {
     await withSql(async (sql, transaction) => {
       let n = 0;
       const book = onboardingSummary(sql, { now: () => T0, newId: () => `abcdefgh${n++}`, transaction, claims: claimStore(sql, transaction), loops: loopBook(sql, { newId: () => 'loop1', now: () => T0 }) });
@@ -80,7 +80,15 @@ describe('onboarding summary', () => {
       expect(transaction(() => book.write('not json'))).toBe('refused');
       expect(transaction(() => book.write(reply('You keep mornings for training.', 'Is your resting heart rate usually 60 bpm?', 'x'.repeat(161), 'Who do you plan your week with?', 'a', 'b', 'c', 'd', 'e')))).toBe('written');
       expect(book.view().questions.map((question) => question.text)).toEqual(['Who do you plan your week with?', 'a', 'b', 'c', 'd']);
-      for (let write = 1; write < ONBOARDING_SUMMARIES_PER_DAY; write += 1) expect(book.room()).toBe(true), transaction(() => book.write(reply('Again.')));
+      // Writes are not counted: what setup's calls billed is, against the setup budget.
+      for (let write = 1; write < 8; write += 1) transaction(() => book.write(reply('Again.')));
+      expect(book.room()).toBe(true);
+      transaction(() => book.charge(SETUP_SPEND_USD - 0.01));
+      expect(book.room()).toBe(true);
+      // A summary call's billed cost reaches the same total from the owner object's log; other traces charge nothing.
+      chargeSetupSummary(sql, 'loop_123', 1);
+      expect(book.room()).toBe(true);
+      chargeSetupSummary(sql, 'onboarding-summary:123', 0.02);
       expect(book.room()).toBe(false);
     });
   });

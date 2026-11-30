@@ -8,6 +8,7 @@ import {
   appSetupAnswersRequestV1Schema, appSetupAnswersResultV1Schema, appSetupAnswersFitRevision, appSetupAnswersResultAtRevision, appSetupSpotV1Schema,
   APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1, APP_ONBOARDING_SETUP_TRAINING_REVISION_V1, APP_ONBOARDING_SETUP_GOAL_REVISION_V1, APP_SETUP_TRAINING_SPOTS_V1,
   appOnboardingSummaryV1Schema, appOnboardingSummaryRequestV1Schema, appOnboardingSummaryResultV1Schema, appOnboardingQuestionActionV1Schema, appOnboardingQuestionResultV1Schema,
+  appOnboardingFollowUpsV1Schema, appOnboardingWayOutRequestV1Schema, appOnboardingWayOutResultV1Schema,
   APP_ONBOARDING_SUMMARY_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTION_ANSWER_MAX_CHARS_V1, APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1, APP_ONBOARDING_CONSENT_VERSION_REVISION_V1, appConsentListAtRevision,
 } from './onboarding';
 import { appJsonWireBytes } from './core';
@@ -479,5 +480,23 @@ describe('the summary before the last onboarding step, with open questions', () 
     expect(routes.map(route => `${route.method} ${route.path}`)).toEqual(['GET /app/v1/onboarding/summary', 'POST /app/v1/onboarding/summary', 'POST /app/v1/onboarding/summary/questions']);
     expect(routes.every(route => route.authenticated)).toBe(true);
     expect(routes.filter(route => route.method === 'POST').every(route => 'idempotency_field' in route && route.idempotency_field === 'request_id')).toBe(true);
+  });
+});
+
+describe('onboarding follow-ups, revision 6', () => {
+  const followUp = { id: 'oq_abcdefgh1', item: 'rhythm', text: 'Deep work in the mornings — do meetings ever land there?', basis: 'answers', written_at: 1 };
+  it('lists open follow-ups by core item with what they drew on, and whether the way-out is open', () => {
+    accepted(appOnboardingFollowUpsV1Schema, [{ follow_ups: [], way_out: false }, { follow_ups: [followUp, { ...followUp, id: 'oq_abcdefgh2', item: 'breaks', basis: 'mail' }], way_out: true }]);
+    rejected(appOnboardingFollowUpsV1Schema, [
+      { follow_ups: [{ ...followUp, item: 'season' }], way_out: true }, { follow_ups: [{ ...followUp, basis: 'web' }], way_out: true },
+      { follow_ups: [{ ...followUp, text: 'x'.repeat(APP_ONBOARDING_QUESTION_MAX_CHARS_V1 + 1) }], way_out: true }, { follow_ups: [{ ...followUp, state: 'open' }], way_out: true },
+      { follow_ups: Array.from({ length: 11 }, (_, i) => ({ ...followUp, id: `oq_abcdefgh${i}0` })), way_out: true }, { follow_ups: [] },
+    ]);
+  });
+  it('the way-out takes a request id and answers how many questions it left for later', () => {
+    accepted(appOnboardingWayOutRequestV1Schema, [{ request_id: 'way-out-0001' }]);
+    rejected(appOnboardingWayOutRequestV1Schema, [{}, { request_id: 'short' }, { request_id: 'way-out-0001', all: true }]);
+    accepted(appOnboardingWayOutResultV1Schema, [{ request_id: 'way-out-0001', deferred: 3, replayed: false }]);
+    rejected(appOnboardingWayOutResultV1Schema, [{ request_id: 'way-out-0001', deferred: -1, replayed: false }]);
   });
 });

@@ -76,6 +76,11 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       const at = host.now();
       told().recordOwner({ id: `card-edit:${approvalId}:${at}`, at, surface: 'app', kind: 'edit', text: `Asked to change the card: ${summary}` });
     },
+    // Waldo wrote follow-ups to the owner's setup answers (onboarding/follow-ups.ts): an open app re-reads them on an activity
+    // sync (docs/app/REBUILD_APP_BRIEF.md 6b); the sync carries no content.
+    followUpsReady(): void {
+      host.ctx.waitUntil(requestSync(['activity']).catch(() => undefined));
+    },
     // B's trigger: the first loop run after every onboarding source ended has finished. The first successful take is the only
     // one that announces the report (constellation_first: once ever, by the snapshot's slot and the outbox record's fixed id).
     async takeFirstReport(claims: Parameters<ReturnType<typeof firstReport>['take']>[0]): Promise<boolean> {

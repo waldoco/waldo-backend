@@ -1,5 +1,6 @@
 import {
-  APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_SUMMARY_MAX_CHARS_V1, type AppOnboardingSummaryV1,
+  APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1, APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_SUMMARY_MAX_CHARS_V1,
+  appOnboardingCoreItemV1Schema, type AppOnboardingCoreItemV1, type AppOnboardingFollowUpsV1, type AppOnboardingFollowUpV1, type AppOnboardingSummaryV1,
 } from '../../../contracts/src/app/onboarding';
 import type { loopBook } from '../channels/loops';
 import { fence, type ClaimStore } from '../memory/claims';
@@ -12,10 +13,11 @@ import { isSetupRef, QUESTION_REF_PREFIX } from './first-run';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 type Question = AppOnboardingSummaryV1['questions'][number];
-type Row = Readonly<{ written_at: number; summary: string; questions_json: string; day: string; writes: number }>;
+type Row = Readonly<{ written_at: number; summary: string; questions_json: string; day: string; writes: number; follow_ups_json: string; loops_json: string; spent_usd: number; closed_at: number | null }>;
 
-// Each summary is one model call the owner's app asks for; this bounds what one owner's setup can spend in a day.
-export const ONBOARDING_SUMMARIES_PER_DAY = 5;
+// What setup's own model work may spend in all: the summary calls and the follow-up workers, measured, never estimated. It is
+// a backstop well under the monthly hard stop (MONTHLY_HARD_STOP_USD, 50 USD); Waldo judges when it has enough before it.
+export const SETUP_SPEND_USD = 5;
 // One summary call answers within this, or the route answers unavailable.
 export const ONBOARDING_SUMMARY_BUDGET_MS = 60_000;
 
@@ -87,42 +89,119 @@ export const summaryInput = (deps: Readonly<{ claims: ClaimStore; healthMemory()
   ].join('\n\n');
 };
 
-// The text of an open question from the latest summary, for showing beside the owner's answer to it; null when there is none.
+// The ledger of setup's open questions is this book: the summary's questions and Waldo's follow-ups inside each core item.
+// One row. Before any summary is written the row holds an empty summary, which reads as none.
+const FOLLOW_UP_JOB_ORIGIN = 'machine:setup_follow_ups';
+const SELECT = 'SELECT written_at, summary, questions_json, day, writes, follow_ups_json, loops_json, spent_usd, closed_at FROM onboarding_summary WHERE id = 1';
+export type FollowUp = AppOnboardingFollowUpV1 & Readonly<{ state: 'open' | 'answered' | 'deferred' }>;
+export type FollowUpProposal = Readonly<{ item: AppOnboardingCoreItemV1; text: string; basis: AppOnboardingFollowUpV1['basis'] }>;
+const ensure = (sql: Sql) => {
+  sql.exec(`CREATE TABLE IF NOT EXISTS onboarding_summary (
+    id INTEGER PRIMARY KEY CHECK (id = 1), written_at INTEGER NOT NULL, summary TEXT NOT NULL, questions_json TEXT NOT NULL, day TEXT NOT NULL, writes INTEGER NOT NULL)`);
+  const columns = new Set(sql.exec<{ name: string }>('PRAGMA table_info(onboarding_summary)').toArray().map((column) => column.name));
+  for (const [name, type] of [['follow_ups_json', "TEXT NOT NULL DEFAULT '[]'"], ['loops_json', "TEXT NOT NULL DEFAULT '{}'"], ['spent_usd', 'REAL NOT NULL DEFAULT 0'], ['closed_at', 'INTEGER']] as const) {
+    if (!columns.has(name)) sql.exec(`ALTER TABLE onboarding_summary ADD COLUMN ${name} ${type}`);
+  }
+};
+const hasTable = (sql: Sql) => sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'onboarding_summary'").toArray().length > 0;
+const readRow = (sql: Sql): Row | null => { ensure(sql); return sql.exec<Row>(SELECT).toArray()[0] ?? null; };
+
+// The text of an open question, the summary's or a follow-up, for showing beside the owner's answer to it; null when there is none.
 export const summaryQuestion = (sql: Sql, id: string): string | null => {
-  if (!sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'onboarding_summary'").toArray().length) return null;
-  const row = sql.exec<{ questions_json: string }>('SELECT questions_json FROM onboarding_summary WHERE id = 1').toArray()[0];
-  return row ? (JSON.parse(row.questions_json) as Question[]).find((question) => question.id === id)?.text ?? null : null;
+  if (!hasTable(sql)) return null;
+  const row = readRow(sql);
+  if (!row) return null;
+  return (JSON.parse(row.questions_json) as Question[]).find((question) => question.id === id)?.text
+    ?? (JSON.parse(row.follow_ups_json) as FollowUp[]).find((followUp) => followUp.id === id)?.text ?? null;
 };
 
-// The latest summary and its questions. One row; a new summary replaces it. Answers and deferrals live where they are used: the
-// owner's answer as their own claim, a question left for later as an open loop Waldo raises in normal use.
+// For the loop's inventory: setup's questions Waldo left for later and still holds as open loops; it raises one when it judges
+// it worth asking. Null when there are none.
+export const setupQuestionsLine = (sql: Sql, openLoopIds: ReadonlySet<string>): Readonly<{ what: string; count: number; read_with: string }> | null => {
+  if (!hasTable(sql)) return null;
+  const row = readRow(sql);
+  const open = row ? Object.values(JSON.parse(row.loops_json) as Record<string, string>).filter((loop) => openLoopIds.has(loop)).length : 0;
+  return open ? { what: 'questions from setup still to ask the owner (open loops titled "Ask the owner when it fits")', count: open, read_with: 'read_notes' } : null;
+};
+
+// The summary call's trace prefix (the owner object's onboardingSummary), by which its billed cost is charged to setup.
+export const SETUP_SUMMARY_TRACE = 'onboarding-summary:';
+// A billed summary call, charged to setup's spend; anything else, or a call with no price, charges nothing.
+export const chargeSetupSummary = (sql: Sql, trace: string, usd: number | null | undefined): void => {
+  if (!trace.startsWith(SETUP_SUMMARY_TRACE) || typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0) return;
+  ensure(sql);
+  sql.exec("INSERT OR IGNORE INTO onboarding_summary (id, written_at, summary, questions_json, day, writes) VALUES (1, 0, '', '[]', '', 0)");
+  sql.exec('UPDATE onboarding_summary SET spent_usd = spent_usd + ? WHERE id = 1', usd);
+};
+
+const ITEM_ORDER: readonly AppOnboardingCoreItemV1[] = appOnboardingCoreItemV1Schema.options;
+
+// The summary, its questions and Waldo's follow-ups. A new summary replaces the summary and its questions and keeps the
+// follow-ups. Answers and deferrals live where they are used: the owner's answer as their own claim, a question left for later
+// as an open loop Waldo raises in normal use.
 export const onboardingSummary = (sql: Sql, deps: Readonly<{
   now(): number; newId(): string; transaction<T>(work: () => T): T; claims: ClaimStore; loops: Pick<ReturnType<typeof loopBook>, 'open'>;
 }>) => {
-  sql.exec(`CREATE TABLE IF NOT EXISTS onboarding_summary (
-    id INTEGER PRIMARY KEY CHECK (id = 1), written_at INTEGER NOT NULL, summary TEXT NOT NULL, questions_json TEXT NOT NULL, day TEXT NOT NULL, writes INTEGER NOT NULL)`);
-  const row = (): Row | null => sql.exec<Row>('SELECT written_at, summary, questions_json, day, writes FROM onboarding_summary WHERE id = 1').toArray()[0] ?? null;
+  ensure(sql);
+  const row = (): Row | null => sql.exec<Row>(SELECT).toArray()[0] ?? null;
+  const placed = (): Row => {
+    sql.exec("INSERT OR IGNORE INTO onboarding_summary (id, written_at, summary, questions_json, day, writes) VALUES (1, 0, '', '[]', '', 0)");
+    return row()!;
+  };
   const today = () => new Date(deps.now()).toISOString().slice(0, 10);
   const questions = (run: Row): Question[] => JSON.parse(run.questions_json) as Question[];
+  const followUps = (run: Row | null): FollowUp[] => run ? JSON.parse(run.follow_ups_json) as FollowUp[] : [];
   // A forget does not edit this row, and once it settles the topic's words are gone, so no text check could hold. Instead any
-  // forget made since the summary was written retires it: it reads as none, its questions can no longer be decided, and the
-  // next summary is written over what memory holds now.
-  const live = (): Row | null => { const run = row(); return run && !deps.claims.barriers().some((barrier) => Date.parse(barrier.created_at) >= run.written_at) ? run : null; };
-  const decide = (id: string, state: 'answered' | 'deferred', work: (question: Question) => void): 'answered' | 'deferred' | 'not_found' | 'decided' => {
+  // forget made since an entry was written retires it: it reads as none and can no longer be decided. The summary retires
+  // with its questions, each follow-up on its own.
+  const forgotSince = (at: number) => deps.claims.barriers().some((barrier) => Date.parse(barrier.created_at) >= at);
+  const live = (): Row | null => { const run = row(); return run && run.summary !== '' && !forgotSince(run.written_at) ? run : null; };
+  const liveFollowUps = (): FollowUp[] => followUps(row()).filter((followUp) => !forgotSince(followUp.written_at));
+  const newQuestionId = () => `oq_${deps.newId().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 32).padEnd(8, '0')}`;
+  // Left for later: Waldo is on it, and raises it when it fits. Every owner turn reads an open loop's title as the owner's
+  // own (openLoopsPrompt), and the question is model output over outside content, so it is quoted and named as Waldo's.
+  const leaveForLater = (id: string, text: string) => {
+    const loop = deps.loops.open({ title: `Ask the owner when it fits, Waldo's question from setup (not the owner's words): ${quoted(text)}`, due: null });
+    const loops = JSON.parse(placed().loops_json) as Record<string, string>;
+    sql.exec('UPDATE onboarding_summary SET loops_json = ? WHERE id = 1', JSON.stringify({ ...loops, [id]: loop.id }));
+  };
+  const decide = (id: string, state: 'answered' | 'deferred', work: (text: string) => void): 'answered' | 'deferred' | 'not_found' | 'decided' => {
     const run = live(), all = run ? questions(run) : [], question = all.find((candidate) => candidate.id === id);
-    if (!run || !question) return 'not_found';
-    if (question.state !== 'open') return 'decided';
-    work(question);
-    sql.exec('UPDATE onboarding_summary SET questions_json = ? WHERE id = 1', JSON.stringify(all.map((candidate) => candidate.id === id ? { ...candidate, state } : candidate)));
+    if (run && question) {
+      if (question.state !== 'open') return 'decided';
+      work(question.text);
+      sql.exec('UPDATE onboarding_summary SET questions_json = ? WHERE id = 1', JSON.stringify(all.map((candidate) => candidate.id === id ? { ...candidate, state } : candidate)));
+      return state;
+    }
+    const followUp = liveFollowUps().find((candidate) => candidate.id === id);
+    if (!followUp) return 'not_found';
+    if (followUp.state !== 'open') return 'decided';
+    work(followUp.text);
+    const kept = followUps(row()).map((candidate) => candidate.id === id ? { ...candidate, state } : candidate);
+    sql.exec('UPDATE onboarding_summary SET follow_ups_json = ? WHERE id = 1', JSON.stringify(kept));
     return state;
+  };
+  const defer = (id: string) => decide(id, 'deferred', (text) => leaveForLater(id, text));
+  // The workers' spend comes from their own measured job cost; the summary calls' from what each billed.
+  const spentUsd = (): number => {
+    const jobs = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_jobs'").toArray().length
+      ? sql.exec<{ usd: number | null }>('SELECT SUM(cost_usd) AS usd FROM task_jobs WHERE origin = ?', FOLLOW_UP_JOB_ORIGIN).one().usd ?? 0 : 0;
+    return (row()?.spent_usd ?? 0) + jobs;
   };
   return {
     view(): AppOnboardingSummaryV1 {
       const run = live();
       return run ? { state: 'ready', summary: run.summary, written_at: run.written_at, questions: questions(run) } : { state: 'none', summary: null, written_at: null, questions: [] };
     },
-    // Whether today's writes leave room for another.
-    room: (): boolean => { const run = row(); return !run || run.day !== today() || run.writes < ONBOARDING_SUMMARIES_PER_DAY; },
+    // Whether setup's model work may spend more: what it spent so far is under SETUP_SPEND_USD.
+    room: (): boolean => spentUsd() < SETUP_SPEND_USD,
+    spentUsd,
+    // A summary call's billed cost, counted against setup's spend.
+    charge(usd: number): void {
+      if (!Number.isFinite(usd) || usd <= 0) return;
+      placed();
+      sql.exec('UPDATE onboarding_summary SET spent_usd = spent_usd + ? WHERE id = 1', usd);
+    },
     // The model's answer, held to the hard lines: shape and length, and no number about the body anywhere in what is kept. A
     // summary that carries one is refused whole; a question that does is dropped.
     write(raw: string): 'written' | 'refused' {
@@ -134,21 +213,58 @@ export const onboardingSummary = (sql: Sql, deps: Readonly<{
         .map((question) => (typeof (question as { text?: unknown })?.text === 'string' ? (question as { text: string }).text.trim() : ''))
         .filter((text) => text && text.length <= APP_ONBOARDING_QUESTION_MAX_CHARS_V1 && !numericHealthIn(text))
         .slice(0, APP_ONBOARDING_QUESTIONS_MAX_V1)
-        .map((text): Question => ({ id: `oq_${deps.newId().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 32).padEnd(8, '0')}`, text, state: 'open' }));
-      const run = row(), day = today(), writes = run && run.day === day ? run.writes + 1 : 1;
-      sql.exec('INSERT OR REPLACE INTO onboarding_summary (id, written_at, summary, questions_json, day, writes) VALUES (1, ?, ?, ?, ?, ?)', deps.now(), summary, JSON.stringify(asked), day, writes);
+        .map((text): Question => ({ id: newQuestionId(), text, state: 'open' }));
+      const run = placed(), day = today(), writes = run.day === day ? run.writes + 1 : 1;
+      sql.exec('UPDATE onboarding_summary SET written_at = ?, summary = ?, questions_json = ?, day = ?, writes = ? WHERE id = 1', deps.now(), summary, JSON.stringify(asked), day, writes);
       return 'written';
+    },
+    // Waldo's follow-ups, as a worker proposed them, held to the hard lines: one line within the question length, no number
+    // about the body whatever it drew on, nothing a forget still holds (held), and at most APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1
+    // per core item over all of setup, whatever became of the earlier ones. Once setup is closed a new one is left for later
+    // at once, so it is asked in normal use.
+    propose(proposals: readonly FollowUpProposal[], held: (text: string) => boolean): Readonly<{ added: number; dropped: number }> {
+      const run = placed(), all = followUps(run);
+      let added = 0;
+      for (const proposal of proposals) {
+        const text = proposal.text.replace(/\s+/g, ' ').trim();
+        if (!text || text.length > APP_ONBOARDING_QUESTION_MAX_CHARS_V1 || numericHealthIn(text) || held(text)) continue;
+        if (all.filter((followUp) => followUp.item === proposal.item).length >= APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1) continue;
+        all.push({ id: newQuestionId(), item: proposal.item, text, basis: proposal.basis, written_at: deps.now(), state: 'open' });
+        added += 1;
+      }
+      sql.exec('UPDATE onboarding_summary SET follow_ups_json = ? WHERE id = 1', JSON.stringify(all));
+      if (run.closed_at !== null) for (const followUp of all.slice(all.length - added)) defer(followUp.id);
+      return { added, dropped: proposals.length - added };
+    },
+    // The follow-ups the app shows now: open ones, in core order, oldest first within an item.
+    pending(): AppOnboardingFollowUpsV1['follow_ups'] {
+      return liveFollowUps().filter((followUp) => followUp.state === 'open')
+        .sort((a, b) => ITEM_ORDER.indexOf(a.item) - ITEM_ORDER.indexOf(b.item) || a.written_at - b.written_at)
+        .map(({ state: _state, ...followUp }) => followUp);
+    },
+    // How many follow-ups an item has had over all of setup, for the worker's brief.
+    asked(item: AppOnboardingCoreItemV1): number { return followUps(row()).filter((followUp) => followUp.item === item).length; },
+    closed: (): boolean => row()?.closed_at != null,
+    // The end of setup's questions: the way-out, or finishing onboarding. Every open question, the summary's and the follow-ups,
+    // is left for later as an open loop; a later follow-up goes the same way. A second close leaves nothing more.
+    close(): number {
+      const open = [...(live() ? questions(live()!) : []).filter((question) => question.state === 'open').map((question) => question.id),
+        ...liveFollowUps().filter((followUp) => followUp.state === 'open').map((followUp) => followUp.id)];
+      const deferred = open.filter((id) => defer(id) === 'deferred').length;
+      placed();
+      sql.exec('UPDATE onboarding_summary SET closed_at = COALESCE(closed_at, ?) WHERE id = 1', deps.now());
+      return deferred;
     },
     // The owner's answer, kept as a setup answer the first build reads. Only their words are in it: the question is Waldo's,
     // written over outside content, so it is shown beside the answer where it is read (summaryQuestion), never stored as theirs.
     // A reading they state is kept as they said it, as health, so every path that leaves health out leaves it out.
-    answer: (id: string, text: string) => decide(id, 'answered', (question) => {
+    answer: (id: string, text: string) => decide(id, 'answered', () => {
       const words = text.trim();
       deps.claims.add({ kind: numericHealthIn(words) ? 'health' : 'fact', text: `Answered a question at setup: "${words}"`, source: 'stated', evidence: words, origin: 'owner', source_ref: `${QUESTION_REF_PREFIX}${id}` }, new Date(deps.now()).toISOString());
     }),
-    // Left for later: Waldo is on it, and raises it when it fits. Every owner turn reads an open loop's title as the owner's
-    // own (openLoopsPrompt), and the question is model output over outside content, so it is quoted and named as Waldo's.
-    defer: (id: string) => decide(id, 'deferred', (question) => { deps.loops.open({ title: `Ask the owner when it fits, Waldo's question from setup (not the owner's words): ${quoted(question.text)}`, due: null }); }),
+    defer,
+    // The core item a follow-up belongs to, for refreshing that item after its answer; null for a summary question.
+    itemOf: (id: string): AppOnboardingCoreItemV1 | null => followUps(row()).find((followUp) => followUp.id === id)?.item ?? null,
   };
 };
 export type OnboardingSummary = ReturnType<typeof onboardingSummary>;
