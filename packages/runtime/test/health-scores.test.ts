@@ -26,7 +26,7 @@ const day = (i: number, over: Partial<DayRecord> = {}): DayRecord => {
     overnightHrv: [{ value: 60 + wobble(i, 6), method: 'rmssd' }],
     restingHeartRate: [{ value: 55 + wobble(i, 2), method: 'provider_resting_daily' }],
     hourly: hourly(d, i), workouts: [],
-    demand: { meetingMinutes: 240 + wobble(i, 40), messageCount: 30 + wobble(i, 5), openTaskMinutes: 120 + wobble(i, 20), physicalLoad: 100 + wobble(i, 10) },
+    demand: { meetingMinutes: 240 + wobble(i, 40), mailMinutes: 30 + wobble(i, 5), openTaskMinutes: 120 + wobble(i, 20), physicalLoad: 100 + wobble(i, 10) },
     ...over,
   };
 };
@@ -282,14 +282,14 @@ describe('health scores: Weight', () => {
   });
   it('rises when meetings, messages and load rise against the owner baseline', () => {
     const score = (m: number) => {
-      const w = computeDailyScores(input(replaceTarget({ demand: { meetingMinutes: m, messageCount: 30, openTaskMinutes: 120, physicalLoad: 100 } }))).weight;
+      const w = computeDailyScores(input(replaceTarget({ demand: { meetingMinutes: m, mailMinutes: 30, openTaskMinutes: 120, physicalLoad: 100 } }))).weight;
       return w.state === 'available' ? w.score : -1;
     };
     expect(score(600)).toBeGreaterThan(score(60));
   });
   it('is calendar_demand_unavailable without meeting minutes and drops other missing demand with lower coverage', () => {
-    expect(computeDailyScores(input(replaceTarget({ demand: { meetingMinutes: null, messageCount: 30, openTaskMinutes: 120, physicalLoad: 100 } }))).weight).toEqual({ state: 'unavailable', reason: 'calendar_demand_unavailable' });
-    const w = computeDailyScores(input(replaceTarget({ demand: { meetingMinutes: 240, messageCount: null, openTaskMinutes: 120, physicalLoad: 100 } }))).weight;
+    expect(computeDailyScores(input(replaceTarget({ demand: { meetingMinutes: null, mailMinutes: 30, openTaskMinutes: 120, physicalLoad: 100 } }))).weight).toEqual({ state: 'unavailable', reason: 'calendar_demand_unavailable' });
+    const w = computeDailyScores(input(replaceTarget({ demand: { meetingMinutes: 240, mailMinutes: null, openTaskMinutes: 120, physicalLoad: 100 } }))).weight;
     expect(w.state === 'available' && w.coverage).toBeCloseTo(0.85, 5);
   });
   it('is baseline_immature with fewer than 14 prior days of calendar history', () => {

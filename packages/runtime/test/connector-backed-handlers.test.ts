@@ -21,7 +21,7 @@ it('guard: any Google handler that reaches the Google client at runtime must dec
   const range = { from: '2026-10-05T09:00:00+05:30', to: '2026-10-05T17:00:00+05:30' };
   const args: Record<string, unknown> = {
     query_calendar: { date_range: range, limit: 5 }, get_communication: { date_range: range, limit: 5 }, search_communication: { query: 'x', limit: 5 },
-    read_thread: { thread_id: 't', limit: 5 }, get_tasks: { status: 'all', limit: 5 },
+    read_thread: { thread_id: 't', limit: 5 }, get_tasks: { status: 'all', limit: 5 }, search_contacts: { query: 'x', limit: 5 },
     draft_email: { to: ['a@example.invalid'], subject: 's', body: 'b' }, send_email: { to: ['a@example.invalid'], subject: 's', body: 'b' },
     query_availability: { date_range: range, calendar_ids: ['primary'], duration_minutes: 30, work_windows: [] },
     propose_calendar_change: { action: 'create', title: 't', start: range.from, end: range.to },

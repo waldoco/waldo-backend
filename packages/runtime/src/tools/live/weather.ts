@@ -9,7 +9,7 @@ import { weatherKit, weatherKitCredentials, type WeatherCache, type WeatherKit, 
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { OwnerClock } from './get-context';
 
-// Today's and tomorrow's weather where the owner's most recently placed phone is. The cell comes from the health plane's weather
+// The weather forecast, every day WeatherKit gives (up to ten) from today, where the owner's most recently placed phone is. The cell comes from the health plane's weather
 // read, which the database grants only while storage, model use and provider lookup are all granted; the Worker sends the cell's
 // centre to WeatherKit and gives the model the forecast with the city's names, never the cell. The result lives in the turn that
 // asked (turn_only_output), so neither the place nor the forecast reaches the tool ledger, memory, logs or storage. The forecast
@@ -32,7 +32,7 @@ const allowlist = triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS
 export const getWeatherHandler = (book: WeatherPlaceBook, provider: WeatherKit, clock: OwnerClock): ToolHandler<GetWeatherArgs, GetWeatherResult, ToolDispatcherContext> => ({
   name: 'get_weather',
   description:
-    "Today's and tomorrow's weather where the owner's phones last placed them (the most recent place), from Apple Weather: each day's condition, high and low in Celsius, chance of rain (0 to 1) and millimetres, the highest UV index, sunrise and sunset, and the current temperature, condition and UV when given. place names the city it is for and how many minutes ago the phone was there; an old place may no longer be where the owner is. phone_timezone is the zone that phone last reported, which can be newer than the place, and the days' dates are in it. Say it is from Apple Weather when you share it. It stays in this turn: never stored or logged.",
+    "The weather forecast, today and each following day Apple Weather gives (up to ten), where the owner's phones last placed them (the most recent place), from Apple Weather: each day's condition, high and low in Celsius, chance of rain (0 to 1) and millimetres, the highest UV index, sunrise and sunset, and the current temperature, condition and UV when given. place names the city it is for and how many minutes ago the phone was there; an old place may no longer be where the owner is. phone_timezone is the zone that phone last reported, which can be newer than the place, and the days' dates are in it. Say it is from Apple Weather when you share it. It stays in this turn: never stored or logged.",
   schema: getWeatherArgsSchema,
   trigger_allowlist: allowlist,
   autonomy_gated: false,

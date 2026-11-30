@@ -3,7 +3,7 @@ import { PULSE_PRIOR, VARIABILITY_PRIOR } from '../src/health/scores/baseline';
 import { computeDailyScores } from '../src/health/scores';
 import type { BaselineLabel, DailyScores, DailyScoresInput, DayRecord, HourlyBucket } from '../src/health/scores/types';
 
-// Provisional day-1 scores (recovery.v5, form.v9, weight.v5, sleep-debt.v2). Every value is synthetic.
+// Provisional day-1 scores (recovery.v5, form.v9, weight.v6, sleep-debt.v2). Every value is synthetic.
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const TARGET = '2026-03-20';
 const wobble = (i: number, amp: number) => ((i * 7919) % 13 - 6) / 6 * amp;
@@ -23,7 +23,7 @@ const day = (i: number, over: Partial<DayRecord> = {}): DayRecord => {
     overnightHrv: [{ value: 40 + wobble(i, 4), method: 'rmssd' }],
     restingHeartRate: [{ value: 62 + wobble(i, 2), method: 'overnight_resting' }],
     hourly: hourly(d, i), workouts: [],
-    demand: { meetingMinutes: 240 + wobble(i, 40), messageCount: null, openTaskMinutes: null, physicalLoad: 100 + wobble(i, 10) },
+    demand: { meetingMinutes: 240 + wobble(i, 40), mailMinutes: null, openTaskMinutes: null, physicalLoad: 100 + wobble(i, 10) },
     ...over,
   };
 };
@@ -187,15 +187,23 @@ describe('provisional Form', () => {
 });
 
 describe('provisional Weight', () => {
-  const loadOnly = (n: number) => days(n, i => ({ demand: { meetingMinutes: null, messageCount: null, openTaskMinutes: null, physicalLoad: 100 + wobble(i, 10) } }));
+  const loadOnly = (n: number) => days(n, i => ({ demand: { meetingMinutes: null, mailMinutes: null, openTaskMinutes: null, physicalLoad: 100 + wobble(i, 10) } }));
   it('is available from physical load alone at reduced coverage, with the calendar missing from what it used', () => {
     const w = available(on(loadOnly(8)).weight);
-    expect(w.algorithm_version).toBe('weight.v5');
+    expect(w.algorithm_version).toBe('weight.v6');
     expect(w.activation).toBe('accepted');
     expect(w.coverage).toBe(0.2);
     expect(w.used.signals).toEqual(['physical_load']);
     expect(w.baseline).toEqual({ state: 'provisional', personal_days: 7, needed: 14, prior: 'none' });
     expect(off(loadOnly(8)).weight).toEqual({ state: 'unavailable', reason: 'calendar_demand_unavailable' });
+  });
+  it('reads the minutes Waldo weighed in the day\'s mail against the owner\'s own days: a heavy mail day weighs more on the same calendar', () => {
+    const mail = (today: number) => (i: number) => ({ demand: { meetingMinutes: 240 + wobble(i, 40), mailMinutes: i === 0 ? today : 30 + wobble(i, 5), openTaskMinutes: null, physicalLoad: 100 + wobble(i, 10) } });
+    const usual = available(on(days(14, mail(30))).weight), heavy = available(on(days(14, mail(200))).weight), none = available(on(days(14)).weight);
+    expect(heavy.used.signals).toEqual(['calendar', 'messages', 'physical_load']);
+    expect(heavy.score).toBeGreaterThan(usual.score);
+    // A day nothing was weighed on is left out, never read as a light day.
+    expect(none.used.signals).toEqual(['calendar', 'physical_load']);
   });
   it('adds the calendar when it has a baseline of its own', () => {
     const w = available(on(days(8)).weight);
@@ -203,7 +211,7 @@ describe('provisional Weight', () => {
     expect(w.coverage).toBe(0.55);
   });
   it('says the calendar is unavailable only when there is no demand and no load reading at all', () => {
-    const nothing = { meetingMinutes: null, messageCount: null, openTaskMinutes: null, physicalLoad: null };
+    const nothing = { meetingMinutes: null, mailMinutes: null, openTaskMinutes: null, physicalLoad: null };
     expect(on(days(10, () => ({ demand: nothing }))).weight).toEqual({ state: 'unavailable', reason: 'calendar_demand_unavailable' });
     expect(on(days(10, () => ({ demand: null }))).weight).toEqual({ state: 'unavailable', reason: 'calendar_demand_unavailable' });
   });

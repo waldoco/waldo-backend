@@ -1,3 +1,7 @@
+import { questBook } from '../channels/quests';
+import { onboardingGoal } from '../onboarding/goal';
+import type { TurnEvent } from '@waldo/contracts';
+import { ingressSpan } from '../observability/spans';
 import { APP_CONTRACT_HEADER } from '../../../contracts/src/app/core';
 import { appActivityUndoRequestV1Schema } from '../../../contracts/src/app/activity';
 import { appCardReplyRequestV1Schema, appQuestionAnswerRequestV1Schema } from '../../../contracts/src/app/cards';
@@ -32,6 +36,8 @@ export type OwnerOutputHost = Readonly<{
   // The loop reads told-today each run; an answer or reply wakes it so it runs with the owner's words.
   wakeLoop(): void;
   now(): number;
+  // The turn log: each fact appended is an ingress span on it (observability/spans.ts).
+  log?(entry: TurnEvent): void;
   // Puts the one coalesced silent push in the owner's job table (schedule) at its due time; its run calls flushPush.
   schedulePush(at: number): Promise<void>;
   // The stores the screen routes read (job book, claims, skills, onboarding inbox).
@@ -46,6 +52,8 @@ const toldSurface = (surface: string | null): ToldSurface | null => (TOLD_SURFAC
 export const ownerOutput = (host: OwnerOutputHost) => {
   const sql = host.ctx.storage.sql, kv = host.ctx.storage.kv;
   const told = () => toldToday(sql);
+  // The goal the owner gave at setup, read from their quests; the first report carries it.
+  const setupGoal = () => onboardingGoal(kv, questBook(sql, { timezone: kv.get<string>('timezone') ?? 'UTC', now: () => new Date(host.now()) }, () => crypto.randomUUID()), () => '').line();
   const sync = () => liveSync({
     kv, accept: ws => host.ctx.acceptWebSocket(ws, [LIVE_SYNC_TAG]), sockets: () => host.ctx.getWebSockets(LIVE_SYNC_TAG),
     silentPush: silentSyncPush({ ...host.push, kv }), now: host.now,
@@ -76,10 +84,15 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       const at = host.now();
       told().recordOwner({ id: `card-edit:${approvalId}:${at}`, at, surface: 'app', kind: 'edit', text: `Asked to change the card: ${summary}` });
     },
+    // Waldo wrote follow-ups to the owner's setup answers (onboarding/follow-ups.ts): an open app re-reads them on an activity
+    // sync (docs/app/REBUILD_APP_BRIEF.md 6b); the sync carries no content.
+    followUpsReady(): void {
+      host.ctx.waitUntil(requestSync(['activity']).catch(() => undefined));
+    },
     // B's trigger: the first loop run after every onboarding source ended has finished. The first successful take is the only
     // one that announces the report (constellation_first: once ever, by the snapshot's slot and the outbox record's fixed id).
     async takeFirstReport(claims: Parameters<ReturnType<typeof firstReport>['take']>[0]): Promise<boolean> {
-      if (!firstReport(sql).take(claims, host.now())) return false;
+      if (!firstReport(sql).take(claims, host.now(), setupGoal())) return false;
       await host.announce('constellation-first', 'Your first map of what I know about you is ready. Open What Waldo knows to see it, and correct anything I got wrong.');
       host.ctx.waitUntil(requestSync(['knows']).catch(() => undefined));
       return true;
@@ -104,6 +117,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     observed(inbox: InboxPort): InboxPort {
       return { ...inbox, append(input) {
         const result = inbox.append(input);
+        host.log?.(ingressSpan(input, result, host.now()));
         // New body data makes the app's health and Form views stale.
         if (result.state === 'inserted' && input.body.kind === 'health_landed') host.ctx.waitUntil(requestSync(['health', 'form']).catch(() => undefined));
         if (result.state === 'inserted' && input.body.kind === 'reaction') {

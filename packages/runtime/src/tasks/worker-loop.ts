@@ -24,9 +24,6 @@ export type TaskClaim = Readonly<{
   // What Waldo knows, built for this attempt (memory/worker-brief.ts); absent for a worker that cannot read memory.
   memory?: string;
   turns: readonly LLMToolTurn[]; seq: number; deadlineAt: number; roundsUsed: number; ownerRef: string;
-  // The owner's month spend against their ceiling, read when the attempt claims. Past it a worker runs on the cheap route,
-  // the way an owner turn does; an object with no ceiling sends none.
-  spend?: Readonly<{ spentUsd: number; ceilingUsd: number }>;
   // The owner's provider breaker as it stood at the claim, so a provider the owner's turns or earlier attempts found down is
   // not asked again. An object that keeps no breaker sends none.
   providerHealth?: BreakerSnapshot;
@@ -260,7 +257,6 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
     const result = await new RuntimeLLMProvider({ gateway: gateway ?? ownerModelGateway(access, { timeoutMs: OWNER_TURN_CALL_TIMEOUT_MS }), circuitBreaker: health }).complete({
       trigger: 'user_message',
       policy: ownerRoutePolicy(model, chat, access),
-      ...(claim.spend ? { spend: { spent_cents: Math.floor(claim.spend.spentUsd * 100), cap_cents: Math.round(claim.spend.ceilingUsd * 100), clamp: ownerRoutePolicy(auxiliary, chat, access) } } : {}),
       renderRequest: ({ step }) => {
         const { effort, outputTokens } = MODEL_REASONING[step.model] ?? {};
         return {

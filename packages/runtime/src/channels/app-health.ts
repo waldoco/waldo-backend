@@ -2,7 +2,7 @@ import { fromRowZone } from '@waldo/contracts';
 import { sleepJustEnded, workoutJustEnded } from '../health/wake-notice';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import {
-  checkHealthChangeV1, HEALTH_BASELINE_REVISION_V1, HEALTH_INGEST_MAX_REQUEST_BYTES_V1, HEALTH_PER_SAMPLE_REVISION_V1, healthConsentListAtRevisionV1, isHealthProviderSourceV1,
+  checkHealthChangeV1, HEALTH_BASELINE_REVISION_V1, HEALTH_INGEST_MAX_REQUEST_BYTES_V1, HEALTH_PER_SAMPLE_REVISION_V1, healthConsentListAtRevisionV1, isHealthProviderSourceV1, isHealthUploadSourceV1,
   healthApiErrorV1Schema, healthConsentChangeV1Schema, healthConsentGrantV1Schema, healthConsentListV1Schema, healthConsentWithdrawV1Schema,
   healthIngestEnvelopeV1Schema, healthIngestReceiptV1Schema, healthIngestV1Schema, healthScoresQueryV1Schema, healthScoresResponseV1Schema,
   healthBaselineV1Schema, healthScoresUnavailableV1Schema, healthScoresV1Schema, healthSleepDebtV1Schema, HEALTH_SLEEP_DEBT_REVISION_V1, HEALTH_SCORES_HISTORY_REVISION_V1,
@@ -15,6 +15,7 @@ import type { InboxFactInput } from '@waldo/contracts';
 import { rowFreshness } from './health-context';
 import { md5Hex } from './md5';
 import { produceHealthScores, type ProducerDeps } from '../health/producer';
+import { feelBook } from '../health/feel';
 
 // The app's health routes. The Worker validates request shape against the app contract and signs a call that binds the
 // operation, the owner and the digest of the exact payload it sends; the database owns consent, epochs, idempotency,
@@ -287,6 +288,7 @@ const recompute = ({ rpc, doName, defer, notifySamples, compute, readDemand, not
     writeContext: payload => invokeHealth(rpc, doName, 'context_write', payload),
     readScores: day => invokeHealth(rpc, doName, 'scores_read', JSON.stringify({ day })),
     readHistory: days => invokeHealth(rpc, doName, 'scores_history', JSON.stringify({ days })),
+    readFeel: day => feelBook((operation, payload) => invokeHealth(rpc, doName, operation, payload)).read(day),
     compute,
     ...(trainingLoad ? { trainingLoad } : {}),
     ...(scoreParts ? { scoreParts } : {}),
@@ -352,7 +354,7 @@ const history = async (input: AppHealthInput, route: string): Promise<Response> 
   if (route !== '/history/chunk') return refuse('unavailable', 404);
   const body = await readJson(request, healthHistoryChunkV1Schema, readBody);
   if ('response' in body) return logRefusal(input, body.response);
-  if (!knownZone(body.data.timezone) || isHealthProviderSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
+  if (!knownZone(body.data.timezone) || !isHealthUploadSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
   const { kind, cursor, last: _last, ...rest } = body.data;
   const payload = JSON.stringify({ ...rest, history: { kind, cursor }, ...perSamplePayload({ samples: rest.samples, deletions: [] }) });
   if (new TextEncoder().encode(payload).byteLength > HEALTH_INGEST_MAX_REQUEST_BYTES_V1) return logRefusal(input, refuse('invalid_request', 413));
@@ -435,8 +437,9 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
   const body = await readJson(request, perSample ? healthIngestEnvelopeV1Schema : healthIngestV1Schema, readBody);
   if ('response' in body) return logRefusal(input, body.response);
   if (!knownZone(body.data.timezone)) return logRefusal(input, refuse('invalid_request'));
-  // A provider's readings come from Waldo's own sync of that provider, never from an app upload that claims its name.
-  if (isHealthProviderSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
+  // A provider's readings come from Waldo's own sync of that provider, and the app source's from the owner's taps, never from
+  // an app upload that claims either name.
+  if (!isHealthUploadSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
   const payload = JSON.stringify(perSample ? perSamplePayload(body.data) : body.data);
   // The per-sample mode marker and the rejection stand-ins can take a body at the cap just past it, which the database
   // would refuse whole as invalid; this answers as the oversize body it is.

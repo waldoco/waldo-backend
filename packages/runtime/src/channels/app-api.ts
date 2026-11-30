@@ -18,6 +18,7 @@ import { APP_DEVICE_CONTEXT_PATH, handleAppDeviceContext } from './app-device-co
 import { APP_SCREEN_TIME_PATH, handleAppScreenTime } from './app-screen-time';
 import { APP_PHONE_CONTEXT_PATH, handlePhoneContext } from '../ingress/phone-context-route';
 import { APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_POWER_PATH, APP_DEVICE_SIGNAL_MAX_REQUEST_BYTES_V1, APP_DEVICE_SLEEP_PLAN_PATH } from '../../../contracts/src/app/device-signals';
+import { PHONE_CONTACTS_DO_PATH } from './phone-contacts';
 const DEVICE_SIGNAL_PATHS: ReadonlySet<string> = new Set([APP_DEVICE_POWER_PATH, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_SLEEP_PLAN_PATH]);
 import { consentPage } from '../output/consent-page';
 
@@ -40,6 +41,8 @@ import { openSignupFor, openSignupOn, type OpenSignupEnv } from '../identity/ope
 import { markOpenOwner } from '../identity/open-owner-hold';
 import { APP_DEVICE_CALENDAR_PATH } from './device-calendar';
 import { DEVICE_CALENDAR_MAX_REQUEST_BYTES_V1 } from '../../../contracts/src/app/device-context';
+// HEALTH_FORM_V11: with HEALTH_PROVISIONAL_SCORES, the row's Form is form.v11 (owner ruling 17). Off unless "1".
+type FormSwitchEnv = Readonly<{ HEALTH_FORM_V11?: string }>;
 
 export const APP_PATH = '/app/v1';
 const APP_IMESSAGE_LINK_CODE_PATH = `${APP_PATH}/channels/imessage/link-code`;
@@ -89,6 +92,14 @@ export const readBoundedBody = async (request:Request, max:number, timeoutMs=500
 // The Worker's half of a chat upload, for the app's bearer and the console's owner cookie alike. It spends its own per-owner
 // budget and is bounded at the attachment cap before it is read; a voice note or photo comes from a phone, so the read may take
 // up to a minute. Off, the route is not there. The owner object stays the authority on what it keeps.
+// Contacts are the owner object's (channels/phone-contacts.ts): a contacts request goes there with the session it came on.
+const phoneContactsOwner = async (owners: DurableObjectNamespace, doName: string, sessionHash: string) => (op: 'consents' | 'consent' | 'contacts', body: string | null) =>
+  owners.get(owners.idFromName(doName)).fetch(new Request(`https://telegram-owner${PHONE_CONTACTS_DO_PATH}${op}`, {
+    method: body === null ? 'GET' : 'POST',
+    headers: { 'x-waldo-do-name': doName, 'x-waldo-app-session-hash': sessionHash, ...(body === null ? {} : { 'content-type': 'application/json' }) },
+    ...(body === null ? {} : { body }),
+  }));
+
 export const forwardAppUpload = async (request: Request, env: Readonly<{ owners: DurableObjectNamespace; limiter: RateLimit; on: boolean }>, doName: string, sessionHash: string): Promise<Response> => {
   if (!env.on) return fail(404);
   if (request.method !== 'POST') return fail(405);
@@ -324,7 +335,7 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
       onboardingFacts: async facts => { if (!ownerFacts?.appendFacts) throw new Error('owner object unavailable'); await ownerFacts.appendFacts(facts); },
       healthModelUse: async on => { const owner = ownerFacts as { setHealthModelUse?(on: boolean): Promise<void> } | undefined; if (!owner?.setHealthModelUse) throw new Error('owner object unavailable'); await owner.setHealthModelUse(on); },
       healthStorageWithdrawn: async () => { const owner = ownerFacts as { healthStorageWithdrawn?(): Promise<void> } | undefined; if (!owner?.healthStorageWithdrawn) throw new Error('owner object unavailable'); await owner.healthStorageWithdrawn(); },
-      providerConsentWithdrawn: async source => { const owner = ownerFacts as { providerConsentWithdrawn?(source: string): Promise<unknown> } | undefined; if (!owner?.providerConsentWithdrawn) throw new Error('owner object unavailable'); await owner.providerConsentWithdrawn(source); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1',
+      providerConsentWithdrawn: async source => { const owner = ownerFacts as { providerConsentWithdrawn?(source: string): Promise<unknown> } | undefined; if (!owner?.providerConsentWithdrawn) throw new Error('owner object unavailable'); await owner.providerConsentWithdrawn(source); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES, (env as AppEnv & FormSwitchEnv).HEALTH_FORM_V11), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1',
       ...(env.WAKE_BRIEF === '1' ? { wakeFreshMs: wakeFreshMs(env.WAKE_BRIEF_FRESH_MIN) } : {}),
       ...(env.WORKOUT_WAKE === '1' ? { workoutWake: true } : {}),
       ...(secret ? { readDemand: (range: { from: string; to: string; timezone: string }) => readOwnerDemand(owners, secret, doName, range),
@@ -348,7 +359,8 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (request.method !== 'GET') return fail(405);
     const rpc = signedRpc(env);
     if (!rpc) return fail(503);
-    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined });
+    const listed = await handlePhoneContext('consents', null, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now, facts: async () => undefined,
+      owner: await phoneContactsOwner(owners, who.doName, await linkCodeHash(sessionIdOf(who.credential)!)) });
     if (!listed.ok) return listed;
     try { return Response.json(consentPage(await listed.json()), { headers: { 'cache-control': 'no-store' } }); } catch { return fail(503); }
   }
@@ -364,7 +376,8 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     if (!rpc) return fail(503);
     const stub = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
     return handlePhoneContext(op, body, { rpc, doName: who.doName, ownerId: who.doName, limiter: env.APP_CONTEXT_RATE_LIMITER, now: Date.now,
-      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); } });
+      facts: async (facts) => { if (facts.length && stub?.appendFacts) await stub.appendFacts(facts); },
+      owner: await phoneContactsOwner(owners, who.doName, await linkCodeHash(sessionIdOf(who.credential)!)) });
   }
   // Device signals (power, app opens, sleep plan) spend their own per-owner budget and are answered by the owner's object, which
   // keeps their receipts and facts. Off, the routes are not there.

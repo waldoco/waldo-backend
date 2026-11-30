@@ -57,7 +57,6 @@ describe('scopedOwner', () => {
     const chat = scopedOwner('chat', everything, {});
     expect(chat.promotedTools).toBe(fn);
     expect(chat.noteLoaded).toBe(everything.noteLoaded);
-    expect(chat.spend).toBe(everything.spend);
     expect(chat.asyncTools).toBe(true);
     for (const jobOnly of ['leanScheduled', 'jobOutcomeRows', 'machineTime', 'waldoSent', 'memoryChat', 'promptOwnText', 'jobHost'] as const) expect(chat[jobOnly]).toBeUndefined();
   });

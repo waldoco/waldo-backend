@@ -21,8 +21,22 @@ export const appFormViewV1Schema = z.strictObject({
   note: line(280).nullable(),
   // How sure Form is today, from how much of it was measured; null with no Form. GET /app/v1/form always sends it.
   confidence: z.enum(['high', 'medium', 'low']).nullable().optional(),
+  // Additive (owner ruling 17), absent from older servers. Why Form is no surer; the Form method and whether an accepted ADR
+  // names it; what Form rests on (measured, measured and what the owner told, or only what they told); notes the model may
+  // say in words; and whether the curve is still the group-level prior alone, before the owner's own days shape it.
+  confidence_reasons: z.array(z.enum(['night_not_measured', 'daytime_heart_not_measured', 'only_what_you_told_me', 'baseline_still_forming', 'source_less_certain'])).max(5).optional(),
+  algorithm_version: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.v[0-9]+$/).max(64).optional(),
+  activation: z.enum(['candidate_unaccepted', 'accepted']).optional(),
+  basis: z.enum(['measured', 'measured_and_told', 'from_what_you_told_me']).optional(),
+  notes: z.array(z.enum(['feels_fine_carrying_debt', 'session_done_response_not_learned'])).max(2).optional(),
+  provisional: z.boolean().optional(),
   age: appFactAgeV1Schema,
 });
+
+// The feel tap (POST /app/v1/form/feel, additive): how the owner says they feel right now, 1 to 5, an input to Form. Kept on the
+// health plane only under the owner's health storage consent; without it nothing is kept and the answer says so.
+export const appFeelTapRequestV1Schema = z.strictObject({ request_id: z.string().min(1).max(80), value: z.int().min(1).max(5) });
+export const appFeelTapResultV1Schema = z.strictObject({ stored: z.boolean(), reason: z.enum(['consent_required']).nullable() });
 
 // "What Waldo knows": the life model (a health entry names its department when Waldo has filed it under one), one entry per claim, editable by the owner. An owner's correction wins over Waldo's
 // inference and every revision keeps its history (revisions counts them).

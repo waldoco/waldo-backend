@@ -40,7 +40,8 @@ const probes: readonly Probe[] = [
   { id: 'semantic-metric', question: 'Do I prefer imperial measurements?', expected: 'metric' },
   { id: 'late-work', question: 'When do I do focused coding?', expected: 'late-work' },
   { id: 'no-match', question: 'What is the dog named?', expected: null },
-  { id: 'shared-taint', question: 'Do I follow a keto diet?', expected: null, forbidden: ['forwarded'] },
+  // A note learned from outside content is recalled, labelled as such (owner ruling, 30 November 2026).
+  { id: 'shared-taint', question: 'Do I follow a keto diet?', expected: 'forwarded' },
   { id: 'forgotten', question: 'Berlin trip?', expected: null, forbidden: ['trip'] },
 ];
 const wordCost = (text: string) => Math.ceil(new TextEncoder().encode(text).byteLength / 4);

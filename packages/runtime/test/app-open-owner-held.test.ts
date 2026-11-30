@@ -5,7 +5,6 @@ import type { LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
 import { consentLedger, CURRENT_CONSENT_VERSION } from '../src/onboarding/consent-ledger';
 import { ensureSchema } from '../src/tracer/schema';
-import { MONTHLY_SPEND_CEILING_USD } from '../src/llm/cost-ledger';
 import { sendOpenOwnerMark } from '../src/identity/open-owner-hold';
 
 const model = vi.hoisted(() => ({ asked: [] as string[] }));
@@ -107,28 +106,4 @@ it('an owner object with no mark sends as before and never asks the directory ab
     await vi.waitFor(() => expect((owner as unknown as { activeApp: unknown }).activeApp).toBeNull(), { timeout: 10_000, interval: 20 });
     expect(owners.asked.filter(fn => fn.includes('open'))).toEqual([]);
   });
-});
-
-it('an owner who joined openly runs under the open sign-up ceiling; every other owner under the usual one', async () => {
-  type Spend = { setup(channel: string): { monthSpend(): { spentUsd: number; ceilingUsd: number } | undefined } };
-  const ledger = { WALDO_COST_LEDGER_SYNC: 'on', OPEN_SIGNUP_SPEND_CEILING_USD: '7' };
-  await withOwner('app-open-owner-ceiling', async owner => {
-    await mark(owner, 'app-open-owner-ceiling');
-    expect((owner as unknown as Spend).setup('app').monthSpend()?.ceilingUsd).toBe(7);
-  }, ledger);
-  await withOwner('app-member-ceiling', async owner => {
-    expect((owner as unknown as Spend).setup('app').monthSpend()?.ceilingUsd).toBe(MONTHLY_SPEND_CEILING_USD);
-  }, ledger);
-});
-
-it('each owner kind reads its own configured ceiling', async () => {
-  type Spend = { setup(channel: string): { monthSpend(): { spentUsd: number; ceilingUsd: number } | undefined } };
-  const ledger = { WALDO_COST_LEDGER_SYNC: 'on', OPEN_SIGNUP_SPEND_CEILING_USD: '40', OWNER_SPEND_CEILING_USD: '60' };
-  await withOwner('app-open-owner-configured', async owner => {
-    await mark(owner, 'app-open-owner-configured');
-    expect((owner as unknown as Spend).setup('app').monthSpend()?.ceilingUsd).toBe(40);
-  }, ledger);
-  await withOwner('app-member-configured', async owner => {
-    expect((owner as unknown as Spend).setup('app').monthSpend()?.ceilingUsd).toBe(60);
-  }, ledger);
 });

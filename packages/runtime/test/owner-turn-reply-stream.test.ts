@@ -92,6 +92,21 @@ it('a reply the artifact-link guard rewrites never shows the link, and what show
   expect(outcome).toMatchObject({ outcome: 'matched', stopped: 'artifact_link' });
 });
 
+// The flag line a crisis reply ends with sits inside the stream's hold-back while it is written, and the turn's final reply has
+// it stripped, so no draft on any streaming surface (Telegram's draft edits) ever shows it.
+it('a reply flagged for a crisis never shows its flag line in a draft, and the delivered reply carries the country line instead', async () => {
+  // A trailing newline lets the flag line end a word, so only the hold-back keeps it out of the draft.
+  const answer = `I'm here, and I'm staying with you. ${words(90, 'stay')}\n{"safety":"self_harm"}\n`;
+  const { gateway } = scripted({ [OPENAI_PROVIDER]: [{ text: answer }] });
+  const { shown, stream } = drafts();
+  const reply = await responder(gateway).respond(turn('stream-crisis', { replyStream: stream }), time);
+  await stream.settle(reply);
+  expect(shown.length).toBeGreaterThan(0);
+  for (const text of shown) { expect(text).not.toContain('safety'); expect(text).not.toContain('{'); }
+  expect(reply).not.toContain('"safety"');
+  expect(reply).toContain('Tele-MANAS');
+});
+
 it('a dosed answer on the last round never shows its amount, and its draft is withdrawn so the rewrite replaces it whole', async () => {
   const dosed = `${words(70)} For the headache, take 400 mg of ibuprofen with food. ${words(70, 'tail')}`;
   const clean = 'I can\'t say how much to take; your pharmacist can tell you the right amount.';

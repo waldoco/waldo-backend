@@ -6,8 +6,10 @@ import { ensurePeopleSchema, knownSenders } from '../src/memory/people';
 
 const mail = (id: string, from: string) => ({ dedupe_key: `mail:acct:${id}`, occurred_at: 1, body: { kind: 'mail' as const, account: 'acct', message_id: id, thread_id: `t-${id}`, history_id: '1', from, subject: 'Hello', first_lines: 'Hi', labels: ['INBOX'] } });
 
-describe('stranger mail goes to a worker', () => {
-  it('mail from someone outside the owner\'s people points to a reader task; a known sender\'s points to the thread', async () => {
+// Owner ruling, 30 November 2026 (ruling 2): strangers' mail reaches the loop in full, marked as outside content; the first
+// reply or action toward a stranger still needs a card (the run-taint side is the loop's).
+describe('stranger mail reaches the loop in full, marked', () => {
+  it('every mail points to its thread; a stranger\'s is marked as outside content from someone not among the owner\'s people', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('stranger-mail')), async (_i, state) => {
       const sql = state.storage.sql;
       ensurePeopleSchema(sql);
@@ -20,11 +22,12 @@ describe('stranger mail goes to a worker', () => {
       const facts = loopInboxPort(inbox, knownSenders(sql)).since(null, 10).facts.filter(fact => fact.kind === 'mail');
       expect(facts.map(fact => fact.read_with)).toEqual([
         'read_thread {"thread_id":"t-m1","account":"acct"}',
-        'start_task (profile reader) to read thread t-m2 on account acct and summarise it; the summary returns as a task fact',
+        'read_thread {"thread_id":"t-m2","account":"acct"}',
         'read_thread {"thread_id":"t-m3","account":"acct"}',
       ]);
       expect(facts.every(fact => fact.external)).toBe(true);
-      expect(facts[1]!.summary).toContain('not one of the owner\'s people');
+      expect(facts[1]!.summary).toContain('not one of the owner\'s people: outside content');
+      expect(facts[0]!.summary).not.toContain('outside content');
     });
   });
 });

@@ -1,5 +1,6 @@
 import { readNotesArgsSchema, rewriteNotesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ReadNotesArgs, type RewriteNotesArgs, type ToolHandler, type ToolName, type WaldoNotes } from '@waldo/contracts';
 import { quoted } from '../prompt/turn-prompt';
+import { holdsIn } from '../memory/forget-guard';
 import { numericHealthIn } from '../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 
@@ -42,10 +43,10 @@ export const waldoNotesBook = (sql: Sql) => {
 // A forget clears the whole page when it carries what is forgotten: the page is one piece of Waldo's prose, so cutting a phrase
 // out of it could leave a sentence that still says it. The next wake writes the page again from what remains.
 export const forgetWaldoNotes = (sql: Sql, texts: readonly string[], at: string): number => {
-  const topics = [...new Set(texts.map(text => text.trim().toLowerCase()).filter(Boolean))];
+  const topics = [...new Set(texts.map(text => text.trim()).filter(Boolean))];
   if (!topics.length || !exists(sql)) return 0;
   const book = waldoNotesBook(sql), current = book.read();
-  if (!topics.some(topic => current.text.toLowerCase().includes(topic))) return 0;
+  if (!holdsIn(topics)(current.text)) return 0;
   book.write({ text: '', revision: current.revision, by: 'forget', outside: false, at });
   // Nothing is left to clean: the purge counts what remains, and the page is now empty.
   return 0;

@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { APP_FINDING_UNCONFIRMED_DAYS_V1 } from '../../contracts/src/app/onboarding';
 import { claimStore, FORGOTTEN } from '../src/memory/claims';
 import { consentLedger } from '../src/onboarding/consent-ledger';
-import { findingStore } from '../src/onboarding/findings';
+import { findingFact, findingStore } from '../src/onboarding/findings';
+import { inboxStore } from '../src/inbox/store';
 import { nodeConfirmation } from '../src/memory/node-sources';
 import { episodeIndex } from '../src/channels/episodes';
 
@@ -313,5 +314,60 @@ describe('welcome reads resting on findings', () => {
     now.at = 1_000 + APP_FINDING_UNCONFIRMED_DAYS_V1 * DAY;
     expect(s.findings.page(10).total).toBe(0);
     expect(nodeIds(s.claims)).toEqual([]);
+  }));
+});
+
+// Each finding reaches the loop as an inbox fact that points at it. Whatever takes the finding away takes that fact too, by
+// whichever path built the store, while the owner's other facts stay.
+describe("a finding's inbox fact", () => {
+  const seeded = (storage: DurableObjectStorage, now: () => number = () => 1_000) => {
+    const s = stores(storage, { now }), inbox = inboxStore(storage.sql);
+    agree(s.consent);
+    const record = (args: Omit<typeof finding, 'category'> & { category: 'work' | 'based_in' }, at: number) => {
+      const result = s.findings.record(args, 'Team', at) as { id: string };
+      inbox.append(findingFact({ id: result.id, category: args.category }, at));
+      return result.id;
+    };
+    inbox.append({ dedupe_key: 'timer:t1:1', occurred_at: 1, body: { kind: 'timer', timer_id: 't1', note: 'Call the bank' } });
+    const facts = () => storage.sql.exec<{ kind: string; dedupe_key: string }>('SELECT kind, dedupe_key FROM inbox_facts ORDER BY seq').toArray().map(row => row.kind === 'finding' ? row.dedupe_key : row.kind);
+    return { ...s, record, facts };
+  };
+  const pune = { ...finding, text: 'Based in Pune', category: 'based_in' as const, evidence_quote: 'Pune', source_url: 'https://samrivera.dev/about' };
+  it('forgetting one finding takes its fact and leaves the rest', () => withStorage(storage => {
+    const s = seeded(storage);
+    const first = s.record(finding, 1), second = s.record(pune, 2);
+    expect(s.facts()).toEqual(['timer', `finding:${first}`, `finding:${second}`]);
+    s.findings.forget(first, 3);
+    expect(s.facts()).toEqual(['timer', `finding:${second}`]);
+  }));
+  it('withdrawing the look-up takes every finding fact', () => withStorage(storage => {
+    const s = seeded(storage);
+    s.record(finding, 1); s.record(pune, 2);
+    s.findings.eraseAll(3);
+    expect(s.facts()).toEqual(['timer']);
+  }));
+  it('one left unconfirmed past its age goes with its fact when any store is next built', () => withStorage(storage => {
+    let clock = 1_000;
+    const s = seeded(storage, () => clock);
+    s.record(finding, 1_000);
+    clock = 1_000 + APP_FINDING_UNCONFIRMED_DAYS_V1 * DAY;
+    stores(storage, { now: () => clock });
+    expect(s.facts()).toEqual(['timer']);
+  }));
+  it('a literal forget of a topic one carries takes its fact at the next read', () => withStorage(storage => {
+    const s = seeded(storage);
+    s.record(finding, 1);
+    const second = s.record(pune, 2);
+    expect(s.claims.purge([], new Date(3).toISOString(), ['Acme']).ready).toBe(true);
+    s.findings.page(10);
+    expect(s.facts()).toEqual(['timer', `finding:${second}`]);
+  }));
+  it('a kept finding whose claim the owner forgot goes with its fact', () => withStorage(storage => {
+    const s = seeded(storage);
+    const id = s.record(finding, 1);
+    s.findings.decide(id, { action: 'keep' }, 2);
+    s.claims.forget(s.claims.claims()[0]!.id);
+    s.findings.page(10);
+    expect(s.facts()).toEqual(['timer']);
   }));
 });

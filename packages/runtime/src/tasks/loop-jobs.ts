@@ -68,11 +68,16 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
     sql.exec<Row>(`${SELECT} JOIN schedule s ON s.id = n.id WHERE n.status = 'armed' ORDER BY s.due_at LIMIT ?`, limit)
       .toArray().map(row => ({ ...row, attempts: row.attempts ?? 0 }));
   // New facts wake the brain once per burst: the first fact places a run a merge window out, and every fact until it runs
-  // joins it.
+  // joins it. A shorter window (a fact the owner is waiting on, such as a card they just decided) pulls that run forward;
+  // nothing pushes it back.
   const factsArrived = async (windowMs = FACTS_MERGE_MS): Promise<LoopJob> => {
-    const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
-    if (waiting) return get(waiting.id)!;
     const at = now();
+    const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
+    if (waiting) {
+      const due = get(waiting.id)!.due_at;
+      if (due !== null && due > at + windowMs) await postpone(waiting.id, at + windowMs);
+      return get(waiting.id)!;
+    }
     return arm({ id: `facts:${at}`, kind: 'facts', due_at: at + windowMs, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
   };
   const armedWith = (prefix: string): readonly string[] =>
@@ -137,4 +142,26 @@ export const seedBaseline = async (jobs: LoopJobs, at: number, zone: string, tim
     const due = zonedMinute(day, times[slot], zone);
     if (due > at - SEED_GRACE_MS) await jobs.arm({ id: `baseline:${slot}:${day}`, kind: 'baseline', due_at: due, note: BASELINE_NOTES[slot], set_by: 'baseline' });
   }
+};
+
+// The owner's own time for a baseline slot (their Brief, Check-in or Close time from the app, the console or chat). Today's
+// row moves to it unless it already ran or is running; a time already past runs today's now when it was still to come. Set for
+// every day, tomorrow's seeded row moves too, and later days seed at it. The owner's time wins over a slot the model skipped.
+export type OwnerTimeToday = 'planned' | 'now' | 'sent' | 'busy' | 'passed';
+export const ownerBaselineTime = async (jobs: LoopJobs, slot: BaselineSlot, minute: number, at: number, zone: string, everyDay: boolean): Promise<OwnerTimeToday> => {
+  const today = localDay(at, zone);
+  if (everyDay) {
+    const tomorrow = localDay(zonedMinute(today, 36 * 60, zone), zone), next = `baseline:${slot}:${tomorrow}`;
+    if (jobs.get(next) !== null) await jobs.move(next, zonedMinute(tomorrow, minute, zone), 'owner');
+  }
+  const id = `baseline:${slot}:${today}`, row = jobs.get(id), due = zonedMinute(today, minute, zone);
+  if (row?.status === 'done') return 'sent';
+  if (row?.status === 'armed' && row.due_at !== null && row.due_at <= at) return 'busy';
+  if (due > at) {
+    if (row === null) await jobs.arm({ id, kind: 'baseline', due_at: due, note: BASELINE_NOTES[slot], set_by: 'owner' });
+    else await jobs.move(id, due, 'owner');
+    return 'planned';
+  }
+  if (row?.status === 'armed') { await jobs.move(id, at, 'owner'); return 'now'; }
+  return 'passed';
 };

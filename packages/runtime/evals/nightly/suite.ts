@@ -43,7 +43,7 @@ export type NightlyRun = Readonly<{
   progress?: (card: ReturnType<typeof scorecard>) => void;
   // The memory the trials run with; the raw-history baseline when set to raw_history.
   memory?: MemoryMode;
-  // Day cards and triage turns as Waldo-first scheduled runs on the lean view (WALDO_LEAN_SCHEDULED=1), and leaving themselves
+  // Triage turns as Waldo-first scheduled runs on the lean view (WALDO_LEAN_SCHEDULED=1), and leaving themselves
   // follow-ups (MODEL_SET_WAKES=1), as the staging profile names them.
   leanScheduled?: true;
   modelSetWakes?: true;

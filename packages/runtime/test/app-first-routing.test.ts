@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarItem } from '../src/connectors/google';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { appSubjectFor } from '../src/channels/app-api';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { episodeIndex } from '../src/channels/episodes';
 import { traceBook } from '../src/channels/harness';
 import { standingOrderBook } from '../src/channels/standing-orders';
@@ -17,7 +16,6 @@ import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
 // Proactive work for an owner on both Telegram and the app goes to the app, and Telegram gets one plain copy of it.
-const CARD_TEXT = 'Your morning is clear until noon.';
 const ORDER_TEXT = 'Inbox triage done: two threads need you.';
 const NUDGE_TEXT = 'A nudge queued for the app.';
 const REPLY_TEXT = 'Here is your answer.';
@@ -40,7 +38,6 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const format = request.request.response_format?.name;
     const text = format === 'task_source_scope' ? '{"decision":"retain","sources":[]}'
       : format === 'claim_ops' ? JSON.stringify({ add: [], corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null })
-      : content.includes('[Scheduled card') ? CARD_TEXT
       : content.includes('[Standing order due now') ? ORDER_TEXT : 'SKIP';
     return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
@@ -50,7 +47,6 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 
 const OWNER_ID = '6c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f';
 const AT = Date.parse('2026-10-03T09:00:00Z');
-const DAY = '2026-10-03';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 type Authority = 'current' | 'revoked' | 'outage' | 'error';
 type Sent = { chat_id: number; text: string; reply_markup?: unknown };
@@ -74,6 +70,7 @@ beforeEach(() => {
     if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
     if (fn === 'health_log_recent') return Response.json([]);
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'assert_channel_presence') return Response.json(wire.presence);
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
     if (/^https:\/\/api\.telegram\.org\/bot[^/]+\/sendMessage$/.test(url)) {
@@ -142,53 +139,33 @@ const queue = (state: DurableObjectState, ctx: Ctx, record: 'telegram' | 'app', 
     ? { id: 'turn:telegram-1', trace: 'tg-1', payload: { chat_id: 7, text: REPLY_TEXT }, ownerSubject: '7', doName: ctx.name, bot: '7' }
     : { id: 'nudge:app-1', trace: 'app-1', payload: { chat_id: ctx.appSubject, text: NUDGE_TEXT }, ownerSubject: String(ctx.appSubject), doName: ctx.name }), ...changed });
 
-describe('proactive work for an owner on Telegram who also uses the app', () => {
-  it('a day card reaches the app chat, and Telegram gets one plain copy with no buttons, with no time zone confirmed in the app', async () => {
-    await withOwner('routing-day-card', async (owner, state, ctx) => {
-      expect(state.storage.kv.get('timezone_confirmed')).toBeUndefined();
-      dayPlanBook(state.storage.sql).save(DAY, { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await due(state, 'card:brief', 'brief');
-      await schedulePass(owner, state);
-      expect(await appChat(owner, ctx)).toEqual([{ role: 'assistant', text: CARD_TEXT, channel: 'app' }]);
-      expect(wire.telegramSent).toEqual([{ chat_id: 7, text: CARD_TEXT }]);
-    });
-  });
+// A standing order due now, the vehicle for a message Waldo starts.
+const orderDue = async (state: DurableObjectState) => {
+  const order = await standingOrderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(Date.now()) }, () => 'order1')
+    .set({ scope: 'Triage my inbox', trigger: 'daily', at: '08:00', gate: 'act_and_report', escalation: 'message_owner' });
+  await due(state, order.id, 'standing_order', { order_id: order.id });
+};
 
-  it('a day card written for the app still reads today\'s Telegram conversation, and its text joins the episodes nightly and search read', async () => {
-    await withOwner('routing-day-card-context', async (owner, state) => {
+describe('proactive work for an owner on Telegram who also uses the app', () => {
+  it('a report written for the app joins the episodes nightly and search read', async () => {
+    await withOwner('routing-report-episodes', async (owner, state) => {
       const episodes = episodeIndex(state.storage.sql);
-      episodes.add('telegram-turn-1', 'owner', 'Lunch with Pat moved to 13:00.', AT - 3_600_000);
-      dayPlanBook(state.storage.sql).save(DAY, { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await due(state, 'card:brief', 'brief');
+      await orderDue(state);
       await schedulePass(owner, state);
-      expect(fixture.requests.filter(content => content.includes('[Scheduled card'))).toEqual([expect.stringContaining('Lunch with Pat moved to 13:00.')]);
-      expect(episodes.since(AT - 86_400_000, 30_000).map(episode => episode.text)).toContain(CARD_TEXT);
+      expect(episodes.since(AT - 86_400_000, 30_000).map(episode => episode.text)).toContain(ORDER_TEXT);
     });
   });
 
   it('a standing order\'s report reaches the app chat, and Telegram gets one plain copy', async () => {
     await withOwner('routing-standing-order', async (owner, state, ctx) => {
-      const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-      const order = await standingOrderBook(state.storage.sql, scheduler, { timezone: 'UTC', now: () => new Date(Date.now()) }, () => 'order1')
-        .set({ scope: 'Triage my inbox', trigger: 'daily', at: '08:00', gate: 'act_and_report', escalation: 'message_owner' });
-      await due(state, order.id, 'standing_order', { order_id: order.id });
+      expect(state.storage.kv.get('timezone_confirmed')).toBeUndefined();
+      await orderDue(state);
       await schedulePass(owner, state);
       expect(await appChat(owner, ctx)).toEqual([{ role: 'assistant', text: ORDER_TEXT, channel: 'app' }]);
       expect(wire.telegramSent).toEqual([{ chat_id: 7, text: ORDER_TEXT }]);
     });
   });
 
-  it('keeps a day card on Telegram, with no copy, while the owner has no app binding', async () => {
-    await withOwner('routing-no-app', async (owner, state, ctx) => {
-      dayPlanBook(state.storage.sql).save(DAY, { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await due(state, 'card:brief', 'brief');
-      await schedulePass(owner, state);
-      await outboxPass(owner, state, ctx);
-      await outboxPass(owner, state, ctx);
-      expect(wire.telegramSent.map(sent => [sent.chat_id, sent.text])).toEqual([[7, CARD_TEXT]]);
-      expect(await appChat(owner, ctx)).toEqual([]);
-    }, { app: false });
-  });
 });
 
 describe('the delivery outbox for an owner on both surfaces', () => {
@@ -292,14 +269,13 @@ describe('the delivery outbox for an owner on both surfaces', () => {
 describe('link previews on Telegram', () => {
   const noPreview = { is_disabled: true };
 
-  it('a day card goes to a Telegram-only owner with link previews off', async () => {
-    await withOwner('previews-day-card', async (owner, state, ctx) => {
-      dayPlanBook(state.storage.sql).save(DAY, { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await due(state, 'card:brief', 'brief');
+  it('a standing order\'s report goes to a Telegram-only owner with link previews off', async () => {
+    await withOwner('previews-report', async (owner, state, ctx) => {
+      await orderDue(state);
       await schedulePass(owner, state);
       await outboxPass(owner, state, ctx);
       await outboxPass(owner, state, ctx);
-      expect(wire.telegramSent.map(sent => sent.text)).toEqual([CARD_TEXT]);
+      expect(wire.telegramSent.map(sent => sent.text)).toEqual([ORDER_TEXT]);
       expect(wire.previews).toEqual([noPreview]);
     }, { app: false });
   });

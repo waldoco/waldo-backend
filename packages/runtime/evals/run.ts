@@ -96,8 +96,7 @@ const runCase = async (item: EvalCase): Promise<Record_> => {
   let n = 0;
   for (const turn of item.turns) {
     n += 1;
-    if (turn.startsWith('@plan ')) replies.push(await responder.planDay(`${item.id}-${n}`, turn.slice(6)));
-    else if (turn.startsWith('@prompt ')) replies.push(await responder.prompt(`${item.id}-${n}`, 1, turn.slice(8), time));
+    if (turn.startsWith('@prompt ')) replies.push(await responder.prompt(`${item.id}-${n}`, 1, turn.slice(8), time));
     else replies.push(await responder.respond(inboundTurn({ updateId: n, messageId: null, senderId: 1, chatId: 1, sentAt: null, parts: ownerWords(turn) }), time));
   }
   const ms = Date.now() - started;

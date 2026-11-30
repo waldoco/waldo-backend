@@ -111,11 +111,21 @@ describe('produceHealthScores', () => {
     await run(h);
     expect(asked).toEqual([{ from: addDays(TODAY, -30), to: TODAY, timezone: 'UTC' }]);
     const today = h.inputs.find(input => input.targetDay === TODAY)!.days.find(d => d.day === TODAY)!;
-    expect(today.demand).toEqual({ meetingMinutes: busy[0]!.busy_minutes, messageCount: null, openTaskMinutes: null, physicalLoad: 96 });
+    expect(today.demand).toEqual({ meetingMinutes: busy[0]!.busy_minutes, mailMinutes: null, openTaskMinutes: null, physicalLoad: 96 });
     const weight = h.writes.find(w => w.day === TODAY)!.weight as Record<string, unknown>;
     expect(typeof weight.score).toBe('number');
     expect(weight.confidence).toBe(0.55);
     expect(weight.activation).toBe('candidate_unaccepted');
+  });
+
+  it('hands each day the minutes Waldo weighed in its mail, as numbers only, and nothing on a day nothing was weighed', async () => {
+    const asked: unknown[] = [];
+    const mail = new Map([[TODAY, 95], [addDays(TODAY, -1), 0]]);
+    const h = harness(seriesOf(history(25)), undefined, undefined, { readDemand: async () => ({ state: 'available', days: busyMonth() }), readMailDemand: range => { asked.push(range); return mail; } });
+    await run(h);
+    expect(asked).toEqual([{ from: addDays(TODAY, -30), to: TODAY }]);
+    const days = h.inputs.find(input => input.targetDay === TODAY)!.days;
+    expect([TODAY, addDays(TODAY, -1), addDays(TODAY, -2)].map(day => days.find(d => d.day === day)?.demand?.mailMinutes)).toEqual([95, 0, null]);
   });
 
   it('scores Weight on a day read without a calendar it had to leave out (partial)', async () => {
@@ -312,7 +322,7 @@ describe('produceHealthScores', () => {
     expect(today.hourly).toHaveLength(8);
     expect(today.hourly[0]).toMatchObject({ startAt: `${TODAY}T08:00:00.000Z`, daylightMinutes: 20, movementMinutes: 12, hrvReadings: [{ value: expect.any(Number), method: 'rmssd' }] });
     // Without a calendar reader only physical load is known: 8 hours x 12 movement minutes plus the 45-minute run.
-    expect(today.demand).toEqual({ meetingMinutes: null, messageCount: null, openTaskMinutes: null, physicalLoad: 96 + 45 });
+    expect(today.demand).toEqual({ meetingMinutes: null, mailMinutes: null, openTaskMinutes: null, physicalLoad: 96 + 45 });
   });
 
   describe('an hour with HRV of both methods', () => {

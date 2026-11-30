@@ -16,9 +16,9 @@ export const APP_PRIVACY_NOTICE_VERSION_V1 = 1;
 export const APP_TERMS_URL_V1 = 'https://www.heywaldo.in/terms';
 export const APP_PRIVACY_NOTICE_URL_V1 = 'https://www.heywaldo.in/privacy';
 export const APP_ONBOARDING_MAX_REQUEST_BYTES_V1 = 4096;
-// The setup answers carry up to eight answers in the owner's own words, so their route takes more: the longest valid body,
+// The setup answers carry up to nine answers in the owner's own words, so their route takes more: the longest valid body,
 // in characters JSON spells out as six bytes each, fits.
-export const APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1 = 16384;
+export const APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1 = 32768;
 
 const epoch = z.int().nonnegative();
 const count = z.int().nonnegative();
@@ -222,9 +222,12 @@ export const appFindingResultV1Schema = z.strictObject({
 // it is by when there is one (a race, an event). Waldo keeps it as one of the owner's quests, so every turn, the Brief and the
 // quests list read it from there; held.goal says whether that quest is open. null clears it (the quest is closed). A build below
 // revision 5 is refused goal as invalid_request and does not find it in held. Naming 5 turns on 4 and 3 with it.
+// Onboarding revision 6 (`onboarding=6`) adds meals: how the owner tracks what they eat, if they do, in their own words, kept as
+// their own fact as they wrote it. A build below revision 6 is refused meals as invalid_request and does not find it in held.
 export const APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 = 2;
 export const APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 = 4;
 export const APP_ONBOARDING_SETUP_GOAL_REVISION_V1 = 5;
+export const APP_ONBOARDING_SETUP_MEALS_REVISION_V1 = 6;
 export const APP_SETUP_OWN_WORDS_MAX_V1 = 280;
 export const appSetupDayShapeV1Schema = z.enum(['meetings', 'focus', 'fixed', 'varies']);
 export const appSetupSlipV1Schema = z.enum(['replies', 'overlaps', 'promises', 'breaks', 'evenings']);
@@ -253,7 +256,7 @@ const pickedOnce = <Choice extends z.ZodEnum>(choice: Choice) =>
 const picks = <Choice extends z.ZodEnum>(choice: Choice) => z.strictObject({ picked: pickedOnce(choice), own_words: ownWords });
 const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(day => { const at = Date.parse(`${day}T00:00:00Z`); return Number.isFinite(at) && new Date(at).toISOString().startsWith(day); }, 'a real calendar day');
 export const appSetupGoalV1Schema = z.strictObject({ own_words: ownWords.min(1), by: calendarDay.nullable() });
-const SETUP_ANSWERS = ['name', 'day', 'slips', 'wearable', 'matters', 'spots', 'protect', 'rope', 'season', 'low', 'train', 'goal'] as const;
+const SETUP_ANSWERS = ['name', 'day', 'slips', 'wearable', 'matters', 'spots', 'protect', 'rope', 'season', 'low', 'train', 'goal', 'meals'] as const;
 export const appSetupAnswersRequestV1Schema = z.strictObject({
   request_id: requestId,
   name: z.string().trim().min(1).max(80).nullable().optional(),
@@ -268,6 +271,7 @@ export const appSetupAnswersRequestV1Schema = z.strictObject({
   low: picks(appSetupLowV1Schema).nullable().optional(),
   train: picks(appSetupTrainV1Schema).nullable().optional(),
   goal: appSetupGoalV1Schema.nullable().optional(),
+  meals: z.strictObject({ own_words: ownWords.min(1) }).nullable().optional(),
 }).refine(request => SETUP_ANSWERS.some(answer => request[answer] !== undefined), 'name at least one answer');
 // Whether a build reading `revision` may send this request: below revision 2 it names none of the later answers; below revision 4
 // it names no training: not the matter, not its spots, not train.
@@ -280,29 +284,32 @@ const namesTraining = (request: AppSetupAnswersRequestV1): boolean =>
 export const appSetupAnswersFitRevision = (request: AppSetupAnswersRequestV1, revision: number): boolean =>
   (revision >= APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 || APP_SETUP_ANSWERS_REVISION_TWO_V1.every(answer => request[answer] === undefined))
   && (revision >= APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 || !namesTraining(request))
-  && (revision >= APP_ONBOARDING_SETUP_GOAL_REVISION_V1 || request.goal === undefined);
+  && (revision >= APP_ONBOARDING_SETUP_GOAL_REVISION_V1 || request.goal === undefined)
+  && (revision >= APP_ONBOARDING_SETUP_MEALS_REVISION_V1 || request.meals === undefined);
 // held says, for each answer, whether Waldo holds it as an owner fact now, read back after the write. The revision 2 answers
 // are present exactly for a build that declares it, and train exactly for a build that declares revision 4, except in a replay
 // of an answer recorded before them.
 const revisionTwoHeld = { matters: z.boolean(), spots: z.boolean(), protect: z.boolean(), rope: z.boolean(), season: z.boolean(), low: z.boolean() };
 const trainingHeld = { train: z.boolean() };
 const goalHeld = { goal: z.boolean() };
+const mealsHeld = { meals: z.boolean() };
 export const appSetupAnswersResultV1Schema = z.strictObject({
   request_id: requestId,
   held: z.strictObject({
     name: z.boolean(), day: z.boolean(), slips: z.boolean(), wearable: z.boolean(),
     ...z.strictObject(revisionTwoHeld).partial().shape, ...z.strictObject(trainingHeld).partial().shape, ...z.strictObject(goalHeld).partial().shape,
+    ...z.strictObject(mealsHeld).partial().shape,
   }),
   replayed: z.boolean(),
 });
 // A result as a build reading `revision` parses it: below revision 2, held names the first four answers only; below revision 4,
-// it leaves train out; below revision 5, goal.
+// it leaves train out; below revision 5, goal; below revision 6, meals.
 export const appSetupAnswersResultAtRevision = (result: AppSetupAnswersResultV1, revision: number): AppSetupAnswersResultV1 => {
-  if (revision < APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 && Object.keys(result.held).some(key => Object.hasOwn(revisionTwoHeld, key) || Object.hasOwn(trainingHeld, key) || Object.hasOwn(goalHeld, key))) {
+  if (revision < APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 && Object.keys(result.held).some(key => Object.hasOwn(revisionTwoHeld, key) || Object.hasOwn(trainingHeld, key) || Object.hasOwn(goalHeld, key) || Object.hasOwn(mealsHeld, key))) {
     const { name, day, slips, wearable } = result.held;
     return { ...result, held: { name, day, slips, wearable } };
   }
-  const leftOut = [...(revision < APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 ? ['train'] : []), ...(revision < APP_ONBOARDING_SETUP_GOAL_REVISION_V1 ? ['goal'] : [])]
+  const leftOut = [...(revision < APP_ONBOARDING_SETUP_TRAINING_REVISION_V1 ? ['train'] : []), ...(revision < APP_ONBOARDING_SETUP_GOAL_REVISION_V1 ? ['goal'] : []), ...(revision < APP_ONBOARDING_SETUP_MEALS_REVISION_V1 ? ['meals'] : [])]
     .filter(key => Object.hasOwn(result.held, key));
   if (!leftOut.length) return result;
   return { ...result, held: Object.fromEntries(Object.entries(result.held).filter(([key]) => !leftOut.includes(key))) as AppSetupAnswersResultV1['held'] };
@@ -335,15 +342,56 @@ export const appOnboardingQuestionActionV1Schema = z.discriminatedUnion('action'
 ]);
 export const appOnboardingQuestionResultV1Schema = z.strictObject({ request_id: requestId, question_id: appOnboardingQuestionIdV1Schema, outcome: z.enum(['answered', 'deferred']), replayed: z.boolean() });
 
+// Onboarding revision 6 (`onboarding=6`): Waldo's follow-ups. The app asks the core set in its fixed order (goal first, then
+// what they want help with, their work rhythm, their training, what breaks a day). After each answer Waldo thinks in the
+// background, and a narrowing follow-up inside that item slots in when it is ready, as many as the model judges the item needs; nothing waits on it.
+// GET follow-ups lists the ones still open, oldest first per item in core order. Each is one line in Waldo's voice that shows it
+// understood the answer and asks the next thing; it is never pre-filled and never carries a number about the owner's body.
+// basis says what it drew on beyond the owner's answers. It is answered or left for later on the summary's questions route by
+// its id. way_out is true once the core set is answered: the way-out then turns every open question (follow-ups and the
+// summary's) into an open loop Waldo raises in normal use, as finishing onboarding does; it answers not_started before that.
+// These are new paths: a build that does not call them is unchanged.
+export const APP_ONBOARDING_FOLLOW_UPS_REVISION_V1 = 6;
+// A wire bound on the list, never a number the model is told: the model judges when it has enough for an item, and the setup
+// spend budget is the backstop.
+export const APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1 = 20;
+export const appOnboardingCoreItemV1Schema = z.enum(['goal', 'help', 'rhythm', 'training', 'breaks']);
+export const appOnboardingFollowUpBasisV1Schema = z.enum(['answers', 'mail', 'calendar', 'health']);
+export const appOnboardingFollowUpV1Schema = z.strictObject({
+  id: appOnboardingQuestionIdV1Schema, item: appOnboardingCoreItemV1Schema, text: z.string().min(1).max(APP_ONBOARDING_QUESTION_MAX_CHARS_V1),
+  basis: appOnboardingFollowUpBasisV1Schema, written_at: z.int().nonnegative(),
+});
+export const appOnboardingFollowUpsV1Schema = z.strictObject({
+  follow_ups: z.array(appOnboardingFollowUpV1Schema).max(appOnboardingCoreItemV1Schema.options.length * APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1),
+  way_out: z.boolean(),
+});
+export const appOnboardingWayOutRequestV1Schema = z.strictObject({ request_id: requestId });
+export const appOnboardingWayOutResultV1Schema = z.strictObject({ request_id: requestId, deferred: count, replayed: z.boolean() });
+
+// Onboarding revision 7 (`onboarding=7`): the owner's memory or notes file. The app stages the file first on the chat upload
+// route (kind file), then names its upload_id here while the upload waits. A .md or .txt file (or a text/plain or
+// text/markdown upload) is kept in the owner's workspace as their own upload, up to a workspace file's size, and Waldo reads
+// it page by page, never cut. source says what it is: the owner's own notes (the default), or the memory ChatGPT, Claude,
+// Gemini or Grok exported. This is the one import path, at setup and in Settings alike. Text the owner pastes (a summary
+// another assistant wrote, or notes typed in place) goes the same way: the app writes it as a .md file, stages it on the
+// chat upload route with content-type text/markdown, and names it here with the source it came from. Errors: not_found (no such upload waiting for this owner), unsupported_type (not a text file), too_large (larger
+// than a workspace file), workspace_full, agreements_required. This is a new path: a build that does not call it is unchanged.
+export const APP_ONBOARDING_MEMORY_FILES_REVISION_V1 = 7;
+// The chat upload id and the import sources, restated so this module imports only zod; a test holds them to their owners.
+export const appOnboardingUploadIdV1Schema = z.string().regex(/^up_[A-Za-z0-9_-]{22}$/);
+export const appOnboardingMemorySourceV1Schema = z.enum(['chatgpt', 'claude', 'notes', 'gemini', 'grok']);
+export const appOnboardingMemoryFileRequestV1Schema = z.strictObject({ request_id: requestId, upload_id: appOnboardingUploadIdV1Schema, source: appOnboardingMemorySourceV1Schema.optional() });
+export const appOnboardingMemoryFileResultV1Schema = z.strictObject({ request_id: requestId, file_id: z.string().min(1).max(100), revision: z.int().positive(), replayed: z.boolean() });
+
 // channel.linked marks the channel step done once the owner directory shows that provider linked, as health.connected does for health.
 // A client acts on `error` only. stale_version: the grant named a copy that is no longer current. agreements_required: a step
-// that needs the accepted agreements came first (the summary routes too). not_started: the run must be started first. not_connected: health.connected
+// that needs the accepted agreements came first (the summary routes too). not_started: the run must be started first, or (the way-out) the core set is not answered yet. not_connected: health.connected
 // found no live health consent, or channel.linked found the provider not linked. not_offered: this server cannot link that chat
 // channel, or does not offer the look-up, or holds the agreements back. agreements_required also answers a look-up grant made before the privacy notice. completed: the run is finished and changes go through the controls, or an open question from the summary was already answered or left for later. not_found: also the summary routes where this server cannot write one (hide the step). unavailable: also a summary the model could not write now, or the day's few are spent (retry later, or skip the step). request_reused: a
 // request_id came back with a different body. not_found: no such finding. step_up_required (403): a link code needs a sign-in
 // from the last two hours.
 export const appOnboardingErrorV1Schema = z.strictObject({
-  error: z.enum(['invalid_request', 'stale_version', 'agreements_required', 'not_started', 'not_connected', 'not_offered', 'completed', 'request_reused', 'not_found', 'unavailable', 'step_up_required']),
+  error: z.enum(['invalid_request', 'stale_version', 'agreements_required', 'not_started', 'not_connected', 'not_offered', 'completed', 'request_reused', 'not_found', 'unavailable', 'step_up_required', 'unsupported_type', 'too_large', 'workspace_full']),
   message: z.string().max(1000).optional(),
 });
 
@@ -355,6 +403,9 @@ export const appOnboardingRoutesV1 = [
   { method: 'GET', path: '/app/v1/onboarding/summary', response: appOnboardingSummaryV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/onboarding/summary', request: appOnboardingSummaryRequestV1Schema, response: appOnboardingSummaryResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/summary/questions', request: appOnboardingQuestionActionV1Schema, response: appOnboardingQuestionResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
+  { method: 'GET', path: '/app/v1/onboarding/follow-ups', response: appOnboardingFollowUpsV1Schema, authenticated: true, success_status: 200 },
+  { method: 'POST', path: '/app/v1/onboarding/memory-files', request: appOnboardingMemoryFileRequestV1Schema, response: appOnboardingMemoryFileResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
+  { method: 'POST', path: '/app/v1/onboarding/follow-ups/way-out', request: appOnboardingWayOutRequestV1Schema, response: appOnboardingWayOutResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/channel-link', request: appChannelLinkRequestV1Schema, response: appChannelLinkCodeV1Schema, authenticated: true, success_status: 200, max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'GET', path: '/app/v1/consents', response: appConsentListV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/consents', request: appConsentGrantV1Schema, response: appConsentChangeV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
@@ -382,3 +433,6 @@ export type AppSetupAnswersResultV1 = z.infer<typeof appSetupAnswersResultV1Sche
 export type AppSetupGoalV1 = z.infer<typeof appSetupGoalV1Schema>;
 export type AppOnboardingSummaryV1 = z.infer<typeof appOnboardingSummaryV1Schema>;
 export type AppOnboardingQuestionActionV1 = z.infer<typeof appOnboardingQuestionActionV1Schema>;
+export type AppOnboardingCoreItemV1 = z.infer<typeof appOnboardingCoreItemV1Schema>;
+export type AppOnboardingFollowUpV1 = z.infer<typeof appOnboardingFollowUpV1Schema>;
+export type AppOnboardingFollowUpsV1 = z.infer<typeof appOnboardingFollowUpsV1Schema>;

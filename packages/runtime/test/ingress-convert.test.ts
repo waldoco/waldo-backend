@@ -43,8 +43,9 @@ describe('ingress converters', () => {
         msg('inbound_email', { handle: 'ana@waldo.test', message_id: '<x@y>', from: 'z@example.com', subject: 'S', first_lines: 'L', at: 8, delivery: { handle: 'ana', raw_b64: '' } }, 7),
         msg('gmail', { account: 'gone@example.com', history_id: '1' }, 8),
       ], deps);
-      expect(outcome).toEqual({ facts: 7, handed: 4, skipped: 2 });
-      expect(inbox.listSince(0, 20).facts.map(f => f.body?.kind)).toEqual(['mail', 'mail_state', 'calendar', 'reaction', 'reaction', 'health_landed', 'mail']);
+      // Inbound mail is handed to the owner's admission only; its pointer fact is written when the owner hands it to the loop.
+      expect(outcome).toEqual({ facts: 6, handed: 4, skipped: 2 });
+      expect(inbox.listSince(0, 20).facts.map(f => f.body?.kind)).toEqual(['mail', 'mail_state', 'calendar', 'reaction', 'reaction', 'health_landed']);
       expect(handed).toEqual(['wa:wa-subject', 'im', 'health:readings', 'mail:ana']);
       expect([cursors.get('a@example.com'), tokens.get('a@example.com|primary')]).toEqual([{ history_id: '102' }, 's2']);
     });
