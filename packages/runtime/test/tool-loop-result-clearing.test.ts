@@ -100,7 +100,9 @@ it('a cleared browse result is read back in one call through the stored handle i
   const sent: (readonly LLMToolTurn[])[] = [];
   let step = 0, handle = '';
   await runToolLoop({
-    handlers: [bigBrowse, readToolOutputHandler(store)] as never, ctx: { ...ctx(), egressAllowlist: ['example.com'] }, maxSteps: 30, offload: store,
+    // Every page after the first is opened after outside content, so the owner gives the links word for word.
+    handlers: [bigBrowse, readToolOutputHandler(store)] as never, maxSteps: 30, offload: store,
+    ctx: { ...ctx(), egressAllowlist: ['example.com'], ownerMessage: { messageRef: 'm1', receivedAt: 0, words: Array.from({ length: 24 }, (_value, index) => `https://example.com/p${index + 1}`).join(' ') } },
     step: async (_tools, turns) => {
       sent.push(turns.map((turn) => ({ ...turn })));
       step += 1;
