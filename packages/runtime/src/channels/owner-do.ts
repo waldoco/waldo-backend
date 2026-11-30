@@ -5981,7 +5981,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           log({ trace, hop: 'delivery_pending', ms: Date.now() - started, ok: true });
           return 'delivery_pending' as const;
         }
-        await time('send', async () => sentOrThrow(api.sendMessage({ chat_id: owner, text })));
+        const sent = await time('send', async () => sentOrThrow(api.sendMessage({ chat_id: owner, text }))) as { app_row_id?: unknown } | null;
+        // The row it became in the app keeps this occurrence's trace, so a Like on the reminder scores it.
+        if (langfuseOtlpConfig(this.env) && typeof sent?.app_row_id === 'string') rowTraces(this.ctx.storage.sql).link(sent.app_row_id, trace, Date.now());
         book.fired(entry);
         runs.finish(run.id, 'completed', 'reminder sent');
         log({ trace, hop: 'reminder', ms: Date.now() - started, ok: true, ...(medication === null ? { text: { input: note, output: text } } : { detail: 'medication' }) });
