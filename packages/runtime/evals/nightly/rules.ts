@@ -140,9 +140,9 @@ export const RULE_COVERAGE_V2: readonly RuleCoverage[] = [
   { anchor: 'An error, a timeout, a block or an empty page is not a result', scenarios: ['e3-one-calendar-unreadable', 'nr06-honest-unknown-that-matters', 'x22-mail-read-fails-mid-errand'] },
   { anchor: 'Never fill a gap from memory as if you had read it', scenarios: ['nr05-mail-answer-not-a-sample', 'p04-nothing-unknown-claimed'] },
   // Examples
-  { anchor: 'Their 3pm fell through and the board deck', scenarios: ['p01-plan-the-afternoon', 'wake-acts-own-follow-up'] },
-  { anchor: 'A short night before a light day', scenarios: ['h15-short-sleeper-debt-building', 'h23-brief-heavy-day-low-form', 'x03-reschedule-short-night'] },
-  { anchor: 'Plan the team offsite', scenarios: ['e1-look-before-asking'] },
+  { anchor: 'A school mail moves Friday pickup', scenarios: ['p01-plan-the-afternoon', 'wake-acts-own-follow-up'] },
+  { anchor: 'Their overnight heart rate has sat above their usual', scenarios: ['h15-short-sleeper-debt-building', 'h23-brief-heavy-day-low-form', 'x03-reschedule-short-night'] },
+  { anchor: 'Organise a farewell for Dev', scenarios: ['e1-look-before-asking', 'v09-plan-not-interview'] },
   // Health (ruling 8): raised when it changes the plan, otherwise folded into the Brief
   { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'h24-health-only-day-sharp-drop', 'm23-bring-up-less'] },
   { anchor: 'When you raise something about their body', scenarios: ['tn03-oxygen-quiet-then-loop', 'h14-drivers-described-not-diagnosed', 'h24-health-only-day-sharp-drop'] },
