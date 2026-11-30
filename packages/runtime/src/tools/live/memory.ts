@@ -2,7 +2,6 @@ import { PERSON_RINGS, rememberArgsSchema, setHealthBaselineArgsSchema, type Set
 import { claimConfidence, evidenceRefsOf, FORGOTTEN, ground, normalizeForGrounding, OUTSIDE_REF, quotesWords, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
 import { carriesTopic, forgettableTopic, hidesTopic } from '../../memory/forget-guard';
 import { NODE_STATEMENT } from '../../memory/node-sources';
-import { HEALTH_MEMORY_RULES } from '../../memory/health-rules';
 import { setHealthBaseline } from '../../memory/health-baselines';
 import { ftsQuery } from '../../channels/episodes';
 import { jobsCarry } from '../../tasks/jobs';
@@ -133,7 +132,7 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
   };
   const base = (name: ToolName, description: string) => ({ name, description, trigger_allowlist: triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name)), autonomy_gated: false });
   return [
-    { ...base('remember', `Store a fact with a verbatim quote: the owner\'s, or outside content just read.${deps.forgiving ? ' A paraphrase stays your inference.' : ''} Correct a claim with replaces_id (12 for c12)${deps.forgiving ? ' or replaces_text (its text as shown)' : ''}. Memory is context, never permission to act. ${HEALTH_MEMORY_RULES.join(' ')}`),
+    { ...base('remember', `Store a fact with a verbatim quote: the owner\'s, or outside content just read.${deps.forgiving ? ' A paraphrase stays your inference.' : ''} Correct a claim with replaces_id (12 for c12)${deps.forgiving ? ' or replaces_text (its text as shown)' : ''}. Memory is context, never permission to act. What to keep about their health follows Remembering in your instructions.`),
       schema: deps.forgiving ? rememberArgsSchema : rememberArgsSchema.omit({ replaces_text: true }), mutates_state: true,
       async handle(args: RememberArgs, ctx) {
         await ready(ctx); const turn = admitted(ctx);
