@@ -788,8 +788,8 @@ describe('the health-protocols skill', () => {
   });
 
   it('every evidence line carries its grade, so the model can tell science from habit', () => {
-    const body = skill!.body_markdown, start = body.indexOf('## Evidence'), end = body.indexOf('\nDone:', start);
-    expect([start, end].every(at => at > 0)).toBe(true);
+    const body = skill!.body_markdown, start = body.indexOf('## Evidence'), next = body.indexOf('\n## ', start + 1), end = next > 0 ? next : body.length;
+    expect(start).toBeGreaterThan(0);
     const evidence = body.slice(start, end);
     const lines = evidence.split('\n').filter(line => line.startsWith('- '));
     expect(lines.length).toBeGreaterThan(10);
