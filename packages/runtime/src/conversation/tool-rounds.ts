@@ -173,7 +173,9 @@ export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<st
   }));
   const text = ({ round, ids, stage, fixed }: Shown) => fixed
     ?? `${round.taint ? EXTERNAL_LABEL(round.tool) : ''}${stage === 'full' ? round.output! : stage === 'opening' ? opening(round, ids) : pointer(round, ids)}`;
-  const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(`${item.round.tool}${item.round.args_json}${text(item)}`).byteLength) + ROUND_FRAMING_TOKENS;
+  // A desk line is untainted, so an outside round shown by one keeps none of the arguments outside words may have shaped.
+  const args = ({ round, fixed }: Shown) => fixed !== undefined && round.taint === 'external' ? '{}' : round.args_json;
+  const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(`${item.round.tool}${args(item)}${text(item)}`).byteLength) + ROUND_FRAMING_TOKENS;
   let total = shown.reduce((sum, item) => sum + tokens(item), 0);
   for (const stage of ['opening', 'full'] as const) {
     for (const item of shown) {
@@ -186,7 +188,7 @@ export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<st
   }
   const rounds = new Map<string, LLMHistoryRound[]>();
   for (const item of shown) {
-    const round: LLMHistoryRound = { call: { call_id: item.round.call_id, name: item.round.tool, arguments: item.round.args_json }, output: text(item),
+    const round: LLMHistoryRound = { call: { call_id: item.round.call_id, name: item.round.tool, arguments: args(item) }, output: text(item),
       ...(item.round.taint && item.fixed === undefined ? { source_taint: item.round.taint } : {}) };
     rounds.set(item.round.entry_id, [...(rounds.get(item.round.entry_id) ?? []), round]);
   }

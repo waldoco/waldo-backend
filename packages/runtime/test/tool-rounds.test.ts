@@ -85,6 +85,7 @@ describe('tool rounds', () => {
       expect(live!.output).toMatch(/apv_live \(email_send\).*current state on the approval desk is approved/);
       expect(live!.output).not.toContain('pending');
       expect(live!.source_taint).toBeUndefined();
+      expect([live!.call.arguments, gone!.call.arguments]).toEqual(['{}', '{}']);
       expect(gone!.output).not.toContain('Draft to Sam');
       expect(gone!.output).toContain('send_email');
       expect(read!.output).toBe(`${EXTERNAL_LABEL('search_communication')}${mail('c1', 'Venue options.').output}`);
