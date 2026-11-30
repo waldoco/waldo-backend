@@ -626,6 +626,8 @@ describe('Calendar page receipts',()=>{
  it('admits the owner status only as organizer or accepted',()=>{
   const event={id:'e1',title:'Standup',start:'2026-10-06T09:00:00Z',end:'2026-10-06T09:30:00Z',all_day:false};
   for(const owner_status of ['organizer','accepted'])expect(calendarPageSchema.safeParse({...page,events:[{...event,owner_status}],fetched_count:1}).success).toBe(true);
+  for(const event_type of ['focusTime','outOfOffice'])expect(calendarPageSchema.safeParse({...page,events:[{...event,event_type}],fetched_count:1}).success).toBe(true);
+  for(const event_type of ['','x'.repeat(65),3])expect(calendarPageSchema.safeParse({...page,events:[{...event,event_type}],fetched_count:1}).success).toBe(false);
   for(const owner_status of ['tentative','needsAction','',true])expect(calendarPageSchema.safeParse({...page,events:[{...event,owner_status}],fetched_count:1}).success).toBe(false);
   });
  it('admits the operation marker on an event Waldo changed, and refuses an empty or oversized one',()=>{
