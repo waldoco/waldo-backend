@@ -17,6 +17,7 @@ import { weeklyReviewApplier } from '../memory/weekly-review';
 import { nightUpkeep } from '../memory/night-upkeep';
 import { onboardingGoal } from '../onboarding/goal';
 import { setupJoinContext, summaryQuestion } from '../onboarding/summary';
+import { BACKFILL_STARTED_KEY, firstReportGate, SETUP_DONE_AT_KEY } from '../onboarding/report-gate';
 import { chatChannelLinks } from './chat-channel-links';
 import type { IMessageProof, WhatsAppProof } from './dashboard-phone';
 import { enrollAtTap, iMessageNumberView } from './imessage/enrollment';
@@ -2255,7 +2256,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:(finished=false)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
+            setupDone:(finished=false)=>{this.bindAppSubject(name);if(this.ctx.storage.kv.get(SETUP_DONE_AT_KEY)===undefined)this.ctx.storage.kv.put(SETUP_DONE_AT_KEY,Date.now());const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -3761,18 +3762,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const outcome = applyOwnerKnowsEdit(claimStore(this.ctx.storage.sql, work => this.ctx.storage.transactionSync(work)), edit, new Date().toISOString());
     return outcome;
   }
-  // The first report (output/first-report.ts) is taken once, when the first loop run that started after every onboarding source
-  // was done or skipped has finished, so it holds the map the brain built from all of onboarding, not just the core set.
+  // The first report (output/first-report.ts) is taken once, at the end of the first loop run that started after every source
+  // started for this owner finished, or after the 24-hour backstop with what exists (onboarding/report-gate.ts).
   private firstReportAfter(runStartedAt: number): void {
-    const sql = this.ctx.storage.sql;
-    const progress = onboardingProgress(inboxStore(sql, Date.now));
-    if (!progress.length || progress.some(row => row.state !== 'done' && row.state !== 'skipped')) return;
-    // The health intake is part of onboarding: the report waits until its job left the lane, however it ended.
-    if (healthIntakePending(this.jobs(), this.ctx.storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null)) return;
-    const lastFinished = sql.exec<{ at: number | null }>("SELECT MAX(occurred_at) AS at FROM inbox_facts WHERE kind = 'onboarding' AND json_extract(body, '$.event') = 'finished'").one().at;
-    if (lastFinished === null || lastFinished >= runStartedAt) return;
-    const memory = claimStore(sql);
-    firstReport(sql).take([...memory.claims(), ...memory.claims('promoted')], Date.now());
+    const sql = this.ctx.storage.sql, kv = this.ctx.storage.kv, memory = claimStore(sql), now = Date.now(), oldest = sql.exec<{ at: string | null }>('SELECT MIN(created_at) AS at FROM claims').one().at;
+    const gate = firstReportGate({ setupAt: kv.get<number>(SETUP_DONE_AT_KEY) ?? null, oldestMemoryAt: oldest ? Date.parse(oldest) : null, backfillStarted: kv.get<number>(BACKFILL_STARTED_KEY) !== undefined,
+      sharesHealth: healthModelUse(kv, now).readable, progress: onboardingProgress(inboxStore(sql, Date.now)), intakePending: healthIntakePending(this.jobs(), kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null),
+      lastFinishedAt: sql.exec<{ at: number | null }>("SELECT MAX(occurred_at) AS at FROM inbox_facts WHERE kind = 'onboarding' AND json_extract(body, '$.event') = 'finished'").one().at, runStartedAt, now });
+    if (gate.kind === 'take' && firstReport(sql).take([...memory.claims(), ...memory.claims('promoted')], now) && gate.missing.length)
+      toldToday(sql).recordWaldo({ id: 'first-report', at: now, surface: null, kind: 'did', text: 'Wrote your first report with what had arrived after a day', reason: `still missing: ${gate.missing.join(', ')}` });
   }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
@@ -5063,7 +5061,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const googleEnvironment = this.env;
     // The look-up waits for a name, and Google's, from this connect, may be the first it has; the first-week read waits for Google.
-    const welcomeAfterConnect = (linked: Readonly<{ email: string | null; scopes: readonly string[] }>) => { this.continueWelcome(runtime); this.reconcileLookup(runtime); const backfill = (this.env as { BACKFILL?: BackfillWorkflowBinding }).BACKFILL, doName = identity.get<string>('do_name'); if (this.env.ONE_LOOP === '1' && backfill && doName && linked.email) this.ctx.waitUntil(startBackfills({ workflow: backfill, append: facts => this.appendFacts(facts), log }, { do_name: doName, account: linked.email, kinds: (['mail', 'calendar'] as const).filter(kind => googleHas(linked.scopes, kind)), connected_at: Date.now(), trace_id: newTraceId() })); };
+    const welcomeAfterConnect = (linked: Readonly<{ email: string | null; scopes: readonly string[] }>) => { this.continueWelcome(runtime); this.reconcileLookup(runtime); const backfill = (this.env as { BACKFILL?: BackfillWorkflowBinding }).BACKFILL, doName = identity.get<string>('do_name'); if (this.env.ONE_LOOP === '1' && doName) { if (identity.get(BACKFILL_STARTED_KEY) === undefined) identity.put(BACKFILL_STARTED_KEY, Date.now()); this.ctx.waitUntil(startBackfills({ workflow: backfill, append: facts => this.appendFacts(facts), log }, { do_name: doName, account: linked.email, kinds: (['mail', 'calendar'] as const).filter(kind => googleHas(linked.scopes, kind)), connected_at: Date.now(), trace_id: newTraceId() }).catch(error => log({ trace: 'backfill:start', hop: 'backfill_start', ms: 0, ok: false, error: String(error) }))); } };
     // Ingress reads and watches every connected account that holds a feature, the first MAX_ACCOUNTS_PER_READ.
     const realtimeAccounts = async (feature: 'calendar' | 'mail') => (await accounts()).filter(account => googleHas(account.scopes, feature)).slice(0, MAX_ACCOUNTS_PER_READ);
     // How push upkeep reaches Google as one account: a raw token held here mints a bearer, a Vault-held grant goes through the proxy.

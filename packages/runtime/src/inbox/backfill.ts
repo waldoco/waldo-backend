@@ -25,28 +25,46 @@ export const backfillInstanceId = async (params: Pick<BackfillParams, 'do_name' 
   return `backfill-${params.kind}-v1-${[...digest.slice(0, 16)].map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
 };
 
-// Starts the backfill for each kind a newly connected account's grant reads, keyed by the account's address (the page reads
-// select the account by it). A second start for the same owner, account and kind is refused by Workflows with
-// instance.already_exists, which is the start having happened. A grant that reads neither has nothing to read, so both
-// sources finish at once as skipped. A failed start is logged on its own line and the others still start.
+// Starts the backfill for a newly connected account, keyed by the account's address (the page reads select the account by it).
+// Every kind ends in a 'finished' fact, so onboarding's first report never waits on one that will not come: a kind the grant
+// does not read finishes skipped at once, and so does every kind when there is nothing to start with (no Workflows binding,
+// no address). A start Workflows refuses with instance.already_exists has already happened. Any other refusal is retried
+// with backoff, at most BACKFILL_START_RETRIES times; after that the kind finishes skipped, and the failure is logged.
+// ('skipped' is the closed contract's word for a source that will not be read.)
+export const BACKFILL_START_RETRIES = 3;
+const RETRY_WAIT_MS = [2_000, 8_000, 30_000] as const;
 export type BackfillWorkflowBinding = Readonly<{ create(options: Readonly<{ id: string; params: BackfillParams }>): Promise<unknown> }>;
-export const startBackfills = async (deps: Readonly<{ workflow: BackfillWorkflowBinding; append(facts: readonly InboxFactInput[]): Promise<unknown>;
-  log(entry: Readonly<{ trace: string; hop: 'backfill_start'; ms: 0; ok: boolean; detail: string; error?: string }>): void }>,
-  grant: Readonly<{ do_name: string; account: string; kinds: readonly BackfillParams['kind'][]; connected_at: number; trace_id: string }>): Promise<void> => {
-  const account = grant.account.toLowerCase();
-  if (!grant.kinds.length) {
-    await deps.append((['mail', 'calendar'] as const).map(kind => onboardingFact(kind, account, grant.connected_at, { event: 'finished', outcome: 'skipped' }, grant.trace_id)));
-    deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: true, detail: 'nothing to read' });
+type StartLog = Readonly<{ trace: string; hop: 'backfill_start'; ms: 0; ok: boolean; detail: string; code?: string; error?: string }>;
+export const startBackfills = async (deps: Readonly<{ workflow: BackfillWorkflowBinding | undefined; append(facts: readonly InboxFactInput[]): Promise<unknown>;
+  log(entry: StartLog): void; wait?(ms: number): Promise<void> }>,
+  grant: Readonly<{ do_name: string; account: string | null; kinds: readonly BackfillParams['kind'][]; connected_at: number; trace_id: string }>): Promise<void> => {
+  const account = grant.account?.toLowerCase() ?? null, wait = deps.wait ?? (ms => new Promise<void>(done => setTimeout(done, ms)));
+  const skip = (kinds: readonly BackfillParams['kind'][]) => kinds.length ? deps.append(kinds.map(kind => onboardingFact(kind, account ?? 'unknown', grant.connected_at, { event: 'finished', outcome: 'skipped' }, grant.trace_id))) : undefined;
+  const workflow = deps.workflow;
+  if (!workflow || !account) {
+    deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: false, code: !workflow ? 'no_binding' : 'no_address', detail: 'nothing to start; both sources skipped' });
+    await skip(['mail', 'calendar']);
     return;
   }
+  await skip((['mail', 'calendar'] as const).filter(kind => !grant.kinds.includes(kind)));
   await Promise.all(grant.kinds.map(async kind => {
     const params: BackfillParams = { do_name: grant.do_name, account, kind, connected_at: grant.connected_at, trace_id: grant.trace_id };
-    try {
-      await deps.workflow.create({ id: await backfillInstanceId(params), params });
-      deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: true, detail: `${kind} started` });
-    } catch (error) {
-      const text = error instanceof Error ? error.message : String(error);
-      deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: text.includes('instance.already_exists'), detail: `${kind} ${text.includes('instance.already_exists') ? 'already started' : 'failed'}`, ...(text.includes('instance.already_exists') ? {} : { error: text }) });
+    const id = await backfillInstanceId(params);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await workflow.create({ id, params });
+        deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: true, detail: `${kind} started` });
+        return;
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (text.includes('instance.already_exists')) { deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: true, detail: `${kind} already started` }); return; }
+        if (attempt >= BACKFILL_START_RETRIES) {
+          deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: false, code: 'start_failed', detail: `${kind} failed after ${attempt + 1} attempts; skipped`, error: text });
+          await skip([kind]);
+          return;
+        }
+        await wait(RETRY_WAIT_MS[attempt]!);
+      }
     }
   }));
 };
