@@ -18,6 +18,7 @@ import {
   getDeviceContextResultSchema,
   getWeatherArgsSchema,
   getWeatherResultSchema,
+  WEATHER_DAYS_MAX,
   healthReadSignalSchema,
   getMasterMetricsArgsSchema,
   getTasksArgsSchema,
@@ -726,13 +727,14 @@ describe('get_weather', () => {
     expect(getWeatherArgsSchema.safeParse({ city: 'Testville' }).success).toBe(false);
   });
 
-  it('answers today and tomorrow for a named place with its age and source, never a cell or coordinate', () => {
+  it('answers the forecast days for a named place with its age and source, never a cell or coordinate', () => {
     expect(getWeatherResultSchema.safeParse(forecast).success).toBe(true);
+    expect(getWeatherResultSchema.safeParse({ ...forecast, days: Array.from({ length: WEATHER_DAYS_MAX }, () => day) }).success).toBe(true);
     expect(getWeatherResultSchema.safeParse({ ...forecast, now: undefined, days: [{ date: day.date, condition: day.condition, high_c: 30, low_c: 20, uv_max: 3 }] }).success).toBe(true);
     for (const bad of [
       { ...forecast, place: { ...place, cell: 'tdr1v' } },
       { ...forecast, place: { ...place, latitude: 12.97 } },
-      { ...forecast, days: [day, day, day] },
+      { ...forecast, days: Array.from({ length: WEATHER_DAYS_MAX + 1 }, () => day) },
       { ...forecast, days: [] },
       { ...forecast, days: [{ ...day, precipitation_chance: 20 }] },
       { ...forecast, source: 'Somewhere else' },
