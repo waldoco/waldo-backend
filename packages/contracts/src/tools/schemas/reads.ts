@@ -489,8 +489,8 @@ export type ReadMemoryResult = z.infer<typeof readMemoryResultSchema>;
 // full. The two never mix: a request names exactly one, and date_range is search-only.
 // (limit carries a schema default, so it is inert in exact-source mode, not rejected.)
 const searchEpisodesFields = {
-  query: z.string().min(1).max(500).optional(),
-  ref: z.string().min(1).max(200).optional(),
+  query: z.string().min(1).max(500).optional().describe('Keywords to search for. A snippet is a fragment of its turn; compare the times before taking a hit as the latest.'),
+  ref: z.string().min(1).max(200).optional().describe('A ref from a hit, alone without query: returns that stored turn in full, or null if there is none.'),
   limit: z.int().min(1).max(20).default(5),
   date_range: dateRangeSchema.optional(),
 };
