@@ -407,7 +407,7 @@ describe('agent mail inbound', () => {
     });
   });
 
-  it('attachments reach the model only within LLM_ATTACHMENTS_MAX, and the rest are named as not opened', async () => {
+  it('every readable attachment reaches the model within the providers\' count, and an unreadable one is named as not opened', async () => {
     await withOwner(async ({ passes }) => {
       proof.replies.push('Five PDFs arrived.');
       const pdf = (n: number) => ({ name: `invoice-${n}.pdf`, type: 'application/pdf', bytes: new TextEncoder().encode(`%PDF-1.4 fixture ${n}`) });
@@ -416,8 +416,7 @@ describe('agent mail inbound', () => {
       await passes();
       const request = JSON.parse(mailText()) as { input: { content?: unknown }[] };
       const parts = request.input.flatMap(item => Array.isArray(item.content) ? item.content as { type: string; filename?: string }[] : []);
-      expect(parts.filter(part => part.type === 'input_file').map(part => part.filename)).toEqual(['invoice-1.pdf', 'invoice-2.pdf', 'invoice-3.pdf', 'invoice-4.pdf']);
-      expect(mailText()).toContain('invoice-5.pdf (application/pdf)');
+      expect(parts.filter(part => part.type === 'input_file').map(part => part.filename)).toEqual(['invoice-1.pdf', 'invoice-2.pdf', 'invoice-3.pdf', 'invoice-4.pdf', 'invoice-5.pdf']);
       expect(mailText()).toContain('tool.exe (application/octet-stream, a type Waldo cannot read)');
     });
   });

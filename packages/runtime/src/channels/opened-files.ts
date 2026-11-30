@@ -3,9 +3,10 @@ import { LLM_ATTACHMENTS_MAX, type LLMAttachment } from '@waldo/contracts';
 // Files the model opened from the owner's workspace during one turn (a PDF or photo the owner sent in an earlier message),
 // attached to that turn's later model steps so the model reads the file itself. The book belongs to one owner's responder and
 // is emptied as each turn starts: nothing is stored, and a turn never sees another turn's files.
-// What one model request can carry is bounded by size, not by a count of files: the providers refuse a request past about
-// 32 MB, so the encoded files of one request (the turn's own and those opened) stay under this, leaving room for the rest of
-// the request. The request schema's own attachment bound (LLM_ATTACHMENTS_MAX) still applies.
+// What one model request can carry is bounded by size: the encoded files of one request (the turn's own and those opened)
+// stay under this. The providers take far more (Anthropic 128 MB a request, OpenAI 50 MB of files); the bound is the Worker's
+// own 128 MB of memory, which holds the base64 text and the request body built from it at once. The file count is the
+// providers' (LLM_ATTACHMENTS_MAX).
 export const ATTACHED_BYTES_PER_REQUEST = 24 * 1024 * 1024;
 export type OpenedFile = 'attached' | 'limit_reached' | 'unavailable';
 export type OpenFile = (key: string, file: LLMAttachment) => OpenedFile;
