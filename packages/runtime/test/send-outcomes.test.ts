@@ -31,11 +31,17 @@ describe('every Waldo-first send ends with one recorded outcome', () => {
     const { kv } = kvOf();
     const parts = [{ text: 'synthetic one' }, { text: 'synthetic two' }];
     recordSendEnded(kv, record({ id: 'im', status: 'blocked', failure: 'provider_failed', parts, arrived: [true, false] }), 'imessage', NINE + 10);
-    recordSendEnded(kv, record({ id: 'wa', status: 'quarantined', parts, deliveredParts: 1 }), 'whatsapp', NINE + 20);
+    recordSendEnded(kv, record({ id: 'tg', status: 'quarantined', parts, deliveredParts: 1 }), 'telegram', NINE + 20);
     recordSendEnded(kv, record({ id: 'none', status: 'blocked', failure: 'provider_failed', parts, arrived: [false, false] }), 'imessage', NINE + 30);
+    // WhatsApp took both parts and then failed both for want of a payment method: nothing reached the owner, so the plain code
+    // stands. One whose first part arrived before the failure is partly delivered.
+    const meta = { status: 'blocked' as const, reason: 'provider_failed', failure: 'whatsapp_payment_required', parts, deliveredParts: 2, providerMessageIds: ['wamid.1', 'wamid.2'], arrivalBy: NINE + 86_400_000 };
+    recordSendEnded(kv, record({ id: 'wa-whole', ...meta }), 'whatsapp', NINE + 40);
+    recordSendEnded(kv, record({ id: 'wa-part', ...meta, arrived: [true, false] }), 'whatsapp', NINE + 50);
     expect(sendsToday(deps(kv)).map(({ id, outcome, code }) => ({ id, outcome, code }))).toEqual([
       { id: 'im', outcome: 'failed', code: 'partly_delivered:provider_failed' }, { id: 'none', outcome: 'failed', code: 'provider_failed' },
-      { id: 'wa', outcome: 'unknown', code: 'partly_delivered' },
+      { id: 'tg', outcome: 'unknown', code: 'partly_delivered' },
+      { id: 'wa-part', outcome: 'failed', code: 'partly_delivered:whatsapp_payment_required' }, { id: 'wa-whole', outcome: 'failed', code: 'whatsapp_payment_required' },
     ]);
     const section = sendsTodaySection(deps(kv));
     expect(section).toContain('partly delivered: part of it reached the owner, the rest did not (partly_delivered:provider_failed)');
