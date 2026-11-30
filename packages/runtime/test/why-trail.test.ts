@@ -71,6 +71,8 @@ describe('the steps the host keeps', () => {
 
   it('drops a health step carrying a value, and any step carrying a reading the health fence catches; a health word is ordinary', () => {
     expect(keptSteps([step('health_score', 'recovery', 'Read Recovery, 42 today', 'read'), step('health_score', 'recovery', 'Slept 6h', 'read')], reads)).toEqual([]);
+    // A stored why step keeps no score number whatever its source: the score fence is the sanitiser's, not this file's.
+    expect(keptSteps([step('calendar_event', 'evt-3pm', 'Recovery at 42, so the 3pm run moved')], reads)).toEqual([]);
     for (const label of ['HRV 38 ms before the 3pm clash', 'Resting HR 58 this morning', 'Sleep was 6h'])
       expect([label, keptSteps([step('calendar_event', 'evt-3pm', label)], reads)]).toEqual([label, []]);
     // No word list: a health word next to a number is an ordinary line when it carries no reading.
