@@ -4,7 +4,6 @@ import type { GoogleClient } from '../connectors/google';
 import { ingestCalendar, type CalendarTokenBook } from '../inbox/calendar';
 import { ingestMail, type MailCursorBook } from '../inbox/mail';
 import type { InboxPort } from '../inbox/store';
-import { inboundEmailFact } from './email';
 import type { IngressMessage } from './queue';
 
 // Queued message -> inbox facts, one converter per source. This is the body of OwnerDO.appendIngress: the owner object
@@ -116,9 +115,9 @@ const appEvent: Converter = async (message, deps, tally) => {
 const inboundEmail: Converter = async (message, deps, tally) => {
   const mail = ingressPayloads.inbound_email.safeParse(message.payload);
   if (!mail.success) { tally.skipped += 1; return; }
+  // The owner's object admits it and, on its next alarm, hands it to the loop as a pointer fact.
   await deps.admitAgentMail(mail.data.delivery);
   tally.handed += 1;
-  append(deps, tally, inboundEmailFact({ handle: mail.data.handle, messageId: mail.data.message_id, from: mail.data.from, subject: mail.data.subject, firstLines: mail.data.first_lines, receivedAt: mail.data.at, traceId: message.trace_id }));
 };
 const CONVERTERS: Readonly<Record<IngressMessage['source'], Converter>> = { gmail, gcal, whatsapp, imessage, app: appEvent, health: healthNotice, inbound_email: inboundEmail };
 

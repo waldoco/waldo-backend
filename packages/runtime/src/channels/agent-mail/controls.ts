@@ -19,6 +19,8 @@ export type AgentMailControlsDeps = Readonly<{
   ownerName(): string | null;
   // Arms the owner alarm for the rule a claim or release recorded.
   wake(): Promise<void>;
+  // After a release: mail the loop was handed and has not read yet goes, as the notice says.
+  released?(): void;
 }>;
 type AgentMailAction = 'agent_mail.claim' | 'agent_mail.release';
 export type AgentMailControls = Readonly<{ version: 1; view: 'agent_mail'; state: 'available'; csrf: string;
@@ -53,7 +55,7 @@ export async function agentMailControlAct(deps: AgentMailControlsDeps, read: Age
   try {
     if (action.action === 'agent_mail.release') {
       const released = await releaseAgentMailHandle(deps.kv, on.directory);
-      if (released === 'released') await deps.wake();
+      if (released === 'released') { deps.released?.(); await deps.wake(); }
       return APP_AGENT_MAIL_RECEIPTS_V1[released];
     }
     if (action.action !== 'agent_mail.claim') return APP_AGENT_MAIL_RECEIPTS_V1.unavailable;

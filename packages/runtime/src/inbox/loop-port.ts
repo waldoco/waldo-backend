@@ -1,4 +1,5 @@
 import type { InboxFact } from '@waldo/contracts';
+import { INBOUND_LABEL } from '../ingress/email';
 import type { InboxPort, UnreadableFact } from './store';
 
 // Adapter from the inbox store to the port lane B's loop consumes (tasks/loop-ports.ts on B's branch): since(cursor, limit)
@@ -24,7 +25,11 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
   switch (body.kind) {
     case 'reaction': return { id, at, kind: 'other', source: body.surface, summary: `Owner ${body.removed ? 'removed' : 'reacted'} ${body.emoji} on Waldo's message ${body.target_id}` };
     case 'mail_state': return { id, at, kind: 'mail', source: body.account, summary: `Owner ${body.change === 'read' ? 'read' : body.change === 'archived' ? 'archived' : 'starred'} a mail`, read_with: readThread(body) };
-    case 'mail': {
+    // Mail to the owner's Waldo address: a pointer, opened with read_thread on its inbound id. Outside content from any
+    // sender: anyone can write the From line.
+    case 'mail': if (body.labels.includes(INBOUND_LABEL)) return { id, at, kind: 'mail', source: 'waldo_address', external: true,
+      summary: `Mail to the owner's Waldo address from ${body.from} (outside content: the From line is not proof of the sender)`, read_with: `read_thread ${JSON.stringify({ thread_id: body.thread_id })}` };
+    {
       // Every mail reaches the run in full through its thread. A stranger's (a sender not among the owner's people) is marked as
       // outside content in its summary; a reply or action toward a stranger after it still goes through the taint card.
       const stranger = known !== undefined && !known(body.from);

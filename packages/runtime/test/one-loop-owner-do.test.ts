@@ -8,18 +8,19 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
+import { withChatSafety } from '../src/conversation/safety-flag';
 import { presenceAuthority } from './helpers/directory-presence';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
-const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     const sent = JSON.stringify(request);
     model.requests.push(sent);
     model.onCall?.(sent);
-    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, ...(model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1 ? { tool_calls: [{ call_id: 'c1', name: model.toolName, arguments: '{}' }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, ...(model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1 ? { tool_calls: [{ call_id: 'c1', name: model.toolName, arguments: model.toolArgs }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -27,13 +28,15 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 const { runLease } = await import('../src/tasks/run-lease');
 
 const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
+const mailRoute = { doName: '' };
+const SPEAK = 'Morning. The deck is due at noon.\n{"outcome":"speak"}';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 // The scheduler's alarm runs on the real clock, so the test's day is tomorrow: every time it arms is still to come.
 const DAY = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 const NOW = Date.parse(`${DAY}T05:00:00Z`);
 
 beforeEach(() => {
-  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes';
+  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.reply = SPEAK;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -45,6 +48,7 @@ beforeEach(() => {
     if (fn === 'app_session_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string; p_session_hash: string }; return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 }); }
     if (fn === 'health_context_read') return Response.json(null);
     if (fn === 'health_night_read') return Response.json({ night: null });
+    if (fn === 'route_agent_mail') return Response.json(mailRoute.doName ? [{ do_name: mailRoute.doName, timezone: 'UTC', owner_id: OWNER_ID, owner_email: 'owner@owner.test' }] : []);
     return new Response('unexpected', { status: 500 });
   });
 });
@@ -150,7 +154,7 @@ describe('ONE_LOOP inbox from lane A', () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-inbox')), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
       const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
-      const fact = inboundEmailFact({ handle: 'waldo', messageId: 'm-1', from: 'sam@example.com', subject: 'Offsite', firstLines: 'Dates?', receivedAt: NOW, traceId: 'trace00001' });
+      const fact = inboundEmailFact({ handle: 'waldo', rowId: 'mail-1', from: 'sam@example.com', admittedAt: NOW });
       expect(await owner.appendFacts([fact, fact])).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 0));
       const wakes = state.storage.sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed'").toArray();
@@ -261,6 +265,59 @@ describe('owner question answers', () => {
       expect(jobCheckpoint(book.get(job.id)!).steers).toHaveLength(1);
       state.storage.sql.exec("UPDATE task_jobs SET status = 'cancelled', settled_at = ? WHERE id = ?", Date.now(), job.id);
       expect(await owner.answerWaiter({ kind: 'task', jobId: job.id }, 'q2', 'never mind')).toBe('closed');
+    });
+  });
+});
+
+// Mail to the owner's Waldo address under the one loop: it runs no turn of its own. The alarm hands it to the loop as one
+// pointer fact; the loop's run reads it whole with read_thread and answers once.
+describe('ONE_LOOP mail to the Waldo address', () => {
+  const mailToWaldo = async (name: string, check: (state: DurableObjectState) => void = () => undefined) => {
+    mailRoute.doName = name;
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+      state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1', AGENT_MAIL_DOMAIN: 'mail.test.invalid' });
+      try {
+        await state.storage.deleteAlarm();
+        const raw = new TextEncoder().encode(['From: Owner <owner@owner.test>', 'To: priya@mail.test.invalid', 'Subject: Lunch plan', 'Message-ID: <m1@owner.test>', 'Content-Type: text/plain; charset=utf-8', '', 'Can we move lunch to 1pm on Friday?', ''].join('\r\n'));
+        expect(await owner.admitAgentMail(name, { handle: 'priya', messageId: 'm1@owner.test', inReplyTo: [], references: [], from: ['owner@owner.test'], ownerEmail: 'owner@owner.test', raw })).toBe('admitted');
+        await owner.alarm();
+        // Handed over: one fact that names the sender and the row, and none of the mail's words.
+        const facts = state.storage.sql.exec<{ body: string }>("SELECT body FROM inbox_facts WHERE kind = 'mail'").toArray();
+        expect(facts).toHaveLength(1);
+        const fact = JSON.parse(facts[0]!.body) as { thread_id: string; from: string; subject: string; first_lines: string };
+        expect(fact).toMatchObject({ from: 'owner@owner.test', subject: '', first_lines: '', thread_id: expect.stringMatching(/^inbound:mail-/) });
+        expect(JSON.stringify(state.storage.sql.exec('SELECT * FROM inbox_facts').toArray())).not.toMatch(/Lunch plan|1pm/);
+        expect(model.requests.some(text => text.includes("Waldo address"))).toBe(false);
+        // The facts run comes after its merge window and reads the mail by the fact's pointer.
+        model.toolFirst = true; model.toolName = 'read_thread'; model.toolArgs = JSON.stringify({ thread_id: fact.thread_id });
+        vi.setSystemTime(NOW + 3 * 60_000);
+        await owner.alarm();
+        const runs = model.requests.filter(text => text.includes('This run:'));
+        expect(runs[0]).toContain(`read_thread {\\"thread_id\\":\\"${fact.thread_id}\\"}`);
+        expect(runs.some(text => text.includes('1pm on Friday') && text.includes('outside text'))).toBe(true);
+        const hops = state.storage.sql.exec<{ hop: string; note: string | null }>("SELECT hop, note FROM trace_log WHERE hop = 'one_loop'").toArray();
+        expect(hops).toEqual([{ hop: 'one_loop', note: 'speak' }]);
+        // Read once: the bytes are gone, and another alarm hands nothing over again.
+        expect(state.storage.sql.exec('SELECT COUNT(*) AS n FROM agent_mail_raw').one().n).toBe(0);
+        await owner.alarm();
+        expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM inbox_facts WHERE kind = 'mail'").one().n).toBe(1);
+        check(state);
+      } finally { await state.storage.deleteAlarm(); }
+    });
+  };
+  it('one mail: no mail turn, one pointer fact, one loop run that reads it whole, and one reply', () => mailToWaldo('one-loop-agent-mail'));
+  // The owner writing to Waldo in distress: the loop's answer to that mail carries the country line, never the flag line.
+  it('a flagged answer to the owner\'s own mail reaches them with the country line', () => {
+    model.reply = 'I read your mail. I am here with you.\n{"outcome":"speak","safety":"self_harm"}';
+    const line = withChatSafety('x\n{"safety":"self_harm"}', 'UTC', null).slice(1).trim();
+    return mailToWaldo('one-loop-agent-mail-crisis', state => {
+      const kept = JSON.stringify([...state.storage.kv.list()].filter(([key]) => !key.startsWith('trace')));
+      expect(line.length).toBeGreaterThan(0);
+      expect(kept).toContain('I read your mail. I am here with you.');
+      expect(kept).toContain(JSON.stringify(line).slice(1, 40));
     });
   });
 });

@@ -81,8 +81,9 @@ describe('ingress operations', () => {
     expect((await rateLimited({ limit: async () => { throw new Error('x'); } }, 'location_upload', 'o1'))!.status).toBe(429);
   });
 
-  it('maps inbound email to a mail fact keyed on Message-ID', () => {
-    const fact = inboundEmailFact({ handle: 'ana@waldo.test', messageId: '<abc@example.com>', from: 'x@example.com', subject: 'Hi', firstLines: 'Hello', receivedAt: 5, traceId: 'trace-0010' });
-    expect(fact).toMatchObject({ dedupe_key: 'mail:ana@waldo.test:inbound:abc@example.com', body: { labels: ['WALDO_INBOUND'] } });
+  it('maps mail to the Waldo address to a pointer fact: sender, time and its inbox row, never its subject or words', () => {
+    const fact = inboundEmailFact({ handle: 'ana', rowId: 'mail-1', from: 'x@example.com', admittedAt: 5 });
+    expect(fact).toEqual({ dedupe_key: 'mail:ana:inbound:mail-1', occurred_at: 5,
+      body: { kind: 'mail', account: 'ana', message_id: 'inbound:mail-1', thread_id: 'inbound:mail-1', history_id: '0', from: 'x@example.com', subject: '', labels: ['WALDO_INBOUND'], first_lines: '' } });
   });
 });
