@@ -1,6 +1,7 @@
 import {
   GATEWAY_CONSTANT_HEADERS,
   DREAMING_P6_ROUTE,
+  deriveContextBudgetChars,
   ROSTER,
   ROUTING_TABLE,
   SKILL_PROMPT_SERIALIZER_REVISION,
@@ -128,14 +129,15 @@ class ScriptedGateway implements LLMGatewayAdapter {
   }
 }
 
-// The aggregate batch cap is the window-sized MODEL_CONTEXT_MAX_CHARS and one tool turn is capped at 32,768 by
-// the schema, so a batch only overflows with many turns. Padding turns (benign, no stored id) come AFTER the
+// The aggregate batch cap is the request model's window (deriveContextBudgetChars; these routes run on the roster primary)
+// and one tool turn is capped at 32,768 by the schema, so a batch only overflows with many turns. Padding turns (benign, no stored id) come AFTER the
 // scenario's own turns so their indices are unchanged, and each is smaller than the scenario's own turns so the
 // scribe compacts the scenario turn first.
+const BATCH_BUDGET = deriveContextBudgetChars(ROSTER.primary, MODEL_CONTEXT_MAX_CHARS);
 const PAD_TURN_CHARS = 19_000;
 const PAD_OVERSHOOT = 3_000;
 const withPad = <T extends { call: { call_id: string; name: string; arguments: string }; output: string }>(turns: T[]): T[] => {
-  let remaining = MODEL_CONTEXT_MAX_CHARS + PAD_OVERSHOOT - turns.reduce((n, t) => n + t.output.length, 0);
+  let remaining = BATCH_BUDGET + PAD_OVERSHOOT - turns.reduce((n, t) => n + t.output.length, 0);
   const pads: T[] = [];
   for (let i = 0; remaining > 0; i++) {
     const size = Math.min(PAD_TURN_CHARS, remaining);
@@ -2258,7 +2260,7 @@ describe('sanitiseRequest structural degradation', () => {
     expect(receipts.length).toBeGreaterThanOrEqual(1);
     for (const receipt of receipts) expect(receipt.output).toContain('do not report it as empty');
     const total = turns!.reduce((sum, t) => sum + t.output.length, 0);
-    expect(total).toBeLessThanOrEqual(MODEL_CONTEXT_MAX_CHARS);
+    expect(total).toBeLessThanOrEqual(BATCH_BUDGET);
   });
 
   // Compaction re-checks the turn it trims at that turn's own taint, not a neighbour's: Waldo's own result is never
@@ -2311,7 +2313,7 @@ describe('sanitiseRequest structural degradation', () => {
   });
 
   it('many small tool outputs that only overflow together are receipted, not failed, and the receipt says data came back', async () => {
-    const small = (n: number) => JSON.stringify({ messages: [{ id: `m${n}`, subject: 'z'.repeat(6_400) }] });
+    const small = (n: number) => JSON.stringify({ messages: [{ id: `m${n}`, subject: 'z'.repeat(Math.ceil(BATCH_BUDGET / 64)) }] });
     const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model) }));
     const provider = new RuntimeLLMProvider({ gateway });
     const result = await provider.complete(

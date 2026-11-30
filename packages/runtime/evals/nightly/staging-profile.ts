@@ -222,7 +222,7 @@ export const stagingProfile = (vars: StagingVars): StagingProfile => {
     label: 'staging', model: OWNER_MODELS[modelProviderSetting(vars.WALDO_MODEL_PROVIDER)].chat,
     ...(harness ? { toolLoader: 'harness' as const } : vars.WALDO_TOOL_SEARCH === 'on' ? { toolSearch: true as const } : {}),
     promptV2: vars.WALDO_PROMPT_V2 === '1',
-    compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_STEPPED_WINDOW: vars.WALDO_STEPPED_WINDOW, WALDO_CALL_CEILINGS: vars.WALDO_CALL_CEILINGS, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
+    compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_STEPPED_WINDOW: vars.WALDO_STEPPED_WINDOW, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
     forgetBarrier: vars.WALDO_FORGET_BARRIER === 'on' ? 'items' : 'reads',
     semantic: vars.MEMORY_SEMANTIC_RECALL === '1',
     leanScheduled: vars.WALDO_LEAN_SCHEDULED === '1',

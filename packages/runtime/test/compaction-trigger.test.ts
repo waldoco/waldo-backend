@@ -99,6 +99,19 @@ describe('a chain compacts under the settings its store was built with', () => {
     });
   });
 
+  // A summary has room for about 8,000 tokens, so what the owner asked for does not thin out each time it is re-summarised.
+  it('keeps a long summary whole', async () => {
+    await inOwner('compaction-long-summary', async (storage) => {
+      const long = `Owner instructions:\n${Array.from({ length: 300 }, (_, n) => `- Keep the ${['early', 'late', 'quiet', 'busy'][n % 4]} slot item ${'abcdefghij'[n % 10]}${'klmnopqrst'[Math.floor(n / 10) % 10]} free for deep work, as the owner asked.`).join('\n')}`;
+      expect(long.length).toBeGreaterThan(20_000);
+      const fake = model(undefined, long);
+      const responder = responderOn(storeOn(storage, small(compactionSettings({ WALDO_COMPACTION: 'on' }))), fake.gateway);
+      for (let n = 1; n <= 6; n += 1) await say(responder, n);
+      await responder.compactIfDue!('owner');
+      expect(summaries(storage).map(row => row.modelPayload)).toEqual([long]);
+    });
+  });
+
   it('a store built with the switch off makes no compaction call and writes no row, whatever its budget', async () => {
     await inOwner('compaction-switch-off', async (storage) => {
       const fake = model();

@@ -3,21 +3,18 @@
 // owner's words are never what gives way.
 import { expect, it } from 'vitest';
 import { z } from 'zod';
-import { buildSessionState, TOOL_PERMISSIONS, triggerTypeSchema, type LLMToolTurn, type ToolName } from '@waldo/contracts';
+import { buildSessionState, TOOL_PERMISSIONS, usableContextTokens, WALDO_CHAT_MODEL, triggerTypeSchema, type LLMToolTurn, type ToolName } from '@waldo/contracts';
 import { COMPACTION, compactionSettings } from '../src/conversation/compaction';
 import { CONVERSATION_INPUT_BUDGET_TOKENS } from '../src/conversation/window';
 import { runToolLoop, TOOL_OUTPUT_LIMIT } from '../src/conversation/tool-loop';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
 
-it('the switch holds every chat chain to the conversation layer budget, and leaves the rest of the settings as they were', () => {
-  expect(compactionSettings({}).budgetTokens).toBe(CONVERSATION_INPUT_BUDGET_TOKENS);
-  expect(compactionSettings({ WALDO_CALL_CEILINGS: '0' }).budgetTokens).toBe(CONVERSATION_INPUT_BUDGET_TOKENS);
-  expect(compactionSettings({ WALDO_CALL_CEILINGS: 'on' }).budgetTokens).toBe(CONVERSATION_INPUT_BUDGET_TOKENS);
-  expect(compactionSettings({ WALDO_CALL_CEILINGS: '1' })).toEqual({ ...COMPACTION, budgetTokens: CONTEXT_BUDGET.historyTokens });
-  // What a summary reads stays where it was, so a smaller window compacts sooner without summarising less.
-  expect(compactionSettings({ WALDO_CALL_CEILINGS: '1' }).summaryInputTokens).toBe(CONVERSATION_INPUT_BUDGET_TOKENS);
-  expect(compactionSettings({ WALDO_CALL_CEILINGS: '1', WALDO_COMPACTION: 'on', WALDO_STEPPED_WINDOW: '1' }))
+it('every chat chain is held to the conversation layer budget, and the rest of the settings stay as they were', () => {
+  expect(compactionSettings({})).toEqual({ ...COMPACTION, budgetTokens: CONTEXT_BUDGET.historyTokens });
+  expect(CONTEXT_BUDGET.historyTokens).toBe(CONVERSATION_INPUT_BUDGET_TOKENS);
+  expect(compactionSettings({}).summaryInputTokens).toBe(Math.floor(usableContextTokens(WALDO_CHAT_MODEL) / 2));
+  expect(compactionSettings({ WALDO_COMPACTION: 'on', WALDO_STEPPED_WINDOW: '1' }))
     .toEqual({ ...COMPACTION, enabled: true, steppedWindow: true, budgetTokens: CONTEXT_BUDGET.historyTokens });
 });
 

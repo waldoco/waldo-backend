@@ -14,6 +14,7 @@ import {
 import { AnthropicMessagesAdapter } from './anthropic';
 import { validModelCredential } from './credential-shape';
 import { OpenAIResponsesAdapter, type OpenAIResponseMetadata } from './openai';
+import { withCallCeiling } from './call-ceiling';
 import { routedGateway, type CircuitBreaker, type LLMAttempt, type LLMGatewayAdapter } from './provider';
 import type { ContextBudget } from '../conversation/context-budget';
 
@@ -133,15 +134,16 @@ export const strongRoutePolicy = (strong: ModelName, fallback: ModelName | undef
   });
 };
 
-// One gateway for the owner path: each attempt goes to its step's provider. A provider whose key is not deployed fails
-// its step as auth_failed without a network call, so the route reaches the floor as fast as it did with one provider.
+// One gateway for the owner path: each attempt is held to its model's window, then goes to its step's provider. A provider
+// whose key is not deployed fails its step as auth_failed without a network call, so the route reaches the floor as fast
+// as it did with one provider.
 export const ownerModelGateway = (access: OwnerModelAccess, options: Readonly<{
   timeoutMs?: number;
   onOpenAIMetadata?: (metadata: OpenAIResponseMetadata) => void;
 }> = {}): LLMGatewayAdapter => {
   const timeout = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
-  return routedGateway({
+  return withCallCeiling(routedGateway({
     [OPENAI_PROVIDER]: new OpenAIResponsesAdapter({ apiKey: access.openaiApiKey, ...timeout, ...(options.onOpenAIMetadata ? { onResponseMetadata: options.onOpenAIMetadata } : {}) }),
     [ANTHROPIC_PROVIDER]: new AnthropicMessagesAdapter({ ...(access.anthropicApiKey === undefined ? {} : { apiKey: access.anthropicApiKey }), ...timeout, ...(access.thinkingReplay ? { replayThinking: true } : {}) }),
-  });
+  }));
 };
