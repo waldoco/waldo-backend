@@ -73,8 +73,7 @@ describe('when each account was last read', () => {
     expect(book.calendarReadAt('acct-1')).toBeNull();
     book.mark('calendar_since', NOW);
     expect(book.calendarReadAt('acct-1')).toBe(NOW);
-    book.markRead('cal:acct-1:primary', NOW - 60_000, null);
-    book.markRead('cal:acct-1:work', NOW - 30_000, null);
+    state.storage.sql.exec('INSERT INTO watch_state (key, value) VALUES (?, ?), (?, ?)', 'read:cal:acct-1:primary', String(NOW - 60_000), 'read:cal:acct-1:work', String(NOW - 30_000));
     expect(book.calendarReadAt('acct-1')).toBe(NOW - 30_000);
     expect(book.calendarReadAt('acct-2')).toBeNull();
   }));

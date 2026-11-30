@@ -191,7 +191,7 @@ import { mergedSteps, whyJson, withWhy, type TrailStep, type WhyHolder } from '.
 import { applyDayPlan, applyWake, ownerCardTime, setCardTime, parseWakeReply, takeWakeTurn, wakeTarget, wakeTurnsPerDay, coalesced, dayCardsWhy, dayPlanTraceDetail, armDayCards, cardDeliveries, dayCardsLine, cardFor, isClock, composeDayCard, dayIsOwnText, dayPlanBook, dayWindow, isSkip, latestDelivery, parseDayPlan, readCalendar, cardStatus, retryDayCard, runDayCard } from './day-cards';
 import { DAY_CARDS, dayPlanInput, planningCard, waitingSection, type CardId } from '../prompt/day-cards';
 import { DASHBOARD_OVERVIEW_PATH, DASHBOARD_OVERVIEW_HEADERS, dashboardOverview, waitingApprovals } from './dashboard-overview';
-import { nowFrameSections, todaysCalendar } from './now-frame';
+import { nowFrameSections } from './now-frame';
 import { consoleHealth, DASHBOARD_ADMIN_HEALTH_PATH, DASHBOARD_HEALTH_PATH } from './dashboard-health';
 import { DASHBOARD_ACCESS_LOG_PATH, readAccessLog, readAccessLogQuery } from './dashboard-access-log';
 import { DASHBOARD_HELD_CHANGES_PATH, readHeldChanges } from './dashboard-held-changes';
@@ -1958,8 +1958,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // Settles each record and, once a follow-up (a loop's check-back or a mail follow-up, and under PROACTIVE_OVER_TELEGRAM a
   // record marked copied) has reached the app, queues a copy for each surface the owner chose under the record's own id, so
-  // settling it again queues nothing new. Meeting prep and pause
-  // notices stay in the app: held for a chat surface, a copy could arrive after the moment it is for.
+  // settling it again queues nothing new. Pause notices stay in the app: a chat copy could arrive after their moment.
   private copiedFollowups(settle: (record: FinalRecord) => Promise<void>, copies: readonly ProactiveTarget[]): (record: FinalRecord) => Promise<void> {
     const app = this.setup('app');
     return async record => {
@@ -3959,7 +3958,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         // revoked account runs nothing, and an outage asks again without spending attempts.
         // Kinds the one loop replaced: a row an older release left is deleted when due, with its open machine jobs.
         const retired = (...kinds: MachineJob[]) => retiredScheduleKind({ cancel: id => scheduler.cancel(id), log, alsoDrop: () => { for (const job of kinds) for (const id of this.jobs().cancelMachine(job)) this.tasks.cancelled(id); } });
-        // The event-brief sweep's row (pre_activity_spot) drove meeting prep and the update sweep.
         let executors = { reminder: fire, heartbeat: retired('heartbeat'), dreaming: nightly, pre_activity_spot: retired('meeting_prep', 'update_sweep'), brief: cards, standing_order: fireOrder, patrol: patrolOf(recordedRun(runs, 'health_trigger', HEALTH_TRIGGER_RUN, healthTrigger), retired('intervention')),
           ...(oneLoop ? { loop_run: async (entry: ScheduleEntry) => { await oneLoop.run(entry.payload_refs.id ?? ''); } } : {}),
           ...(this.env.ONE_LOOP === '1' ? { app_sync_push: async () => { await this.output().flushPush(); } } : {}) };
@@ -4031,8 +4029,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         && r.doName === (this.ctx.storage.kv.get<string>('do_name') ?? '')
         && this.ctx.storage.kv.get<boolean>(`${surface}_unlinked`) !== true
         && (!r.mailFollowup || (loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).proactivity().volume !== 'low' && loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }).reviewEligible(r.mailFollowup, this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC')))
-        // Meeting prep or news of capabilities an older release queued is not sent: prep is retired, and announcements reach the
-        // loop as facts.
+        // Retired meeting prep and capability news an older release queued are not sent: announcements reach the loop as facts.
         && !r.calendarPrep && !r.announcement
         && (!r.healthNotice || await healthNoticeCurrent({ now: Date.now(), timezone: this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC',
           enabled: () => schedulePreferences(this.ctx.storage.sql, loopBook(this.ctx.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now })).enabled('health_proposals'),
@@ -4915,7 +4912,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       }
       if (intent.service === 'google' && intent.reason === 'reauth_needed') {
         // A dead grant earns one reconnect notice per failure episode. The episode record owns
-        // dedupe, so sweeps (brief, update cards) never re-offer while the grant stays broken.
+        // dedupe, so later passes never re-offer while the grant stays broken.
         const noticed = (await storage.get<Record<string, number>>('google:reauth-noticed')) ?? {};
         if (Object.keys(noticed).length > 0) {
           log({ trace: 'connect:offer', hop: 'connect_offer', ms: 0, ok: true, detail: `${key} reconnect notice outstanding` });
@@ -5810,9 +5807,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // The owner's own turns read where today's cards stand and what Waldo already sent first today (send-outcomes.ts).
     const dayFacts = () => [dayCards(), sendsTodaySection(sendsDeps())].filter(Boolean).join('\n\n');
     // What the owner's day holds now, for each of their own messages (channels/now-frame.ts).
-    // WALDO_DAY_STATE keeps what the sweep last saw of each event; without it there is no calendar to show.
-    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())),
-      calendar: this.env.WALDO_DAY_STATE === '1' ? todaysCalendar(updates.seenTimes(), localIso(Date.now(), clock.timezone).slice(0, 10), clock.timezone, updates.seenDay()) : null });
+    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())) });
     // ONE_LOOP: no scored recall picks what a run sees (semantic nearness, the selection pass); memory reaches it through the
     // standing life-model summary and the model's own search.
     const memoryHooks = { ...(this.env.MEMORY_USED_SHOWN === '1' ? { memoryUsed: (turnId: string, ids: readonly number[]) => { const live = new Map([...memory.claims(), ...memory.claims('promoted')].map(claim => [claim.id, claim])); memoryUsedBook(storage.sql).record(turnId, ids.filter(id => { const claim = live.get(id); return claim !== undefined && outsideSafe(claim) && !claim.bring_up_less_at; }), Date.now()); } } : {}), ...memoryFlushHooks({ kv: identity, episodes, claims: () => memory.claims(), timezone: () => clock.timezone }), ...(this.env.MEMORY_VALIDITY === '1' ? { memoryValidity: true } : {}) };

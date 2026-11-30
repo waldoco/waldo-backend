@@ -1,16 +1,9 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
-import { googleClient, type CalendarChange, type GoogleClient, type MailItem } from '../src/connectors/google';
-import { updateBook } from '../src/channels/update-cards';
+import { googleClient } from '../src/connectors/google';
 
-const tz = 'Asia/Kolkata';
 const t0 = Date.parse('2026-09-23T04:00:00Z');
-
-const fake = (calendar: CalendarChange[], mail: MailItem[], asked: unknown[][] = []) => ({
-  changedEvents: async (...args: unknown[]) => { asked.push(['calendar', ...args]); return calendar; },
-  newMail: async (...args: unknown[]) => { asked.push(['mail', ...args]); return mail; },
-}) as unknown as GoogleClient;
 
 describe('update cards', () => {
 

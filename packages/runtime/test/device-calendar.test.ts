@@ -3,7 +3,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { DeviceCalendarSnapshotV1 } from '../../contracts/src/app/device-context';
 import { deviceCalendarBook, phoneEventRef } from '../src/channels/device-calendar';
-import { touchesDay, updateBook, type Change } from '../src/channels/update-cards';
+import { updateBook, type Change } from '../src/channels/update-cards';
 
 // Synthetic phone calendars: made-up names, ids and times.
 const NOW = Date.parse('2026-11-09T06:00:00Z');
@@ -59,7 +59,6 @@ describe('phone calendar snapshots', () => {
     expect(changes).toEqual([{ source: 'calendar', kind: 'cancelled', ref: phoneEventRef(DEVICE, '1042'), detail: expect.any(String),
       before: { start: meeting.start, end: meeting.end, all_day: false, title_changed: false } }]);
     expect(JSON.parse(changes[0]!.detail)).toMatchObject({ title: 'Ops review', source: 'phone', calendar: 'Work', account_type: 'exchange' });
-    expect(touchesDay(changes[0]!, '2026-11-09', 'Asia/Kolkata')).toBe(true);
     expect(book.takeChanges()).toEqual([]);
   }));
 
