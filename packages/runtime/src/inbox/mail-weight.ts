@@ -52,6 +52,14 @@ export const mailWeightBook = (sql: SqlStorage, now: () => number = Date.now) =>
       sql.exec('DELETE FROM mail_weight WHERE account = ?', account.toLowerCase());
       sql.exec('DELETE FROM mail_weight_revisions WHERE account = ?', account.toLowerCase());
     },
+    // A literal forget: every row, and its history, whose reason carries a topic the owner asked to forget.
+    forgetCarrying(carries: (text: string) => boolean): void {
+      const gone = sql.exec<{ account: string; message_id: string; reason: string }>('SELECT account, message_id, reason FROM mail_weight_revisions').toArray().filter(row => carries(row.reason));
+      for (const row of gone) {
+        sql.exec('DELETE FROM mail_weight WHERE account = ? AND message_id = ?', row.account, row.message_id);
+        sql.exec('DELETE FROM mail_weight_revisions WHERE account = ? AND message_id = ?', row.account, row.message_id);
+      }
+    },
     prune(): void {
       const before = now() - MAIL_WEIGHT_KEPT_MS;
       sql.exec('DELETE FROM mail_weight WHERE at < ?', before);

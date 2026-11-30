@@ -52,6 +52,10 @@ describe('the mail weight record', () => {
       book.weigh(weigh({ message_id: 'm1', thread_id: 't-1' }), 'UTC');
       book.weigh(weigh({ message_id: 'm2', thread_id: 't-2' }), 'UTC');
       book.weigh(weigh({ message_id: 'm3', thread_id: 't-3', account: 'other@example.com' }), 'UTC');
+      book.weigh(weigh({ message_id: 'm4', thread_id: 't-4', reason: 'Juniper wants the lease signed' }), 'UTC');
+      book.weigh(weigh({ message_id: 'm4', thread_id: 't-4', reason: 'a lease to sign' }), 'UTC');
+      book.forgetCarrying(text => text.includes('Juniper'));
+      expect([book.weighed('owner@example.com', 'm4'), book.revisions('owner@example.com', 'm4')]).toEqual([null, []]);
       book.forgetThread('t-1');
       book.forgetAccount('other@example.com');
       expect([book.weighed('owner@example.com', 'm1'), book.weighed('other@example.com', 'm3'), book.revisions('owner@example.com', 'm1')]).toEqual([null, null, []]);
