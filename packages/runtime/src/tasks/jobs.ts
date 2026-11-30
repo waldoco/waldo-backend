@@ -104,14 +104,6 @@ export const TASK_MAX_RUNNING = 3;
 // An approved action runs within this time of the approval or not at all: the owner said yes to the page as it was then,
 // and a browser step that has waited longer behind other work no longer acts on what they saw.
 export const REPLAY_DEADLINE_MS = 30 * 60_000;
-// Tasks one owner has open (queued, running or with a report pending), and tasks one turn starts. Each task is paid worker
-// time and a later message to the owner; a runaway or injected turn could otherwise start them by the dozen. Past either
-// cap start_task refuses and says what to do instead; the brain's own retries of owner messages are not counted.
-export const TASK_MAX_OPEN = 10;
-export const TASK_MAX_PER_TURN = 3;
-// Changes one task takes. Each can end a worker's attempt and adds words every later attempt reads, so a turn that keeps
-// changing a task is told to cancel it and start one with the whole brief instead.
-export const TASK_MAX_STEERS = 5;
 // Settled rows kept for the console and audit. Older ones are dropped, newest kept, so an owner who runs tasks for years does
 // not grow the object's storage without bound; nothing open is ever dropped.
 export const TASK_SETTLED_KEPT = 200;
@@ -247,13 +239,6 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
   return {
     get,
     byKey,
-    // Tasks the model started that are still open, and those the turn `origin` started in any state.
-    taskCounts(origin: string): Readonly<{ open: number; fromTurn: number }> {
-      const row = sql.exec<{ open: number; from_turn: number }>(
-        `SELECT COALESCE(SUM(status IN (${placeholders(OPEN)})), 0) AS open, COALESCE(SUM(origin = ?), 0) AS from_turn FROM task_jobs WHERE kind = 'task' AND NOT ${MACHINE_ROW}`, ...OPEN, origin,
-      ).toArray()[0];
-      return { open: row?.open ?? 0, fromTurn: row?.from_turn ?? 0 };
-    },
     // Intent before I/O: the row is written before any worker starts. The same idempotency key (a replayed turn's tool call)
     // returns the job it already made instead of making a second one.
     create(input: CreateJob): Readonly<{ job: JobRow; created: boolean }> {
@@ -339,12 +324,11 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
     },
     // A change to a task that has not finished (steer_task). A finished, cancelled or settled job takes none. The job's taint only
     // ever rises: a change written in a turn that read outside text makes the report apply as tainted.
-    steer(id: string, steer: Omit<Steer, 'shown'>, taint: 'external' | null): 'steered' | 'duplicate' | 'closed' | 'full' {
+    steer(id: string, steer: Omit<Steer, 'shown'>, taint: 'external' | null): 'steered' | 'duplicate' | 'closed' {
       const row = get(id);
       if (!row || !STEERABLE.includes(row.status)) return 'closed';
       const checkpoint = jobCheckpoint(row), steers = checkpoint.steers ?? [];
       if (steers.some(held => held.key === steer.key)) return 'duplicate';
-      if (steers.length >= TASK_MAX_STEERS) return 'full';
       return sql.exec(
         `UPDATE task_jobs SET checkpoint_json = ?, taint = COALESCE(?, taint), updated_at = ? WHERE id = ? AND status IN (${placeholders(STEERABLE)})`,
         JSON.stringify({ ...checkpoint, steers: [...steers, steer] }), taint, deps.now(), id, ...STEERABLE,

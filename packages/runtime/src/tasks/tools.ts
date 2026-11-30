@@ -5,7 +5,7 @@ import {
 import type { TurnLogEntry } from '../channels/owner-turn-types';
 import { numericHealthIn } from '../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
-import { isMachine, jobCheckpoint, jobResult, replayBrief, TASK_DEADLINE_MS, TASK_MAX_OPEN, TASK_MAX_PER_TURN, TASK_MAX_STEERS, taskBrief, type JobBook, type JobRow, type TaskBrief } from './jobs';
+import { isMachine, jobCheckpoint, jobResult, replayBrief, TASK_DEADLINE_MS, taskBrief, type JobBook, type JobRow, type TaskBrief } from './jobs';
 import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from './profile-tools';
 import { quoted } from '../prompt/turn-prompt';
 import { threadOfChain } from '../channels/app-threads';
@@ -64,11 +64,6 @@ export const taskToolHandlers = (deps: TaskToolDeps) => [
       // The job is keyed by the turn and its tool call, so a replayed turn's same call returns the job it already made.
       if (!ctx.turnId || !ctx.toolCallId) return refusal('Task invocation identity is unavailable.');
       const key = `${ctx.turnId}:${ctx.toolCallId}`;
-      if (!deps.book.byKey(key)) {
-        const counts = deps.book.taskCounts(ctx.turnId);
-        if (counts.fromTurn >= TASK_MAX_PER_TURN) return refusal(`This turn already started ${TASK_MAX_PER_TURN} background tasks, the most one turn starts. Put the rest of the work in one of those briefs next time, or start it in a later turn.`, 'rate_limited');
-        if (counts.open >= TASK_MAX_OPEN) return refusal(`${TASK_MAX_OPEN} background tasks are already open, the most at once. Wait for one to report, or cancel one the owner no longer needs with cancel_task, then start this one.`);
-      }
       const { job, created } = deps.book.create({
         kind: 'task', profile: args.profile, idempotencyKey: key, origin: ctx.turnId, surface: deps.surface,
         brief, dueAt: now, deadlineAt: now + TASK_DEADLINE_MS,
@@ -155,7 +150,6 @@ export const taskToolHandlers = (deps: TaskToolDeps) => [
         const after = deps.book.get(job_id);
         return refusal(`"${title}" ${after?.status === 'cancelled' ? 'was cancelled' : after?.park_reason ? 'already stopped' : 'already finished'}, so it cannot change. For more work, call start_task with a brief that says all of it.`);
       }
-      if (written === 'full') return refusal(`"${title}" was already changed ${TASK_MAX_STEERS} times, the most one task takes. Stop it with cancel_task and call start_task with one brief that says all of it.`, 'rate_limited');
       if (written === 'steered') {
         deps.log({ trace: `task:${job_id}`, hop: 'task_steered', ms: 0, ok: true, job_id, ...(row.profile ? { job_profile: row.profile } : {}), code: mode });
         await deps.wake(now);
