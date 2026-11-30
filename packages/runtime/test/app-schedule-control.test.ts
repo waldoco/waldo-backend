@@ -92,14 +92,16 @@ const NOW = Date.parse('2026-11-06T05:00:00Z');
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
 afterEach(() => vi.useRealTimers());
 
-it('lists the five schedules and the Brief and Close times; a build below 16 sees neither and is refused the action', async () => {
+it('lists the live schedules and the Brief and Close times, never a retired one as a switch; a build below 16 sees neither and is refused the action', async () => {
   await fixture(async ({ app }) => {
-    expect((await dayView(app)).data.schedule_controls).toEqual([
+    const day = await dayView(app);
+    expect(day.data.schedule_controls).toEqual([
       { id: 'daily_brief', on: true, accepts: 'on_off', time: null, no_later_than: false }, { id: 'followups', on: true, accepts: 'on_off', time: null, no_later_than: false },
-      { id: 'event_briefs', on: true, accepts: 'on_off', time: null, no_later_than: false }, { id: 'nightly', on: true, accepts: 'on_off', time: null, no_later_than: false },
-      { id: 'heartbeat', on: true, accepts: 'on_off', time: null, no_later_than: false },
+      { id: 'nightly', on: true, accepts: 'on_off', time: null, no_later_than: false },
       { id: 'card:brief', on: true, accepts: 'time', time: '08:00', no_later_than: false }, { id: 'card:close', on: true, accepts: 'time', time: '21:30', no_later_than: false },
     ]);
+    // The strict app.v1 object still names all five, so an older build reads it unchanged.
+    expect(Object.keys(day.data.schedules).sort()).toEqual(['daily_brief', 'event_briefs', 'followups', 'heartbeat', 'nightly']);
   });
   await fixture(async ({ app, storage }) => {
     const day = await dayView(app);
@@ -112,7 +114,7 @@ it('lists the five schedules and the Brief and Close times; a build below 16 see
 
 it('turns each schedule off and back on where the scheduler reads it, with a receipt for each, and says when nothing changed', async () => {
   await fixture(async ({ app, storage }) => {
-    for (const id of ['daily_brief', 'followups', 'event_briefs', 'nightly', 'heartbeat']) {
+    for (const id of ['daily_brief', 'followups', 'nightly']) {
       let day = await dayView(app);
       expect([id, receipt((await set(app, id, 'off', day.revision)).body)]).toEqual([id, APP_SCHEDULE_RECEIPTS_V1.off]);
       day = await dayView(app);

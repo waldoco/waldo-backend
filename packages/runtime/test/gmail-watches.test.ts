@@ -3,7 +3,7 @@ import { ensureGmailWatches, gmailWatchesBook } from '../src/channels/gmail-watc
 import { watchStatusLine } from '../src/channels/watch-upkeep';
 import { gmailPush, type GmailWatch } from '../src/connectors/google-push';
 
-// GOOGLE_REALTIME_TRIAGE: one Gmail watch per connected mail account, and the host fact that names each one not watched.
+// One Gmail watch per connected mail account, and the host fact that names each one not watched.
 // Every account and address is synthetic.
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const MAIL = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.compose'];
