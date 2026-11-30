@@ -1,6 +1,6 @@
-// The app chat through a real owner object, on the canonical store with compaction and WALDO_CALL_CEILINGS on: the window
-// holds the chat to the conversation layer's budget, while the summary that replaces what leaves it still reads well past
-// that budget, so a smaller window compacts sooner without summarising less.
+// The app chat through a real owner object, on the canonical store with compaction on: the window holds the chat to the
+// conversation layer's budget, while the summary that replaces what leaves it still reads well past that budget, so a
+// smaller window compacts sooner without summarising less.
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -76,7 +76,7 @@ const ownerFor = async (name: string, state: DurableObjectState) => {
   ensureSchema(state.storage);
   state.storage.kv.put('do_name', name);
   await state.storage.put('origin', 'https://fixture.invalid');
-  return new OwnerDO(state, { ...env, WALDO_COMPACTION: 'on', WALDO_CALL_CEILINGS: '1', WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+  return new OwnerDO(state, { ...env, WALDO_COMPACTION: 'on', WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
 };
 // One app turn, run until its inbox record settles and the serial work queued behind it (the compaction) has finished.
 const turn = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, name: string, text: string) => {

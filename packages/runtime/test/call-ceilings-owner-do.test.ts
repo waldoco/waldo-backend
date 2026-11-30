@@ -1,5 +1,5 @@
-// A chat call has a ceiling on its whole input (40k tokens, 80k hard). The history is the layer that grows without bound,
-// so the switch holds it to the conversation layer's budget; the rest of the call is measured against the ceiling.
+// A chat call has a ceiling on its whole input: the model's usable window. The history is the layer that grows without
+// bound, so it is held to the conversation layer's budget; the rest of the call is measured against the ceiling.
 import { env, runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
@@ -35,22 +35,21 @@ const deliver = async (instance: OwnerDO, id: string, text: string, doName: stri
   expect((await handleWhatsAppWebhook(request, { OWNER_DO: owners, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' }, () => undefined, directory)).status).toBe(200);
   await drainWhatsAppTurns(instance);
 };
-// A WhatsApp chat's history is held to the conversation layer's budget whether or not WALDO_CALL_CEILINGS is on; with it on,
-// every reply call reports the model's ceiling and whether the whole call went over it. The budget is set small here so a
-// short chat outgrows it.
+// A WhatsApp chat's history is held to the conversation layer's budget, and every reply call reports the model's ceiling and
+// whether the whole call went over it. The budget is set small here so a short chat outgrows it.
 const HISTORY = 20_000;
 type ReplyShape = { history_tokens_est?: number; tools_tokens_est?: number; system_tokens_est?: number; current_tokens_est?: number; ceiling_tokens?: number; over_ceiling?: boolean };
 const replyShapes = (logs: { mock: { calls: unknown[][] } }): ReplyShape[] => logs.mock.calls.flatMap(([raw]) => {
   try { const line = JSON.parse(String(raw)) as { hop?: string; shape?: { context?: ReplyShape } }; return line.hop === 'llm_reply' && line.shape?.context ? [line.shape.context] : []; } catch { return []; }
 });
 
-it.each([['1'], [undefined]] as const)('a long WhatsApp chat with WALDO_CALL_CEILINGS=%s', async (ceilings) => {
-  const doName = `call-ceilings-${ceilings ?? 'off'}`;
+it('a long WhatsApp chat', async () => {
+  const doName = 'call-ceilings';
   calls.length = 0;
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_instance, state) => {
     const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ messages: [{ id: 'wamid.out' }] }));
     const logs = vi.spyOn(console, 'log');
-    const instance = new OwnerDO(state, { ...env, ...(ceilings ? { WALDO_CALL_CEILINGS: ceilings } : {}), WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
+    const instance = new OwnerDO(state, { ...env, WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       const said = Array.from({ length: 36 }, (_, index) => `Note ${index}: ${'the venue changed again and the caterer needs the final count by Thursday. '.repeat(51)}`);
       for (const [index, text] of said.entries()) await deliver(instance, `wamid.ceiling.${index}`, text, doName);
@@ -60,21 +59,19 @@ it.each([['1'], [undefined]] as const)('a long WhatsApp chat with WALDO_CALL_CEI
       // The newest message always goes whole: what gives way is the oldest history.
       expect(JSON.stringify(calls.at(-1)!.input!.at(-1))).toContain(said.at(-1)!.slice(0, 200));
       for (const shape of shapes) expect(shape.history_tokens_est!).toBeLessThanOrEqual(HISTORY * 1.1);
-      expect(last.history_tokens_est!).toBeGreaterThan(HISTORY * 0.6);
-      if (ceilings) {
-        for (const shape of shapes) {
-          expect(shape.ceiling_tokens).toBe(CONTEXT_BUDGET.chatCeilingTokens);
-          const whole = shape.tools_tokens_est! + shape.system_tokens_est! + shape.history_tokens_est! + shape.current_tokens_est!;
-          expect(shape.over_ceiling).toBe(whole > CONTEXT_BUDGET.chatCeilingTokens);
-        }
-      } else {
-        expect(shapes.every((shape) => shape.ceiling_tokens === undefined && shape.over_ceiling === undefined)).toBe(true);
+      // The window fills toward the budget between cuts, and a cut keeps about the stepped target's share of it.
+      expect(Math.max(...shapes.map((shape) => shape.history_tokens_est!))).toBeGreaterThan(HISTORY * 0.6);
+      expect(last.history_tokens_est!).toBeGreaterThan(HISTORY * CONTEXT_BUDGET.steppedTarget * 0.8);
+      for (const shape of shapes) {
+        expect(shape.ceiling_tokens).toBe(CONTEXT_BUDGET.ceilingTokens);
+        const whole = shape.tools_tokens_est! + shape.system_tokens_est! + shape.history_tokens_est! + shape.current_tokens_est!;
+        expect(shape.over_ceiling).toBe(whole > CONTEXT_BUDGET.ceilingTokens);
       }
     } finally { logs.mockRestore(); net.mockRestore(); await state.storage.deleteAlarm(); }
   });
 }, 240_000);
 
-// The budget's sizes are deploy settings. With the stepped window on as well, each cut keeps the latest exchanges whole:
+// The budget's sizes are deploy settings. Each stepped cut keeps the latest exchanges whole:
 // what gives way is always the oldest history, never part of a recent message.
 it('the history budget comes from its setting and the chat ceiling from the model, and a stepped cut keeps the latest exchanges whole', async () => {
   const doName = 'call-ceilings-settings-stepped';
@@ -82,7 +79,7 @@ it('the history budget comes from its setting and the chat ceiling from the mode
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_instance, state) => {
     const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ messages: [{ id: 'wamid.out' }] }));
     const logs = vi.spyOn(console, 'log');
-    const instance = new OwnerDO(state, { ...env, WALDO_CALL_CEILINGS: '1', WALDO_STEPPED_WINDOW: '1', WALDO_HISTORY_BUDGET_TOKENS: '11429',
+    const instance = new OwnerDO(state, { ...env, WALDO_HISTORY_BUDGET_TOKENS: '11429',
       OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       const said = Array.from({ length: 12 }, (_, index) => `Note ${index}: ${'the venue changed again and the caterer needs the final count by Thursday. '.repeat(51).trim()}`);

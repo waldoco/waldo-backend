@@ -14,8 +14,8 @@ describe('contextBudget', () => {
   it('derives every size from the active model, with history at the cost choice', () => {
     const usable = usableContextTokens(WALDO_CHAT_MODEL);
     expect(CONTEXT_BUDGET).toEqual({
-      historyTokens: 120_000, chatCeilingTokens: usable, jobCeilingTokens: usable, hardCeilingTokens: usable,
-      steppedTarget: 0.5, clearAtChars: Math.floor(120_000 * BYTES_PER_TOKEN_EST), keepLatest: 3, standingOrdersChars: 3_000, questsChars: 3_000, whatsNewChars: 1_200,
+      historyTokens: 120_000, ceilingTokens: usable,
+      steppedTarget: 0.5, clearAtChars: Math.floor(120_000 * BYTES_PER_TOKEN_EST), keepLatest: 3, whatsNewChars: 1_200,
     });
     expect(contextBudget({})).toEqual(CONTEXT_BUDGET);
   });
@@ -23,18 +23,19 @@ describe('contextBudget', () => {
   it('a smaller window holds every size to that window', () => {
     const usable = usableContextTokens(WORKERS_AI_GEMMA_4_26B_MODEL), history = Math.floor(usable / 2);
     expect(contextBudget({ WALDO_HISTORY_BUDGET_TOKENS: '200000' }, WORKERS_AI_GEMMA_4_26B_MODEL)).toMatchObject({
-      historyTokens: history, chatCeilingTokens: usable, jobCeilingTokens: usable, hardCeilingTokens: usable, clearAtChars: Math.floor(history * BYTES_PER_TOKEN_EST),
+      historyTokens: history, ceilingTokens: usable, clearAtChars: Math.floor(history * BYTES_PER_TOKEN_EST),
     });
   });
 
   it('reads each tunable size from its own setting', () => {
-    const set = { WALDO_HISTORY_BUDGET_TOKENS: '200000', WALDO_STEPPED_WINDOW_TARGET: '0.6', WALDO_TOOL_RESULTS_KEEP_LATEST: '2', WALDO_STANDING_ORDERS_CHARS: '2000', WALDO_QUESTS_CHARS: '1500', WALDO_WHATS_NEW_CHARS: '900' };
-    expect(contextBudget(set)).toMatchObject({ historyTokens: 200_000, steppedTarget: 0.6, clearAtChars: Math.floor(200_000 * BYTES_PER_TOKEN_EST), keepLatest: 2, standingOrdersChars: 2_000, questsChars: 1_500, whatsNewChars: 900 });
+    const set = { WALDO_HISTORY_BUDGET_TOKENS: '200000', WALDO_STEPPED_WINDOW_TARGET: '0.6', WALDO_TOOL_RESULTS_KEEP_LATEST: '2', WALDO_WHATS_NEW_CHARS: '900' };
+    expect(contextBudget(set)).toMatchObject({ historyTokens: 200_000, steppedTarget: 0.6, clearAtChars: Math.floor(200_000 * BYTES_PER_TOKEN_EST), keepLatest: 2, whatsNewChars: 900 });
     expect(Object.values(CONTEXT_BUDGET_SETTINGS).sort()).toEqual(Object.keys(set).sort());
   });
 
-  it('takes no fixed ceiling from a deploy: a retired ceiling setting changes nothing', () => {
-    expect(contextBudget({ WALDO_CHAT_CEILING_TOKENS: '36000', WALDO_JOB_CEILING_TOKENS: '20000', WALDO_HARD_CEILING_TOKENS: '64000', WALDO_TOOL_RESULTS_CLEAR_AT_CHARS: '90000' })).toEqual(CONTEXT_BUDGET);
+  it('takes no fixed ceiling or owner-instruction cap from a deploy: a retired setting changes nothing', () => {
+    expect(contextBudget({ WALDO_CHAT_CEILING_TOKENS: '36000', WALDO_JOB_CEILING_TOKENS: '20000', WALDO_HARD_CEILING_TOKENS: '64000', WALDO_TOOL_RESULTS_CLEAR_AT_CHARS: '90000',
+      WALDO_STANDING_ORDERS_CHARS: '2000', WALDO_QUESTS_CHARS: '1500' })).toEqual(CONTEXT_BUDGET);
   });
 
   it('reads a value that is not a valid size of its kind as the default', () => {
@@ -64,17 +65,14 @@ describe('contextBudget', () => {
 });
 
 describe('where the turn reads them', () => {
-  it('every chat chain is held to the history budget, whatever the retired ceilings switch says', () => {
-    for (const ceilings of [undefined, '0', '1']) {
-      const deployed = { WALDO_CALL_CEILINGS: ceilings, WALDO_HISTORY_BUDGET_TOKENS: '140000' }, unset = { WALDO_CALL_CEILINGS: ceilings, WALDO_COMPACTION: 'on' };
-      expect(compactionSettings(deployed).budgetTokens).toBe(140_000);
-      expect(compactionSettings(unset).budgetTokens).toBe(120_000);
-    }
+  it('every chat chain is held to the history budget, cut in steps', () => {
+    expect(compactionSettings({ WALDO_HISTORY_BUDGET_TOKENS: '140000' })).toMatchObject({ budgetTokens: 140_000, steppedWindow: true });
+    expect(compactionSettings({ WALDO_COMPACTION: 'on' })).toMatchObject({ budgetTokens: CONTEXT_BUDGET.historyTokens, steppedWindow: true });
   });
 
   it('a stepped cut keeps the newest rows that fit in the target share of the budget', () => {
     const costs = Array.from({ length: 20 }, () => 10);
-    expect(compactionSettings({ WALDO_STEPPED_WINDOW: '1', WALDO_STEPPED_WINDOW_TARGET: '0.8' }).steppedTarget).toBe(0.8);
+    expect(compactionSettings({ WALDO_STEPPED_WINDOW_TARGET: '0.8' }).steppedTarget).toBe(0.8);
     expect(steppedWindowStart(costs, 100, 0, 0.5)).toBe(14);
     expect(steppedWindowStart(costs, 100, 0, 0.8)).toBe(11);
   });

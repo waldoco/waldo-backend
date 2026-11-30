@@ -2,6 +2,8 @@
 
 Every key of `WALDO_SWITCHES` in `packages/runtime/wrangler.jsonc` (production `vars`, staging `env.staging.vars`), read at `e822be317`. 153 names, the same in both environments. Readers are non-comment lines under `packages/runtime/src` that name the switch (an `Env` type field counts, since several entry seams read through typed env); line numbers move with every merge, so re-grep before cutting. Generated from source; regenerate rather than hand-edit.
 
+Deleted since this read: `WALDO_CONTEXT_CAPS`, `WALDO_CALL_CEILINGS` and `WALDO_STEPPED_WINDOW` (their staging behaviour is now unconditional, with one ceiling from the model's window), and `WALDO_STANDING_ORDERS_CHARS` and `WALDO_QUESTS_CHARS` (standing orders and quests are shown whole).
+
 The rulings doc's "57 path switches" has no list behind it. This file is the list: **38 path switches** are below, each with what the one loop puts in its place. A path switch picks when Waldo runs, what a run sees, or whether Waldo speaks; it goes when its old branch is deleted (cleanup rules, 30 Nov), never flipped alone. Values are production / staging.
 
 ## 1. Path switches and their ONE_LOOP replacement (38)

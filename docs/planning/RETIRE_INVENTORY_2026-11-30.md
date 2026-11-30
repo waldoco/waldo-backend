@@ -8,6 +8,8 @@ What stream E removes after the cutover week, read at the integration head `orig
 
 How the switch works in the owner object: the schedule executors are built at `channels/owner-do.ts:4038` (heartbeat→`beat`, dreaming→`nightly`, pre_activity_spot→`briefs`, brief→`cards`, reminder→`fire`, standing_order→`fireOrder`, patrol→`patrolOf`, 408). Under `ONE_LOOP`, `heldForLoop` replaces heartbeat, pre_activity_spot, brief and patrol (4058–4062) and `loop_run` is added (4039, built at 7174); reminder, standing_order, dreaming, watch_upkeep, provider_sync, connect_poll and forget_purge keep running. The loop's own runs are `tasks/one-loop.ts` (`runJob` 65, `runLoopTimer` 135) over `tasks/loop-jobs.ts` (`BASELINE_SLOTS` 14, `seedBaseline` 107) with `prompt/run-context.ts`.
 
+`WALDO_CONTEXT_CAPS`, named under E5 and E6 below, has since been deleted: its staging behaviour is unconditional, and standing orders and quests are shown whole.
+
 Legend: **Keep until cutover** = reached with `ONE_LOOP` off. **Gap** = no `ONE_LOOP` replacement found; resolve before the cut. **Unverified** = not traced to the end.
 
 ## E1. Old executors and the general wake
