@@ -1,3 +1,5 @@
+import { questBook } from '../channels/quests';
+import { onboardingGoal } from '../onboarding/goal';
 import type { TurnEvent } from '@waldo/contracts';
 import { ingressSpan } from '../observability/spans';
 import { APP_CONTRACT_HEADER } from '../../../contracts/src/app/core';
@@ -50,6 +52,8 @@ const toldSurface = (surface: string | null): ToldSurface | null => (TOLD_SURFAC
 export const ownerOutput = (host: OwnerOutputHost) => {
   const sql = host.ctx.storage.sql, kv = host.ctx.storage.kv;
   const told = () => toldToday(sql);
+  // The goal the owner gave at setup, read from their quests; the first report carries it.
+  const setupGoal = () => onboardingGoal(kv, questBook(sql, { timezone: kv.get<string>('timezone') ?? 'UTC', now: () => new Date(host.now()) }, () => crypto.randomUUID()), () => '').line();
   const sync = () => liveSync({
     kv, accept: ws => host.ctx.acceptWebSocket(ws, [LIVE_SYNC_TAG]), sockets: () => host.ctx.getWebSockets(LIVE_SYNC_TAG),
     silentPush: silentSyncPush({ ...host.push, kv }), now: host.now,
@@ -88,7 +92,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     // B's trigger: the first loop run after every onboarding source ended has finished. The first successful take is the only
     // one that announces the report (constellation_first: once ever, by the snapshot's slot and the outbox record's fixed id).
     async takeFirstReport(claims: Parameters<ReturnType<typeof firstReport>['take']>[0]): Promise<boolean> {
-      if (!firstReport(sql).take(claims, host.now())) return false;
+      if (!firstReport(sql).take(claims, host.now(), setupGoal())) return false;
       await host.announce('constellation-first', 'Your first map of what I know about you is ready. Open What Waldo knows to see it, and correct anything I got wrong.');
       host.ctx.waitUntil(requestSync(['knows']).catch(() => undefined));
       return true;

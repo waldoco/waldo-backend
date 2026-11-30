@@ -1166,3 +1166,20 @@ describe('the meals answer (onboarding revision 6)', () => {
     expect(facts()).toEqual([]);
   }));
 });
+
+describe('the goal reaches the summary', () => {
+  it('a goal given as an answer is in what the summary call reads, in the owner\'s words', async () => {
+    const inputs: string[] = [];
+    let held: string | null = null;
+    const goal = { set: (value: { own_words: string; by: string | null } | null) => { held = value ? `Working toward, in their own words: "${value.own_words}"${value.by ? `, by ${value.by}` : ''}.` : null; },
+      held: () => held !== null, line: () => held };
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      await send('/app/v1/onboarding/answers', { request_id: 'goal-summary-0', goal: { own_words: 'Run a half marathon', by: '2027-03-14' } }, 'POST', 'approvals=4,onboarding=6');
+      await send('/app/v1/onboarding/summary', { request_id: 'goal-summary-1' });
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0]).toContain('[goal] Working toward, in their own words: "Run a half marathon", by 2027-03-14.');
+    }, { goal: goal as never, loops: { open: () => ({ id: 'l1' }) as never },
+      summarise: async (input: string) => { inputs.push(input); return JSON.stringify({ summary: 'You are training for a half marathon.', questions: [] }); } });
+  });
+});
