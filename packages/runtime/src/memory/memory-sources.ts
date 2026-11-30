@@ -7,7 +7,7 @@ import type { JobBook, JobRow } from '../tasks/jobs';
 import { taskBrief } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
 import { applyClaimOps, applySourceRevisions, knownPeople, knownPeopleBlock, OUTSIDE_REF, SOURCE_MEMORY_INSTRUCTION, SOURCE_PEOPLE_RULE, SOURCE_REVISE_RULE, sourceClaimOps, sourceUpdatesInput, withoutHealthClaims, type ClaimStore } from './claims';
-import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_CHUNKS_PER_NIGHT, MEMORY_PASS_PROPOSAL } from './memory-pass';
+import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_PROPOSAL } from './memory-pass';
 import { outsideView } from './outside-view';
 import { fromAddress } from './people';
 
@@ -35,7 +35,7 @@ const SCAN_MAX = 2_000;
 const FACT = 'fact:';
 
 type Kv = Pick<SyncKvStorage, 'get' | 'put'>;
-type Runs = Readonly<{ night: string; started: number; through: number; attempts: number }>;
+type Runs = Readonly<{ through: number; attempts: number }>;
 type Source = InboxFact & Readonly<{ body: Extract<InboxFact['body'], { kind: 'mail' | 'calendar' }> }>;
 const isSource = (fact: ReturnType<InboxPort['get']>): fact is Source => !!fact && fact.body !== null && (fact.body.kind === 'mail' || fact.body.kind === 'calendar');
 
@@ -70,7 +70,7 @@ const kept = (inbox: Pick<InboxPort, 'get'>, seqs: readonly number[], held: (tex
   seqs.flatMap(seq => { const fact = inbox.get(seq); return isSource(fact) ? [{ seq, fact, text: line(fact, timezone) }] : []; }).filter(each => !held(each.text));
 
 export type MemorySourcesStartDeps = Readonly<{ book: JobBook; kv: Kv; inbox: Pick<InboxPort, 'listSince' | 'get' | 'latest' | 'tracedBy'>; now: number; night: string; timezone: string; surface: string; held: readonly string[]; heldText(text: string): boolean; people: boolean; weighMail?: boolean }>;
-export type MemorySourcesStart = MachineEnqueued | Readonly<{ code: 'quiet' | 'night_capped' }> | Readonly<{ code: 'skipped'; facts: number }>;
+export type MemorySourcesStart = MachineEnqueued | Readonly<{ code: 'quiet' }> | Readonly<{ code: 'skipped'; facts: number }>;
 
 const WEIGH_RULE = `For each mail (#N), estimate the minutes of the owner's work it asks, 0 to ${MAIL_WEIGHT_MAX_MINUTES}: who sent it, any deadline, how fast they usually answer such mail, what they push back on. 0 for mail that asks nothing. List them in weigh as { fact: N, minutes, reason, due_at? }, reason in a few words.`;
 type Weigh = Readonly<{ fact: number; minutes: number; reason: string; due_at?: number }>;
@@ -110,13 +110,11 @@ export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesS
     return { code: 'quiet' };
   }
   const runs = deps.kv.get<Runs>(RUNS_KEY);
-  const started = runs?.night === deps.night ? runs.started : 0;
-  if (started >= MEMORY_PASS_CHUNKS_PER_NIGHT) return { code: 'night_capped' };
   const attempts = runs?.through === mark ? runs.attempts : 0;
   if (attempts >= MEMORY_PASS_CHUNK_ATTEMPTS) {
     const past = chunk.at(-1)!;
     deps.kv.put(MEMORY_SOURCES_THROUGH_KEY, past);
-    deps.kv.put(RUNS_KEY, { night: deps.night, started, through: past, attempts: 0 } satisfies Runs);
+    deps.kv.put(RUNS_KEY, { through: past, attempts: 0 } satisfies Runs);
     return { code: 'skipped', facts: chunk.length };
   }
   const goal = [SOURCE_MEMORY_INSTRUCTION, SOURCE_REVISE_RULE, ...(deps.people ? [SOURCE_PEOPLE_RULE] : []), ...(deps.weighMail ? [WEIGH_RULE] : []),
@@ -127,7 +125,7 @@ export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesS
     items: chunk.map(seq => ({ ref: `${FACT}${seq}`, detail: 'a mail or calendar change' })),
     now: deps.now, deadlineAt: deps.now + DEADLINE_MS, maxRounds: MAX_ROUNDS,
   }, deps.held);
-  if (made.code === 'enqueued') deps.kv.put(RUNS_KEY, { night: deps.night, started: started + 1, through: mark, attempts: attempts + 1 } satisfies Runs);
+  if (made.code === 'enqueued') deps.kv.put(RUNS_KEY, { through: mark, attempts: attempts + 1 } satisfies Runs);
   return made;
 };
 
