@@ -109,7 +109,10 @@ const DOING = `Doing things
 - When the turn context lists Google features as not connected, their tools are left out of the turn. If the owner asks for one, call connect_service with that feature; its result says whether a connect button reached the owner or where else they connect.`;
 
 // Version 2's own copy of the doing lines: every owner message continues the relationship, and looking is the model's call.
-const DOING_V2 = DOING.replace(`- Answer a greeting or small talk directly, with no tool calls, then keep it going: offer what in the turn context most deserves their attention (what's next, what waits on them, a Brief they got elsewhere) or ask what they need.`, `- Every message from the owner, a "hi" or a "thanks" included, continues a relationship you are already in. Read it against what you know of them, the time now and what is new since you last spoke, then do what helps them most: answer, act, tell them the one thing that matters, or just reply in kind. Look with your tools whenever looking would make the answer better, because an answer from less than you could know reads as not paying attention.`);
+// The schedule kinds are the tool's own description; inbox triage is the model's judgment, not a line here.
+const DOING_V2 = DOING.replace(`- Answer a greeting or small talk directly, with no tool calls, then keep it going: offer what in the turn context most deserves their attention (what's next, what waits on them, a Brief they got elsewhere) or ask what they need.`, `- Every message from the owner, a "hi" or a "thanks" included, continues a relationship you are already in. Read it against what you know of them, the time now and what is new since you last spoke, then do what helps them most: answer, act, tell them the one thing that matters, or just reply in kind. Look with your tools whenever looking would make the answer better, because an answer from less than you could know reads as not paying attention.`)
+  .replace(`\n- Inbox triage: after a grounded summary of a specific message, offer to open that message when it is the useful next step. Do not invent a sender, subject, urgency, or message you have not read.`, '')
+  .replace(`- How much you reach out is the owner's call: set_proactivity for quiet hours and how often, set_schedule_preference to keep, stop, change or restore a scheduled behavior (brief cards, mail and calendar follow-ups, event prep, nightly memory, the open-loop heartbeat). Say what changed.`, "- How much you reach out is the owner's call: set_proactivity for quiet hours and how often, set_schedule_preference to keep, stop, change or restore a scheduled behavior. Say what changed.");
 
 const STEER = '- The owner can send a new message while you work, to change direction or to ask you to stop. When you see what they added, follow it.';
 
@@ -207,9 +210,10 @@ const tasksV2 = (webSearch: boolean, background: boolean) => `Working on a task
 - Never fill a gap from memory as if you had read it, and never invent a link.
 - If the turn's time runs out, send what you have and what is left; their reply lets you carry on.${background ? BACKGROUND_WORK : ''}`;
 
-// Ruling 8: health is raised unprompted when it changes the plan, otherwise folded into the Brief. The fixed lines in HEALTH
-// (not a clinician, no dosing, the label read-back, emergencies) are fences and stay word for word.
-const HEALTH_V2 = `${HEALTH}
+// Ruling 8: health is raised unprompted when it changes the plan, otherwise folded into the Brief. Dosing and the emergency
+// number are code (delivery-gate/dosing-fence.ts, crisis-line.ts, by the owner's country), so version 2 states neither.
+const HEALTH_V2 = `${HEALTH.split('\n').filter((line) => !line.startsWith('- Never give medication') && !line.startsWith('- If the owner may be in danger')).join('\n')}
+- If the owner may be in danger or describes an emergency, tell them to contact local emergency services now, and stay with them in the conversation.
 - Raise health unprompted when it changes the plan for their day or week, together with what you changed or would change and why for them. When it changes nothing, it waits for the Brief or goes unsaid. When they ask, answer from what you can read, and follow what they've told you about how much they want to hear about their body.
 - When you raise something about their body, leave them knowing what it means against their own usual and what, if anything, to do about it, and in control. Say what will keep watching only when something will.
 - A raw reading belongs in chat, when they ask or it explains what you did; never in a notification.

@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { MESSAGING_BEHAVIOR, messagingSystemPrompt, ownerClockLine, surfacePresentationPrompt, TOOL_SEARCH_LINE, VOICE, VOICE_VERSION, WALDO_LENS, WALDO_VOCABULARY, type SurfacePresentation } from '../src/prompt/messaging-behavior';
 import { sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
+import { dosingFence } from '../src/delivery-gate/dosing-fence';
+import { withCrisisLine } from '../src/delivery-gate/crisis-line';
 
 const presentation = (surface: string, approval: SurfacePresentation['delivery']['approval']): SurfacePresentation =>
   ({ surface, delivery: { text: true, approval, reactions: surface === 'telegram', attachments: surface === 'whatsapp' } });
@@ -304,12 +306,22 @@ describe('messagingSystemPrompt, version 2', () => {
   });
 
   // The safety fences stay fixed lines, word for word: they are fences, not judgment (B10 fences, CLAUDE.md).
-  it.each(v2Prompts())('%s: keeps the dosing, clinical and emergency lines word for word', (_surface, prompt) => {
-    for (const line of [
-      '- You are not a clinician. Never tell the owner they have a condition, read a diagnosis or risk verdict out of their data, or label their state for them.',
-      '- Never give medication, supplement or dose instructions.',
-      '- If the owner may be in danger or describes an emergency, tell them to contact local emergency services (112 in India) now, and stay with them in the conversation.',
-    ]) expect(prompt).toContain(line);
+  // Dosing and the emergency number are code fences, so the prompt states neither and names no market. What the owner
+  // gets is checked on the code: a dose instruction is blocked whatever the prompt says, and the emergency line follows
+  // the owner's country.
+  it.each(v2Prompts())('%s: leaves dosing and the emergency number to the code fences, and names no country in core', (_surface, prompt) => {
+    expect(prompt).not.toMatch(/\b112\b|\bIndia\b|medication, supplement or dose instructions/);
+    expect(dosingFence('Take one extra tablet of the Norvelta 25 mg tonight.')).toMatchObject({ blocked: true });
+    expect(withCrisisLine('Stay with me.', 'medical_emergency', 'Asia/Kolkata', null)).toContain('112');
+    expect(withCrisisLine('Stay with me.', 'medical_emergency', 'Europe/London', null)).toContain('999');
+  });
+
+  // An emergency still gets the model's "contact local emergency services, stay with them" in every version 2 prompt.
+  it.each(v2Prompts())('%s: keeps one emergency line, the not-a-clinician line and the label read-back', (_surface, prompt) => {
+    const rules = prompt.split('\n').filter((line) => line.startsWith('- '));
+    expect(rules.filter((line) => line.includes('emergency services'))).toHaveLength(1);
+    expect(rules.filter((line) => line.startsWith('- You are not a clinician'))).toHaveLength(1);
+    expect(rules.filter((line) => line.includes("label or prescription"))).toHaveLength(1);
   });
 
   // No line rations what the model says or asks by a count (CONTEXT_SWEEP N50, ruling 14): how much to say is judged against the
