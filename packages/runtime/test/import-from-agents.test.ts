@@ -198,13 +198,17 @@ describe('importing memories from the export', () => {
     expect(TOOL_RECORDS.read_import).toMatchObject({ claim: null, scope: 'deny' });
   });
 
-  it('refuses outside an owner turn', () => withStorage(async storage => {
+  it('imports in a run Waldo started with no owner message, and refuses a turn held for another owner', () => withStorage(async storage => {
     const t = await setup(storage);
     const file = await t.upload('uploads/x/conversations.json', bytes(chatgptExport));
     const [, importer] = importHandlers({ open: async () => t.workspace, store: t.claims, sql: storage.sql });
-    const result = await importer!.handle({ source: 'chatgpt', file_id: file.file_id, revision: 1, claims: [run] }, { authenticatedUserId: OWNER } as MemoryToolContext);
-    expect(result).toMatchObject({ ok: false, code: 'forbidden' });
+    const args = { source: 'chatgpt' as const, file_id: file.file_id, revision: 1, claims: [run] };
+    const other = await importer!.handle(args, { authenticatedUserId: OWNER, memoryTurn: { ownerId: 'someone-else', conversationRef: 'app:main', current: { message_ref: 'm1', text: 'x' }, recent: [] } } as unknown as MemoryToolContext);
+    expect(other).toMatchObject({ ok: false, code: 'forbidden' });
     expect(t.claims.claims()).toHaveLength(0);
+    const waldo = await importer!.handle(args, { authenticatedUserId: OWNER } as MemoryToolContext);
+    expect(dataOf<Imported>(waldo as Awaited<ReturnType<typeof dispatchTool>>).results).toMatchObject([{ status: 'stored' }]);
+    expect(t.claims.claims()).toHaveLength(1);
   }));
 });
 
