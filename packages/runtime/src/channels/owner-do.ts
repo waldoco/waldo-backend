@@ -6322,7 +6322,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (row.outcome === 'speak') announcedSpoke(row.fact_ids ?? []);
         if (row.outcome !== 'failed' && row.outcome !== 'fenced' && row.outcome !== 'held_quiet' && row.outcome !== 'held_consent' && row.outcome !== 'held_spend') this.firstReportAfter(row.at);
       },
-      newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
+      started: line => console.log(JSON.stringify({ ...line, do_name: identity.get<string>('do_name') ?? null })), newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     };
     const oneLoop = loopDeps === null ? null : { seed: () => seedLoop(loopDeps), run: (id: string) => runLoopTimer(loopDeps, id), syncDue: () => syncLoopDue(loopDeps) };
     // What's new: on the first wake of each release the team's announcements for this environment become facts for the loop,

@@ -98,6 +98,28 @@ describe('the monthly hard stop through the owner object', () => {
   });
 });
 
+describe('the log lines of a loop run', () => {
+  const lines = async (name: string, usd: number) => {
+    const printed: Record<string, unknown>[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((text: unknown) => { try { printed.push(JSON.parse(String(text)) as Record<string, unknown>); } catch { /* not a log line */ } });
+    try { await ownWork(name, usd); } finally { spy.mockRestore(); }
+    return { starts: printed.filter(line => line.event === 'loop_run_start'), served: printed.filter(line => line.event === 'model_served') };
+  };
+
+  it('a run that starts logs its trigger and owner object, and its model call logs who served it', async () => {
+    const { starts, served } = await lines('log-lines-run', 10);
+    expect(starts).toEqual([{ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger: 'timer', held: null, do_name: 'log-lines-run' }]);
+    expect(served).toEqual([expect.objectContaining({ owner: 'log-lines-run', provider: 'openai', model: OWNER_MODELS[OPENAI_PROVIDER].chat, role: 'loop', fallback: false })]);
+    expect(JSON.stringify(served)).not.toContain('deck');
+  });
+
+  it('a run held by the spend stop logs that it was held, and no model serves it', async () => {
+    const { starts, served } = await lines('log-lines-held', 60);
+    expect(starts).toEqual([expect.objectContaining({ trigger: 'timer', held: 'spend', do_name: 'log-lines-held' })]);
+    expect(served).toEqual([]);
+  });
+});
+
 describe('the owner\'s own turn past the stop', () => {
   it('runs on the chat model, as under it: no degrade, for an owner on the list or not', async () => {
     for (const [name, unlimited] of [['spend-turn-capped', undefined], ['spend-turn-unlimited', OWNER_ID]] as const) {

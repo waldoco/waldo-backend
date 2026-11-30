@@ -191,6 +191,28 @@ describe('one loop pass', () => {
       expect(h.rows[0]!.outcome).toBe('held_consent');
     });
   });
+  it('every run logs one start line: its trigger from the job\'s kind, and what held it, if anything', async () => {
+    await inObject('pass-start-lines', async (sql, storage) => {
+      const starts: unknown[] = [];
+      let quiet: number | null = null, consent = true, spent = false;
+      const h = harness(sql, storage, () => 'x\n{"outcome":"silent","reason":"nothing new"}', {
+        started: line => { starts.push(line); }, quietUntil: () => quiet, consent: () => consent, spendStop: () => spent,
+      });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      const at = h.clock.now - 1_000;
+      for (const [id, kind] of [['baseline:brief:2026-11-30', 'baseline'], ['facts:1', 'facts'], ['follow_up:x:0', 'follow_up'], ['defer:y', 'defer']] as const) {
+        await h.deps.jobs.arm({ id, kind, due_at: at, note: 'n', set_by: 'model' });
+      }
+      for (const id of ['baseline:brief:2026-11-30', 'facts:1', 'follow_up:x:0', 'defer:y']) await runLoopTimer(h.deps, id);
+      expect(starts).toEqual(['baseline', 'facts', 'timer', 'timer'].map(trigger => ({ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger, held: null })));
+      starts.length = 0;
+      const held = async (id: string) => { await h.deps.jobs.arm({ id, kind: 'follow_up', due_at: at, note: 'n', set_by: 'model' }); await runLoopTimer(h.deps, id); };
+      quiet = h.clock.now + 60_000; await held('follow_up:q:0');
+      consent = false; await held('follow_up:c:0');
+      spent = true; await held('follow_up:s:0');
+      expect(starts).toEqual(['quiet', 'consent', 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
+    });
+  });
   it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {
     await inObject('pass-brief-off', async (sql, storage) => {
       const h = harness(sql, storage, () => 'x\n{"outcome":"silent","reason":"nothing new"}', { briefOff: () => true });
