@@ -33,7 +33,7 @@ const DAY_MS = 24 * 60 * 60_000;
 const RECEIPTS_KEPT_MS = DAY_MS;
 // A full book whose pages stopped arriving is dropped after a day; the app starts a new snapshot.
 const PAGES_KEPT_MS = DAY_MS;
-const LIST_MAX = 50;
+const LIST_MAX = 50; // fence: schema (one page of the book; `next` pages the rest, so no contact is cut)
 
 const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString());
 // The ref a contact is named by outside this book: stable per phone and contact, with no OS id in a prompt or a fact.
