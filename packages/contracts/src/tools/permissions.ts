@@ -177,6 +177,10 @@ export const toolNameSchema = z.enum([
   // first and rewrites it last, and the owner reads and corrects it in chat.
   'read_notes',
   'rewrite_notes',
+  // read_memory_file/rewrite_memory_file: Waldo's four memory files (profile, health in words, constellation, notes), every
+  // write a revision; owner lines are kept and only the owner's own turn adds one.
+  'read_memory_file',
+  'rewrite_memory_file',
   // write_home_card: the general wake writes the one card the owner sees first on Home (app.v1 home-card).
   'write_home_card',
   // Deep reads over the owner's inbox and health plane: everything new since a cursor, one person joined across contacts,
@@ -360,6 +364,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'end_run',
     'read_notes',
     'rewrite_notes',
+    'rewrite_memory_file',
     'write_home_card',
     'whats_new_since',
     'weigh_mail',
