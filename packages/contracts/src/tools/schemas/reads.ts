@@ -553,6 +553,7 @@ export const browseActArgsSchema = z.strictObject({
   task: z.string().min(1).max(1000),
   max_actions: z.int().min(1).max(5).default(3),
   command: browserTaskCommandSchema.optional(),
+  commits: z.boolean().optional().describe('True when the task is meant to submit, pay, send, book or otherwise commit something; every button press then waits for the owner\'s card.'),
 });
 export type BrowseActArgs = z.infer<typeof browseActArgsSchema>;
 
