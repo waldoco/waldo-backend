@@ -64,6 +64,8 @@
   // WAKE_MODEL_LOOK: the model role a loop run uses (plans, decides, chat or auxiliary).
   // WALDO_TIMEZONE_ASK: "1" tells a turn whose time zone the owner has not confirmed to ask for it when it fits; "0" is the
   // rollback.
+  // SPEND_UNLIMITED_OWNERS (a secret, never a var here): directory owner ids the 50 USD monthly stop on Waldo's own work never
+  // holds (llm/cost-ledger.ts spendUnlimited). Nothing degrades at any spend; the stop is the only spend line.
   // WALDO_SWITCHES: every feature switch and tuning knob, one JSON var, because Cloudflare caps a Worker at 128 vars and
   // secrets together. Each entry seam flattens it into env (src/switches.ts). A new switch goes in it, as a string, in
   // both environments; only the vars guard-switches-binding.mjs lists stay flat.
@@ -104,8 +106,6 @@
       "CONSOLE_GOOGLE_SIGNIN": "0",
       "APP_ID_TOKEN_SIGNIN": "0",
       "OPEN_SIGNUP": "0",
-      "OPEN_SIGNUP_SPEND_CEILING_USD": "5",
-      "OWNER_SPEND_CEILING_USD": "25",
       "MAIL_SOURCE_FOLLOWUPS": "0",
       "MCP_READ_INTENTS": "0",
       "IMESSAGE_CONNECTOR_ENABLED": "0",
@@ -347,8 +347,6 @@
           "CONSOLE_GOOGLE_SIGNIN": "0",
           "APP_ID_TOKEN_SIGNIN": "1",
           "OPEN_SIGNUP": "1",
-          "OPEN_SIGNUP_SPEND_CEILING_USD": "50",
-          "OWNER_SPEND_CEILING_USD": "50",
           "MCP_READ_INTENTS": "1",
           "IMESSAGE_CONNECTOR_ENABLED": "1",
           "IMESSAGE_MEDIA": "1",

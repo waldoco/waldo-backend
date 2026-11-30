@@ -25,8 +25,9 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   LANGFUSE_CAPTURE_TEXT?: string;
   // 'on' sends per-day spend to waldo.cost_ledger_daily after each turn; anything else keeps it off.
   WALDO_COST_LEDGER_SYNC?: string;
-  // An invited owner's monthly spend ceiling in USD (llm/cost-ledger.ts ownerCeilingUsd); unset or invalid reads as 25.
-  OWNER_SPEND_CEILING_USD?: string;
+  // Comma-separated directory owner ids the monthly hard stop never holds (llm/cost-ledger.ts spendUnlimited). Set as a secret
+  // per environment, never in wrangler.jsonc; a list with any entry that is not a UUID exempts nobody.
+  SPEND_UNLIMITED_OWNERS?: string;
   // 'on' turns conversation compaction on for the app chat; anything else keeps the plain window.
   WALDO_COMPACTION?: string;
   // '1' cuts chat history in steps and holds the start between cuts, so the provider's cache keeps the leading history.

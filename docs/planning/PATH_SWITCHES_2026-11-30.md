@@ -150,12 +150,10 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `WHATSAPP_STOP` | 0 | 1 | `src/channels/owner-do.ts:2932` |
 | `WHY_TRAIL` | 0 | 1 | `src/channels/owner-do.ts:5989`, `src/channels/owner-do.ts:7367` |
 
-## 3. Tuning knobs: stay (15)
+## 3. Tuning knobs: stay (13; the two spend ceilings went with the one 50 USD stop)
 
 | Switch | Prod | Staging | Readers |
 |---|---|---|---|
-| `OPEN_SIGNUP_SPEND_CEILING_USD` | 5 | 50 | `src/identity/open-signup.ts:35` |
-| `OWNER_SPEND_CEILING_USD` | 25 | 50 | `src/llm/cost-ledger.ts:14`, `src/llm/cost-ledger.ts:15` |
 | `PHONE_SMS_COUNTRIES` | +91 | +91 | `src/identity/phone-sms.ts:58` |
 | `PHONE_SMS_DAILY_LIMIT` | 20 | 20 | `src/identity/phone-sms.ts:59` |
 | `WALDO_CHAT_CEILING_TOKENS` | 57143 | 57143 | `src/conversation/context-budget.ts:31` |
