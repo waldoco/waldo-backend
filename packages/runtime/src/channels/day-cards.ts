@@ -8,6 +8,7 @@ import { DAY_CARDS, dayCardPrompt, type CardId, type DayCard } from '../prompt/d
 import { sendsNothing } from '../conversation/run-end';
 import { calendarPromptProjection, type CalendarItem, type GoogleClient } from '../connectors/google';
 import { QUARANTINE_AFTER_ATTEMPTS, type Scheduler } from '../scheduler/multiplexer';
+import { DEFAULT_BASELINE, ownerBaselineTime, type BaselineSlot, type BaselineTimes, type LoopJobs } from '../tasks/loop-jobs';
 import { ModelUnavailableError } from '../llm/provider';
 import { localIso, localToEpoch } from './reminders';
 import type { Episode } from './episodes';
@@ -331,10 +332,30 @@ export const setCardTime = async (deps: CardDeps & Readonly<{ enabled: boolean; 
   return deps.quiet(at) ? 'quiet' : at === deps.now ? 'now' : 'planned';
 };
 
+// ONE_LOOP: the owner's card times are the loop's baseline. A pinned time (card_pins) is the slot's every-day time; the rest
+// keep the loop's defaults.
+const SLOT_OF: Readonly<Record<CardId, BaselineSlot>> = { 'card:brief': 'brief', 'card:midday': 'check_in', 'card:close': 'close' };
+const minuteOf = (time: string | undefined): number | null => time !== undefined && isClock(time) ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : null;
+export const pinnedBaseline = (pins: Readonly<Record<string, string>>): BaselineTimes => ({
+  brief: minuteOf(pins['card:brief']) ?? DEFAULT_BASELINE.brief,
+  check_in: minuteOf(pins['card:midday']) ?? DEFAULT_BASELINE.check_in,
+  close: minuteOf(pins['card:close']) ?? DEFAULT_BASELINE.close,
+});
+// The owner's Brief, Check-in or Close time under ONE_LOOP: pinned for every day, or for today only, on the loop's own rows.
+// armable is false while an app owner's zone is unconfirmed: the loop's rows wait for it.
+export const loopCardTime = async (deps: Readonly<{ jobs: LoopJobs; book: DayPlanBook; timezone: string; now: number; armable?: boolean; quiet: (at: number) => boolean }>,
+  id: CardId, time: string, every: boolean): Promise<CardTimeToday> => {
+  if (every && deps.book.pins()[id] === time) return 'unchanged';
+  if (every) deps.book.pin(id, time);
+  if (deps.armable === false) return 'zone';
+  const today = await ownerBaselineTime(deps.jobs, SLOT_OF[id], minuteOf(time)!, deps.now, deps.timezone, every);
+  return today === 'planned' && deps.quiet(localToEpoch(`${localIso(deps.now, deps.timezone).slice(0, 10)}T${time}`, deps.timezone)) ? 'quiet' : today;
+};
+
 // The owner's every-day Brief or Close time from the app, the console or chat, with the fixed receipt that says what changed.
-// wake: WAKE_BRIEF is on, so the Brief time is the latest it comes.
-export const ownerCardTime = async (deps: Parameters<typeof setCardTime>[0], card: (typeof APP_SCHEDULE_TIME_IDS_V1)[number], time: string, wake: boolean) => {
-  const today = await setCardTime(deps, card, time, true);
+// wake: the wake moves the Brief earlier (WAKE_BRIEF on the old path), so the time is the latest it comes.
+export const ownerCardTime = async (set: (id: CardId, time: string, every: boolean) => Promise<CardTimeToday>, card: (typeof APP_SCHEDULE_TIME_IDS_V1)[number], time: string, wake: boolean) => {
+  const today = await set(card, time, true);
   return today === 'unreadable' ? APP_SCHEDULE_RECEIPTS_V1.unavailable : appScheduleTimeReceiptV1({ card, time, today, noLaterThan: card === 'card:brief' && wake });
 };
 

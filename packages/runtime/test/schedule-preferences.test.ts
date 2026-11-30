@@ -4,7 +4,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { SCHEDULE_KINDS } from '@waldo/contracts';
 import { applySchedulePreferences, gateScheduleExecutors, LIVE_KINDS, reconcileSchedulePreferences, schedulePreferenceHandlers, schedulePreferences, schedulePreferencesLine } from '../src/channels/schedule-preferences';
-import { armDayCards, dayPlanBook, ownerCardTime } from '../src/channels/day-cards';
+import { armDayCards, dayPlanBook, ownerCardTime, setCardTime } from '../src/channels/day-cards';
 import { loopBook } from '../src/channels/loops';
 import { NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from '../src/channels/episodes';
 import { DAY_CARDS } from '../src/prompt/day-cards';
@@ -32,8 +32,8 @@ const build = (state: DurableObjectState) => {
   const prefs = schedulePreferences(sql, loops);
   const plans = dayPlanBook(sql);
   const ctx = { scheduler, plans, timezone: TZ, now: NOW };
-  const cardTime = (card: 'card:brief' | 'card:close', time: string) => ownerCardTime({ scheduler, book: plans, kv: state.storage.kv, timezone: TZ, now: NOW, queued: () => false,
-    enabled: prefs.enabled('daily_brief'), quiet: () => false }, card, time, false);
+  const cardTime = (card: 'card:brief' | 'card:close', time: string) => ownerCardTime((id, at, every) => setCardTime({ scheduler, book: plans, kv: state.storage.kv, timezone: TZ, now: NOW, queued: () => false,
+    enabled: prefs.enabled('daily_brief'), quiet: () => false }, id, at, every), card, time, false);
   const [tool] = schedulePreferenceHandlers(prefs, () => ctx, cardTime);
   const call = (args: unknown) => (tool!.handle as (input: unknown) => Promise<unknown>)(tool!.schema.parse(args));
   const ids = () => [NIGHTLY_ID, OLD_BRIEF_SWEEP_ID, ...DAY_CARDS.map((card) => card.id)].filter((id) => scheduler.read(id) !== null);
