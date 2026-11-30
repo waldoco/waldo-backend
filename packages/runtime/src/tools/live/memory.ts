@@ -1,5 +1,5 @@
 import { PERSON_RINGS, rememberArgsSchema, setHealthBaselineArgsSchema, type SetHealthBaselineArgs, forgetMemoryArgsSchema, readMemoryArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ToolHandler, type ToolName, type ReadMemoryArgs, type RememberArgs, type ForgetMemoryArgs } from '@waldo/contracts';
-import { claimConfidence, evidenceRefsOf, FORGOTTEN, ground, normalizeForGrounding, OUTSIDE_REF, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
+import { claimConfidence, evidenceRefsOf, FORGOTTEN, ground, normalizeForGrounding, OUTSIDE_REF, quotesWords, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
 import { carriesTopic, forgettableTopic, hidesTopic } from '../../memory/forget-guard';
 import { NODE_STATEMENT } from '../../memory/node-sources';
 import { HEALTH_MEMORY_RULES } from '../../memory/health-rules';
@@ -63,17 +63,6 @@ const HELD_NOTE = `Already held, but not as the owner's statement. ${CONFIRM_NOT
 // Why a write was kept as Waldo's read rather than the owner's word, said back to the model.
 const READ_BECAUSE = { tainted: 'this turn read outside content and the quote is not from the owner\'s current message', earlier: 'the claim it replaces was not the owner\'s word and the quote is not from the owner\'s current message', inexact: 'the quote is not the owner\'s exact words' } as const;
 const saidAs = (because?: keyof typeof READ_BECAUSE) => because ? { source: 'inferred', note: `Saved as Waldo's inference, because ${READ_BECAUSE[because]}. ${CONFIRM_NOTE}` } : {};
-// Evidence is the owner's words, not any characters in them: the quote is a run of whole words of an owner-written part and
-// holds more than one letter or digit, unless it is the whole part. Words compare as grounding compares them (case, quotation
-// marks and punctuation aside), so a phone's curly apostrophe or a capital the model adds is not a different word. Marks count
-// as word characters so a quote cannot end inside an Indic word; a script written without spaces quotes to a punctuation edge.
-const words = (text: string): string => ` ${text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()} `;
-const quotesWords = (part: string, quote: string): boolean => {
-  const quoted = words(quote);
-  if (quoted === '  ') return false;
-  if ((quote.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 2 && quoted !== words(part)) return false;
-  return words(part).includes(quoted);
-};
 const hallKinds = { facts: ['fact', 'health'], events: ['event', 'followup'], discoveries: ['observation', 'pattern'], preferences: ['preference', 'routine'], advice: ['goal'] } as const;
 const READ_BUDGET_BYTES = 65_536;
 // What a read shows of a claim: the statement, how sure Waldo is of it and why (the words "What Waldo knows" shows), and where

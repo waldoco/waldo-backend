@@ -848,13 +848,13 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
         if (twin) {
           if (twin.origin !== 'owner' || twin.source !== 'stated') return false;
           retire();
-          if (old.pinned && profileEligible(twin)) sql.exec('UPDATE claims SET pinned = ?, pin_order = ?, pinned_by = ? WHERE id = ? AND pinned IS NULL', old.pinned, old.pin_order ?? null, old.pinned_by ?? null, twin.id);
+          if (old.pinned && pinnable(twin)) sql.exec('UPDATE claims SET pinned = ?, pin_order = ?, pinned_by = ? WHERE id = ? AND pinned IS NULL', old.pinned, old.pin_order ?? null, old.pinned_by ?? null, twin.id);
           if (old.bring_up_less_at) sql.exec('UPDATE claims SET bring_up_less_at = ? WHERE id = ? AND bring_up_less_at IS NULL', old.bring_up_less_at, twin.id);
           repointNodes(old, twin.id);
           people.carryLinks(old.id, twin.id);
           return true;
         }
-        const carried = old.pinned && profileEligible({ kind: claim.kind, source: claim.source, origin: claim.origin ?? null, verification_status: 'owner-grounded' }) ? old : undefined;
+        const carried = old.pinned && pinnable({ kind: claim.kind, source: claim.source, origin: claim.origin ?? null, verification_status: claim.origin === 'owner' && claim.source_ref ? 'owner-grounded' : 'provisional', text: claim.text }) ? old : undefined;
         // The replacement stays filed where the old claim was, by whoever filed it, unless the writer files it anew. A writer
         // never refiles what the owner filed, and never moves it out of body or mind.
         const kept = claim.area === undefined || old.area_by === 'owner' || (FENCED_AREAS.includes(old.area) && filedArea(claim.area) !== old.area);
@@ -1435,12 +1435,11 @@ export const claimStore = (db: Sql, transaction?: <T>(work: () => T) => T) => {
 };
 // builtFromOutside: the view a turn built from outside content reads (outside-view.ts). Such a turn is marked already.
 // keepsHealth: the owner's health memory setting, read when a pass runs; absent, health is kept.
-export type ClaimStore = ReturnType<typeof claimStore> & Readonly<{ outsideNotes?: true; builtFromOutside?: true; keepsHealth?: () => boolean }>;
+export type ClaimStore = ReturnType<typeof claimStore> & Readonly<{ builtFromOutside?: true; keepsHealth?: () => boolean }>;
 
-// Every store recalls notes learned from outside content, labelled. This flag now only lets the nightly pass merge and rewrite
-// notes; whatever shows an outside note still marks its turn as having read outside content (recall by the line's origin,
-// read_memory by its source taint).
-export const withOutsideNotes = (store: ClaimStore): ClaimStore => ({ ...store, outsideNotes: true });
+// Every store recalls notes learned from outside content, labelled, and the nightly pass may merge and rewrite Waldo's notes on
+// any store, so this is the store unchanged. It goes once OwnerDO no longer calls it.
+export const withOutsideNotes = (store: ClaimStore): ClaimStore => store;
 
 
 const PROFILE_SECTIONS: readonly (readonly [string, readonly string[]])[] = [
@@ -1702,6 +1701,46 @@ export const sourceClaimOps = (raw: string): string => {
   return JSON.stringify({ add: Array.isArray(reply.add) ? reply.add : [], corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null, pin: [], unpin: [], retire: [] });
 };
 
+// Evidence is the source's words, not any characters in them: the quote is a run of whole words of a part (the owner's, or a fact read) and
+// holds more than one letter or digit, unless it is the whole part. Words compare as grounding compares them (case, quotation
+// marks and punctuation aside), so a phone's curly apostrophe or a capital the model adds is not a different word. Marks count
+// as word characters so a quote cannot end inside an Indic word; a script written without spaces quotes to a punctuation edge.
+const quoteWords = (text: string): string => ` ${text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()} `;
+export const quotesWords = (part: string, quote: string): boolean => {
+  const quoted = quoteWords(quote);
+  if (quoted === '  ') return false;
+  if ((quote.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 2 && quoted !== quoteWords(part)) return false;
+  return quoteWords(part).includes(quoted);
+};
+// The night's source pass also keeps Waldo's own entries current (owner ruling, 30 November 2026): revise rewrites one, the
+// old version kept as dated history, and retire ends one, each on the words of a fact this pass read. The owner's entries and
+// pins are theirs and are never revised or ended here, and a revision carries no health number and nothing a forget holds.
+export const SOURCE_REVISE_RULE = 'You may also keep Waldo\'s own entries current: in revise, { id, kind, text, evidence } rewrites an entry a change shows has moved on; in retire, { id, evidence } ends one a change shows is over. evidence quotes the change. Only Waldo\'s own entries (not stated or confirmed by the owner) change this way; the owner\'s stand whatever a mail says.';
+const ownersEntry = (claim: Claim): boolean => claim.origin === 'owner' || claim.source === 'stated' || claim.source === 'confirmed' || claim.verification_status === 'owner-grounded' || ownersPin(claim);
+export const applySourceRevisions = (store: ClaimStore, reply: Readonly<Record<string, unknown>>, at: string, grounding: ClaimGrounding, health = true): Readonly<{ revised: number; retired: number }> => {
+  const live = new Map(store.claims().map((claim) => [claim.id, claim]));
+  const ops = (name: string) => (Array.isArray(reply[name]) ? reply[name] as unknown[] : []).map((op) => (op ?? {}) as Record<string, unknown>);
+  // A change's quote must be whole words of a fact this pass read, and the entry must be Waldo's and still live.
+  const target = (op: Record<string, unknown>): Claim | undefined => {
+    const claim = typeof op.id === 'number' ? live.get(op.id) : undefined;
+    const evidence = typeof op.evidence === 'string' ? op.evidence : '';
+    return claim && !ownersEntry(claim) && (grounding.sharedParts ?? []).some((part) => quotesWords(part.text, evidence)) ? claim : undefined;
+  };
+  const touched = new Set<number>();
+  let revised = 0, retired = 0;
+  for (const op of ops('revise')) {
+    const claim = target(op), text = typeof op.text === 'string' ? op.text.trim() : '', kind = String(op.kind ?? '');
+    if (!claim || touched.has(claim.id) || !text || !CLAIM_KINDS.includes(kind as never) || numericHealthIn(text) || store.barred(text) || (!health && kind === 'health')) continue;
+    const evidence = String(op.evidence).trim();
+    if (store.correct(claim.id, { kind, text, source: 'inferred', evidence, origin: 'untrusted', source_ref: outsideSourceRef(evidence, grounding), ...(claim.area ? { area: claim.area } : {}) }, at)) { touched.add(claim.id); revised += 1; }
+  }
+  for (const op of ops('retire')) {
+    const claim = target(op);
+    if (claim && !touched.has(claim.id) && store.retire(claim.id, at, 'waldo')) { touched.add(claim.id); retired += 1; }
+  }
+  return { revised, retired };
+};
+
 // Older conversation is about to leave Waldo's view (compaction): what the owner said there that should stay true is saved
 // now, rather than waiting for the night. Nothing is forgotten or pinned from here.
 export const FLUSH_INSTRUCTION = [
@@ -1756,7 +1795,7 @@ const pinnedUsage = (store: ClaimStore): string => {
   return `Pinned blocks now: ${usage.join('; ')}.`;
 };
 
-// The nightly source pass may only add.
+// The outcomes pass may only add; the night's source pass also revises and retires Waldo's own entries (applySourceRevisions).
 export const SOURCE_CLAIMS_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['add'],
   properties: { add: CLAIM_OPS_SCHEMA.properties.add },
@@ -1786,10 +1825,10 @@ export type SourcePeopleScope = Readonly<{ refs: ReadonlySet<number>; addresses:
 // The owner's health notes setting, told to the model: which claims are about health is its judgment, whatever kind it would
 // file one under. The kind filter below backs it for claims filed as health.
 export const HEALTH_NOTES_OFF = 'The owner turned health notes off: save nothing about their health, body, sleep, energy, mood or symptoms, whatever kind you would file it under.';
-// Told only to a pass on a store that recalls outside notes, the one store merge and rewrite are applied on.
-const TIDY_RULE = 'You may tidy the claims. merge replaces claims that say one thing with a single claim (ids, kind, text); rewrite replaces one claim\'s wording (id, kind, text). The result is Waldo\'s wording, not the owner\'s: it leaves the pinned blocks and is Waldo\'s read until the owner confirms it, and it counts as outside content if any claim it replaced was marked origin="outside". So merge or rewrite only where claims are plainly one fact said twice or the wording misleads, and write nothing the replaced claims do not say. Never merge or rewrite a health claim, or write a reading. Leave both lists empty otherwise.';
+// Told to the nightly pass, the one pass merge and rewrite are applied on.
+const TIDY_RULE = 'You may tidy the claims. merge replaces claims that say one thing with a single claim (ids, kind, text); rewrite replaces one claim\'s wording (id, kind, text). The result is Waldo\'s wording, not the owner\'s: it is Waldo\'s read until the owner confirms it, and it counts as outside content if any claim it replaced was marked origin="outside". So merge or rewrite only where claims are plainly one fact said twice or the wording misleads, and write nothing the replaced claims do not say. Never merge or rewrite a health claim, or write a reading. Leave both lists empty otherwise.';
 export const nightlyInput = (store: ClaimStore, day: string, health = true): string =>
-  [memoryPrompt(store), barrierPrompt(store), pinnedUsage(store), ...(store.outsideNotes === true ? [TIDY_RULE] : []), ...(health ? [] : [HEALTH_NOTES_OFF]), `The last day of conversation:\n<conversation>\n${fence(day)}\n</conversation>`].join('\n\n');
+  [memoryPrompt(store), barrierPrompt(store), pinnedUsage(store), TIDY_RULE, ...(health ? [] : [HEALTH_NOTES_OFF]), `The last day of conversation:\n<conversation>\n${fence(day)}\n</conversation>`].join('\n\n');
 export const flushInput = (store: ClaimStore, span: string, health = true): string =>
   [memoryPrompt(store), barrierPrompt(store), ...(health ? [] : [HEALTH_NOTES_OFF]), `The conversation leaving Waldo's view:\n<conversation>\n${fence(span)}\n</conversation>`].join('\n\n');
 
@@ -2020,11 +2059,10 @@ export const applyClaimOps = (store: ClaimStore, raw: string, at: string, eviden
       if (store.retire(op.id, at, 'owner', next)) retired += 1;
     }
   }
-  // Merge and rewrite are Waldo's own tidying, so only the nightly pass that curates memory (the one that may pin) does
-  // them, and only on a store that recalls outside notes. A note is replaced at most once per reply, and never one this
+  // Merge and rewrite are Waldo's own tidying, so only the nightly pass that curates memory (the one that may pin) does them. A note is replaced at most once per reply, and never one this
   // reply also corrects, ends or forgets.
   let combined = 0;
-  if (pinsAllowed === true && store.outsideNotes === true) {
+  if (pinsAllowed === true) {
     const taken = new Set<number>([...correctionIds, ...ops.forget_claims, ...(ops.retire ?? []).map((op) => op?.id)]);
     const asked = [
       ...(ops.merge ?? []).map((op) => op as { ids?: unknown; kind?: unknown; text?: unknown } | null).map((op) => ({ ids: Array.isArray(op?.ids) && op.ids.length > 1 ? op.ids as unknown[] : [], kind: op?.kind, text: op?.text })),

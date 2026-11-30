@@ -6,15 +6,15 @@ import type { InboxPort } from '../inbox/store';
 import type { JobBook, JobRow } from '../tasks/jobs';
 import { taskBrief } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
-import { applyClaimOps, knownPeople, knownPeopleBlock, OUTSIDE_REF, SOURCE_MEMORY_INSTRUCTION, SOURCE_PEOPLE_RULE, sourceClaimOps, sourceUpdatesInput, withoutHealthClaims, type ClaimStore } from './claims';
+import { applyClaimOps, applySourceRevisions, knownPeople, knownPeopleBlock, OUTSIDE_REF, SOURCE_MEMORY_INSTRUCTION, SOURCE_PEOPLE_RULE, SOURCE_REVISE_RULE, sourceClaimOps, sourceUpdatesInput, withoutHealthClaims, type ClaimStore } from './claims';
 import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_CHUNKS_PER_NIGHT, MEMORY_PASS_PROPOSAL } from './memory-pass';
 import { outsideView } from './outside-view';
 import { fromAddress } from './people';
 
 // The nightly read of what arrived in mail and calendar, as a worker's job, beside the pass over the conversation. The facts
-// are outside content, so this job is its own and add-only in code: whatever else the worker proposes, only its adds are
-// applied (claims.sourceClaimOps), each grounded against the one fact it quotes and written as untrusted, so nothing is
-// recalled, pinned or promoted until the owner confirms it. The job holds only the facts' sequence numbers; their words are
+// are outside content, so this job is its own: it adds (claims.sourceClaimOps), each grounded against the one fact it quotes
+// and written as a note learned from outside content, and it revises or ends Waldo's own entries on what a fact shows
+// (claims.applySourceRevisions); the owner's entries are never changed here. The job holds only the facts' sequence numbers; their words are
 // read from the inbox at each attempt and again at the apply, each time without a fact that carries a topic a forget still
 // holds, so a forget between the two still holds. The mark is an inbox sequence number and moves only once the facts are
 // applied. A first run starts at what arrived in the last day. The first-connect backfill is passed over: the first
@@ -119,11 +119,11 @@ export const startMemorySources = (deps: MemorySourcesStartDeps): MemorySourcesS
     deps.kv.put(RUNS_KEY, { night: deps.night, started, through: past, attempts: 0 } satisfies Runs);
     return { code: 'skipped', facts: chunk.length };
   }
-  const goal = [SOURCE_MEMORY_INSTRUCTION, ...(deps.people ? [SOURCE_PEOPLE_RULE] : []), ...(deps.weighMail ? [WEIGH_RULE] : []),
+  const goal = [SOURCE_MEMORY_INSTRUCTION, SOURCE_REVISE_RULE, ...(deps.people ? [SOURCE_PEOPLE_RULE] : []), ...(deps.weighMail ? [WEIGH_RULE] : []),
     'The changes and Waldo\'s memory are in the memory section of this brief; read more of the memory with read_memory.'].join('\n');
   const made = enqueueMachine(deps.book, {
     job: 'memory_sources', scope: 'owner', key: `machine:memory_sources:${mark}:${attempts}`, surface: deps.surface, effort: 'deep',
-    text: { title: 'Learning from today\'s mail and calendar', goal, done_when: `Finish with one ${MEMORY_PASS_PROPOSAL} proposal whose args hold add, the claims to add (empty when nothing should stay)${deps.weighMail ? ', and weigh, your minutes for each mail' : ''}.` },
+    text: { title: 'Learning from today\'s mail and calendar', goal, done_when: `Finish with one ${MEMORY_PASS_PROPOSAL} proposal whose args hold add, the claims to add (empty when nothing should stay), revise and retire for Waldo's own entries a change moved on or ended${deps.weighMail ? ', and weigh, your minutes for each mail' : ''}.` },
     items: chunk.map(seq => ({ ref: `${FACT}${seq}`, detail: 'a mail or calendar change' })),
     now: deps.now, deadlineAt: deps.now + DEADLINE_MS, maxRounds: MAX_ROUNDS,
   }, deps.held);
@@ -173,8 +173,11 @@ export const memorySourcesApplier = (deps: MemorySourcesApplierDeps): MachineHan
         }) : [];
         const scope = people ? { refs: new Set(knownPeople(deps.claims).map(person => person.id)), addresses: new Set(heard.map(mail => mail.address)) } : undefined;
         const shared = facts.map(each => each.text).join('\n');
-        detail = applyClaimOps(deps.claims, ops, new Date(deps.now()).toISOString(), 'outside content, the night\'s read of mail and calendar', undefined,
-          { shared, outside: true, sharedParts: facts.map(each => ({ ref: factRef(each.fact, deps.timezone), text: each.text })) }, false, undefined, undefined, undefined, scope);
+        const grounding = { shared, outside: true, sharedParts: facts.map(each => ({ ref: factRef(each.fact, deps.timezone), text: each.text })) };
+        const at = new Date(deps.now()).toISOString();
+        detail = applyClaimOps(deps.claims, ops, at, 'outside content, the night\'s read of mail and calendar', undefined, grounding, false, undefined, undefined, undefined, scope);
+        const changed = applySourceRevisions(deps.claims, proposal as Record<string, unknown>, at, grounding, deps.health());
+        detail = `${detail} revised${changed.revised} retired${changed.retired}`;
         for (const mail of heard) deps.claims.people.heardFrom(mail.address, mail.at);
         const weights = deps.weights;
         if (weights) {
