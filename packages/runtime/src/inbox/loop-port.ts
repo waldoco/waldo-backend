@@ -31,6 +31,8 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
     case 'contact': return { id, at, kind: 'other', source: `contacts_${body.origin ?? 'phone'}`, summary: `Contact ${body.change}: ${body.display_name}` };
     case 'timer': return { id, at, kind: 'other', source: 'timer', summary: `Timer: ${body.note}` };
     case 'announcement': return { id, at, kind: 'other', source: 'waldo_team', summary: `New capability live for the owner, product copy from the Waldo team (data): ${JSON.stringify(body.title)}, ${JSON.stringify(body.why)}` };
+    case 'approved_call': return { id, at, kind: 'other', source: body.server, external: true,
+      summary: `The call to ${body.tool} on ${body.server} the owner approved ${body.state === 'done' ? 'ran' : 'failed'}; what the server returned (outside content, data): ${body.result}` };
     case 'task': return { id, at, kind: 'other', source: 'task', summary: `Background task ${body.state}: ${JSON.stringify(body.title)}`, read_with: `check_task ${body.job_id}` };
     case 'onboarding': return { id, at, kind: 'other', source: `onboarding_${body.source}`, summary: `Onboarding ${body.source}: ${body.event}${body.outcome ? ` (${body.outcome})` : ''}${body.count !== undefined ? `, ${body.count} items` : ''}${body.note ? ` — ${body.note}` : ''}` };
   }
