@@ -677,7 +677,19 @@ export const revokeGoogleGrant = async (fetcher: Fetch, token: string): Promise<
 // A Worker that predates a field parses calendar pages strictly and hashes every field into its prep digest,
 // so the connector-proxy maps each only when the calling Worker asks (proxyClientOptions). The Worker's own
 // clients default to on.
-export type GoogleClientOptions = Readonly<{ calendarDetails?: boolean; ownerStatus?: boolean }>;
+// wait is the pause before a read retries a 429; tests pass their own so no test sleeps.
+export type GoogleClientOptions = Readonly<{ calendarDetails?: boolean; ownerStatus?: boolean; wait?: (ms: number) => Promise<void> }>;
+// Gmail refuses one user's requests past a few at once ("too many concurrent requests"), so a client keeps at most this many
+// in flight however many items a page or thread fans out to. A read answered 429 waits and tries again up to
+// GOOGLE_RETRIES_ON_429 times; a wait Google asks for beyond GOOGLE_MAX_WAIT_MS is not waited out. Writes are never retried
+// here: their intent ledger owns their retries.
+export const GOOGLE_CONCURRENCY = 4;
+const GOOGLE_RETRIES_ON_429 = 2;
+const GOOGLE_MAX_WAIT_MS = 4_000;
+const backoffMs = (attempt: number, retryAfter: string | null): number => {
+  const asked = retryAfter !== null && /^\d{1,6}$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) * 1000 : null;
+  return asked ?? Math.min(GOOGLE_MAX_WAIT_MS, 500 * 2 ** attempt + Math.floor(Math.random() * 250));
+};
 export const proxyClientOptions = (body: Readonly<{ calendar_details?: unknown; calendar_owner_status?: unknown }>): GoogleClientOptions =>
   ({ calendarDetails: body.calendar_details === true, ownerStatus: body.calendar_owner_status === true });
 export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetch = fetch, health?: (error: string) => void, account: CalendarPage['account'] = {connection_id: null, email: tokens.email ?? null}, options: GoogleClientOptions = {}): GoogleClient & Required<Pick<GoogleClient, 'calendarPage' | 'taskListsPage' | 'tasksPage' | 'allTasksPage' | 'changedEventsPage'>> {
@@ -698,11 +710,26 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
     }).finally(() => { refreshing = null; });
     return refreshing;
   };
+  // A finished call hands its slot straight to the next waiting one, so the count never drops below what is running.
+  let active = 0;
+  const queued: (() => void)[] = [];
+  const slot = (): Promise<void> => active < GOOGLE_CONCURRENCY ? (active++, Promise.resolve()) : new Promise<void>((resolve) => { queued.push(resolve); });
+  const release = () => { const next = queued.shift(); if (next) next(); else active--; };
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   const call = async (url: string, init: RequestInit = {}) => {
-    const response = await fetcher(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${await bearer()}` } });
-    const json = response.status === 204 ? {} : await response.json() as Record<string, unknown>;
-    if (!response.ok) throw new GoogleError(response.status, `google ${response.status}: ${(json.error as { message?: string } | undefined)?.message ?? 'request failed'}`, googleErrorReason(json));
-    return json;
+    await slot();
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const response = await fetcher(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${await bearer()}` } });
+        if (response.status === 429 && (init.method ?? 'GET') === 'GET' && attempt < GOOGLE_RETRIES_ON_429) {
+          const pause = backoffMs(attempt, response.headers.get('retry-after'));
+          if (pause <= GOOGLE_MAX_WAIT_MS) { void response.body?.cancel(); await wait(pause); continue; }
+        }
+        const json = response.status === 204 ? {} : await response.json() as Record<string, unknown>;
+        if (!response.ok) throw new GoogleError(response.status, `google ${response.status}: ${(json.error as { message?: string } | undefined)?.message ?? 'request failed'}`, googleErrorReason(json));
+        return json;
+      }
+    } finally { release(); }
   };
   // A continuation is authority to resume this exact account/query, never to select another
   // resource. The grant signs it; reconnecting with another grant requires a fresh first page.
