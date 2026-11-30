@@ -98,7 +98,8 @@ describe('reaction facts and the scheduled push', () => {
       const schedulePush = vi.fn(async () => undefined), { out } = setup(state, { schedulePush });
       expect(await out.requestSync(['chat'])).toBe('none');
       expect(await out.requestSync(['form'])).toBe('coalesced');
-      expect(schedulePush).toHaveBeenCalledWith(T + 5 * 60_000);
+      const { SILENT_PUSH_MIN_INTERVAL_MS } = await import('../src/output/live-sync');
+      expect(schedulePush).toHaveBeenCalledWith(T + SILENT_PUSH_MIN_INTERVAL_MS);
     });
   });
 });

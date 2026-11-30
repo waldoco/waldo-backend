@@ -28,7 +28,7 @@ The current build pins `health=5,chat=7`. The backend now answers that with a ha
 ## 4. Silent push while the app is closed
 
 - The backend sends an Expo push with no title, body or sound: `_contentAvailable: true` on iOS, data-only on Android. Its `data` is `{ waldo_sync: 1, topics, seq }` (`appSyncPushDataV1Schema`).
-- At most one every 5 minutes (the topics in between are merged) and at most 48 a day.
+- At most one every 20 minutes (Apple asks for two or three background pushes an hour); the topics in between are merged into the next, so nothing is dropped and there is no daily count.
 - Handle it in a background task:
   - iOS: `expo-notifications` background notification handler plus `expo-task-manager`.
   - Android: a headless task. Read the topics named, then complete within about 25 s.
