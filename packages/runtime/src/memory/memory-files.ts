@@ -75,8 +75,10 @@ export type WaldoWritten = Written | StaleRevision
   | Readonly<{ ok: false; code: 'over_budget'; budget_tokens: number; tokens: number }>;
 
 // Waldo rewrites a whole file. Every owner line of the revision it read must stand in the new text verbatim; Waldo may add a
-// suggestion beside one but never changes it. A line kept as it was keeps its outside mark; a line added or changed takes the run's.
-// A line granted to the owner is theirs and never outside: the caller grants one only in the owner's own untainted turn. A file past its budget is refused so Waldo condenses it; nothing is cut.
+// suggestion beside one but never changes it, except in the owner's own turn, where a line they give (ownerLines) may replace
+// one of theirs: their correction wins. A line kept as it was keeps its outside mark; a line added or changed takes the run's.
+// A line granted to the owner is theirs and never outside: the caller grants one only in the owner's own untainted turn.
+// A write past the budget is refused unless it does not grow the file, so owner lines alone past it never block Waldo. A file past its budget is refused so Waldo condenses it; nothing is cut.
 export const writeAsWaldo = (files: MemoryFiles, input: WaldoWrite): WaldoWritten => {
   const current = files.read(input.name);
   if (input.read_revision !== current.revision) return { ok: false, code: 'stale_revision', current: current.revision };
@@ -85,11 +87,11 @@ export const writeAsWaldo = (files: MemoryFiles, input: WaldoWrite): WaldoWritte
   const missing = granted.filter(line => !lines.includes(line));
   if (missing.length) return { ok: false, code: 'owner_line_missing', lines: missing };
   const kept = current.lines.filter(line => line.by === 'owner').map(line => line.text);
-  const dropped = kept.filter(line => !lines.includes(line));
+  const dropped = granted.length ? [] : kept.filter(line => !lines.includes(line));
   if (dropped.length) return { ok: false, code: 'owner_line_changed', lines: dropped };
   const tokens = tokensOf(lines);
-  if (tokens > input.budgetTokens) return { ok: false, code: 'over_budget', budget_tokens: input.budgetTokens, tokens };
-  const owners = new Set([...kept, ...granted]);
+  if (tokens > input.budgetTokens && tokens > tokensOf(current.lines)) return { ok: false, code: 'over_budget', budget_tokens: input.budgetTokens, tokens };
+  const owners = new Set([...kept.filter(line => lines.includes(line)), ...granted]);
   const before = new Map(current.lines.map(line => [line.text, line.outside] as const));
   return files.insert({
     name: input.name, read_revision: input.read_revision,

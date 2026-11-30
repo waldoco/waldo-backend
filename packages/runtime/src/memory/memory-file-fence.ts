@@ -36,3 +36,7 @@ export const healthNumbersRefused = (text: string, read: ReadonlySet<string> | u
   const hits = (asciiDigits(text).match(NUMBER) ?? []).flatMap(forms).filter(value => !singleDigit(value) && read.has(value) && !said.has(value));
   return [...new Set(hits)];
 };
+
+// The 1-based lines of `lines` that carry such a number, so a refusal can point at them without repeating the reading.
+export const healthLinesRefused = (lines: readonly string[], read: ReadonlySet<string> | undefined, ownerStated: readonly string[]): number[] =>
+  lines.flatMap((line, index) => healthNumbersRefused(line, read, ownerStated).length ? [index + 1] : []);

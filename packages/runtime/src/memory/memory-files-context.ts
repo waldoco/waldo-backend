@@ -11,7 +11,7 @@ import { linesOf, MEMORY_FILE_NAMES, tokensOf, type MemoryFile, type MemoryFileN
 const lineText = (line: MemoryLine): string =>
   line.by === 'owner' ? `[owner] ${fence(line.text)}` : line.outside ? `[outside] ${quoted(line.text)}` : fence(line.text);
 
-const fileBlock = (file: MemoryFile, budget: number): string => {
+export const memoryFileText = (file: MemoryFile, budget: number): string => {
   const tokens = tokensOf(file.lines);
   const body = file.lines.length ? file.lines.map(lineText).join('\n') : '(empty)';
   const over = tokens > budget ? `\n(${file.name} is over its budget of ${budget} tokens: condense it in your own words when you next rewrite it, keeping the owner lines.)` : '';
@@ -19,7 +19,7 @@ const fileBlock = (file: MemoryFile, budget: number): string => {
 };
 
 export const memoryFilesSection = (files: MemoryFiles, budgets: Readonly<Record<MemoryFileName, number>>): string =>
-  [MEMORY_FILES_LEAD, ...MEMORY_FILE_NAMES.map(name => fileBlock(files.read(name), budgets[name]))].join('\n');
+  [MEMORY_FILES_LEAD, ...MEMORY_FILE_NAMES.map(name => memoryFileText(files.read(name), budgets[name]))].join('\n');
 
 // The seed, once per file, while it has no revision: profile.md from what the pinned blocks show today (pins in order, then
 // the newest unpinned notes; never a health note or a stated reading, which stay in claims), and notes.md from Waldo's notes
