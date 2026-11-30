@@ -1,5 +1,5 @@
 import { approvalIdV1Schema, literalJsonTextRedactor, type ConversationModelMessage, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
-import { numericHealthInJsonText } from '../scribe/sanitiser';
+import { HEALTH_SPAN_MARKER, numericHealthIn, numericHealthInJsonText, redactNumericHealth } from '../scribe/sanitiser';
 import { toolOfCall } from '../tools/loader';
 import { TOOL_RECORDS, toolActivity } from '../tools/records';
 import { COMPACTION, type CompactionSettings } from './compaction';
@@ -45,8 +45,21 @@ const isOk = (output: string) => output.startsWith('{"ok":true');
 const replaySafe = (tool: string) => (TOOL_RECORDS as Partial<Record<string, (typeof TOOL_RECORDS)[ToolName]>>)[tool]?.replay.replay === 'safe_read';
 // An outside round's arguments that carry a reading are not kept: a health number from outside is never stored.
 const keptArguments = (round: RoundInput): string => round.source_taint === 'external' && numericHealthInJsonText(round.call.arguments) ? '{}' : round.call.arguments;
+// A reading in a stored copy is withheld where it stands, in a string or as a field's value, so the rest of the result is
+// kept. A copy the floor still finds a reading in after that, one spread across fields say, is not kept at all.
+const withheldReadings = (value: unknown, key?: string): unknown =>
+  typeof value === 'string' ? redactNumericHealth(value, HEALTH_SPAN_MARKER)
+    : Array.isArray(value) ? value.map((item) => withheldReadings(item, key))
+      : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, withheldReadings(inner, name)]))
+        : key !== undefined && numericHealthIn(JSON.stringify({ [key]: value })) ? HEALTH_SPAN_MARKER : value;
+const withoutReadings = (output: string): string | null => {
+  if (!numericHealthInJsonText(output)) return output;
+  let rest: string;
+  try { rest = JSON.stringify(withheldReadings(JSON.parse(output))); } catch { rest = redactNumericHealth(output, HEALTH_SPAN_MARKER); }
+  return numericHealthInJsonText(rest) ? null : rest;
+};
 const kept = (tool: string, output: string): string | null =>
-  (toolActivity(tool) === 'health' && replaySafe(tool)) || numericHealthInJsonText(output) ? null : output.slice(0, TOOL_OUTPUT_LIMIT);
+  toolActivity(tool) === 'health' && replaySafe(tool) ? null : withoutReadings(output)?.slice(0, TOOL_OUTPUT_LIMIT) ?? null;
 
 // The ids a result names, by field (`id`, every `*_id`, and `stored_output`, the copy read_tool_output pages), each an
 // identifier with no address in it. They let the model act on what it read after the words are cleared, and read a stored

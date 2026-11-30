@@ -5,6 +5,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
+import { HEALTH_SPAN_MARKER, numericHealthInJsonText } from '../src/scribe/sanitiser';
 import { deskStatesFor, EXTERNAL_LABEL, FULL_TURNS, roundsInView, toolRoundsStore, type RoundInput } from '../src/conversation/tool-rounds';
 
 const inStore = (name: string, work: (store: ReturnType<typeof toolRoundsStore>) => void | Promise<void>) =>
@@ -132,10 +133,18 @@ describe('tool rounds', () => {
     });
   });
 
-  it('withholds any output that carries a health reading, whatever tool read it', async () => {
+  it('keeps a round that names a health reading with only the reading withheld, whatever tool read it', async () => {
     await inStore('rounds-health-in-mail', (store) => {
-      store.write('reply-1', 'main', null, [mail('c1', 'Your resting heart rate was 52 bpm at the clinic.')], 1_000);
-      expect(store.read(['reply-1']).get('reply-1')![0]!.output).toBeNull();
+      const field: RoundInput = { call: { call_id: 'f1', name: 'call_mcp_tool', arguments: '{"server":"notes"}' }, source_taint: 'external', output: '{"ok":true,"data":{"note":"Weekly summary from the coach","hrv_ms":61}}' };
+      store.write('reply-1', 'main', null, [mail('c1', 'Your resting heart rate was 52 bpm at the clinic. Can we move the venue call to Friday?'), field], 1_000);
+      const [inMail, inField] = store.read(['reply-1']).get('reply-1')!;
+      expect(inMail!.output).toContain('Can we move the venue call to Friday?');
+      expect(JSON.parse(inMail!.output!).data.messages[0].message_id).toBe('msg-c1');
+      expect(inField!.output).toContain('Weekly summary from the coach');
+      for (const kept of [inMail!.output!, inField!.output!]) {
+        expect(kept).toContain(HEALTH_SPAN_MARKER);
+        expect(numericHealthInJsonText(kept)).toBe(false);
+      }
     });
   });
 
