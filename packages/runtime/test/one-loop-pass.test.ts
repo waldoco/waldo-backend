@@ -370,4 +370,17 @@ describe('merge window', () => {
       expect((await jobs.factsArrived()).id).not.toBe(first.id);
     });
   });
+  it('a fact the owner is waiting on pulls the burst\'s wake forward, never back', async () => {
+    await inObject('merge-urgent', async (sql, storage) => {
+      let now = 5_000;
+      const jobs = loopJobs(sql, schedulerAt(sql, storage, () => now), () => now);
+      const first = await jobs.factsArrived();
+      now += 10_000;
+      const urgent = await jobs.factsArrived(0);
+      expect(urgent.id).toBe(first.id);
+      expect(urgent.due_at).toBe(now);
+      // A later ordinary fact joins the same wake and does not push it back out.
+      expect(await jobs.factsArrived()).toMatchObject({ id: first.id, due_at: now });
+    });
+  });
 });
