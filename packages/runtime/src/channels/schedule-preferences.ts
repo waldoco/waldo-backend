@@ -5,7 +5,6 @@ import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { TOOL_PERMISSIONS, triggerTypeSchema } from '@waldo/contracts';
 import { DAY_CARDS } from '../prompt/day-cards';
 import { applyDayPlan, defaultPlan, type DayPlanBook } from './day-cards';
-import { localIso } from './reminders';
 import { armNightly, NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from './episodes';
 import type { LoopBook } from './loops';
 import type { MachineJob } from '../tasks/jobs';
@@ -83,14 +82,6 @@ export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: 
   }
 };
 
-// Re-plan every day card for today in the new zone after the zone changes: the time already planned for that date where
-// one exists, the default otherwise, pins kept. Entries armed in the old zone can name another date, so a card that is not
-// armed again (it already went out today) keeps no entry.
-export const replanDayCards = async (scheduler: Scheduler, plans: DayPlanBook, timezone: string, now: number): Promise<void> => {
-  const planned = new Map(plans.read(localIso(now, timezone).slice(0, 10)).map(({ card, time, reason }) => [card, { card, time, reason }]));
-  const handled = new Set((await applyDayPlan(scheduler, plans, timezone, now, defaultPlan(DAY_CARDS).map(card => planned.get(card.card) ?? card))).map(entry => entry.card));
-  for (const card of DAY_CARDS) if (!handled.has(card.id)) await scheduler.cancelReadable(card.id);
-};
 
 // Cancel-only pass for kinds that are off. Run at startup: a stop between saving a preference and cancelling
 // its entries must not leave a due entry behind. It never arms anything.

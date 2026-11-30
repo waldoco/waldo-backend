@@ -170,7 +170,6 @@ export const runScenario = async (scenario: Scenario): Promise<ScenarioRun> => {
     // A hard deny or exhausted fallback throws out of the responder; the DO turns that into the
     // honest failure text. Record the throw so degradation scenarios can assert on it.
     const turnText = async () => {
-      if (turn.startsWith('@plan ')) return responder.planDay(`${scenario.id}-${n}`, turn.slice(6));
       if (turn.startsWith('@prompt ')) return responder.prompt(`${scenario.id}-${n}`, 1, turn.slice(8), time);
       if (turn.startsWith('@job ')) return responder.prompt(`${scenario.id}-${n}`, 1, turn.slice(5), time, undefined, undefined, undefined, undefined, 'external');
       if (turn.startsWith('@loop ')) return responder.prompt(`${scenario.id}-${n}`, 1, turn.slice(6), time, loopRunTools(false), undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);

@@ -41,8 +41,8 @@ export type FixtureWeb = Readonly<{ title: string; url: string; snippet: string 
 // One calendar's free/busy answer; a calendar that is absent, or carries errors, reads as unavailable.
 export type FixtureFreeBusy = Readonly<{ busy: readonly Readonly<{ start: string; end: string }>[]; errors?: readonly Readonly<{ reason: string }>[] }>;
 
-// A turn is owner text; the '@plan ' and '@prompt ' prefixes drive the planning and proactive
-// entry points, matching the evals runner's convention. '@job ' drives a proactive job that embeds
+// A turn is owner text; the '@prompt ' prefix drives the proactive
+// entry point, matching the evals runner's convention. '@job ' drives a proactive job that embeds
 // text someone else wrote (a day card, an update card), as the owner DO runs one. '@loop ' drives a loop run
 // over the facts in its text, with the tools and taint the owner object gives it.
 export type Scenario = Readonly<{

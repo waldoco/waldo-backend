@@ -4,7 +4,7 @@ import { modelCost } from '../llm/pricing';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 
-export const FIRE_TARGETS = ['card:brief', 'card:midday', 'card:close', 'nightly'] as const;
+export const FIRE_TARGETS = ['nightly'] as const;
 export type FireTarget = (typeof FIRE_TARGETS)[number];
 
 export type HarnessCommand =
@@ -19,7 +19,7 @@ export type HarnessCommand =
 export const parseHarnessCommand = (text: string | undefined): HarnessCommand | null => {
   const [command, arg] = (text ?? '').trim().split(/\s+/, 2);
   if (command === '/fire') {
-    const target = FIRE_TARGETS.find((name) => name === arg || name === `card:${arg}`) ?? null;
+    const target = FIRE_TARGETS.find((name) => name === arg) ?? null;
     return { kind: 'fire', target };
   }
   if (command === '/trace') return { kind: 'trace', filter: arg ?? null };
