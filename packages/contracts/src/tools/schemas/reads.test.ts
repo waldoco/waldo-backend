@@ -770,3 +770,11 @@ describe('query_phone_calendar', () => {
     expect(queryPhoneCalendarResultSchema.safeParse({ state: 'unavailable', reason: 'consent_withdrawn' }).success).toBe(false);
   });
 });
+
+describe('calendarPageSchema description', () => {
+  it('carries an event description of any length whole', () => {
+    const event = { id: 'e1', title: 'Board meeting', start: '2026-12-02T09:00:00Z', end: '2026-12-02T10:00:00Z', all_day: false, description: 'Agenda line. '.repeat(500) };
+    expect(calendarPageSchema.safeParse({ events: [event], next_page_token: null, fetched_count: 1, account: { connection_id: null, email: null }, observed_at: '2026-12-01T00:00:00Z' }).success).toBe(true);
+    expect(calendarPageSchema.safeParse({ events: [{ ...event, description: 7 }], next_page_token: null, fetched_count: 1, account: { connection_id: null, email: null }, observed_at: '2026-12-01T00:00:00Z' }).success).toBe(false);
+  });
+});

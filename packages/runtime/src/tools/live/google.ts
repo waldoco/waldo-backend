@@ -534,7 +534,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<QueryCalendarArgs, unknown, ToolDispatcherContext>,
   {
     name: 'get_communication',
-    description: "Read a sampled page from the Gmail Primary inbox category, not the entire inbox. Defaults to a rolling 24-hour window, not today. A page with complete false and a next_page_token is a normal answer, not a failure: read it and summarise it. Say it is only part of the inbox when that could change the answer, such as an ask about everything from someone or a message that may sit on a later page. A message whose from differs from its account.email was sent by someone else, even when it is about the owner's own tasks. Pass that account and the same date_range with its page_token only when the owner needs older mail. Legacy adapters lack pagination; an empty legacy page does not prove no mail in the requested range.",
+    description: "Read a page of the Gmail inbox, every tab (Primary, Updates, Promotions, Social, Forums; spam and trash left out), each mail with its Gmail labels. Defaults to a rolling 24-hour window, not today. A page with complete false and a next_page_token is a normal answer, not a failure: read it and summarise it. Say it is only part of the inbox when that could change the answer, such as an ask about everything from someone or a message that may sit on a later page. A message whose from differs from its account.email was sent by someone else, even when it is about the owner's own tasks. Pass that account and the same date_range with its page_token only when the owner needs older mail. Legacy adapters lack pagination; an empty legacy page does not prove no mail in the requested range.",
     schema: getCommunicationArgsSchema,
     trigger_allowlist: allowlist('get_communication'),
     autonomy_gated: false,
@@ -544,7 +544,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
       const since = date_range?.from ? Date.parse(date_range.from) : clock.now().getTime() - DAY_MS;
       const to = date_range?.to ?? clock.now().toISOString();
       const from = new Date(since).toISOString();
-      const query=`in:inbox category:primary after:${Math.floor(since/1000)-1} before:${Math.ceil(Date.parse(to)/1000)}`;
+      const query=`in:inbox -in:spam -in:trash after:${Math.floor(since/1000)-1} before:${Math.ceil(Date.parse(to)/1000)}`;
       let paged=typeof client.mailPage==='function';
       let degraded=false;
       if(page_token&&!paged)throw connectorLacks('page through mail');
@@ -564,11 +564,11 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
       return { since: from, from: date_range?.from ?? from, to, timezone: clock.timezone, messages, account: client.account ?? {connection_id:null,email:null}, query: degraded?null:query, ...(degraded?{query_note:'legacy_since_filter_no_gmail_query'}:{}), next_page_token:page?.next_page_token??null,result_size_estimate:page?.result_size_estimate??null, coverage: {
         lower_bound_query: paged?'previous_epoch_second_then_exact_timestamp_filter':'legacy_adapter_lower_bound_unverified',
         cursor_query_binding: page_token?'caller_supplied_window_not_authenticated_to_cursor':'first_page',
-        scope: 'inbox_primary_category', account_selection: 'connected_adapter_account_not_all_accounts',
+        scope: 'inbox_all_categories', account_selection: 'connected_adapter_account_not_all_accounts',
         retrieval_window: date_range ? 'explicit_date_range' : 'rolling_24_hours', page_limit: limit,
         ...(degraded?{degraded:'proxy_without_mailPage'}:{}), fetched_count: fetched.length, returned_count: messages.length, pagination: paged?'provider_page':'unknown_not_returned_by_adapter',
         upper_bound_applied_after_page: !paged, complete: paged&&page!.next_page_token===null&&page_token===undefined&&fetched.length===messages.length,
-        limitation: paged?'Primary inbox category from one adapter account. Provider cursor is opaque and not authenticated to this supplied query/window. Result size is an estimate. Not all accounts or categories.':'One sampled Primary-inbox page; pagination is unavailable. A newer page may exclude messages in an older requested window. Empty results do not prove the range is empty.',
+        limitation: paged?'Every inbox tab from one adapter account. Provider cursor is opaque and not authenticated to this supplied query/window. Result size is an estimate. Not all accounts.':'One sampled inbox page; pagination is unavailable. A newer page may exclude messages in an older requested window. Empty results do not prove the range is empty.',
       } };
     }),
   } satisfies ToolHandler<GetCommunicationArgs, unknown, ToolDispatcherContext>,

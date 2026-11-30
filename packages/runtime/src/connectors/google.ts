@@ -254,7 +254,8 @@ export const googleErrorReason = (body: unknown): GoogleErrorReason | undefined 
   return undefined;
 };
 export type CalendarChange = Omit<CalendarItem, 'status'> & Readonly<{ status: string; created: string }>;
-export type MailItem = Readonly<{ id: string; thread_id: string; from: string; subject: string; snippet: string; at: string }>;
+// labels: Gmail's labels on the message, its inbox tab (CATEGORY_UPDATES, CATEGORY_PROMOTIONS...) among them.
+export type MailItem = Readonly<{ id: string; thread_id: string; from: string; subject: string; snippet: string; at: string; labels?: readonly string[] }>;
 // What changed in the mailbox since a history id. A cursor Google no longer knows is re-based on the mailbox's current
 // history id with no changes; the caller reads the gap the older way.
 export type MailLabelChange = Readonly<{ message_id: string; thread_id: string; change: 'read' | 'archived' | 'starred' }>;
@@ -854,9 +855,10 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
     return messages.map((message) => message.id);
   };
   const mailItems = (ids: readonly string[]): Promise<readonly MailItem[]> => Promise.all(ids.map(async (id) => {
-    const message = await call(`${GMAIL}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as { threadId?: string; snippet?: string; internalDate?: string; payload?: { headers?: { name: string; value: string }[] } };
+    const message = await call(`${GMAIL}/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`) as { threadId?: string; snippet?: string; internalDate?: string; labelIds?: unknown; payload?: { headers?: { name: string; value: string }[] } };
     const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
-    return { id, thread_id: message.threadId ?? '', from: header('From'), subject: header('Subject'), snippet: message.snippet ?? '', at: new Date(Number(message.internalDate ?? 0)).toISOString() };
+    const labels = Array.isArray(message.labelIds) ? message.labelIds.filter((label): label is string => typeof label === 'string' && label.length <= 256) : [];
+    return { id, thread_id: message.threadId ?? '', from: header('From'), subject: header('Subject'), snippet: message.snippet ?? '', at: new Date(Number(message.internalDate ?? 0)).toISOString(), ...(labels.length ? { labels } : {}) };
   }));
   const threadPage = async (threadId: string, limit: number, cursor?: string, read?: ThreadRead): Promise<Readonly<{messages:readonly ThreadMessage[];cursor:string|null}>> => {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw new Error('invalid thread page limit');
@@ -1082,7 +1084,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       return {messages:await mailItems((data.messages??[]).map(m=>m.id)),next_page_token:data.nextPageToken??null,result_size_estimate:data.resultSizeEstimate??null};
     },
     async newMail(since, limit) {
-      return mailItems(await listIds(`in:inbox category:primary after:${Math.floor(since / 1000)}`, limit));
+      return mailItems(await listIds(`in:inbox -in:spam -in:trash after:${Math.floor(since / 1000)}`, limit));
     },
     async mailDelta(startHistoryId, limit) {
       if ((startHistoryId !== null && !/^\d{1,30}$/.test(startHistoryId)) || !validPageLimit(limit, 50)) throw new Error('invalid Gmail history request');
@@ -1318,7 +1320,8 @@ const toItem = (event: GoogleEvent, details: boolean, ownerStatus: boolean): Cal
   start: event.start?.dateTime ?? event.start?.date ?? '', end: event.end?.dateTime ?? event.end?.date ?? '',
   all_day: event.start?.dateTime === undefined,
   ...(event.location ? { location: event.location } : {}),
-  ...(event.description?.trim() ? { description: event.description.trim().slice(0, 2000) } : {}),
+  // The whole description (an agenda, a dial-in block, a pre-read list); a long result is stored and paged by the tool layer.
+  ...(event.description?.trim() ? { description: event.description.trim() } : {}),
   ...(event.attendees?.length ? { attendees: event.attendees.length } : {}),
   ...(event.etag ? { etag: event.etag } : {}),
   // Waldo's markers are 64 lowercase hex characters; any other value there isn't Waldo's, so it is never reported as one.
@@ -1362,8 +1365,6 @@ const validHistoryRecord = (value: unknown): boolean => {
     && (!label || (Array.isArray(entry.labelIds) && entry.labelIds.every(id => typeof id === 'string')))));
   return entries('messagesAdded', false) && entries('labelsAdded', true) && entries('labelsRemoved', true);
 };
-// Today's newMail scope: the inbox's primary tab. Sent mail, drafts, spam and the other tabs are not news.
-const NOT_NEWS = ['DRAFT', 'SENT', 'SPAM', 'TRASH', 'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'];
 // The inbox writes every new mail as a fact except these (rulings: drop only Spam and Trash). No INBOX requirement: mail a
 // filter skipped past the inbox counts. Whether Drafts and Sent are facts is still open with the owner; this one constant
 // decides it for the push path and the backfill. Both stay readable by tool either way.
@@ -1390,7 +1391,7 @@ const historyChanges = (records: readonly GmailHistoryRecord[]): Readonly<{ adde
   for (const record of records) {
     for (const { message } of record.messagesAdded ?? []) {
       const ids = message.labelIds ?? [];
-      if (ids.includes('INBOX') && !ids.some(id => NOT_NEWS.includes(id))) added.set(message.id, message);
+      if (ids.includes('INBOX') && !ids.some(id => NOT_A_MAIL_FACT.includes(id))) added.set(message.id, message);
     }
     for (const entry of record.labelsAdded ?? []) if (entry.labelIds.includes('STARRED')) label(entry, 'starred');
     for (const entry of record.labelsRemoved ?? []) {
