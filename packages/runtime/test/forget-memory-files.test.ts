@@ -44,4 +44,17 @@ describe('a forget reaches every revision of the memory files', () => {
       expect(memoryFiles(state.storage.sql).read('constellation')).toMatchObject({ revision: 0, lines: [] });
       expect(state.storage.sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE name = 'memory_files'").one().n).toBe(0);
     }));
+
+  it('forgetting a person removes their lines from a topic file in every revision, and a file named for them goes whole', () =>
+    runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('mf-forget-topic')), async (_i, state) => {
+      const sql = state.storage.sql, files = memoryFiles(sql);
+      writeAsWaldo(files, { name: 'projects/launch.md', read_revision: 0, create: true, summary: 'The spring launch', content: 'Ann Varga signs off the copy.\nShip date 14 March.', reason: 'r', run_id: null, at: AT, budgetTokens: BIG, outside: false });
+      writeAsWaldo(files, { name: 'projects/launch.md', read_revision: 1, content: 'Ann Varga signs off the copy.\nShip date 14 March.\nPrinter booked.', reason: 'r', run_id: null, at: AT, budgetTokens: BIG, outside: false });
+      writeAsWaldo(files, { name: 'people/ann-varga.md', read_revision: 0, create: true, summary: 'Ann Varga, landlord', content: 'Writes about the lease.', reason: 'r', run_id: null, at: AT, budgetTokens: BIG, outside: false });
+      expect(forgetMemoryFiles(sql, ['Ann Varga'], AT + 5)).toBe(0);
+      expect(JSON.stringify(sql.exec('SELECT * FROM memory_files').toArray())).not.toMatch(/Ann|ann-varga/);
+      expect(files.read('projects/launch.md', 1).lines.map(line => line.text)).toEqual(['Ship date 14 March.']);
+      expect(files.read('projects/launch.md')).toMatchObject({ written_by: 'forget', summary: 'The spring launch' });
+      expect(files.topics().map(file => file.name)).toEqual(['projects/launch.md']);
+    }));
 });

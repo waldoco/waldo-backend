@@ -2,7 +2,7 @@ import type { WaldoNotes } from '@waldo/contracts';
 import { MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
 import { quoted } from '../prompt/turn-prompt';
 import { fence, pinnedIn, profileClaims, statedReading, type Claim, type ClaimStore } from './claims';
-import { linesOf, MEMORY_FILE_NAMES, tokensOf, type MemoryFile, type MemoryFileName, type MemoryFiles, type MemoryLine } from './memory-files';
+import { linesOf, MEMORY_FILE_NAMES, tokensOf, type MemoryFile, type MemoryFileBudgets, type MemoryFiles, type MemoryLine } from './memory-files';
 
 // What every run sees of Waldo's memory files: each file whole, in one fixed order, so the block stays the same from run to
 // run until a revision changes it. An owner line is tagged as theirs; a line a run wrote after reading someone else's words is
@@ -18,8 +18,20 @@ export const memoryFileText = (file: MemoryFile, budget: number): string => {
   return `<${file.name} revision="${file.revision}" tokens="${tokens}" budget_tokens="${budget}">\n${body}\n</${file.name}>${over}`;
 };
 
-export const memoryFilesSection = (files: MemoryFiles, budgets: Readonly<Record<MemoryFileName, number>>): string =>
-  [MEMORY_FILES_LEAD, ...MEMORY_FILE_NAMES.map(name => memoryFileText(files.read(name), budgets[name]))].join('\n');
+// Topic files are not loaded on every run: the section lists them by path and summary, a page at a time, never cut. A
+// summary written after reading someone else's words is quoted as data like a line.
+const topicIndex = (files: MemoryFiles): string => {
+  const { files: topics, total, more } = files.topicPage(1);
+  if (!total) return 'Topic files: none yet. Create one with memory_files when a person, project or health thread needs more than a line.';
+  const shown = topics.map(file => {
+    const summary = file.summary ?? '';
+    return `- ${file.name} (revision ${file.revision}): ${file.lines.some(line => line.outside) ? quoted(summary) : fence(summary)}`;
+  });
+  return [`Topic files (view one with memory_files; ${total} in use):`, ...shown, ...(more ? [`- (${total - shown.length} more: view the index with memory_files, page 2 on)`] : [])].join('\n');
+};
+
+export const memoryFilesSection = (files: MemoryFiles, budgets: MemoryFileBudgets): string =>
+  [MEMORY_FILES_LEAD, ...MEMORY_FILE_NAMES.map(name => memoryFileText(files.read(name), budgets[name])), topicIndex(files)].join('\n');
 
 // The seed, once per file, while it has no revision: profile.md from what the pinned blocks show today (pins in order, then
 // the newest unpinned notes; never a health note or a stated reading, which stay in claims), and notes.md from Waldo's notes

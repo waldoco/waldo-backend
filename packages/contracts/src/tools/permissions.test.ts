@@ -157,8 +157,7 @@ describe('toolName', () => {
       'end_run',
       'read_notes',
       'rewrite_notes',
-      'read_memory_file',
-      'rewrite_memory_file',
+      'memory_files',
       'write_home_card',
       'whats_new_since',
       'person_view',
@@ -353,7 +352,7 @@ describe('TOOL_PERMISSIONS', () => {
         'end_run',
         'read_notes',
         'rewrite_notes',
-        'rewrite_memory_file',
+        'memory_files',
         'write_home_card',
         'whats_new_since',
         'weigh_mail',
@@ -447,8 +446,7 @@ describe('TOOL_PERMISSIONS', () => {
     for (const trigger of triggerTypeSchema.options) {
       expect(TOOL_PERMISSIONS[trigger].length).toBeLessThan(toolNameSchema.options.length);
     }
-    // read_memory_file waits for read_notes' slot under the 128-tool request cap; it joins when MEMORY_FILES is removed.
-    const withheld = ['execute_code', 'update_todo', 'list_responsibilities', 'close_responsibility', 'read_memory_file'];
+    const withheld = ['execute_code', 'update_todo', 'list_responsibilities', 'close_responsibility'];
     expect(TOOL_PERMISSIONS.user_message).toHaveLength(toolNameSchema.options.length - withheld.length);
     for (const name of withheld) expect(TOOL_PERMISSIONS.user_message).not.toContain(name);
   });

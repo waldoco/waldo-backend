@@ -13,7 +13,7 @@ import { runContextText } from '../src/prompt/run-context';
 // and notes.md from Waldo's notes page, once. Synthetic owner text throughout.
 const AT = Date.parse('2026-11-30T09:00:00Z');
 const ISO = '2026-11-30T09:00:00.000Z';
-const BUDGETS = { profile: 2000, notes: 2000, constellation: 2000, health: 2000 };
+const BUDGETS = { profile: 2000, notes: 2000, constellation: 2000, health: 2000, topic: 2000 };
 let seq = 0;
 const inOwner = <T,>(work: (state: DurableObjectState) => T | Promise<T>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`mf-context-${seq += 1}`)), async (_i, state) => work(state));
@@ -34,7 +34,22 @@ describe('the memory files section', () => {
     // An outside line is data in quotes, and nothing in it can close the file's tag.
     expect(text).toContain('[outside] "Sam: books the \\u003cvenue\\u003e."');
     expect(text).toContain('Watching the lease reply.');
-    expect(text).toMatch(/rewrite_memory_file/);
+    expect(text).toMatch(/memory_files/);
+  }));
+
+  it('lists topic files by path and summary, a page at a time, and says how many wait on the next page', () => inOwner(state => {
+    const files = memoryFiles(state.storage.sql);
+    for (let i = 0; i < 51; i += 1) {
+      const name = `people/person-${String(i).padStart(2, '0')}.md`;
+      writeAsWaldo(files, { name, read_revision: 0, create: true, summary: `Person ${i}, met at the offsite`, content: 'Met once.', reason: 'r', run_id: null, at: AT, budgetTokens: 2000, outside: false });
+    }
+    const text = memoryFilesSection(files, BUDGETS);
+    expect(text).toContain('Topic files (view one with memory_files; 51 in use):');
+    expect(text).toContain('- people/person-00.md (revision 1): Person 0, met at the offsite');
+    expect(text).toContain('- people/person-49.md (revision 1)');
+    expect(text).not.toContain('person-50.md');
+    expect(text).toContain('(1 more: view the index with memory_files, page 2 on)');
+    expect(files.topicPage(2)).toMatchObject({ files: [{ name: 'people/person-50.md' }], more: false });
   }));
 
   it('a file over its budget is shown whole with one line asking Waldo to condense it', () => inOwner(state => {

@@ -80,5 +80,7 @@ describe('memory files: storage', () => {
     expect(budgets.profile).toBe(Math.floor(total * 0.3));
     expect(budgets.health).toBe(Math.floor(total * 0.2));
     expect(total).toBeGreaterThan(15_000);
+    // A topic file, read when needed, gets half a percent of what is usable.
+    expect(budgets.topic).toBe(Math.floor((spec.context_window_tokens - spec.output_reserve_tokens - spec.safety_margin_tokens) * 0.005));
   });
 });

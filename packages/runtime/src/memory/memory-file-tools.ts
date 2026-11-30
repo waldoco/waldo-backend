@@ -1,16 +1,17 @@
-import { readMemoryFileArgsSchema, rewriteMemoryFileArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type MemoryFileName, type MemoryFileView, type ReadMemoryFileArgs, type RewriteMemoryFileArgs, type ToolHandler, type ToolName } from '@waldo/contracts';
+import { memoryFilesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type MemoryFilesArgs, type MemoryFileView, type MemoryIndexView, type ToolHandler, type ToolName, type ToolResult } from '@waldo/contracts';
 import { numericHealthIn } from '../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { ground, statedReading, type Claim } from './claims';
 import { healthLinesRefused } from './memory-file-fence';
 import { memoryFileText } from './memory-files-context';
-import { linesOf, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFiles } from './memory-files';
+import { budgetOf, isCoreFile, linesOf, MEMORY_FILE_NAMES, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles } from './memory-files';
 
-// The brain's two tools over Waldo's memory files. Task workers are not given them: a worker proposes a change in its result
-// and the brain writes it once. Every refusal says what to do next.
+// The brain's one tool over Waldo's memory files, modelled on Anthropic's memory tool: view (the index, or a file at any
+// revision), write, create, rename and retire, each with its own checks. Task workers are not given it: a worker proposes a
+// change in its result and the brain writes it once. Every refusal says what to do next.
 export type MemoryFileDeps = Readonly<{
   files: MemoryFiles;
-  budgets: () => Readonly<Record<MemoryFileName, number>>;
+  budgets: () => MemoryFileBudgets;
   now: () => number;
   // The texts of the owner's own stated health notes (ownerStatedTexts), whose dated numbers stay the owner's to keep.
   ownerStated: () => readonly string[];
@@ -39,9 +40,16 @@ const ownWords = (ctx: ToolDispatcherContext | undefined): string[] =>
   ctx?.ownerMessage?.ownWordsOnly && ctx.ownerMessage.words && !outsideIn(ctx) ? [ctx.ownerMessage.words] : [];
 
 export const memoryFileView = (file: MemoryFile, budget: number): MemoryFileView => ({
-  name: file.name, revision: file.revision, lines: file.lines.map(line => ({ ...line })), written_by: file.written_by, reason: file.reason,
-  at: file.at === null ? null : new Date(file.at).toISOString(), budget_tokens: budget, tokens: tokensOf(file.lines),
+  path: file.name, revision: file.revision, lines: file.lines.map(line => ({ ...line })), summary: file.summary, retired: file.retired,
+  written_by: file.written_by, reason: file.reason, at: file.at === null ? null : new Date(file.at).toISOString(), budget_tokens: budget, tokens: tokensOf(file.lines),
 });
+
+// The index: the core files and every topic file in use, by path with its summary, a page at a time and never cut.
+export const memoryIndex = (files: MemoryFiles, page = 1): MemoryIndexView => {
+  const entry = (file: MemoryFile) => ({ path: file.name, summary: file.summary, revision: file.revision, tokens: tokensOf(file.lines) });
+  const { files: topics, more } = files.topicPage(page);
+  return { core: MEMORY_FILE_NAMES.map(name => entry(files.read(name))), topics: topics.map(entry), page, more_pages: more };
+};
 
 // The owner's words become owner lines only in the owner's own turn, made of their own words with no one else's in it, and
 // only where the line stands whole in what they wrote.
@@ -55,50 +63,87 @@ const ownerLinesRefusal = (lines: readonly string[], ctx: ToolDispatcherContext 
   return loose.length ? `These are not the owner's words from their message, so they cannot be owner lines: ${loose.map(line => JSON.stringify(line)).join(', ')}. Use their words exactly, or write them as your own lines.` : null;
 };
 
-export const memoryFileHandlers = (deps: MemoryFileDeps) => [
-  {
-    name: 'read_memory_file',
-    description: 'Read one of your memory files (profile, health, constellation, notes) with each line\'s author, its revision and budget; pass revision for an earlier one.',
-    schema: readMemoryFileArgsSchema,
-    trigger_allowlist: allowlist('read_memory_file'),
-    autonomy_gated: false,
-    async handle({ name, revision }: ReadMemoryFileArgs) {
-      const file = deps.files.read(name, revision);
-      if (revision !== undefined && file.revision !== revision) return rejected(`There is no revision ${revision} of ${name}. Read it without revision for the current one.`);
-      // A line a run wrote after reading someone else's words carries that into whatever reads it.
-      return { ok: true as const, data: memoryFileView(file, deps.budgets()[name]), source_taint: file.lines.some(line => line.outside) ? 'external' as const : null };
-    },
-  } satisfies ToolHandler<ReadMemoryFileArgs, MemoryFileView, ToolDispatcherContext>,
-  {
-    name: 'rewrite_memory_file',
-    description: 'Rewrite one of your memory files whole, one entry per line, with the revision you read and why. Keep every owner line exactly; suggest beside it.',
-    schema: rewriteMemoryFileArgsSchema,
-    trigger_allowlist: allowlist('rewrite_memory_file'),
+type Done = Readonly<{ path: string; revision: number }>;
+export const memoryFilesHandler = (deps: MemoryFileDeps) => {
+  const budget = (path: string) => budgetOf(deps.budgets(), path);
+  const changed = (file: MemoryFile): ToolResult<Done> => ({ ok: true, data: { path: file.name, revision: file.revision }, source_taint: null });
+
+  const view = ({ path, revision, page }: MemoryFilesArgs): ToolResult<MemoryFileView | MemoryIndexView> => {
+    if (path === undefined) {
+      const index = memoryIndex(deps.files, page);
+      // A summary written after reading someone else's words is outside text too: the index reads as outside when any file holds such a line.
+      const outside = index.topics.some(entry => deps.files.read(entry.path).lines.some(line => line.outside));
+      return { ok: true, data: index, source_taint: outside ? 'external' : null };
+    }
+    const file = deps.files.read(path, revision);
+    if (revision !== undefined && file.revision !== revision) return rejected(`There is no revision ${revision} of ${path}. View it without revision for the current one.`);
+    if (!isCoreFile(path) && file.revision === 0) return rejected(`There is no topic file ${path}. View the index to see the files there are, or create it.`);
+    // Always the whole file, whatever the active model's budget: only writes are held to it.
+    return { ok: true, data: memoryFileView(file, budget(path)), source_taint: file.lines.some(line => line.outside) ? 'external' : null };
+  };
+
+  const write = async (args: MemoryFilesArgs, ctx: ToolDispatcherContext | undefined, create: boolean): Promise<ToolResult<Done>> => {
+    const path = args.path!, content = args.content!, reason = args.reason!;
+    const ownerRefusal = ownerLinesRefusal(args.owner_lines ?? [], ctx);
+    if (ownerRefusal) return rejected(ownerRefusal);
+    const text = [...linesOf(content), ...(args.summary ? [args.summary] : [])];
+    const read = healthLinesRefused(text, ctx?.healthReadNumbers, [...deps.ownerStated(), ...ownWords(ctx)]);
+    if (read.length) return rejected(`Line ${read.join(', ')} of the file${args.summary ? ' (the summary counts as the last line)' : ''} carries a value this run read from the health plane. Readings stay on the health plane and are read live; say what they mean in words, without the number, and write it again.`);
+    const outside = outsideIn(ctx);
+    if (outside && text.some(numericHealthIn)) return rejected('This run read someone else\'s words, and the file carries a health reading, which is never kept from outside content. Say it in words, without the number, and write it again.');
+    const written = writeAsWaldo(deps.files, { name: path, read_revision: args.read_revision ?? 0, content, reason, run_id: ctx?.turnId ?? null, at: deps.now(), budgetTokens: budget(path), outside,
+      ...(args.summary ? { summary: args.summary } : {}), ...(create ? { create: true } : {}), ...(args.owner_lines?.length ? { ownerLines: args.owner_lines } : {}) });
+    if (written.ok) return changed(written.file);
+    const current = deps.files.read(path);
+    switch (written.code) {
+      case 'exists': return rejectedWith(`${path} already exists. View it and write to it, or create the file under another name. As it is now:`, current, budget(path));
+      case 'missing': return rejected(`There is no topic file ${path}. Create it first, with a summary.`);
+      case 'retired': return rejected(`${path} is retired. Create it again to bring it back, or use another file.`);
+      case 'stale_revision':
+        return rejectedWith(current.written_by === 'forget'
+          ? `The owner asked to forget something in ${path} since you read it (now revision ${written.current}). Do not write back anything from the file you read; start from the file as it is now, below.`
+          : `${path} changed since you read it (now revision ${written.current}${current.written_by === 'owner' ? ', edited by the owner' : ''}). Write on top of the file as it is now, below.`, current, budget(path));
+      case 'owner_line_changed':
+        return rejectedWith(`The owner wrote these lines, and they must stay exactly as they are: ${written.lines.map(line => JSON.stringify(line)).join(', ')}. Keep them; put a suggestion on its own line beside one if you think it is out of date. The file as it is now:`, current, budget(path));
+      case 'owner_line_missing':
+        return rejected(`Every owner line must also be in the content: ${written.lines.map(line => JSON.stringify(line)).join(', ')}.`);
+      case 'over_budget':
+        return rejected(`${path} would be about ${written.tokens} tokens, over its budget of ${written.budget_tokens}. Condense it in your own words (merge, drop what no longer matters, keep owner lines) and write it again.`);
+    }
+  };
+
+  const rename = (args: MemoryFilesArgs, ctx: ToolDispatcherContext | undefined): ToolResult<Done> => {
+    const done = deps.files.rename({ from: args.path!, to: args.new_path!, read_revision: args.read_revision!, reason: args.reason!, run_id: ctx?.turnId ?? null, at: deps.now() });
+    if (done.ok) return changed(done.file);
+    if (done.code === 'stale_revision') return rejectedWith(`${args.path} changed since you read it (now revision ${done.current}). Rename it from the file as it is now:`, deps.files.read(args.path!), budget(args.path!));
+    return rejected(done.code === 'exists' ? `${args.new_path} already exists. Pick another name, or write into that file.` : `There is no topic file ${args.path} in use. View the index for the files there are.`);
+  };
+
+  // Retiring a file with the owner's lines in it is the owner's call: only their own turn does it.
+  const retire = (args: MemoryFilesArgs, ctx: ToolDispatcherContext | undefined): ToolResult<Done> => {
+    const current = deps.files.read(args.path!);
+    if (current.revision === 0 || current.retired) return rejected(`There is no topic file ${args.path} in use. View the index for the files there are.`);
+    if (current.lines.some(line => line.by === 'owner') && !ownWords(ctx).length) return rejected(`${args.path} holds lines the owner wrote, so only the owner retires it. Ask them, or keep it.`);
+    const done = deps.files.insert({ name: current.name, read_revision: args.read_revision!, lines: current.lines, retired: true, written_by: 'waldo', reason: args.reason!, run_id: ctx?.turnId ?? null, at: deps.now() });
+    if (done.ok) return changed(done.file);
+    return rejectedWith(`${args.path} changed since you read it (now revision ${done.current}). Retire it from the file as it is now:`, current, budget(current.name));
+  };
+
+  return {
+    name: 'memory_files',
+    description: 'Your memory files: view the index or a file (any revision), write a whole file with the revision read, create, rename or retire a topic file such as people/<name>.md. Keep owner lines exactly.',
+    schema: memoryFilesArgsSchema,
+    trigger_allowlist: allowlist('memory_files'),
     autonomy_gated: false,
     mutates_state: true,
-    async handle({ name, read_revision, content, reason, owner_lines }: RewriteMemoryFileArgs, ctx?: ToolDispatcherContext) {
-      const ownerRefusal = ownerLinesRefusal(owner_lines ?? [], ctx);
-      if (ownerRefusal) return rejected(ownerRefusal);
-      const read = healthLinesRefused(linesOf(content), ctx?.healthReadNumbers, [...deps.ownerStated(), ...ownWords(ctx)]);
-      if (read.length) return rejected(`Line ${read.join(', ')} of the file carries a value this run read from the health plane. Readings stay on the health plane and are read live; say what they mean in words, without the number, and rewrite it.`);
-      const outside = outsideIn(ctx);
-      if (outside && numericHealthIn(content)) return rejected('This run read someone else\'s words, and the file carries a health reading, which is never kept from outside content. Say it in words, without the number, and rewrite it.');
-      const budget = deps.budgets()[name];
-      const written = writeAsWaldo(deps.files, { name, read_revision, content, reason, run_id: ctx?.turnId ?? null, at: deps.now(), budgetTokens: budget, outside, ...(owner_lines?.length ? { ownerLines: owner_lines } : {}) });
-      if (written.ok) return { ok: true as const, data: { revision: written.file.revision, written: true as const }, source_taint: null };
-      const current = deps.files.read(name);
-      switch (written.code) {
-        case 'stale_revision':
-          return rejectedWith(current.written_by === 'forget'
-            ? `The owner asked to forget something in ${name} since you read it (now revision ${written.current}). Do not write back anything from the file you read; start from the file as it is now, below.`
-            : `${name} changed since you read it (now revision ${written.current}${current.written_by === 'owner' ? ', edited by the owner' : ''}). Rewrite on top of the file as it is now, below.`, current, budget);
-        case 'owner_line_changed':
-          return rejectedWith(`The owner wrote these lines, and they must stay exactly as they are: ${written.lines.map(line => JSON.stringify(line)).join(', ')}. Keep them; put a suggestion on its own line beside one if you think it is out of date. The file as it is now:`, current, budget);
-        case 'owner_line_missing':
-          return rejected(`Every owner line must also be in the content: ${written.lines.map(line => JSON.stringify(line)).join(', ')}.`);
-        case 'over_budget':
-          return rejected(`${name} would be about ${written.tokens} tokens, over its budget of ${written.budget_tokens}. Condense it in your own words (merge, drop what no longer matters, keep owner lines) and rewrite it.`);
+    async handle(args: MemoryFilesArgs, ctx?: ToolDispatcherContext): Promise<ToolResult<unknown>> {
+      switch (args.command) {
+        case 'view': return view(args);
+        case 'write': return write(args, ctx, false);
+        case 'create': return write(args, ctx, true);
+        case 'rename': return rename(args, ctx);
+        case 'retire': return retire(args, ctx);
       }
     },
-  } satisfies ToolHandler<RewriteMemoryFileArgs, { revision: number; written: true }, ToolDispatcherContext>,
-] as const;
+  } satisfies ToolHandler<MemoryFilesArgs, unknown, ToolDispatcherContext>;
+};

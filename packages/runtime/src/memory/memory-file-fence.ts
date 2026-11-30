@@ -40,3 +40,22 @@ export const healthNumbersRefused = (text: string, read: ReadonlySet<string> | u
 // The 1-based lines of `lines` that carry such a number, so a refusal can point at them without repeating the reading.
 export const healthLinesRefused = (lines: readonly string[], read: ReadonlySet<string> | undefined, ownerStated: readonly string[]): number[] =>
   lines.flatMap((line, index) => healthNumbersRefused(line, read, ownerStated).length ? [index + 1] : []);
+
+// A run that carries earlier turns' tool results in its history (an owner turn keeps the last few whole, then trimmed) has
+// read those readings too: the host seeds the run's set from them when it starts, through the same health-read check. An
+// output that is not the tool's JSON, or a call through use_tool whose inner name is not a health read, adds nothing.
+type CarriedTurn = Readonly<{ call: Readonly<{ name: string; arguments: string }>; output: string }>;
+const leadingJson = (output: string): unknown => {
+  for (const candidate of [output, output.split('\n[')[0]!]) {
+    try { return JSON.parse(candidate); } catch { /* not this cut */ }
+  }
+  return undefined;
+};
+export const noteCarriedHealthReads = (ctx: { healthReadNumbers?: Set<string> }, turns: readonly CarriedTurn[], toolOf: (call: CarriedTurn['call']) => string): void => {
+  for (const turn of turns) {
+    const tool = toolOf(turn.call);
+    if (!HEALTH_PLANE_READS.has(tool as ToolName)) continue;
+    const parsed = leadingJson(turn.output);
+    if (parsed !== undefined) noteHealthValues(ctx, parsed);
+  }
+};
