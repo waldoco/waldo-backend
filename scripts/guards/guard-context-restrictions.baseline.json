@@ -207,8 +207,8 @@
     "text_cut": 1
   },
   "packages/runtime/src/connectors/google.ts": {
-    "count_cap": 11,
-    "text_cut": 14
+    "count_cap": 10,
+    "text_cut": 11
   },
   "packages/runtime/src/connectors/mcp-connections.ts": {
     "text_cut": 5,
@@ -406,7 +406,7 @@
   },
   "packages/runtime/src/memory/memory-pass.ts": {
     "withholding": 2,
-    "count_cap": 2
+    "count_cap": 1
   },
   "packages/runtime/src/memory/memory-sources.ts": {
     "count_cap": 2,
@@ -421,13 +421,9 @@
   "packages/runtime/src/memory/semantic-recall.ts": {
     "withholding": 14
   },
-  "packages/runtime/src/memory/weekly-review.ts": {
-    "count_cap": 3,
-    "text_cut": 2
-  },
   "packages/runtime/src/memory/worker-brief.ts": {
-    "count_cap": 2,
-    "text_cut": 2
+    "count_cap": 1,
+    "text_cut": 1
   },
   "packages/runtime/src/observability/otlp-turns.ts": {
     "count_cap": 2,

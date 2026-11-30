@@ -9,6 +9,7 @@ describe('health aggregate query', () => {
   it('accepts a bounded query and refuses one that blends methods, runs too long or asks for rows', () => {
     expect(healthAggregateQuerySchema.safeParse(query).success).toBe(true);
     expect(healthAggregateQuerySchema.safeParse({ ...query, metric: 'overnight_hrv', method: 'rmssd', compare: { metric: 'resting_heart_rate', lag_days: 1 } }).success).toBe(true);
+    expect(healthAggregateQuerySchema.safeParse({ ...query, grain: 'month', from: '1990-01-01' }).success).toBe(true);
     for (const bad of [{ ...query, metric: 'overnight_hrv' }, { ...query, grain: 'day', from: '2025-01-01' }, { ...query, from: '1960-01-01' }, { ...query, stats: ['max'] },
       { ...query, compare: { metric: 'hrv_window', lag_days: 1 } }, { ...query, compare: { metric: 'spo2', lag_days: 31 } }, { ...query, rows: true }]) {
       expect(healthAggregateQuerySchema.safeParse(bad).success).toBe(false);

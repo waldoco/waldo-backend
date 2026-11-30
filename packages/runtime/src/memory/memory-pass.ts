@@ -25,29 +25,25 @@ const rowsOf = (episodes: Pick<EpisodeIndex, 'get'>, refs: readonly string[]): r
 });
 const refsOf = (row: JobRow): readonly string[] => taskBrief(row).machine?.refs ?? [];
 
-// The bounds that stand in for a call cap and for a loop on a chunk no worker can digest. A night starts at most
-// MEMORY_PASS_CHUNKS_PER_NIGHT jobs (the owner's local date), each with its own deadline and round budget, on the owner's spend
-// ceiling like every worker. A chunk whose jobs ended MEMORY_PASS_CHUNK_ATTEMPTS times without an apply is skipped: the mark
+// The bound that stands in for a loop on a chunk no worker can digest. A night starts a job per chunk waiting, each with its
+// own deadline and round budget; the owner's spend budget bounds the night like every worker Waldo starts. A chunk whose jobs ended MEMORY_PASS_CHUNK_ATTEMPTS times without an apply is skipped: the mark
 // moves past it and the skip is reported, so no chunk is retried forever. An apply clears the attempt count.
-export const MEMORY_PASS_CHUNKS_PER_NIGHT = 3;
 export const MEMORY_PASS_CHUNK_ATTEMPTS = 3;
 const RUNS_KEY = 'memory_pass_runs_v1';
-type Runs = Readonly<{ night: string; started: number; through: number; attempts: number }>;
+type Runs = Readonly<{ through: number; attempts: number }>;
 
 export type MemoryPassStartDeps = Readonly<{ book: JobBook; kv: Kv; episodes: Pick<EpisodeIndex, 'after'>; now: number; night: string; surface: string; held: readonly string[]; validity: boolean }>;
-export type MemoryPassStart = MachineEnqueued | Readonly<{ code: 'quiet' | 'night_capped' }> | Readonly<{ code: 'skipped'; turns: number }>;
+export type MemoryPassStart = MachineEnqueued | Readonly<{ code: 'quiet' }> | Readonly<{ code: 'skipped'; turns: number }>;
 // The next chunk of conversation behind the mark, oldest first; 'quiet' when nothing is waiting.
 export const startMemoryPass = (deps: MemoryPassStartDeps): MemoryPassStart => {
   const through = deps.kv.get<number>(NIGHTLY_THROUGH_KEY) ?? deps.now - DAY_MS;
   const rows = deps.episodes.after(through, NIGHTLY_CHUNK_CHARS).filter(row => row.row !== undefined);
   if (!consolidationDay(rows).length) return { code: 'quiet' };
   const runs = deps.kv.get<Runs>(RUNS_KEY);
-  const started = runs?.night === deps.night ? runs.started : 0;
-  if (started >= MEMORY_PASS_CHUNKS_PER_NIGHT) return { code: 'night_capped' };
   const attempts = runs?.through === through ? runs.attempts : 0;
   if (attempts >= MEMORY_PASS_CHUNK_ATTEMPTS) {
     deps.kv.put(NIGHTLY_THROUGH_KEY, rows.at(-1)!.at);
-    deps.kv.put(RUNS_KEY, { night: deps.night, started, through: rows.at(-1)!.at, attempts: 0 } satisfies Runs);
+    deps.kv.put(RUNS_KEY, { through: rows.at(-1)!.at, attempts: 0 } satisfies Runs);
     return { code: 'skipped', turns: rows.length };
   }
   const goal = [...(deps.validity ? [NIGHTLY_MEMORY_INSTRUCTION, ...RETIRE_RULES] : [NIGHTLY_MEMORY_INSTRUCTION]),
@@ -58,7 +54,7 @@ export const startMemoryPass = (deps: MemoryPassStartDeps): MemoryPassStart => {
     items: rows.map(row => ({ ref: `${ROW}${row.row}`, detail: `a turn at ${new Date(row.at).toISOString()}` })),
     now: deps.now, deadlineAt: deps.now + DEADLINE_MS, maxRounds: MAX_ROUNDS,
   }, deps.held);
-  if (made.code === 'enqueued') deps.kv.put(RUNS_KEY, { night: deps.night, started: started + 1, through, attempts: attempts + 1 } satisfies Runs);
+  if (made.code === 'enqueued') deps.kv.put(RUNS_KEY, { through, attempts: attempts + 1 } satisfies Runs);
   return made;
 };
 

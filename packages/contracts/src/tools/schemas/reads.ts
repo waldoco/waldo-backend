@@ -227,6 +227,8 @@ export type GetWeatherArgs = z.infer<typeof getWeatherArgsSchema>;
 // The provider's condition code, such as Clear or ScatteredThunderstorms: a word, never free text.
 const weatherCondition = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/);
 const celsius = z.number().min(-90).max(60);
+// WeatherKit's daily forecast horizon: the tool gives every day it forecasts, from the owner's local today.
+export const WEATHER_DAYS_MAX = 10;
 export const weatherToolDaySchema = z.strictObject({
   date: healthReadDaySchema,
   condition: weatherCondition,
@@ -252,7 +254,7 @@ export const getWeatherResultSchema = z.discriminatedUnion('state', [
       age_minutes: deviceContextAge,
     }),
     now: z.strictObject({ temperature_c: celsius, condition: weatherCondition, uv_index: z.int().min(0).max(20) }).optional(),
-    days: z.array(weatherToolDaySchema).min(1).max(2),
+    days: z.array(weatherToolDaySchema).min(1).max(WEATHER_DAYS_MAX),
     read_at: z.iso.datetime({ offset: true }),
   }),
   z.strictObject({
@@ -284,7 +286,7 @@ export type QueryCalendarArgs = z.infer<typeof queryCalendarArgsSchema>;
 export const calendarPageSchema = z.strictObject({
   events: z.array(z.strictObject({
     id:z.string().min(1).max(1024),title:z.string().max(2000),start:z.string().min(1).max(64),end:z.string().min(1).max(64),all_day:z.boolean(),
-    location:z.string().max(2000).optional(),description:z.string().max(2000).optional(),attendees:z.int().min(0).optional(),etag:z.string().max(1024).optional(),operation_marker:z.string().min(1).max(1024).optional(),
+    location:z.string().max(2000).optional(),description:z.string().optional(),attendees:z.int().min(0).optional(),etag:z.string().max(1024).optional(),operation_marker:z.string().min(1).max(1024).optional(),
     status:z.enum(['confirmed','tentative','cancelled']).optional(),updated:iso8601Schema.optional(),recurring_event_id:z.string().max(1024).optional(),original_start:iso8601Schema.optional(),source_url:z.string().max(2048).optional(),attendee_names:z.array(z.string().max(320)).max(50).optional(),
     attendee_emails:z.array(z.string().min(1).max(320)).max(20).optional(),conference_url:z.string().max(2048).optional(),attachments:z.array(z.strictObject({title:z.string().min(1).max(255),file_id:z.string().max(1024).optional()})).max(20).optional(),
     owner_status:z.enum(['organizer','accepted']).optional(),event_type:z.string().min(1).max(64).optional(),waldo_made:z.literal(true).optional(),ical_uid:z.string().min(1).max(1024).optional(),
@@ -354,6 +356,27 @@ export const readThreadArgsSchema = z.strictObject({
 }).refine(args => (args.body_message_id === undefined) === (args.body_offset === undefined), { error: 'body_message_id and body_offset go together', path: ['body_offset'] })
   .refine(args => args.body_message_id === undefined || args.cursor === undefined, { error: 'a body continuation does not take a thread cursor', path: ['cursor'] });
 export type ReadThreadArgs = z.infer<typeof readThreadArgsSchema>;
+// One file attached to one mail: the message id and part_id read_thread lists it under. offset continues a long file.
+export const readMailAttachmentArgsSchema = z.strictObject({
+  account: z.email().optional(),
+  thread_id: z.string().min(1).max(256),
+  message_id: z.string().min(1).max(128),
+  part_id: z.string().regex(/^[0-9.]{1,64}$/),
+  offset: z.int().min(0).max(100_000_000).optional(),
+});
+export type ReadMailAttachmentArgs = z.infer<typeof readMailAttachmentArgsSchema>;
+// Waldo's estimate of the work one mail asks of the owner, in minutes, with its reason in words; due_at is the deadline the
+// mail sets, when it sets one. owner_said: the owner gave this figure in their own words this turn.
+export const MAIL_WEIGHT_MAX_MINUTES = 240;
+export const weighMailArgsSchema = z.strictObject({
+  account: z.email(),
+  message_id: z.string().min(1).max(128),
+  minutes: z.int().min(0).max(MAIL_WEIGHT_MAX_MINUTES),
+  reason: z.string().trim().min(1).max(200),
+  due_at: iso8601Schema.optional(),
+  owner_said: z.boolean().optional(),
+});
+export type WeighMailArgs = z.infer<typeof weighMailArgsSchema>;
 
 // 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
 // with the update_task args.
@@ -394,6 +417,8 @@ export const readDriveArgsSchema = z.strictObject({
   page_token: z.string().min(1).max(2048).optional(),
   connection_id: z.string().min(1).max(256).optional(),
   expected_modified_time: z.string().datetime({ offset: true }).optional(),
+  // content: where in the file's text to read from; the last read's next_offset.
+  offset: z.int().min(0).optional(),
 }).refine((a) => (a.action !== 'search' || a.name_contains !== undefined) && (a.action !== 'get' || a.file_id !== undefined) && (a.action !== 'content' || (a.file_id !== undefined && a.connection_id !== undefined && a.expected_modified_time !== undefined)), { message: 'search needs name_contains; get needs file_id; content needs file_id, connection_id and expected_modified_time from a current metadata read' });
 export type ReadDriveArgs = z.infer<typeof readDriveArgsSchema>;
 

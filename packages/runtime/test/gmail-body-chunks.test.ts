@@ -145,14 +145,14 @@ describe('read_thread body chunks', () => {
     expect(scribed).not.toContain('slept 5');
   });
 
-  it('never shows the first part of a code or link cut by the connector bound, and says the body was cut', async () => {
-    // Each artifact straddles the connector's 200,000-character bound, so neither is complete in what it returns.
+  it('reads a body past 200,000 characters whole, never cut, and still quarantines a code or link far into it', async () => {
+    // Each artifact sits past the 200,000-character point where the connector used to cut the body.
     const reset = 'https://auth.example.com/verify?token=synthetic-reset-9f2c&type=recovery';
     const link = `${words(200_000 - reset.indexOf('&type'))}${reset} tail ${words(500)}`;
     const code = `${words(200_000 - 'Use 654321 is your'.length)}Use 654321 is your sign-in code. ${words(500)}`;
     const read = reader(thread([plain('m1', link), plain('m2', code)]));
     const first = shown(await read.handle({ thread_id: 't', limit: 10 } as never));
-    for (const message of first) expect(message).toMatchObject({ body_truncated: true });
+    for (const message of first) expect(message).not.toHaveProperty('body_truncated');
     const text = [...await readAll(read, first[0]!), ...await readAll(read, first[1]!)].join('');
     for (const leaked of ['synthetic-reset', 'token=', '654321']) expect(text).not.toContain(leaked);
     expect(text.length).toBeGreaterThan(390_000);

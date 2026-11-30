@@ -91,7 +91,7 @@ it('actual dispatcher to signed proxy reads actual Docs body with no result ledg
  const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
  const handler=readDriveHandler({client:async()=>proxy.client('owner','conn')},true,true);
  const result=await dispatchTool({id:'content-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[handler]});
- expect(result).toMatchObject({ok:true,source_taint:'external',data:{text:marker,account:{connection_id:'conn'},truncated:false}});expect(metadataReads).toBe(2);expect(JSON.stringify(f.log.mock.calls)).not.toContain(marker);expect(f.hops).not.toContain('proxy_idem_claim');expect(f.hops).not.toContain('proxy_idem_store');
+ expect(result).toMatchObject({ok:true,source_taint:'external',data:{text:marker,total_chars:marker.length,account:{connection_id:'conn'}}});expect(metadataReads).toBe(2);expect(JSON.stringify(f.log.mock.calls)).not.toContain(marker);expect(f.hops).not.toContain('proxy_idem_claim');expect(f.hops).not.toContain('proxy_idem_store');
 });
 it.each(['1111111111111111'])('unsafe document content stays external and is blocked: %s',async body=>{
  const f=fixture();const original=fetch;const at='2026-10-03T10:00:00Z';const id='document_123456';
@@ -99,7 +99,7 @@ it.each(['1111111111111111'])('unsafe document content stays external and is blo
  const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
  const h=readDriveHandler({client:async()=>proxy.client('owner','conn')},true,true);
  const result=await dispatchTool({id:'injection-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[h]});
- expect(result.ok).toBe(false);expect(result).toMatchObject({code:'forbidden',error:'Google Drive content failed safety checks.'});expect(f.hops).not.toContain('proxy_idem_store');
+ expect(result.ok).toBe(false);expect(result).toMatchObject({code:'forbidden',error:'The file failed safety checks, so none of it is shown.'});expect(f.hops).not.toContain('proxy_idem_store');
 });
 
 it.each([{do_name:'foreign'},{connection:'foreign'},{}])('content foreign/revoked grants fail before provider: %j',async change=>{

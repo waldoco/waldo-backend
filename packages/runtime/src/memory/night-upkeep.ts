@@ -46,14 +46,14 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
     const made = deps.transaction(() => startMemorySources({ book: deps.book(), kv: deps.kv, inbox: deps.inbox, now: deps.now(), night: localDay(deps.now(), deps.zone()),
       timezone: deps.zone(), surface: 'app', held: held(), heldText: heldText(), people: deps.flags.people }));
     deps.log({ trace: 'memory:sources', hop: 'nightly_memory', ms: 0, ok: true, code: made.code });
-    if (made.code === 'quiet' || made.code === 'night_capped' || made.code === 'skipped') await startJoin(); else await woke(made);
+    if (made.code === 'quiet' || made.code === 'skipped') await startJoin(); else await woke(made);
   };
   const startNight = async () => {
     if (!deps.nightly()) return;
     const made = deps.transaction(() => startMemoryPass({ book: deps.book(), kv: deps.kv, episodes: deps.episodes, now: deps.now(), night: localDay(deps.now(), deps.zone()),
       surface: 'app', held: held(), validity: deps.flags.validity }));
     deps.log({ trace: 'memory:night', hop: 'nightly_memory', ms: 0, ok: true, code: made.code, ...('turns' in made ? { detail: `skipped ${made.turns} turns` } : {}) });
-    if (made.code === 'quiet' || made.code === 'night_capped' || made.code === 'skipped') await startSources(); else await woke(made);
+    if (made.code === 'quiet' || made.code === 'skipped') await startSources(); else await woke(made);
   };
   const viewOf = () => ({ held: heldText, timezone: deps.zone(), visible, health: deps.memory.keepsHealth?.() !== false });
   return {

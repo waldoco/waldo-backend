@@ -31,7 +31,8 @@ const readIds = (name: string, seed: (said: Said, memory: ReturnType<typeof clai
     const tools = memoryHandlers({ sql: state.storage.sql, store: memory, conversationRef: 'telegram-1', hideHistory: async () => undefined });
     const responder = createOwnerResponder('fixture', undefined, memory, undefined, undefined, tools as never, undefined, false, undefined, undefined, gateway);
     await responder.prompt(`${name}-turn`, 'owner', 'Open those notes.', time, 'telegram', ['read_memory'], undefined, undefined, undefined, taint);
-    const output = JSON.parse(requests.at(-1)!.request.tool_turns!.at(-1)!.output) as { ok: boolean; data: { claims: { id: number; text: string }[] } };
+    // A note learned from outside content comes back marked as external data, ahead of the JSON.
+    const output = JSON.parse(requests.at(-1)!.request.tool_turns!.at(-1)!.output.replace(/^\[external data from [^\]]*\]\n/, '')) as { ok: boolean; data: { claims: { id: number; text: string }[] } };
     return output.data.claims.map((claim) => claim.text);
   });
 
@@ -50,8 +51,8 @@ const seedUnreadable = (said: Said, memory: ReturnType<typeof claimStore>) => {
   return [dentist, pulse, untrusted, old, replacement, forgotten, statement, 999];
 };
 
-it('opens only what the turn may read, in the order asked, and an unreadable id looks like a missing one', async () => {
-  expect(await readIds('read-memory-ids-owner', seedUnreadable)).toEqual(['Dentist is Dr Rao on Tuesdays', 'Pulse runs high after cardio', 'Gym locker moved to the red door']);
+it('opens only what the turn may read, in the order asked, an outside note included, and an unreadable id looks like a missing one', async () => {
+  expect(await readIds('read-memory-ids-owner', seedUnreadable)).toEqual(['Dentist is Dr Rao on Tuesdays', 'Pulse runs high after cardio', 'Cafe on 4th Cross has the best latte', 'Gym locker moved to the red door']);
 });
 
 it('opens nothing held or being purged while a forget is in progress', async () => {
@@ -66,7 +67,7 @@ it('opens nothing held or being purged while a forget is in progress', async () 
 });
 
 it('opens no health note by id in a job built from outside content', async () => {
-  expect(await readIds('read-memory-ids-outside', seedUnreadable, 'external')).toEqual(['Dentist is Dr Rao on Tuesdays', 'Gym locker moved to the red door']);
+  expect(await readIds('read-memory-ids-outside', seedUnreadable, 'external')).toEqual(['Dentist is Dr Rao on Tuesdays', 'Cafe on 4th Cross has the best latte', 'Gym locker moved to the red door']);
 });
 
 it('reads an id in this owner\'s store only: the same number in another owner\'s store is that owner\'s claim', async () => {

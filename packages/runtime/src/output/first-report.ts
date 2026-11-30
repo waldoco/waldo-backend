@@ -1,4 +1,5 @@
 import { appFirstReportV1Schema } from '../../../contracts/src/app/screens';
+import { holdsIn } from '../memory/forget-guard';
 import type { Claim } from '../memory/claims';
 import { setByOwner } from '../memory/life-view';
 import { knowsPage } from './screen-routes';
@@ -43,9 +44,9 @@ export const firstReport = (sql: Sql) => {
     forget(texts: readonly string[]): number {
       const row = held();
       if (!row) return 0;
-      const needles = texts.map(text => text.trim().toLowerCase()).filter(Boolean);
+      const carries = holdsIn(texts.map(text => text.trim()).filter(Boolean));
       const snap = (JSON.parse(row.claims_json) as Snap[]);
-      const kept = snap.filter(entry => !needles.some(needle => entry.text.toLowerCase().includes(needle)));
+      const kept = snap.filter(entry => !carries(entry.text));
       sql.exec('UPDATE first_report SET claims_json = ? WHERE slot = 1', JSON.stringify(kept));
       return 0;
     },

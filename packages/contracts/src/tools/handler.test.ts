@@ -278,6 +278,7 @@ describe('external-origin tool classification — ADR-0049', () => {
       'search_communication',
       'search_contacts',
       'read_thread',
+      'read_mail_attachment',
       'get_tasks',
       'web_search',
       'read_document',

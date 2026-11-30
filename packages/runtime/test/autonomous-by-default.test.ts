@@ -425,14 +425,11 @@ describe('outside text pulled in from another chat or from memory still cards wh
     await responder.respond(turn('send Sam what he needs for Acme'), timer);
     return f;
   });
-  it('a planted note read with read_memory marks the turn: the send is a card', async () => {
-    const f = await plantedRead(true);
+  // Every store recalls notes learned from outside content (owner ruling, 30 November 2026); the card rule after them holds.
+  it.each([true, false])('a planted note read with read_memory marks the turn: the send is a card (withOutsideNotes %s)', async (recalled) => {
+    const f = await plantedRead(recalled);
     expect(f.sent).toEqual([]);
     expect(f.messages).toHaveLength(1);
-  });
-  it('while outside notes are not recalled, read_memory does not show the planted note and the turn stays clean', async () => {
-    const f = await plantedRead(false);
-    expect(f.sent).toEqual(['Running 10 minutes late']);
   });
   const plantedRecall = (recalled: boolean) => ranTurn(`planted-recall-${recalled}`, async state => {
     const base = claimStore(state.storage.sql);

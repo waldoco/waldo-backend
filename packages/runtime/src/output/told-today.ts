@@ -1,4 +1,5 @@
 import { localIso } from '../channels/reminders';
+import { holdsIn } from '../memory/forget-guard';
 
 // The told-today record: everything Waldo said or did on any surface, and what the owner said back, in words. The outbox writes
 // a row when a send is actually delivered, the brain writes one for each action it took or chose not to take, and ingress writes
@@ -114,14 +115,12 @@ export const toldToday = (sql: Sql): ToldTodayStore => {
     since: (at) => select('at >= ?', at),
     byProviderId,
     forget: (texts) => {
-      const needles = texts.map(text => text.trim().toLowerCase()).filter(Boolean);
-      let removed = 0;
-      for (const needle of needles) {
-        const where = "instr(lower(text), ?) > 0 OR instr(lower(coalesce(reason, '')), ?) > 0";
-        removed += sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM told_today WHERE ${where}`, needle, needle).one().n;
-        sql.exec(`DELETE FROM told_today WHERE ${where}`, needle, needle);
-      }
-      return removed;
+      const topics = texts.map(text => text.trim()).filter(Boolean);
+      if (!topics.length) return 0;
+      const carries = holdsIn(topics);
+      const carrying = sql.exec<{ id: string; text: string; reason: string | null }>('SELECT id, text, reason FROM told_today').toArray().filter(row => carries(row.text, row.reason));
+      for (const { id } of carrying) sql.exec('DELETE FROM told_today WHERE id = ?', id);
+      return carrying.length;
     },
     prune: (now) => {
       const n = sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM told_today WHERE at < ?', now - TOLD_KEPT_MS).one().n;

@@ -191,6 +191,10 @@ export const toolNameSchema = z.enum([
   'set_health_baseline',
   // request_phone_sync: ask the owner's phone to send what it holds now (socket when the app is open, else a silent push).
   'request_phone_sync',
+  // read_mail_attachment: one file attached to a mail, read as text in pages (a PDF, an office file, an image described).
+  'read_mail_attachment',
+  // weigh_mail: Waldo's estimate, in minutes, of the work one mail asks of the owner; Weight sums these per day.
+  'weigh_mail',
 ]);
 export type ToolName = z.infer<typeof toolNameSchema>;
 
@@ -213,6 +217,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'get_communication',
     'search_communication',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -235,6 +240,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'get_communication',
     'search_communication',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -254,6 +260,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'get_communication',
     'search_communication',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -318,6 +325,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'search_communication',
     'search_contacts',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -354,6 +362,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'rewrite_notes',
     'write_home_card',
     'whats_new_since',
+    'weigh_mail',
     'person_view',
     'device_day',
     'get_health_baselines',
