@@ -221,7 +221,7 @@ const REFUSAL: Readonly<Record<RecordRefusal, string>> = {
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 
 // found hears each new finding once its row is committed, so the owner object can append its inbox fact outside the write.
-type Deps = Readonly<{ store: FindingStore; pages: ObservedPages; now?: () => number; transaction?<T>(work: () => T): T; found?(finding: Readonly<{ id: string; category: AppFindingCategoryV1 }>, at: number): void }>;
+type Deps = Readonly<{ store: FindingStore; pages: ObservedPages; now?: () => number; transaction?<T>(work: () => T): T; found(finding: Readonly<{ id: string; category: AppFindingCategoryV1 }>, at: number): void }>;
 
 export const ownerLookupHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryToolContext>[] => {
   const now = () => deps.now?.() ?? Date.now();
@@ -254,7 +254,7 @@ export const ownerLookupHandlers = (deps: Deps): ToolHandler<any, unknown, Memor
         const atomic = () => deps.transaction ? deps.transaction(write) : write();
         const result = ctx.runScope ? ctx.runScope.commit(atomic) : atomic();
         if (result === 'consent_required' || result === 'forgotten' || result === 'url_too_long') return refuse(result);
-        if (!result.duplicate) deps.found?.({ id: result.id, category: args.category }, at);
+        if (!result.duplicate) deps.found({ id: result.id, category: args.category }, at);
         return { ok: true, data: { finding_id: result.id, state: 'unconfirmed', duplicate: result.duplicate }, source_taint: null };
       },
     } satisfies ToolHandler<RecordOwnerFindingArgs, unknown, MemoryToolContext>,

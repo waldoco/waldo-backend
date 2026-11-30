@@ -5405,10 +5405,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const ownTextRuns = new Set<string>();
     const quiet = () => isQuiet(loops.proactivity(), Date.now(), clock.timezone);
     // Night (the phone's sleep focus, else the owner's usual sleep as the health plane answers it, night.ts) is information the
-    // loop reads, never a hold: only the yes or no and where it came from, never a reading. Asked when the owner's object starts.
+    // loop reads, never a hold: only the yes or no and where it came from, never a reading. Asked when a run reads its standing files.
     const night = nightWatch({ kv: storage.kv, now: () => Date.now(), timezone: () => clock.timezone,
       read: timezone => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', 'night_read', JSON.stringify({ timezone })) });
-    night.fact();
     // The owner turning follow-ups off is their no to unasked messages.
     const reachesOut = () => loops.proactivity().followups !== false;
     // The app's push: fixed text to the owner's own devices, read from the directory for each send.
