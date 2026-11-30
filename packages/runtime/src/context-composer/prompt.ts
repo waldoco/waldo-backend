@@ -280,20 +280,27 @@ function renderPartialHealth(view: PartialHealthView, daySummary: string, highSt
 // The day a scored view is for, in words.
 const SCORE_DAY_WORDS = { today: "today's", yesterday: "yesterday's", earlier: 'from an earlier day' } as const;
 // What body data exists, kind by kind, in words: how often it carries a value, how recent the newest is and how fresh that makes
-// it, and how regularly it arrived this month. A source is named per kind only when the owner has more than one.
+// it, how regularly it arrived this month, and how far back its history goes. A kind with nothing this month is named on a line of
+// its own, so the model knows the history is there to read. A source is named per kind only when the owner has more than one.
 const FRESHNESS_SCALE = 'Each kind is fresh, stale or expired by its newest reading, on the scale get_health uses: fresh within a day and a half, stale within three days, expired after.';
 const GRAIN_WORDS = { hour: 'hourly', night: 'nightly', day: 'daily', session: 'per session', reading: 'per reading' } as const;
-const NEWEST_WORDS = { within_hours: 'newest within hours', today: 'newest today', yesterday: 'newest yesterday', this_week: 'newest this week', this_month: 'newest earlier this month' } as const;
-const REGULARITY_WORDS = { nearly_every_day: 'nearly every day', most_days: 'most days', some_days: 'some days', a_few_days: 'a few days' } as const;
+const NEWEST_WORDS = { within_hours: 'newest within hours', today: 'newest today', yesterday: 'newest yesterday', this_week: 'newest this week', this_month: 'newest earlier this month', earlier: 'newest before this month' } as const;
+const REGULARITY_WORDS = { nearly_every_day: 'nearly every day', most_days: 'most days', some_days: 'some days', a_few_days: 'a few days', none_this_month: 'none this month' } as const;
 function renderInventory(inventory: readonly HealthInventoryEntry[] | undefined): string[] {
   if (inventory === undefined || inventory.length === 0) return [];
   const several = new Set(inventory.flatMap((entry) => entry.sources)).size > 1;
-  const kinds = inventory.map((entry) => {
+  const words = (entry: HealthInventoryEntry, regularity: boolean) => {
     const from = several ? `; from ${joinNames(entry.sources.map((source) => SOURCE_NAMES[source]))}` : '';
-    return `${HEALTH_SIGNALS[entry.signal].words} (${GRAIN_WORDS[entry.grain]}; ${NEWEST_WORDS[entry.newest]}${entry.freshness === undefined ? '' : `, ${entry.freshness}`}; ${REGULARITY_WORDS[entry.regularity]}${from})`;
-  });
-  return [`Body data on hand this month: ${kinds.join('; ')}.`,
-    ...(inventory.some((entry) => entry.freshness !== undefined) ? [FRESHNESS_SCALE] : [])];
+    const since = entry.first_day === undefined ? '' : `; since ${entry.first_day}${entry.days_in_all === undefined ? '' : `, on ${entry.days_in_all} ${entry.days_in_all === 1 ? 'day' : 'days'} in all`}`;
+    return `${HEALTH_SIGNALS[entry.signal].words} (${GRAIN_WORDS[entry.grain]}; ${NEWEST_WORDS[entry.newest]}${entry.freshness === undefined ? '' : `, ${entry.freshness}`}${regularity ? `; ${REGULARITY_WORDS[entry.regularity]}` : ''}${since}${from})`;
+  };
+  const recent = inventory.filter((entry) => entry.regularity !== 'none_this_month');
+  const older = inventory.filter((entry) => entry.regularity === 'none_this_month');
+  return [
+    ...(recent.length === 0 ? [] : [`Body data on hand this month: ${recent.map((entry) => words(entry, true)).join('; ')}.`]),
+    ...(older.length === 0 ? [] : [`Older body data, none this month: ${older.map((entry) => words(entry, false)).join('; ')}.`]),
+    ...(inventory.some((entry) => entry.freshness !== undefined) ? [FRESHNESS_SCALE] : []),
+  ];
 }
 
 // Each stored reason in words, and the one step that supplies what it lacks. Facts about inputs, never advice on the body.

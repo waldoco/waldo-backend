@@ -332,11 +332,15 @@ const partialMaterial = (context: RowContext, previous: HealthContextRow['previo
   return { view: viewParsed.data, narrative: narrativeParsed.data, source: sourceOf(context, stamp.compiledAt) };
 };
 
-// The inventory: each kind of body data the owner's live sources sent in the last thirty local days, merged across sources, in
-// words. The read answers each source's kinds with their newest reading time and their days; a source or kind this side does not
-// know is left out, and an answer of any other shape is no inventory.
+// The inventory: each kind of body data the owner's live sources hold, merged across sources, in words. The read answers each
+// source's kinds with their newest reading time, their days in the last thirty local days, and (from the read that added them)
+// their first day and days across the whole history, so the model learns older history exists; a source or kind this side does
+// not know is left out, and an answer of any other shape is no inventory.
 export const INVENTORY_DAYS = 30;
-type InventoryKind = Readonly<{ signal: string; newest_at: string; days: number }>;
+const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+type InventoryKind = Readonly<{ signal: string; newest_at: string; days: number; first_day?: string; days_in_all?: number }>;
+const historyOf = (kind: Record<string, unknown>) => typeof kind['first_day'] === 'string' && DAY.test(kind['first_day'])
+  && Number.isInteger(kind['days_in_all']) && (kind['days_in_all'] as number) > 0 ? { first_day: kind['first_day'], days_in_all: kind['days_in_all'] as number } : null;
 const inventoryKinds = (raw: unknown): { source: string; kind: InventoryKind }[] | null => {
   const sources = isRecord(raw) ? raw['sources'] : undefined;
   if (!Array.isArray(sources)) return null;
@@ -344,9 +348,13 @@ const inventoryKinds = (raw: unknown): { source: string; kind: InventoryKind }[]
     const source = partialHealthSourceSchema.safeParse(isRecord(entry) ? entry['source'] : undefined);
     const kinds = isRecord(entry) ? entry['kinds'] : undefined;
     if (!source.success || !Array.isArray(kinds)) return [];
-    return kinds.flatMap((kind) => isRecord(kind) && typeof kind['signal'] === 'string' && typeof kind['newest_at'] === 'string'
-      && Number.isSafeInteger(Date.parse(kind['newest_at'])) && Number.isInteger(kind['days']) && (kind['days'] as number) > 0
-      ? [{ source: source.data, kind: kind as InventoryKind }] : []);
+    return kinds.flatMap((kind) => {
+      if (!isRecord(kind) || typeof kind['signal'] !== 'string' || typeof kind['newest_at'] !== 'string' || !Number.isSafeInteger(Date.parse(kind['newest_at']))
+        || !Number.isInteger(kind['days']) || (kind['days'] as number) < 0) return [];
+      const history = historyOf(kind);
+      if ((kind['days'] as number) === 0 && history === null) return [];
+      return [{ source: source.data, kind: { signal: kind['signal'], newest_at: kind['newest_at'], days: kind['days'] as number, ...history } }];
+    });
   });
 };
 const newestWord = (at: number, now: number, timezone: string): HealthInventoryEntry['newest'] => {
@@ -354,26 +362,32 @@ const newestWord = (at: number, now: number, timezone: string): HealthInventoryE
   if (now - at <= 3 * HOUR_MS) return 'within_hours';
   if (day(at) === day(now)) return 'today';
   if (day(at) === day(now - 24 * HOUR_MS)) return 'yesterday';
-  return now - at <= 7 * 24 * HOUR_MS ? 'this_week' : 'this_month';
+  if (now - at <= 7 * 24 * HOUR_MS) return 'this_week';
+  return now - at <= INVENTORY_DAYS * 24 * HOUR_MS ? 'this_month' : 'earlier';
 };
 const regularityWord = (days: number): HealthInventoryEntry['regularity'] =>
-  days >= 26 ? 'nearly_every_day' : days >= 15 ? 'most_days' : days >= 4 ? 'some_days' : 'a_few_days';
+  days >= 26 ? 'nearly_every_day' : days >= 15 ? 'most_days' : days >= 4 ? 'some_days' : days >= 1 ? 'a_few_days' : 'none_this_month';
 export type HealthInventory = Readonly<{ entries: readonly HealthInventoryEntry[]; newestAt: number }>;
 export const toHealthInventory = (raw: unknown, clock: OwnerClock): HealthInventory | null => {
   const kinds = inventoryKinds(raw);
   if (kinds === null) return null;
   const now = clock.now().getTime();
-  const merged = new Map<string, { newestAt: number; days: number; sources: Set<PartialHealthView['sources'][number]> }>();
+  type Held = { newestAt: number; days: number; firstDay?: string; daysInAll?: number; sources: Set<PartialHealthView['sources'][number]> };
+  const merged = new Map<string, Held>();
   for (const { source, kind } of kinds) {
     if (!(HEALTH_SIGNAL_NAMES as readonly string[]).includes(kind.signal)) continue;
     const at = Math.min(Date.parse(kind.newest_at), now);
-    const held = merged.get(kind.signal) ?? { newestAt: at, days: 0, sources: new Set() };
-    merged.set(kind.signal, { newestAt: Math.max(held.newestAt, at), days: Math.max(held.days, kind.days), sources: held.sources.add(source as PartialHealthView['sources'][number]) });
+    const held: Held = merged.get(kind.signal) ?? { newestAt: at, days: 0, sources: new Set() };
+    const firstDay = [held.firstDay, kind.first_day].filter((day): day is string => day !== undefined).sort()[0];
+    const daysInAll = Math.max(held.daysInAll ?? 0, kind.days_in_all ?? 0);
+    merged.set(kind.signal, { newestAt: Math.max(held.newestAt, at), days: Math.max(held.days, kind.days), sources: held.sources.add(source as PartialHealthView['sources'][number]),
+      ...(firstDay === undefined ? {} : { firstDay }), ...(daysInAll === 0 ? {} : { daysInAll }) });
   }
   const entries = HEALTH_SIGNAL_NAMES.flatMap((signal) => {
     const held = merged.get(signal);
     return held === undefined ? [] : [{ signal, grain: HEALTH_SIGNALS[signal].grain, newest: newestWord(held.newestAt, now, clock.timezone), regularity: regularityWord(held.days),
-      freshness: readingFreshness(now - held.newestAt), sources: [...held.sources].sort() }];
+      freshness: readingFreshness(now - held.newestAt), ...(held.firstDay === undefined ? {} : { first_day: held.firstDay }),
+      ...(held.daysInAll === undefined ? {} : { days_in_all: held.daysInAll }), sources: [...held.sources].sort() }];
   });
   const parsed = healthInventorySchema.safeParse(entries);
   return parsed.success ? { entries: parsed.data, newestAt: Math.max(...[...merged.values()].map((held) => held.newestAt), Number.NEGATIVE_INFINITY) } : null;

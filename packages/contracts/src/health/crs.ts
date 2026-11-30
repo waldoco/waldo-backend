@@ -100,15 +100,19 @@ export const readingFreshness = (ageMs: number): ReadingFreshness => (ageMs <= 3
 // A row's or reading's local day against the owner's local today.
 export const healthAsOfDaySchema = z.enum(['today', 'yesterday', 'earlier']);
 
-// One kind of body data the owner's sources sent in the last thirty days, in words: how often it carries a value, how recent
-// its newest reading is, on how many of the thirty days it arrived, and from which sources. Never a value.
+// One kind of body data the owner's sources hold, in words: how often it carries a value, how recent its newest reading is, on
+// how many of the last thirty days it arrived, how far back its history goes, and from which sources. Never a value.
 export const healthInventoryEntrySchema = z.strictObject({
   signal: healthSignalV1Schema,
   grain: z.enum(HEALTH_SIGNAL_GRAINS),
-  newest: z.enum(['within_hours', 'today', 'yesterday', 'this_week', 'this_month']),
-  regularity: z.enum(['nearly_every_day', 'most_days', 'some_days', 'a_few_days']),
+  newest: z.enum(['within_hours', 'today', 'yesterday', 'this_week', 'this_month', 'earlier']),
+  regularity: z.enum(['nearly_every_day', 'most_days', 'some_days', 'a_few_days', 'none_this_month']),
   // The newest reading's age on the reading scale. Absent on an inventory read before it existed.
   freshness: readingFreshnessSchema.optional(),
+  // The first local day with a reading and the days holding one across the whole history, so the model knows older history
+  // exists and can read it. Absent on an inventory read before they existed.
+  first_day: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/).optional(),
+  days_in_all: z.int().min(1).optional(),
   sources: z.array(z.enum(['apple', 'oura', 'whoop', 'samsung', 'health_connect'])).min(1).max(5),
 });
 export type HealthInventoryEntry = z.infer<typeof healthInventoryEntrySchema>;
