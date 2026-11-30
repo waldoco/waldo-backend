@@ -8,6 +8,7 @@ import { sanitise } from '../src/scribe/sanitiser';
 import { claimStore } from '../src/memory/claims';
 import { importedQuote } from '../src/memory/import-ref';
 import { importHandlers, readExport } from '../src/memory/imports';
+import { importEvidence } from '../src/memory/import-ref';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 import { OPEN_PUBLIC } from '../src/hooks/egress-policy';
 
@@ -60,6 +61,12 @@ describe('a memory or notes file the owner uploads', () => {
     expect(read[0]!.messages.map(message => message.text)).toEqual(['# Memory', 'I run a small design studio in Pune.', 'My sister Priya lives in Bengaluru and we talk every Sunday.', 'My resting heart rate is usually 54 bpm.']);
     expect(readExport('notes', text('[]'), { path: 'notes.json', mime: 'application/json', updated_at: 0 })).toBeNull();
     expect(readExport('notes', text('plain'), { path: 'me.txt', mime: 'text/plain', updated_at: 0 })![0]!.messages).toEqual([{ text: 'plain', at: 0 }]);
+    // Gemini and Grok have no chat-export reader: like notes, they come only as a memory file.
+    for (const source of ['gemini', 'grok'] as const) {
+      expect(readExport(source, text('Prefers short replies.'), { path: `${source}-memory.md`, mime: 'text/markdown', updated_at: 0 })![0]!.messages).toEqual([{ text: 'Prefers short replies.', at: 0 }]);
+      expect(readExport(source, text('[]'), { path: 'export.json', mime: 'application/json', updated_at: 0 })).toBeNull();
+      expect(importEvidence(source, 'I prefer short replies', true)).toBe(`the owner in their ${source === 'gemini' ? 'Gemini' : 'Grok'} memory: "I prefer short replies"`);
+    }
   });
 
   it('keeps what the owner chose as their own statements, labelled with where they came from', () => withStorage(async storage => {

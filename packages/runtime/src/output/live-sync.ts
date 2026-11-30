@@ -103,8 +103,6 @@ export type SilentPushDeps = Readonly<{
   targets(): Promise<unknown>;
   retire(target: Pick<PushTarget, 'installation_id' | 'device_epoch'>): Promise<unknown>;
   send: typeof fetch;
-  // Unused since the daily maximum went; kept optional until OwnerDO stops passing it.
-  today?(): string;
   log(code: string, count: number): void;
 }>;
 
