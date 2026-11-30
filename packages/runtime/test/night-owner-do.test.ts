@@ -99,8 +99,6 @@ const pushAt = async (name: string, at: number, before: (owner: Owner) => Promis
   try {
     let result: Readonly<{ pushed: number; codes: string[] }> = { pushed: 0, codes: [] };
     await withOwner(name, async (owner) => {
-      await vi.waitFor(() => expect(wire.nightReads.length).toBeGreaterThan(0));
-      await settle();
       await before(owner);
       expect((await event(owner, `${name}-ev`)).status).toBe(200);
       await settle();
@@ -152,14 +150,13 @@ describe('night holds no unasked message', () => {
 });
 
 describe('no sleep time or number is kept', () => {
-  it('after a focus report, a sleep read and a push, no stored row or log line carries the report\'s time, and the read asks only the zone', async () => {
+  it('after a focus report and a push, no stored row or log line carries the report\'s time, and neither reads night', async () => {
     wire.night = true;
     vi.setSystemTime(LATE);
     const reported = new Date(LATE - 120_000);
     const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(console, 'info')];
     try {
       await withOwner('night-no-numbers', async (owner, state) => {
-        await vi.waitFor(() => expect(wire.nightReads.length).toBeGreaterThan(0));
         expect((await focus(owner, 'night-no-numbers', { state: 'sleeping', at: reported.toISOString() })).status).toBe(200);
         expect((await event(owner, 'night-no-numbers-ev')).status).toBe(200);
         await settle();
@@ -168,7 +165,9 @@ describe('no sleep time or number is kept', () => {
         expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 7, 30) });
         const logged = logs.flatMap(spy => spy.mock.calls.map(call => call.map(String).join(' '))).join('\n');
         for (const shown of [reported.toISOString(), String(reported.getTime()), 'sleeping', 'night_read']) expect(logged).not.toContain(shown);
-        expect(wire.nightReads).toEqual([{ timezone: 'UTC' }]);
+        // Night is read only when a loop run reads its standing files (night.test.ts: the read asks only the zone); a focus
+        // report and a push read nothing.
+        expect(wire.nightReads).toEqual([]);
       });
     } finally { for (const spy of logs) spy.mockRestore(); }
   });
