@@ -409,6 +409,7 @@
           "MEDICATIONS": "1",
           "SCREEN_TIME": "1",
           "PHONE_CONTEXT": "0",
+          "ONE_LOOP": "1",
           "HEALTH_CHARTS": "1",
           "PEOPLE_MAP": "1",
           "DEVICE_PLACE": "1",
