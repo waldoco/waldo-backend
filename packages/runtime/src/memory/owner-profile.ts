@@ -1,14 +1,15 @@
 import { isLookupRef } from '../onboarding/findings';
 import { isSetupRef } from '../onboarding/first-run';
-import { claimTag, constellationBlock, FACTS_BLOCK_MAX_CHARS, fence, PROFILE_BLOCK_MAX_CHARS, profileEligible, readingsLine, statedReading, type Claim, type ClaimStore } from './claims';
+import { claimTag, constellationBlock, FACTS_BLOCK_MAX_CHARS, fence, OUTSIDE_NOTE, PROFILE_BLOCK_MAX_CHARS, profileClaims, readingsLine, statedReading, type Claim, type ClaimStore } from './claims';
 
 // The owner profile every turn reads, behind OWNER_PROFILE: what the owner said or confirmed about themselves, grouped by where
 // it came from in the trust order of the owner model (their own words, then what they kept from the look-up, then Waldo's reads
 // they confirmed). It is a view over owner-grounded claims and writes nothing, so a correction, a forget or a held topic shows
 // on the next turn. Pins must appear; the rest fills newest first within the two pinned blocks' budget, and a line is never cut.
-// Waldo's unconfirmed reads stay in the constellation block, apart from the owner's words.
-const SECTIONS = ['In their own words', 'Kept from the web look-up', "Waldo's reads they confirmed"] as const;
-const sectionOf = (claim: Claim): number => isLookupRef(claim.source_ref) ? 1 : claim.source === 'confirmed' ? 2 : 0;
+// Waldo's unconfirmed reads stay in the constellation block, apart from the owner's words, except those Waldo pinned (its own
+// inferences and notes from mail and calendar alike), which come last under their own heading, each line labelled.
+const SECTIONS = ['In their own words', 'Kept from the web look-up', "Waldo's reads they confirmed", "Waldo's reads it keeps in view (its own, or from mail, calendar and other outside content)"] as const;
+const sectionOf = (claim: Claim): number => claim.origin !== 'owner' ? 3 : isLookupRef(claim.source_ref) ? 1 : claim.source === 'confirmed' ? 2 : 0;
 const PIN_BLOCK_ORDER: Readonly<Record<string, number>> = { profile: 0, facts: 1 };
 const rank = (claim: Claim): readonly number[] => [
   claim.pinned ? 0 : 1, PIN_BLOCK_ORDER[claim.pinned ?? ''] ?? 2, claim.pin_order ?? 0,
@@ -23,7 +24,7 @@ const NOTE_MAX_CHARS = 120;
 const line = (claim: Claim) => `- [${claimTag(claim)}] ${fence(claim.text)}`;
 
 export const ownerProfilePrompt = (store: ClaimStore, _question: string, maxChars = Number.POSITIVE_INFINITY): string => {
-  const eligible = [...store.claims(), ...store.claims('promoted')].filter(profileEligible);
+  const eligible = profileClaims(store);
   const readings = eligible.filter(statedReading).length;
   const ranked = eligible.filter(claim => !statedReading(claim)).sort(byRank);
   const open = '<owner_profile>', close = '</owner_profile>';
@@ -43,7 +44,7 @@ export const ownerProfilePrompt = (store: ClaimStore, _question: string, maxChar
     ...(omitted > 0 ? [`(${omitted} more owner facts are not shown here; search memory to recall them.)`] : []),
     ...(readings > 0 ? [readingsLine(readings)] : []),
     close].join('\n');
-  const prompt = `${HEADER}\n${block}`;
+  const prompt = `${kept[3]!.length ? `${HEADER} ${OUTSIDE_NOTE}` : HEADER}\n${block}`;
   const constellation = constellationBlock(store, maxChars - prompt.length - 1);
   return constellation ? `${prompt}\n${constellation}` : prompt;
 };

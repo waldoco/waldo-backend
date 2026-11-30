@@ -35,7 +35,8 @@ export interface SleepRecord extends Span {
 }
 export interface DemandInputs {
   readonly meetingMinutes: number | null;
-  readonly messageCount: number | null;
+  // Waldo's minutes of work the day's mail asks (inbox/mail-weight.ts); null on a day nothing was weighed.
+  readonly mailMinutes: number | null;
   readonly openTaskMinutes: number | null;
   readonly physicalLoad: number | null;
 }
@@ -76,6 +77,10 @@ export interface DailyScoresInput {
   // owner's usual bands (usual); every score, zone and coverage in it is the same as with them off.
   readonly parts?: boolean;
   readonly usual?: boolean;
+  // With provisional, Form is form.v11 (design C, no parts) instead of form.v10 (HEALTH_FORM_V11).
+  readonly formV11?: boolean;
+  // The owner's latest feel tap of the target day (1 to 5), read from the health plane; form.v11 takes it as a daytime part.
+  readonly feel?: 1 | 2 | 3 | 4 | 5 | null;
 }
 
 export interface Unavailable { readonly state: 'unavailable'; readonly reason: UnavailableReason }

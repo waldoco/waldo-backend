@@ -1,3 +1,4 @@
+import { LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
 import { syntheticIMessageBinding, syntheticIMessageEvents } from '../../contracts/src/channels/imessage-v1-fixtures';
 import { admittedIMessageTurn } from '../src/channels/imessage/ingress';
@@ -35,7 +36,7 @@ describe('iMessage admitted seam fail closed', () => {
     expect(ownerTurnAttachments({ ...turn, attachment: a })).toEqual([a]);
     expect(ownerTurnAttachments({ ...turn, attachments: [a, { ...a, filename: 'second.png' }] })?.map(a => a.filename)).toEqual(['fixture.png', 'second.png']);
     expect(() => ownerTurnAttachments({ ...turn, attachment: a, attachments: [a] })).toThrow();
-    expect(() => ownerTurnAttachments({ ...turn, attachments: [a, a, a, a, a] })).toThrow();
+    expect(() => ownerTurnAttachments({ ...turn, attachments: Array.from({ length: LLM_ATTACHMENTS_MAX + 1 }, () => a) })).toThrow();
   });
 });
 it('rejects group audience declared by the trusted binding even when event claims private', () => {

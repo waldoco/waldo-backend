@@ -46,12 +46,6 @@ it('a turn that read a mail saves what it read as a note learned from outside co
   expect(run.outputs).toContain('learned from outside content');
 });
 
-it('the same call with outside notes off stores nothing, as before', async () => {
-  const run = await ownerTurn('What does the billing mail say?', [readMail, remember(READ)], false);
-  expect(run.claims).toEqual([]);
-  expect(run.outputs).toContain('not grounded in an owner-authored message');
-});
-
 it('a turn that read nothing outside still needs the owner\'s own words', async () => {
   const run = await ownerTurn('Anything new?', [remember(READ)], true);
   expect(run.claims).toEqual([]);

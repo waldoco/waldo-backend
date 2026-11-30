@@ -1,4 +1,5 @@
 import { appFirstReportV1Schema } from '../../../contracts/src/app/screens';
+import { holdsIn } from '../memory/forget-guard';
 import type { Claim } from '../memory/claims';
 import { setByOwner } from '../memory/life-view';
 import { knowsPage } from './screen-routes';
@@ -10,15 +11,22 @@ import { knowsPage } from './screen-routes';
 type Sql = Pick<SqlStorage, 'exec'>;
 const DDL = 'CREATE TABLE IF NOT EXISTS first_report (slot INTEGER PRIMARY KEY CHECK (slot = 1), taken_at INTEGER NOT NULL, claims_json TEXT NOT NULL)';
 type Snap = Readonly<{ id: number; kind: string; text: string; source: string; last_seen_at: string; retired_at?: string | null }>;
+// The owner's goal is a quest, not a claim: it enters the snapshot as one entry of its own, in their words, under this id, which
+// no claim holds.
+const GOAL_ENTRY_ID = 0;
 
 export const firstReport = (sql: Sql) => {
   sql.exec(DDL);
   const held = () => sql.exec<{ taken_at: number; claims_json: string }>('SELECT taken_at, claims_json FROM first_report WHERE slot = 1').toArray()[0];
   return {
-    // Takes the snapshot; true only the first time, so the caller announces it exactly once.
-    take(claims: readonly Claim[], now: number): boolean {
+    // Takes the snapshot; true only the first time, so the caller announces it exactly once. goal: the owner's setup goal as
+    // its line (onboarding/goal.ts), or null when none is open.
+    take(claims: readonly Claim[], now: number, goal: string | null = null): boolean {
       if (held()) return false;
-      const snap: Snap[] = claims.filter(claim => !claim.retired_at).slice(0, 200).map(c => ({ id: c.id, kind: c.kind, text: c.text, source: c.source, last_seen_at: c.last_seen_at }));
+      const snap: Snap[] = [
+        ...(goal ? [{ id: GOAL_ENTRY_ID, kind: 'goal', text: goal, source: 'stated', last_seen_at: new Date(now).toISOString() }] : []),
+        ...claims.filter(claim => !claim.retired_at).slice(0, 200).map(c => ({ id: c.id, kind: c.kind, text: c.text, source: c.source, last_seen_at: c.last_seen_at })),
+      ];
       sql.exec('INSERT INTO first_report (slot, taken_at, claims_json) VALUES (1, ?, ?) ', now, JSON.stringify(snap));
       return true;
     },
@@ -36,9 +44,9 @@ export const firstReport = (sql: Sql) => {
     forget(texts: readonly string[]): number {
       const row = held();
       if (!row) return 0;
-      const needles = texts.map(text => text.trim().toLowerCase()).filter(Boolean);
+      const carries = holdsIn(texts.map(text => text.trim()).filter(Boolean));
       const snap = (JSON.parse(row.claims_json) as Snap[]);
-      const kept = snap.filter(entry => !needles.some(needle => entry.text.toLowerCase().includes(needle)));
+      const kept = snap.filter(entry => !carries(entry.text));
       sql.exec('UPDATE first_report SET claims_json = ? WHERE slot = 1', JSON.stringify(kept));
       return 0;
     },

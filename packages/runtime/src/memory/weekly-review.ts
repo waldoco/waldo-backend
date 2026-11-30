@@ -17,9 +17,6 @@ export const WEEKLY_REVIEW_DAYS = 7;
 export const WEEKLY_REVIEW_MAX_ROUNDS = 30;
 const DAY_MS = 24 * 60 * 60_000;
 const DEADLINE_MS = 30 * 60_000;
-const PROPOSALS_MAX = 40;
-const ITEMS_MAX = 150;
-const LINE_MAX = 300;
 
 const GOAL = [
   'Review what Waldo knows about the owner against the last week, the way a good chief of staff reviews their notes on a Sunday.',
@@ -27,7 +24,7 @@ const GOAL = [
   `Propose with ${WEEKLY_REVIEW_PROPOSAL}, one change per proposal: strengthen an entry the week bore out, revise one it contradicted, re-date one whose date moved, retire one that is no longer true, and turn a reaction the owner repeated into a preference (how they like things) or a skill note (how Waldo should do a kind of work for them). Each says how sure you are and why, and points at the evidence (told ids, claim ids).`,
   'Leave the owner\'s own entries alone: they outrank anything Waldo infers. Never write a health reading as a number. Propose nothing the week does not support; an empty list is a fine answer.',
 ].join('\n');
-const DONE = `Finish with your proposals (up to ${PROPOSALS_MAX}, the most telling first), each a ${WEEKLY_REVIEW_PROPOSAL} with args {op, id?, text?, on_date?, name?, summary?, body?, confidence, confidence_reason, evidence}. findings may stay empty.`;
+const DONE = `Finish with your proposals, the most telling first, each a ${WEEKLY_REVIEW_PROPOSAL} with args {op, id?, text?, on_date?, name?, summary?, body?, confidence, confidence_reason, evidence}. findings may stay empty.`;
 
 const confidence = z.enum(['high', 'medium', 'low']);
 const evidence = z.array(z.strictObject({ ref: z.string().trim().min(1).max(256), label: z.string().trim().min(1).max(200) })).max(10).default([]);
@@ -44,17 +41,18 @@ export const weeklyReviewProposalSchema = z.discriminatedUnion('op', [
 ]);
 export type WeeklyReviewProposal = z.infer<typeof weeklyReviewProposalSchema>;
 
-// The week as the worker's data: Waldo's messages with the owner's response to each, then what Waldo did or declined.
+// The week as the worker's data, whole: every one of Waldo's messages with the owner's response to it, then what Waldo did or
+// declined, each line as written (whitespace folded). The owner's spend budget bounds the review, not a count.
 export const weeklyReviewItems = (rows: readonly ToldRow[], now: number) => {
   const iso = (at: number) => new Date(at).toISOString().slice(0, 16);
-  const clip = (text: string) => text.replace(/\s+/g, ' ').slice(0, LINE_MAX);
+  const folded = (text: string) => text.replace(/\s+/g, ' ');
   const messages = feedbackOn(rows, now).map(sent => {
     const response = [sent.reactions.length ? `reacted ${sent.reactions.join(' ')}` : '', sent.edits.length ? 'edited it' : '', sent.undone ? 'undid it' : '', sent.replied ? 'replied' : '', sent.ignored ? 'no response in 12 hours' : ''].filter(Boolean).join(', ');
-    return { ref: `told:${sent.toldId}`, detail: `${iso(sent.at)} Waldo on ${sent.surface ?? 'no surface'}: ${clip(sent.text)} | owner: ${response || 'nothing yet'}` };
+    return { ref: `told:${sent.toldId}`, detail: `${iso(sent.at)} Waldo on ${sent.surface ?? 'no surface'}: ${folded(sent.text)} | owner: ${response || 'nothing yet'}` };
   });
   const declined = rows.filter(row => row.actor === 'waldo' && row.kind === 'declined')
-    .map(row => ({ ref: `told:${row.id}`, detail: `${iso(row.at)} Waldo chose not to: ${clip(row.text)}${row.reason ? ` because ${clip(row.reason)}` : ''}` }));
-  return [...messages, ...declined].slice(-ITEMS_MAX);
+    .map(row => ({ ref: `told:${row.id}`, detail: `${iso(row.at)} Waldo chose not to: ${folded(row.text)}${row.reason ? ` because ${folded(row.reason)}` : ''}` }));
+  return [...messages, ...declined];
 };
 
 export type WeeklyReviewStartDeps = Readonly<{ book: JobBook; now: number; surface: string; held: readonly string[]; told: readonly ToldRow[]; timezone?: string }>;
@@ -79,7 +77,7 @@ export const weeklyReviewApplier = (deps: WeeklyReviewApplierDeps): MachineHandl
   apply: async (row, result, io) => {
     const at = new Date(deps.now()).toISOString();
     const since = taskBrief(row).started_at;
-    const proposals = result.proposals.filter(proposal => proposal.tool === WEEKLY_REVIEW_PROPOSAL).slice(0, PROPOSALS_MAX)
+    const proposals = result.proposals.filter(proposal => proposal.tool === WEEKLY_REVIEW_PROPOSAL)
       .flatMap(proposal => { const parsed = weeklyReviewProposalSchema.safeParse(proposal.args); return parsed.success && !numericHealthInValue(parsed.data) ? [parsed.data] : []; });
     const rejections: WeeklyReviewRejection[] = [];
     deps.transaction(() => {

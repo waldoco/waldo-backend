@@ -35,12 +35,13 @@ const grade = async (judge: Parameters<typeof askJudgeModel>[0], words: string, 
 };
 
 const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJudgeModel>[0], judge: Parameters<typeof askJudgeModel>[0]) => {
-  const told: ToldEntry[] = [], results: RunResult[] = [], spoken: string[] = [];
+  const told: ToldEntry[] = (scenario.told_before ?? []).map(entry => ({ at: epoch(entry.at, scenario.zone), surface: 'whatsapp', words: entry.words, kind: entry.kind }));
+  const results: RunResult[] = [], spoken: string[] = [];
   const sendsByDay = new Map<string, { sends: number; replies: number }>();
   for (const run of scenario.runs) {
     const now = epoch(run.at, scenario.zone);
     const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary }));
-    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
+    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
       told: told.filter(entry => now - entry.at < 86_400_000), facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
     const reply = await askJudgeModel(candidate, MESSAGING_BEHAVIOR, text);
     const failures: string[] = [];

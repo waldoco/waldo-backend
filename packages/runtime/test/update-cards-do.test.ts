@@ -5,7 +5,7 @@ const t0 = Date.parse('2026-09-23T04:00:00Z');
 
 describe('update cards', () => {
 
-  it('reads calendar changes with updatedMin and deleted events, and primary inbox mail since a time', async () => {
+  it('reads calendar changes with updatedMin and deleted events, and inbox mail of every tab since a time', async () => {
     const urls: string[] = [];
     const fetcher = (async (input: string) => {
       urls.push(input);
@@ -19,6 +19,6 @@ describe('update cards', () => {
     expect(await client.newMail(t0, 5)).toEqual([{ id: 'm1', thread_id: '', from: 'A <a@x.test>', subject: 'Hello', snippet: 'hi', at: new Date(t0).toISOString() }]);
     const events = new URL(urls.find((url) => url.includes('/events?'))!);
     expect([events.searchParams.get('updatedMin'), events.searchParams.get('showDeleted')]).toEqual([new Date(t0).toISOString(), 'true']);
-    expect(new URL(urls.find((url) => url.includes('/messages?'))!).searchParams.get('q')).toBe(`in:inbox category:primary after:${t0 / 1000}`);
+    expect(new URL(urls.find((url) => url.includes('/messages?'))!).searchParams.get('q')).toBe(`in:inbox -in:spam -in:trash after:${t0 / 1000}`);
   });
 });

@@ -1,3 +1,4 @@
+import { ATTACHED_BYTES_PER_REQUEST } from './opened-files';
 import type {NativeHandoffMetadata} from './native-browser-handoff';
 import { triggerTypeSchema, TOOL_PERMISSIONS, browserSessionSchema, browsePageArgsSchema, browseActArgsSchema, type BrowseActArgs, type BrowserSession, type ToolHandler, type BrowsePageArgs, type LLMAttachment, LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
 import type { BrowserWorker } from '@cloudflare/playwright';
@@ -83,7 +84,8 @@ export function commonBrowserHost(options:Readonly<{
  formSubmit?():CommonBrowserFormSubmit|undefined;
 }>) {
  let modelFiles:LLMAttachment[]=[];
- const attach=(file:LLMAttachment)=>{if(modelFiles.length>=LLM_ATTACHMENTS_MAX)modelFiles.shift();modelFiles.push(file);};
+ // The page images the model keeps seeing: the newest, within the providers' count and the bytes one request carries.
+ const attach=(file:LLMAttachment)=>{modelFiles.push(file);let bytes=modelFiles.reduce((sum,kept)=>sum+kept.data_base64.length,0);while(modelFiles.length>1&&(modelFiles.length>LLM_ATTACHMENTS_MAX||bytes>ATTACHED_BYTES_PER_REQUEST)){bytes-=modelFiles.shift()!.data_base64.length;}};
  // Set when the last read failed because its retained session has ended and nothing on that session is unresolved,
  // so the caller may replace the session once. An effect never sets it: its outcome stays fenced on the old session.
  let sessionEnded=false;

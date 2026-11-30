@@ -28,12 +28,27 @@ describe('health model use, from the health plane only', () => {
     expect(healthModelUse(kv, 0).readable).toBe(false);
   });
 
-  it('an owner never asked keeps the stand-in; an answer replaces it', () => {
-    const kv = memoryKv();
-    expect(healthModelUse(kv, 1_000)).toEqual({ consent: 'unasked', readable: false });
-    noteHealthShared(kv, 1_000);
-    expect(healthModelUse(kv, 2_000)).toEqual({ consent: 'unasked', readable: true });
-    setHealthModelUse(kv, false);
-    expect(healthModelUse(kv, 2_000)).toEqual({ consent: 'off', readable: false });
+  it('never asked is off, whatever body data the app shared lately; yes is on; no is off; a yes revoked is off', () => {
+    const DAY = 86_400_000;
+    // Never asked: off, even with health seen a moment ago (the 3-day stand-in is gone).
+    const unasked = memoryKv();
+    noteHealthShared(unasked, 1_000);
+    expect(healthModelUse(unasked, 2_000)).toEqual({ consent: 'unasked', readable: false });
+    expect(healthModelUse(unasked, 5 * DAY)).toEqual({ consent: 'unasked', readable: false });
+    // Yes: on, however long since health was last seen.
+    const yes = memoryKv();
+    setHealthModelUse(yes, true);
+    expect(healthModelUse(yes, 30 * DAY)).toEqual({ consent: 'on', readable: true });
+    // No: off.
+    const no = memoryKv();
+    setHealthModelUse(no, false);
+    noteHealthShared(no, 1_000);
+    expect(healthModelUse(no, 2_000)).toEqual({ consent: 'off', readable: false });
+    // Revoked: a yes taken back is off at the next read.
+    const revoked = memoryKv();
+    setHealthModelUse(revoked, true);
+    expect(healthModelUse(revoked, 1_000).readable).toBe(true);
+    setHealthModelUse(revoked, false);
+    expect(healthModelUse(revoked, 1_001)).toEqual({ consent: 'off', readable: false });
   });
 });

@@ -11,7 +11,7 @@ import { productionDeps } from '../src/seams/deps';
 import { jobBook, taskBrief } from '../src/tasks/jobs';
 import { loopJobs, zonedMinute } from '../src/tasks/loop-jobs';
 import { runLoopTimer, seedLoop, type OneLoopDeps } from '../src/tasks/one-loop';
-import { CONSTELLATION_JOIN_ORIGIN, jobTools, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
+import { CONSTELLATION_JOIN_ORIGIN, jobTools, MEMORY_READER } from '../src/tasks/profiles';
 import { ensureSchema } from '../src/tracer/schema';
 
 const NOW = Date.parse('2026-11-30T09:00:00Z');
@@ -44,7 +44,7 @@ describe('the join is a worker\'s judgment, applied once behind the store\'s fen
       if (made.code !== 'enqueued') throw new Error(made.code);
       const row = book.get(made.job.id)!;
       expect(row.origin).toBe(CONSTELLATION_JOIN_ORIGIN);
-      expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
+      expect(jobTools(row)).toEqual(MEMORY_READER);
       expect(taskBrief(row).effort).toBe('deep');
       expect(row.brief_json).not.toContain('Tokyo');
       expect(memoryBriefFor({ claims: () => claims.claims(), visible: () => claims }, '', row)).toContain('Call with the Tokyo team at 23:00');

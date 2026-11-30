@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSessionState, TOOL_PERMISSIONS, type TriggerType, type CancelTaskArgs, type CheckTaskArgs, type StartTaskArgs, type SteerTaskArgs } from '@waldo/contracts';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
-import { jobBook, jobCheckpoint, TASK_MAX_OPEN, TASK_MAX_PER_TURN, TASK_MAX_STEERS, type JobBook } from '../src/tasks/jobs';
+import { jobBook, jobCheckpoint, TASK_STARTS_PER_HOUR, TASK_STEERS_PER_HOUR, type JobBook } from '../src/tasks/jobs';
 import { dispatchLoopTool, runToolLoop } from '../src/conversation/tool-loop';
 import { INWARD_RECEIPTS_HEADER } from '../src/conversation/inward-receipts';
 import { TOOL_ARG_SCHEMAS } from '../src/hooks/registry';
@@ -126,34 +126,25 @@ describe('start_task', () => {
   });
 });
 
-describe('start_task caps', () => {
-  it(`one turn starts at most ${TASK_MAX_PER_TURN} tasks; the next is refused with the cap and what to do, and a later turn starts it`, async () => {
+describe('start_task: no count caps, only a loop breaker', () => {
+  it('one turn fans research out to as many tasks as it needs: five suppliers, five tasks', async () => {
     await withTools(async ({ book, start }) => {
-      for (let i = 0; i < TASK_MAX_PER_TURN; i += 1) expect(await start.handle({ ...args, title: `Part ${i}` }, ctx({ toolCallId: `c${i}` }))).toMatchObject({ ok: true });
-      const refused = await start.handle({ ...args, title: 'One more' }, ctx({ toolCallId: 'c-extra' }));
-      expect(refused).toMatchObject({ ok: false, code: 'rate_limited', error: expect.stringContaining(`${TASK_MAX_PER_TURN}`) });
-      expect((refused as { error: string }).error).toMatch(/brief/);
+      for (let i = 0; i < 5; i += 1) expect(await start.handle({ ...args, title: `Supplier ${i}` }, ctx({ toolCallId: `c${i}` }))).toMatchObject({ ok: true });
       // A replay of a call that already started its task still returns the original receipt.
-      expect(await start.handle({ ...args, title: 'Part 0' }, ctx({ toolCallId: 'c0' }))).toMatchObject({ ok: true, data: { title: 'Part 0' } });
-      expect(book.open()).toHaveLength(TASK_MAX_PER_TURN);
-      expect(await start.handle({ ...args, title: 'One more' }, ctx({ turnId: 'turn-2', toolCallId: 'c-extra' }))).toMatchObject({ ok: true });
+      expect(await start.handle({ ...args, title: 'Supplier 0' }, ctx({ toolCallId: 'c0' }))).toMatchObject({ ok: true, data: { title: 'Supplier 0' } });
+      expect(book.open()).toHaveLength(5);
     });
   });
 
-  it(`at most ${TASK_MAX_OPEN} tasks are open per owner; the next is refused naming the cap, and after a cancel it starts`, async () => {
-    await withTools(async ({ book, start, cancel }) => {
+  it(`more than ten may be open; ${TASK_STARTS_PER_HOUR} started within an hour trips the breaker, which names a loop, and an hour later it starts`, async () => {
+    await withTools(async ({ book, start, clock }) => {
       // The brain's own retry of an owner message is not a task the model started, so it does not count.
       book.create({ kind: 'retry_turn', profile: null, idempotencyKey: 'retry:x', origin: 'x', surface: 'app', dueAt: T0, deadlineAt: T0 + 1, brief: { message_ref: 'x', text: 'hi', conversation_ref: 'c', said_at: T0, promised_by: T0 + 1 } });
-      const ids: string[] = [];
-      for (let i = 0; i < TASK_MAX_OPEN; i += 1) {
-        const made = await start.handle({ ...args, title: `Task ${i}` }, ctx({ turnId: `turn-${i}`, toolCallId: 'c' }));
-        ids.push((made as { data: { job_id: string } }).data.job_id);
-      }
-      const refused = await start.handle({ ...args, title: 'Eleventh' }, ctx({ turnId: 'turn-x', toolCallId: 'c' }));
-      expect(refused).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining(`${TASK_MAX_OPEN}`) });
-      expect((refused as { error: string }).error).toMatch(/cancel_task/);
-      expect(await cancel.handle({ job_id: ids[0]! }, ctx())).toMatchObject({ ok: true });
-      expect(await start.handle({ ...args, title: 'Eleventh' }, ctx({ turnId: 'turn-x', toolCallId: 'c' }))).toMatchObject({ ok: true });
+      for (let i = 0; i < TASK_STARTS_PER_HOUR; i += 1) expect(await start.handle({ ...args, title: `Task ${i}` }, ctx({ turnId: `turn-${i}`, toolCallId: 'c' }))).toMatchObject({ ok: true });
+      const refused = await start.handle({ ...args, title: 'One more' }, ctx({ turnId: 'turn-x', toolCallId: 'c' }));
+      expect(refused).toMatchObject({ ok: false, code: 'rate_limited', error: expect.stringContaining('loop') });
+      clock.now += 60 * 60_000 + 1;
+      expect(await start.handle({ ...args, title: 'One more' }, ctx({ turnId: 'turn-x', toolCallId: 'c' }))).toMatchObject({ ok: true });
     });
   });
 });
@@ -378,11 +369,13 @@ describe('steer_task', () => {
     });
   });
 
-  it(`a task changes at most ${TASK_MAX_STEERS} times; the next is refused with the cap and what to do`, async () => {
+  it(`a task takes as many changes as the work needs; ${TASK_STEERS_PER_HOUR} in an hour trips the breaker`, async () => {
     await withTools(async (h) => {
       const id = await startedId(h);
-      for (let i = 0; i < TASK_MAX_STEERS; i += 1) expect(await h.steer.handle(correction(id), ctx({ toolCallId: `s${i}` }))).toMatchObject({ ok: true });
-      expect(await h.steer.handle(correction(id), ctx({ toolCallId: 'over' }))).toMatchObject({ ok: false, code: 'rate_limited', error: expect.stringMatching(/cancel_task.*start_task/) });
+      for (let i = 0; i < TASK_STEERS_PER_HOUR; i += 1) expect(await h.steer.handle(correction(id), ctx({ toolCallId: `s${i}` }))).toMatchObject({ ok: true });
+      expect(await h.steer.handle(correction(id), ctx({ toolCallId: 'over' }))).toMatchObject({ ok: false, code: 'rate_limited', error: expect.stringMatching(/loop.*cancel_task.*start_task/) });
+      h.clock.now += 60 * 60_000 + 1;
+      expect(await h.steer.handle(correction(id), ctx({ toolCallId: 'later' }))).toMatchObject({ ok: true });
     });
   });
 

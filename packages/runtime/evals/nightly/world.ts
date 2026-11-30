@@ -364,7 +364,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     },
     get: (id: string) => tasks.find((row) => row.id === id) ?? null,
     byKey: (key: string) => tasks.find((row) => row.idempotency_key === key) ?? null,
-    taskCounts: (origin: string) => ({ open: tasks.length, fromTurn: tasks.filter((row) => row.origin === origin).length }),
+    startedLastHour: () => tasks.length,
     cancel: (id: string) => { const row = tasks.find((entry) => entry.id === id); if (!row) return false; effect('task.cancel', { id }); return true; },
   } as unknown as JobBook;
   // The look-up as an owner reaches it: the server offers it, and the owner accepted the notice before saying yes to it.

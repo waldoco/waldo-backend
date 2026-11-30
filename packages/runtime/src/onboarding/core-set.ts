@@ -19,6 +19,14 @@ const live = (claims: readonly SetupClaim[]) => claims.filter(claim => claim.sta
 const pickedTraining = (claims: readonly SetupClaim[]) =>
   live(claims).some(claim => claim.source_ref === `${CORE_SETUP_REFS.help}, health` && /(^|[:;]\s*)training(;|$)/.test(claim.evidence));
 
+// The core items the owner has answered so far, in core order: the goal, then each setup item that holds a live answer.
+// Training counts only for an owner who picked it, as coreSetAnswered reads it.
+export const answeredCoreItems = (claims: readonly SetupClaim[], goal: string | null): readonly ('goal' | keyof typeof CORE_SETUP_REFS)[] => {
+  const answered = new Set(live(claims).map(claim => claim.source_ref));
+  return [...(goal !== null ? ['goal' as const] : []), ...(Object.entries(CORE_SETUP_REFS) as [keyof typeof CORE_SETUP_REFS, string][])
+    .filter(([item, ref]) => (item !== 'training' || pickedTraining(claims)) && (answered.has(ref) || answered.has(`${ref}, health`))).map(([item]) => item)];
+};
+
 export const coreSetAnswered = (claims: readonly SetupClaim[], goal: string | null): boolean => {
   const answered = new Set(live(claims).map(claim => claim.source_ref));
   const needed = Object.entries(CORE_SETUP_REFS).filter(([item]) => item !== 'training' || pickedTraining(claims)).map(([, ref]) => ref);

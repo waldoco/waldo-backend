@@ -1,9 +1,9 @@
-import { formC, type Feel, type FormCInput, type FormCResult } from './form-c';
+import { formC, FORM_C_ALGORITHM, type Feel, type FormCInput, type FormCResult } from './form-c';
 import { dayTotal, formReading, history, stressReadingByMethod, throughMinute } from './form';
-import { standing } from './baseline';
+import { labelOf, standing } from './baseline';
 import { provisionalRecoveryBasis } from './recovery';
 import { localDayWindow, wallMinute } from './time';
-import type { DayRecord } from './types';
+import type { DayRecord, FormResult, UsedSignal } from './types';
 
 // form.v11 read from the owner's own days. HRV is read on the ln scale against the same method's own days only, never mixing
 // methods (rmssd first, sdnn only when the day has no rmssd baseline). Every standing is the owner's own, shrunk toward a
@@ -53,3 +53,27 @@ export const formCInputOf = (input: FormDayInput): FormCInput => {
 };
 
 export const formDay = (input: FormDayInput): FormCResult => formC(formCInputOf(input));
+
+// form.v11 as the stored row's Form pillar (owner ruling 17: one Form, served from one row to the app, the model and the
+// Form screen). Candidate until the ADR-0081 design C amendment is accepted. coverage is Form's own (formCoverage), which the
+// row keeps times its source's confidence; used names the night's signals and the daytime parts it read, and the days.
+export const servedForm = (input: FormDayInput): FormResult => {
+  const read = formCInputOf(input);
+  const result = formC(read);
+  if (result.state === 'unavailable') return { state: 'unavailable', reason: result.reason === 'no_inputs' ? 'no_readings' : result.reason };
+  const recovery = provisionalRecoveryBasis(input.today, input.earlier, input.sleepNeedMinutes);
+  const night = 'reason' in recovery ? null : recovery;
+  const measured = result.basis !== 'from_what_you_told_me';
+  const daytime: UsedSignal[] = !measured ? [] : [
+    ...(read.strain ? ['stress' as const] : []), ...(read.daylightZ !== null ? ['daylight' as const] : []),
+    ...(read.movementZ === null ? [] : [input.today.hourly.some(bucket => bucket.movementMinutes !== null) ? 'movement' as const : 'steps' as const]),
+  ];
+  const signals = [...(measured && night ? night.signals : []), ...daytime];
+  const days = new Set([...(measured && night ? night.days : []), ...(daytime.length ? [input.today.day, ...input.earlier.filter(day => day.hourly.length > 0).map(day => day.day)] : [])]);
+  // Only what the owner said names no signal, so it carries no provenance or baseline label.
+  return {
+    state: 'available', score: result.score, zone: result.zone, algorithm_version: FORM_C_ALGORITHM, activation: 'candidate_unaccepted',
+    coverage: result.coverage, hrv_method: night?.hrvMethod ?? null, used: { signals, days: [...days].sort() },
+    ...(signals.length ? { baseline: labelOf(night?.own ?? [], night?.usedPrior === true) } : {}),
+  };
+};

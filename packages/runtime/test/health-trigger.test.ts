@@ -12,7 +12,7 @@ import type { Loop } from '../src/channels/loops';
 import { DeliveryGateStore } from '../src/delivery-gate/store';
 import { ensureSchema } from '../src/tracer/schema';
 import {
-  calendarEgressClear, comingItemsFrom, healthCardBudget, healthTriggerBook, healthTriggerDueAt, healthTriggerPrompt, healthTriggerView, ownerInstant, parseHealthDecision, runHealthTrigger,
+  calendarEgressClear, comingItemsFrom, healthWordsOf, healthCardBudget, healthTriggerBook, healthTriggerDueAt, healthTriggerPrompt, healthTriggerView, ownerInstant, parseHealthDecision, runHealthTrigger,
   HEALTH_ASK_AFTER_SKIPS, HEALTH_FALSE_ALARM_WINDOW_MS, HEALTH_KEEP_ASKING, HEALTH_TRIGGER_FLOOR_MS, HEALTH_TRIGGER_FORMAT, healthTriggerFormat, resolveHealthMode, type ComingItem, type HealthTriggerDeps, type HealthTriggerOutcome,
 } from '../src/health/trigger';
 
@@ -375,17 +375,17 @@ describe('the health trigger', () => {
     });
   });
 
-  it('refuses a proposal whose calendar title would carry a health word to Google', async () => {
+  it('refuses a calendar title carrying the owner\'s body label or a stated reading to Google; a health word alone is no label', async () => {
     await withTrigger(async ({ deps, proposals }) => {
       deps().book.mark('2026-10-21', NOW - 60_000);
       const create = (title: string) => async () => JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T15:00', end: '2026-10-21T16:00', title, notify_guests: null, reason: 'Protect an hour.' });
-      expect(await runHealthTrigger(deps({ decide: create('Recovery block') }))).toBe('egress_refused');
-      deps().book.mark('2026-10-21', NOW - 30_000);
-      expect(await runHealthTrigger(deps({ decide: create('Compromised: take it slow') }))).toBe('egress_refused');
+      expect(await runHealthTrigger(deps({ decide: create('Recovery: compromised, take it slow') }))).toBe('egress_refused');
+      deps().book.mark('2026-10-21', NOW - 40_000);
+      expect(await runHealthTrigger(deps({ decide: create('HRV 38 ms, easy hour') }))).toBe('egress_refused');
       expect(proposals).toEqual([]);
       deps().book.mark('2026-10-21', NOW - 10_000);
-      expect(await runHealthTrigger(deps({ decide: create('Focus block') }))).toBe('proposed');
-      expect(proposals).toEqual([{ action: 'create', title: 'Focus block', start: '2026-10-21T09:30:00.000Z', end: '2026-10-21T10:30:00.000Z', reason: 'Protect an hour.' }]);
+      expect(await runHealthTrigger(deps({ decide: create('Load the van') }))).toBe('proposed');
+      expect(proposals).toEqual([{ action: 'create', title: 'Load the van', start: '2026-10-21T09:30:00.000Z', end: '2026-10-21T10:30:00.000Z', reason: 'Protect an hour.' }]);
     });
   });
 
@@ -517,6 +517,13 @@ describe('proposal checks', () => {
     expect(ownerInstant('2026-03-08T03:30', 'America/New_York')).toBe(Date.parse('2026-03-08T07:30:00Z'));
     expect(ownerInstant('2026-10-21T13:00', 'Asia/Kolkata')).toBe(Date.parse('2026-10-21T07:30:00Z'));
     expect(ownerInstant('2026-10-21 13:00', 'Asia/Kolkata')).toBeNull();
+  });
+
+  it('names each zone in the view\'s words and the stored row\'s, so "Low recovery" is held for a compromised recovery', () => {
+    const words = healthWordsOf(healthTriggerView(ROW, NOW, TZ));
+    expect(words).toEqual(expect.arrayContaining(['recovery compromised', 'low recovery', 'form depleted', 'low form', 'peak load', 'weight peak']));
+    expect(calendarEgressClear({ title: 'Low recovery focus' }, words)).toBe(false);
+    expect(calendarEgressClear({ title: 'Load the van' }, words)).toBe(true);
   });
 
   it('checks every calendar field that reaches Google, as whole words', () => {
