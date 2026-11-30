@@ -30,6 +30,8 @@ export type TurnFacts = Readonly<{
 
 export type TurnPrompt = Readonly<{
   system: string;
+  // Where the owner's own text starts in system (LLMRequest.system_owner_from); absent when all of it is shared.
+  ownerFrom?: number;
   turnContext: string;
   sections: Readonly<Partial<Record<SystemSection, number>>>;
   contextSections: Readonly<Partial<Record<SystemSection, number>>>;
@@ -59,7 +61,8 @@ export function assembleTurnPrompt(input: Readonly<{
 }>): TurnPrompt {
   const { instructions: i, facts: f } = input;
   const own = [i.skillCatalog, i.orders, i.reasons].filter(Boolean);
-  const head = [i.behavior, ...(input.ownerSplit === true && own.length ? [OWNER_TEXT_LEAD] : []), ...own].filter(Boolean).join('\n\n');
+  const split = input.ownerSplit === true && own.length > 0;
+  const head = [i.behavior, ...(split ? [OWNER_TEXT_LEAD] : []), ...own].filter(Boolean).join('\n\n');
   const system = withOwnerSkillProcedures(head, i.procedure);
   const context = (memory = '', loops = '') => [TURN_CONTEXT_HEADER, f.clock, f.today, f.ownerProfile, memory, f.reasons, f.toolResultsNote, f.health, loops, f.connections, f.taskContext]
     .filter(Boolean).join('\n\n');
@@ -67,6 +70,7 @@ export function assembleTurnPrompt(input: Readonly<{
   const loops = input.loops?.(Math.max(0, input.room(`${system}\n\n${context(memory)}`))) ?? '';
   return {
     system,
+    ...(split && i.behavior ? { ownerFrom: i.behavior.length } : {}),
     turnContext: context(memory, loops),
     sections: { ...sized({ behavior: i.behavior, skill_catalog: i.skillCatalog, orders: i.orders, reasons: i.reasons }), ...(i.procedure ? { skill_procedures: bytes(system) - bytes(head) } : {}) },
     contextSections: sized({
