@@ -46,7 +46,7 @@ export const healthAggregateQuerySchema = z.strictObject({
   method: healthMethod.optional(),
   from: healthDay,
   to: healthDay,
-  grain: z.enum(['day', 'week', 'dow', 'hour']),
+  grain: z.enum(['day', 'week', 'month', 'dow', 'hour']),
   stats: z.array(z.enum(['mean', 'median', 'p10', 'p90', 'count', 'trend'])).min(1).max(6),
   compare: z.strictObject({ metric: z.enum(HEALTH_QUERY_METRICS), method: healthMethod.optional(), lag_days: z.int().min(-30).max(30) }).refine(methodFits, { error: 'HRV and wrist temperature name their method' }).optional(),
 }).refine(methodFits, { error: 'HRV and wrist temperature name their method', path: ['method'] })
@@ -62,7 +62,7 @@ export const queryHealthArgsSchema = z.strictObject({
   to: healthDay,
   metric: z.enum(HEALTH_QUERY_METRICS).optional().describe('aggregate only.'),
   method: healthMethod.optional().describe('Required for overnight_hrv, hrv_window and wrist_temperature; never otherwise.'),
-  grain: z.enum(['day', 'week', 'dow', 'hour']).optional().describe('aggregate only. day covers at most 400 days; the others any window.'),
+  grain: z.enum(['day', 'week', 'month', 'dow', 'hour']).optional().describe('aggregate only. day covers at most 400 days; week, month, dow and hour any window, so month reads the whole history in one call.'),
   stats: z.array(z.enum(['mean', 'median', 'p10', 'p90', 'count', 'trend'])).min(1).max(6).optional().describe('aggregate only.'),
   compare_metric: z.enum(HEALTH_QUERY_METRICS).optional().describe('aggregate only: a second metric to correlate with, shifted by lag_days.'),
   compare_method: healthMethod.optional(),
