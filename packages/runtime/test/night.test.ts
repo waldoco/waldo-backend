@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FOCUS_KEY, focusReport, morningAt, nextTurn, nightFact, nightLine, nightWatch, REPORT_LATE_MS } from '../src/channels/night';
-import { interruptBook, type InterruptLimits } from '../src/channels/interruptions';
 
-// NIGHT_RULE's facts: whether it is night for the owner right now, from their phone's focus and, without a fresh focus, from
+// The night facts: whether it is night for the owner right now, from their phone's focus and, without a fresh focus, from
 // the health plane's yes or no about their usual sleep. Code states the fact; what is urgent enough for night is the model's.
 const NOW = Date.parse('2026-11-28T18:00:00Z'); // 23:30 in Kolkata
 const ZONE = 'Asia/Kolkata';
@@ -31,7 +30,7 @@ describe('the night fact', () => {
     expect(nightFact({ state: 'off', until }, true, NOW)).toEqual({ night: false, source: 'focus' });
     expect(nightFact({ state: 'focused', until }, true, NOW)).toEqual({ night: false, source: 'focus' });
   });
-  it('no focus and no sleep pattern is no signal: the owner\'s day holds as before', () => {
+  it('no focus and no sleep pattern is no signal', () => {
     expect(nightFact(undefined, null, NOW)).toEqual({ night: false, source: 'none' });
   });
 });
@@ -83,8 +82,9 @@ describe('the night line a run reads', () => {
       expect(line).not.toMatch(/\d/);
     }
   });
-  it('says plainly when there is no signal and the owner\'s day holds, and nothing in the day', () => {
-    expect(nightLine({ night: false, source: 'none' })).toContain('Brief to Close');
+  it('says plainly when there is no signal, never that anything is held, and nothing in the day', () => {
+    expect(nightLine({ night: false, source: 'none' })).toContain('cannot tell yet');
+    expect(nightLine({ night: false, source: 'none' })).not.toMatch(/wait|held|hold/);
     expect(nightLine({ night: false, source: 'sleep' })).toBe('');
     expect(nightLine({ night: false, source: 'focus' })).toBe('');
   });
@@ -107,22 +107,5 @@ describe('the watch keeps only the yes or no, in memory, and reads the health pl
       watch.fact(); await watch.settled();
       expect(watch.fact()).toEqual({ night: false, source: 'none' });
     }
-  });
-});
-
-describe('unasked messages at night', () => {
-  const limits: InterruptLimits = { perDay: Number.POSITIVE_INFINITY, urgentPerDay: 0 };
-  const book = (night: boolean) => interruptBook(kv(), { now: () => NOW, timezone: () => ZONE, ownerSpokeSince: () => false, night: () => night });
-  it('hold what is not urgent until the morning, and let what the model judged urgent go', () => {
-    expect(book(true).hold({ consent: true, quiet: false, asks: false, urgent: false, limits })).toBe('closed');
-    expect(book(true).hold({ consent: true, quiet: false, asks: false, urgent: true, limits })).toBeNull();
-  });
-  it('owner-set quiet hours and consent still win over urgency', () => {
-    expect(book(true).hold({ consent: true, quiet: true, asks: false, urgent: true, limits })).toBe('quiet');
-    expect(book(true).hold({ consent: false, quiet: false, asks: false, urgent: true, limits })).toBe('consent');
-  });
-  it('in the day nothing changes, and a book with no night rule is as before', () => {
-    expect(book(false).hold({ consent: true, quiet: false, asks: false, urgent: false, limits })).toBeNull();
-    expect(interruptBook(kv(), { now: () => NOW, timezone: () => ZONE, ownerSpokeSince: () => false }).hold({ consent: true, quiet: false, closed: true, asks: false, urgent: true, limits })).toBe('closed');
   });
 });

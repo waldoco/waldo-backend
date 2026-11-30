@@ -6,7 +6,6 @@ import { env } from 'cloudflare:workers';
 import { ACT_WITHOUT_ASKING_KEY } from '../src/channels/act-without-asking';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { INTERRUPTS_KEY } from '../src/channels/interruptions';
 import { APP_ACT_WITHOUT_ASKING_RECEIPTS_V1, APP_PROACTIVE_SURFACE_RECEIPTS_V1, appControlProjectionV1Schema } from '../../contracts/src/app/controls';
 import type { CalendarItem } from '../src/connectors/google';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
@@ -749,7 +748,7 @@ describe('both surfaces by default (PROACTIVE_BOTH_DEFAULT)', { timeout: 20_000 
 });
 
 // A revision of a day card is an edit in place in the app: it tells the owner nothing, so it is allowed through quiet hours and
-// charges nothing. WhatsApp has no card to edit, so a copy would arrive as a new message that no limit ever saw.
+// WhatsApp has no card to edit, so a copy would arrive as a new message.
 describe('revisions and quiet hours under both surfaces', { timeout: 20_000 }, () => {
   const queueUpdate = async (owner: Owner, ctx: Ctx, extra: Partial<FinalRecord>) => {
     const app = (owner as unknown as { setup(channel: 'app'): { finalOutbox: TelegramFinalOutbox } }).setup('app');
@@ -757,9 +756,8 @@ describe('revisions and quiet hours under both surfaces', { timeout: 20_000 }, (
       doName: ctx.name, expiresAt: ctx.now + 3 * 3_600_000, update: { recordId: 1 }, ...extra });
   };
   const quietNine = (state: DurableObjectState) => loopBook(state.storage.sql, { newId: () => 'q', now: () => AT }).setProactivity({ volume: 'normal', quiet_start: '08:00', quiet_end: '10:00' });
-  const interrupts = (state: DurableObjectState) => state.storage.kv.get('proactive_interrupts_v1') ?? null;
 
-  it('an in-place revision lands in the app during quiet hours and gets no WhatsApp copy, and the budget is untouched', async () => {
+  it('an in-place revision lands in the app during quiet hours and gets no WhatsApp copy', async () => {
     await withOwner('revision-quiet-in-place', async (owner, state, ctx) => {
       quietNine(state);
       await queueUpdate(owner, ctx, { revision: { day: DAY, card: 'card:brief' }, inPlace: true });
@@ -767,8 +765,7 @@ describe('revisions and quiet hours under both surfaces', { timeout: 20_000 }, (
       expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: UPDATE_TEXT }]);
       expect(copies(state)).toEqual([]);
       expect(wire.whatsapp).toEqual([]);
-      expect(interrupts(state)).toBeNull();
-    }, { env: { PROACTIVE_BOTH_DEFAULT: '1', PROACTIVE_GATE: '1' } });
+    }, { env: { PROACTIVE_BOTH_DEFAULT: '1' } });
   });
 
   it('a revision that was a message in the app (not in place) is copied, but only once the owner\'s quiet hours end', async () => {
@@ -859,17 +856,6 @@ describe('the knock for proactive work outside the 24-hour window', { timeout: 2
       // Each reminder pushes once as it reaches the app; neither copy pushes again.
       expect({ whatsapp: wire.whatsapp, pushes: wire.pushes }).toEqual({ whatsapp: ['template:waldo_update_ready'], pushes: ['event', 'event'] });
     }, { surface: 'both', window: 'closed', env: REENGAGE });
-  });
-
-  it('with the re-engage knock on, a copy\'s push is no interruption: it pushes with the owner\'s unasked budget spent, and spends none of it', async () => {
-    await withOwner('knock-reengage-gate', async (owner, state, ctx) => {
-      loopBook(state.storage.sql, { newId: () => 'x', now: Date.now }).setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', interruptions_per_day: 0 });
-      await dueReminder(state);
-      await schedulePass(owner, state);
-      for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
-      expect(wire.pushes).toEqual(['event']);
-      expect(state.storage.kv.get(INTERRUPTS_KEY)).toBeUndefined();
-    }, { surface: 'both', window: 'closed', env: { ...REENGAGE, PROACTIVE_GATE: '1' } });
   });
 
   it('with the re-engage knock on, a push on an earlier day of the same closed window does not stand for today\'s copy', async () => {

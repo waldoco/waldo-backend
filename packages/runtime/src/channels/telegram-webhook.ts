@@ -200,7 +200,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   ARRIVAL_LOOK?: string;
   // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
-  NIGHT_RULE?: string;
   // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
   ONE_LOOP?: string;
   // "1" with DEVICE_PLACE "1" and the four WeatherKit secrets set offers get_weather: today's and tomorrow's weather where the
@@ -338,9 +337,7 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // '1' puts every unasked message (triage's act and tell, health proposals) under one set of owner limits: quiet hours, one
   // question waiting, a daily budget the owner can change, the gap between two, and a small urgent allowance past the budget.
   // Anything else keeps each kind's own budget. The three numbers below are the deployment's defaults.
-  PROACTIVE_GATE?: string;
   // The urgent allowance past a daily number the owner set for themselves (default 1).
-  PROACTIVE_URGENT_PER_DAY?: string;
   // '1' has Waldo act ahead: the update sweep's worker prepares the move (a drafted reply, a calendar change) and triage offers
   // it on one card or stays silent, in the chat role, writing for the owner's surface; and the day shape the owner approved
   // (a Check-in only when the plan slipped, with its decision on a card; a Close that ends the day). Anything else: as before.
