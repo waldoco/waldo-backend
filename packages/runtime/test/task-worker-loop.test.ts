@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, LLM_TOOL_TURNS_MAX, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, type LLMToolCall, type LLMToolTurn, type TaskResult } from '@waldo/contracts';
+import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, LLM_TOOL_TURNS_MAX, MODEL_REASONING, PLANNING_EFFORT, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, type LLMToolCall, type LLMToolTurn, type TaskResult } from '@waldo/contracts';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { TaskBrief, TaskTicket } from '../src/tasks/jobs';
 import { DROPPED_STEPS_NOTE, leadingNote, type LoopToolResult } from '../src/conversation/tool-loop';
@@ -248,6 +248,21 @@ describe('the production task model step', () => {
     expect(await asked('standard')).toEqual([4_096]);
   });
 
+  // A deep brief (the weekly review, the memory passes, the constellation join, health intake) asks for planning effort on
+  // the chat model; a call that falls to the auxiliary model, as past the spend ceiling, keeps that model's own effort.
+  it('a deep task plans at PLANNING_EFFORT on the chat model, and its clamped call keeps the auxiliary model\'s effort', async () => {
+    const deep = { ...input, claim: { ...claim, brief: { ...brief, effort: 'deep' as const } } };
+    const efforts = async (spend?: { spentUsd: number; ceilingUsd: number }) => {
+      const { gateway } = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
+      const sent: Array<string | undefined> = [];
+      const spy: Parameters<typeof taskModel>[1] = { complete: request => { sent.push(`${request.request.model}:${request.request.reasoning_effort}`); return gateway.complete(request); } };
+      await taskModel({ openaiApiKey: 'fixture-openai' }, spy)(spend ? { ...deep, claim: { ...deep.claim, spend } } : deep);
+      return sent;
+    };
+    expect(await efforts()).toEqual([`${OPENAI_GPT_6_1_TERRA_MODEL}:${PLANNING_EFFORT}`]);
+    expect(await efforts({ spentUsd: 26, ceilingUsd: 25 })).toEqual([`${OPENAI_GPT_6_LUNA_MODEL}:${MODEL_REASONING[OPENAI_GPT_6_LUNA_MODEL]!.effort}`]);
+  });
+
   it('with Claude chosen, a deep task runs on Sonnet and a standard one on Haiku, each with its own effort and output room', async () => {
     const asked = async (effort: 'deep' | 'standard') => {
       const { gateway, models } = faultInjectedProviders({ [ANTHROPIC_PROVIDER]: [{ text: 'Read it.' }] });
@@ -256,7 +271,7 @@ describe('the production task model step', () => {
       await taskModel({ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic' }, spy)({ ...input, claim: { ...claim, brief: { ...brief, effort } } });
       return { models: models(), sent };
     };
-    expect(await asked('deep')).toEqual({ models: [ANTHROPIC_CLAUDE_SONNET_5_5_MODEL], sent: [{ max_tokens: 32_000, reasoning_effort: 'medium' }] });
+    expect(await asked('deep')).toEqual({ models: [ANTHROPIC_CLAUDE_SONNET_5_5_MODEL], sent: [{ max_tokens: 32_000, reasoning_effort: PLANNING_EFFORT }] });
     expect(await asked('standard')).toEqual({ models: [ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL], sent: [{ max_tokens: 16_000, reasoning_effort: 'low' }] });
   });
 
