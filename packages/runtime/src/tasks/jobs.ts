@@ -104,14 +104,13 @@ export const TASK_MAX_RUNNING = 3;
 // An approved action runs within this time of the approval or not at all: the owner said yes to the page as it was then,
 // and a browser step that has waited longer behind other work no longer acts on what they saw.
 export const REPLAY_DEADLINE_MS = 30 * 60_000;
-// Tasks one owner has open (queued, running or with a report pending), and tasks one turn starts. Each task is paid worker
-// time and a later message to the owner; a runaway or injected turn could otherwise start them by the dozen. Past either
-// cap start_task refuses and says what to do instead; the brain's own retries of owner messages are not counted.
-export const TASK_MAX_OPEN = 10;
-export const TASK_MAX_PER_TURN = 3;
-// Changes one task takes. Each can end a worker's attempt and adds words every later attempt reads, so a turn that keeps
-// changing a task is told to cancel it and start one with the whole brief instead.
-export const TASK_MAX_STEERS = 5;
+// The loop breaker on tasks (owner ruling, 30 November: count caps become the spend budget). How many tasks an owner may
+// have open, start in a turn, or how often one may change, is not counted: paid worker time is bounded by the owner's spend
+// (the worker's spend ceiling, and the monthly hard stop on Waldo's own work), and concurrency by TASK_MAX_RUNNING (a job past
+// it waits). These catch only a runaway or injected turn starting or changing tasks in a loop: set high, per hour.
+export const TASK_STARTS_PER_HOUR = 30;
+export const TASK_STEERS_PER_HOUR = 12;
+const HOUR_MS = 60 * 60_000;
 // Settled rows kept for the console and audit. Older ones are dropped, newest kept, so an owner who runs tasks for years does
 // not grow the object's storage without bound; nothing open is ever dropped.
 export const TASK_SETTLED_KEPT = 200;
@@ -248,11 +247,10 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
     get,
     byKey,
     // Tasks the model started that are still open, and those the turn `origin` started in any state.
-    taskCounts(origin: string): Readonly<{ open: number; fromTurn: number }> {
-      const row = sql.exec<{ open: number; from_turn: number }>(
-        `SELECT COALESCE(SUM(status IN (${placeholders(OPEN)})), 0) AS open, COALESCE(SUM(origin = ?), 0) AS from_turn FROM task_jobs WHERE kind = 'task' AND NOT ${MACHINE_ROW}`, ...OPEN, origin,
-      ).toArray()[0];
-      return { open: row?.open ?? 0, fromTurn: row?.from_turn ?? 0 };
+    // Tasks the owner's turns and runs started in the last hour (not Waldo's machine jobs, not the brain's own retries), for the
+    // loop breaker.
+    startedLastHour(): number {
+      return sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM task_jobs WHERE kind = 'task' AND NOT ${MACHINE_ROW} AND created_at > ?`, deps.now() - HOUR_MS).one().n;
     },
     // Intent before I/O: the row is written before any worker starts. The same idempotency key (a replayed turn's tool call)
     // returns the job it already made instead of making a second one.
@@ -344,7 +342,7 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
       if (!row || !STEERABLE.includes(row.status)) return 'closed';
       const checkpoint = jobCheckpoint(row), steers = checkpoint.steers ?? [];
       if (steers.some(held => held.key === steer.key)) return 'duplicate';
-      if (steers.length >= TASK_MAX_STEERS) return 'full';
+      if (steers.filter(held => held.at > deps.now() - HOUR_MS).length >= TASK_STEERS_PER_HOUR) return 'full';
       return sql.exec(
         `UPDATE task_jobs SET checkpoint_json = ?, taint = COALESCE(?, taint), updated_at = ? WHERE id = ? AND status IN (${placeholders(STEERABLE)})`,
         JSON.stringify({ ...checkpoint, steers: [...steers, steer] }), taint, deps.now(), id, ...STEERABLE,
