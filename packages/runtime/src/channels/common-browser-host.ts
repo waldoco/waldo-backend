@@ -9,7 +9,7 @@ import type { TaskSourceSnapshot } from './task-source-scope';
 import { PUBLIC_WEB_ORIGIN, isPublicWebUrl } from './public-web-policy';
 import type { GeneralSnapshot, GeneralActionSnapshot } from './general-browser-observation';
 import type {workspaceOwnerHost} from './workspace-host';
-import {generalDigest} from './general-browser-observation';
+import {challengeHost,generalDigest} from './general-browser-observation';
 import {browserScreenshotToWorkspace} from './browser-screenshot-workspace';
 import {browserDownloadToWorkspace,type BrowserDownloadMetadata,type BrowserDownloadReceipt} from './browser-download-workspace';
 import type { GeneralBrowserAction } from './general-browser-actions';
@@ -67,6 +67,7 @@ const BROWSER_NEXT_STEP:Readonly<Record<GeneralBrowserError['code'],string>>={
  stale_observation:'The page changed since it was read. Read it again with browse_act read and use the new refs.',
  outcome_uncertain:'The step may or may not have taken effect, and it cannot be repeated. Read the page with browse_act read to see what changed.',
  native_submit_requires_card:'This submits a form the browser may not send on its own: only a GET form whose target is a page this session may open can be submitted. Open the results page directly with goto if its address is known; otherwise tell the owner what the form would send, because this browser cannot submit it.',
+ verification_challenge:'This control belongs to a bot-verification check (a CAPTCHA such as reCAPTCHA, hCaptcha or Cloudflare Turnstile). Waldo does not pass these: offer the owner owner_login so they can, or take another route.',
  turn_deadline:'This turn ran out of time before the browser step finished, so nothing from it is claimed. The session stays open: continue it with its session_handle on the next turn.',
 };
 // Only the turn's own deadline makes a failed step retryable as such; every other failure keeps its typed next step.
@@ -331,6 +332,7 @@ export function commonBrowserHost(options:Readonly<{
       const action:GeneralBrowserAction|undefined=command.operation==='click'?{operation:'click',element_ref:command.element_ref}:command.operation==='select'?{operation:'select',element_ref:command.element_ref,value:command.value}:command.operation==='set_checked'?{operation:'set_checked',element_ref:command.element_ref,checked:command.checked}:command.operation==='type'?command.key?{operation:'press',element_ref:command.element_ref,key:command.key}:{operation:'fill',element_ref:command.element_ref,value:command.value!}:command.operation==='scroll'?{operation:'scroll',delta:command.delta}:undefined;
       if(!action)throw Error('unsupported current browser command');
       const element=action.operation==='scroll'?undefined:before.state.elements[before.observation.elements.findIndex(row=>row.ref===action.element_ref)];
+      if(action.operation!=='scroll'&&(element?.challenge||challengeHost(before.observation.url)))throw new GeneralBrowserError('verification_challenge');
       if(element?.inForm&&(action.operation==='press'&&action.key==='Enter'||action.operation==='click'&&(element.tag==='button'&&element.type!=='button'||element.tag==='input'&&['submit','image'].includes(element.type)))&&!(element.formMethod==='get'&&element.formAction&&readableUrl(grant,element.formAction,'GET')))throw new GeneralBrowserError('native_submit_requires_card');
       observed=await driver.act(record.session,before,action,prepare);
      }
@@ -349,7 +351,7 @@ export function commonBrowserHost(options:Readonly<{
    }catch(error){
     if(!digest&&['read','inspect','back'].includes(args.command?.operation??''))sessionEnded=ended(error);
     if(storageKey&&digest){const failed=digest;options.storage.transactionSync(()=>{const latest=options.storage.kv.get<Record>(storageKey!);if(latest?.action?.digest===failed)save({...latest,action:{digest:failed,state:'uncertain'}},storageKey!);});}
-    return {ok:false,code:!digest&&retryable(error)?'transient':'rejected',error:failureText(error instanceof GeneralBrowserError&&error.code==='native_submit_requires_card'?'The browser refused this form submission before sending anything.':'The browser action failed or its outcome is unknown; no replacement browser or unapproved page write was used.','Read the current page with browse_act read and act on its fresh refs; if page actions keep being refused, end this session with cancel and start a new one.',error,liveHandle(),options.formSubmit?.()?FORM_SEND_NEXT_STEP:BROWSER_NEXT_STEP),source_taint:'external'};
+    return {ok:false,code:!digest&&retryable(error)?'transient':'rejected',error:failureText(error instanceof GeneralBrowserError&&error.code==='native_submit_requires_card'?'The browser refused this form submission before sending anything.':error instanceof GeneralBrowserError&&error.code==='verification_challenge'?'The browser refused this step before doing anything.':'The browser action failed or its outcome is unknown; no replacement browser or unapproved page write was used.','Read the current page with browse_act read and act on its fresh refs; if page actions keep being refused, end this session with cancel and start a new one.',error,liveHandle(),options.formSubmit?.()?FORM_SEND_NEXT_STEP:BROWSER_NEXT_STEP),source_taint:'external'};
    }
   }};
  const notSent=(message:string):BrowserSubmitOutcome=>({status:'rejected',message:`${message} Nothing was sent.`});
