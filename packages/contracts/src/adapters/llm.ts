@@ -11,7 +11,18 @@ export const llmAttachmentSchema = z.strictObject({
   data_base64: z.string().min(1),
 });
 export type LLMAttachment = z.infer<typeof llmAttachmentSchema>;
-export const LLM_ATTACHMENTS_MAX = 4;
+// The providers' own per-request limits, from their documentation (checked 30 Nov 2026), never a count of Waldo's:
+// - Anthropic Messages: 100 images a request for models with a 200k-token window (600 for others); requests up to 128 MB;
+//   PDFs up to 100 pages a request under a 1M window (platform.claude.com/docs/en/build-with-claude/vision, .../pdf-support,
+//   .../api/overview).
+// - OpenAI: up to 1,500 images and 512 MB a request; files under 50 MB combined (developers.openai.com/api/docs/guides/
+//   images-vision, .../pdf-files).
+// A request can go to either, so it carries what the stricter one takes. The bytes are bounded separately, by size.
+export const LLM_PROVIDER_ATTACHMENT_LIMITS = {
+  anthropic: { files: 100, request_bytes: 128 * 1024 * 1024 },
+  openai: { files: 1_500, request_bytes: 512 * 1024 * 1024, file_input_bytes: 50 * 1024 * 1024 },
+} as const;
+export const LLM_ATTACHMENTS_MAX = Math.min(...Object.values(LLM_PROVIDER_ATTACHMENT_LIMITS).map(limit => limit.files));
 
 export const llmToolSchema = z.strictObject({
   name: z.string().min(1).max(64),

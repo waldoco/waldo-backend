@@ -7,7 +7,7 @@ const messages=['2026-09-29T23:59:59Z','2026-09-30T01:00:00Z','2026-09-30T23:00:
 it('honors the upper date bound and labels the primary-inbox page as incomplete',async()=>{
  const calls:unknown[]=[];const handler=googleHandlers({client:async()=>({newMail:async(...args:unknown[])=>{calls.push(args);return messages;}} as never)},desk,clock).find(h=>h.name==='get_communication')!;
  const result=await handler.handle({date_range:{from:'2026-09-30T00:00:00Z',to:'2026-10-01T00:00:00Z'}} as never);
- expect(result).toMatchObject({ok:true,data:{from:'2026-09-30T00:00:00Z',to:'2026-10-01T00:00:00Z',timezone:'Asia/Kolkata',coverage:{scope:'inbox_primary_category',pagination:'unknown_not_returned_by_adapter',complete:false},messages:[messages[1],messages[2]]}});
+ expect(result).toMatchObject({ok:true,data:{from:'2026-09-30T00:00:00Z',to:'2026-10-01T00:00:00Z',timezone:'Asia/Kolkata',coverage:{scope:'inbox_all_categories',pagination:'unknown_not_returned_by_adapter',complete:false},messages:[messages[1],messages[2]]}});
  expect(calls).toHaveLength(1);
 });
 it('reports actual rolling-window instants, not today or all-account coverage',async()=>{
@@ -25,7 +25,7 @@ it('requests the exact bounded page and exposes provider pagination rather than 
  const handler=googleHandlers({client:async()=>({mailPage:async(...args:unknown[])=>{requests.push(args);return {messages:[messages[1]],next_page_token:'page-2',result_size_estimate:17};}} as never)},desk,clock).find(h=>h.name==='get_communication')!;
  const args=getCommunicationArgsSchema.parse({date_range:{from:'2026-09-30T00:00:00Z',to:'2026-10-01T00:00:00Z'},limit:20,page_token:'page-1'});
  const result=await handler.handle(args as never);
- expect(requests).toEqual([['in:inbox category:primary after:1790726399 before:1790812800',20,'page-1']]);
+ expect(requests).toEqual([['in:inbox -in:spam -in:trash after:1790726399 before:1790812800',20,'page-1']]);
  expect(result).toMatchObject({ok:true,data:{next_page_token:'page-2',result_size_estimate:17,coverage:{pagination:'provider_page',complete:false,upper_bound_applied_after_page:false,page_limit:20}}});
 });
 it('requires a pinned window for cursor continuation and keeps changed/invalid rows incomplete',async()=>{

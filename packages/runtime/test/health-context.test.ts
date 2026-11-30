@@ -3,6 +3,7 @@ import type { DerivedHealthDestinationView } from '@waldo/contracts';
 import { healthContextBook, rowFreshness, toContextHealthMaterial, type HealthContextRow } from '../src/channels/health-context';
 import { localTrustedBriefTurnSnapshot } from '../src/llm/run-loop-adapters';
 import { md5Hex } from '../src/channels/md5';
+import { renderHealth } from '../src/context-composer/prompt';
 
 // Fixed clock: 2026-09-28 10:00 UTC = 15:30 IST, local day 2026-09-28.
 const NOW = new Date('2026-09-28T10:00:00Z');
@@ -107,12 +108,20 @@ describe('toContextHealthMaterial', () => {
     for (const compiledAt of ['not-a-date', undefined, null, 0]) expect(rowFreshness(compiledAt, '2026-09-28', 'Asia/Kolkata', NOW.getTime())).toBe('expired');
   });
 
-  it('bands confidence and treats a missing confidence as low', () => {
-    const at = (confidence: unknown) => toContextHealthMaterial(row({ context: { ...row().context!, confidence } }), clock);
-    expect(at(0.9)!.view.confidence_band).toBe('high');
+  it('bands Form\'s own confidence, not Recovery\'s, and treats a missing confidence as low', () => {
+    const at = (formConfidence: unknown, rowConfidence: unknown = 0.9) => toContextHealthMaterial(row({ context: { ...row().context!, confidence: rowConfidence, form: { ...row().context!.form as object, confidence: formConfidence } } }), clock);
+    expect(at(0.9, 0.1)!.view.confidence_band).toBe('high');
     expect(at(0.5)!.view.confidence_band).toBe('medium');
     expect(at(0.2)!.view.confidence_band).toBe('low');
-    expect(at(null)!.view.confidence_band).toBe('low');
+    // An older row whose Form keeps no confidence falls back to the row's.
+    expect(at(undefined, 0.5)!.view.confidence_band).toBe('medium');
+    expect(at(null, null)!.view.confidence_band).toBe('low');
+  });
+  it('says why Form is no surer, from the signals its pillar used and its baseline', () => {
+    const material = toContextHealthMaterial(row({ context: { ...row().context!, form: { score: 60, zone: 'good', confidence: 0.6, algorithm_version: 'form.v11', activation: 'candidate_unaccepted',
+      baseline: { state: 'provisional', personal_days: 9, needed: 14, prior: 'adults' }, used: { signals: ['sleep', 'hrv'], days: ['2026-10-07'] } } } }), clock)!;
+    expect(material.view.confidence_reasons).toEqual(['daytime_heart_not_measured', 'baseline_still_forming']);
+    expect(renderHealth(material)).toContain('Confidence: medium (no daytime heart reading; the owner\'s own baseline is still forming).');
   });
 
   it('keeps app-authored strings word-only: digits and URLs never ride the narrative', () => {

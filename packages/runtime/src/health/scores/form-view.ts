@@ -1,6 +1,6 @@
 import { formForecast, weightByHour } from './form-c';
 import { formCInputOf, type FormDayInput } from './form-c-day';
-import { formC } from './form-c';
+import { confidenceBand, formC, FORM_C_ALGORITHM, formConfidenceReasons, type FormConfidenceReason, type FormCResult } from './form-c';
 import { provisionalRecoveryBasis } from './recovery';
 import { localDayWindow } from './time';
 import type { DayRecord } from './types';
@@ -18,7 +18,11 @@ export type FormViewInput = FormDayInput & Readonly<{
   busy: readonly Readonly<{ start: number; end: number }>[] | null;
   // When the readings behind this view last synced.
   syncedAt: number;
+  // Today's stored row Form, when it is form.v11: the one Form the model and /health/scores read, so the screen shows it too.
+  stored?: StoredForm | null;
 }>;
+export type StoredForm = Readonly<{ score: number; confidence: number | null; activation: 'candidate_unaccepted' | 'accepted';
+  signals: readonly string[]; baselineState: string | null; sourceConfidence: number | null }>;
 export type FormView = Readonly<{
   day: string; time_zone: string; form: number | null; recovery: number | null;
   curve: readonly Readonly<{ at: number; value: number }>[];
@@ -26,6 +30,11 @@ export type FormView = Readonly<{
   windows: readonly Readonly<{ kind: 'peak' | 'trough'; start: number; end: number }>[];
   note: null;
   age: Readonly<{ observed_at: number | null; synced_at: number; age_ms: number }>;
+  confidence: 'high' | 'medium' | 'low' | null;
+  confidence_reasons?: readonly FormConfidenceReason[];
+  algorithm_version?: string; activation?: 'candidate_unaccepted' | 'accepted';
+  basis?: Extract<FormCResult, { state: 'available' }>['basis']; notes?: Extract<FormCResult, { state: 'available' }>['notes'];
+  provisional?: boolean;
 }>;
 
 const minuteOfDay = (at: number, zone: string) => {
@@ -48,14 +57,24 @@ export const formView = (input: FormViewInput): FormView => {
   const weight_by_hour = input.busy === null ? [] : weightByHour(input.busy, dayStart).map(hour => ({ at: dayStart + hour.hour * HOUR_MS, value: Math.min(100, Math.round(hour.plannedMinutes / 60 * 100)) }));
   const observed = formInput.dataAgeHours === null ? null : Math.round(Date.parse(input.asOf) - formInput.dataAgeHours * HOUR_MS);
   const age = { observed_at: observed, synced_at: input.syncedAt, age_ms: Math.max(0, input.now - (observed ?? input.syncedAt)) };
-  if (result.state !== 'available') return { day: today.day, time_zone: today.timezone, form: null, recovery, curve: [], weight_by_hour, windows: [], note: null, age };
+  const stored = input.stored ?? null;
+  if (result.state !== 'available' && !stored) return { day: today.day, time_zone: today.timezone, form: null, recovery, curve: [], weight_by_hour, windows: [], note: null, age, confidence: null };
+  // The stored row is the one Form: its score is the level the curve starts from, and its confidence is the word every reader
+  // gives. Without it the screen computes the same method from the same days.
+  const level = stored?.score ?? (result.state === 'available' ? result.score : 0);
+  const about = {
+    confidence: stored ? confidenceBand(stored.confidence) : result.state === 'available' ? result.confidence : null,
+    ...(stored ? { confidence_reasons: formConfidenceReasons(stored) } : {}),
+    algorithm_version: FORM_C_ALGORITHM, activation: stored?.activation ?? 'candidate_unaccepted' as const,
+    ...(result.state === 'available' ? { basis: result.basis, notes: result.notes } : {}),
+  };
 
   const wakeAt = today.sleep ? Date.parse(today.sleep.endAt) : dayStart + 7 * HOUR_MS;
   const bedAt = dayStart + usualBedMinute(input.earlier) * 60_000;
   const span = Math.max(0, bedAt - input.now);
   const stepMinutes = Math.max(15, Math.ceil(span / 60_000 / (MAX_POINTS - 1)));
-  const forecast = bedAt > input.now ? formForecast({ level: result.score, now: input.now, wakeAt, bedAt, debtBuilding: input.debtBuilding, stepMinutes }) : null;
-  const curve = (forecast?.points ?? [{ at: input.now, score: result.score }]).slice(0, MAX_POINTS).map(point => ({ at: point.at, value: point.score }));
+  const forecast = bedAt > input.now ? formForecast({ level, now: input.now, wakeAt, bedAt, debtBuilding: input.debtBuilding, stepMinutes }) : null;
+  const curve = (forecast?.points ?? [{ at: input.now, score: level }]).slice(0, MAX_POINTS).map(point => ({ at: point.at, value: point.score }));
   const windows: FormView['windows'][number][] = [];
   if (forecast) {
     windows.push({ kind: 'peak', start: forecast.thinking.from, end: forecast.thinking.to });
@@ -67,5 +86,5 @@ export const formView = (input: FormViewInput): FormView => {
     }
     windows.push({ kind: 'peak', start: forecast.training.from, end: forecast.training.to });
   }
-  return { day: today.day, time_zone: today.timezone, form: result.score, recovery, curve, weight_by_hour, windows, note: null, age };
+  return { day: today.day, time_zone: today.timezone, form: level, recovery, curve, weight_by_hour, windows, note: null, age, ...about, ...(forecast ? { provisional: forecast.provisional } : {}) };
 };

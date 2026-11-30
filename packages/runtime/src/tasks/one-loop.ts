@@ -25,6 +25,7 @@ export const RUN_CONTEXT_CAP = Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as 
 export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
 export const MIN_TIMER_MS = 5 * 60_000;
+const BRIEF_PREFIX = 'baseline:brief:';
 
 export type OneLoopDeps = Readonly<{
   jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
@@ -36,17 +37,21 @@ export type OneLoopDeps = Readonly<{
   localNow: (at: number) => string;
   notes: () => string;
   standingFacts: () => Promise<readonly string[]>;
-  inventory: () => readonly InventoryLine[];
+  inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
   // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
   // end, or null when it is not quiet now). Both are read before the run and again before anything it decided goes out.
   consent: () => boolean;
   quietUntil: () => number | null;
+  // The owner's daily_brief switch: off, the day's Brief is skipped with their reason. Check-in and Close still run.
+  briefOff?: () => boolean;
   // Changes the run made with no card (UNDOABLE_INWARD) are never left untold: lines a run made and did not say wait in the
   // untold book and ride the next message.
   madeLines?: (trace: string) => readonly string[];
   untold?: Readonly<{ read(): readonly Readonly<{ seq: number; line: string }>[]; add(lines: readonly string[]): void; settle(through: number): void }>;
   // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop): true holds this run.
   spendStop?: (work: 'loop_run') => boolean;
+  // One log line as each run starts: what started it (its job's kind) and what held it, if anything. A log line only.
+  started?(line: LoopRunStart): void;
   run: (trace: string, text: string, scope: RunEffectScope) => Promise<string>;
   record: (row: OutcomeRow) => void;
   newId: () => string;
@@ -62,6 +67,7 @@ export type OneLoopDeps = Readonly<{
   // (memory/review-timers.ts); absent, none is armed.
   lifeReview?: (which: MemoryReview) => Promise<void>;
 }>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'consent' | 'quiet' | null }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
@@ -93,12 +99,14 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const trace = `${LOOP_TRACE_PREFIX}${deps.newId()}`;
   const at = deps.now(), zone = deps.zone();
   const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
+  const spent = deps.spendStop?.('loop_run') === true, consent = spent || deps.consent(), quietBefore = spent || !consent ? null : deps.quietUntil();
+  deps.started?.({ event: 'loop_run_start', trace, trigger: job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
+    held: spent ? 'spend' : !consent ? 'consent' : quietBefore !== null ? 'quiet' : null });
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
-  if (deps.spendStop?.('loop_run')) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
+  if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
   // The owner's off switch: nothing Waldo starts on its own runs while follow-ups are off.
-  if (!deps.consent()) { deps.jobs.complete(job.id, 'follow-ups off'); deps.record(early('held_consent', 'follow-ups off')); return 'held_consent'; }
+  if (!consent) { deps.jobs.complete(job.id, 'follow-ups off'); deps.record(early('held_consent', 'follow-ups off')); return 'held_consent'; }
   // Quiet hours hold the run itself until they end: no model run is spent on a message that could not go.
-  const quietBefore = deps.quietUntil();
   if (quietBefore !== null) { await deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
   const got = deps.lease.acquire('wake', trace);
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
@@ -107,7 +115,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     now: at, zone, localNow: deps.localNow(at), why: job.note,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
     told: await deps.told.today(zone, at),
-    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: deps.inventory(),
+    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: await deps.inventory(),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
@@ -187,6 +195,7 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     await deps.jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
     return null;
   }
+  if (id.startsWith(BRIEF_PREFIX) && deps.briefOff?.()) { await deps.jobs.skip(id, 'the owner turned the daily Brief off', 'owner'); return null; }
   // Memory upkeep is a worker's, not a run of the brain: the row starts its job and arms the next one.
   if (job.kind === 'life_review') {
     const which = reviewOf(job.id) ?? 'week';

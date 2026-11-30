@@ -1,3 +1,5 @@
+import { LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
+import { ATTACHED_BYTES_PER_REQUEST } from '../src/channels/opened-files';
 import {it,expect} from 'vitest';
 import {buildSessionState,TOOL_SPILL_VIEW_MAX_CHARS} from '@waldo/contracts';
 import {inMemoryToolOutputStore} from '../src/conversation/tool-output-store';
@@ -232,14 +234,16 @@ it('a disabled public option is refused without dispatching a selection or grant
  expect(commonBrowserFixture.effects).toBe(0);expect(commonBrowserFixture.allocations).toBe(1);await host.cancel();
 });
 
-it('continues beyond four observations while retaining only bounded recent model images',async()=>{
+it('continues beyond four observations, keeping every recent page image within the providers\' count and the request\'s bytes',async()=>{
  const f=fixture(),host=f.host(),url='https://public-pages.fixture.invalid/a';
  const first=await host.handler.handle({url,instruction:'Read.'},f.ctx);expect(first.ok).toBe(true);
  for(let step=0;step<8;step++){
   const result=await host.actionHandler.handle({url,task:'Observe the current page.',max_actions:1,command:{operation:'read'}},f.ctx);
   expect(result).toMatchObject({ok:true,data:{session_handle:host.sessionHandle()}});
-  expect(host.attachments().length).toBeLessThanOrEqual(4);
+  expect(host.attachments().length).toBeLessThanOrEqual(LLM_ATTACHMENTS_MAX);
+  expect(host.attachments().reduce((sum:number,file:any)=>sum+file.data_base64.length,0)).toBeLessThanOrEqual(ATTACHED_BYTES_PER_REQUEST);
  }
+ expect(host.attachments().length).toBeGreaterThan(4);
  expect(commonBrowserFixture.allocations).toBe(1);await host.cancel();expect(commonBrowserFixture.ends).toBe(1);
 });
 it('separates an admitted long task from the provider inactivity timeout',async()=>{
@@ -349,6 +353,18 @@ it('a POST form submit is refused with the typed native_submit_requires_card bef
  expect(refused).toMatchObject({ok:false,code:'rejected'});
  const text=JSON.stringify(refused);expect(text).toContain('native_submit_requires_card');expect(text).not.toContain('outcome is unknown');
  expect(commonBrowserFixture.effects).toBe(0);expect((f.rows.get('common-browser:fixture-task') as any).action).toBeUndefined();await host.cancel();
+});
+it('a control inside a bot-verification widget is refused with the typed verification_challenge before dispatch; the same control outside one is not',async()=>{
+ const f=fixture(),host=f.host();commonBrowserFixture.challenge=true;
+ const first=await host.handler.handle({url:'https://public-pages.fixture.invalid/a',instruction:'Read A.'},f.ctx) as any;
+ const refused=await host.actionHandler.handle({url:first.data.url,task:'Tick the box',max_actions:1,command:{operation:'click',element_ref:first.data.elements[0].ref}},f.ctx);
+ expect(refused).toMatchObject({ok:false,code:'rejected'});
+ const text=JSON.stringify(refused);expect(text).toContain('verification_challenge');expect(text).toContain('owner_login');expect(text).not.toContain('outcome is unknown');
+ expect(commonBrowserFixture.effects).toBe(0);expect((f.rows.get('common-browser:fixture-task') as any).action).toBeUndefined();
+ commonBrowserFixture.challenge=false;
+ const read=await host.actionHandler.handle({url:first.data.url,task:'Read again',max_actions:1,command:{operation:'read'}},f.ctx) as any;
+ expect(await host.actionHandler.handle({url:read.data.url,task:'Click the note',max_actions:1,command:{operation:'click',element_ref:read.data.elements[0].ref}},f.ctx)).toMatchObject({ok:true});
+ expect(commonBrowserFixture.effects).toBe(1);await host.cancel();
 });
 it('a GET form whose action leaves the granted origins is refused before dispatch',async()=>{
  const f=fixture(),host=f.host();commonBrowserFixture.form=true;commonBrowserFixture.formMethod='get';commonBrowserFixture.formAction='https://elsewhere.fixture.invalid/search';

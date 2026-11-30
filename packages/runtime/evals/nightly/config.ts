@@ -72,15 +72,10 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
   // WALDO_EVAL_TOOL_SEARCH=on runs the brain's flag-on menu (core tools up front, the rest found by tool search), as
   // WALDO_TOOL_SEARCH=on does for an owner; the scorecard names it so the two menus' results are never mixed up.
   const toolSearch = profile ? profile.toolSearch === true : env.WALDO_EVAL_TOOL_SEARCH === 'on';
-  // WALDO_EVAL_PROMPT_V2=on|off runs the trials on the behavior prompt's version 2 or 1, over the profile's own value, so a
-  // staging-shaped run can compare the two; the scorecard names version 2.
-  if (![undefined, 'on', 'off'].includes(env.WALDO_EVAL_PROMPT_V2)) throw new Error('WALDO_EVAL_PROMPT_V2 must be on or off');
-  const promptV2 = env.WALDO_EVAL_PROMPT_V2 === undefined ? profile?.promptV2 === true : env.WALDO_EVAL_PROMPT_V2 === 'on';
   const menu = {
     ...(profile ? { ...(profile.toolSearch ? { toolSearch: true } : {}), ...(profile.toolLoader ? { toolLoader: profile.toolLoader } : {}), forgetBarrier: profile.forgetBarrier, profile: profile.label,
       ...(profile.leanScheduled ? { leanScheduled: true as const } : {}), ...(profile.modelSetWakes ? { modelSetWakes: true as const } : {}) }
       : toolSearch ? { toolSearch: true } : {}),
-    ...(promptV2 ? { promptV2: true } : {}),
   };
   // WALDO_EVAL_COMPACTION=on runs every trial's chat on the canonical store with compaction on, as WALDO_COMPACTION=on does
   // for the app; the scorecard names it so the two runs are never mixed up.
@@ -96,7 +91,7 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
   if (semantic && memory === 'raw_history') throw new Error('raw_history has no claim store for semantic recall to embed');
   // The raw-history baseline's card names its mode, so it is never read as the normal run's.
   const label = (name: string) => {
-    const menuNamed = (profile ? `${name}+${profile.label}` : `${name}${toolSearch ? '+tool_search' : ''}${compaction.compaction ? '+compaction' : ''}`) + (semantic ? '+semantic' : '') + (promptV2 ? '+prompt_v2' : '');
+    const menuNamed = (profile ? `${name}+${profile.label}` : `${name}${toolSearch ? '+tool_search' : ''}${compaction.compaction ? '+compaction' : ''}`) + (semantic ? '+semantic' : '');
     return memory === 'raw_history' ? `${menuNamed} (raw_history)` : menuNamed;
   };
   const memoryMode: Readonly<{ memory?: MemoryMode }> = memory === 'raw_history' ? { memory } : {};
@@ -109,12 +104,12 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
       ...(profile ? { fallbackKey: RECORDED_FALLBACK_KEY } : {}),
     };
   }
-  // The live judge is Claude, so a candidate in its family would be judged by its own kind.
-  if (profile && PROVIDER_OF[profile.model] !== OPENAI_PROVIDER) throw new Error('staging runs Claude and the live judge is Claude; the eval has no independent live staging run for it');
-  const model = modelNameSchema.parse(env.WALDO_EVAL_MODEL ?? WALDO_CHAT_MODEL);
-  if (PROVIDER_OF[model] !== OPENAI_PROVIDER) throw new Error('WALDO_EVAL_MODEL must be an OpenAI roster model');
+  const model = modelNameSchema.parse(env.WALDO_EVAL_MODEL ?? profile?.model ?? WALDO_CHAT_MODEL);
   if (profile && model !== profile.model) throw new Error('WALDO_EVAL_PROFILE=staging runs the staging chat model; leave WALDO_EVAL_MODEL unset');
-  const apiKey = required(env, 'OPENAI_API_KEY');
+  // The judge must be a different model from every model under test, not a different provider: another Claude model may
+  // judge a Claude candidate. A Claude candidate, or the profile's fallback step, runs on the Claude route with that key.
+  const claudeRoute = Boolean(profile) || PROVIDER_OF[model] === ANTHROPIC_PROVIDER;
+  const apiKey = PROVIDER_OF[model] === OPENAI_PROVIDER || profile ? required(env, 'OPENAI_API_KEY') : undefined;
   const judgeKey = required(env, 'ANTHROPIC_API_KEY');
   const judgeModel = required(env, 'WALDO_EVAL_JUDGE_MODEL');
   assertIndependentJudge(model, judgeModel);
@@ -131,10 +126,11 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
     ...(embeddings ? { embeddings: () => embeddings } : {}),
     // No client retries: every attempt is one counted call. The profile adds the second provider the owner route falls back to.
     gateway: () => {
-      const openai = new OpenAIResponsesAdapter({ client: new OpenAI({ apiKey, maxRetries: 0, timeout: 60_000 }) });
-      return profile ? routedGateway({ [OPENAI_PROVIDER]: openai, [ANTHROPIC_PROVIDER]: new AnthropicMessagesAdapter({ apiKey: judgeKey, timeoutMs: 60_000 }) }) : openai;
+      const openai = apiKey ? new OpenAIResponsesAdapter({ client: new OpenAI({ apiKey, maxRetries: 0, timeout: 60_000 }) }) : undefined;
+      if (!claudeRoute) return openai!;
+      return routedGateway({ ...(openai ? { [OPENAI_PROVIDER]: openai } : {}), [ANTHROPIC_PROVIDER]: new AnthropicMessagesAdapter({ apiKey: judgeKey, timeoutMs: 60_000 }) });
     },
-    ...(profile ? { fallbackKey: judgeKey } : {}),
+    ...(claudeRoute ? { fallbackKey: judgeKey } : {}),
     judge: liveJudge({ apiKey: judgeKey, model: judgeModel, budget }, judgeMode),
     voiceJudge: liveVoiceJudge({ apiKey: judgeKey, model: judgeModel, budget }, judgeMode),
   };

@@ -5,6 +5,7 @@ import { computeAdmission } from '../delivery-gate/gate';
 import type { DeliveryGateStore } from '../delivery-gate/store';
 import type { FormZone, LoadZone, RecoveryZone } from '../../../contracts/src/health/crs';
 import { rowFreshness } from '../channels/health-context';
+import { toRowZone } from '../../../contracts/src/health/zone-bridge';
 import { isQuiet, type Proactivity } from '../channels/loops';
 import { localIso, localToEpoch } from '../channels/reminders';
 import { nextDailyLocalOccurrence } from '../scheduler/multiplexer';
@@ -262,20 +263,30 @@ export const healthCardBudget = (store: DeliveryGateStore, owner: string, timezo
   };
 };
 
-// The words this run put in front of the model about the owner's health. Calendar fields go to Google, where guests can
-// read them (ADR-0081: no health reason reaches a calendar), so none of these may appear in one.
-// Without a view (nothing shared, or no row today) only the subjects themselves are held back.
-const HEALTH_SUBJECTS = ['recovery', 'form', 'load', 'health', 'sleep', 'hrv', 'readiness', 'strain'];
+// The owner's private body labels this run put in front of the model: each score with its zone, as a phrase ("recovery
+// compromised"), and each signal outside the owner's usual range, by its subject and as the run named it. Calendar fields go to Google, where guests can
+// read them (ADR-0081: no health reason reaches a calendar), so none of these may appear in one. A health word alone is not
+// one: "Light lunch", "Fill in form" and "Load the van" name nothing about the owner's body. The model writes the title, told
+// to keep health out of it; this check and the stated-reading fence (numericHealthIn) are the backstop.
 export const healthWordsOf = (view: HealthTriggerView | null): readonly string[] => {
-  if (view === null) return HEALTH_SUBJECTS;
-  const zones = [view.now, ...(view.before ? [view.before.zones] : [])].flatMap((z): (string | null)[] => [z.recovery, z.form, z.load]).filter((word): word is string => word !== null);
-  // A driver's subject names a signal of the owner's health, so it stays out of what reaches Google as well.
-  const subjects = DRIVER_SUBJECTS.filter(subject => view.drivers.some(phrase => phrase.startsWith(subject)));
-  return [...new Set([...zones, ...HEALTH_SUBJECTS, ...subjects])];
+  if (view === null) return [];
+  const zones = [view.now, ...(view.before ? [view.before.zones] : [])];
+  // Each zone by the view's word ("recovery compromised") and the stored row's ("low recovery"), Weight by both its names.
+  const phrases = (names: readonly string[], zone: string) => names.flatMap(name => [`${name} ${zone}`, `${zone} ${name}`]);
+  const labels = zones.flatMap(z => [
+    ...(z.recovery === null ? [] : [...phrases(['recovery'], z.recovery), ...phrases(['recovery'], toRowZone('recovery', z.recovery))]),
+    ...(z.form === null ? [] : [...phrases(['form'], z.form), ...phrases(['form'], toRowZone('form', z.form))]),
+    ...(z.load === null ? [] : phrases(['load', 'weight'], z.load)),
+  ]);
+  // A signal outside the owner's usual range is named by its subject ("wrist temperature") in the run's own words.
+  const signals = DRIVER_SUBJECTS.filter(subject => view.drivers.some(phrase => phrase.startsWith(subject)));
+  return [...new Set([...labels, ...signals, ...view.drivers])];
 };
-const mentions = (text: string, words: readonly string[]): boolean => {
-  const lower = text.toLowerCase();
-  return words.some(word => new RegExp(`(^|[^a-z])${word.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`).test(lower));
+// Compared as words: case, punctuation and spacing do not matter ("Recovery: low" names "recovery low").
+const words = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+const mentions = (text: string, labels: readonly string[]): boolean => {
+  const field = words(text);
+  return labels.some(label => words(label).trim() !== '' && field.includes(words(label)));
 };
 
 const zoneLine = (zones: Zones): string =>
@@ -467,11 +478,11 @@ export const parseHealthDecision = (raw: string, items: readonly ComingItem[], n
   return value.action === 'move' ? propose({ action: 'move', event_id: item.id, ...rename, ...span(), reason, ...notify, ...block }) : propose({ action: 'cancel', event_id: item.id, reason, ...notify, ...block });
 };
 
-// The calendar fields that reach Google carry no health word from this run. Egress is a hard boundary, so a hit refuses
-// the whole proposal rather than editing it. On a move the title only names the event as it is now, on the card; Google
+// The calendar fields that reach Google carry no stated reading and no private body label from this run. Egress is a hard
+// boundary, so a hit refuses the whole proposal rather than editing it. On a move the title only names the event as it is now, on the card; Google
 // receives the new name, rename_to. Guest addresses reach Google, and each guest's inbox, too.
-export const calendarEgressClear = (args: Pick<ProposeCalendarChangeArgs, 'title' | 'description' | 'location' | 'rename_to'> & Partial<Pick<ProposeCalendarChangeArgs, 'action' | 'attendees'>>, words: readonly string[]): boolean =>
-  ![args.action === 'move' ? undefined : args.title, args.description, args.location, args.rename_to, ...(args.attendees ?? [])].some(field => typeof field === 'string' && mentions(field, words));
+export const calendarEgressClear = (args: Pick<ProposeCalendarChangeArgs, 'title' | 'description' | 'location' | 'rename_to'> & Partial<Pick<ProposeCalendarChangeArgs, 'action' | 'attendees'>>, labels: readonly string[]): boolean =>
+  ![args.action === 'move' ? undefined : args.title, args.description, args.location, args.rename_to, ...(args.attendees ?? [])].some(field => typeof field === 'string' && (numericHealthIn(field) || mentions(field, labels)));
 
 // The same boundary for a scheduled run that reads the owner's health and may propose calendar changes (the planning Brief):
 // a run opens its slot by trace before its turn and closes it after. Each proposal in an open run is checked against the

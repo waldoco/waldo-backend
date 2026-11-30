@@ -71,3 +71,22 @@ Cut 1 alone takes the estimate to about 300 lines per owner per day, and the tra
 ## Applied in this commit
 
 `output/live-sync.ts`: a clean silent push and an owner with no devices no longer log. Partial sends, refusals, send failures, unreadable receipts, retired tokens, the daily cap and missing configuration still log. `delivery-gate/**` writes no logs.
+
+## HEY-291 decision (30 November, evening)
+
+The ledger line (CO-04) says "cut two housekeeping lines, about a third of 42,500 events a week" but names neither line, and stored staging logs cannot be read from here. Design's rule:
+- Cut, or fold into the trace, any line that fires when nothing happened.
+- Keep every line that records a decision, an outcome, an effect or a failure.
+
+Applying the rule across the runtime source at `17768ac2d`:
+
+| Line | Fires | Per owner per week | Decision |
+|---|---|---|---|
+| `alarm` `nothing_due` (`channels/owner-do.ts` ~3801; logs only with `ONE_LOOP` off, as staging runs today) | every idle alarm pass, about every 30 minutes | about 336 | **Cut.** The alarm heartbeat key and the Cron sweeper's central beat already record that the pass ran. The cut goes to B (hot file). |
+| `app_sync_push` on a clean send or no devices | each silent push | up to about 72 at the new 20-minute interval | Already cut to failures and partial sends in `1e1cdff3f`. |
+| `whoop` `idle` | none: an idle WHOOP pass returns before `finish` logs | 0 | Nothing to cut. |
+| `alarm_sweep`, `agent_mail_rule_sweep`, retention and Photon lines | once a day per Worker, not per owner | about 7 each, Worker-wide | Kept: each records an outcome. |
+| `health_series`, `health_scores` | when a read is truncated, or work is done | small | Kept: these record work. |
+| `composer_phase` | per run | per run | Kept: not housekeeping (folding it into `run_end` stays proposal 2 above). |
+
+[inference] The two lines in the ledger were most likely `alarm nothing_due` and the clean `app_sync_push`. At 48 and 48 a day, that is about 670 per owner per week. Over the roughly 20 owners on staging that week, it is about 13,000, close to a third of 42,500. Both are now cut, one here and one by B.

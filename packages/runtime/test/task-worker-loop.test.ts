@@ -228,12 +228,6 @@ describe('the production task model step', () => {
     const open = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
     await taskModel({ openaiApiKey: 'fixture-openai' }, open.gateway)(deep);
     expect(open.models()).toEqual([OPENAI_GPT_6_1_TERRA_MODEL]);
-    const capped = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
-    await taskModel({ openaiApiKey: 'fixture-openai' }, capped.gateway)({ ...deep, claim: { ...deep.claim, spend: { spentUsd: 26, ceilingUsd: 25 } } });
-    expect(capped.models()).toEqual([OPENAI_GPT_6_LUNA_MODEL]);
-    const under = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
-    await taskModel({ openaiApiKey: 'fixture-openai' }, under.gateway)({ ...deep, claim: { ...deep.claim, spend: { spentUsd: 3, ceilingUsd: 25 } } });
-    expect(under.models()).toEqual([OPENAI_GPT_6_1_TERRA_MODEL]);
   });
 
   // Reasoning tokens count against the output cap: a deep task on the chat model needs room for them, a standard task on the auxiliary model keeps its route cap.
@@ -249,18 +243,22 @@ describe('the production task model step', () => {
   });
 
   // A deep brief (the weekly review, the memory passes, the constellation join, health intake) asks for planning effort on
-  // the chat model; a call that falls to the auxiliary model, as past the spend ceiling, keeps that model's own effort.
-  it('a deep task plans at PLANNING_EFFORT on the chat model, and its clamped call keeps the auxiliary model\'s effort', async () => {
+  // the chat model; a call that falls over to another provider's model keeps that model's own effort.
+  it('a deep task plans at PLANNING_EFFORT on the chat model, and a call that falls over keeps its model\'s own effort', async () => {
     const deep = { ...input, claim: { ...claim, brief: { ...brief, effort: 'deep' as const } } };
-    const efforts = async (spend?: { spentUsd: number; ceilingUsd: number }) => {
-      const { gateway } = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
+    const efforts = async (providers: Parameters<typeof faultInjectedProviders>[0]) => {
+      const { gateway } = faultInjectedProviders(providers);
       const sent: Array<string | undefined> = [];
       const spy: Parameters<typeof taskModel>[1] = { complete: request => { sent.push(`${request.request.model}:${request.request.reasoning_effort}`); return gateway.complete(request); } };
-      await taskModel({ openaiApiKey: 'fixture-openai' }, spy)(spend ? { ...deep, claim: { ...deep.claim, spend } } : deep);
+      await taskModel({ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic', primary: 'openai' }, spy)(deep);
       return sent;
     };
-    expect(await efforts()).toEqual([`${OPENAI_GPT_6_1_TERRA_MODEL}:${PLANNING_EFFORT}`]);
-    expect(await efforts({ spentUsd: 26, ceilingUsd: 25 })).toEqual([`${OPENAI_GPT_6_LUNA_MODEL}:${MODEL_REASONING[OPENAI_GPT_6_LUNA_MODEL]!.effort}`]);
+    expect(await efforts({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] })).toEqual([`${OPENAI_GPT_6_1_TERRA_MODEL}:${PLANNING_EFFORT}`]);
+    const fellOver = await efforts({ [OPENAI_PROVIDER]: [{ fault: 'server_error', status: 503 }], [ANTHROPIC_PROVIDER]: [{ text: 'Read it.' }] });
+    expect(fellOver[0]).toBe(`${OPENAI_GPT_6_1_TERRA_MODEL}:${PLANNING_EFFORT}`);
+    const [model, effort] = fellOver.at(-1)!.split(':');
+    expect(model).not.toBe(OPENAI_GPT_6_1_TERRA_MODEL);
+    expect(effort).toBe(String(MODEL_REASONING[model as keyof typeof MODEL_REASONING]?.effort));
   });
 
   it('with Claude chosen, a deep task runs on Sonnet and a standard one on Haiku, each with its own effort and output room', async () => {

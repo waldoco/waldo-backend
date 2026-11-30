@@ -19,7 +19,6 @@ describe('the owner confirming a claim', () => {
     await withStore((store) => {
       store.add({ kind: 'preference', text: 'Prefers aisle seats on short flights', source: 'inferred', evidence: 'booked aisle twice', origin: 'agent' }, AT);
       const [row] = store.claims();
-      expect(store.pin(row!.id, 'profile', 1)).toBe(false);
       expect(store.ownerGround(row!.id, '2026-10-24T09:00:00Z', 'owner, console')).toBe(true);
       expect(store.claims()[0]).toMatchObject({ origin: 'owner', verification_status: 'owner-grounded', source: 'confirmed', source_ref: 'owner, console' });
       expect(store.claims()[0]!.evidence).toBe('booked aisle twice | confirmed: owner, console');

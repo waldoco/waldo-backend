@@ -88,12 +88,13 @@ const shared = {
   missing_pillars: { recovery: 'stale_inputs', form: 'stale_inputs', load: 'calendar_demand_unavailable', sleep_debt: 'missing_sleep' },
   inventory: EVERY_KIND.map(signal => ({ signal, grain: HEALTH_SIGNAL_GRAINS[0], newest: 'today', regularity: 'nearly_every_day', freshness: 'fresh', sources: [...SOURCES] })),
 };
-const common = { ...shared, trend: 'steady', freshness: 'fresh', confidence_band: 'high', as_of_day: 'yesterday' };
+const common = { ...shared, trend: 'steady', freshness: 'fresh', confidence_band: 'medium', confidence_reasons: ['daytime_heart_not_measured', 'baseline_still_forming'], as_of_day: 'yesterday' };
 const LARGEST = {
   form: formHealthViewSchema.parse({ ...common, algorithm_version: 'form.v9', form_zone: 'steady', missing_components: crsPillarSchema.options }),
   recovery: recoveryHealthViewSchema.parse({ ...common, algorithm_version: 'recovery.v5', recovery_zone: 'solid', missing_components: recoveryComponentSchema.options }),
   partial: partialHealthViewSchema.parse({ ...shared, availability: 'partial', freshness: 'stale', as_of_day: 'yesterday', sources: [...SOURCES],
-    present: ['last_night_sleep', 'recent_sleep', 'calendar', 'activity', 'workouts'], load_zone: 'moderate', no_score_row: true }),
+    present: ['last_night_sleep', 'recent_sleep', 'calendar', 'activity', 'workouts'], load_zone: 'moderate', no_score_row: true,
+    told_form: { form_zone: 'steady', algorithm_version: 'form.v11', confidence_band: 'low' } }),
 };
 
 describe('the system prompt takes the largest health view the schemas admit', () => {

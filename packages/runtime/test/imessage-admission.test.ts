@@ -1,3 +1,4 @@
+import { LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
 import { expect, it, vi } from 'vitest';
 import { iMessageEventSchema } from '@waldo/contracts';
 import { admitIMessageOwnerTurn, type IMessageAdmissionGrant } from '../src/channels/imessage/admission';
@@ -136,7 +137,7 @@ it('tickets are one-use and bound to owner/presence/account/chat/source/revision
 it('excess source arrays fail before directory/media work and never truncate', async () => {
   const f = await mediaFixture();
   const issue = vi.spyOn(f.media.store, 'issue');
-  await expect(admitIMessageOwnerTurn({ ...f.event, attachments: Array.from({ length: 5 }, () => f.file) }, f, f.admitted)).rejects.toThrow('excess');
+  await expect(admitIMessageOwnerTurn({ ...f.event, attachments: Array.from({ length: LLM_ATTACHMENTS_MAX + 1 }, () => f.file) }, f, f.admitted)).rejects.toThrow('excess');
   expect(f.directory.byPresence).not.toHaveBeenCalled(); expect(issue).not.toHaveBeenCalled(); expect(f.admitted).not.toHaveBeenCalled();
 });
 it('a content adapter cannot swap bytes or disguise native audio as an image', async () => {

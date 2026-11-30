@@ -1,17 +1,21 @@
 import { z } from 'zod';
+import { appFindingCategoryV1Schema } from '../app/onboarding';
 
 // An inbox fact says that something happened, never what to do about it. Code writes facts; the model judges them.
 // Facts are pointers: a mail fact holds the sender, subject and first lines, the body is read by tool. A health fact says
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
 const id = z.string().min(1).max(256).regex(/^[^\0\r\n]+$/);
 const instant = z.number().int().nonnegative();
 
+// Mail to the owner's Waldo address (label WALDO_INBOUND) is a pointer: the From address, the time and thread_id
+// "inbound:<row>", with an empty subject and first lines. Its bytes stay in the owner's agent-mail store only until the loop
+// reads them with read_thread, at most 24 hours (docs/channels/agent-mail/PRIVACY_NOTICE_V3_DRAFT.md).
 const mail = z.object({
   kind: z.literal('mail'),
   account: z.string().min(3).max(320),
@@ -73,7 +77,8 @@ const healthLanded = z.object({
 const device = z.object({
   kind: z.literal('device'),
   device_id: id,
-  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed']),
+  // owner_woke: the owner's night ended (from their sleep readings); no time, duration or reading rides in it.
+  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed', 'owner_woke']),
   detail: text(200).optional(),
 }).strict();
 
@@ -81,7 +86,7 @@ const appOpen = z.object({ kind: z.literal('app_open'), device_id: id, screen: t
 
 // From the phone's address book or Google contacts; seeds the People map as evidence the brain weighs, never authority.
 const contact = z.object({
-  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200),
+  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200), label: text(100).optional(),
   emails: z.array(z.string().max(320)).max(10).optional(), phones: z.array(z.string().max(32)).max(10).optional(), organisation: text(200).optional(),
 }).strict();
 
@@ -120,7 +125,16 @@ const task = z.object({ kind: z.literal('task'), job_id: id, state: z.enum(['fin
 // judges whether and how to tell them; code checked only that it is live for them and that they want feature news.
 const announcement = z.object({ kind: z.literal('announcement'), announcement_id: id, title: text(120), why: text(1000) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task, announcement]);
+// A connected-app call the owner approved ran: what the server returned, whole, as outside content for the next run to read.
+// The bound is the store's row size, not a cut of what the model reads.
+const approvedCall = z.object({ kind: z.literal('approved_call'), approval_id: id, server: text(200), tool: text(200), state: z.enum(['done', 'failed']),
+  result: text(1_000_000) }).strict();
+
+// The owner's look-up recorded a finding about them from the public web: which one and its category, never its words or page,
+// so nothing here outlives the finding. The run reads it with list_owner_findings, whose answer is outside content.
+const finding = z.object({ kind: z.literal('finding'), finding_id: id, category: appFindingCategoryV1Schema }).strict();
+
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -147,4 +161,6 @@ export const inboxDedupeKey = {
   onboarding: (source: string, step: string) => `onboarding:${source}:${step}`,
   timer: (timerId: string, dueAt: number) => `timer:${timerId}:${dueAt}`,
   task: (jobId: string, state: string) => `task:${jobId}:${state}`,
+  approvedCall: (approvalId: string) => `approved_call:${approvalId}`,
+  finding: (findingId: string) => `finding:${findingId}`,
 } as const;

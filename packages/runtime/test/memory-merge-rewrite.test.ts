@@ -132,20 +132,18 @@ describe('merge and rewrite', () => {
       expect(live(store)).toEqual(['I lift on Fridays', 'Runs on Tuesdays']);
     });
   });
-  it('does nothing on a store that does not recall outside notes, or in a pass that may not pin', async () => {
+  it('does nothing in a pass that may not pin', async () => {
     await withStore('off', (store) => {
       const a = owned(store, 'I run on Tuesdays', 'app-1'), b = owned(store, 'Tuesday is my run day', 'app-2');
       const merge = { merge: [{ ids: [a, b], kind: 'routine', text: 'Runs on Tuesdays' }] };
-      nightly(store, merge);
       applyClaimOps(withOutsideNotes(store), ops(merge), LATER, 'owner, day of t', undefined, { owner: '' }, false);
       expect(live(store)).toEqual(['I run on Tuesdays', 'Tuesday is my run day']);
     });
   });
-  it('the schema carries both operations, and only a store that recalls outside notes is told about them', async () => {
+  it('the schema carries both operations, and the nightly pass is told about them on any store', async () => {
     await withStore('told', (store) => {
       expect(CLAIM_OPS_SCHEMA.required).toEqual(expect.arrayContaining(['merge', 'rewrite']));
-      expect(nightlyInput(store, 'day')).not.toContain('merge');
-      expect(nightlyInput(withOutsideNotes(store), 'day')).toContain('merge replaces claims');
+      expect(nightlyInput(store, 'day')).toContain('merge replaces claims');
     });
   });
   it('an owner\'s own entry is never merged or rewritten by the nightly tidy: the owner lock holds in the store', async () => {

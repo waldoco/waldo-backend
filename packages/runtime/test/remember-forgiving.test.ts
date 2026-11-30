@@ -71,10 +71,10 @@ describe('with OWNER_CLOSES_MAIL_ITEMS, a stated claim whose quote is inexact is
     });
   });
 
-  it('keeps a turn that read outside content on the outside rules: an inexact quote is refused there', async () => {
+  it('keeps a turn that read outside content on the outside rules: an inexact quote is kept only as a note learned from outside content', async () => {
     await withMemory(true, async (call, store) => {
-      expect(await call({ kind: 'event', text: 'The interview is over', evidence_quote: 'owner said it was over' }, true)).toMatchObject({ ok: false, error: expect.stringContaining('not grounded') });
-      expect(store.claims()).toEqual([]);
+      expect(await call({ kind: 'event', text: 'The interview is over', evidence_quote: 'owner said it was over' }, true)).toMatchObject({ ok: true, data: { status: 'stored', source: 'outside' } });
+      expect(store.claims()).toMatchObject([{ text: 'The interview is over', origin: 'untrusted', source: 'inferred' }]);
     });
   });
 

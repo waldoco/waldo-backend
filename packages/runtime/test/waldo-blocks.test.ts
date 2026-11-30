@@ -6,8 +6,6 @@ import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
 import { appCaller } from '../src/channels/surfaces/app';
 import { blockOutcomes, blocksSection, noteOwnerEditsOfFacts, waldoBlocks } from '../src/channels/waldo-blocks';
 import type { GoogleClient } from '../src/connectors/google';
-import { BLOCK_LIFECYCLE_INSTRUCTION, CAPACITY_CALIBRATION_INSTRUCTION, CLOSE_CALIBRATION_INSTRUCTION } from '../src/prompt/day-shaping';
-import { capacityInput } from '../src/prompt/capacity';
 
 // Waldo's own blocks: placed with the owner's approval, read back from the ledger, looked after, and the owner's once they
 // change one. Synthetic times, titles and ids.
@@ -128,22 +126,4 @@ describe('learning from blocks and offers', () => {
     ]);
     expect(outcomes).not.toMatch(/deck|Inbox|memo/);
   }));
-
-  it('the nightly capacity pass reads the outcomes and how to calibrate only when given them', () => {
-    const base = { now: '2026-11-09 22:00', note: null, health: null, withdrawn: false, calendar: '- Mon lived: 3 meetings' };
-    expect(capacityInput(base)).not.toContain(CAPACITY_CALIBRATION_INSTRUCTION);
-    const fed = capacityInput({ ...base, blocks: '- block for deep work, Mon: they approved it' });
-    expect(fed).toContain(CAPACITY_CALIBRATION_INSTRUCTION);
-    expect(fed).toContain('<block_outcomes>\n- block for deep work, Mon: they approved it\n</block_outcomes>');
-    expect(CAPACITY_CALIBRATION_INSTRUCTION).toMatch(/planning fallacy/);
-    expect(CAPACITY_CALIBRATION_INSTRUCTION).toMatch(/One decline is not a pattern/);
-  });
-
-  it('the lifecycle and Close lines say move not delete, leave the owner\'s alone, and ask rarely', () => {
-    expect(BLOCK_LIFECYCLE_INSTRUCTION).toMatch(/offer to move the block .* never to delete it/);
-    expect(BLOCK_LIFECYCLE_INSTRUCTION).toMatch(/leave it alone/);
-    expect(BLOCK_LIFECYCLE_INSTRUCTION).toMatch(/offer to cancel it/);
-    expect(CLOSE_CALIBRATION_INSTRUCTION).toMatch(/not every evening/);
-    expect(CLOSE_CALIBRATION_INSTRUCTION).toMatch(/never a hidden score/);
-  });
 });

@@ -12,7 +12,7 @@ describe('import from other agents: tool arguments', () => {
     expect(readImportArgsSchema.safeParse(file).success).toBe(true);
     expect(readImportArgsSchema.safeParse({ ...file, source: 'claude', conversation_ids: ['a', 'b'], cursor: 40 }).success).toBe(true);
     for (const bad of [
-      { ...file, source: 'gemini' }, { ...file, source: 'owner' }, { ...file, revision: 0 }, { ...file, file_id: '' },
+      { ...file, source: 'copilot' }, { ...file, source: 'owner' }, { ...file, revision: 0 }, { ...file, file_id: '' },
       { ...file, conversation_ids: [] }, { ...file, conversation_ids: Array.from({ length: 11 }, (_, i) => `c${i}`) }, { ...file, cursor: -1 }, { ...file, path: 'x' },
     ]) expect(readImportArgsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });
@@ -32,7 +32,7 @@ describe('import from other agents: tool arguments', () => {
 
   it('forgets one import source as a forget selector of its own', () => {
     expect(forgetMemoryArgsSchema.safeParse({ import_source: 'claude', scope_note: 'everything from my Claude export' }).success).toBe(true);
-    expect(forgetMemoryArgsSchema.safeParse({ import_source: 'gemini', scope_note: 'n' }).success).toBe(false);
+    expect(forgetMemoryArgsSchema.safeParse({ import_source: 'copilot', scope_note: 'n' }).success).toBe(false);
   });
 
   it('is offered to the owner\'s own chat turn only, loaded on demand, and never as an outbound or privileged action', () => {

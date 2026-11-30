@@ -139,6 +139,11 @@ const expectedMigrations = [
   '20261129150000_health_aggregate.sql',
   '20261129160000_health_log_consent.sql',
   '20261130010000_waldo_cache_run_kind.sql',
+  '20261130020000_force_rls_rebuild_tables.sql',
+  '20261201010000_health_aggregate_month.sql',
+  '20261201020000_health_inventory_history.sql',
+  '20261201030000_health_feel_tap.sql',
+  '20261201040000_health_app_consent.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);

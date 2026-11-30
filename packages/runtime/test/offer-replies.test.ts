@@ -5,7 +5,6 @@ import { appTranscriptPage } from '../src/channels/app-api';
 import { appCaller, appQuickRepliesPart, type AppSend } from '../src/channels/surfaces/app';
 import { APP_REPLIES } from '../src/channels/delivery-routes';
 import { FORGOTTEN } from '../src/memory/claims';
-import { DAY_CARDS, PLANNING_BRIEF_INSTRUCTION, dayCardPrompt } from '../src/prompt/day-cards';
 import { cardReplyBook, offerRepliesHandler } from '../src/tools/live/offer-replies';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 
@@ -71,22 +70,5 @@ describe('the answers on the app row', () => {
     await call('sendMessage', { chat_id: 1, text: 'Brief' });
     await call('sendMessage', { chat_id: 1, text: 'Brief', [APP_REPLIES]: [] });
     expect(sends).toEqual([{ nowOnly: false, replies: ['Deck', 'Gym first'] }, { nowOnly: false }, { nowOnly: false }]);
-  });
-});
-
-describe('the planning Brief prompt', () => {
-  const context = { calendar: 'No events.', ledger: '', today: '', updates: '' };
-  it('changes only the Brief, and only its instruction and body rule', () => {
-    for (const card of DAY_CARDS) {
-      const off = dayCardPrompt(card, '2026-11-03T08:00', context), on = dayCardPrompt(card, '2026-11-03T08:00', context, true);
-      if (card.id !== 'card:brief') { expect(on).toBe(off); continue; }
-      expect(on).not.toBe(off);
-      expect(on).toContain(PLANNING_BRIEF_INSTRUCTION);
-      expect(on).not.toContain(card.instruction);
-      expect(off).toContain(card.instruction);
-      // The data sections and the format line are the same on both.
-      expect(on.split('\n\n').slice(0, 4)).toEqual(off.split('\n\n').slice(0, 4));
-      expect(on.split('\n\n').at(-1)).toBe(off.split('\n\n').at(-1));
-    }
   });
 });

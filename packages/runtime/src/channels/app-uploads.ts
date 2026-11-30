@@ -59,6 +59,14 @@ export const takeAppUpload = async (txn: DurableObjectTransaction, id: string, o
   return { id: meta.id, kind: meta.kind, mime: meta.mime, name: meta.name, bytes: meta.bytes };
 };
 
+// An upload still waiting for this owner, as a route that takes it whole (not a message) reads it: staged under this owner's
+// name, not taken by a message, and not past its expiry.
+export const waitingAppUpload = (kv: SyncKv, id: string, owner: string, now: number): AppUploadRef | null => {
+  const meta = kv.get<Meta>(META + id);
+  if (!meta || meta.owner !== owner || meta.takenBy !== undefined || meta.expiresAt === null || meta.expiresAt <= now) return null;
+  return { id: meta.id, kind: meta.kind, mime: meta.mime, name: meta.name, bytes: meta.bytes };
+};
+
 export const readAppUpload = (kv: SyncKv, id: string): Uint8Array => {
   const meta = kv.get<Meta>(META + id);
   if (!meta) throw new Error('app upload is gone');
