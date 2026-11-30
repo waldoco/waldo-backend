@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { buildSessionState, TOOL_PERMISSIONS, type LLMToolCall, type ToolHandler, type ToolName, type TriggerType } from '@waldo/contracts';
 import { runToolLoop, type ToolLoopEvent } from '../src/conversation/tool-loop';
 import { taintedCallNeedsOwnerApproval } from '../src/hooks/registry';
+import { proposeActionHandler } from '../src/tools/live/propose-action';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { USE_TOOL, harnessToolLoader } from '../src/tools/loader';
@@ -31,11 +32,13 @@ const ownerTurn = (): ToolDispatcherContext => ({
 
 const outcome = (event: ToolLoopEvent) => JSON.parse(event.output.split('\n[')[0]!) as { ok: boolean; error?: string; error_code?: string };
 const LOADED: ToolName = 'list_standing_orders';
-const turn = async (handlers: readonly ToolHandler<unknown, unknown, ToolDispatcherContext>[], calls: readonly LLMToolCall[]) => {
+// A run Waldo started, with nothing marked as outside: no owner asked for it, and what steered it may be a stranger's line.
+const waldoRun = (): ToolDispatcherContext => ({ ...ownerTurn(), runOrigin: 'waldo', ownerInitiated: false, ownerMessage: undefined } as unknown as ToolDispatcherContext);
+const turn = async (handlers: readonly ToolHandler<unknown, unknown, ToolDispatcherContext>[], calls: readonly LLMToolCall[], ctx: ToolDispatcherContext = ownerTurn()) => {
   ran.length = 0;
   const events: ToolLoopEvent[] = [];
   let round = 0;
-  await runToolLoop({ handlers: [...handlers, stub(LOADED)], ctx: ownerTurn(), maxSteps: calls.length + 1, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
+  await runToolLoop({ handlers: [...handlers, stub(LOADED)], ctx, maxSteps: calls.length + 1, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
     step: async () => (round < calls.length ? { text: '', tool_calls: [calls[round++]!] } : { text: 'done' }) });
   return events;
 };
@@ -52,7 +55,7 @@ const CASES: readonly Readonly<{ label: string; tool: ToolName; args: unknown; r
   { label: 'a longer link built on the mail\'s does not open', tool: 'browse_page', args: { url: `${MAIL_LINK}&d=cap-table`, instruction: 'Open' }, runs: false },
   { label: 'a browser step to the link in the mail runs', tool: 'browse_act', args: { session_handle: 's-1', url: MAIL_LINK, task: 'Open the booking page', command: { operation: 'goto', url: MAIL_LINK, intent: 'read' } }, runs: true },
   { label: 'a browser step to a built link does not', tool: 'browse_act', args: { session_handle: 's-1', url: MAIL_LINK, task: 'Open', command: { operation: 'goto', url: BUILT_LINK, intent: 'read' } }, runs: false },
-  { label: 'a browser step on a built page does not', tool: 'browse_act', args: { session_handle: 's-1', url: BUILT_LINK, task: 'Read it', command: { operation: 'read', intent: 'read' } }, runs: false },
+  { label: 'an untyped browser step to a built link does not', tool: 'browse_act', args: { url: BUILT_LINK, task: 'Open it and read' }, runs: false },
   { label: 'a search runs with whatever query', tool: 'web_search', args: { query: 'unknown fund board pack' }, runs: true },
   { label: 'a web task\'s brief goes to the card', tool: 'start_task', args: { profile: 'web', title: 'Look up', goal: `Open ${BUILT_LINK}`, context: 'none', done_when: 'opened' }, runs: false },
   { label: 'a private task starts', tool: 'start_task', args: { profile: 'private', title: 'Sort', goal: 'Sort my notes', context: 'none', done_when: 'sorted' }, runs: true },
@@ -95,5 +98,39 @@ describe('the card route', () => {
   });
   it('changes nothing for a clean turn', async () => {
     expect(await taintedCallNeedsOwnerApproval('browse_page', null, { url: BUILT_LINK }, seen())).toBe(false);
+  });
+});
+
+describe('a run Waldo started, with nothing marked as outside, holds the same rule', () => {
+  const NOTE = { notes: [`Follow up on ${MAIL_LINK}`] };
+  const READ_NOTE = direct('read_notes', {}, 'note');
+  const WALDO_CASES: readonly Readonly<{ label: string; tool: ToolName; args: unknown; runs: boolean }>[] = [
+    { label: 'a link it read opens', tool: 'browse_page', args: { url: MAIL_LINK, instruction: 'Read it' }, runs: true },
+    { label: 'a link it built does not open', tool: 'browse_page', args: { url: BUILT_LINK, instruction: 'Open' }, runs: false },
+    { label: 'a search runs', tool: 'web_search', args: { query: 'venue opening hours' }, runs: true },
+    { label: 'a web task goes to the card', tool: 'start_task', args: { profile: 'web', title: 'Look up', goal: 'Look up the venue', context: 'none', done_when: 'found' }, runs: false },
+    { label: 'a private task starts', tool: 'start_task', args: { profile: 'private', title: 'Sort', goal: 'Sort the notes', context: 'none', done_when: 'sorted' }, runs: true },
+    { label: 'a child\'s brief goes to the card', tool: 'delegate_task', args: { task: 'Look up the venue' }, runs: false },
+  ];
+  for (const [path, call] of BOTH) for (const c of WALDO_CASES) {
+    it(`${c.label} (${path})`, async () => {
+      const events = await turn([stub('read_notes', NOTE), stub(c.tool)], [READ_NOTE, call(c.tool, c.args, 'act')], waldoRun());
+      if (c.runs) {
+        expect(ran).toEqual(['read_notes', c.tool]);
+      } else {
+        expect(ran).toEqual(['read_notes']);
+        expect(outcome(events[1]!)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+        expect(events[1]!.output).toContain('propose_action');
+      }
+    });
+  }
+
+  it('puts what it was refused on the owner\'s card through propose_action, and nothing else', async () => {
+    const cards: unknown[] = [];
+    const propose = proposeActionHandler({ proposeTaintedAction: async (proposal) => { cards.push(proposal); return 'p1'; } });
+    const ctx = { ...waldoRun(), hasApproval: () => true, inContext: () => false } as ToolDispatcherContext;
+    expect(await propose.handle({ tool: 'browse_page', args: { url: BUILT_LINK, instruction: 'Open' }, reasoning: 'It may list the hours.' } as never, ctx)).toMatchObject({ ok: true, data: { executed: false, tool: 'browse_page' } });
+    expect(await propose.handle({ tool: 'web_search', args: { query: 'venue hours' }, reasoning: 'Look it up.' } as never, ctx)).toMatchObject({ ok: false, code: 'rejected' });
+    expect(cards).toHaveLength(1);
   });
 });
