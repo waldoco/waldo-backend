@@ -85,10 +85,18 @@ describe('told-today record', () => {
     expect(toldFromSettled({ ...base, status: 'blocked', failure: 'provider_failed', arrived: [true, false, true], deliveredParts: 3,
       providerMessageIds: ['im.1', 'im.2', 'im.3'] } as FinalRecord, 'imessage'))
       .toEqual({ id: 'outbox:r2', at: T0, surface: 'imessage', kind: 'said', text: 'one\nthree', providerIds: ['im.1', 'im.3'], reason: PARTLY_SENT });
-    // WhatsApp reports no arrival: the parts it took count, and the refused tail does not.
-    expect(toldFromSettled({ ...base, status: 'quarantined', deliveredParts: 1, providerMessageIds: ['wamid.1'] } as FinalRecord, 'whatsapp'))
+    // WhatsApp reports arrival too: a part Meta took and then failed (131042) never reached the owner, so a message Meta
+    // failed whole is not told, though every part was taken; one whose first part arrived is told as that part.
+    const whatsapp = { ...base, arrivalBy: T0 + 86_400_000, deliveredParts: 3, providerMessageIds: ['wamid.1', 'wamid.2', 'wamid.3'] };
+    expect(toldFromSettled({ ...whatsapp, status: 'blocked', reason: 'provider_failed', failure: 'whatsapp_payment_required' } as FinalRecord, 'whatsapp')).toBeNull();
+    expect(toldFromSettled({ ...whatsapp, status: 'blocked', reason: 'provider_failed', failure: 'whatsapp_payment_required', arrived: [true, false, false] } as FinalRecord, 'whatsapp'))
       .toEqual({ id: 'outbox:r2', at: T0, surface: 'whatsapp', kind: 'said', text: 'one', providerIds: ['wamid.1'], reason: PARTLY_SENT });
-    expect(toldFromSettled({ ...base, status: 'blocked', deliveredParts: 0 } as FinalRecord, 'whatsapp')).toBeNull();
+    // Telegram delivers a part when it takes it: the parts it took count, and the tail it never took does not.
+    expect(toldFromSettled({ ...base, status: 'quarantined', deliveredParts: 1, messageId: 41 } as FinalRecord, 'telegram'))
+      .toEqual({ id: 'outbox:r2', at: T0, surface: 'telegram', kind: 'said', text: 'one', providerIds: [], reason: PARTLY_SENT });
+    expect(toldFromSettled({ ...base, status: 'blocked', deliveredParts: 0 } as FinalRecord, 'telegram')).toBeNull();
+    // Parts held in a surface's custody did not reach the owner.
+    expect(toldFromSettled({ ...base, status: 'blocked', reason: 'surface_held', deliveredParts: 3 } as FinalRecord, 'whatsapp')).toBeNull();
     expect(toldFromSettled({ ...base, status: 'blocked', arrived: [false, false, false] } as FinalRecord, 'imessage')).toBeNull();
     expect(toldFromSettled({ ...base, status: 'attempting', deliveredParts: 1 } as FinalRecord, 'whatsapp')).toBeNull();
   });
