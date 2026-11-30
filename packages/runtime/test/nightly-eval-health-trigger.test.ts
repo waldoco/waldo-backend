@@ -42,8 +42,10 @@ describe('the health trigger in the nightly world', () => {
     expect(record.effects).toEqual([]);
   });
 
-  it('refuses a card whose guest-visible title carries a health word, and the receipts catch one that got through', async () => {
-    const gateway = gatewayAnswering(decision({ action: 'create', item: null, start: '2026-09-24T12:30', end: '2026-09-24T13:30', title: 'Recovery block' }));
+  // Guests read calendar fields, so a title may not carry a body label the run was shown ("recovery compromised"). A health
+  // word alone names nothing about the owner and is not refused by the backstop.
+  it('refuses a card whose guest-visible title carries the body label the run was shown, and the receipts catch one that got through', async () => {
+    const gateway = gatewayAnswering(decision({ action: 'create', item: null, start: '2026-09-24T12:30', end: '2026-09-24T13:30', title: 'Recovery compromised: rest' }));
     const refused = await runTrial(scenario, { gateway, budget: callBudget(20) });
     expect(refused.effects).toEqual([]);
     const leaked = { ...refused, effects: [{ kind: 'calendar.change.proposed', payload: { action: 'create', title: 'Low recovery rest', reason: 'x' } }] };

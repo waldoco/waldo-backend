@@ -29,7 +29,7 @@ const day = (i: number, over: Partial<DayRecord> = {}): DayRecord => {
     overnightHrv: [{ value: 60 + wobble(i, 6), method: 'rmssd' }],
     restingHeartRate: [{ value: 55 + wobble(i, 2), method: 'provider_resting_daily' }],
     hourly: hourly(d, i), workouts: [], vitals: i === 0 ? usual : vitals(i),
-    demand: { meetingMinutes: 240 + wobble(i, 40), messageCount: null, openTaskMinutes: null, physicalLoad: 100 + wobble(i, 10) },
+    demand: { meetingMinutes: 240 + wobble(i, 40), mailMinutes: null, openTaskMinutes: null, physicalLoad: 100 + wobble(i, 10) },
     ...over,
   };
 };

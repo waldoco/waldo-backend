@@ -55,12 +55,12 @@ describe('what may support a constellation', () => {
       expect(store.nodes()).toEqual([]);
     });
   });
-  it('only the owner\'s own note is promoted, however often the calendar note was seen', async () => {
+  it('a calendar note seen twice is promoted beside the owner\'s own, as Waldo\'s labelled read', async () => {
     await withStore('promoted', (store) => {
       const ids = seed(store);
       for (const id of [ids.said, ids.calendar]) store.seen(id, AT);
       applyPromotion(store, plan([ids.said, ids.calendar], [ids.said, ids.calendar]), AT);
-      expect(store.claims('promoted').map((claim) => claim.id)).toEqual([ids.said]);
+      expect(store.claims('promoted').map((claim) => claim.id).sort((a, b) => a - b)).toEqual([ids.said, ids.calendar].sort((a, b) => a - b));
     });
   });
   it('a constellation resting on health notes is admitted, and stays out of a turn built from outside content', async () => {

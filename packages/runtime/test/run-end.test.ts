@@ -7,7 +7,6 @@ import { CHILD_READ_TOOLS } from '../src/conversation/subagent';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { reminderCheckBackText, loopCheckBackText } from '../src/channels/check-back';
-import { dayCardPrompt, DAY_CARDS } from '../src/prompt/day-cards';
 import { resultApplyText } from '../src/tasks/lane';
 import { retryTurnText } from '../src/tasks/retry-turn';
 import { createOwnerResponder } from '../src/channels/owner-turn';
@@ -104,17 +103,14 @@ const taskRow = {
 describe('prompts for runs Waldo starts', () => {
   it('ask for end_run and never for an exact word', () => {
     const now = Date.parse('2026-11-23T09:00:00Z');
-    const cardContext = { calendar: '', ledger: '', today: '', updates: '' };
     const texts = [
       reminderCheckBackText('call the bank'),
       loopCheckBackText([{ id: 'l1', title: 'reply to Sam', due: null } as never], now, 'UTC'),
-      ...[false, true].map((dayShape) => dayCardPrompt(DAY_CARDS.find((card) => card.id === 'card:midday')!, '2026-11-23T14:00', cardContext, false, dayShape)),
       retryTurnText({ message_ref: 'm', text: 'hi', conversation_ref: 'c', said_at: now, promised_by: now } as never, 'UTC'),
       resultApplyText(taskRow),
       resultApplyText(taskRow, 'Waldo: the summary is ready.'),
     ].filter((text): text is string => typeof text === 'string');
-    expect(texts.length).toBeGreaterThan(5);
-    for (const card of DAY_CARDS) expect(dayCardPrompt(card, '2026-11-23T09:00', cardContext)).not.toMatch(/exactly SKIP/);
+    expect(texts).toHaveLength(5);
     for (const text of texts) {
       expect(text).not.toMatch(/exactly SKIP/);
       expect(text).toContain('end_run');

@@ -1,3 +1,4 @@
+import { LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
 // WhatsApp messages the owner sends close together get one reply, through the owner object's real admission path: texts in
 // one payload or within the quiet window are one turn, and a reply that newer texts overtook before it did anything is not
 // sent; one turn answers them all. Forwards and files ride in that turn too. A turn that acted keeps its reply.
@@ -165,17 +166,18 @@ it('a forwarded note, a file and a text sent together are one turn: the model re
 
 // A burst holds at most as many files as the model takes; the file past that waits for the next turn, and the turn that is
 // running does not drop its reply for a message it could not have carried.
-it('five files in one burst are a turn of four and a turn of one: two replies, and no turn is dropped for the fifth', async () => {
+it('a burst of one file more than the model takes is two turns: two replies, and no turn is dropped for the last file', async () => {
   await whatsappOwner('wa-merge-five-files', async (admit, drain, graph) => {
     const file = (n: number) => ({ id: `wamid.file${n}`, type: 'document', document: { id: 'media-notes', filename: `notes-${n}.md`, mime_type: 'text/markdown' } });
-    await admit(...[1, 2, 3, 4, 5].map(file));
+    const last = LLM_ATTACHMENTS_MAX + 1;
+    await admit(...Array.from({ length: last }, (_, i) => file(i + 1)));
     // A drain that keeps overtaking its own turn never ends; fail instead of hanging.
     await Promise.race([drain(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the drain did not settle')), 20_000))]);
     expect(turns()).toHaveLength(2);
     const first = JSON.stringify(turns()[0]!.input), second = JSON.stringify(turns()[1]!.input);
-    for (const n of [1, 2, 3, 4]) expect(first).toContain(`notes-${n}.md`);
-    expect(first).not.toContain('notes-5.md');
-    expect(second).toContain('notes-5.md');
+    for (const n of [1, 2, LLM_ATTACHMENTS_MAX]) expect(first).toContain(`notes-${n}.md`);
+    expect(first).not.toContain(`notes-${last}.md`);
+    expect(second).toContain(`notes-${last}.md`);
     expect(replies(graph)).toHaveLength(2);
   });
 }, 60_000);

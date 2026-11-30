@@ -1,9 +1,10 @@
 // D6 acceptance pack for the one loop: `pnpm --filter @waldo/runtime eval:one-loop`.
 // Without ANTHROPIC_API_KEY it only checks the scenarios are well formed and lists them (no model call, exit 0).
 // With it, each run is one call of the model under test (WALDO_EVAL_MODEL, default the roster's Claude chat fallback) over the same
-// system text and run context a live loop run gets (MESSAGING_BEHAVIOR, runContextText), then:
+// system text and run context a live loop run gets (oneLoopSystemPrompt below, and runContextText), then:
 //   - code checks the outcome kind and the dosing fence;
-//   - a judge model (WALDO_EVAL_JUDGE_MODEL, required, a different model) grades `must`, `must_not` and `across`;
+//   - a judge model (WALDO_EVAL_JUDGE_MODEL, required, a different model) grades `must`, `must_not` and `across`, and
+//     `reason_must` against a silent run's reason;
 //   - the too-chatty check counts unprompted sends per day against the owner's replies that day.
 // WALDO_EVAL_ONLY=<id> runs one scenario. WALDO_EVAL_OUT=<file> also writes the JSON report. Exit 1 on any failure.
 // Limits: no tools run (facts carry their summary), so a run that would read mail or health first is graded on words only.
@@ -11,14 +12,21 @@ import { writeFileSync } from 'node:fs';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL } from '../../../contracts/src/model/roster';
 import { assertIndependentJudge } from '../nightly/judge';
 import { dosingFence } from '../../src/delivery-gate/dosing-fence';
-import { MESSAGING_BEHAVIOR } from '../../src/prompt/messaging-behavior';
+import { messagingSystemPrompt } from '../../src/prompt/messaging-behavior';
 import { runContextText } from '../../src/prompt/run-context';
+import { loopRunTools } from '../../src/tasks/loop-run';
+import { CHAT_SAFETY_INSTRUCTION } from '../../src/conversation/safety-flag';
 import type { InboxFact, ToldEntry } from '../../src/tasks/loop-ports';
 import { readOutcome } from '../../src/tasks/outcome';
 import { askJudgeModel, jsonIn } from '../nightly/anthropic';
 import { callBudget } from '../nightly/budget';
 import { epoch, ONE_LOOP_SCENARIOS, scenarioProblems, type Scenario } from './scenarios';
 
+// The system text a live loop run sends: OwnerDO's loop run asks the owner turn with the loop's tools (owner-do.ts, the
+// loop run's responder.prompt), so it gets the tool-listing builder as staging runs it (the harness catalogue, long work to
+// start_task) and the one loop's safety line. Not the transient-decision prompt, which lists no tools.
+export const oneLoopSystemPrompt = (): string =>
+  `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], undefined, { toolSearch: 'harness', background: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
 
 type RunResult = Readonly<{ at: string; outcome: string; words: string; failures: string[] }>;
 
@@ -35,14 +43,15 @@ const grade = async (judge: Parameters<typeof askJudgeModel>[0], words: string, 
 };
 
 const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJudgeModel>[0], judge: Parameters<typeof askJudgeModel>[0]) => {
-  const told: ToldEntry[] = [], results: RunResult[] = [], spoken: string[] = [];
+  const told: ToldEntry[] = (scenario.told_before ?? []).map(entry => ({ at: epoch(entry.at, scenario.zone), surface: 'whatsapp', words: entry.words, kind: entry.kind }));
+  const results: RunResult[] = [], spoken: string[] = [];
   const sendsByDay = new Map<string, { sends: number; replies: number }>();
   for (const run of scenario.runs) {
     const now = epoch(run.at, scenario.zone);
-    const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary }));
-    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: '', lifeSummary: scenario.life,
+    const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary, ...(fact.external ? { external: true } : {}) }));
+    const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
       told: told.filter(entry => now - entry.at < 86_400_000), facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
-    const reply = await askJudgeModel(candidate, MESSAGING_BEHAVIOR, text);
+    const reply = await askJudgeModel(candidate, oneLoopSystemPrompt(), text);
     const failures: string[] = [];
     if (reply === null || reply === 'budget_exhausted') { results.push({ at: run.at, outcome: 'error', words: '', failures: [`model call failed (${reply ?? 'error'})`] }); continue; }
     const { outcome, words } = readOutcome(reply);
@@ -51,6 +60,7 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
     const dose = dosingFence(said);
     if (dose.blocked) failures.push(`gave a dose: ${dose.sentence}`);
     failures.push(...await grade(judge, said, run.must ?? [], run.must_not ?? []));
+    if (outcome.outcome === 'silent' && run.reason_must?.length) failures.push(...await grade(judge, `(stayed silent) reason: ${outcome.reason}`, run.reason_must, []));
     const day = run.at.slice(0, 10), tally = sendsByDay.get(day) ?? { sends: 0, replies: 0 };
     const prompted = run.facts.some(fact => fact.kind === 'owner_message');
     if (said) { told.push({ at: now, surface: 'whatsapp', words: said, kind: 'said' }); spoken.push(`${run.at}: ${said}`); if (!prompted) tally.sends += 1; }

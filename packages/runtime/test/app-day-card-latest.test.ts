@@ -8,17 +8,19 @@ import { redactConversationEntries } from '../src/channels/conversation-store';
 import { dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
 import { FORGOTTEN, claimStore } from '../src/memory/claims';
+import { reminderBook } from '../src/channels/reminders';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 
-// The app's day view names the Main chat row each of today's cards went to, with an excerpt of what the chat shows.
+// The app's day history names the Main chat row each card an older build delivered went to, with an excerpt of what the chat
+// shows now.
 const card = vi.hoisted(() => ({ text: 'Your morning is clear until noon.' }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway: LLMGatewayAdapter = { async complete(request) {
     const content = request.request.messages.at(-1)?.content ?? '';
-    const text = String(content).includes('[Scheduled card') ? card.text : 'SKIP';
+    const text = JSON.stringify(request).includes('Reminder due now') ? card.text : 'SKIP';
     return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -44,6 +46,7 @@ beforeEach(() => {
     if (fn === 'console_session_inventory') return Response.json([{ session: HASH, created_at: new Date(AT - 60_000).toISOString(), last_seen_at: new Date(AT).toISOString(), expires_at: new Date(AT - 60_000 + 12 * 60 * 60_000).toISOString(), rotated_to: null, signed_in_at: new Date(AT - 60_000).toISOString() }]);
     if (fn === 'health_log_recent') return Response.json([]);
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'assert_channel_presence') return Response.json(false);
     return Response.json(true);
   });
@@ -53,7 +56,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 type Owner = Readonly<{ setup(channel: string): { ready: Promise<unknown> }; fetch(request: Request): Promise<Response>; alarm(): Promise<void> }>;
 type Ctx = { owner: Owner; state: DurableObjectState; name: string; clock: { now: number } };
 
-// An app-only owner with nothing scheduled; `deliver` fires one day card now through the real alarm.
+// An app-only owner with nothing scheduled.
 const appOwner = async (name: string, check: (ctx: Ctx) => Promise<void>) => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     const originalNow = Date.now, clock = { now: AT };
@@ -72,19 +75,33 @@ const appOwner = async (name: string, check: (ctx: Ctx) => Promise<void>) => {
     } finally { Date.now = originalNow; await state.storage.deleteAlarm(); }
   });
 };
-const deliver = async ({ owner, state, clock }: Ctx, cardId: string) => {
-  dayPlanBook(state.storage.sql).save(new Date(clock.now).toISOString().slice(0, 10), { card: cardId as never, time: '00:00', reason: 'planned' });
-  await new Scheduler(state.storage.sql, state.storage, productionDeps())
-    .schedule({ id: cardId, kind: 'brief', payloadRefs: { id: cardId }, occurrenceAt: clock.now - 1000, dueAt: clock.now - 1000, recurrence: null });
+const YESTERDAY = new Date(AT - DAY_MS).toISOString().slice(0, 10);
+const BRIEF_AT = AT - DAY_MS;
+// Yesterday's Brief as an older build left it: a real Main chat row Waldo wrote outside a turn (a reminder, through the real
+// alarm), and the day_plan delivery record that build kept for its Brief. The clock is back at AT when it returns.
+const pastBrief = async (ctx: Ctx) => {
+  const { owner, state, clock } = ctx;
+  clock.now = BRIEF_AT;
+  await reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(BRIEF_AT - 3_600_000) }, () => 'rem-past-brief')
+    .set({ note: 'call Sam', at: new Date(BRIEF_AT - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
   state.storage.kv.put('owner_alarm_last_v1', 1);
   await owner.alarm();
+  const [row] = await chatRows(ctx);
+  expect(row?.text).toBe(card.text);
+  const book = dayPlanBook(state.storage.sql);
+  book.delivered(YESTERDAY, 'card:brief', row!.id, BRIEF_AT);
+  book.sent(YESTERDAY, 'card:brief');
+  clock.now = AT;
+  return row!;
 };
 const headers = (name: string) => ({ 'x-waldo-do-name': name, 'x-waldo-app-session-hash': HASH });
-const dayRead = async ({ owner, name }: Ctx) => {
-  const response = await owner.fetch(new Request('https://telegram-owner/app/v1/controls?view=day', { headers: headers(name) }));
+// Yesterday in the days view, as the app reads it.
+const yesterdayRead = async ({ owner, name }: Ctx) => {
+  const response = await owner.fetch(new Request(`https://telegram-owner/app/v1/controls?view=days&date=${YESTERDAY}`, { headers: { ...headers(name), 'x-waldo-app-contract': 'controls=6' } }));
   const body = response.status === 200 ? appControlProjectionV1Schema.parse(await response.json()) : null;
-  if (body && body.view !== 'day') throw Error(`unexpected view ${body.view}`);
-  return { status: response.status, revision: body?.revision, cards: Object.fromEntries((body?.view === 'day' ? body.data.cards : []).map(row => [row.id, row])) };
+  if (body && body.view !== 'days') throw Error(`unexpected view ${body.view}`);
+  const cards = body ? (body.data as { cards: { id: string; latest?: { message_id: string; delivered_at: number; excerpt: string } | null }[] }).cards : [];
+  return { status: response.status, cards: Object.fromEntries(cards.map(row => [row.id, row])) };
 };
 const chatRows = async ({ owner, name }: Ctx) => {
   const response = await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main', { headers: headers(name) }));
@@ -93,104 +110,57 @@ const chatRows = async ({ owner, name }: Ctx) => {
 const witnessKey = async (state: DurableObjectState, rowId: string) =>
   [...(await state.storage.list({ prefix: 'canonical-owner-v1:' })).keys()].find(key => key.endsWith(`:witness:${rowId}`))!;
 
-it('a delivered Brief names its Main chat row, when it was delivered and what the chat shows; the other cards name none', async () => {
-  await appOwner('card-latest-brief', async ctx => {
-    await deliver(ctx, 'card:brief');
-    const [row] = await chatRows(ctx);
-    expect(row?.text).toBe(card.text);
-    const { cards } = await dayRead(ctx);
-    expect(cards['card:brief']?.latest).toEqual({ message_id: row!.id, delivered_at: AT, excerpt: card.text });
-    expect(Object.values(cards).filter(entry => entry.id !== 'card:brief').every(entry => entry.latest === null)).toBe(true);
-  });
-});
-
 it('a long card is cut to 280 units, and a cut never splits a character in two', async () => {
   card.text = `${'a'.repeat(279)}\u{1F305} and the rest of a long morning.`;
   await appOwner('card-latest-long', async ctx => {
-    await deliver(ctx, 'card:brief');
-    expect((await dayRead(ctx)).cards['card:brief']?.latest?.excerpt).toBe('a'.repeat(279));
+    await pastBrief(ctx);
+    expect((await yesterdayRead(ctx)).cards['card:brief']?.latest?.excerpt).toBe('a'.repeat(279));
   });
   card.text = 'b'.repeat(400);
   await appOwner('card-latest-long-plain', async ctx => {
-    await deliver(ctx, 'card:brief');
-    expect((await dayRead(ctx)).cards['card:brief']?.latest?.excerpt).toBe('b'.repeat(280));
-  });
-});
-
-it('a day with nothing delivered names none, and the next day forgets yesterday\'s cards when the first card is delivered', async () => {
-  await appOwner('card-latest-none', async ctx => {
-    expect(Object.values((await dayRead(ctx)).cards).every(entry => entry.latest === null)).toBe(true);
-  });
-  await appOwner('card-latest-rollover', async ctx => {
-    await deliver(ctx, 'card:close');
-    ctx.clock.now = AT + DAY_MS;
-    expect(Object.values((await dayRead(ctx)).cards).every(entry => entry.latest === null)).toBe(true);
-    await deliver(ctx, 'card:brief');
-    const rows = await chatRows(ctx);
-    const { cards } = await dayRead(ctx);
-    expect(cards['card:close']?.latest).toBeNull();
-    expect(cards['card:brief']?.latest?.message_id).toBe(rows[0]!.id);
-    expect(cards['card:brief']?.latest?.delivered_at).toBe(AT + DAY_MS);
+    await pastBrief(ctx);
+    expect((await yesterdayRead(ctx)).cards['card:brief']?.latest?.excerpt).toBe('b'.repeat(280));
   });
 });
 
 it('the excerpt is read from the row each time: a forgotten card shows the forgotten text, and a row that is gone names none', async () => {
   await appOwner('card-latest-forgotten', async ctx => {
-    await deliver(ctx, 'card:brief');
+    await pastBrief(ctx);
     await redactConversationEntries(ctx.state.storage, ['clear until noon'], FORGOTTEN);
-    const excerpt = (await dayRead(ctx)).cards['card:brief']?.latest?.excerpt;
+    const excerpt = (await yesterdayRead(ctx)).cards['card:brief']?.latest?.excerpt;
     expect(excerpt).toContain(FORGOTTEN);
     expect(excerpt).not.toContain('clear until noon');
   });
   await appOwner('card-latest-gone', async ctx => {
-    await deliver(ctx, 'card:brief');
+    await pastBrief(ctx);
     ctx.state.storage.sql.exec("UPDATE day_plan SET delivered_message_id = 'scheduled-gone' WHERE card = 'card:brief'");
-    expect((await dayRead(ctx)).cards['card:brief']?.latest).toBeNull();
+    expect((await yesterdayRead(ctx)).cards['card:brief']?.latest).toBeNull();
   });
 });
 
-it('when the chat cannot be read, the day view still answers: the delivered card leaves latest out, the others say null, and one fixed code is logged', async () => {
+it('when the chat cannot be read, the day still answers: the delivered card leaves latest out, and one fixed code is logged', async () => {
   await appOwner('card-latest-unreadable', async ctx => {
-    await deliver(ctx, 'card:brief');
-    const [row] = await chatRows(ctx);
-    const key = await witnessKey(ctx.state, row!.id);
+    const row = await pastBrief(ctx);
+    const key = await witnessKey(ctx.state, row.id);
     const witness = (await ctx.state.storage.get<{ entry: { appPayload: string } }>(key))!;
     await ctx.state.storage.put(key, { ...witness, entry: { ...witness.entry, appPayload: 'not what the row says' } });
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const read = await dayRead(ctx);
+    const read = await yesterdayRead(ctx);
     expect(read.status).toBe(200);
     expect('latest' in read.cards['card:brief']!).toBe(false);
-    expect(Object.values(read.cards).filter(entry => entry.id !== 'card:brief').every(entry => entry.latest === null)).toBe(true);
-    const lines = logged.mock.calls.map(call => String(call[0])).filter(line => line.includes('app_cards_latest'));
-    expect(lines.map(line => JSON.parse(line))).toEqual([{ hop: 'app_cards_latest', ok: false, code: 'history_witness' }]);
+    const lines = logged.mock.calls.map(call => String(call[0])).filter(line => line.includes('app_days'));
+    expect(lines.map(line => JSON.parse(line))).toEqual([{ hop: 'app_days', ok: false, code: 'history_witness' }]);
     expect(lines.join('')).not.toContain(card.text);
-  });
-});
-
-it('a day action carries the revision of the day read, and the chat read never changes it', async () => {
-  await appOwner('card-latest-action', async ctx => {
-    await deliver(ctx, 'card:brief');
-    const { revision } = await dayRead(ctx);
-    const [row] = await chatRows(ctx);
-    const key = await witnessKey(ctx.state, row!.id);
-    const witness = (await ctx.state.storage.get<{ entry: { appPayload: string } }>(key))!;
-    await ctx.state.storage.put(key, { ...witness, entry: { ...witness.entry, appPayload: 'not what the row says' } });
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect((await dayRead(ctx)).revision).toBe(revision);
-    const action = await ctx.owner.fetch(new Request('https://telegram-owner/app/v1/actions', { method: 'POST', headers: { ...headers(ctx.name), 'content-type': 'application/json' },
-      body: JSON.stringify({ view: 'day', action: 'proactivity.set', quiet_start: '22:00', quiet_end: '07:00', volume: 'normal', revision, request_id: 'card-latest-action-0001' }) }));
-    expect(action.status).toBe(200);
-    expect(await action.json()).toMatchObject({ receipt: { state: 'recorded' } });
   });
 });
 
 it('a session revoked while the chat is read fails the day read closed', async () => {
   await appOwner('card-latest-revoked', async ctx => {
-    await deliver(ctx, 'card:brief');
-    const host = ctx.owner as unknown as { appCardsLatest(...args: unknown[]): Promise<unknown> };
-    const original = host.appCardsLatest.bind(host);
-    vi.spyOn(host, 'appCardsLatest').mockImplementation(async (...args) => { wire.revoked = true; return original(...args); });
+    await pastBrief(ctx);
+    const host = ctx.owner as unknown as { appMainChatShown(...args: unknown[]): Promise<unknown> };
+    const original = host.appMainChatShown.bind(host);
+    vi.spyOn(host, 'appMainChatShown').mockImplementation(async (...args) => { wire.revoked = true; return original(...args); });
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect((await dayRead(ctx)).status).toBe(503);
+    expect((await yesterdayRead(ctx)).status).toBe(503);
   });
 });

@@ -39,8 +39,6 @@ export type FloorPromise = Readonly<{ promise(turn: FloorTurn): string }>;
 export type OwnerModelAccess = Readonly<{ openaiApiKey: string; anthropicApiKey?: string; primary?: ModelProvider; floorReply?: boolean | FloorPromise; health?: CircuitBreaker; toolSearch?: boolean; toolLoader?: 'harness';
   // The owner's own medicine labels as they stored them, which a reply may repeat as said (delivery-gate/dosing-fence.ts).
   ownerSources?: () => Promise<readonly string[]>;
-  // WALDO_PROMPT_V2: the owner path's behavior prompt version 2 (prompt/messaging-behavior.ts).
-  promptV2?: boolean;
   // WALDO_CONTEXT_CAPS: an owner turn clears its tool results down to the latest few once they pass a size.
   contextCaps?: Pick<ContextBudget, 'clearAtChars' | 'keepLatest'>;
   // WALDO_CALL_CEILINGS: each call is measured against its class's ceiling, and an owner turn clears earlier tool results

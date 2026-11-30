@@ -138,3 +138,25 @@ export const seedBaseline = async (jobs: LoopJobs, at: number, zone: string, tim
     if (due > at - SEED_GRACE_MS) await jobs.arm({ id: `baseline:${slot}:${day}`, kind: 'baseline', due_at: due, note: BASELINE_NOTES[slot], set_by: 'baseline' });
   }
 };
+
+// The owner's own time for a baseline slot (their Brief, Check-in or Close time from the app, the console or chat). Today's
+// row moves to it unless it already ran or is running; a time already past runs today's now when it was still to come. Set for
+// every day, tomorrow's seeded row moves too, and later days seed at it. The owner's time wins over a slot the model skipped.
+export type OwnerTimeToday = 'planned' | 'now' | 'sent' | 'busy' | 'passed';
+export const ownerBaselineTime = async (jobs: LoopJobs, slot: BaselineSlot, minute: number, at: number, zone: string, everyDay: boolean): Promise<OwnerTimeToday> => {
+  const today = localDay(at, zone);
+  if (everyDay) {
+    const tomorrow = localDay(zonedMinute(today, 36 * 60, zone), zone), next = `baseline:${slot}:${tomorrow}`;
+    if (jobs.get(next) !== null) await jobs.move(next, zonedMinute(tomorrow, minute, zone), 'owner');
+  }
+  const id = `baseline:${slot}:${today}`, row = jobs.get(id), due = zonedMinute(today, minute, zone);
+  if (row?.status === 'done') return 'sent';
+  if (row?.status === 'armed' && row.due_at !== null && row.due_at <= at) return 'busy';
+  if (due > at) {
+    if (row === null) await jobs.arm({ id, kind: 'baseline', due_at: due, note: BASELINE_NOTES[slot], set_by: 'owner' });
+    else await jobs.move(id, due, 'owner');
+    return 'planned';
+  }
+  if (row?.status === 'armed') { await jobs.move(id, at, 'owner'); return 'now'; }
+  return 'passed';
+};

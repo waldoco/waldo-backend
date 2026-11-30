@@ -52,12 +52,12 @@ type SetupAnswer = Exclude<keyof AppSetupAnswersRequestV1, 'request_id' | 'goal'
 const SETUP_REFS: Readonly<Record<SetupAnswer, string>> = {
   name: NAME_REF, day: `${SETUP_REF}day`, slips: `${SETUP_REF}slips`, wearable: `${SETUP_REF}wearable`,
   matters: `${SETUP_REF}matters`, spots: `${SETUP_REF}spots`, protect: `${SETUP_REF}protect`, rope: `${SETUP_REF}rope`,
-  season: `${SETUP_REF}season`, low: `${SETUP_REF}low`, train: `${SETUP_REF}train`,
+  season: `${SETUP_REF}season`, low: `${SETUP_REF}low`, train: `${SETUP_REF}train`, meals: `${SETUP_REF}meals`,
 };
 const SETUP_PINS: Readonly<Record<SetupAnswer, Readonly<{ block: 'profile' | 'facts'; order: number }>>> = {
   name: { block: 'profile', order: 0 }, day: { block: 'profile', order: 1 }, slips: { block: 'profile', order: 2 }, wearable: { block: 'profile', order: 3 },
   rope: { block: 'profile', order: 4 }, matters: { block: 'facts', order: 0 }, spots: { block: 'facts', order: 1 }, protect: { block: 'facts', order: 2 },
-  season: { block: 'facts', order: 3 }, low: { block: 'facts', order: 4 }, train: { block: 'facts', order: 5 },
+  season: { block: 'facts', order: 3 }, low: { block: 'facts', order: 4 }, train: { block: 'facts', order: 5 }, meals: { block: 'facts', order: 6 },
 };
 // The picks about the owner's body (sleep, energy, stress, training: the sessions and the recovery around them, read from the
 // health plane) are the health part of an answer: a claim of kind health under its own ref, so every path that leaves health out
@@ -133,6 +133,8 @@ const SETUP_FACTS: { readonly [Answer in SetupAnswer]: (value: NonNullable<AppSe
   },
   low: pickedFact('fact', 'When running low', 'What happens when they run low', LOW_TEXT),
   train: pickedFact('routine', 'Usually trains', 'When they train', TRAIN_TEXT),
+  // Kept as they wrote it, as the goal is: whatever they track, and how.
+  meals: ({ own_words: own }, day) => ({ kind: 'routine', text: `How they track what they eat, in their own words at setup on ${day}: ${quoted(own)}`, evidence: `Setup answer on ${day}: ${own}` }),
 };
 const setupFact = <Answer extends SetupAnswer>(answer: Answer, value: NonNullable<AppSetupAnswersRequestV1[Answer]>, day: string): SetupFact | null =>
   (SETUP_FACTS[answer] as (value: NonNullable<AppSetupAnswersRequestV1[Answer]>, day: string) => SetupFact | null)(value, day);
