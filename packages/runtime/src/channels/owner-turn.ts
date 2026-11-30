@@ -794,8 +794,9 @@ export const createOwnerResponder = (
       // is withheld. Amounts from the owner's own words this turn and their stored labels (read lazily) pass.
       let fenceNote = '';
       const ownWords = ownerMessage().ownerMessage?.words; const dosing = turnDosing = lazyDosingFence(ownWords ? [ownWords] : [], access.ownerSources);
-      // ONE_LOOP: a reply the model flagged as about self-harm or a medical emergency carries the owner's country line.
-      const oneLoopSafety = (reply: string) => privateOwner?.oneLoop === true ? withChatSafety(reply, clock.timezone, null) : reply;
+      // A fence on every owner turn: a reply the model flagged as about self-harm or a medical emergency carries the owner's
+      // country line, and the flag line never reaches the owner.
+      const chatSafety = (reply: string) => withChatSafety(reply, clock.timezone, null);
       return runToolLoop({
         handlers: turnHandlers,
         replyFence: async words => { const dose = await dosing(words); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
@@ -915,7 +916,7 @@ export const createOwnerResponder = (
             behavior: messagingSystemPrompt(turnHandlers.map((handler) => handler.name), surfacePresentation, {
               toolSearch: harnessLoader ? 'harness' : providerSearch, direct: backgroundDirect,
               background: asyncTools() && turnHandlers.some((handler) => handler.name === 'start_task'), v2: promptV2,
-            }) + (privateOwner?.oneLoop === true ? `\n\n${CHAT_SAFETY_INSTRUCTION}` : ''),
+            }) + `\n\n${CHAT_SAFETY_INSTRUCTION}`,
             skillCatalog: skillMetadata, orders: cut.orders, reasons: reasons?.instructions,
             procedure: skillPrompt || (privateSystemSkills ? request.skillPrompt : undefined),
           };
@@ -1022,7 +1023,7 @@ export const createOwnerResponder = (
           privateOwner?.runEnded?.(trace, { reason: end.reason, ...(end.why ? { why: end.why } : {}), tools: [...ranTools], ...(spent ? { spend: spent } : {}), ...(end.inward?.length ? { inward: end.inward } : {}) });
         },
         ...(offerConnect ? { onConnect: offerConnect } : {}),
-      }).then(oneLoopSafety);
+      }).then(chatSafety);
     },
   }, tree, undefined, pathObservers, compaction);
   const conversationLeaves = new Map<string, string>();
