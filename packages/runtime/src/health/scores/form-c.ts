@@ -55,8 +55,8 @@ export const formC = (input: FormCInput): FormCResult => {
   if (measured && input.daylightZ !== null) daytime.push({ score: higherIsBetter(input.daylightZ), share: 1 });
   if (input.feel !== null) daytime.push({ score: feelScore(input.feel), share: input.debtBuilding ? 0.5 : 1 });
   // Less movement than usual lowers Form. More never lowers it and on its own never raises it (research 4.5), so it is left
-  // out of the daytime mean, where a fixed 50 would drag a good day down; alone, it puts the level at usual.
-  if (measured && input.movementZ !== null && (input.movementZ < 0 || daytime.length === 0)) daytime.push({ score: Math.min(50, higherIsBetter(input.movementZ)), share: 1 });
+  // out of the mean, where a fixed 50 would drag a good day or a good night down; with nothing else measured, the level is usual.
+  if (measured && input.movementZ !== null && (input.movementZ < 0 || (daytime.length === 0 && input.recoveryParts.length === 0))) daytime.push({ score: Math.min(50, higherIsBetter(input.movementZ)), share: 1 });
   const weighted = (parts: readonly { score: number; share: number }[]) => parts.reduce((sum, part) => sum + part.score * part.share, 0) / parts.reduce((sum, part) => sum + part.share, 0);
 
   const levels = [

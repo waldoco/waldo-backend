@@ -34,6 +34,8 @@ describe('form.v11 (design C)', () => {
     const good = { ...body, strain: { heartRateZ: -1, hrvZ: 1 }, daylightZ: 1, feel: 4 as const };
     expect(scoreOf({ ...good, movementZ: 2 }).score).toBe(scoreOf({ ...good, movementZ: null }).score);
     expect(scoreOf({ ...good, movementZ: -1.5 }).score).toBeLessThan(scoreOf({ ...good, movementZ: null }).score);
+    // A night and phone steps with no other daytime part (a WHOOP night, a Watch night before its hours arrive): Form is the night's.
+    expect(scoreOf({ ...body, recoveryParts: [80, 80, 80], strain: null, daylightZ: null, movementZ: 1.5 }).score).toBe(80);
     // Alone, it neither raises nor lowers: the level sits at usual.
     expect(scoreOf({ ...body, recoveryParts: [], strain: null, daylightZ: null, movementZ: 1.5 }).score).toBe(50);
   });
