@@ -29,8 +29,8 @@ describe('ingress queue', () => {
     expect(lines).toEqual(expect.arrayContaining([
       { event: 'ingress_delivered', trace_id: 'trace-0001', source: 'gcal', attempts: 1 },
       { event: 'ingress_malformed', trace_id: null, source: null, attempts: 1 },
-      { event: 'ingress_retry', trace_id: 'trace-0002', source: 'gcal', attempts: 2, cause: 'other' },
-      { event: 'ingress_dead_letter', trace_id: 'trace-0003', source: 'gcal', attempts: 6, cause: 'other' },
+      { event: 'ingress_retry', trace_id: 'trace-0002', source: 'gcal', attempts: 2, cause: 'other', do_name: 'o2' },
+      { event: 'ingress_dead_letter', trace_id: 'trace-0003', source: 'gcal', attempts: 6, cause: 'other', do_name: 'o2' },
     ]));
   });
 
@@ -51,7 +51,7 @@ describe('ingress queue', () => {
     for (const [text, cause] of cases) {
       const lines: unknown[] = [];
       await consumeIngress({ messages: [message(good).m] }, async () => { throw new Error(text); }, line => lines.push(line), 5);
-      expect(lines).toEqual([{ event: 'ingress_retry', trace_id: 'trace-0004', source: 'gmail', attempts: 1, cause }]);
+      expect(lines).toEqual([{ event: 'ingress_retry', trace_id: 'trace-0004', source: 'gmail', attempts: 1, cause, do_name: 'o3' }]);
       expect(JSON.stringify(lines)).not.toContain('example.com');
     }
   });

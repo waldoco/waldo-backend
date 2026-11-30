@@ -81,7 +81,7 @@ export const ingressFailure = (error: unknown): IngressFailure => {
   if (text === 'owner object cannot take ingress yet' || text === 'owner objects unavailable') return 'owner_unavailable';
   return 'other';
 };
-export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number; cause?: IngressFailure }>) => void;
+export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number; cause?: IngressFailure; do_name?: string }>) => void;
 
 // Messages are grouped per owner, so each owner's Durable Object is called once per batch (backpressure); one owner's failure
 // never holds another's. A malformed body is acked and logged (retrying cannot fix it). A failed delivery retries that
@@ -101,7 +101,7 @@ export const consumeIngress = async (batch: Readonly<{ messages: readonly Queued
     } catch (error) {
       const cause = ingressFailure(error);
       for (const { message, body } of entries) {
-        log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id: body.trace_id, source: body.source, attempts: message.attempts, cause });
+        log({ event: message.attempts > maxRetries ? 'ingress_dead_letter' : 'ingress_retry', trace_id: body.trace_id, source: body.source, attempts: message.attempts, cause, do_name: doName });
         message.retry({ delaySeconds: Math.min(300, 5 * 2 ** Math.min(message.attempts, 6)) });
       }
     }
