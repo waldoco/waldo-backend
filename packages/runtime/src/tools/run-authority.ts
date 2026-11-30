@@ -11,9 +11,10 @@ export const actsOnOutside = (ctx: Readonly<{ toolArgSourceTaint?: unknown; runO
 
 // What this run is, for the tools that only some runs may use. Every run is shown the same catalogue, so these are checked
 // on each call, a direct one or through use_tool alike, before the tool runs. ownerTurn: a turn the owner's own message
-// started, or a late answer to one. chat: the owner's live conversation turn. memoryWrites: the run may change memory (an
-// owner turn's own setting; a Waldo run's notes). workspaceOpen: a live owner run scope holds the workspace. longToTask: long
-// tools run as background tasks here.
+// started, or a late answer to one. chat: the owner's live conversation turn. memoryWrites: the run may change memory: an
+// owner turn's own setting, or a run Waldo started for a job while no owner turn is active, and never a capture probe (its
+// suppressMemory). workspaceOpen: a live owner run scope holds the workspace. longToTask: long tools run as background tasks
+// here. A capture probe's other confinement is not a fact here: its handler set stays stripped of PROBE_STRIPPED_TOOLS.
 export type RunToolFacts = Readonly<{ ownerTurn: boolean; chat: boolean; memoryWrites: boolean; workspaceOpen: boolean; longToTask: boolean }>;
 const OWNER_WORD = toolsWhere((record) => record.ownerWord === true);
 const WORKSPACE = toolsWhere((record) => record.brain === 'workspace');

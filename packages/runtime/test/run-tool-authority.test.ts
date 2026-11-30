@@ -5,6 +5,7 @@ import { runToolLoop, type ToolLoopEvent } from '../src/conversation/tool-loop';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { USE_TOOL, harnessToolLoader } from '../src/tools/loader';
+import { OWNER_TURN_LONG_TOOLS } from '../src/channels/async-tools';
 import { toolsWhere } from '../src/tools/records';
 import { runToolRefusal, type RunToolFacts } from '../src/tools/run-authority';
 
@@ -93,6 +94,27 @@ describe('a tool every run is shown, refused per call by what the run is', () =>
       expect(REFUSALS.has(String(result.error_code)), tool).toBe(false);
     }
   });
+});
+
+// Every member of each set the owner's turn hid tools by, not one representative: a tool added to a set later is refused too.
+const SETS: readonly Readonly<{ set: string; tools: ReadonlySet<string>; run: Partial<RunToolFacts>; code: string }>[] = [
+  { set: 'long (OWNER_TURN_LONG_TOOLS)', tools: OWNER_TURN_LONG_TOOLS, run: { longToTask: true }, code: 'use_start_task' },
+  { set: 'workspace', tools: toolsWhere((record) => record.brain === 'workspace'), run: { workspaceOpen: false }, code: 'workspace_closed' },
+  { set: 'owner\'s word', tools: toolsWhere((record) => record.ownerWord === true), run: { ownerTurn: false }, code: 'needs_owner_word' },
+];
+describe('every member of each set is refused, directly and through use_tool', () => {
+  for (const { set, tools, run, code } of SETS) {
+    it(`${set}: ${tools.size} tools refused as ${code}`, async () => {
+      expect(tools.size).toBeGreaterThan(0);
+      for (const tool of [...tools] as ToolName[]) {
+        for (const call of [direct(tool), routed(tool)]) {
+          const event = await once(tool, call, { ...OPEN, ...run });
+          expect(ran, `${tool} ${call.name}`).toEqual([]);
+          expect(parsed(event), `${tool} ${call.name}`).toMatchObject({ ok: false, error_code: code });
+        }
+      }
+    });
+  }
 });
 
 describe('runToolRefusal', () => {
