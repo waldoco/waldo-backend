@@ -63,8 +63,8 @@ Everything in this section must exist before the cutover.
 - [x] B6. Under `ONE_LOOP` the old proactive jobs stand down: the general wake, the heartbeat tick with its sweep, check-backs and prep, the Brief, and the health patrol.
 - [~] B7. An owner message fences a wake between tool calls (d1). `777de760a` is local and not pushed.
 - [x] B8. Background task results come back as inbox facts. Loop runs can start, check and cancel tasks (d1).
-- [ ] B9. Long work leaves `OwnerDO` (d1, d7):
-  - the nightly memory pass and the constellation join still run inside it;
+- [~] B9. Long work leaves `OwnerDO` (d1, d7):
+  - done under `ONE_LOOP`: the nightly memory pass, the source read and the constellation join run as worker jobs from the loop's life_review timers (`722eb3532`);
   - stranger mail goes to a reader worker (in flight, local only).
 - [ ] B10. Rewrite the behaviour prompt (HEY-331, 332, 334–338, 424, 425):
   - a short cached base;
@@ -98,9 +98,9 @@ Everything in this section must exist before the cutover.
 - [?] B23. Every entry has: claim, evidence pointers, confidence, last checked, status, and who set it (d11).
 - [ ] B24. Health departments as kinds, each with a baseline in words. Synced readings stay out (d11).
 - [ ] B25. Workers get a compact brief with the relevant claims. The brain rejects proposals that conflict with stronger evidence.
-- [ ] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17).
+- [~] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17). Wired to the loop's week timer (`722eb3532`).
 - [~] B27. The first constellation is the first loop run on `complete` (done). The dated first-report snapshot is in flight, local only (FC 1, 4).
-- [ ] B28. Joining spots into the map is a brain step, not the nightly code pass.
+- [x] B28. Joining spots into the map is a brain step, not the nightly code pass (`722eb3532`: a worker proposes, the brain applies once).
 - [x] B29. Owner edits from "What Waldo knows" are applied as owner entries.
 
 ### 1.4 Output (C)
