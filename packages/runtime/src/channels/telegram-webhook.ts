@@ -80,6 +80,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // '1' has the health producer write today's Form curve, measured and then projected, on today's derived row, for the app's
   // calendar day; anything else writes none.
   HEALTH_FORM_CURVE?: string;
+  // With HEALTH_PROVISIONAL_SCORES, the stored row's Form is form.v11 (owner ruling 17). Off unless "1".
+  HEALTH_FORM_V11?: string;
   // '1' has the health decision reason from the reviewed health protocols (skills/health-protocols), read through the
   // owner's next day, in the chat role. Anything else keeps the decision as it was.
   HEALTH_ACTIONS?: string;
@@ -316,7 +318,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   MEMORY_BODY_PATTERNS?: string;
   MEMORY_VALIDITY?: string;
   // "1": the nightly pass may merge and rewrite notes (memory/claims.ts withOutsideNotes). Every store recalls notes learned from mail and calendar, labelled.
-  MEMORY_OUTSIDE_NOTES?: string;
   MEMORY_CLAIM_CONTROLS?: string;
   MEMORY_USED_SHOWN?: string;
   // Opt-in only after mixed-inbox privacy and live usefulness acceptance.
