@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { healthSignalV1Schema, healthSourceV1Schema } from '../../contracts/src/app/health-ingest';
+import { HEALTH_SELF_REPORT_SOURCE_V1, healthSignalV1Schema, healthSourceV1Schema } from '../../contracts/src/app/health-ingest';
 
 // Every reading kind and source the health contract declares must still be taken after the last migration: by the samples
 // table's checks, by the ingest function's lists, and by the series read. A migration that re-creates one of these from an
@@ -33,7 +33,8 @@ const newestBody = (name: string): { file: string; body: string } => {
 };
 
 const signals = [...healthSignalV1Schema.options];
-const sources = [...healthSourceV1Schema.options];
+// The app source holds the owner's taps, never readings, so the readings' lists leave it out; the last test keeps it out.
+const sources = healthSourceV1Schema.options.filter(source => source !== HEALTH_SELF_REPORT_SOURCE_V1);
 const missing = (declared: readonly string[], accepted: readonly string[]) => declared.filter(kind => !accepted.includes(kind));
 
 describe('every health kind and source in the contract is still accepted after the last migration', () => {
@@ -50,6 +51,11 @@ describe('every health kind and source in the contract is still accepted after t
   it('keeps every source in the samples table\'s check', () => {
     const { file, values } = constraintList('health_samples_source_check');
     expect(missing(sources, values), file).toEqual([]);
+  });
+
+  it('never takes a reading under the app source', () => {
+    expect(constraintList('health_samples_source_check').values).not.toContain(HEALTH_SELF_REPORT_SOURCE_V1);
+    expect(quoted(/v_source not in \(([^)]+)\)/.exec(newestBody('health_ingest').body)?.[1] ?? '')).not.toContain(HEALTH_SELF_REPORT_SOURCE_V1);
   });
 
   it('keeps every signal and source in the newest health_ingest', () => {
