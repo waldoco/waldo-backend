@@ -13,9 +13,11 @@ export type WhatsNewSinceArgs = z.infer<typeof whatsNewSinceArgsSchema>;
 
 export const personViewArgsSchema = z.strictObject({
   emails: z.array(z.email().max(320)).max(10).default([]),
-  name: z.string().trim().min(3).max(200).optional(),
+  name: z.string().trim().min(2).max(200).optional(),
+  // A People-map person id (the ref read_memory shows for a person).
+  person: z.int().positive().optional(),
   max: z.int().min(1).max(50).default(20),
-}).refine(args => args.emails.length > 0 || args.name !== undefined, { error: 'give at least one email or a name', path: ['emails'] });
+}).refine(args => args.emails.length > 0 || args.name !== undefined || args.person !== undefined, { error: 'give a People-map person, an email or a name', path: ['emails'] });
 export type PersonViewArgs = z.infer<typeof personViewArgsSchema>;
 
 export const deviceDayArgsSchema = z.strictObject({ day: z.iso.date().describe('A local day in the owner\'s zone.') });

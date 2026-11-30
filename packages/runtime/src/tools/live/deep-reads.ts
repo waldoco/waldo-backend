@@ -13,7 +13,8 @@ const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger =
 const localDay = (at: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
 
 // The inbox reads are registered only under ONE_LOOP, where the inbox is written. Mail and contact entries carry other people's words, so a result that may hold them is external.
-export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, health: HealthReadBook): readonly ToolHandler<never, unknown, ToolDispatcherContext>[] => {
+// people: the owner's People map (memory/people.ts peopleLookup); without it, person_view matches only the addresses and name given.
+export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, health: HealthReadBook, people?: (query: Readonly<{ person?: number; name?: string }>) => Readonly<{ names: readonly string[]; emails: readonly string[] }> | null): readonly ToolHandler<never, unknown, ToolDispatcherContext>[] => {
   const whatsNew: ToolHandler<WhatsNewSinceArgs, unknown, ToolDispatcherContext> = {
     name: 'whats_new_since',
     description: 'Every fact Waldo was told after a cursor (mail, calendar, device, place, weather, contacts, health arrivals, timers), oldest first, optionally only some kinds. Pages: pass back next until it is null. unreadable counts facts that could not be read.',
@@ -22,9 +23,14 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
   };
   const person: ToolHandler<PersonViewArgs, unknown, ToolDispatcherContext> = {
     name: 'person_view',
-    description: 'One person joined across what arrived: their contact entries, mail from any of their addresses, and calendar events naming them, newest last. Give their emails, a name, or both.',
+    description: 'One person joined across what arrived: their contact entries, mail from any of their addresses, and calendar events whose title names them (labelled name_in_title: judge whether it is them), newest last. Give a People-map person id, emails, a name or nickname, or any of these; the People map adds the addresses and names it holds for them.',
     schema: personViewArgsSchema, trigger_allowlist: allowlist('person_view'), autonomy_gated: false,
-    async handle(args) { return { ok: true, data: personView(inbox(), { emails: args.emails, ...(args.name ? { name: args.name } : {}) }, args.max), source_taint: EXTERNAL_SOURCE_TAINT }; },
+    async handle(args) {
+      const known = people && (args.person !== undefined || args.name) ? people({ ...(args.person !== undefined ? { person: args.person } : {}), ...(args.name ? { name: args.name } : {}) }) : null;
+      if (args.person !== undefined && !known) return { ok: false, code: 'not_found', error: `No person ${args.person} is in the owner's People map.`, source_taint: null };
+      const emails = [...new Set([...args.emails, ...(known?.emails ?? [])])], names = [...new Set([...(args.name ? [args.name] : []), ...(known?.names ?? [])])];
+      return { ok: true, data: personView(inbox(), { emails, names }, args.max), source_taint: EXTERNAL_SOURCE_TAINT };
+    },
   };
   const device: ToolHandler<DeviceDayArgs, unknown, ToolDispatcherContext> = {
     name: 'device_day',

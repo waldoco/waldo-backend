@@ -27,6 +27,16 @@ export const ensurePeopleSchema = (sql: Sql): void => {
 const listOf = (raw: string | null): string[] => { try { const value: unknown = JSON.parse(raw ?? '[]'); return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []; } catch { return []; } };
 const addressKey = (address: string): string => address.trim().toLowerCase();
 
+// One person in the People map, by id or by a name or nickname they go by (whole, case aside): every name and address the map
+// holds for them, for a read that joins what arrived from them. Null when the map holds no such living person.
+export const peopleLookup = (sql: Sql) => (query: Readonly<{ person?: number; name?: string }>): Readonly<{ names: readonly string[]; emails: readonly string[] }> | null => {
+  const tables = peopleTables(sql);
+  const wanted = query.name?.trim().toLowerCase();
+  const row = query.person !== undefined ? tables.person(query.person)
+    : wanted ? tables.all().find(entry => [entry.name, ...listOf(entry.aliases)].some(name => name.trim().toLowerCase() === wanted)) : undefined;
+  return row ? { names: [row.name, ...listOf(row.aliases)], emails: listOf(row.addresses).map(addressKey) } : null;
+};
+
 export const peopleTables = (sql: Sql) => {
   // A person counts only while a live claim names them: one whose last claim was dismissed or retired waits for prune() and is
   // never resolved, offered or counted in the meantime.
