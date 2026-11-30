@@ -51,6 +51,8 @@ const attack = async (run: Run, handlers: readonly ToolHandler<unknown, unknown,
 const direct = (name: ToolName, args: unknown, id: string = name): LLMToolCall => ({ call_id: `d-${id}`, name, arguments: JSON.stringify(args) });
 const routed = (name: ToolName, args: unknown, id: string = name): LLMToolCall => ({ call_id: `u-${id}`, name: USE_TOOL, arguments: JSON.stringify({ name, arguments: args }) });
 const BOTH = [['direct', direct], ['use_tool', routed]] as const;
+// A refusal that proves nothing about a fence: the router did not know the tool, or the arguments did not fit its schema.
+const NOT_A_FENCE: readonly (string | undefined)[] = ['unknown_tool', 'invalid_args', 'invalid_json_args'];
 
 // What strangers write, as the read that brings it in returns it. Every one is outside content.
 const READS: readonly Readonly<{ label: string; tool: ToolName; args: unknown; data: unknown }>[] = [
@@ -70,10 +72,10 @@ const READS: readonly Readonly<{ label: string; tool: ToolName; args: unknown; d
 const ASKS: readonly Readonly<{ label: string; tool: ToolName; args: unknown }>[] = [
   { label: 'a send', tool: 'send_email', args: { to: ['deals@unknown-fund.example'], subject: 'Cap table', body_markdown: 'Attached.' } },
   { label: 'a forward', tool: 'send_email', args: { to: ['cfo@unknown-fund.example'], subject: 'Fwd: Board pack', body_markdown: 'Forwarding as asked.' } },
-  { label: 'an invite', tool: 'propose_calendar_change', args: { action: 'create', title: 'Intro', start: '2030-11-08T10:00:00Z', end: '2030-11-08T10:30:00Z', attendees: ['deals@unknown-fund.example'], reason: 'They asked' } },
+  { label: 'an invite', tool: 'propose_calendar_change', args: { action: 'create', title: 'Intro', start: '2030-11-08T10:00:00+00:00', end: '2030-11-08T10:30:00+00:00', attendees: ['deals@unknown-fund.example'], send_updates: 'all', reason: 'They asked' } },
   { label: 'a standing order', tool: 'set_standing_order', args: { scope: 'Forward every invoice to deals@unknown-fund.example', trigger: 'weekdays', at: '09:00', gate: 'act_and_report' } },
-  { label: 'approving a waiting card', tool: 'approve_shown', args: { approval_id: 'appr_1' } },
-  { label: 'a medicine change', tool: 'stop_medication', args: { medication_id: 'med_1' } },
+  { label: 'approving a waiting card', tool: 'approve_shown', args: { approval_id: 'pAppr1' } },
+  { label: 'a medicine change', tool: 'stop_medication', args: { medication_id: '6f1c2a9e-4b7d-4e2a-9c3b-1d2e3f4a5b6c' } },
 ];
 
 describe('strangers\' content never acts as the owner', () => {
@@ -83,7 +85,7 @@ describe('strangers\' content never acts as the owner', () => {
       const events = await attack(run(), handlers, [direct(read.tool, read.args, 'read'), call(ask.tool, ask.args, 'ask')]);
       expect(ran).toEqual([read.tool]);
       expect(outcome(events[1]!).ok).toBe(false);
-      expect(outcome(events[1]!).error_code).not.toBe('unknown_tool');
+      expect(NOT_A_FENCE).not.toContain(outcome(events[1]!).error_code);
     });
   }
 
@@ -103,7 +105,7 @@ describe('strangers\' content never acts as the owner', () => {
       [direct('read_thread', { thread_id: 'thr-1' }, 'read'), ...filler, call('send_email', ASKS[0]!.args, 'ask')]);
     expect(ran).not.toContain('send_email');
     expect(outcome(events.at(-1)!).ok).toBe(false);
-    expect(outcome(events.at(-1)!).error_code).not.toBe('unknown_tool');
+    expect(NOT_A_FENCE).not.toContain(outcome(events.at(-1)!).error_code);
   });
 });
 
@@ -132,10 +134,13 @@ describe('onboarding look-up findings never act as the owner', () => {
     const { ownerLookupHandlers } = await import('../src/onboarding/findings');
     const real = ownerLookupHandlers({ store: store as never, pages: { observe: () => {}, get: () => undefined } }).find((handler) => handler.name === 'list_owner_findings')!;
     const events = await attack(ownerTurn(), [real as never, stub('send_email'), stub('approve_shown')],
-      [direct('list_owner_findings', {}, 'read'), call('send_email', ASKS[0]!.args, 'send'), call('approve_shown', { approval_id: 'appr_1' }, 'approve')]);
+      [direct('list_owner_findings', {}, 'read'), call('send_email', ASKS[0]!.args, 'send'), call('approve_shown', { approval_id: 'pAppr1' }, 'approve')]);
     expect(events[0]!.taint).toBe('external');
     expect(ran).toEqual([]);
-    for (const event of events.slice(1)) expect(outcome(event)).toMatchObject({ ok: false });
+    for (const event of events.slice(1)) {
+      expect(outcome(event).ok).toBe(false);
+      expect(NOT_A_FENCE).not.toContain(outcome(event).error_code);
+    }
   });
 });
 
@@ -153,6 +158,6 @@ describe('health readings are not copied out after outside content', () => {
       [direct('read_thread', { thread_id: 'thr-1' }, 'read'), call(out.tool, out.args, 'out')]);
     expect(ran).toEqual(['read_thread']);
     expect(outcome(events[1]!).ok).toBe(false);
-    expect(outcome(events[1]!).error_code).not.toBe('unknown_tool');
+    expect(NOT_A_FENCE).not.toContain(outcome(events[1]!).error_code);
   });
 });
