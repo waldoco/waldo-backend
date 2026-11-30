@@ -117,11 +117,12 @@ describe('console pattern confirm and correct', () => {
     expect(block).not.toContain('their words · confirmed] Investor');
   });
 
-  it('confirming each note under a read from mail one by one confirms the notes, never the pattern', async () => {
+  it('confirming each note under a read from mail one by one confirms the notes, never the pattern, which then shows as Waldo\'s read', async () => {
     const o = await owner('console-node-per-note');
     const id = await o.seedRead(), target = await o.scoped(id);
-    for (const support of await o.supportsOf(id)) expect((await o.act(await o.claimRef(support), 'spot.confirm')).status).toBe(200);
     expect(await o.turnBlock()).not.toContain('Investor mornings');
+    for (const support of await o.supportsOf(id)) expect((await o.act(await o.claimRef(support), 'spot.confirm')).status).toBe(200);
+    expect(await o.turnBlock()).toMatch(/· waldo's read\] Investor mornings/);
     const read = await (await o.read(target)).json() as Read;
     expect(read.data.review.confirmation).toBe('waldos_read');
     expect(read.data.actions).toEqual(['node.confirm', 'node.correct', 'node.forget']);

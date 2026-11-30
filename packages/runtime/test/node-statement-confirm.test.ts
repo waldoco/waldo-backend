@@ -9,7 +9,7 @@ import { confirmWelcomeNode, correctWelcomeNode } from '../src/onboarding/welcom
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 
 // A pattern counts as the owner's confirmed words only when the owner confirmed its own wording. Confirming the notes under it
-// one by one confirms those notes, not the pattern Waldo wrote over them.
+// one by one confirms those notes, not the pattern Waldo wrote over them: it then shows on turns, as Waldo's read.
 const AT = '2026-10-30T04:00:00Z';
 let sequence = 0;
 const withStore = <T>(fn: (store: ClaimStore, sql: SqlStorage) => T, name = `node-statement-${sequence++}`) =>
@@ -38,13 +38,31 @@ const statements = (store: ClaimStore) => store.allClaims().filter((claim) => cl
 const block = (store: ClaimStore) => turnMemoryPrompt(store, 'what is on today');
 
 describe('confirming the notes under a pattern one by one', () => {
-  it('confirms those notes but leaves the pattern Waldo\'s read, out of every turn', async () => {
+  it('confirms those notes and shows the pattern on every turn, still as Waldo\'s read', async () => {
     await withStore((store, sql) => {
       const { id, supports } = mailNode(store);
       for (const support of supports) expect(store.ownerGround(support, AT, 'owner, console')).toBe(true);
       expect(confirmation(store, id)).toBe('waldos_read');
-      expect(block(store)).not.toContain('Investor mornings');
+      expect(block(store)).toContain(`[n${id} · gmail · waldo's read] Investor mornings: Clears investor mail first thing`);
       expect(readMemoryGraph(sql, 'memory').nodes.find((node) => node.local_id === id)?.confirmation).toBe('waldos_read');
+    });
+  });
+
+  it('keeps the pattern off every turn while one note under it from outside content is unconfirmed', async () => {
+    await withStore((store) => {
+      const { supports } = mailNode(store);
+      expect(store.ownerGround(supports[0]!, AT, 'owner, console')).toBe(true);
+      expect(block(store)).not.toContain('Investor mornings');
+    });
+  });
+
+  it('a forget of one confirmed note takes the pattern off every turn again', async () => {
+    await withStore((store) => {
+      const { supports } = mailNode(store);
+      for (const support of supports) store.ownerGround(support, AT, 'owner, console');
+      expect(block(store)).toContain('Investor mornings');
+      store.purge([supports[1]!], AT);
+      expect(block(store)).not.toContain('Investor mornings');
     });
   });
 
@@ -135,6 +153,7 @@ describe('a pattern the nightly promotion draws', () => {
       const id = store.nodes().find((node) => node.label === 'Thursday crunch')!.id;
       expect(confirmation(store, id)).toBe('waldos_read');
       expect(block(store)).not.toContain('· confirmed] Thursday crunch');
+      expect(block(store)).toContain(`[n${id} · their words · waldo's read] Thursday crunch: Thursdays run late`);
       expect(readMemoryGraph(sql, 'memory').nodes.find((node) => node.local_id === id)?.confirmation).toBe('waldos_read');
     });
   });
