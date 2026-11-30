@@ -280,14 +280,15 @@ export type CalendarDelta = Readonly<{ state: 'delta'; sync_token: string; event
 // artifact_scan carries HTML link targets for the verification-artifact relay only and is never shown.
 // fullBodies is opt-in: it fetches parts Gmail holds by attachmentId and returns HTML link targets as
 // artifact_scan, so a caller that only needs headers pays no extra fetches and a caller that does not strip
-// artifact_scan never receives it. bodyChunks, with fullBodies, also returns the whole body (up to
-// FULL_BODY_MAX) with body_full_chars and attachment metadata, for a caller that prepares the whole body
-// before showing it in chunks. A caller that does not ask keeps the 32,000-character body and no attachment
+// artifact_scan never receives it. bodyChunks, with fullBodies, also returns the whole body, never cut, and
+// attachment metadata, for a caller that prepares the whole body before showing it in chunks. A caller that does not ask keeps the 32,000-character body and no attachment
 // names, so a Worker and a connector-proxy deploy in either order. messageId reads that one message.
 export type ThreadRead = Readonly<{ fullBodies?: boolean; bodyChunks?: boolean; messageId?: string }>;
-export type AttachmentMeta = Readonly<{ filename: string; mime_type: string; size: number }>;
+// part_id names the attachment for mailAttachment; an inline file with no name is listed under its type.
+export type AttachmentMeta = Readonly<{ filename: string; mime_type: string; size: number; part_id?: string }>;
+export type MailAttachment = Readonly<{ filename: string; mime_type: string; size: number; data_base64: string }>;
 // to, cc and reply_to are bare addresses (no display names), so a reply or reply-all addresses exactly who is on the thread.
-// body_full_chars is set only when the whole body was longer than FULL_BODY_MAX and was cut there.
+// body_full_chars is set only when the whole body was longer than BODY_CAP and was cut there (a caller without bodyChunks).
 export type ThreadMessage = Readonly<{ id: string; from: string; subject: string; at: string; body: string; message_id?: string; references?: readonly string[]; to?: readonly string[]; cc?: readonly string[]; reply_to?: readonly string[]; recipients_capped?: true; body_source?: 'plain' | 'html' | 'snippet' | 'none'; artifact_scan?: string;
   body_full_chars?: number; attachments?: readonly AttachmentMeta[] }>;
 
@@ -487,6 +488,8 @@ export type GoogleClient = Readonly<{
   searchMail(query: string, limit: number): Promise<readonly MailItem[]>;
   readThread(threadId: string, limit: number): Promise<readonly ThreadMessage[]>;
   threadPage?(threadId: string, limit: number, cursor?: string, read?: ThreadRead): Promise<Readonly<{messages: readonly ThreadMessage[]; cursor: string | null}>>;
+  // One file attached to one message, by its MIME part id (stable, unlike Gmail's attachmentId), whole.
+  mailAttachment?(messageId: string, partId: string): Promise<MailAttachment>;
   searchContacts?(query: string, limit: number): Promise<readonly ContactMatch[]>;
   // The owner's saved Google contacts, a page at a time, for seeding People.
   contactsPage?(pageToken?: string): Promise<Readonly<{ contacts: readonly GoogleContactEntry[]; next: string | null }>>;
@@ -496,9 +499,10 @@ export type GoogleClient = Readonly<{
 // Single source for the connector-proxy allowlist: the runtime's vault client and the Supabase
 // connector-proxy Edge Function both build from this list, so a method added to GoogleClient but
 // missed here fails `satisfies` / the parity test instead of breaking live calls on Vault installs.
-export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts','contactsPage'] as const satisfies readonly (keyof GoogleClient)[];
+export const GOOGLE_METHODS = ['calendarPage','restBlocks','calendarListsPage','taskListsPage','tasksPage','allTasksPage','taskList','task','createTask','patchTask','mailPage','freeBusy', 'events', 'draft', 'findDraftByMessageId', 'sendRaw', 'findSentByMessageId', 'event', 'createEvent', 'moveEvent', 'cancelEvent', 'restoreEvent', 'changedEvents','changedEventsPage', 'newMail', 'mailDelta', 'mailFactsPage', 'calendarDelta', 'searchMail', 'readThread', 'threadPage', 'mailAttachment', 'tasks', 'driveListFiles', 'driveSearchFiles', 'driveGetFileMetadata','driveReadFileContent','searchContacts','contactsPage'] as const satisfies readonly (keyof GoogleClient)[];
 export type GoogleMethod = (typeof GOOGLE_METHODS)[number];
 
+const b64urlBytes = (data: string): Uint8Array => Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
 const b64urlDecode = (data: string): string => {
   const binary = atob(data.replace(/-/g, '+').replace(/_/g, '/'));
   return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
@@ -532,11 +536,10 @@ const cursorValue = (body: string): unknown => {
 
 // Thread bodies enter model context only through the E1 verification-artifact quarantine
 // (tools/live/google.ts). BODY_CAP bounds callers that do not opt in to full bodies; read_thread opts in,
-// takes up to FULL_BODY_MAX, and shows it in chunks after preparing the whole body.
+// takes the whole body, and shows it in chunks after preparing it.
 const BODY_CAP = 32_000;
-const FULL_BODY_MAX = 200_000;
 const ATTACHMENT_LIST_CAP = 50;
-type GmailPayload = Readonly<{ mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number }; parts?: GmailPayload[]; headers?: { name: string; value: string }[] }>;
+type GmailPayload = Readonly<{ partId?: string; mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number }; parts?: GmailPayload[]; headers?: { name: string; value: string }[] }>;
 type GmailFullMessage = Readonly<{ id?: string; threadId?: string; snippet?: string; internalDate?: string; payload?: GmailPayload }>;
 const LINK_SCAN_CAP = 100;
 // Artifact extraction backtracks across an unbroken run, so its cost grows with the square of a link's
@@ -599,14 +602,16 @@ export const htmlText = (html: string): Readonly<{ text: string; links: readonly
   // A block or row ends a line, a cell ends with a space.
   return { text: chunks.join('').replace(/\s+/g, (run) => (run.includes('\n') ? '\n' : ' ')).trim() + linkList(anchors), links };
 };
-// A huge text part held by attachmentId is left to the snippet rather than decoded whole.
+// A caller that does not ask for the whole body leaves a huge text part held by attachmentId to the snippet; one that
+// does reads it whole, up to the largest message Gmail accepts.
 const MAX_FETCHED_BODY_BYTES = 1_000_000;
+const GMAIL_MESSAGE_MAX_BYTES = 36_000_000;
 const attachedFile = (part: GmailPayload) => Boolean(part.filename) || (part.headers ?? []).some(h => h.name.toLowerCase() === 'content-disposition' && /^\s*attachment\b/i.test(h.value));
 type RenderedBody = Readonly<{ text: string; source: 'plain' | 'html'; links: readonly string[] }>;
 const mailAttachmentsOf = (payload: GmailPayload): AttachmentMeta[] => {
   const found: AttachmentMeta[] = [];
   const walk = (part: GmailPayload) => {
-    if (part.filename && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: part.filename.slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0 });
+    if (attachedFile(part) && found.length < ATTACHMENT_LIST_CAP) found.push({ filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: Number.isSafeInteger(part.body?.size) ? part.body!.size! : 0, ...(part.partId ? { part_id: part.partId.slice(0, 64) } : {}) });
     part.parts?.forEach(walk);
   };
   walk(payload);
@@ -869,7 +874,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       const partData = (messageId: string) => async (part: GmailPayload): Promise<string | null> => {
         if (part.body?.data) return b64urlDecode(part.body.data);
         const attachment = part.body?.attachmentId;
-        if (!read?.fullBodies || !attachment || (part.body?.size ?? 0) > MAX_FETCHED_BODY_BYTES) return null;
+        if (!read?.fullBodies || !attachment || (part.body?.size ?? 0) > (read.bodyChunks ? GMAIL_MESSAGE_MAX_BYTES : MAX_FETCHED_BODY_BYTES)) return null;
         try {
           const { data } = await call(`${GMAIL}/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment)}`) as { data?: unknown };
           return typeof data === 'string' ? b64urlDecode(data) : null;
@@ -889,7 +894,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
         const rendered = message.payload ? await renderedBody(message.payload, partData(message.id!)) : null;
         const snippet = message.snippet ?? '';
         const chunked = read?.fullBodies === true && read.bodyChunks === true;
-        const cap = chunked ? FULL_BODY_MAX : BODY_CAP;
+        const cap = chunked ? Number.POSITIVE_INFINITY : BODY_CAP;
         const attachments = chunked && message.payload ? mailAttachmentsOf(message.payload) : [];
         const body: Pick<ThreadMessage, 'body' | 'body_source' | 'artifact_scan' | 'body_full_chars' | 'attachments'> = {
           ...(rendered
@@ -1184,6 +1189,23 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       return (await threadPage(threadId, limit)).messages;
     },
     threadPage,
+    async mailAttachment(messageId, partId) {
+      if (!validGoogleId(messageId) || !/^[0-9.]{1,64}$/.test(partId)) throw new Error('invalid Gmail attachment target');
+      const message = await call(`${GMAIL}/${encodeURIComponent(messageId)}?format=full`) as GmailFullMessage;
+      if (!message || message.id !== messageId) throw new Error('invalid Gmail message response');
+      const find = (part: GmailPayload | undefined): GmailPayload | null => !part ? null : part.partId === partId ? part : part.parts?.map(find).find(Boolean) ?? null;
+      const part = find(message.payload);
+      if (!part || !attachedFile(part)) throw new GoogleError(404, 'no attachment with that part_id on this message');
+      // The attachmentId is read again on every call: Gmail does not keep it stable between reads of a message.
+      const data = part.body?.data ?? (part.body?.attachmentId
+        ? (await call(`${GMAIL}/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(part.body.attachmentId)}`) as { data?: unknown }).data
+        : '');
+      if (typeof data !== 'string') throw new Error('invalid Gmail attachment response');
+      const bytes = b64urlBytes(data);
+      let binary = '';
+      for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+      return { filename: (part.filename || part.mimeType || 'attachment').slice(0, 255), mime_type: (part.mimeType ?? 'application/octet-stream').slice(0, 255), size: bytes.length, data_base64: btoa(binary) };
+    },
     async tasks(status, limit) {
       const url = new URL('https://tasks.googleapis.com/tasks/v1/lists/@default/tasks');
       // Google Tasks has no in-progress state: todo and in_progress both read the open list;
