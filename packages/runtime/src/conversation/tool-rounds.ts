@@ -1,5 +1,5 @@
 import { approvalIdV1Schema, literalJsonTextRedactor, type ConversationModelMessage, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
-import { numericHealthInJsonText } from '../scribe/sanitiser';
+import { HEALTH_SPAN_MARKER, numericHealthIn, numericHealthInJsonText, redactNumericHealth } from '../scribe/sanitiser';
 import { toolOfCall } from '../tools/loader';
 import { TOOL_RECORDS, toolActivity } from '../tools/records';
 import { COMPACTION, type CompactionSettings } from './compaction';
@@ -45,8 +45,21 @@ const isOk = (output: string) => output.startsWith('{"ok":true');
 const replaySafe = (tool: string) => (TOOL_RECORDS as Partial<Record<string, (typeof TOOL_RECORDS)[ToolName]>>)[tool]?.replay.replay === 'safe_read';
 // An outside round's arguments that carry a reading are not kept: a health number from outside is never stored.
 const keptArguments = (round: RoundInput): string => round.source_taint === 'external' && numericHealthInJsonText(round.call.arguments) ? '{}' : round.call.arguments;
+// A reading in a stored copy is withheld where it stands, in a string or as a field's value, so the rest of the result is
+// kept. A copy the floor still finds a reading in after that, one spread across fields say, is not kept at all.
+const withheldReadings = (value: unknown, key?: string): unknown =>
+  typeof value === 'string' ? redactNumericHealth(value, HEALTH_SPAN_MARKER)
+    : Array.isArray(value) ? value.map((item) => withheldReadings(item, key))
+      : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, withheldReadings(inner, name)]))
+        : key !== undefined && numericHealthIn(JSON.stringify({ [key]: value })) ? HEALTH_SPAN_MARKER : value;
+const withoutReadings = (output: string): string | null => {
+  if (!numericHealthInJsonText(output)) return output;
+  let rest: string;
+  try { rest = JSON.stringify(withheldReadings(JSON.parse(output))); } catch { rest = redactNumericHealth(output, HEALTH_SPAN_MARKER); }
+  return numericHealthInJsonText(rest) ? null : rest;
+};
 const kept = (tool: string, output: string): string | null =>
-  (toolActivity(tool) === 'health' && replaySafe(tool)) || numericHealthInJsonText(output) ? null : output.slice(0, TOOL_OUTPUT_LIMIT);
+  toolActivity(tool) === 'health' && replaySafe(tool) ? null : withoutReadings(output)?.slice(0, TOOL_OUTPUT_LIMIT) ?? null;
 
 // The ids a result names, by field (`id`, every `*_id`, and `stored_output`, the copy read_tool_output pages), each an
 // identifier with no address in it. They let the model act on what it read after the words are cleared, and read a stored
@@ -173,7 +186,9 @@ export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<st
   }));
   const text = ({ round, ids, stage, fixed }: Shown) => fixed
     ?? `${round.taint ? EXTERNAL_LABEL(round.tool) : ''}${stage === 'full' ? round.output! : stage === 'opening' ? opening(round, ids) : pointer(round, ids)}`;
-  const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(`${item.round.tool}${item.round.args_json}${text(item)}`).byteLength) + ROUND_FRAMING_TOKENS;
+  // A desk line is untainted, so an outside round shown by one keeps none of the arguments outside words may have shaped.
+  const args = ({ round, fixed }: Shown) => fixed !== undefined && round.taint === 'external' ? '{}' : round.args_json;
+  const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(`${item.round.tool}${args(item)}${text(item)}`).byteLength) + ROUND_FRAMING_TOKENS;
   let total = shown.reduce((sum, item) => sum + tokens(item), 0);
   for (const stage of ['opening', 'full'] as const) {
     for (const item of shown) {
@@ -186,7 +201,7 @@ export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<st
   }
   const rounds = new Map<string, LLMHistoryRound[]>();
   for (const item of shown) {
-    const round: LLMHistoryRound = { call: { call_id: item.round.call_id, name: item.round.tool, arguments: item.round.args_json }, output: text(item),
+    const round: LLMHistoryRound = { call: { call_id: item.round.call_id, name: item.round.tool, arguments: args(item) }, output: text(item),
       ...(item.round.taint && item.fixed === undefined ? { source_taint: item.round.taint } : {}) };
     rounds.set(item.round.entry_id, [...(rounds.get(item.round.entry_id) ?? []), round]);
   }
