@@ -288,7 +288,10 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
     const grant = granted.get(def.name);
     if (grant?.digest !== digest) return false;
     if (sendsAsOwner(r, def)) return grant.source === 'owner' && sendTurn;
-    return ownerTurn || grant.source === 'owner';
+    // Outside the owner's own untainted turn, a read's arguments may carry what a stranger asked for. A console catalogue
+    // app's operator is the vendor the owner chose from its tile; a server added by address may be anyone's, so there the
+    // read asks the owner.
+    return ownerTurn || (grant.source === 'owner' && catalogueEntry(r.server_url, r.issuer) !== undefined);
   };
   // Whether a write that speaks as the owner may run now without a card: the owner allowed this exact definition in
   // Connections. The caller adds the turn: only the owner's own request, untainted by any outside content.
