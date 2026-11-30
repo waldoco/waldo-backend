@@ -112,7 +112,6 @@ import { setupFollowUps, type SetupFollowUps } from '../onboarding/follow-ups';
 import { forgetWaldoNotes, notesSection, waldoNotesBook, waldoNotesHandlers } from './waldo-notes';
 import { forgetHomeCard, homeCardAnswer, homeCardBook, homeCardHandler } from './home-card';
 import { APP_HOME_CARD_PATH } from '../../../contracts/src/app/home-card';
-import type { OwnerContextIntegration, OwnerJobHost, OwnerSkillHost, RunEndReport } from './owner-turn';
 import { DeliveryGateStore } from '../delivery-gate/store';
 import { ownerTurnTrace, type OwnerTurnEnvelope } from './owner-turn-envelope';
 import { inboundTurn, ownerWords, renderForModel } from './owner-inbound-turn';
@@ -128,7 +127,7 @@ import { workspaceOwnerHost, workspaceRequest, workspaceUploadLease } from './wo
 import { uploadKeeper } from './upload-keeper';
 import { workspaceToolHandlers } from '../tools/live/workspace';
 import { workspaceDownload, workspacePage, workspaceRead } from './console-workspace';
-import { isHealthChart, SCHEDULE_KINDS, setProactivityArgsSchema, type ConnectIntent, type ConversationEntry, type ConversationHealthChart, type OwnerJob, type ScheduleEntry, type StandingGate } from '@waldo/contracts';
+import { isHealthChart, SCHEDULE_KINDS, setProactivityArgsSchema, type ConnectIntent, type ConversationEntry, type ConversationHealthChart, type InboxFactInput, type LLMToolCall, type LLMToolTurn, type OwnerJob, type ScheduleEntry, type StandingGate, type StandingGrantRecord, type ToolName } from '@waldo/contracts';
 import { ensureSchema } from '../tracer/schema';
 import { FORGOTTEN, PROFILE_KINDS, claimStore, profile, type ClaimStore, type PinBlock } from '../memory/claims';
 import { APP_CLAIM_TEXT_MAX_V1, APP_GOOGLE_PICTURE_PATH_V1, APP_NODE_CORRECTION_MAX_V1, APP_PERSON_NAME_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, APP_SCHEDULE_TIME_IDS_V1 } from '../../../contracts/src/app/controls';
@@ -228,7 +227,7 @@ import { ARTIFACT_EXPORT_PATH, artifactExportDownload, exportDownloadUrl } from 
 import { artifactBook, artifactHandlers, inMemoryArtifactBodies, r2ArtifactBodies } from './artifacts';
 import { HEALTH_TRIGGER_RUN, NIGHTLY_RUN, recordedRun, runBook } from './background-runs';
 import { dayHistoryDay, dayHistoryList, startDayHistory, type DayDetail, type DayHistoryDeps, type DaysList } from './day-history';
-import { exchangeGoogleCode, googleAccessToken, googleClient, googleHas, revokeGoogleGrant, sha256Hex, GOOGLE_CALLBACK_PATH, isGoogleFeature, type CalendarListItem, type GoogleFeature, type GoogleProfile, type GoogleTokens } from '../connectors/google';
+import { exchangeGoogleCode, googleAccessToken, googleClient, googleHas, revokeGoogleGrant, sha256Hex, GOOGLE_CALLBACK_PATH, isGoogleFeature, type CalendarListItem, type GoogleFeature, type GoogleClient, type GoogleProfile, type GoogleTokens, type MailItem } from '../connectors/google';
 import { CONSENT_TTL_MS, finishConsent, startConsent, takeStart, type ConsentCallback, type ConsentFlow } from '../connectors/google-consent';
 import { startRedirect } from '../connectors/oauth-browser-binding';
 import { HANDOFF_PARAM, newHandoff } from './connect-confirm';
@@ -287,7 +286,7 @@ import { agentMailToolHost, sendAgentMailHandler } from '../tools/live/agent-mai
 import { approvalJobReplay, approvalReplayContext, proposeActionHandler, replayHost, taintedActionReplay } from '../tools/live/propose-action';
 import type { DispatchToolOptions, ToolDispatcherContext } from '../tools/dispatcher';
 import { sanitise } from '../scribe/sanitiser';
-import { newSessionCanaryTokens, OvertakenTurnError, ownerToolApproval } from './owner-turn';
+import { newSessionCanaryTokens, OvertakenTurnError, ownerToolApproval, type OwnerContextIntegration, type OwnerJobHost, type OwnerSkillHost, type RunEndReport } from './owner-turn';
 import { createTelegramFileDownloader, type TelegramFileDownloader } from './telegram-media';
 import { selectTranscriber } from '../llm/transcriber';
 import { TelegramOwnerListener, type TurnLogEntry, type TurnTimer } from './telegram-listener';
@@ -306,7 +305,6 @@ import { calendarChannelsBook } from './calendar-watches';
 import { gmailWatchesBook } from './gmail-watches';
 import { armWatchUpkeep, endWatchUpkeep, watchGrants, watchStatusLine, watchUpkeep, WATCH_UPKEEP_ID } from './watch-upkeep';
 import { gmailPush, stopChannel } from '../connectors/google-push';
-import type { LLMToolCall, LLMToolTurn, StandingGrantRecord, ToolName } from '@waldo/contracts';
 import { isMachine, jobBook, jobsKept, REPLAY_DEADLINE_MS, replayKey, taskBrief, taskJobsForgetStore, type JobBook, type MachineJob, type ReplayBrief, type ReplayOutcome, type TaskTicket } from '../tasks/jobs';
 import { BROWSER_TOOLS, jobTools, LOOKUP_ORIGIN } from '../tasks/profiles';
 import { taskAsks } from '../tasks/asks';
@@ -330,12 +328,12 @@ import { inboxStore } from '../inbox/store';
 import { knownSenders, peopleLookup } from '../memory/people';
 import { feelBook } from '../health/feel';
 import { ownerWokeFact } from '../inbox/owner-woke';
+import { inventoryOf, runSources } from '../tasks/run-inventory';
 import { onboardingProgress } from '../inbox/onboarding';
 import { ownerSkills } from '../skills/owner-skills';
 import { eraseOwnerEverywhere } from '../inbox/erase';
 import { eventLog } from '../inbox/event-log';
 import { backfillInstanceId, startBackfills, type BackfillWorkflowBinding, type CalendarBackfillItem } from '../inbox/backfill';
-import type { GoogleClient, MailItem } from '../connectors/google';
 type BackfillPage<T> = Readonly<{ items: readonly T[]; next: string | null }>;
 import { reportHeartbeat } from '../ingress/sweeper';
 import { newTraceId, type IngressMessage } from '../ingress/queue';
@@ -351,7 +349,6 @@ import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
 import { inboundEmailFact } from '../ingress/email';
-import type { InboxFactInput } from '@waldo/contracts';
 import { onboardingArrived } from '../onboarding/core-set';
 import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop';
@@ -6288,7 +6285,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       notes: () => notesSection(waldoNotesBook(storage.sql).read()), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
         finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),
-      inventory: () => [
+      inventory: async () => [
         { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
         { what: 'calendar', count: null, read_with: 'query_calendar, and query_phone_calendar for the phone' },
         // Health shows only for an owner who lets Waldo use it (the consent ledger's health row); otherwise the map says it is
@@ -6296,6 +6293,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         healthModelUse(storage.kv, Date.now()).readable ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
         { what: 'memory and the life model', count: null, read_with: 'read_memory' },
         { what: 'open loops and reminders', count: loops.list().length, read_with: 'read_notes' },
+        ...await inventoryOf(replayHandlers, runSources({ lookup: () => lookupConsent().active('owner_lookup'), findings: () => findingStore(storage.sql, memory, lookupConsent(), Date.now).foundSince(0),
+          google: async () => ((await storage.get<GoogleAccount[]>('google:accounts')) ?? []).some(account => account.refresh_token) })),
       ],
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },

@@ -35,7 +35,7 @@ export type OneLoopDeps = Readonly<{
   localNow: (at: number) => string;
   notes: () => string;
   standingFacts: () => Promise<readonly string[]>;
-  inventory: () => readonly InventoryLine[];
+  inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
   // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
   // end, or null when it is not quiet now). Both are read before the run and again before anything it decided goes out.
   consent: () => boolean;
@@ -113,7 +113,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     now: at, zone, localNow: deps.localNow(at), why: job.note,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
     told: await deps.told.today(zone, at),
-    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: deps.inventory(),
+    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: await deps.inventory(),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });

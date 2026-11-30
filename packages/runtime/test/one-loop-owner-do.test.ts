@@ -50,13 +50,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const drive = (name: string, oneLoop: boolean, fenceMidRun = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const drive = (name: string, oneLoop: boolean, fenceMidRun = false, google = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   if (fenceMidRun) model.toolFirst = true;
   if (fenceMidRun) model.onCall = sent => { if (sent.includes('This run:')) runLease(state.storage.sql, Date.now).fenceForOwner(); };
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
   state.storage.kv.put('do_name', name);
   state.storage.kv.put('app_subject', String(appSubjectFor(name)));
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+  if (google) await state.storage.put('google:accounts', [{ id: 'g-1', email: 'owner@example.test', refresh_token: 'synthetic-refresh' }]);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   await scheduler.schedule({ id: 'brief-seed', kind: 'brief', payloadRefs: { id: 'brief-seed' }, occurrenceAt: NOW - 60 * 60_000, dueAt: NOW - 60 * 60_000 });
   const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
@@ -82,6 +83,10 @@ describe('ONE_LOOP through the owner object', () => {
     const loopRuns = model.requests.filter(text => text.includes('This run: Check whether the deck went out.'));
     expect(loopRuns).toHaveLength(1);
     expect(loopRuns[0]).toContain('New since the last run');
+    // The inventory names each source a tool offered here reads; look-up findings wait for their consent, Drive for its account.
+    expect(loopRuns[0]).not.toContain('contacts and the people');
+    expect(loopRuns[0]).not.toContain('look-up findings');
+    expect(loopRuns[0]).not.toContain('Drive and Docs');
     expect(outcome.job).toMatchObject({ status: 'done' });
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
     expect(outcome.hops).toContainEqual({ hop: 'schedule_entry', note: 'retired_kind' });
@@ -89,6 +94,11 @@ describe('ONE_LOOP through the owner object', () => {
     expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse(`${DAY}T07:30:00Z`) });
     expect(outcome.alarm).not.toBeNull();
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse(`${DAY}T07:30:00Z`));
+  });
+  it('with a Google account connected, the run is told contacts exist and the tool that reads them', async () => {
+    await drive('one-loop-inventory-google', true, false, true);
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'));
+    expect(run).toContain('- contacts and the people the owner has emailed: search_contacts');
   });
   it('an owner message that arrives mid-wake fences it at the next safe point: nothing goes out and the wake is placed again', async () => {
     const outcome = await drive('one-loop-fenced', true, true);

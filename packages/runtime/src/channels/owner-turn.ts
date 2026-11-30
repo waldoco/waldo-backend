@@ -794,8 +794,7 @@ export const createOwnerResponder = (
       // is withheld. Amounts from the owner's own words this turn and their stored labels (read lazily) pass.
       let fenceNote = '';
       const ownWords = ownerMessage().ownerMessage?.words; const dosing = turnDosing = lazyDosingFence(ownWords ? [ownWords] : [], access.ownerSources);
-      // A fence on every owner turn: a reply the model flagged as about self-harm or a medical emergency carries the owner's
-      // country line, and the flag line never reaches the owner.
+      // A fence on every turn: a reply flagged for self-harm or a medical emergency gets the country line, never the flag line.
       const chatSafety = (reply: string) => withChatSafety(reply, clock.timezone, null);
       return runToolLoop({
         handlers: turnHandlers,
