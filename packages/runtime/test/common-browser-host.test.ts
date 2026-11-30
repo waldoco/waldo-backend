@@ -349,6 +349,18 @@ it('a POST form submit is refused with the typed native_submit_requires_card bef
  const text=JSON.stringify(refused);expect(text).toContain('native_submit_requires_card');expect(text).not.toContain('outcome is unknown');
  expect(commonBrowserFixture.effects).toBe(0);expect((f.rows.get('common-browser:fixture-task') as any).action).toBeUndefined();await host.cancel();
 });
+it('a control inside a bot-verification widget is refused with the typed verification_challenge before dispatch; the same control outside one is not',async()=>{
+ const f=fixture(),host=f.host();commonBrowserFixture.challenge=true;
+ const first=await host.handler.handle({url:'https://public-pages.fixture.invalid/a',instruction:'Read A.'},f.ctx) as any;
+ const refused=await host.actionHandler.handle({url:first.data.url,task:'Tick the box',max_actions:1,command:{operation:'click',element_ref:first.data.elements[0].ref}},f.ctx);
+ expect(refused).toMatchObject({ok:false,code:'rejected'});
+ const text=JSON.stringify(refused);expect(text).toContain('verification_challenge');expect(text).toContain('owner_login');expect(text).not.toContain('outcome is unknown');
+ expect(commonBrowserFixture.effects).toBe(0);expect((f.rows.get('common-browser:fixture-task') as any).action).toBeUndefined();
+ commonBrowserFixture.challenge=false;
+ const read=await host.actionHandler.handle({url:first.data.url,task:'Read again',max_actions:1,command:{operation:'read'}},f.ctx) as any;
+ expect(await host.actionHandler.handle({url:read.data.url,task:'Click the note',max_actions:1,command:{operation:'click',element_ref:read.data.elements[0].ref}},f.ctx)).toMatchObject({ok:true});
+ expect(commonBrowserFixture.effects).toBe(1);await host.cancel();
+});
 it('a GET form whose action leaves the granted origins is refused before dispatch',async()=>{
  const f=fixture(),host=f.host();commonBrowserFixture.form=true;commonBrowserFixture.formMethod='get';commonBrowserFixture.formAction='https://elsewhere.fixture.invalid/search';
  const first=await host.handler.handle({url:'https://public-pages.fixture.invalid/a',instruction:'Read A.'},f.ctx) as any;
