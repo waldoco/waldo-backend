@@ -520,9 +520,10 @@ describe('onboarding follow-ups, revision 6', () => {
   it('a memory or notes file is named by the upload it was staged as, with what it is; the answer names the kept file', () => {
     const upload = 'up_' + 'A'.repeat(22);
     accepted(appOnboardingMemoryFileRequestV1Schema, [{ request_id: 'memory-0001', upload_id: upload }, { request_id: 'memory-0001', upload_id: upload, source: 'notes' },
-      { request_id: 'memory-0001', upload_id: upload, source: 'chatgpt' }, { request_id: 'memory-0001', upload_id: upload, source: 'claude' }]);
+      { request_id: 'memory-0001', upload_id: upload, source: 'chatgpt' }, { request_id: 'memory-0001', upload_id: upload, source: 'claude' },
+      { request_id: 'memory-0001', upload_id: upload, source: 'gemini' }, { request_id: 'memory-0001', upload_id: upload, source: 'grok' }]);
     rejected(appOnboardingMemoryFileRequestV1Schema, [{ request_id: 'memory-0001' }, { request_id: 'memory-0001', upload_id: 'up_short' },
-      { request_id: 'memory-0001', upload_id: upload, source: 'gemini' }, { request_id: 'memory-0001', upload_id: upload, text: 'the file itself' }, { request_id: 'short', upload_id: upload }]);
+      { request_id: 'memory-0001', upload_id: upload, source: 'copilot' }, { request_id: 'memory-0001', upload_id: upload, text: 'the file itself' }, { request_id: 'short', upload_id: upload }]);
     accepted(appOnboardingMemoryFileResultV1Schema, [{ request_id: 'memory-0001', file_id: 'f-1', revision: 1, replayed: false }]);
     rejected(appOnboardingMemoryFileResultV1Schema, [{ request_id: 'memory-0001', file_id: '', revision: 1, replayed: false }, { request_id: 'memory-0001', file_id: 'f-1', revision: 0, replayed: false }]);
     for (const error of ['unsupported_type', 'too_large', 'workspace_full']) accepted(appOnboardingErrorV1Schema, [{ error }]);

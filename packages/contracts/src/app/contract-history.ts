@@ -55,7 +55,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     4: 'The owner\'s training: training as a matter, its spots, and when they train.',
     5: 'The goal: what the owner is working toward, in their own words, and by when.',
     6: 'Waldo\'s follow-ups inside each core item, and a way out that leaves the rest for later. Send each answer as it is given, one per request; the day questions are folded into work rhythm (day is its answer). Adds the meals answer.',
-    7: 'The owner\'s memory or notes file: stage it on the chat upload route, then name its upload here; Waldo keeps it as their own file and reads it page by page.',
+    7: 'The owner\'s memory or notes file, the one import path in setup and Settings: stage it on the chat upload route, then name its upload here with its source (notes, ChatGPT, Claude, Gemini or Grok); pasted text goes as a .md upload. Waldo keeps it as their own file and reads it page by page.',
   },
 });
 
