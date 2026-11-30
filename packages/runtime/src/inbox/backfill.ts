@@ -25,6 +25,32 @@ export const backfillInstanceId = async (params: Pick<BackfillParams, 'do_name' 
   return `backfill-${params.kind}-v1-${[...digest.slice(0, 16)].map(byte => byte.toString(16).padStart(2, '0')).join('')}`;
 };
 
+// Starts the backfill for each kind a newly connected account's grant reads, keyed by the account's address (the page reads
+// select the account by it). A second start for the same owner, account and kind is refused by Workflows with
+// instance.already_exists, which is the start having happened. A grant that reads neither has nothing to read, so both
+// sources finish at once as skipped. A failed start is logged on its own line and the others still start.
+export type BackfillWorkflowBinding = Readonly<{ create(options: Readonly<{ id: string; params: BackfillParams }>): Promise<unknown> }>;
+export const startBackfills = async (deps: Readonly<{ workflow: BackfillWorkflowBinding; append(facts: readonly InboxFactInput[]): Promise<unknown>;
+  log(entry: Readonly<{ trace: string; hop: 'backfill_start'; ms: 0; ok: boolean; detail: string; error?: string }>): void }>,
+  grant: Readonly<{ do_name: string; account: string; kinds: readonly BackfillParams['kind'][]; connected_at: number; trace_id: string }>): Promise<void> => {
+  const account = grant.account.toLowerCase();
+  if (!grant.kinds.length) {
+    await deps.append((['mail', 'calendar'] as const).map(kind => onboardingFact(kind, account, grant.connected_at, { event: 'finished', outcome: 'skipped' }, grant.trace_id)));
+    deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: true, detail: 'nothing to read' });
+    return;
+  }
+  await Promise.all(grant.kinds.map(async kind => {
+    const params: BackfillParams = { do_name: grant.do_name, account, kind, connected_at: grant.connected_at, trace_id: grant.trace_id };
+    try {
+      await deps.workflow.create({ id: await backfillInstanceId(params), params });
+      deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: true, detail: `${kind} started` });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      deps.log({ trace: grant.trace_id, hop: 'backfill_start', ms: 0, ok: text.includes('instance.already_exists'), detail: `${kind} ${text.includes('instance.already_exists') ? 'already started' : 'failed'}`, ...(text.includes('instance.already_exists') ? {} : { error: text }) });
+    }
+  }));
+};
+
 // The slice of WorkflowStep this uses, so tests drive it without the Workflows runtime.
 export type BackfillStep = Readonly<{ do<T>(name: string, run: () => Promise<T>): Promise<T> }>;
 type Page<T> = Readonly<{ items: readonly T[]; next: string | null }>;

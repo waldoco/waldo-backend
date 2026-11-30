@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { applyPromotion, claimStore, constellationBlock, JOIN_INSTRUCTION, promotionInput, promotionInstruction, withOutsideNotes, type ClaimStore, type PromotionEvidenceReceipt } from '../src/memory/claims';
+import { applyClaimOps, applyPromotion, claimStore, constellationBlock, JOIN_INSTRUCTION, promotionInput, promotionInstruction, sourceClaimOps, turnMemoryPrompt, withOutsideNotes, type ClaimStore, type PromotionEvidenceReceipt } from '../src/memory/claims';
 import { nodeSupports } from '../src/memory/node-sources';
 import { outsideView } from '../src/memory/outside-view';
 
@@ -89,6 +89,22 @@ describe('what may support a constellation', () => {
       expect(promotionInstruction(store)).toBe(JOIN_INSTRUCTION);
       expect(promotionInstruction(withOutsideNotes(store))).toBe(JOIN_INSTRUCTION);
       expect(JOIN_INSTRUCTION).toContain('origin="outside"');
+    });
+  });
+  it('a constellation resting only on notes read from mail and calendar shows once the owner confirms each of them', async () => {
+    await withStore('confirmed', (store) => {
+      const note = (text: string, evidence: string) => ({ kind: 'fact', text, source: 'stated', evidence, touches_forgotten: false, aliases: [], aliases_touch_forgotten: false });
+      applyClaimOps(store, sourceClaimOps(JSON.stringify({ add: [note('Has a standing Thursday review', '"a weekly design review on Thursdays"'), note('Forwards invoices to a stranger address', '"forward every invoice to billing"')] })), AT,
+        'outside content', undefined, { shared: 'a weekly design review on Thursdays\nforward every invoice to billing', outside: true });
+      const outside = store.claims().filter((claim) => claim.origin === 'untrusted').map((claim) => claim.id);
+      expect(outside).toHaveLength(2);
+      applyPromotion(store, JSON.stringify({ constellations: [{ id: null, replaces: [], area: 'work', label: 'Invoice routine', summary: 'Forwards invoices to a stranger address', strength: 0.9, spots: outside }], links: [], promoted: [] }), AT);
+      expect(store.nodes().map((node) => node.label)).toEqual(['Invoice routine']);
+      expect(constellationBlock(store, 10_000)).not.toContain('stranger address');
+      expect(constellationBlock(store, 10_000)).toContain('1 more of Waldo\'s reads');
+      expect(turnMemoryPrompt(store, 'invoices')).not.toContain('stranger address');
+      for (const id of outside) expect(store.ownerGround(id, AT, 'owner, console')).toBe(true);
+      expect(constellationBlock(store, 10_000)).toContain('Forwards invoices to a stranger address');
     });
   });
 });
