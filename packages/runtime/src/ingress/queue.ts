@@ -66,7 +66,7 @@ export type IngressDelivery = (doName: string, messages: readonly IngressMessage
 // Why a delivery failed, as a closed code. Only the error's message survives the owner object's RPC boundary, and it can
 // carry provider text (an address in a Google error), so it is matched here and never logged.
 export type IngressFailure = 'google_auth' | 'google_forbidden' | 'google_rate' | 'google_unavailable' | 'google_other' | 'provider_shape'
-  | 'no_mail_access' | 'spill_missing' | 'owner_unavailable' | 'other';
+  | 'no_mail_access' | 'spill_missing' | 'owner_unavailable' | 'schema' | 'storage' | 'code' | 'other';
 export const ingressFailure = (error: unknown): IngressFailure => {
   const text = error instanceof Error ? error.message : '';
   const status = /^google (\d{3}):/.exec(text)?.[1];
@@ -79,6 +79,10 @@ export const ingressFailure = (error: unknown): IngressFailure => {
   if (text === 'no mail access for this connection') return 'no_mail_access';
   if (text === 'ingress payload missing') return 'spill_missing';
   if (text === 'owner object cannot take ingress yet' || text === 'owner objects unavailable') return 'owner_unavailable';
+  // A contract parse (a Zod issue list), the owner object's SQLite, or a programming error: matched on the opening words.
+  if (/^\[\s*\{/.test(text)) return 'schema';
+  if (/^SQLITE_|^no such (table|column)|constraint failed/.test(text)) return 'storage';
+  if (/^Cannot read properties of|is not a function$|is not iterable$/.test(text)) return 'code';
   return 'other';
 };
 export type IngressLog = (line: Readonly<{ event: 'ingress_delivered' | 'ingress_retry' | 'ingress_dead_letter' | 'ingress_malformed'; trace_id: string | null; source: string | null; attempts: number; cause?: IngressFailure; do_name?: string }>) => void;

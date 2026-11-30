@@ -46,6 +46,11 @@ describe('ingress queue', () => {
       ['no mail access for this connection', 'no_mail_access'],
       ['ingress payload missing', 'spill_missing'],
       ['owner object cannot take ingress yet', 'owner_unavailable'],
+      ['[\n  {\n    "code": "too_big",\n    "path": ["body", "subject"]', 'schema'],
+      ['SQLITE_CONSTRAINT: UNIQUE constraint failed: inbox_facts.dedupe_key', 'storage'],
+      ['no such table: inbox_search', 'storage'],
+      ["Cannot read properties of undefined (reading 'labelIds')", 'code'],
+      ['client.mailFactsPage is not a function', 'code'],
       ['something unexpected about a private subject line', 'other'],
     ];
     for (const [text, cause] of cases) {
