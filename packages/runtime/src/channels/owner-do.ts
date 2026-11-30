@@ -3629,12 +3629,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // ONE_LOOP: ingress calls this after it writes an inbox fact. A burst makes one loop_run row a merge window out; the
   // Scheduler re-arms the shared alarm for it.
-  async loopFactsArrived(): Promise<void> {
+  async loopFactsArrived(windowMs?: number): Promise<void> {
     if (this.env.ONE_LOOP !== '1') return;
-    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived();
+    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived(windowMs);
   }
-  // ONE_LOOP: the inbox every writer appends to. Each new fact (never a duplicate) wakes the loop through its merge window.
-  private loopInbox() { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived()); })); }
+  // ONE_LOOP: the inbox every writer appends to. A new fact wakes the loop in its merge window, or sooner when a writer asks.
+  private loopInbox(windowMs?: number) { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived(windowMs)); })); }
   // ONE_LOOP: the batch the ingress consumer and backfill deliver; returns how many were new.
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     if (this.env.ONE_LOOP !== '1') return 0;
