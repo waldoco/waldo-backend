@@ -3,6 +3,7 @@ import { APP_ACTIVITY_CONTRACT_REVISION } from './activity';
 import { APP_APPROVALS_CONTRACT_REVISION } from './approvals';
 import { APP_AUTONOMY_CONTRACT_REVISION } from './autonomy';
 import { APP_CARDS_CONTRACT_REVISION } from './cards';
+import { PHONE_CONTEXT_REVISION_V2 } from './contacts-location';
 import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_HEALTH_CHART_REVISION } from './core';
 import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION } from './controls';
@@ -20,6 +21,7 @@ export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
   controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
+  phone_context: PHONE_CONTEXT_REVISION_V2,
 };
 
 // Each summary is one line an app can show; null where no note was kept.
@@ -48,6 +50,9 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     9: 'A thread carries the cards its background tasks wait on.',
     10: 'A free-window offer carries a free_window part.',
     11: 'A chart of the owner\'s own readings is a chart_series part, drawn from live points.',
+  },
+  phone_context: {
+    2: 'A contact carries the owner\'s own label for the person, and a full book can be sent in pages that land together.',
   },
   onboarding: {
     2: 'The rest of the setup conversation: what the owner wants a hand with, their spots, what to protect, how far Waldo goes, their season and what goes first when they run low.',
