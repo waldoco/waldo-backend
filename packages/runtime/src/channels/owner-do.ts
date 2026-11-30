@@ -4723,7 +4723,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const finalOutbox = new TelegramFinalOutbox(this.ctx.storage.kv, deps.now, (rows, due) => persistTransportWake(this.ctx.storage, rows, due));
     // The owner's Brief, Check-in or Close time from the console, the app or chat moves the loop's baseline rows (loopCardTime).
     const cardTime = (now: number) => (id: CardId, time: string, every: boolean) => loopCardTime({ jobs: loopJobs(this.ctx.storage.sql, scheduler, Date.now), book: plans, timezone: clock.timezone, now,
-      armable: armable('daily_brief'), quiet: (at: number) => isQuiet(loops.proactivity(), at, clock.timezone) }, id, time, every);
+      armable: armable('daily_brief'), briefOff: !schedPrefs.enabled('daily_brief'), quiet: (at: number) => isQuiet(loops.proactivity(), at, clock.timezone) }, id, time, every);
     const fallbackZone = this.env.WALDO_OWNER_TIMEZONE ?? 'UTC';
     // Supabase holds the editable settings when configured; the DO applies its copy only after that write lands.
     const saveSettings = async (settings: OwnerSettings): Promise<boolean> => {
@@ -6294,7 +6294,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql)), told: standInTold, life: claimsLifeView(memory),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, (send as { deliverAt?: number }).deliverAt); return { queued: true }; } },
       now: Date.now, zone: () => clock.timezone, baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(),
-      notes: () => notesSection(waldoNotesBook(storage.sql).read()), lifeReview: upkeep.review, spendStop: stopSpend,
+      notes: () => notesSection(waldoNotesBook(storage.sql).read()), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
         finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),
       inventory: () => [

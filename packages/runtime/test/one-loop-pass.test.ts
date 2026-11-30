@@ -191,6 +191,19 @@ describe('one loop pass', () => {
       expect(h.rows[0]!.outcome).toBe('held_consent');
     });
   });
+  it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {
+    await inObject('pass-brief-off', async (sql, storage) => {
+      const h = harness(sql, storage, () => 'x\n{"outcome":"silent","reason":"nothing new"}', { briefOff: () => true });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(0);
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'skipped', set_by: 'owner', reason: 'the owner turned the daily Brief off' });
+      h.clock.now = zonedMinute('2026-11-30', 13 * 60 + 1, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      expect(h.deps.jobs.get('baseline:check_in:2026-11-30')).toMatchObject({ status: 'done' });
+    });
+  });
   it('a fenced run puts its job back and leaves the cursor for the next run', async () => {
     await inObject('pass-4', async (sql, storage) => {
       const h = harness(sql, storage, () => { throw new ClosedRunError(); });

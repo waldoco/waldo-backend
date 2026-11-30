@@ -25,6 +25,7 @@ export const RUN_CONTEXT_CAP = Math.floor(Math.min(...(Object.keys(MODEL_CONTEXT
 export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
 export const MIN_TIMER_MS = 5 * 60_000;
+const BRIEF_PREFIX = 'baseline:brief:';
 
 export type OneLoopDeps = Readonly<{
   jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
@@ -39,6 +40,8 @@ export type OneLoopDeps = Readonly<{
   // end, or null when it is not quiet now). Both are read before the run and again before anything it decided goes out.
   consent: () => boolean;
   quietUntil: () => number | null;
+  // The owner's daily_brief switch: off, the day's Brief is skipped with their reason. Check-in and Close still run.
+  briefOff?: () => boolean;
   // Changes the run made with no card (UNDOABLE_INWARD) are never left untold: lines a run made and did not say wait in the
   // untold book and ride the next message.
   madeLines?: (trace: string) => readonly string[];
@@ -177,6 +180,7 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     await deps.jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
     return null;
   }
+  if (id.startsWith(BRIEF_PREFIX) && deps.briefOff?.()) { await deps.jobs.skip(id, 'the owner turned the daily Brief off', 'owner'); return null; }
   // Memory upkeep is a worker's, not a run of the brain: the row starts its job and arms the next one.
   if (job.kind === 'life_review') {
     const which = reviewOf(job.id) ?? 'week';

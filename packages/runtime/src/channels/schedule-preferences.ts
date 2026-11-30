@@ -16,7 +16,7 @@ export type SchedulePreferences = Readonly<Record<ScheduleKind, boolean>>;
 type Sql = Pick<SqlStorage, 'exec'>;
 
 export const SCHEDULE_LABELS: Readonly<Record<ScheduleKind, string>> = {
-  daily_brief: 'daily brief cards (Brief, Check-in, Close)',
+  daily_brief: 'the morning Brief (the Check-in and Close still come)',
   followups: 'mail and calendar follow-ups',
   event_briefs: 'retired, no effect',
   nightly: 'overnight memory consolidation',

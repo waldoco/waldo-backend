@@ -90,6 +90,17 @@ describe('the owner sets a time', () => {
       expect(plans.pins()['card:close']).toBe('22:00');
     });
   });
+
+  it('with the daily Brief off, a Brief time is kept and its receipt says off; the Close moves as usual', async () => {
+    await world('owner-time-brief-off', at('05:00'), async ({ jobs, plans, due }) => {
+      await seedBaseline(jobs, at('05:00'), ZONE);
+      const off = { jobs, book: plans, timezone: ZONE, now: at('05:00'), briefOff: true, quiet: () => false };
+      expect(await loopCardTime(off, 'card:brief', '06:15', true)).toBe('off');
+      expect(plans.pins()['card:brief']).toBe('06:15');
+      expect(due(`baseline:brief:${DAY}`)).toBe(zonedMinute(DAY, DEFAULT_BASELINE.brief, ZONE));
+      expect(await loopCardTime(off, 'card:close', '20:00', true)).toBe('planned');
+    });
+  });
 });
 
 describe('through the owner object under ONE_LOOP', () => {
@@ -118,6 +129,8 @@ describe('through the owner object under ONE_LOOP', () => {
         const due = state.storage.sql.exec<{ due_at: number }>('SELECT due_at FROM schedule WHERE id = ?', `baseline:brief:${DAY}`).one().due_at;
         expect(due).toBe(at('06:15'));
         expect(dayPlanBook(state.storage.sql).pins()).toEqual({ 'card:brief': '06:15' });
+        expect(await runtime.act({ action: 'schedule.set', id: 'daily_brief', value: 'off' })).toMatchObject({ state: 'recorded' });
+        expect(await runtime.act({ action: 'schedule.set', id: 'card:brief', value: '06:45' })).toEqual(appScheduleTimeReceiptV1({ card: 'card:brief', time: '06:45', today: 'off', noLaterThan: false }));
       } finally { await state.storage.deleteAlarm(); }
     });
   });
