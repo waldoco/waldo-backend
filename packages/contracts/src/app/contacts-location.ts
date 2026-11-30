@@ -71,6 +71,13 @@ export const contactsUploadV1Schema = z.strictObject({
 //   landed, in any order. Until then the old book stays readable. A full replace covers only the sending device's
 //   contacts. A delta is one request, unpaged.
 // - A page is bounded by its count and by its bytes on the wire: the app splits by both.
+// - Storage and reads: the book is kept in the owner's object while storage consent stands; withdrawing storage deletes the
+//   book, any pending pages and the contact facts it wrote, in one write. Model use lets Waldo read it (search, the person
+//   view, the run inventory). A stored contact's addresses count as a known sender while storage stands, with model use on
+//   or off; a contact the phone removes stops counting.
+// - Egress: never in the backend's own log lines or trace hops. The model-text capture the staging trace project keeps for
+//   opted-in testers holds whatever contact details a run put in front of the model, as it holds any model text; production
+//   never captures model text.
 export const PHONE_CONTEXT_REVISION_V2 = 2;
 export const CONTACTS_PAGE_MAX_V2 = CONTACTS_UPLOAD_MAX_V1;
 export const CONTACTS_PAGE_MAX_BYTES_V2 = 262_144;

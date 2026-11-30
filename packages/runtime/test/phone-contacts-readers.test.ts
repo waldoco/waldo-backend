@@ -87,13 +87,32 @@ describe('the other readers of the phone book', () => {
     });
   });
 
-  it('counts a phone contact as a known sender while the book is stored', async () => {
+  it('counts a phone contact as a known sender while the book is stored, with model use on or off', async () => {
     await inBook((book, sql) => {
+      const known = knownSenders(sql, () => book.addresses());
+      expect(known('Ana <ana@example.test>')).toBe(false);
       grant(book, 'storage_compute');
       book.upload(upload([ana]), 'a');
-      const known = knownSenders(sql, () => book.addresses());
       expect([known('Ana <ana@example.test>'), known('stranger@example.test')]).toEqual([true, false]);
+      grant(book, 'model_processing');
+      expect(known('Ana <ana@example.test>')).toBe(true);
+      expect(book.change({ request_id: rid(), source: 'contacts', purpose: 'model_processing', action: 'withdraw', expected_epoch: 1 }, rid())).toMatchObject({ status: 'withdrawn' });
+      expect(book.readable()).toBe(false);
+      expect(known('Ana <ana@example.test>')).toBe(true);
       expect(knownSenders(sql)('Ana <ana@example.test>')).toBe(false);
+    });
+  });
+
+  it('stops counting a contact once it is removed from the phone, and every contact once storage is withdrawn', async () => {
+    await inBook((book, sql) => {
+      const known = knownSenders(sql, () => book.addresses());
+      grant(book, 'storage_compute');
+      book.upload(upload([ana, zed]), 'a');
+      expect([known('ana@example.test'), known('zed@example.test')]).toEqual([true, true]);
+      expect(book.upload({ request_id: rid(), device_id: 'device-android-0001', consent_epoch: 1, mode: 'delta', upserts: [], removed: [ana.contact_ref] }, 'b')).toMatchObject({ stored: expect.anything() });
+      expect([known('ana@example.test'), known('zed@example.test')]).toEqual([false, true]);
+      book.change({ request_id: rid(), source: 'contacts', purpose: 'storage_compute', action: 'withdraw', expected_epoch: 1 }, rid());
+      expect(known('zed@example.test')).toBe(false);
     });
   });
 

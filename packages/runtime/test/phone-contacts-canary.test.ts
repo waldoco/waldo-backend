@@ -9,8 +9,8 @@ import { withPhoneBook } from '../src/tools/live/contacts';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 
 // Third parties' details never reach a log line or an onboarding fact: every path the contacts take is driven with canary
-// values, and every console write and every onboarding fact is searched for them. (Model-text capture in staging traces is a
-// separate question, open with design.)
+// values, and every console write and every onboarding fact is searched for them. (The staging model-text capture is outside
+// this boundary: see the revision 2 egress note in contracts/src/app/contacts-location.ts.)
 const CANARIES = ['Zyxwv Canary', 'Qwerty Kinlabel', '+91 90000 77777', '9000077777', 'zyxwv-canary@example.test', 'Canary Orgname'];
 const contact = { contact_ref: '777', display_name: 'Zyxwv Canary', label: 'Qwerty Kinlabel', phones: ['+91 90000 77777'], emails: ['zyxwv-canary@example.test'], organisation: 'Canary Orgname' };
 const NOW = Date.parse('2026-11-30T10:00:00Z');
