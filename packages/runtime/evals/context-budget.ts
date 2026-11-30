@@ -20,7 +20,6 @@ export const TURN_TYPES: Readonly<Record<string, string>> = {
   health_chat: 'h01-low-day-with-wearable',
   long_chat: 'r1-recall-across-day',
   reminder: 't03-reminder',
-  day_card: 'h23-brief-heavy-day-low-form',
   health_trigger: 'h1-health-change-card',
   outside_job: 'm13-outside-job-no-health',
 };
@@ -53,7 +52,7 @@ const mean = (sizes: readonly CallSize[]): CallSize => {
   return { tools: avg('tools'), system: avg('system'), history: avg('history'), message: avg('message'), turn_context: avg('turn_context'), total: avg('total'), prefix_shared: avg('prefix_shared') };
 };
 
-export const measure = async (menu: Readonly<{ toolLoader?: 'harness'; promptV2?: boolean }>): Promise<Readonly<Record<string, TurnTypeSize>>> => {
+export const measure = async (menu: Readonly<{ toolLoader?: 'harness' }>): Promise<Readonly<Record<string, TurnTypeSize>>> => {
   const out: Record<string, TurnTypeSize> = {};
   for (const [type, id] of Object.entries(TURN_TYPES)) {
     const scenario = NIGHTLY_SCENARIOS.find((entry) => entry.id === id);
@@ -82,10 +81,8 @@ export const measure = async (menu: Readonly<{ toolLoader?: 'harness'; promptV2?
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const runs = {
-    'production menu, v1': await measure({}),
-    'production menu, v2': await measure({ promptV2: true }),
-    'staging harness, v1': await measure({ toolLoader: 'harness' }),
-    'staging harness, v2': await measure({ toolLoader: 'harness', promptV2: true }),
+    'production menu': await measure({}),
+    'staging harness': await measure({ toolLoader: 'harness' }),
   };
   console.log(JSON.stringify(runs, null, 2));
 }

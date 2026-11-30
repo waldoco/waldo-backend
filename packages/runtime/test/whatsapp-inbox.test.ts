@@ -1,3 +1,4 @@
+import { LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { OWNER_TEXT_INBOUND_MAX_CHARS } from '@waldo/contracts';
 import { expect, it } from 'vitest';
@@ -284,12 +285,13 @@ it('a running forward is overtaken by a newer file, and the next claim carries t
 }));
 
 it('a burst carries at most as many files as the model takes; the next file starts the next turn', () => withInbox((inbox, storage, clock) => {
-  admitUpdates(inbox, storage, [1, 2, 3, 4, 5].map(n => ({ wamid: `w${n}`, update: fileFrom(`part-${n}.md`) })));
+  const n = LLM_ATTACHMENTS_MAX + 1;
+  admitUpdates(inbox, storage, Array.from({ length: n }, (_, i) => ({ wamid: `w${i + 1}`, update: fileFrom(`part-${i + 1}.md`) })));
   const first = inbox.claimNext(clock.now + WHATSAPP_TURN_DEADLINE_MS)!;
-  expect([first.wamid, earlierOf(first)]).toEqual(['w4', [1, 2, 3]]);
-  // The fifth file could not ride with these four, so the running turn is not overtaken by it and keeps its reply.
+  expect([first.wamid, earlierOf(first)]).toEqual([`w${n - 1}`, Array.from({ length: n - 2 }, (_, i) => i + 1)]);
+  // The last file could not ride with the ones the model takes, so the running turn is not overtaken by it and keeps its reply.
   expect(inbox.overtaken(first.id)).toBe(false);
   inbox.settle(first, true);
   const second = inbox.claimNext(clock.now + WHATSAPP_TURN_DEADLINE_MS)!;
-  expect([second.wamid, earlierOf(second)]).toEqual(['w5', []]);
+  expect([second.wamid, earlierOf(second)]).toEqual([`w${n}`, []]);
 }));

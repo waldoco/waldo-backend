@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { ownerTraceId, ownerTraceSalt, rowTraces, syncRatingScore } from '../src/observability/langfuse-scores';
+import { otlpTurnExporter } from '../src/observability/otlp-turns';
 
 const ENV = { LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test/', WALDO_ENVIRONMENT: 'staging' };
 const answering = (status: (method: string) => number | 'throw') => {
@@ -27,12 +28,12 @@ describe('the owner trace salt', () => {
   });
 
   it('names the trace of one owner turn on any surface and of one scheduled occurrence, and of nothing that repeats', () => {
-    for (const key of ['app-8000000000001', 'tg-12', 'whatsapp-40', 'imessage-41', 'card:brief:1793520000000', 'reminder:0b6f2c1e:1793520000000:2', 'welcome:calendar:1793520000000'])
+    for (const key of ['app-8000000000001', 'tg-12', 'whatsapp-40', 'imessage-41', 'card:brief:1793520000000', 'reminder:0b6f2c1e:1793520000000:2', 'welcome:calendar:1793520000000', 'loop_0b6f2c1e9a8f'])
       expect(ownerTraceId('salt', key), key).toMatch(/^[0-9a-f]{32}$/);
     // A key shared by unrelated work keeps a random trace id, or every such trace would be one.
     // An iMessage turn's root is `imessage-<n>`; the bridge's event key never names a root, so it names no trace.
     for (const key of ['telegram-unlinked', 'app-browser-cleanup', 'cost:telegram', 'connect:deliver', 'app-', 'app-12-reply', 'tg--3', 'card:brief:1:mail-followup',
-      'langfuse-check-1793520000000', 'health:0b6f2c1e-5a4d-4c3b-9a8f-7e6d5c4b3a21', JSON.stringify(['imessage', 'bridge-1', 'account-1', 3, 'event-9'])])
+      'langfuse-check-1793520000000', 'loop_', 'loop_run', 'health:0b6f2c1e-5a4d-4c3b-9a8f-7e6d5c4b3a21', JSON.stringify(['imessage', 'bridge-1', 'account-1', 3, 'event-9'])])
       expect(ownerTraceId('salt', key), key).toBeUndefined();
   });
 });
@@ -60,6 +61,24 @@ describe('the row a rating names', () => {
       rows.link('scheduled-2d8b', 'card:close:1793560000000', 1_001 + 30 * day);
       expect(rows.traceKey('scheduled-0b6f')).toBeNull();
       expect(rows.traceKey('scheduled-1c7a')).toBe('reminder:0b6f2c1e:1793520000000');
+    });
+  });
+
+  it('a loop run\'s message scores the trace the run was exported under', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`row-traces-${crypto.randomUUID()}`)), async (_instance, state) => {
+      const salt = ownerTraceSalt(state.storage.kv), key = 'loop_0b6f2c1e9a8f';
+      const posted: { resourceSpans: [{ scopeSpans: [{ spans: { traceId: string }[] }] }] }[] = [];
+      const exporter = otlpTurnExporter({ endpoint: 'https://otlp.invalid/v1/traces', headers: {} },
+        { environment: 'staging', release: 'abc1234', channel: 'app', userId: 'owner-1', sessionId: 'owner-1', captureText: false, traceId: trace => ownerTraceId(salt, trace) },
+        async (_url, init) => { posted.push(JSON.parse(init.body as string)); return new Response(null, { status: 200 }); });
+      await exporter({ trace: key, hop: 'machine_turn', ms: 5, ok: true, detail: 'loop_run' });
+      const exported = posted[0]!.resourceSpans[0].scopeSpans[0].spans[0]!.traceId;
+      const rows = rowTraces(state.storage.sql);
+      rows.link('scheduled-3e9c', key, 1_000);
+      const scored = answering(() => 200);
+      await syncRatingScore(ENV, ownerTraceId(salt, rows.traceKey('scheduled-3e9c')!) ?? null, { messageId: 'scheduled-3e9c', removed: null, added: { id: 'score-1', value: 1 } }, scored.send);
+      expect(scored.calls).toEqual([{ method: 'POST', url: 'https://langfuse.test/api/public/scores' }]);
+      expect(ownerTraceId(salt, key)).toBe(exported);
     });
   });
 });

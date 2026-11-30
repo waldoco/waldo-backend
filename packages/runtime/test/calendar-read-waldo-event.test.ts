@@ -64,10 +64,10 @@ describe('reading an event with every field the connector reads', () => {
     const everything = { ...created, location: 'Room 4', description: 'Agenda in the doc.', created: '2026-10-12T08:00:00Z', updated: '2026-10-12T08:00:00.000Z',
       recurringEventId: 'series1', originalStartTime: { dateTime: '2026-10-13T16:00:00+05:30' }, htmlLink: 'https://www.google.com/calendar/event?eid=abc',
       organizer: { self: true }, attendees: [{ self: true, email: 'owner@example.test', responseStatus: 'accepted' }, { displayName: 'Asha Rao', email: 'asha@example.test', responseStatus: 'accepted' }],
-      hangoutLink: 'https://meet.example.test/abc-defg-hij', attachments: [{ fileId: 'f1', title: 'Plan' }] };
+      hangoutLink: 'https://meet.example.test/abc-defg-hij', attachments: [{ fileId: 'f1', title: 'Plan' }], eventType: 'focusTime' };
     const result = await read({}, [everything]);
     expect(result.ok).toBe(true);
-    expect(result.data!.events[0]).toMatchObject({ id: 'qa1', location: 'Room 4', attendees: 2, recurring_event_id: 'series1', conference_url: 'https://meet.example.test/abc-defg-hij', attachments: [{ title: 'Plan', file_id: 'f1' }] });
+    expect(result.data!.events[0]).toMatchObject({ id: 'qa1', location: 'Room 4', attendees: 2, recurring_event_id: 'series1', event_type: 'focusTime', conference_url: 'https://meet.example.test/abc-defg-hij', attachments: [{ title: 'Plan', file_id: 'f1' }] });
   });
 
   it('names the other people in the meeting, never the owner, as the guest emails do', async () => {

@@ -64,14 +64,13 @@ it('nightly memory consolidation asks Luna at low effort', async () => {
 });
 
 // A reminder the owner set carries what they asked for at that time, so it asks the chat model, as their own turn does.
-it('an owner\'s reminder asks the chat model; a scheduled job, a background decision and the day plan ask Luna at low effort', async () => {
+it('an owner\'s reminder asks the chat model; a scheduled job and a background decision ask Luna at low effort', async () => {
   const { owner, routed } = responder();
   await owner.remind('route-reminder-1', 'telegram-1', 'call Sam', time, 'telegram');
   expect(routed()).toEqual([TERRA_MEDIUM]);
   await owner.prompt('route-job-1', 'telegram-1', 'Write the morning card from these facts: two meetings, one open loop.', time, 'telegram');
   await owner.prompt('route-decision-1', 'telegram-1', 'Is this meeting worth a prep note?', time, 'telegram', [], async () => undefined, { name: 'decision', schema: { type: 'object' } });
-  await owner.planDay('route-plan-1', 'Plan the day around two meetings.');
-  expect(routed()).toEqual([TERRA_MEDIUM, LUNA_LOW, LUNA_LOW, LUNA_LOW]);
+  expect(routed()).toEqual([TERRA_MEDIUM, LUNA_LOW, LUNA_LOW]);
 });
 
 // After a turn in its own run scope, compaction runs in the responder rebuilt for that turn.

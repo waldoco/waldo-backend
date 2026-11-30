@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { APP_CONTRACT_HEADER, appAuthErrorV1Schema, appAuthOptionsV1Schema, appIdTokenResultV1Schema, appIdTokenResultV2Schema, appJoinResultV1Schema, appVerifyResultV1Schema, appVerifyResultV2Schema } from '../../contracts/src/app/core';
 import { handleApp } from '../src/channels/app-api';
 import { consoleAuth } from '../src/identity/console-auth';
-import { OPEN_SIGNUP_EMAIL_DAILY_LIMIT, OPEN_SIGNUP_FALLBACK_CEILING_USD, OPEN_SIGNUP_IP_DAILY_LIMIT, openOwnerCeilingUsd, openSignupOn } from '../src/identity/open-signup';
+import { OPEN_SIGNUP_EMAIL_DAILY_LIMIT, OPEN_SIGNUP_IP_DAILY_LIMIT, openSignupOn } from '../src/identity/open-signup';
 import { APP_AUTH_IP_LIMIT } from '../src/channels/app-api';
 import { linkCodeHash, routerSignature } from '../src/identity/owner-directory';
 import { verifiedOpenOwnerMark } from '../src/identity/open-owner-hold';
@@ -359,9 +359,5 @@ describe('open sign-up settings', () => {
     expect(openSignupOn({})).toBe(false);
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try { expect(openSignupOn({ ...OPEN, APP_AGREEMENTS: '0' })).toBe(false); } finally { quiet.mockRestore(); }
-  });
-  it('an open owner\'s ceiling is the set amount, else the low fallback', () => {
-    expect(openOwnerCeilingUsd({ OPEN_SIGNUP_SPEND_CEILING_USD: '7.5' })).toBe(7.5);
-    for (const bad of [undefined, '', '0', '-3', 'five', 'Infinity']) expect(openOwnerCeilingUsd({ OPEN_SIGNUP_SPEND_CEILING_USD: bad })).toBe(OPEN_SIGNUP_FALLBACK_CEILING_USD);
   });
 });

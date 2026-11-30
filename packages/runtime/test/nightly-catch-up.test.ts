@@ -48,6 +48,7 @@ beforeEach(() => {
     const asked = init?.body ? JSON.parse(String(init.body)) as Record<string, string> : {};
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' });
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'assert_channel_presence') return Response.json(false);
     return Response.json(true);
   });
@@ -108,7 +109,7 @@ it('a night consolidates everything since the last pass that finished, so a miss
 });
 
 it('a night that cannot consolidate keeps its mark and arms a catch-up, which only consolidates and is retried when it fails', async () => {
-  await withOwner('nightly-catch-up-retry', async ({ scheduler, state, fire }) => {
+  await withOwner('nightly-catch-up-retry', async ({ scheduler, state, fire, wake }) => {
     state.storage.kv.put(NIGHTLY_THROUGH_KEY, NOW - 3 * DAY);
     said(state);
     model.fail = true;
@@ -119,15 +120,16 @@ it('a night that cannot consolidate keeps its mark and arms a catch-up, which on
     expect([armed.kind, armed.status, armed.recurrence]).toEqual(['dreaming', 'armed', null]);
     expect(armed.due_at).toBe(NOW + NIGHTLY_CATCH_UP_DELAY_MS);
 
+    // Each catch-up runs on the owner's own wake when its row is due, so the failed calls' provider breaker has cooled down.
     model.asked = [];
-    await fire(NIGHTLY_CATCH_UP_ID);
+    await wake(armed.due_at);
     expect(new Set(model.asked)).toEqual(new Set(['claim_ops']));
     const retry = scheduler.read(NIGHTLY_CATCH_UP_ID)!;
     expect([retry.status, retry.attempts]).toEqual(['armed', 1]);
     expect(retry.due_at).toBeGreaterThan(Date.now());
 
     model.fail = false; model.asked = [];
-    await fire(NIGHTLY_CATCH_UP_ID);
+    await wake(retry.due_at);
     expect(new Set(model.asked)).toEqual(new Set(['claim_ops']));
     expect(learned(state)).toEqual(GROUNDED);
     expect(state.storage.kv.get(NIGHTLY_THROUGH_KEY)).toBe(NOW - 2 * HOUR);

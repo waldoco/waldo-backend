@@ -1,7 +1,6 @@
 import { buildSessionState, toolError, type LLMToolCall, type LLMToolTurn, type ToolName, type TaskResult, type TurnOutcome } from '@waldo/contracts';
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
-import { PAID_RUNG_TOOLS, spendHold } from '../channels/owner-turn';
 import { dispatchLoopTool, leadingNote, toolDefinitions, UNKEPT_EFFECT, type LoopToolResult } from '../conversation/tool-loop';
 import { carriesTopic, hidesTopic, holdsIn } from '../memory/forget-guard';
 import { numericHealthInJsonText, numericHealthInValue } from '../scribe/sanitiser';
@@ -36,8 +35,6 @@ export type TaskHostDeps = Readonly<{
   serialBrowser<T>(scope: RunEffectScope, work: () => Promise<T>): Promise<T>;
   releaseBrowser(scope: RunEffectScope): void;
   log(entry: TurnLogEntry): void;
-  // The owner's month spend against their ceiling, when this object keeps one. It throws when it cannot be read.
-  spend?(): Readonly<{ spentUsd: number; ceilingUsd: number }> | undefined;
   // Arms the jobs lane's wake.
   wake(due: number): Promise<void>;
   // Runs an approved card's frozen call once, on the surface whose desk froze it, under the given scope. The host checks
@@ -132,10 +129,6 @@ const DECLINED_STEP = {
   fix: `Do not try it again. Finish with what you have, or another way that needs no approval, and say in ${FINISH_TASK} that the owner declined it.`,
 } as const;
 
-// A spend that cannot be read holds the worker at the ceiling (the cheap route, no paid tools): read as no ceiling, a worker's
-// spend would have no bound at all.
-const UNREAD_SPEND = { spentUsd: 0, ceilingUsd: 0 } as const;
-
 // A worker's read too large for one result (a web page, a long thread) is stored for its attempt and paged back with
 // read_tool_output, as an owner turn's is. The store lives in this object's memory beside the attempt's run scope, never in
 // its storage: it is emptied when the attempt is fenced (cancel, report, park, a new attempt, the owner suspended) and on an
@@ -145,19 +138,6 @@ const UNREAD_SPEND = { spentUsd: 0, ceilingUsd: 0 } as const;
 export const TASK_STORED_OUTPUTS_MAX = 16;
 
 export const taskHost = (deps: TaskHostDeps) => {
-  // Warned once per run of failed reads, so a lasting fault is visible without a line per worker call.
-  let spendUnread = false;
-  const ownerSpend = (): Readonly<{ spentUsd: number; ceilingUsd: number }> | undefined => {
-    try {
-      const spend = deps.spend?.();
-      spendUnread = false;
-      return spend;
-    } catch {
-      if (!spendUnread) deps.log({ trace: 'task', hop: 'task_spend_unread', ms: 0, ok: false, code: 'spend_unreadable' });
-      spendUnread = true;
-      return UNREAD_SPEND;
-    }
-  };
   // One run scope per live attempt, so a cancel aborts the attempt's in-flight I/O and every later admit fails.
   const scopes = new Map<string, Readonly<{ attempt: number; scope: RunEffectScope; abort: AbortController; outputs: ToolOutputStore }>>();
   const attemptFor = (ticket: TaskTicket, row: JobRow) => {
@@ -247,16 +227,9 @@ export const taskHost = (deps: TaskHostDeps) => {
       result = { ok: false, error: unchecked.cause, error_code: unchecked.code, fix: unchecked.fix, retryable: true, code: 'transient' };
     } else {
       const handlers = await profileHandlers(row, outputs);
-      const spend = ownerSpend();
       const ctx: ToolDispatcherContext = {
         ...deps.context(row.surface), trigger: 'user_message', canaryTokens: [...canaries], sourceTaint: null, toolArgSourceTaint: 'external', taskWorker: true,
         hasApproval: () => false, runScope: scope, turnId: traceOf(ticket), toolCallId: call.call_id,
-        // Past the ceiling a worker's paid tools are held the way an owner turn's are; the cost ledger counts each hold.
-        heldTool: (tool: string) => {
-          if (!spend || spend.spentUsd < spend.ceilingUsd || !PAID_RUNG_TOOLS.has(tool)) return null;
-          deps.log({ trace: traceOf(ticket), hop: 'spend_hold', ms: 0, ok: false, code: `spend_ceiling_reached:${tool}`, error_code: 'spend_ceiling_reached', cost_kind: 'worker', job_id: row.id, job_profile: row.profile! });
-          return spendHold(new Date(deps.now()));
-        },
         session: buildSessionState({ trigger: 'user_message', canary_tokens: [...canaries], started_at: started }),
       };
       const effect = unreplayable(call.name);
@@ -442,7 +415,6 @@ export const taskHost = (deps: TaskHostDeps) => {
       if (asked?.decision !== undefined && await answer(ticket, row, asked) === 'fenced') return 'fenced';
       const resumed = asked?.decision !== undefined ? deps.book.get(row.id)! : row;
       const handlers = await profileHandlers(resumed, attemptFor(ticket, resumed).outputs);
-      const spend = ownerSpend();
       const { conversation_ref: _replyChain, asked_in: _askedIn, owner_approved: _approved, ...brief } = taskBrief(resumed);
       const nudge = deps.nudge?.(row.id, resumed.checkpoint_seq) ?? null;
       const { steers, draft } = jobCheckpoint(resumed);
@@ -453,7 +425,6 @@ export const taskHost = (deps: TaskHostDeps) => {
         mutations: handlers.filter((handler) => handler.mutates_state || handler.autonomy_gated).map((handler) => handler.name),
         turns: jobCheckpoint(resumed).turns, seq: resumed.checkpoint_seq, deadlineAt: row.deadline_at, roundsUsed: row.rounds,
         ownerRef: deps.context(row.surface).authenticatedUserId,
-        ...(spend ? { spend } : {}),
         ...(deps.providerHealth ? { providerHealth: deps.providerHealth.snapshot() } : {}),
         ...(nudge ? { nudge } : {}),
         ...(steers?.length ? { steers: steers.map(({ text, mode, at }) => ({ text, mode, at })) } : {}),

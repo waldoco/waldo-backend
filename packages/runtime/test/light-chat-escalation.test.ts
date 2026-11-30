@@ -304,14 +304,6 @@ it('the owner\'s own exchange keeps stamped owner inputs and their written repli
   expect(ownerExchangeHistory(tree, 'o5').map((message) => message.content)).toEqual(['o1', 'o1-reply', 'o2', 'o3', 'o5']);
 });
 
-it('over the spend ceiling no light step is taken: every call is on the auxiliary route already', async () => {
-  const { gateway, models, tools } = fake({ [LIGHT_ROLE]: LIGHT_SCRIPT, [STRONG_ROLE]: CHAT_SCRIPT });
-  const hops: TurnLogEntry[] = [];
-  await responder(gateway, { owner: { lightChat: true, spend: () => ({ spentUsd: 6, ceilingUsd: 5 }) }, log: (entry) => hops.push(entry) }).respond(turn('light-capped', 'Thanks, that is all.'), time);
-  expect(models()).toEqual([LIGHT_ROLE]);
-  expect(tools(0)).not.toContain('escalate');
-  expect(routes(hops)).toEqual([]);
-});
 
 // The composer's operations material (workspace, tool results, health) and owner memory and recall, each with a marker the
 // strong request must carry, so a light request without them is a real absence.

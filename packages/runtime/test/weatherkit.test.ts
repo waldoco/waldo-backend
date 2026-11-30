@@ -76,13 +76,14 @@ describe('WeatherKit', () => {
     expect([...asked[0]!.headers.keys()]).toEqual(['authorization']);
   });
 
-  it('keeps today and tomorrow in the owner\'s local dates, metric as given, and leaves out what does not fit', async () => {
+  it('keeps every day of the forecast from today in the owner\'s local dates, metric as given, and leaves out what does not fit', async () => {
     const forecast = await weatherKit(credentials, null, provider(apple).fetcher, () => NOW).forecast('tdr1v', 'Asia/Kolkata');
     expect(forecast).toEqual({
       now: { temperature_c: 28.4, condition: 'Clear', uv_index: 7 },
       days: [
         { date: '2026-11-05', condition: 'PartlyCloudy', high_c: 31.5, low_c: 22.1, uv_max: 9, precipitation_chance: 0.2, precipitation_mm: 1.4, sunrise: '2026-11-05T00:50:00Z', sunset: '2026-11-05T12:30:00Z' },
         { date: '2026-11-06', condition: 'Rain', high_c: 27, low_c: 21, uv_max: 4, precipitation_mm: 12 },
+        { date: '2026-11-07', condition: 'Clear', high_c: 30, low_c: 20, uv_max: 9 },
       ],
       read_at: '2026-11-05T08:29:00Z',
     });
@@ -94,7 +95,7 @@ describe('WeatherKit', () => {
     const first = await kit.forecast('tdr1v', 'Asia/Kolkata');
     expect(await kit.forecast('tdr1v', 'Asia/Kolkata')).toEqual(first);
     expect(asked).toHaveLength(1);
-    expect(puts).toEqual([{ key: 'https://weather-cache.waldo.invalid/v2/tdr1v/Asia%2FKolkata/2026-11-05T14', seconds: 3600 }]);
+    expect(puts).toEqual([{ key: 'https://weather-cache.waldo.invalid/v3/tdr1v/Asia%2FKolkata/2026-11-05T14', seconds: 3600 }]);
     await kit.forecast('tdr1y', 'Asia/Kolkata');
     expect(asked).toHaveLength(2);
   });
@@ -104,7 +105,7 @@ describe('WeatherKit', () => {
     let at = Date.parse('2026-11-05T18:20:00Z');
     const { cache, puts } = memoryCache(), { asked, fetcher } = provider(apple);
     const kit = weatherKit(credentials, cache, fetcher, () => at);
-    expect((await kit.forecast('tdr1v', 'Asia/Kolkata'))?.days.map(day => day.date)).toEqual(['2026-11-05', '2026-11-06']);
+    expect((await kit.forecast('tdr1v', 'Asia/Kolkata'))?.days.map(day => day.date)).toEqual(['2026-11-05', '2026-11-06', '2026-11-07']);
     expect(puts.map(put => put.seconds)).toEqual([600]);
     at = Date.parse('2026-11-05T18:40:00Z');
     expect((await kit.forecast('tdr1v', 'Asia/Kolkata'))?.days.map(day => day.date)).toEqual(['2026-11-06', '2026-11-07']);

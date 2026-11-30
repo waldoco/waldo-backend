@@ -167,7 +167,7 @@ const withHost = <T,>(work: (h: Readonly<{ book: JobBook; host: ReturnType<typeo
     const handlers = [read('get_communication', { messages: [{ id: 'm1', body: 'Payroll login: hunter2' }] }), read('search_communication', { hits: 1 }), read('web_search', { results: [] }), read('browse_page', { text: 'ok' })] as unknown as ReturnType<TaskHostDeps['handlers']>;
     const host = taskHost({
       book, now: () => T0, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com', 'evil.example'] }),
-      serialBrowser: (_scope, run) => run(), releaseBrowser: () => undefined, log: () => undefined, spend: () => undefined, wake: async () => undefined, withdrawCards: () => undefined,
+      serialBrowser: (_scope, run) => run(), releaseBrowser: () => undefined, log: () => undefined, wake: async () => undefined, withdrawCards: () => undefined,
       replayApproval: async () => { throw new Error('none'); },
     });
     return work({ book, host, ran });

@@ -117,6 +117,23 @@ describe('app health routes: signed database calls', () => {
     const response = await post('/app/v1/health/ingest', whoop, { 'idempotency-key': whoop.request_id });
     expect([response.status, await response.json(), rpcs]).toEqual([400, { error: 'invalid_request' }, []]);
   });
+  it('the app source: its consent rows only from health revision 16, its grant on its own copy, and never an upload in its name', async () => {
+    const appRow = { ...consent, source: 'app', version: 5 }, whoopRow = { ...consent, source: 'whoop', version: 3 };
+    rpcResult = { consents: [appRow, consent, whoopRow] };
+    const asked = (header: string) => handleApp(new Request('https://w.test/app/v1/health/consents', { headers: headers({ 'x-waldo-app-contract': header }) }), env(), auth) as Promise<Response>;
+    expect(await (await asked('health=15')).json()).toEqual({ consents: [consent, whoopRow] });
+    expect(await (await asked('health=16')).json()).toEqual({ consents: [appRow, consent, whoopRow] });
+    rpcs.length = 0;
+    const appGrant = { ...grant, request_id: 'consent-grant-app1', source: 'app', version: 5 };
+    expect((await post('/app/v1/health/consents', { ...appGrant, version: 2 }, { 'idempotency-key': appGrant.request_id })).status).toBe(400);
+    rpcResult = { consent: appRow, replayed: false, deletion_routed: false };
+    const accepted = await post('/app/v1/health/consents', appGrant, { 'idempotency-key': appGrant.request_id });
+    expect([accepted.status, rpcs.map(call => call.fn)]).toEqual([200, ['health_consent_grant']]);
+    rpcs.length = 0;
+    const upload = { ...batch, request_id: 'health-upload-a1', source: 'app' };
+    const refused = await post('/app/v1/health/ingest', upload, { 'idempotency-key': upload.request_id });
+    expect([refused.status, await refused.json(), rpcs]).toEqual([400, { error: 'invalid_request' }, []]);
+  });
   it('takes a WHOOP grant only on the WHOOP notice\'s copy version, and a device grant only on the device copy', async () => {
     const whoopGrant = { ...grant, request_id: 'consent-grant-w01', source: 'whoop', version: HEALTH_PROVIDER_CONSENT_VERSION_V1 };
     for (const refused of [{ ...whoopGrant, version: 2 }, { ...whoopGrant, version: 3 }, { ...grant, version: HEALTH_PROVIDER_CONSENT_VERSION_V1 }]) {

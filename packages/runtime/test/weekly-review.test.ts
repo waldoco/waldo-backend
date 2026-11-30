@@ -12,7 +12,7 @@ import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { runLoopTimer, seedLoop, type OneLoopDeps } from '../src/tasks/one-loop';
-import { jobTools, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
+import { jobTools, MEMORY_READER } from '../src/tasks/profiles';
 
 const NOW = Date.parse('2026-11-30T09:00:00Z');
 const BEFORE = '2026-11-20T09:00:00.000Z', AFTER = '2026-11-30T10:00:00.000Z';
@@ -131,8 +131,31 @@ describe('the weekly review job and its timer', () => {
       expect(brief.context).toContain('owner: reacted 👍');
       expect(brief.context).toContain('Waldo chose not to: move the gym block because the owner placed it');
       expect(brief.context).not.toContain('Older than the week');
-      expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
+      expect(jobTools(row)).toEqual(MEMORY_READER);
       expect(startWeeklyReview({ book, now: NOW + DAY, surface: 'app', held: [], told: [] }).code).toBe('held_open_job');
+    });
+  });
+
+  it('reads the whole week: every message, each line whole, however busy the week (no item or line cut)', async () => {
+    await inDo(async state => {
+      const told = toldToday(state.storage.sql);
+      const long = `Your Brief: ${'a long line about the week '.repeat(40)}end of the Brief.`;
+      for (let i = 0; i < 200; i += 1) told.recordWaldo({ id: `m${i}`, at: NOW - 6 * DAY + i * 60_000, surface: 'app', kind: 'said', text: i === 0 ? long : `Note ${i}` });
+      let n = 0;
+      const book = jobBook(state.storage.sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
+      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: told.since(NOW - 7 * DAY) });
+      if (made.code !== 'enqueued') throw new Error(made.code);
+      const brief = taskBrief(book.get(made.job.id) as JobRow);
+      expect(brief.machine?.refs).toHaveLength(200);
+      expect(brief.context).toContain('end of the Brief.');
+    });
+  });
+
+  it('applies every proposal the worker makes: spend bounds the review, not a count', async () => {
+    await inDo(async state => {
+      const { apply, claims } = setup(state);
+      await apply(Array.from({ length: 45 }, (_, i) => propose({ op: 'preference', text: `Prefers option ${i}` })));
+      expect(claims.claims().filter(claim => claim.text.startsWith('Prefers option'))).toHaveLength(45);
     });
   });
 

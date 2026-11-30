@@ -32,9 +32,9 @@ export const isolatedGoogleClient = (world: IsolatedSourceWorld, owner: string):
     return calendarPageSchema.parse({events,next_page_token:next<rows.length?encodeURIComponent(JSON.stringify({v:1,binding,offset:next})):null,fetched_count:events.length,account:{connection_id:null,email:null},observed_at:world.now()});
   },
   mailPage:async(query,limit,pageToken)=>{
-    // Fixture supports only the concrete read handler's Primary/date query, never
+    // Fixture supports only the concrete read handler's inbox/date query (every tab, no spam or trash), never
     // a general Gmail search oracle. Selection/owner boundary runs before collection.
-    const range=/^in:inbox category:primary after:(-?\d+) before:(-?\d+)$/.exec(query);
+    const range=/^in:inbox -in:spam -in:trash after:(-?\d+) before:(-?\d+)$/.exec(query);
     if(!range||!Number.isSafeInteger(limit)||limit<1||limit>500)throw new Error('unsupported fixture Gmail page request');
     const from=Number(range[1])*1000,to=Number(range[2])*1000;
     if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from>=to)throw new Error('invalid fixture Gmail window');

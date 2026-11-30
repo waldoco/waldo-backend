@@ -7,6 +7,8 @@ import { claimStore } from '../src/memory/claims';
 import { BACKFILL_STARTED_KEY, FIRST_REPORT_BACKSTOP_MS, firstReportGate, SETUP_DONE_AT_KEY } from '../src/onboarding/report-gate';
 import { firstReport } from '../src/output/first-report';
 import { toldToday } from '../src/output/told-today';
+import { onboardingGoal } from '../src/onboarding/goal';
+import { questBook } from '../src/channels/quests';
 
 // The first report waits only on the sources started for this owner, has a 24-hour backstop, and never comes for an owner who
 // used Waldo before setup was recorded. Every claim is synthetic.
@@ -66,6 +68,16 @@ describe('the 24-hour backstop and existing owners', () => {
       owner.firstReportAfter(Date.now());
       expect(report()).toEqual(['Works at Acme']);
       expect(toldToday(state.storage.sql).since(0).map(row => [row.id, row.kind, row.reason])).toEqual([['first-report', 'did', 'still missing: mail, calendar']]);
+    });
+  });
+
+  it('through the owner object, the backstop\'s report carries the owner\'s open setup goal', async () => {
+    await world('first-report-goal', ({ owner, state, report }) => {
+      onboardingGoal(state.storage.kv, questBook(state.storage.sql, { timezone: 'UTC', now: () => new Date(T) }, () => 'goalquest001'), () => 'owner').set({ own_words: 'Run a half marathon', by: null });
+      state.storage.kv.put(SETUP_DONE_AT_KEY, Date.now() - FIRST_REPORT_BACKSTOP_MS - 1);
+      state.storage.kv.put(BACKFILL_STARTED_KEY, Date.now() - FIRST_REPORT_BACKSTOP_MS);
+      owner.firstReportAfter(Date.now());
+      expect(report()).toEqual(['Working toward, in their own words: "Run a half marathon".', 'Works at Acme']);
     });
   });
 

@@ -40,6 +40,9 @@ export const forgetMemoryArgsSchema = z.strictObject({
   import_source: importSourceSchema.optional(),
   // One person and everything memory holds about them: their claims, their name and the addresses Waldo knew them by.
   person: z.int().positive().optional(),
+  // The plan a first call returned, to run on the owner's yes in a later message of their own; given alone.
+  plan_id: z.string().regex(/^fp_[0-9a-f]{16}$/).optional(),
   scope_note: z.string().trim().min(1),
-}).refine(args => args.claim_ids !== undefined || args.topic !== undefined || args.source !== undefined || args.import_source !== undefined || args.person !== undefined, 'a forget selector is required');
+}).refine(args => args.claim_ids !== undefined || args.topic !== undefined || args.source !== undefined || args.import_source !== undefined || args.person !== undefined || args.plan_id !== undefined, 'a forget selector is required')
+  .refine(args => args.plan_id === undefined || (args.claim_ids === undefined && args.topic === undefined && args.source === undefined && args.import_source === undefined && args.person === undefined), 'plan_id is given alone');
 export type ForgetMemoryArgs = z.infer<typeof forgetMemoryArgsSchema>;

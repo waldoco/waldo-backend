@@ -7,21 +7,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { appSubjectFor } from '../src/channels/app-api';
 import { consoleAccess } from '../src/channels/console';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { DASHBOARD_HARNESS_PATH, FIRE_DAILY_LIMIT, FIRE_SPACING_MS } from '../src/channels/dashboard-harness';
 import { FIRE_TARGETS } from '../src/channels/harness';
 import { traceBook } from '../src/channels/harness';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
 
-const CARD_TEXT = 'Your morning is clear until noon.';
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway: LLMGatewayAdapter = { async complete(request) {
     const content = String(request.request.messages.at(-1)?.content ?? '');
     const format = request.request.response_format?.name;
     const text = format === 'claim_ops' ? JSON.stringify({ add: [], corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null })
-      : format ? '{}' : content.includes('[Scheduled card') ? CARD_TEXT : 'SKIP';
+      : format ? '{}' : 'SKIP';
     return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -33,7 +31,7 @@ const OWNER_ID = '2b1c0d9e-8f7a-4b6c-9d5e-4f3a2b1c0d9e';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 const wire = { authority: 'current' as 'current' | 'outage', admin: 'up' as 'up' | 'outage', adminAsks: 0 };
 // The directory admits these owners as admins; it answers null for anyone else.
-const ADMINS = new Set(['harness-get', 'harness-fire-card', 'harness-fire-unconfirmed', 'harness-budget', 'harness-spacing', 'harness-daily', 'harness-fire-failure', 'harness-admin-outage']);
+const ADMINS = new Set(['harness-get', 'harness-fire-nightly', 'harness-fire-unconfirmed', 'harness-budget', 'harness-spacing', 'harness-daily', 'harness-fire-failure', 'harness-admin-outage']);
 beforeEach(() => {
   wire.authority = 'current'; wire.admin = 'up'; wire.adminAsks = 0;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -46,6 +44,7 @@ beforeEach(() => {
     if (fn === 'admin_overview') return wire.admin === 'outage' ? new Response('upstream unavailable', { status: 503 }) : Response.json(ADMINS.has(asked.p_do_name ?? '') ? { owners: [], invites: [] } : null);
     if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
     if (fn === 'health_context_read' || fn === 'health_plane' || fn === 'presence_hint') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'health_log_recent' || fn === 'google_connections' || fn === 'connections_list') return Response.json([]);
     return new Response('unexpected', { status: 500 });
   });
@@ -74,9 +73,8 @@ const output = async (response: Response) => { expect(response.status).toBe(200)
 // The trace book keeps each command's receipt: a command hop and the machine_turn root that closes it.
 const hops = (state: DurableObjectState) => state.storage.sql.exec<{ hop: string; ok: number }>("SELECT hop, ok FROM trace_log WHERE trace LIKE 'console-%' ORDER BY id").toArray().map(({ hop, ok }) => [hop, ok]);
 const receipt = (ok: 0 | 1) => [['command', ok], ['machine_turn', ok]];
-const appChat = async (owner: Owner, name: string) => (await (await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main', { headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64) } })))
-  .json() as { messages: { role: string; text: string }[] }).messages;
 const ON = { CONSOLE_HARNESS: '1' };
+const nightlyRuns = (state: DurableObjectState) => state.storage.sql.exec<{ status: string }>("SELECT status FROM background_runs WHERE kind = 'nightly'").toArray().map(row => row.status);
 
 describe('diagnostics in the console', { timeout: 30_000 }, () => {
   it('says which commands this owner has, with this session\'s token, and is not there with the switch off', async () => {
@@ -106,23 +104,21 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
     });
   });
 
-  it('fires a day card for an app owner: it is written, it reaches the app chat, and the fire says it ran', async () => {
-    await consoleOf('harness-fire-card', ON, async (send, state, owner) => {
-      dayPlanBook(state.storage.sql).save(new Date().toISOString().slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
-      const said = await output(await send('/fire card:brief'));
-      expect(said).toMatch(/^Fired card:brief\.\n/);
-      expect((await appChat(owner, 'harness-fire-card')).filter(row => row.role === 'assistant').map(row => row.text)).toContain(CARD_TEXT);
+  it('fires the nightly pass for an app owner: it runs, and the fire says it ran', async () => {
+    await consoleOf('harness-fire-nightly', ON, async (send, state) => {
+      const said = await output(await send('/fire nightly'));
+      expect(said).toMatch(/^Fired nightly\.\n/);
+      expect(nightlyRuns(state)).toEqual(['completed']);
       expect(hops(state)).toEqual(receipt(1));
     });
   });
 
   it('fires nothing for an app owner the directory cannot confirm, and says so', async () => {
-    await consoleOf('harness-fire-unconfirmed', ON, async (send, state, owner) => {
-      dayPlanBook(state.storage.sql).save(new Date().toISOString().slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
+    await consoleOf('harness-fire-unconfirmed', ON, async (send, state) => {
       wire.authority = 'outage';
-      expect(await output(await send('/fire card:brief'))).toBe('Waldo could not confirm your account just now, so nothing was fired.');
+      expect(await output(await send('/fire nightly'))).toBe('Waldo could not confirm your account just now, so nothing was fired.');
       wire.authority = 'current';
-      expect((await appChat(owner, 'harness-fire-unconfirmed')).filter(row => row.role === 'assistant')).toEqual([]);
+      expect(nightlyRuns(state)).toEqual([]);
     });
   });
 
@@ -160,14 +156,13 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
 
   it('keeps /fire and /langfuse for admins: an owner gets their own diagnostics, and a fire or self-test is refused without running', async () => {
     await consoleOf('harness-owner-only', ON, async (send, state, owner) => {
-      dayPlanBook(state.storage.sql).save(new Date().toISOString().slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
       const ran = vi.spyOn(owner as unknown as { runHarness(): Promise<string> }, 'runHarness');
-      for (const command of ['/fire card:brief', '/fire', '/langfuse']) {
+      for (const command of ['/fire nightly', '/fire', '/langfuse']) {
         const response = await send(command);
         expect([command, response.status, await response.json()]).toEqual([command, 403, { error: 'admin_only' }]);
       }
       expect(ran).not.toHaveBeenCalled();
-      expect((await appChat(owner, 'harness-owner-only')).filter(row => row.role === 'assistant')).toEqual([]);
+      expect(nightlyRuns(state)).toEqual([]);
       expect(await output(await send('/usage'))).toBe('No model usage recorded yet.');
     });
   });
@@ -202,14 +197,14 @@ describe('diagnostics in the console', { timeout: 30_000 }, () => {
 
   it('runs each job at most once in ten minutes, and a refused fire spends none of the action budget approvals share', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-07T09:00:00Z') });
-    await consoleOf('harness-spacing', ON, async (send, _state, owner) => {
+    await consoleOf('harness-spacing', ON, async (send, state, owner) => {
       vi.spyOn(owner as unknown as { runHarness(): Promise<string> }, 'runHarness').mockResolvedValue('Fired.');
       expect(await output(await send('/fire nightly'))).toBe('Fired.');
       const refused = await send('/fire nightly');
       expect([refused.status, refused.headers.get('retry-after')]).toEqual([429, String(FIRE_SPACING_MS / 1000)]);
-      // More refusals than the action budget's 20 a minute: had they spent it, the other jobs would be refused below.
+      // More refusals than the action budget's 20 a minute: only the fire that ran spent it.
       for (let n = 0; n < 25; n += 1) expect((await send('/fire nightly')).status).toBe(429);
-      for (const target of FIRE_TARGETS.filter(name => name !== 'nightly')) expect([target, (await send(`/fire ${target}`)).status]).toEqual([target, 200]);
+      expect(state.storage.kv.get<{ count: number }>('console:controls-rate:action')?.count).toBe(1);
       vi.setSystemTime(Date.now() + FIRE_SPACING_MS);
       expect(await output(await send('/fire nightly'))).toBe('Fired.');
     });

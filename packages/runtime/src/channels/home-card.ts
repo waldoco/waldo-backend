@@ -1,5 +1,6 @@
 import { TOOL_PERMISSIONS, triggerTypeSchema, writeHomeCardArgsSchema, type ToolHandler, type WriteHomeCardArgs } from '@waldo/contracts';
 import { appHomeCardV1Schema, type AppHomeCardV1 } from '../../../contracts/src/app/home-card';
+import { holdsIn } from '../memory/forget-guard';
 import { numericHealthIn } from '../scribe/sanitiser';
 import { guardArtifactLinks } from '../conversation/artifact-link-guard';
 import { redactSecretUrls } from './egress-guard';
@@ -31,9 +32,8 @@ export const homeCardBook = (sql: Sql) => ({
 
 // A forget the card carries removes it; the next wake writes a new one from what remains. Nothing is left to retry.
 export const forgetHomeCard = (sql: Sql, texts: readonly string[]): number => {
-  const topics = [...new Set(texts.map(text => text.trim().toLowerCase()).filter(Boolean))];
   const book = homeCardBook(sql), card = book.read();
-  if (card && topics.some(topic => card.text.toLowerCase().includes(topic))) book.clear();
+  if (card && holdsIn(texts.map(text => text.trim()).filter(Boolean))(card.text)) book.clear();
   return 0;
 };
 

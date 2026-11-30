@@ -40,16 +40,14 @@ export const pushTitle = (title: unknown): string | null => {
   if (!plain || HOST.test(probe) || numericHealthIn(probe)) return null;
   return plain.length <= PUSH_TITLE_CHARS ? plain : `${plain.slice(0, PUSH_TITLE_CHARS - 1).trim()}…`;
 };
-// A push for an unasked message keeps no daily count: each message Waldo sends pushes once,
-// and whether to send it at all is the model's judgment, under the owner's own limits (OwnerPushDeps.held) and quiet hours.
-// Each class keeps only a backstop against a sender loop, which no day of real messages reaches: replies answer the owner,
-// and unasked pushes ride on messages already admitted. Counted apart, so a long conversation never holds an unasked push.
-export const REPLY_PUSH_DAILY_LIMIT = 60;
-export const UNASKED_PUSH_BACKSTOP = 60;
-const BACKSTOPS = {
-  reply: { key: 'app_push_reply_budget_v1', limit: REPLY_PUSH_DAILY_LIMIT, code: 'daily_limit' },
-  unasked: { key: 'app_push_unasked_backstop_v1', limit: UNASKED_PUSH_BACKSTOP, code: 'loop_backstop' },
-} as const;
+// No push keeps a daily count: each message Waldo sends pushes once, and whether to send it at all is the model's judgment,
+// under the owner's own limits (OwnerPushDeps.held) and quiet hours. Replies close together say the same "Waldo replied", so
+// they coalesce into one push. Unasked pushes keep only an hourly loop breaker, which no hour of real messages reaches.
+export const REPLY_PUSH_COALESCE_MS = 30_000;
+export const UNASKED_PUSHES_PER_HOUR = 30;
+const REPLY_LAST_KEY = 'app_push_reply_last_v2';
+const UNASKED_HOUR_KEY = 'app_push_unasked_hour_v2';
+const HOUR_MS = 60 * 60_000;
 // Expo's ticket for each push it accepted, until its receipt is read: Expo has the receipt about 15 minutes after the send
 // and keeps it for a day. A ticket names its device so a receipt that says the token is dead retires that registration.
 const TICKETS_KEY = 'app_push_tickets_v1';
@@ -71,7 +69,8 @@ export type OwnerPushDeps = Readonly<{
   // Drops a registration Expo says its device no longer holds, fenced on the epoch that was read.
   retire(target: Pick<PushTarget, 'installation_id' | 'device_epoch'>): Promise<unknown>;
   send: typeof fetch;
-  today(): string;
+  // Unused since the daily counts went; kept optional until OwnerDO stops passing it.
+  today?(): string;
   quiet(): boolean;
   log(code: string, count: number): void;
   // The owner's own limits on a push of this kind, past quiet hours: why it is held, or null. A push it lets through is
@@ -108,14 +107,14 @@ export const ownerPush = (deps: OwnerPushDeps) => async (kind: PushKind, approva
   if (kind !== 'reply' && deps.quiet()) return deps.log('quiet', 0);
   const held = deps.held?.(kind);
   if (held) return deps.log(`held_${held}`, 0);
-  const backstop = BACKSTOPS[kind === 'reply' ? 'reply' : 'unasked'];
-  const day = deps.today(), budget = deps.kv.get<{ day: string; sent: number }>(backstop.key);
-  const sent = budget?.day === day ? budget.sent : 0;
-  if (sent >= backstop.limit) return deps.log(backstop.code, 0);
+  const now = (deps.now ?? Date.now)();
+  const last = deps.kv.get<number>(REPLY_LAST_KEY), recent = (deps.kv.get<number[]>(UNASKED_HOUR_KEY) ?? []).filter(at => now - at < HOUR_MS);
+  if (kind === 'reply' && last !== undefined && now - last < REPLY_PUSH_COALESCE_MS) return deps.log('coalesced', 0);
+  if (kind !== 'reply' && recent.length >= UNASKED_PUSHES_PER_HOUR) return deps.log('loop_backstop', 0);
   let devices: readonly PushTarget[];
   try { devices = readTargets(await deps.targets()); } catch { return deps.log('targets_unavailable', 0); }
   if (!devices.length) return deps.log('no_devices', 0);
-  deps.kv.put(backstop.key, { day, sent: sent + 1 });
+  if (kind === 'reply') deps.kv.put(REPLY_LAST_KEY, now); else deps.kv.put(UNASKED_HOUR_KEY, [...recent, now]);
   deps.spent?.(kind);
   let response: Response;
   try {
@@ -131,7 +130,7 @@ export const ownerPush = (deps: OwnerPushDeps) => async (kind: PushKind, approva
   const accepted = tickets.filter(ticket => (ticket as { status?: unknown } | null)?.status === 'ok').length;
   deps.log(accepted === devices.length ? 'sent' : 'partial', accepted);
   // Expo answers in the order the messages were sent, so a ticket names its device by position.
-  const at = (deps.now ?? Date.now)();
+  const at = now;
   const issued = devices.flatMap((device, index) => {
     const id = (tickets[index] as { status?: unknown; id?: unknown } | null);
     return id?.status === 'ok' && typeof id.id === 'string' && id.id ? [{ id: id.id, installation_id: device.installation_id, device_epoch: device.device_epoch, at }] : [];

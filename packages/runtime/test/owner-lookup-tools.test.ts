@@ -6,10 +6,12 @@ import { dispatchTool } from '../src/tools/dispatcher';
 import { sanitise } from '../src/scribe/sanitiser';
 import { claimStore } from '../src/memory/claims';
 import { consentLedger } from '../src/onboarding/consent-ledger';
-import { findingStore, observedPages, observeReads, ownerLookupHandlers } from '../src/onboarding/findings';
+import { findingFact, findingStore, observedPages, observeReads, ownerLookupHandlers } from '../src/onboarding/findings';
 import { webSearchHandler } from '../src/tools/live/web-search';
 import { OPEN_PUBLIC } from '../src/hooks/egress-policy';
 import type { MemoryToolContext } from '../src/tools/live/memory';
+import { inboxStore } from '../src/inbox/store';
+import { loopInboxPort } from '../src/inbox/loop-port';
 
 let sequence = 0;
 const OWNER = 'owner-lookup';
@@ -31,11 +33,11 @@ const browsePage: ToolHandler<any, unknown, MemoryToolContext> = { name: 'browse
 const turn = (storage: DurableObjectStorage, ownerSaid: string, options: Readonly<{ pages?: ReturnType<typeof observedPages>; runId?: string; lookupOffered?: boolean; search?: typeof fetch }> = {}) => {
   const results = [ownSite, namesake, injected];
   const claims = claimStore(storage.sql, work => storage.transactionSync(work)), consent = consentLedger(storage.sql, { lookupOffered: options.lookupOffered ?? true, agreementsOffered: true }), pages = options.pages ?? observedPages();
-  const findings = findingStore(storage.sql, claims, consent, Date.now);
+  const findings = findingStore(storage.sql, claims, consent, Date.now), inbox = inboxStore(storage.sql);
   const handlers: ToolHandler<any, unknown, MemoryToolContext>[] = [
     observeReads(webSearchHandler('test-brave-key', options.search ?? brave(results)), pages) as ToolHandler<any, unknown, MemoryToolContext>,
     observeReads(browsePage, pages),
-    ...ownerLookupHandlers({ store: findingStore(storage.sql, claims, consent, Date.now), pages, transaction: work => storage.transactionSync(work) }),
+    ...ownerLookupHandlers({ store: findingStore(storage.sql, claims, consent, Date.now), pages, transaction: work => storage.transactionSync(work), found: (finding, at) => inbox.append(findingFact(finding, at)) }),
     sendMessage,
   ];
   const runScope = { runId: options.runId ?? `run-${sequence}`, attempt: 'a1', deadline: Date.now() + 60_000, signal: new AbortController().signal, admit: () => {}, commit: <T>(work: () => T) => storage.transactionSync(work) };
@@ -48,7 +50,7 @@ const turn = (storage: DurableObjectStorage, ownerSaid: string, options: Readonl
   const run = (name: ToolName, args: unknown, taint: 'external' | null = 'external') => dispatchTool({ id: `call-${call++}`, name, args }, { ...context, toolArgSourceTaint: taint }, { handlers });
   // The look-up depends on the accepted notice that discloses it.
   const agree = () => { consent.grant('terms', 1, 1); consent.grant('privacy_notice', 1, 1); consent.grant('owner_lookup', 1, 1); };
-  return { claims, consent, findings, pages, run, agree };
+  return { claims, consent, findings, pages, run, agree, inbox };
 };
 const withStorage = <T>(fn: (storage: DurableObjectStorage) => T | Promise<T>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`owner-lookup-${sequence++}`)), (_instance, state) => fn(state.storage));
@@ -155,6 +157,30 @@ describe('owner look-up tools', () => {
     const later = turn(storage, 'Look me up. My site is samrivera.dev.', { pages: t.pages, runId: 'a-later-run' });
     expect(await later.run('record_owner_finding', work)).toMatchObject({ ok: false });
     expect(await turn(storage, 'Look me up. My site is samrivera.dev.', { pages: t.pages }).run('record_owner_finding', work)).toMatchObject({ ok: true });
+  }));
+});
+
+describe('a finding as an inbox fact', () => {
+  it('reaches the next run as one outside fact that names the finding and the tool that reads it, never its words or page', () => withStorage(async storage => {
+    const t = turn(storage, 'Look me up.');
+    t.agree();
+    await t.run('web_search', { query: 'Sam Rivera' }, null);
+    const recorded = await t.run('record_owner_finding', work) as { data: { finding_id: string } };
+    // The same finding again is a duplicate, and adds no second fact.
+    expect(await t.run('record_owner_finding', work)).toMatchObject({ ok: true, data: { duplicate: true } });
+    const { facts } = loopInboxPort(t.inbox).since(null, 50);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ kind: 'other', source: 'owner_lookup', external: true, read_with: 'list_owner_findings' });
+    expect(facts[0]!.summary).toContain('work');
+    const stored = JSON.stringify(storage.sql.exec('SELECT dedupe_key, body FROM inbox_facts').toArray());
+    expect(stored).toContain(recorded.data.finding_id);
+    for (const text of [work.text, work.evidence_quote, ownSite.url, 'samrivera.dev']) expect(`${stored}${facts[0]!.summary}`).not.toContain(text);
+  }));
+  it('adds no fact for a finding the store refused', () => withStorage(async storage => {
+    const t = turn(storage, 'Look me up.');
+    await t.run('web_search', { query: 'Sam Rivera' }, null);
+    expect(await t.run('record_owner_finding', work)).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(t.inbox.latest()).toBe(0);
   }));
 });
 
