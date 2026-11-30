@@ -2427,7 +2427,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private output() {
     const health = (operation: string, payload: string) => invokeHealth(signedRpc(this.env), this.ctx.storage.kv.get<string>('do_name') ?? '', operation, payload), zone = () => this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC';
     return ownerOutput({ ctx: this.ctx, now: Date.now, wakeLoop: () => { this.ctx.waitUntil(this.loopFactsArrived()); },
-      push: { accessToken: this.env.EXPO_ACCESS_TOKEN, send: fetch, today: () => new Date().toISOString().slice(0, 10),
+      push: { accessToken: this.env.EXPO_ACCESS_TOKEN, send: fetch,
         targets: async () => { const { call, doName } = this.pushDirectory(); return call('app_push_targets', `app.push.targets.${doName}`, { p_do_name: doName }); },
         retire: target => this.retirePushTarget(target),
         log: (code, count) => { console.log(JSON.stringify({ hop: 'app_sync_push', code, count })); } },
