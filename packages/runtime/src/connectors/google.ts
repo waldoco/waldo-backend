@@ -114,7 +114,7 @@ const tokenFailure = (status: number, code?: unknown): GoogleTokenError => {
   return new GoogleTokenError('protocol', status);
 };
 
-async function token(app: GoogleApp, body: Record<string, string>, fetcher: Fetch): Promise<{ access_token: string; refresh_token?: string; id_token?: string; scope?: string }> {
+async function token(app: GoogleApp, body: Record<string, string>, fetcher: Fetch): Promise<{ access_token: string; expires_in?: number; refresh_token?: string; id_token?: string; scope?: string }> {
   let response: Response;
   try {
     response = await fetcher('https://oauth2.googleapis.com/token', {
@@ -124,14 +124,15 @@ async function token(app: GoogleApp, body: Record<string, string>, fetcher: Fetc
   } catch {
     throw new GoogleTokenError('transient');
   }
-  let json: { access_token?: string; refresh_token?: string; id_token?: string; scope?: string; error?: unknown } | null;
+  let json: { access_token?: string; expires_in?: unknown; refresh_token?: string; id_token?: string; scope?: string; error?: unknown } | null;
   try { json = await response.json() as typeof json; }
   catch (error) {
     if (error instanceof SyntaxError || !response.ok) throw tokenFailure(response.status);
     throw new GoogleTokenError('transient');
   }
   if (!response.ok || !json || typeof json.access_token !== 'string' || !json.access_token) throw tokenFailure(response.status, json?.error);
-  return json as { access_token: string; refresh_token?: string; id_token?: string; scope?: string };
+  const { expires_in: expiresIn, ...rest } = json;
+  return { ...rest as { access_token: string; refresh_token?: string; id_token?: string; scope?: string }, ...(typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0 ? { expires_in: expiresIn } : {}) };
 }
 
 // Shape checks only: a name is a non-blank string of at most 100 characters with no control characters, and the phone is
@@ -638,9 +639,63 @@ const renderedBody = async (part: GmailPayload, data: (part: GmailPayload) => Pr
   return null;
 };
 
-// Single-shot access-token mint for callers that need a raw bearer (Google-auth MCP servers on
-// a locally held grant). Same refresh path and health reporting as googleClient, no cache: MCP
-// calls are rare enough that one refresh per call beats a second cache to keep consistent.
+// Access tokens by grant, kept until five minutes before the expiry Google gave (an hour when it gave none), so one
+// refresh serves every call on a grant meanwhile. Keyed by a hash of the refresh token: a reconnect is a new key, and
+// another grant never gets this one's token. Calls that need a token at once share one refresh, and only the first
+// caller's mint runs, so health is reported once. A failed refresh is not kept. A token Google refuses is dropped by its
+// caller, who runs once more on a fresh one: a 401 on a cached token can be a token that went stale early, while a 401
+// on a fresh one is the grant itself. The connector proxy holds one for its isolate; every other client holds its own.
+export type AccessTokenCache = Readonly<{
+  bearer(refreshToken: string, mint: () => Promise<Readonly<{ access_token: string; expires_in?: number }>>): Promise<Readonly<{ token: string; cached: boolean }>>;
+  drop(refreshToken: string): Promise<void>;
+}>;
+const TOKEN_MARGIN_MS = 5 * 60_000;
+export const accessTokenCache = (max = 500, now: () => number = Date.now): AccessTokenCache => {
+  const held = new Map<string, Readonly<{ token: string; until: number }>>();
+  const minting = new Map<string, Promise<string>>();
+  return {
+    async bearer(refreshToken, mint) {
+      const key = await sha256Hex(refreshToken);
+      const kept = held.get(key);
+      if (kept && kept.until > now()) return { token: kept.token, cached: true };
+      held.delete(key);
+      let pending = minting.get(key);
+      if (!pending) {
+        pending = mint().then((result) => {
+          const until = now() + (result.expires_in ?? 3600) * 1000 - TOKEN_MARGIN_MS;
+          if (until > now()) {
+            held.set(key, { token: result.access_token, until });
+            for (const oldest of held.keys()) { if (held.size <= max) break; held.delete(oldest); }
+          }
+          return result.access_token;
+        }).finally(() => { minting.delete(key); });
+        minting.set(key, pending);
+      }
+      return { token: await pending, cached: false };
+    },
+    async drop(refreshToken) { held.delete(await sha256Hex(refreshToken)); },
+  };
+};
+
+// A raw bearer for one piece of work (an MCP call, a Drive read) from the cache. If the work fails as refused, the token
+// is dropped and, when it came from the cache, the work runs once more on a fresh one.
+export const cachedGoogleBearer = async <T>(cache: AccessTokenCache, app: GoogleApp, refreshToken: string, fetcher: Fetch, work: (bearer: () => Promise<string>) => Promise<T>, refused: (error: unknown) => boolean): Promise<T> => {
+  let cached = false;
+  const bearer = async () => {
+    const minted = await cache.bearer(refreshToken, () => token(app, { refresh_token: refreshToken, grant_type: 'refresh_token' }, fetcher));
+    cached = minted.cached;
+    return minted.token;
+  };
+  try { return await work(bearer); } catch (error) {
+    if (!refused(error)) throw error;
+    await cache.drop(refreshToken);
+    if (!cached) throw error;
+    return work(bearer);
+  }
+};
+
+// Single-shot access-token mint for callers that need a raw bearer outside the proxy's cache (a calendar or Gmail watch,
+// Google-auth MCP servers on a locally held grant). Same refresh path and health reporting as googleClient.
 export async function googleAccessToken(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetch = fetch, health?: (error: string) => void): Promise<string> {
   const result = await token(app, { refresh_token: tokens.refresh_token, grant_type: 'refresh_token' }, fetcher).catch((error: unknown) => {
     if (error instanceof GoogleTokenError && error.kind === 'auth') health?.(error.message);
@@ -678,7 +733,8 @@ export const revokeGoogleGrant = async (fetcher: Fetch, token: string): Promise<
 // so the connector-proxy maps each only when the calling Worker asks (proxyClientOptions). The Worker's own
 // clients default to on.
 // wait is the pause before a read retries a 429; tests pass their own so no test sleeps.
-export type GoogleClientOptions = Readonly<{ calendarDetails?: boolean; ownerStatus?: boolean; wait?: (ms: number) => Promise<void> }>;
+// tokens is a cache shared across clients (the connector proxy's); without one a client keeps its own.
+export type GoogleClientOptions = Readonly<{ calendarDetails?: boolean; ownerStatus?: boolean; wait?: (ms: number) => Promise<void>; tokens?: AccessTokenCache }>;
 // Gmail refuses one user's requests past a few at once ("too many concurrent requests"), so a client keeps at most this many
 // in flight however many items a page or thread fans out to. A read answered 429 waits and tries again up to
 // GOOGLE_RETRIES_ON_429 times; a wait Google asks for beyond GOOGLE_MAX_WAIT_MS is not waited out. Writes are never retried
@@ -693,23 +749,16 @@ const backoffMs = (attempt: number, retryAfter: string | null): number => {
 export const proxyClientOptions = (body: Readonly<{ calendar_details?: unknown; calendar_owner_status?: unknown }>): GoogleClientOptions =>
   ({ calendarDetails: body.calendar_details === true, ownerStatus: body.calendar_owner_status === true });
 export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetch = fetch, health?: (error: string) => void, account: CalendarPage['account'] = {connection_id: null, email: tokens.email ?? null}, options: GoogleClientOptions = {}): GoogleClient & Required<Pick<GoogleClient, 'calendarPage' | 'taskListsPage' | 'tasksPage' | 'allTasksPage' | 'changedEventsPage'>> {
-  let access: { token: string; until: number } | null = null;
-  // Calls that run at once (parallel reads, a thread's attachments, both contact searches) wait on one refresh, so a grant
-  // is refreshed and its health reported once however many calls need the token. A failed refresh is not kept.
-  let refreshing: Promise<string> | null = null;
   const item = (event: GoogleEvent): CalendarItem => toItem(event, options.calendarDetails ?? true, options.ownerStatus ?? true);
-  const bearer = (): Promise<string> => {
-    if (access && access.until > Date.now()) return Promise.resolve(access.token);
-    refreshing ??= token(app, { refresh_token: tokens.refresh_token, grant_type: 'refresh_token' }, fetcher).then((result) => {
-      health?.('');
-      access = { token: result.access_token, until: Date.now() + 50 * 60_000 };
-      return access.token;
-    }, (error: unknown) => {
-      if (error instanceof GoogleTokenError && error.kind === 'auth') health?.(error.message);
-      throw error;
-    }).finally(() => { refreshing = null; });
-    return refreshing;
-  };
+  const cache = options.tokens ?? accessTokenCache(1);
+  const mint = () => token(app, { refresh_token: tokens.refresh_token, grant_type: 'refresh_token' }, fetcher).then((result) => {
+    health?.('');
+    return result;
+  }, (error: unknown) => {
+    if (error instanceof GoogleTokenError && error.kind === 'auth') health?.(error.message);
+    throw error;
+  });
+  const bearer = () => cache.bearer(tokens.refresh_token, mint);
   // A finished call hands its slot straight to the next waiting one, so the count never drops below what is running.
   let active = 0;
   const queued: (() => void)[] = [];
@@ -719,10 +768,16 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
   const call = async (url: string, init: RequestInit = {}) => {
     await slot();
     try {
-      for (let attempt = 0; ; attempt++) {
-        const response = await fetcher(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${await bearer()}` } });
+      for (let attempt = 0, renewed = false; ;) {
+        const access = await bearer();
+        const response = await fetcher(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${access.token}` } });
+        if (response.status === 401) {
+          await cache.drop(tokens.refresh_token);
+          // Google refuses a request before it acts on it, so a write is as safe to run again here as a read.
+          if (access.cached && !renewed) { renewed = true; void response.body?.cancel(); continue; }
+        }
         if (response.status === 429 && (init.method ?? 'GET') === 'GET' && attempt < GOOGLE_RETRIES_ON_429) {
-          const pause = backoffMs(attempt, response.headers.get('retry-after'));
+          const pause = backoffMs(attempt++, response.headers.get('retry-after'));
           if (pause <= GOOGLE_MAX_WAIT_MS) { void response.body?.cancel(); await wait(pause); continue; }
         }
         const json = response.status === 204 ? {} : await response.json() as Record<string, unknown>;
