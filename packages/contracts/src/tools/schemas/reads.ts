@@ -227,6 +227,8 @@ export type GetWeatherArgs = z.infer<typeof getWeatherArgsSchema>;
 // The provider's condition code, such as Clear or ScatteredThunderstorms: a word, never free text.
 const weatherCondition = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/);
 const celsius = z.number().min(-90).max(60);
+// WeatherKit's daily forecast horizon: the tool gives every day it forecasts, from the owner's local today.
+export const WEATHER_DAYS_MAX = 10;
 export const weatherToolDaySchema = z.strictObject({
   date: healthReadDaySchema,
   condition: weatherCondition,
@@ -252,7 +254,7 @@ export const getWeatherResultSchema = z.discriminatedUnion('state', [
       age_minutes: deviceContextAge,
     }),
     now: z.strictObject({ temperature_c: celsius, condition: weatherCondition, uv_index: z.int().min(0).max(20) }).optional(),
-    days: z.array(weatherToolDaySchema).min(1).max(2),
+    days: z.array(weatherToolDaySchema).min(1).max(WEATHER_DAYS_MAX),
     read_at: z.iso.datetime({ offset: true }),
   }),
   z.strictObject({
