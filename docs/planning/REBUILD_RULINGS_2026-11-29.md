@@ -200,3 +200,28 @@ Rules for every deletion:
 9. Still off-limits without the owner: applying migrations, deploys, switch/wrangler changes taking effect, merges to beta-mvp or main, cloud changes, deleting user data.
 
 Rollback (D7): there is no old path kept for a rollback week. Rollback is the tag `pre-one-loop-2026-11-30` (f2f9643ca) or `main` (frozen at 08ec7401e), plus migrations that only add. Before any deploy, the integration session drills that the old build survives state the new build wrote.
+
+## The model is owed its context (owner rulings, 30 November 2026; supersede anything above that conflicts)
+
+**Principle.** The model sees everything the owner has authorized: their mail (strangers' mail included), attachments, Drive, calendar, history and memory. Safety lives at the fences (auth, secrets, canaries, egress, schema, dosing, cards for payments, credentials, deletion and third-party actions after outside content, the owner's own settings, spend and loop backstops, health readings never copied into long-term memory, forget and erase). Nothing else may hide, cut or cap what the model reads. Large data is paged or stored with a pointer, never silently cut. Count caps become the one monthly spend budget per owner (the $15 target, the $50 hard stop). A guard script flags any new cap, withholding rule or tool-hiding filter outside the fence list, so a reviewer must justify it. The reviews behind this ruling are `CONTEXT_SWEEP_2026-11-30.md` and `ADR_AUDIT_2026-11-30.md`.
+
+Rulings:
+1. **Mail and calendar learning is used.** Claims learned from mail and calendar join what Waldo holds about the owner on Waldo's judgment, labelled with their source; the owner corrects. No confirmation step. The nightly source pass may add, revise and retire Waldo's own entries; the owner's entries win.
+2. **Strangers' mail reaches the loop in full,** marked as outside content. Replying or acting toward a stranger needs a card the first time; after that they count as known.
+3. **Only strangers' content taints a run.** Mail from people in the owner's People map does not make a run untrusted.
+4. **Tool results carry across turns (B12, option 3).** Full results for 3 turns, then the opening plus ids, then a stub with ids. Ids are never lost. Taint is computed from what is in context now.
+5. **Window size follows the model.** Sizes come from the active model's spec, never a fixed constant, so the harness works the same on closed, fine-tuned and open-weight models. On today's 1M-window model: chat history up to about 120k tokens with hour-long caching, raised toward 200k after cost per turn is measured on staging. Up to 500–600k is allowed later. The compaction summary is about 8–10k tokens. Old tool results are cleared before anything is summarised. Background job prompts are paged, never middle-cut.
+6. **Memory is markdown files plus the database.** Waldo's profile of the owner, its notes, the life-model summary and the constellation are markdown files Waldo rewrites. Every revision is kept in the Durable Object's SQLite. They are small and cached on every run; the rest is found through search over SQLite full-text indexes. Large outputs go to R2 behind a pointer.
+7. **Memory workers read the sources.** The weekly review, the nightly passes and the constellation join may read mail, calendar and health before they strengthen or retire a claim, and they read a whole week, paged.
+8. **Health.**
+   - Health in the owner's own mail and web reads (for example, lab results) reaches the model. It is never written to memory from that path.
+   - Workers may read health.
+   - What the owner states about their own health may be part of standing memory, as dated statements that survive summaries.
+   - "Never asked" consent means off: Waldo asks once per source at onboarding.
+   - Waldo raises health unprompted when it changes the day's plan and otherwise folds it into the Brief. This is an evaluated intent, not a coded rule. Waldo may research and set its own protocols.
+9. **Quiet hours hold sends only.** Waldo keeps reading and planning overnight.
+10. **Scheduling.** Loop runs sort first. A failed loop run retries with growing waits instead of a 24-hour quarantine, and every quarantine is logged with its reason for review.
+11. **Notes about people close to the owner** ("time with your sister restores you") are Waldo's own reads; the owner's correction wins.
+12. **CRS** is deprecated now and deleted once the app stops reading it.
+13. **ADRs.** Four new ADRs replace most of the superseded set: one loop with facts and fences; one tool catalogue with authority checked per call; approvals and cards; the life model. The rest are marked superseded or amended. See `ADR_AUDIT_2026-11-30.md`. ADR-0008's per-trigger tool ACL is amended per B15.
+14. **Everything rated FIX in the sweep is fixed,** together with the items above: Drive reads, attachments, calendar descriptions, all mail tabs in chat reads, person matching by the People map, health reads over longer spans, files and tasks bounded by size or spend instead of counts, the keyword rules in the why trail, calendar titles and the browser, and the prompt's fixed counts (B10).
