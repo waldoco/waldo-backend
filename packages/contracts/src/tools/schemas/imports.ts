@@ -5,8 +5,9 @@ import { lifeAreaSchema } from '../../memory/area';
 // keeping is the model's judgment; code holds provenance: the file is the owner's own upload, and every quote sits in a
 // message the owner wrote there, never in the other assistant's replies.
 // chatgpt and claude: that assistant's conversations.json, or the memory it exports as a .md or .txt file. notes: the owner's
-// own notes about themselves, a .md or .txt file.
-export const IMPORT_SOURCES = ['chatgpt', 'claude', 'notes'] as const;
+// own notes about themselves, a .md or .txt file. gemini and grok: the memory that assistant exports or the owner pastes,
+// as a .md or .txt file only (there is no chat-export reader for them).
+export const IMPORT_SOURCES = ['chatgpt', 'claude', 'notes', 'gemini', 'grok'] as const;
 export const importSourceSchema = z.enum(IMPORT_SOURCES);
 export type ImportSource = z.infer<typeof importSourceSchema>;
 export const IMPORT_CLAIMS_PER_CALL = 20;

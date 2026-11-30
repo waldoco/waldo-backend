@@ -31,8 +31,9 @@ const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
 const mailRoute = { doName: '' };
 const SPEAK = 'Morning. The deck is due at noon.\n{"outcome":"speak"}';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
-// The scheduler's alarm runs on the real clock, so the test's day is tomorrow: every time it arms is still to come.
-const DAY = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+// A fixed day years ahead: the scheduler's alarm runs on the real clock, so every time it arms is still to come, and the day
+// does not depend on whatever clock another test file left behind when this module loaded.
+const DAY = '2031-03-12';
 const NOW = Date.parse(`${DAY}T05:00:00Z`);
 
 beforeEach(() => {

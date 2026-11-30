@@ -560,10 +560,13 @@ describe('date_range guidance and strictness', () => {
 });
 
 describe('searchContactsArgs', () => {
-  it('needs a name or address of 1 to 100 characters and caps the limit at 10, defaulting to 5', () => {
+  // With no query it pages the phone's whole book (cursor from the last page's next), so a run can read every contact.
+  it('takes a name, address or number of 1 to 100 characters, or none with a cursor, and caps the limit at 50, defaulting to 5', () => {
     expect(searchContactsArgsSchema.parse({ query: 'Priya' })).toEqual({ query: 'Priya', limit: 5 });
+    expect(searchContactsArgsSchema.parse({})).toEqual({ limit: 5 });
     expect(searchContactsArgsSchema.safeParse({ query: 'priya@', limit: 10, account: 'owner@example.com' }).success).toBe(true);
-    for (const bad of [{}, { query: '' }, { query: 'x'.repeat(101) }, { query: 'x', limit: 0 }, { query: 'x', limit: 11 }, { query: 'x', account: 'not-an-address' }, { query: 'x', phone: true }])
+    expect(searchContactsArgsSchema.safeParse({ cursor: 50, limit: 50 }).success).toBe(true);
+    for (const bad of [{ query: '' }, { query: 'x'.repeat(101) }, { query: 'x', limit: 0 }, { query: 'x', limit: 51 }, { cursor: -1 }, { cursor: 1.5 }, { cursor: 100_001 }, { query: 'x', account: 'not-an-address' }, { query: 'x', phone: true }])
       expect(searchContactsArgsSchema.safeParse(bad).success).toBe(false);
   });
   it('a match holds a name and up to three addresses, and nothing else', () => {

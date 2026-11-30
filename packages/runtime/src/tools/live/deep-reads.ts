@@ -3,6 +3,7 @@ import {
   type DeviceDayArgs, type QueryHealthArgs, type RequestPhoneSyncArgs, type GetHealthBaselinesArgs, type PersonViewArgs, type ToolHandler, type ToolName, type WhatsNewSinceArgs,
 } from '@waldo/contracts';
 import type { AppSyncTopicV1 } from '../../../../contracts/src/app/sync';
+import type { PhoneContactsBook } from '../../channels/phone-contacts';
 import type { InboxPort } from '../../inbox/store';
 import { deviceDay, personView, whatsNewSince } from '../../inbox/views';
 import type { ToolDispatcherContext } from '../dispatcher';
@@ -14,7 +15,9 @@ const localDay = (at: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA'
 
 // The inbox reads are registered only under ONE_LOOP, where the inbox is written. Mail and contact entries carry other people's words, so a result that may hold them is external.
 // people: the owner's People map (memory/people.ts peopleLookup); without it, person_view matches only the addresses and name given.
-export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, health: HealthReadBook, people?: (query: Readonly<{ person?: number; name?: string }>) => Readonly<{ names: readonly string[]; emails: readonly string[] }> | null): readonly ToolHandler<never, unknown, ToolDispatcherContext>[] => {
+// phoneBook: the owner's phone contacts (channels/phone-contacts.ts); the contacts that are the person join the view.
+export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, health: HealthReadBook, people?: (query: Readonly<{ person?: number; name?: string }>) => Readonly<{ names: readonly string[]; emails: readonly string[] }> | null,
+  phoneBook?: () => Pick<PhoneContactsBook, 'matching'>): readonly ToolHandler<never, unknown, ToolDispatcherContext>[] => {
   const whatsNew: ToolHandler<WhatsNewSinceArgs, unknown, ToolDispatcherContext> = {
     name: 'whats_new_since',
     description: 'Every fact Waldo was told after a cursor (mail, calendar, device, place, weather, contacts, health arrivals, timers), oldest first, optionally only some kinds. Pages: pass back next until it is null. unreadable counts facts that could not be read.',
@@ -29,7 +32,7 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
       const known = people && (args.person !== undefined || args.name) ? people({ ...(args.person !== undefined ? { person: args.person } : {}), ...(args.name ? { name: args.name } : {}) }) : null;
       if (args.person !== undefined && !known) return { ok: false, code: 'not_found', error: `No person ${args.person} is in the owner's People map.`, source_taint: null };
       const emails = [...new Set([...args.emails, ...(known?.emails ?? [])])], names = [...new Set([...(args.name ? [args.name] : []), ...(known?.names ?? [])])];
-      return { ok: true, data: personView(inbox(), { emails, names }, args.max), source_taint: EXTERNAL_SOURCE_TAINT };
+      return { ok: true, data: { ...personView(inbox(), { emails, names }, args.max), ...(phoneBook ? { phone_book: phoneBook().matching({ emails, names }) } : {}) }, source_taint: EXTERNAL_SOURCE_TAINT };
     },
   };
   const device: ToolHandler<DeviceDayArgs, unknown, ToolDispatcherContext> = {

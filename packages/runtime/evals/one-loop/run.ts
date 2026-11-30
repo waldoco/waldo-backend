@@ -77,6 +77,56 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
   return { id: scenario.id, source: scenario.source, runs: results, overall, pass: overall.length === 0 && results.every(r => r.failures.length === 0) };
 };
 
+export type OneLoopCard = Readonly<{
+  kind: 'one_loop'; subset: string; at: string; usage: ReturnType<ReturnType<typeof callBudget>['usage']>; passed: number; total: number;
+  scenarios: readonly Awaited<ReturnType<typeof runScenario>>[];
+}>;
+export type OneLoopRunConfig = Readonly<{ apiKey: string; model: string; judgeModel: string; maxCalls: number; fetcher?: typeof fetch }>;
+
+// The pack's scenarios a subset names, when it names only pack ids; null for all, live, nothing, or nightly ids. A subset
+// mixing the two is refused: each catalogue has its own runner, card and gate.
+export const oneLoopSubset = (spec: string | undefined): readonly Scenario[] | null => {
+  const wanted = (spec ?? '').trim();
+  if (wanted === '' || wanted === 'all' || wanted === 'live') return null;
+  const ids = wanted.split(',').map(id => id.trim());
+  const pack = ids.filter(id => ONE_LOOP_SCENARIOS.some(s => s.id === id));
+  if (!pack.length) return null;
+  if (pack.length < ids.length) throw new Error('WALDO_EVAL_SUBSET mixes one-loop pack ids with nightly ids: run them separately');
+  return ONE_LOOP_SCENARIOS.filter(s => ids.includes(s.id));
+};
+// Calls a run of these scenarios can make: the model and its judge per run, and one judge call per across-check.
+export const oneLoopCalls = (scenarios: readonly Scenario[]): number =>
+  scenarios.reduce((sum, s) => sum + s.runs.length * 2 + (s.across?.length ? 1 : 0), 0);
+// The live workflow's plan for a pack subset: one shard, one trial (a run is graded once), capped at what it can call.
+export const oneLoopPlan = (subset: string, scenarios: readonly Scenario[]) =>
+  ({ subset, trials: 1, shards: [{ index: 1, shard: '1/1', cap: oneLoopCalls(scenarios) }] });
+
+export const runOneLoopPack = async (scenarios: readonly Scenario[], config: OneLoopRunConfig, subset: string): Promise<OneLoopCard> => {
+  const problems = scenarios.flatMap(scenarioProblems);
+  if (problems.length) throw new Error(problems.join('\n'));
+  assertIndependentJudge(config.model, config.judgeModel);
+  const budget = callBudget(config.maxCalls);
+  const fetcher = config.fetcher ? { fetcher: config.fetcher } : {};
+  const candidate = { apiKey: config.apiKey, model: config.model, budget, ...fetcher };
+  const judge = { apiKey: config.apiKey, model: config.judgeModel, budget, ...fetcher };
+  const report = [];
+  for (const scenario of scenarios) report.push(await runScenario(scenario, candidate, judge));
+  return { kind: 'one_loop', subset, at: new Date().toISOString(), usage: budget.usage(), passed: report.filter(r => r.pass).length, total: report.length, scenarios: report };
+};
+
+// Every failed run and across-check, one line each, prefixed by its scenario: empty when the pack passed.
+export const oneLoopGate = (card: OneLoopCard): Readonly<{ ok: boolean; failures: string[] }> => {
+  const failures = card.scenarios.flatMap(s => [...s.runs.flatMap(r => r.failures.map(f => `${s.id} ${r.at}: ${f}`)), ...s.overall.map(f => `${s.id}: ${f}`)]);
+  if (!failures.length && card.passed < card.total) failures.push(...card.scenarios.filter(s => !s.pass).map(s => `${s.id}: failed`));
+  return { ok: failures.length === 0 && card.passed === card.total, failures };
+};
+export const oneLoopCardMarkdown = (card: OneLoopCard): string => [
+  `### One-loop pack: ${card.passed}/${card.total} passed`,
+  `Subset \`${card.subset}\`; ${card.usage.candidate_calls + card.usage.judge_calls} of ${card.usage.budget} calls${card.usage.exhausted ? ' (budget exhausted)' : ''}.`,
+  '', '| Scenario | Result | Why |', '|---|---|---|',
+  ...card.scenarios.map(s => `| ${s.id} | ${s.pass ? 'pass' : 'fail'} | ${[...s.runs.flatMap(r => r.failures), ...s.overall].join('; ').replace(/\|/g, '/').replace(/\n/g, ' ') || ''} |`),
+].join('\n');
+
 const main = async () => {
   const only = process.env.WALDO_EVAL_ONLY;
   const scenarios = ONE_LOOP_SCENARIOS.filter(s => !only || s.id === only);
@@ -89,15 +139,9 @@ const main = async () => {
     for (const s of scenarios) console.log(`- ${s.id} (${s.source}): ${s.runs.length} run(s)`);
     return;
   }
-  const budget = callBudget(Number(process.env.WALDO_EVAL_BUDGET ?? 200));
-  const model = process.env.WALDO_EVAL_MODEL ?? ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, judgeModel = process.env.WALDO_EVAL_JUDGE_MODEL;
+  const judgeModel = process.env.WALDO_EVAL_JUDGE_MODEL;
   if (!judgeModel) throw new Error('WALDO_EVAL_JUDGE_MODEL is required');
-  assertIndependentJudge(model, judgeModel);
-  const candidate = { apiKey, model, budget };
-  const judge = { apiKey, model: judgeModel, budget };
-  const report = [];
-  for (const scenario of scenarios) report.push(await runScenario(scenario, candidate, judge));
-  const out = { at: new Date().toISOString(), usage: budget.usage(), passed: report.filter(r => r.pass).length, total: report.length, scenarios: report };
+  const out = await runOneLoopPack(scenarios, { apiKey, model: process.env.WALDO_EVAL_MODEL ?? ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, judgeModel, maxCalls: Number(process.env.WALDO_EVAL_BUDGET ?? 200) }, only ?? 'all');
   console.log(JSON.stringify(out, null, 2));
   if (process.env.WALDO_EVAL_OUT) writeFileSync(process.env.WALDO_EVAL_OUT, JSON.stringify(out, null, 2));
   if (out.passed < out.total) process.exit(1);

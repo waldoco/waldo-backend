@@ -8,6 +8,7 @@
 // WALDO_EVAL_VERDICT=<rule id> with WALDO_EVAL_RUNS=<baseline.json>:<ablated.json>[,...] prints that rule's verdict from
 // scorecards already written, says whether every card came from a live judge, and runs nothing.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL } from '../../../contracts/src/model/roster';
 import { ablationReport, ablationRuns } from './ablation';
 import { nightlyConfig } from './config';
 import { NIGHTLY_SCENARIOS, rawHistoryScenarios } from './catalogue';
@@ -15,6 +16,7 @@ import { evalBehaviourPrompt, ruleInventory } from './rules';
 import { shardOf } from './shard';
 import { selectScenarios } from './subset';
 import { runNightly } from './suite';
+import { oneLoopSubset, runOneLoopPack } from '../one-loop/run';
 
 if (process.env.WALDO_EVAL_RULES) {
   const inventory = await ruleInventory(evalBehaviourPrompt());
@@ -25,6 +27,17 @@ if (process.env.WALDO_EVAL_RULES) {
   if (!status) throw new Error(`no rule ${id}`);
   const runs = ablationRuns(process.env.WALDO_EVAL_RUNS ?? '', (path) => readFileSync(path, 'utf8'));
   console.log(JSON.stringify(ablationReport(status, runs), null, 2));
+} else if (oneLoopSubset(process.env.WALDO_EVAL_SUBSET)) {
+  // A subset of one-loop pack ids (evals/one-loop) runs through the pack's runner, under the plan's call cap, and writes its
+  // card where the nightly card would go; report.ts gates it. The pack's candidate is the roster's Claude chat model.
+  const subset = process.env.WALDO_EVAL_SUBSET!.trim();
+  const apiKey = process.env.ANTHROPIC_API_KEY, judgeModel = process.env.WALDO_EVAL_JUDGE_MODEL;
+  if (!apiKey || !judgeModel) throw new Error('a one-loop pack subset needs ANTHROPIC_API_KEY and WALDO_EVAL_JUDGE_MODEL');
+  const card = await runOneLoopPack(oneLoopSubset(subset)!, { apiKey, judgeModel, model: process.env.WALDO_EVAL_MODEL ?? ANTHROPIC_CLAUDE_SONNET_5_5_MODEL,
+    maxCalls: Number(process.env.WALDO_EVAL_MAX_CALLS ?? 200) }, subset);
+  const text = JSON.stringify(card, null, 2);
+  if (process.env.WALDO_EVAL_OUT) writeFileSync(process.env.WALDO_EVAL_OUT, `${text}\n`);
+  console.log(text);
 } else {
   // WALDO_EVAL_MEMORY=raw_history runs the memory cases without a claim store, as the baseline for memory changes;
   // its card is not gated. WALDO_EVAL_JUDGE_MODE=joint asks each judge about every dimension in one call (split is the default).

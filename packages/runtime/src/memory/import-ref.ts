@@ -4,10 +4,10 @@ import { IMPORT_SOURCES, type ImportSource } from '@waldo/contracts';
 // The digest is the uploaded file's own, so the same export uploaded again is the same import; the conversation is the
 // export's own id, never content.
 const PREFIX = 'import:';
-export const IMPORT_SOURCE_NAMES: Readonly<Record<ImportSource, string>> = { chatgpt: 'ChatGPT', claude: 'Claude', notes: 'own notes' };
+export const IMPORT_SOURCE_NAMES: Readonly<Record<ImportSource, string>> = { chatgpt: 'ChatGPT', claude: 'Claude', notes: 'own notes', gemini: 'Gemini', grok: 'Grok' };
 // A memory or notes file is one document; its conversation id is this, so the claim's ref says it came from the file.
 export const DOCUMENT_ID = 'document';
-const DOCUMENT_LABEL: Readonly<Record<ImportSource, string>> = { chatgpt: 'ChatGPT memory', claude: 'Claude memory', notes: 'own notes' };
+const DOCUMENT_LABEL: Readonly<Record<ImportSource, string>> = { chatgpt: 'ChatGPT memory', claude: 'Claude memory', notes: 'own notes', gemini: 'Gemini memory', grok: 'Grok memory' };
 export const importRef = (source: ImportSource, digest: string, conversationId: string): string => `${PREFIX}${source}:${digest}:${conversationId}`;
 export const importSourceOf = (ref: string | null | undefined): ImportSource | null => {
   if (!ref?.startsWith(PREFIX)) return null;
