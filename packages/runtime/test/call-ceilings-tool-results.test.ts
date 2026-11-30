@@ -9,15 +9,14 @@ import { TOOL_OUTPUT_LIMIT } from '../src/conversation/tool-loop';
 import { contextBudget, type ContextBudget } from '../src/conversation/context-budget';
 import { WORKERS_AI_GEMMA_4_26B_MODEL } from '@waldo/contracts';
 
-// An owner turn whose message is long reads one long thread after another, through the real responder. With
-// WALDO_CALL_CEILINGS, once the results would carry the call past the model's usable window, every result but the newest is
-// cleared; without it the turn halves its results as before, later and less. The model here has a small window, so a dozen
-// long reads reach it.
+// An owner turn whose message is long reads one long thread after another, through the real responder. Once the results
+// would carry the call past the model's usable window, every result but the newest is cleared. The model here has a small
+// window, so a dozen long reads reach it.
 const allowed = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 const ROUNDS = 12;
 const SMALL = contextBudget({}, WORKERS_AI_GEMMA_4_26B_MODEL);
 
-const clearingIn = (callCeilings: ContextBudget | undefined) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`call-ceilings-results-${callCeilings?.hardCeilingTokens}`)), async () => {
+const clearingIn = (budget: ContextBudget) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`call-ceilings-results-${budget.ceilingTokens}`)), async () => {
   const sent: (readonly LLMToolTurn[])[] = [];
   let step = 0;
   const gateway: LLMGatewayAdapter = { async complete(request) {
@@ -29,21 +28,18 @@ const clearingIn = (callCeilings: ContextBudget | undefined) => runInDurableObje
   } };
   const mail = { name: 'read_thread' as const, description: 'Read a mail thread.', schema: readThreadArgsSchema, trigger_allowlist: allowed('read_thread'),
     handle: async () => ({ ok: true as const, data: { body: 'y'.repeat(TOOL_OUTPUT_LIMIT - 300) }, source_taint: 'external' as const }) };
-  const responder = createOwnerResponder({ openaiApiKey: 'fixture', ...(callCeilings ? { callCeilings } : {}) }, undefined, undefined, undefined, undefined, [mail] as never, undefined, false, undefined, undefined, gateway);
-  await responder.respond(ownerTyped({ traceId: `tg-ceiling-${callCeilings?.hardCeilingTokens}`, conversationRef: 'owner', surface: 'telegram', text: `Read every planning thread against these notes. ${'The venue, the caterer and the count all moved this week. '.repeat(3_400)}` }), async (_hop, work) => work());
+  const responder = createOwnerResponder({ openaiApiKey: 'fixture', contextBudget: budget }, undefined, undefined, undefined, undefined, [mail] as never, undefined, false, undefined, undefined, gateway);
+  await responder.respond(ownerTyped({ traceId: `tg-ceiling-${budget.ceilingTokens}`, conversationRef: 'owner', surface: 'telegram', text: `Read every planning thread against these notes. ${'The venue, the caterer and the count all moved this week. '.repeat(3_400)}` }), async (_hop, work) => work());
   const kept = (turns: readonly LLMToolTurn[]) => turns.filter(turn => !turn.output.includes('[cleared: ')).length;
   const firstCleared = sent.find(turns => kept(turns) < turns.length);
   return { firstCleared: firstCleared && kept(firstCleared), at: firstCleared?.length };
 });
 
-it('with WALDO_CALL_CEILINGS a long owner turn clears every tool result but the newest at the model\'s window', async () => {
+it('a long owner turn clears every tool result but the newest at the model\'s window', async () => {
   const ceiling = await clearingIn(SMALL);
-  const plain = await clearingIn(undefined);
   expect(ceiling.firstCleared).toBe(1);
-  expect(plain.firstCleared).toBeGreaterThan(1);
-  expect(ceiling.at!).toBeLessThan(plain.at!);
   // A smaller window clears sooner.
-  const lower = await clearingIn({ ...SMALL, hardCeilingTokens: SMALL.hardCeilingTokens - 28_571 });
+  const lower = await clearingIn({ ...SMALL, ceilingTokens: SMALL.ceilingTokens - 28_571 });
   expect(lower.firstCleared).toBe(1);
   expect(lower.at!).toBeLessThan(ceiling.at!);
 });

@@ -20,8 +20,9 @@ export const COMPACTION = {
   maxOutputTokens: 10_000,
   // On the one timeline, a row written on a chat surface other than the app is named with it in the model's view.
   surfaceLabels: false,
-  // WALDO_STEPPED_WINDOW: the window cuts in steps and holds its start between them (steppedWindowStart), instead of
-  // dropping the oldest row every turn once the chain outgrows the budget; a cut keeps `steppedTarget` of the budget.
+  // The window cuts in steps and holds its start between them (steppedWindowStart), instead of dropping the oldest row
+  // every turn once the chain outgrows the budget; a cut keeps `steppedTarget` of the budget. Off here so the plain window
+  // stays testable on its own; a deploy's settings (compactionSettings) always step.
   steppedWindow: false,
   steppedTarget: CONTEXT_BUDGET.steppedTarget,
 };
@@ -37,11 +38,11 @@ const labelled = (settings: CompactionSettings) => (entry: ConversationEntry): C
   return entry.modelProjection.mode === 'replace' ? { ...entry, modelProjection: { mode: 'replace', payload: label + entry.modelProjection.payload } }
     : { ...entry, modelPayload: label + entry.modelPayload };
 };
-// Only the exact values "on" and "1" turn these on, so an unset or mistyped deploy var keeps the plain window. A chat's
-// history is held to the history budget either way.
-export const compactionSettings = (env: Readonly<{ WALDO_COMPACTION?: string; WALDO_STEPPED_WINDOW?: string; WALDO_HISTORY_BUDGET_TOKENS?: string; WALDO_STEPPED_WINDOW_TARGET?: string }>): CompactionSettings => {
+// Only the exact value "on" turns compaction on, so an unset or mistyped deploy var keeps it off. A chat's history is held
+// to the history budget, in steps, either way.
+export const compactionSettings = (env: Readonly<{ WALDO_COMPACTION?: string; WALDO_HISTORY_BUDGET_TOKENS?: string; WALDO_STEPPED_WINDOW_TARGET?: string }>): CompactionSettings => {
   const budget = contextBudget(env);
-  return { ...COMPACTION, enabled: env.WALDO_COMPACTION === 'on', steppedWindow: env.WALDO_STEPPED_WINDOW === '1', steppedTarget: budget.steppedTarget, budgetTokens: budget.historyTokens };
+  return { ...COMPACTION, enabled: env.WALDO_COMPACTION === 'on', steppedWindow: true, steppedTarget: budget.steppedTarget, budgetTokens: budget.historyTokens };
 };
 
 export const COMPACTION_SUPERSEDED_MARKER = '[superseded summary]';

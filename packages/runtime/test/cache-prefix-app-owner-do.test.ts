@@ -1,6 +1,6 @@
-// The app chat through a real owner object, on the canonical store with compaction and the stepped window on, as staging
-// runs it: a chat past its budget is cut once, compacted after its reply, and from then on each turn starts with what the
-// turn before it sent; the trace marks the turns whose view moved, the summary's arrival among them.
+// The app chat through a real owner object, on the canonical store with compaction on, as staging runs it: a chat past its
+// budget is cut once, compacted after its reply, and from then on each turn starts with what the turn before it sent; the
+// trace marks the turns whose view moved, the summary's arrival among them.
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -87,7 +87,7 @@ const ownerFor = async (name: string, state: DurableObjectState) => {
   ensureSchema(state.storage);
   state.storage.kv.put('do_name', name);
   await state.storage.put('origin', 'https://fixture.invalid');
-  return new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_COMPACTION: 'on', WALDO_STEPPED_WINDOW: '1', SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+  return new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_COMPACTION: 'on', SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
 };
 // One app turn, run until its inbox record settles and the serial work queued behind it (the compaction) has finished.
 const turn = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, name: string, text: string) => {

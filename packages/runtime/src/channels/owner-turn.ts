@@ -37,6 +37,7 @@ export const DOSE_WITHHELD_REPLY = "I can't tell you how much of a medicine or s
 import { localTrustedBriefContextComposer, localTrustedBriefScheduleInput, localTrustedBriefTurnSnapshot, type LocalSystemSkillBinding } from '../llm/run-loop-adapters';
 import type { HealthRead } from '../context-composer/types';
 import { BYTES_PER_TOKEN_EST, estimatedTokens } from '../conversation/window';
+import { CONTEXT_BUDGET } from '../conversation/context-budget';
 import { JoinedConversationPath } from '../conversation/joined-path';
 import { COMPACTION, COMPACTION_INSTRUCTION, chainCarriesOutside, compactedHistory, compactionDue, compactionId, compactionPlan, compactionRow, liveCompaction, seedBasePlan, ownerExchangeHistory, ownerRowsSince, planWithout, supersededCompaction, type CompactedStats, type CompactionFlush, type SpanMemory } from '../conversation/compaction';
 import { ownerReadings, readingBeyondOwner, sanitise } from '../scribe/sanitiser';
@@ -351,6 +352,7 @@ export const createOwnerResponder = (
   // Tool outputs from the current turn; flushed to the ledger when the turn's entries persist.
   const pendingToolOutputs: Array<{ tool: string; ok: boolean; at: number; taint: 'external' | null; origin: 'owner' | 'machine'; summary: string; thread?: string }> = [];
   const access = ownerModelAccess(modelAccess);
+  const contextBudget = access.contextBudget ?? CONTEXT_BUDGET;
   const harnessLoader = access.toolLoader === 'harness';
   const providerSearch = access.toolSearch === true && !harnessLoader;
   const circuitBreaker = access.health ?? new InMemoryCircuitBreaker();
@@ -498,9 +500,6 @@ export const createOwnerResponder = (
     };
     const base = layers.tools + layers.system + layers.history + layers.current;
     if (purpose === 'reply' && ownerTurnActive && !light) replyBaseTokens = base;
-    // A late answer to the owner carries the chat's history like a chat turn does. A job's apply turn is measured with the
-    // jobs until it has its own small context.
-    const ceiling = access.callCeilings?.[ownerTurnActive || backgroundOwnerModel ? 'chatCeilingTokens' : 'jobCeilingTokens'];
     const shape = {
       system_bytes: utf8Bytes(system), request_bytes: utf8Bytes(input),
       // These calls run on the voice block, so a shift in behaviour or cache share can be traced to a voice bump.
@@ -513,7 +512,7 @@ export const createOwnerResponder = (
         system_tokens_est: layers.system, history_tokens_est: layers.history, current_tokens_est: layers.current,
         ...(purpose === 'reply' && historyMoved !== undefined ? { history_moved: historyMoved } : {}),
         ...(leanRun && purpose === 'reply' ? { lean_scheduled: true, recent_bytes: leanRecentBytes } : {}),
-        ...(ceiling !== undefined && purpose === 'reply' ? { ceiling_tokens: ceiling, over_ceiling: base + estimatedTokens(turns?.length ? utf8Bytes(JSON.stringify(turns)) : 0) > ceiling } : {}),
+        ...(purpose === 'reply' ? { ceiling_tokens: contextBudget.ceilingTokens, over_ceiling: base + estimatedTokens(turns?.length ? utf8Bytes(JSON.stringify(turns)) : 0) > contextBudget.ceilingTokens } : {}),
         ...(typeof systemPrompt === 'string' ? {} : { system_sections: systemPrompt.sections, ...(systemPrompt.contextSections ? { context_sections: systemPrompt.contextSections } : {}) }),
       },
     };
@@ -805,8 +804,8 @@ export const createOwnerResponder = (
         ...(activeOwnerTurn === undefined ? { outsideEgressFence: true } : {}),
         ...(access.thinkingReplay ? { keepMenuToClose: true, onCloseCalls: (calls: number) => log({ trace, hop: 'close_calls_not_run', ms: 0, ok: false, detail: `calls=${calls}` }) } : {}),
         ...(harnessLoader ? { loader: (tools: readonly LLMTool[]) => harnessToolLoader(tools, turnDirect) } : {}),
-        ...(access.contextCaps ? { clearToLatest: { atChars: access.contextCaps.clearAtChars, keep: access.contextCaps.keepLatest } } : {}),
-        ...(access.callCeilings ? { resultRoomBytes: () => replyBaseTokens === undefined ? undefined : Math.max(0, access.callCeilings!.hardCeilingTokens - replyBaseTokens) * BYTES_PER_TOKEN_EST } : {}),
+        clearToLatest: { atChars: contextBudget.clearAtChars, keep: contextBudget.keepLatest },
+        resultRoomBytes: () => replyBaseTokens === undefined ? undefined : Math.max(0, contextBudget.ceilingTokens - replyBaseTokens) * BYTES_PER_TOKEN_EST,
         budget: turnBudget,
         ...(offloadStore === undefined ? {} : { offload: offloadStore }),
         maxSteps: turnRounds,
