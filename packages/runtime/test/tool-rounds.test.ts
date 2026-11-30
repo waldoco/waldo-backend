@@ -5,7 +5,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { FULL_TURNS, roundsInView, toolRoundsStore, type RoundInput } from '../src/conversation/tool-rounds';
+import { deskStatesFor, FULL_TURNS, roundsInView, toolRoundsStore, type RoundInput } from '../src/conversation/tool-rounds';
 
 const inStore = (name: string, work: (store: ReturnType<typeof toolRoundsStore>) => void | Promise<void>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => work(toolRoundsStore(state.storage.sql)));
@@ -69,6 +69,24 @@ describe('tool rounds', () => {
       expect(stub.output).toContain('stored_output=to-0f0e0d0c-0b0a-4908-8706-050403020100');
       expect(stub.output).toMatch(/read_tool_output/);
       expect(stub.output).not.toContain('Venue options');
+    });
+  });
+
+  it('shows a proposal by the approval desk\'s current state, never its snapshot, and withholds one the desk cannot answer for', async () => {
+    await inStore('rounds-desk', async (store) => {
+      const proposed = (callId: string, id: string): RoundInput => ({ call: { call_id: callId, name: 'send_email', arguments: '{"to":"sam@example.test"}' }, source_taint: 'external',
+        output: JSON.stringify({ ok: true, data: { proposal_id: id, state: 'pending', note: 'Draft to Sam about the venue.' } }) });
+      store.write('reply-1', 'main', null, [proposed('p1', 'apv_live'), proposed('p2', 'apv_gone'), mail('c1', 'Venue options.')], 1_000);
+      const stored = store.read(['reply-1']);
+      const desk = await deskStatesFor(stored, async (id) => id === 'apv_live' ? { kind: 'email_send', state: 'approved' } : null);
+      const view = roundsInView(['reply-1'], stored, undefined, desk);
+      const [live, gone, read] = view.rounds.get('reply-1')!;
+      expect(live!.output).toMatch(/apv_live \(email_send\).*current state on the approval desk is approved/);
+      expect(live!.output).not.toContain('pending');
+      expect(live!.source_taint).toBeUndefined();
+      expect(gone!.output).not.toContain('Draft to Sam');
+      expect(gone!.output).toContain('send_email');
+      expect(read!.output).toBe(mail('c1', 'Venue options.').output);
     });
   });
 

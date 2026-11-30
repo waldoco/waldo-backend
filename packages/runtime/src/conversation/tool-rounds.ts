@@ -1,4 +1,4 @@
-import { literalJsonTextRedactor, type ConversationModelMessage, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
+import { approvalIdV1Schema, literalJsonTextRedactor, type ConversationModelMessage, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
 import { numericHealthInJsonText } from '../scribe/sanitiser';
 import { toolOfCall } from '../tools/loader';
 import { TOOL_RECORDS, toolActivity } from '../tools/records';
@@ -62,6 +62,44 @@ const idsIn = (output: string): readonly string[] => {
   return [...found];
 };
 
+// The tools whose output reports an approval on the desk, and the field that names it. No other tool's output links.
+const APPROVAL_FIELD: Readonly<Record<string, string>> = {
+  send_email: 'proposal_id', send_agent_mail: 'proposal_id', send_message: 'proposal_id', propose_calendar_change: 'proposal_id', propose_calendar_plan: 'proposal_id', call_mcp_tool: 'proposal_id',
+  browse_act: 'proposal_id', propose_google_task_change: 'approval_ref', raise_approval: 'approval_id',
+};
+// The approval a proposing tool's output names; '' when the output can't be read or names a malformed id, so it is
+// withheld; null when it names none; undefined for a tool that never proposes. A raise_approval list names none but is the
+// desk as it was, so it is withheld too.
+export const approvalNamed = (tool: string, output: string): string | null | undefined => {
+  const field = APPROVAL_FIELD[tool];
+  if (field === undefined) return undefined;
+  let data: unknown;
+  // The tool loop can append a note after the result's JSON.
+  try { data = (JSON.parse(output.slice(0, output.lastIndexOf('}') + 1)) as { data?: unknown } | null)?.data; } catch { return ''; }
+  const id = data !== null && typeof data === 'object' ? (data as Record<string, unknown>)[field] : undefined;
+  if (id === undefined) return tool === 'raise_approval' && data !== undefined ? '' : null;
+  return approvalIdV1Schema.safeParse(id).success ? id as string : '';
+};
+// The approval desk's current state for each approval the stored rounds name; an approval it holds none for is absent.
+export type DeskStates = ReadonlyMap<string, Readonly<{ kind: string; state: string }>>;
+export const deskStatesFor = async (stored: ReadonlyMap<string, readonly StoredRound[]>, state: (id: string) => Promise<Readonly<{ kind: string; state: string }> | null>): Promise<DeskStates> => {
+  const ids = [...new Set([...stored.values()].flat().flatMap((round) => {
+    const id = round.output === null ? undefined : approvalNamed(round.tool, round.output);
+    return id ? [id] : [];
+  }))];
+  const states = await Promise.all(ids.map(async (id) => [id, await state(id).catch(() => null)] as const));
+  return new Map(states.flatMap(([id, found]) => found ? [[id, found] as const] : []));
+};
+// A proposal shows the desk's state now, never what the tool reported when it proposed; one the desk cannot answer for is
+// withheld. Both are Waldo's own words, so neither carries the result's taint.
+const proposalText = (round: StoredRound, desk: DeskStates | undefined): string | undefined => {
+  const id = round.output === null ? undefined : approvalNamed(round.tool, round.output);
+  if (id === undefined || id === null) return undefined;
+  const state = id ? desk?.get(id) : undefined;
+  return state ? `proposed approval ${id} (${state.kind}). Its current state on the approval desk is ${state.state}; this replaces what the tool reported when it proposed.`
+    : `[${round.tool} ran; what it proposed is not on the approval desk now]`;
+};
+
 const pointer = (round: StoredRound, ids: readonly string[]) => {
   const named = ids.length ? ` ids: ${ids.join(', ')};` : '';
   if (ids.some((id) => id.startsWith('stored_output=to-'))) return `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} read the stored copy with read_tool_output]`;
@@ -116,15 +154,16 @@ export const toolRoundsStore = (sql: Sql) => ({
 
 // What a turn's history shows of the stored rounds. entryIds are the replies in view, oldest first; a reply's age is the
 // number of replies after it. roomTokens, when given, is what the rounds may take of the history: past it the oldest
-// cleared rounds become stubs first, then the full ones. tokens is what the rounds shown cost; taint is 'external' while any
-// round in view still shows outside words.
-export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<string, readonly StoredRound[]>, roomTokens?: number) => {
-  type Shown = { round: StoredRound; ids: readonly string[]; stage: 'full' | 'opening' | 'stub' };
-  const shown: Shown[] = entryIds.flatMap((id, index) => (stored.get(id) ?? []).map((round): Shown => ({
-    round, ids: round.output === null ? [] : idsIn(round.output),
-    stage: round.output === null ? 'stub' : entryIds.length - 1 - index < FULL_TURNS ? 'full' : 'opening',
-  })));
-  const text = ({ round, ids, stage }: Shown) => stage === 'full' ? round.output! : stage === 'opening' ? opening(round, ids) : pointer(round, ids);
+// cleared rounds become stubs first, then the full ones. desk holds the approval desk's current states (deskStatesFor).
+// tokens is what the rounds shown cost; taint is 'external' while any round in view still shows outside words.
+export const roundsInView = (entryIds: readonly string[], stored: ReadonlyMap<string, readonly StoredRound[]>, roomTokens?: number, desk?: DeskStates) => {
+  type Shown = { round: StoredRound; ids: readonly string[]; stage: 'full' | 'opening' | 'stub'; fixed?: string };
+  const shown: Shown[] = entryIds.flatMap((id, index) => (stored.get(id) ?? []).map((round): Shown => {
+    const fixed = proposalText(round, desk);
+    if (fixed !== undefined) return { round, ids: [], stage: 'stub', fixed };
+    return { round, ids: round.output === null ? [] : idsIn(round.output), stage: round.output === null ? 'stub' : entryIds.length - 1 - index < FULL_TURNS ? 'full' : 'opening' };
+  }));
+  const text = ({ round, ids, stage, fixed }: Shown) => fixed ?? (stage === 'full' ? round.output! : stage === 'opening' ? opening(round, ids) : pointer(round, ids));
   const tokens = (item: Shown) => estimatedTokens(new TextEncoder().encode(`${item.round.tool}${item.round.args_json}${text(item)}`).byteLength) + ROUND_FRAMING_TOKENS;
   let total = shown.reduce((sum, item) => sum + tokens(item), 0);
   for (const stage of ['opening', 'full'] as const) {
@@ -152,10 +191,11 @@ export const historyWithRounds = <M extends ConversationModelMessage>(
   history: Readonly<{ messages: readonly M[]; entryIds: readonly string[]; stats: ConversationWindowStats }>,
   stored: ReadonlyMap<string, readonly StoredRound[]>,
   settings: Pick<CompactionSettings, 'triggerFraction'> = COMPACTION,
+  desk?: DeskStates,
 ): Readonly<{ messages: readonly (M & { prior_rounds?: LLMHistoryRound[] })[]; stats: ConversationWindowStats; taint: 'external' | null }> => {
   const room = Math.max(Math.floor(settings.triggerFraction * history.stats.budget_tokens) - history.stats.estimated_tokens, 0);
   const replies = history.entryIds.filter((id, index) => history.messages[index]!.role === 'assistant');
-  const view = roundsInView(replies, stored, room);
+  const view = roundsInView(replies, stored, room, desk);
   if (view.rounds.size === 0) return { messages: history.messages, stats: history.stats, taint: null };
   const messages = history.messages.map((message, index) => {
     const rounds = view.rounds.get(history.entryIds[index]!);
