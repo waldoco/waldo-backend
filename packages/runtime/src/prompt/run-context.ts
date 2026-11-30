@@ -15,6 +15,9 @@ export type RunContextInput = Readonly<{
   now: number; zone: string; localNow: string;
   why: string;
   goals: string; notes: string; lifeSummary: string;
+  // MEMORY_FILES: the memory files section (memory/memory-files-context). Given, it stands first and replaces "Your notes"
+  // (notes.md holds them); '' when the host already put the files in the cached system text. Absent, the text is as before.
+  files?: string;
   told: readonly ToldEntry[];
   facts: readonly InboxFact[];
   // Where the shown page ended when more facts wait; null when this run shows every new fact.
@@ -45,10 +48,11 @@ export const runContextText = (input: RunContextInput): string => {
     ? input.timers.map(job => `- ${job.id} at ${job.due_at === null ? "unset" : time(job.due_at, input.zone)} (${job.set_by}): ${job.note}`).join('\n')
     : '- none';
   return [
+    input.files ?? '',
     `Now: ${input.localNow} (${input.zone}). This run: ${input.why}`,
     input.standingFacts.length ? `Facts:\n${input.standingFacts.map(line => `- ${line}`).join('\n')}` : '',
     `Goals:\n${input.goals || '- none set'}`,
-    `Your notes:\n${input.notes || '- none'}`,
+    input.files === undefined ? `Your notes:\n${input.notes || '- none'}` : '',
     input.lifeSummary,
     `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
     `New since the last run:\n${facts}${input.nextCursor !== null ? `\n- (more facts wait: call whats_new_since with cursor ${input.nextCursor} to read them now; any you leave come back on the next run)` : ''}`,

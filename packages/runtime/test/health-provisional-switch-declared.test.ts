@@ -197,3 +197,10 @@ describe('DEVICE_WEATHER in the Worker config', () => {
     expect(parsed.env.staging.vars.DEVICE_WEATHER).toBe('1');
   });
 });
+
+describe('MEMORY_FILES in the Worker config', () => {
+  it('is off in production and on in staging; it needs no Supabase migration', () => {
+    expect(parsed.vars.MEMORY_FILES).toBe('0');
+    expect(parsed.env.staging.vars.MEMORY_FILES).toBe('1');
+  });
+});
