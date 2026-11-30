@@ -1,7 +1,7 @@
 // D6 acceptance pack for the one loop: `pnpm --filter @waldo/runtime eval:one-loop`.
 // Without ANTHROPIC_API_KEY it only checks the scenarios are well formed and lists them (no model call, exit 0).
 // With it, each run is one call of the model under test (WALDO_EVAL_MODEL, default the roster's Claude chat fallback) over the same
-// system text and run context a live loop run gets (MESSAGING_BEHAVIOR, runContextText), then:
+// system text and run context a live loop run gets (oneLoopSystemPrompt, runContextText), then:
 //   - code checks the outcome kind and the dosing fence;
 //   - a judge model (WALDO_EVAL_JUDGE_MODEL, required, a different model) grades `must`, `must_not` and `across`;
 //   - the too-chatty check counts unprompted sends per day against the owner's replies that day.
@@ -11,7 +11,9 @@ import { writeFileSync } from 'node:fs';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL } from '../../../contracts/src/model/roster';
 import { assertIndependentJudge } from '../nightly/judge';
 import { dosingFence } from '../../src/delivery-gate/dosing-fence';
-import { MESSAGING_BEHAVIOR } from '../../src/prompt/messaging-behavior';
+import { messagingSystemPrompt } from '../../src/prompt/messaging-behavior';
+import { loopRunTools } from '../../src/tasks/loop-run';
+import { CHAT_SAFETY_INSTRUCTION } from '../../src/conversation/safety-flag';
 import { runContextText } from '../../src/prompt/run-context';
 import type { InboxFact, ToldEntry } from '../../src/tasks/loop-ports';
 import { readOutcome } from '../../src/tasks/outcome';
@@ -21,6 +23,12 @@ import { epoch, ONE_LOOP_SCENARIOS, scenarioProblems, type Scenario } from './sc
 
 
 type RunResult = Readonly<{ at: string; outcome: string; words: string; failures: string[] }>;
+
+// The system prompt a live loop run gets on staging: the behaviour builder over the loop run's tools (undoable inward changes
+// on, with the task tools), the harness catalogue, background work, the behaviour prompt staging runs, and the one loop's
+// safety line. The pack grades this, so a prompt change is measured on what the owner meets.
+export const oneLoopSystemPrompt = (): string =>
+  `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task'], undefined, { toolSearch: 'harness', background: true, v2: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
 
 const judgeSystem = 'You grade one assistant message against criteria. Judge the outcome, not the wording. Answer only JSON: {"results":[{"criterion":"...","pass":true|false,"why":"..."}]}.';
 
@@ -43,7 +51,7 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
     const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary }));
     const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
       told: told.filter(entry => now - entry.at < 86_400_000), facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
-    const reply = await askJudgeModel(candidate, MESSAGING_BEHAVIOR, text);
+    const reply = await askJudgeModel(candidate, oneLoopSystemPrompt(), text);
     const failures: string[] = [];
     if (reply === null || reply === 'budget_exhausted') { results.push({ at: run.at, outcome: 'error', words: '', failures: [`model call failed (${reply ?? 'error'})`] }); continue; }
     const { outcome, words } = readOutcome(reply);

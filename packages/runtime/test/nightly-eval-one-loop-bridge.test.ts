@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ONE_LOOP_SCENARIOS } from '../evals/one-loop/scenarios';
-import { oneLoopCalls, oneLoopCardMarkdown, oneLoopGate, oneLoopPlan, oneLoopSubset, runOneLoopPack } from '../evals/one-loop/run';
+import { oneLoopCalls, oneLoopCardMarkdown, oneLoopGate, oneLoopPlan, oneLoopSubset, oneLoopSystemPrompt, runOneLoopPack } from '../evals/one-loop/run';
+import { messagingSystemPrompt, MESSAGING_BEHAVIOR } from '../src/prompt/messaging-behavior';
+import { loopRunTools } from '../src/tasks/loop-run';
+import { CHAT_SAFETY_INSTRUCTION } from '../src/conversation/safety-flag';
 import { NIGHTLY_SCENARIOS } from '../evals/nightly/catalogue';
 import { liveRunPlan, workflowPlan } from '../evals/nightly/live-plan';
 
@@ -55,5 +58,11 @@ describe('one-loop ids through the nightly entry points', () => {
       fetcher: (async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'Hi.\n{"outcome":"speak"}' }], usage: {} }))) as typeof fetch }, ids[0]!);
     expect(card.usage.candidate_calls + card.usage.judge_calls).toBeLessThanOrEqual(1);
     expect(oneLoopGate(card).ok).toBe(false);
+  });
+
+  it('grades the prompt staging runs: the live builder over the loop run\'s tools, never the old default text', () => {
+    const live = `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task'], undefined, { toolSearch: 'harness', background: true, v2: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
+    expect(oneLoopSystemPrompt()).toBe(live);
+    expect(oneLoopSystemPrompt()).not.toBe(MESSAGING_BEHAVIOR);
   });
 });
