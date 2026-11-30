@@ -261,7 +261,9 @@ function renderPartialHealth(view: PartialHealthView, daySummary: string, highSt
   return [
     view.no_score_row === true
       ? 'Partial health context: no Recovery, Form or Load reading is stored for this owner yet, so there is no recovery or readiness reading to give.'
-      : 'Partial health context: Recovery and Form were not computed for this day, so there is no recovery or readiness reading to give.',
+      : view.told_form === undefined
+        ? 'Partial health context: Recovery and Form were not computed for this day, so there is no recovery or readiness reading to give.'
+        : `Partial health context: no body reading is behind this day, so there is no recovery reading to give. Form: ${view.told_form.form_zone}, only from what the owner told Waldo today (how they said they feel), at ${view.told_form.confidence_band} confidence (${view.told_form.algorithm_version}); it is their own word, not a measurement.`,
     `Freshness: ${view.freshness}. Latest body data: ${AS_OF_WORDS[view.as_of_day]}${sources}.`,
     ...(view.inventory === undefined
       ? [`In the row: ${view.present.length === 0 ? 'none of the inputs these scores use' : view.present.map((item) => (item === 'last_night_sleep' ? NIGHT_WORDS[view.as_of_day] : PRESENT_WORDS[item])).join('; ')}.`]

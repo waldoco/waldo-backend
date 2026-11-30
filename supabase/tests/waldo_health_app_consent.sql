@@ -22,12 +22,13 @@ begin return waldo.health_context_read(owner,a,pg_temp.sig('healthctx.read.'||ow
 create function pg_temp.tap(owner text) returns bigint language plpgsql as $$
 declare t text:=jsonb_build_object('value',2,'day',to_char((now() at time zone 'UTC')::date,'YYYY-MM-DD'),'at',to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'))::text; a bigint:=extract(epoch from now())::bigint;
 begin return waldo.health_feel_add(owner,t,a,pg_temp.sig('health.feel_add.'||owner||'.'||md5(t),a)); end $$;
--- A Form from the tap alone: Recovery and Weight unavailable, Form a candidate on the app basis.
+-- A Form from the tap alone, as the producer writes it: Recovery and Weight unavailable, Form a candidate on the app basis.
 create function pg_temp.ctx(activation text default 'candidate_unaccepted',src text default 'app') returns jsonb language sql as $$
-  select jsonb_build_object('day',to_char((now() at time zone 'UTC')::date,'YYYY-MM-DD'),'timezone','UTC',
-    'basis',jsonb_build_array(jsonb_build_object('source',src,'consent_epoch',1)),
-    'form',jsonb_build_object('score',44,'zone','moderate','algorithm_version','form.v11','activation',activation,'hrv_method',null,'confidence',0.12),
-    'recovery',jsonb_build_object('reason','no_readings'),'weight',jsonb_build_object('reason','calendar_demand_unavailable'),'freshness','fresh') $$;
+  select jsonb_build_object('day',to_char((now() at time zone 'UTC')::date,'YYYY-MM-DD'),'timezone','UTC','read_at',to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'basis',jsonb_build_array(jsonb_build_object('source',src,'consent_epoch',1)),'recovery',jsonb_build_object('reason','missing_sleep'),
+    'form',jsonb_build_object('score',25,'zone','low','confidence',0.3,'algorithm_version','form.v11','activation',activation,'hrv_method',null),
+    'weight',jsonb_build_object('reason','calendar_demand_unavailable'),'sleep_debt',jsonb_build_object('state','unavailable','reason','missing_sleep'),
+    'drivers','[]'::jsonb,'freshness','fresh','tags','[]'::jsonb) $$;
 
 insert into auth.users(id,email) values ('a1000000-0000-0000-0000-00000000a99a','app-consent@example.invalid'),('b1000000-0000-0000-0000-00000000b99b','app-none@example.invalid');
 insert into waldo.owners(id,auth_user_id,do_name,email) values ('a3000000-0000-0000-0000-00000000a99a','a1000000-0000-0000-0000-00000000a99a','app-owner','app-consent@example.invalid'),

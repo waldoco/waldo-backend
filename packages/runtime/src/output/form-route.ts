@@ -1,5 +1,5 @@
 import { appFormViewV1Schema } from '../../../contracts/src/app/screens';
-import { daysFromSeries, storedFormOf } from '../health/producer';
+import { daysFromSeries, noReadingsDay, storedFormOf } from '../health/producer';
 import { formView } from '../health/scores/form-view';
 import type { FeelBook } from '../health/feel';
 import { sleepDebtTrend } from '../health/scores/sleep-debt';
@@ -21,6 +21,8 @@ export type FormRouteDeps = Readonly<{
   readScores?(day: string): Promise<unknown>;
   // The feel tap on the health plane (health/feel.ts); without it the screen has no tap.
   feel?: FeelBook;
+  // Asks the owner's one recompute of today's row after a stored tap, so an owner who never uploads still gets a Form.
+  tapped?(): Promise<void>;
 }>;
 const FORM_SIGNALS: readonly string[] = ['sleep_duration', 'sleep_midpoint', 'overnight_hrv', 'resting_heart_rate', 'heart_rate_window', 'hrv_window', 'daylight_duration', 'movement_duration', 'active_energy_window', 'steps_window', 'workout'];
 const dayOf = (at: number, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
@@ -31,12 +33,15 @@ export const formRoute = async (deps: FormRouteDeps): Promise<Response> => {
   let raw: unknown;
   try { raw = await deps.readSeries({ from, to: today, signals: FORM_SIGNALS }); } catch { return answer({ error: 'unavailable' }, 503); }
   const read = daysFromSeries(raw, deps.timezone);
-  const day = read?.days.find(entry => entry.day === today);
-  if (!read || !day) return answer({ error: 'no_health_today' }, 404);
-  const earlier = read.days.filter(entry => entry.day < today);
-  const byDay = new Map(read.days.map(entry => [entry.day, entry]));
   const feel = deps.feel ? await deps.feel.read(today) : null;
-  const input = { today: day, earlier, sleepNeedMinutes: null, asOf: read.readAt, feel, debtBuilding: sleepDebtTrend(today, byDay, null) === 'building' };
+  // With no reading today, the owner's feel tap alone is Form "from what you told me"; with neither there is nothing to show.
+  const day = read?.days.find(entry => entry.day === today) ?? (feel ? noReadingsDay(today, deps.timezone) : null);
+  if (!day) return answer({ error: 'no_health_today' }, 404);
+  const days = read?.days ?? [];
+  const earlier = days.filter(entry => entry.day < today);
+  const byDay = new Map(days.map(entry => [entry.day, entry]));
+  const asOf = read?.readAt ?? new Date(deps.now).toISOString();
+  const input = { today: day, earlier, sleepNeedMinutes: null, asOf, feel, debtBuilding: sleepDebtTrend(today, byDay, null) === 'building' };
   const [busy, stored] = await Promise.all([deps.busy().catch(() => null), deps.readScores ? deps.readScores(today).then(row => storedFormOf(row, today), () => null) : null]);
-  return answer(appFormViewV1Schema.parse(formView({ ...input, now: deps.now, busy, syncedAt: Date.parse(read.readAt) || deps.now, stored })));
+  return answer(appFormViewV1Schema.parse(formView({ ...input, now: deps.now, busy, syncedAt: Date.parse(asOf) || deps.now, stored })));
 };

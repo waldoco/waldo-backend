@@ -196,6 +196,9 @@ export const partialHealthViewSchema = z.strictObject({
   // No score row is stored for the owner at all: the view stands on the inventory alone, and its day and freshness are those of
   // the newest reading.
   no_score_row: z.literal(true).optional(),
+  // Form from what the owner told Waldo alone (the feel tap), on a row with no body reading: its zone, version and confidence.
+  // It is the owner's own word, not a readiness reading. Absent on any other row.
+  told_form: z.strictObject({ form_zone: formZoneSchema, algorithm_version: versionOf('form'), confidence_band: z.enum(['high', 'medium', 'low']) }).optional(),
 });
 export type PartialHealthView = z.infer<typeof partialHealthViewSchema>;
 

@@ -33,6 +33,7 @@ import { confidenceBand as confidenceBandOf, formConfidenceReasons } from '../he
 import type { OwnerClock } from '../tools/live/get-context';
 import { localIso } from './reminders';
 import { md5Hex } from './md5';
+import { HEALTH_SELF_REPORT_SOURCE_V1 } from '../../../contracts/src/app/health-ingest';
 
 // D5 health context read (Art-9 read-only slice): derived pillar results are stored in the
 // read model; this channel reads them over the signed router rail and redacts them to the
@@ -297,6 +298,17 @@ const lastScoredDayParts = (context: RowContext, previous: HealthContextRow['pre
   return [`The last scored day was yesterday (the night before last): Recovery ${recovery}${load === null ? '' : `; Load ${load}`}.`];
 };
 
+// A Form computed from the owner's feel tap alone: the row stands on the app source only, so no body reading is behind it.
+const toldForm = (context: RowContext): PartialHealthView['told_form'] => {
+  const basis = Array.isArray(context.basis) ? context.basis : [];
+  if (!basis.length || !basis.every(entry => isRecord(entry) && entry['source'] === HEALTH_SELF_REPORT_SOURCE_V1)) return undefined;
+  const zone = pillarScore(context.form) === null ? null : fromRowZone('form', pillarZone(context.form));
+  const version = zone === null ? null : pillarVersion(context.form, 'form');
+  if (zone === null || version === null) return undefined;
+  const confidence = isRecord(context.form) ? context.form['confidence'] : undefined;
+  return { form_zone: zone, algorithm_version: version, confidence_band: confidenceBandOf(typeof confidence === 'number' && Number.isFinite(confidence) ? confidence : null) };
+};
+
 // A day whose body data made no Recovery, or whose newest row is over three days old. It says only what the row records, in
 // words; an expired row gives nothing of its old day but its age and sources.
 const partialMaterial = (context: RowContext, previous: HealthContextRow['previous'], clock: OwnerClock, stamp: RowStamp, onError?: (error: unknown) => void): ContextHealthMaterial | null => {
@@ -315,8 +327,10 @@ const partialMaterial = (context: RowContext, previous: HealthContextRow['previo
     // A sleep debt the row could not compute is named among the missing pillars, not again as an unknown amount.
     const sleepDebt = missingReason(context.sleep_debt) === undefined ? sleepDebtWords(context.sleep_debt) : undefined;
     const windows = energyWindows(context.windows);
+    const told = toldForm(context);
     view = {
       ...shared, present: presentOf(context), missing_pillars: missingPillarsOf(context),
+      ...(told === undefined ? {} : { told_form: told }),
       ...(load === undefined ? {} : { load_zone: load }),
       ...(loadState === undefined ? {} : { baseline_state: { load: loadState } }),
       ...(sleepDebt === undefined ? {} : { sleep_debt: sleepDebt }),

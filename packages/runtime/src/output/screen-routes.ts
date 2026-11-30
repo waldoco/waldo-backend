@@ -125,6 +125,8 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
     const at = ports.now(), day = new Intl.DateTimeFormat('en-CA', { timeZone: form.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
     const outcome = await form.feel.add({ value: parsed.data.value as 1 | 2 | 3 | 4 | 5, day, at: new Date(at).toISOString() });
     if (outcome === 'unavailable') return answer({ error: 'unavailable' }, 503);
+    // The tap is kept either way; a recompute that cannot be asked now is asked again by the next upload or tap.
+    if (outcome === 'stored') await form.tapped?.().catch(() => console.error(JSON.stringify({ hop: 'feel_tap', ok: false, code: 'recompute_not_asked' })));
     return answer(appFeelTapResultV1Schema.parse({ stored: outcome === 'stored', reason: outcome === 'stored' ? null : 'consent_required' }));
   }
   if (path === APP_PAUSE_PATH) {

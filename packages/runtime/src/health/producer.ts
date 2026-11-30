@@ -1,5 +1,5 @@
 import { fromRowZone, toRowZone } from '../../../contracts/src/health/zone-bridge';
-import { healthApiErrorV1Schema, healthSleepNeedMinutesV1Schema } from '../../../contracts/src/app/health-ingest';
+import { HEALTH_SELF_REPORT_SOURCE_V1, healthApiErrorV1Schema, healthSleepNeedMinutesV1Schema } from '../../../contracts/src/app/health-ingest';
 import type { HealthSignal } from '../../../contracts/src/health/signals';
 import { dayLoad } from './scores/day-load';
 import { dayLoadV2, type PassiveInput } from './scores/passive-load';
@@ -623,7 +623,19 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     // One source's readings are computed on its own, per day. Two wearables' sleep for one night is never added up. The
     // day's source is the highest-ranked one holding that night's sleep, or the highest-ranked with any reading.
     const present = [...series.sources].filter(s => s.readings.length > 0);
-    if (!present.length) return 'no_readings';
+    if (!present.length) {
+      // No reading from any source: an owner without a wearable. Today's Form from their feel tap alone ("from what you told
+      // me") is written on the app source's basis, never accepted; only form.v11 computes one, and without a tap or that
+      // source's live consent there is no row, never invented readiness.
+      const app = series.sources.find(s => s.source === HEALTH_SELF_REPORT_SOURCE_V1);
+      const feel = app && deps.readFeel ? await deps.readFeel(today).catch(() => null) : null;
+      if (!app || !feel) return 'no_readings';
+      const scores = deps.compute({ access: 'granted', targetDay: today, days: [noReadingsDay(today, at.timezone)], sleepNeedMinutes: stated.minutes, asOf: series.readAt, feel });
+      if (scores.form.state !== 'available') return 'no_readings';
+      const answer = await deps.writeContext(JSON.stringify(rowOf(today, scores, { source: app.source, epoch: app.epoch, accepted: false }, series.readAt, at.timezone, [], true)));
+      const written = writeOutcome(answer);
+      return written === 'failed' ? failed('context_write', answerCode(answer)) : written;
+    }
     const rank = (source: string) => { const at = SOURCE_RANK.indexOf(source); return at < 0 ? SOURCE_RANK.length : at; };
     const sleptOn = (s: Source, day: string) => s.readings.some(r => r.signal === 'sleep_duration' && r.day === day);
     const chooseFor = (day: string): Source => [...present].sort((a, b) => Number(sleptOn(b, day)) - Number(sleptOn(a, day)) || rank(a.source) - rank(b.source) || a.source.localeCompare(b.source))[0]!;
@@ -727,6 +739,9 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     await pending?.catch(() => undefined);
   }
 };
+
+// A day with no reading at all, for a Form from the feel tap alone.
+export const noReadingsDay = (day: string, timezone: string): DayRecord => ({ day, timezone, sleep: null, overnightHrv: [], restingHeartRate: [], hourly: [], workouts: [], demand: null });
 
 // The owner's days from one series read, for the Form screen (scores/form-view.ts): the source chosen per day as the
 // producer chooses it, without writing any row. Unreadable or empty series give no days.
