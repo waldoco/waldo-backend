@@ -1,5 +1,5 @@
 import {
-  APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1, APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_SUMMARY_MAX_CHARS_V1,
+  APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1, APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_SUMMARY_MAX_CHARS_V1,
   appOnboardingCoreItemV1Schema, type AppOnboardingCoreItemV1, type AppOnboardingFollowUpsV1, type AppOnboardingFollowUpV1, type AppOnboardingSummaryV1,
 } from '../../../contracts/src/app/onboarding';
 import type { loopBook } from '../channels/loops';
@@ -218,17 +218,17 @@ export const onboardingSummary = (sql: Sql, deps: Readonly<{
       sql.exec('UPDATE onboarding_summary SET written_at = ?, summary = ?, questions_json = ?, day = ?, writes = ? WHERE id = 1', deps.now(), summary, JSON.stringify(asked), day, writes);
       return 'written';
     },
-    // Waldo's follow-ups, as a worker proposed them, held to the hard lines: one line within the question length, no number
-    // about the body whatever it drew on, nothing a forget still holds (held), and at most APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1
-    // per core item over all of setup, whatever became of the earlier ones. Once setup is closed a new one is left for later
-    // at once, so it is asked in normal use.
+    // Waldo's follow-ups, as a worker proposed them, held to the fences: one line within the question length, no stated body
+    // reading (the text is stored in this ledger, and a reading is never stored here), nothing a forget still holds (held),
+    // and the list's wire bound per item. How many an item needs is the model's call. Once setup is closed a new one is left
+    // for later at once, so it is asked in normal use.
     propose(proposals: readonly FollowUpProposal[], held: (text: string) => boolean): Readonly<{ added: number; dropped: number }> {
       const run = placed(), all = followUps(run);
       let added = 0;
       for (const proposal of proposals) {
         const text = proposal.text.replace(/\s+/g, ' ').trim();
         if (!text || text.length > APP_ONBOARDING_QUESTION_MAX_CHARS_V1 || numericHealthIn(text) || held(text)) continue;
-        if (all.filter((followUp) => followUp.item === proposal.item).length >= APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1) continue;
+        if (all.filter((followUp) => followUp.item === proposal.item).length >= APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1) continue;
         all.push({ id: newQuestionId(), item: proposal.item, text, basis: proposal.basis, written_at: deps.now(), state: 'open' });
         added += 1;
       }

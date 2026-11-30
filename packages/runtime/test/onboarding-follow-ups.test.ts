@@ -6,6 +6,7 @@ import { loopBook } from '../src/channels/loops';
 import { claimStore } from '../src/memory/claims';
 import { SETUP_REF } from '../src/memory/node-sources';
 import { memoryBriefFor } from '../src/memory/worker-brief';
+import { APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1 } from '../../contracts/src/app/onboarding';
 import { SETUP_FOLLOW_UP_PROPOSAL, setupFollowUps } from '../src/onboarding/follow-ups';
 import { onboardingSummary, setupQuestionsLine, SETUP_SPEND_USD } from '../src/onboarding/summary';
 import { jobBook } from '../src/tasks/jobs';
@@ -69,7 +70,8 @@ describe('Waldo\'s onboarding follow-ups', () => {
       const brief = memoryBriefFor({ claims: () => [], visible: () => { throw new Error('not read'); }, setupFollowUps: followUps.brief }, 'task', row);
       expect(brief).toContain('Mornings are for deep work.');
       expect(brief).toContain('Replies slip when the day fills up.');
-      expect(brief).toContain('- rhythm: answered; 2 follow-ups left');
+      expect(brief).toContain('- rhythm: answered; 0 follow-ups so far');
+      expect(brief).not.toMatch(/follow-ups? left/);
       expect(brief).toContain('- goal: not answered yet: propose nothing for it');
     });
   });
@@ -88,7 +90,7 @@ describe('Waldo\'s onboarding follow-ups', () => {
     });
   });
 
-  it('holds each core item to two follow-ups over all of setup, answered or not', async () => {
+  it('an item takes as many follow-ups as the model judges it needs; only the wire bound holds', async () => {
     await inDo(async state => {
       const { followUps, answer, apply, ledger, clock } = setup(state);
       answer('day', 'Mornings are for deep work.');
@@ -99,8 +101,10 @@ describe('Waldo\'s onboarding follow-ups', () => {
       clock.at += 1_000;
       await apply([follow('rhythm', 'Is Monday the one day you would move them?'), follow('rhythm', 'Do afternoons work for calls?')]);
       await apply([follow('rhythm', 'And evenings?')]);
-      expect(ledger().asked('rhythm')).toBe(2);
-      expect(ledger().pending().map(each => each.text)).toEqual(['Is Monday the one day you would move them?']);
+      expect(ledger().asked('rhythm')).toBe(4);
+      expect(ledger().pending().map(each => each.text)).toEqual(['Is Monday the one day you would move them?', 'Do afternoons work for calls?', 'And evenings?']);
+      await apply(Array.from({ length: APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1 }, (_, n) => follow('rhythm', `Synthetic follow-up ${n}?`)));
+      expect(ledger().asked('rhythm')).toBe(APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1);
     });
   });
 

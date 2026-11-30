@@ -337,7 +337,7 @@ export const appOnboardingQuestionResultV1Schema = z.strictObject({ request_id: 
 
 // Onboarding revision 6 (`onboarding=6`): Waldo's follow-ups. The app asks the core set in its fixed order (goal first, then
 // what they want help with, their work rhythm, their training, what breaks a day). After each answer Waldo thinks in the
-// background, and a narrowing follow-up inside that item slots in when it is ready, at most two per item; nothing waits on it.
+// background, and a narrowing follow-up inside that item slots in when it is ready, as many as the model judges the item needs; nothing waits on it.
 // GET follow-ups lists the ones still open, oldest first per item in core order. Each is one line in Waldo's voice that shows it
 // understood the answer and asks the next thing; it is never pre-filled and never carries a number about the owner's body.
 // basis says what it drew on beyond the owner's answers. It is answered or left for later on the summary's questions route by
@@ -345,7 +345,9 @@ export const appOnboardingQuestionResultV1Schema = z.strictObject({ request_id: 
 // summary's) into an open loop Waldo raises in normal use, as finishing onboarding does; it answers not_started before that.
 // These are new paths: a build that does not call them is unchanged.
 export const APP_ONBOARDING_FOLLOW_UPS_REVISION_V1 = 6;
-export const APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1 = 2;
+// A wire bound on the list, never a number the model is told: the model judges when it has enough for an item, and the setup
+// spend budget is the backstop.
+export const APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1 = 20;
 export const appOnboardingCoreItemV1Schema = z.enum(['goal', 'help', 'rhythm', 'training', 'breaks']);
 export const appOnboardingFollowUpBasisV1Schema = z.enum(['answers', 'mail', 'calendar', 'health']);
 export const appOnboardingFollowUpV1Schema = z.strictObject({
@@ -353,7 +355,7 @@ export const appOnboardingFollowUpV1Schema = z.strictObject({
   basis: appOnboardingFollowUpBasisV1Schema, written_at: z.int().nonnegative(),
 });
 export const appOnboardingFollowUpsV1Schema = z.strictObject({
-  follow_ups: z.array(appOnboardingFollowUpV1Schema).max(appOnboardingCoreItemV1Schema.options.length * APP_ONBOARDING_FOLLOW_UPS_PER_ITEM_V1),
+  follow_ups: z.array(appOnboardingFollowUpV1Schema).max(appOnboardingCoreItemV1Schema.options.length * APP_ONBOARDING_FOLLOW_UPS_WIRE_MAX_PER_ITEM_V1),
   way_out: z.boolean(),
 });
 export const appOnboardingWayOutRequestV1Schema = z.strictObject({ request_id: requestId });

@@ -490,7 +490,7 @@ describe('onboarding follow-ups, revision 6', () => {
     rejected(appOnboardingFollowUpsV1Schema, [
       { follow_ups: [{ ...followUp, item: 'season' }], way_out: true }, { follow_ups: [{ ...followUp, basis: 'web' }], way_out: true },
       { follow_ups: [{ ...followUp, text: 'x'.repeat(APP_ONBOARDING_QUESTION_MAX_CHARS_V1 + 1) }], way_out: true }, { follow_ups: [{ ...followUp, state: 'open' }], way_out: true },
-      { follow_ups: Array.from({ length: 11 }, (_, i) => ({ ...followUp, id: `oq_abcdefgh${i}0` })), way_out: true }, { follow_ups: [] },
+      { follow_ups: Array.from({ length: 101 }, (_, i) => ({ ...followUp, id: `oq_abcdefgh${i}0` })), way_out: true }, { follow_ups: [] },
     ]);
   });
   it('the way-out takes a request id and answers how many questions it left for later', () => {
