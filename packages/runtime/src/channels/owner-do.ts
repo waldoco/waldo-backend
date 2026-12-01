@@ -1,6 +1,5 @@
 import { appControlsRequest } from './app-controls';
 import { HEALTH_READ_TOOLS, loadedToolsBook, noteHealthShared, PHONE_TOOLS } from '../tools/loaded';
-import { deliveredLately } from './scheduled-run';
 import { appGooglePicture, googlePictures } from './app-google-picture';
 import { wearablesCatalogue } from '../health/wearables';
 import { APP_ONBOARDING_PATHS, appOnboardingRequest, ownerOnboardingHost } from './app-onboarding';
@@ -5603,9 +5602,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // core, the phone tools for an owner with the app and every health read; everything else is in the catalogue, reached
     // through find_tools and use_tool, so the cached tool prefix does not shift from run to run.
     const promotedTools = () => [...(this.appBound() ? PHONE_TOOLS : []), ...HEALTH_READ_TOOLS];
-    const router = { toolRounds: { store: toolRoundsStore(storage.sql), desk: async (id: string) => ledgerState(storage.sql, id) }, asyncTools: asyncToolsEnabled(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), leanScheduled: this.env.WALDO_LEAN_SCHEDULED === '1', modelSetWakes: this.env.MODEL_SET_WAKES === '1', undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
+    const router = { toolRounds: { store: toolRoundsStore(storage.sql), desk: async (id: string) => ledgerState(storage.sql, id) }, asyncTools: asyncToolsEnabled(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), modelSetWakes: this.env.MODEL_SET_WAKES === '1', undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
       promotedTools, noteLoaded: (names: readonly string[]) => loadedTools.note(names, Date.now()),
-      waldoSent: () => deliveredLately(finalOutbox.records(), Date.now()),
       // How a loop run ended, kept only for the traces a run is waiting on.
       runEnded: (trace: string, end: RunEndReport) => { if (wakeEnds.has(trace)) wakeEnds.set(trace, end); },
       inwardMade: (trace: string, line: string) => { wakeMade.get(trace)?.push(line); } };
