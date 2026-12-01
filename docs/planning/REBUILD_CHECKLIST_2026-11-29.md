@@ -42,7 +42,7 @@ Everything in this section must exist before the cutover.
 - [x] A7. A health fact, with no numbers, when data lands (d6). Every day a recompute changes is a `health_changed` fact; the six reasons are tags, and `health_proposals` no longer gates it (#2328).
 - [x] A8. Backfill Workflow: mail 30 days, calendar 15 days back and 365 ahead, on the cheap-model role (FC 3, d24).
 - [~] A9. Long health history: the migration is written (36 months with consent, 90 without). **Not applied; needs the owner's go.** Update `HEALTH_PLANE_AMENDMENT.md` before the longer retention ships (d6).
-- [x] A10. Contacts and location storage and endpoints, behind `PHONE_CONTEXT` (off). People seeded from contacts.
+- [x] A10. Contacts and location storage and endpoints, behind `PHONE_CONTEXT`. People seeded from contacts. The owner object serves and reads the phone book (search_contacts, person_view, known senders, inventory, forget), and `PHONE_CONTEXT` is on in staging (#2333).
 - [x] A11. Onboarding facts and progress per source (FC 3, 5).
 - [x] A12. Owner heartbeats and a Cron sweeper that restarts dead alarms. The migration is **not applied**.
 - [x] A13. One trace ID from webhook to brain to delivery (d12): on the fact, the run outcome and the log line; the delivery carries the run's trace (`0ee22cea8`, `65f11902c`).

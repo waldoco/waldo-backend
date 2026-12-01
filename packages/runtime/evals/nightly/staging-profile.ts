@@ -99,7 +99,7 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   SCREEN_TIME: gap('the world serves no screen time and the trial offers no get_screen_time; staging has it on'),
   DEVICE_PLACE: gap('the world serves no device place and the trial offers no get_device_context; staging has it on'),
   MEMORY_FILES: gap('runs read the memory files in place of the pinned blocks and the notes page; the nightly trial does not set it, so its runs read the old blocks until the switch is removed'),
-  PHONE_CONTEXT: inert('the app routes for contacts and location and the consent page; off in staging, and no model turn reads it'),
+  PHONE_CONTEXT: gap('the owner\'s phone contacts (consent, uploads) and search_contacts reading them; the trial world keeps no phone book and offers no search_contacts over it; staging has it on'),
   UNDO_SEND_HOLD_MS: inert('an approved send waits before it goes; the trial decides no cards, and a held send reads as sending'),
   DEVICE_SIGNALS: gap('the world serves no phone power, app-open or sleep plan, so the trial\'s get_device_context carries no sleep_plan and the run map no alarm line; staging has it on'),
   DEVICE_CALENDAR: gap('the world serves no phone calendar and the trial offers no query_phone_calendar; staging has it on'),
