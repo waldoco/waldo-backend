@@ -12,6 +12,7 @@ import { productionDeps } from '../src/seams/deps';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
+import { skipBaselines } from './helpers/baseline-clock';
 
 // A run that raises a card keeps going: through the real owner object, a loop run asks for one part of its task on a card,
 // does the part that needs no card, and ends saying what waits. The card records the run and the call that raised it, so a
@@ -69,7 +70,7 @@ const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OW
   const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, UNDOABLE_INWARD: '1' });
   try {
     await state.storage.deleteAlarm();
-    await owner.alarm();
+    await skipBaselines(state); await owner.alarm();
     return {
       outcomes: state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop'").toArray().map(row => row.note),
       kept: JSON.stringify(state.storage.kv.get(FINAL_OUTBOX_KEY) ?? []),
