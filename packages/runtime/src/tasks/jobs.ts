@@ -23,8 +23,12 @@ export type CancelReason = 'owner' | 'forgotten';
 
 // Reader jobs the brain starts on its own schedule, not because the owner asked. Their origin names the job.
 // owner_lookup is the one the owner's consent starts, not a schedule: it looks the owner up on the public web once per yes.
-// intervention is Waldo's own look across the owner's plate (PROACTIVE_INTERVENTIONS).
-export type MachineJob = 'heartbeat' | 'update_sweep' | 'meeting_prep' | 'owner_lookup' | 'intervention';
+// intervention was Waldo's retired look across the owner's plate; a queued one settles quietly (scheduler/retired-kinds.ts).
+// health_intake is the first read of the owner's health history, once per owner (onboarding/health-intake.ts).
+// get_to_know_you is the first-week read of the owner's own mail, calendar, files and contacts, once per owner.
+// weekly_review is the weekly review of the life model (memory/weekly-review.ts); constellation_join joins spots into the map
+// (memory/constellation-join.ts); memory_pass learns from the day's conversation (memory/memory-pass.ts).
+export type MachineJob = 'heartbeat' | 'update_sweep' | 'meeting_prep' | 'owner_lookup' | 'intervention' | 'get_to_know_you' | 'health_intake' | 'weekly_review' | 'constellation_join' | 'memory_pass' | 'memory_sources' | 'setup_follow_ups';
 export const MACHINE_ORIGIN = 'machine:';
 export const isMachine = (row: Pick<JobRow, 'origin'>): boolean => row.origin.startsWith(MACHINE_ORIGIN);
 // What a machine job was started on: a digest of its inputs, the scope it holds open (one open job per job and scope), the
@@ -100,14 +104,13 @@ export const TASK_MAX_RUNNING = 3;
 // An approved action runs within this time of the approval or not at all: the owner said yes to the page as it was then,
 // and a browser step that has waited longer behind other work no longer acts on what they saw.
 export const REPLAY_DEADLINE_MS = 30 * 60_000;
-// Tasks one owner has open (queued, running or with a report pending), and tasks one turn starts. Each task is paid worker
-// time and a later message to the owner; a runaway or injected turn could otherwise start them by the dozen. Past either
-// cap start_task refuses and says what to do instead; the brain's own retries of owner messages are not counted.
-export const TASK_MAX_OPEN = 10;
-export const TASK_MAX_PER_TURN = 3;
-// Changes one task takes. Each can end a worker's attempt and adds words every later attempt reads, so a turn that keeps
-// changing a task is told to cancel it and start one with the whole brief instead.
-export const TASK_MAX_STEERS = 5;
+// The loop breaker on tasks (owner ruling, 30 November: count caps become the spend budget). How many tasks an owner may
+// have open, start in a turn, or how often one may change, is not counted: paid worker time is bounded by the owner's spend
+// (the worker's spend ceiling, and the monthly hard stop on Waldo's own work), and concurrency by TASK_MAX_RUNNING (a job past
+// it waits). These catch only a runaway or injected turn starting or changing tasks in a loop: set high, per hour.
+export const TASK_STARTS_PER_HOUR = 30;
+export const TASK_STEERS_PER_HOUR = 12;
+const HOUR_MS = 60 * 60_000;
 // Settled rows kept for the console and audit. Older ones are dropped, newest kept, so an owner who runs tasks for years does
 // not grow the object's storage without bound; nothing open is ever dropped.
 export const TASK_SETTLED_KEPT = 200;
@@ -244,11 +247,10 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
     get,
     byKey,
     // Tasks the model started that are still open, and those the turn `origin` started in any state.
-    taskCounts(origin: string): Readonly<{ open: number; fromTurn: number }> {
-      const row = sql.exec<{ open: number; from_turn: number }>(
-        `SELECT COALESCE(SUM(status IN (${placeholders(OPEN)})), 0) AS open, COALESCE(SUM(origin = ?), 0) AS from_turn FROM task_jobs WHERE kind = 'task' AND NOT ${MACHINE_ROW}`, ...OPEN, origin,
-      ).toArray()[0];
-      return { open: row?.open ?? 0, fromTurn: row?.from_turn ?? 0 };
+    // Tasks the owner's turns and runs started in the last hour (not Waldo's machine jobs, not the brain's own retries), for the
+    // loop breaker.
+    startedLastHour(): number {
+      return sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM task_jobs WHERE kind = 'task' AND NOT ${MACHINE_ROW} AND created_at > ?`, deps.now() - HOUR_MS).one().n;
     },
     // Intent before I/O: the row is written before any worker starts. The same idempotency key (a replayed turn's tool call)
     // returns the job it already made instead of making a second one.
@@ -340,7 +342,7 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
       if (!row || !STEERABLE.includes(row.status)) return 'closed';
       const checkpoint = jobCheckpoint(row), steers = checkpoint.steers ?? [];
       if (steers.some(held => held.key === steer.key)) return 'duplicate';
-      if (steers.length >= TASK_MAX_STEERS) return 'full';
+      if (steers.filter(held => held.at > deps.now() - HOUR_MS).length >= TASK_STEERS_PER_HOUR) return 'full';
       return sql.exec(
         `UPDATE task_jobs SET checkpoint_json = ?, taint = COALESCE(?, taint), updated_at = ? WHERE id = ? AND status IN (${placeholders(STEERABLE)})`,
         JSON.stringify({ ...checkpoint, steers: [...steers, steer] }), taint, deps.now(), id, ...STEERABLE,
@@ -424,6 +426,21 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
         "UPDATE task_jobs SET status = 'queued', due_at = ?, checkpoint_json = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_owner'",
         now, JSON.stringify({ ...checkpoint, asked: { ...checkpoint.asked!, decision } }), now, row.id,
       ).rowsWritten > 0;
+    },
+    // The owner answered a question the task asked (an owner question card, not an approval): the answer joins the job as
+    // the owner's own steer and a job that waited for it queues now, so its next attempt continues the same run from its
+    // checkpoint with the answer. A job that is no longer steerable keeps its state.
+    answered(id: string, questionId: string, text: string): 'resumed' | 'steered' | 'closed' {
+      const row = get(id);
+      if (!row || !STEERABLE.includes(row.status)) return 'closed';
+      const now = deps.now();
+      const checkpoint = jobCheckpoint(row);
+      const steer: Steer = { key: `answer:${questionId}`, text, mode: 'interrupt', at: now, owner_approved: true };
+      const steers = (checkpoint.steers ?? []).some(known => known.key === steer.key) ? checkpoint.steers! : [...(checkpoint.steers ?? []), steer];
+      if (row.status !== 'awaiting_owner') { sql.exec('UPDATE task_jobs SET checkpoint_json = ?, updated_at = ? WHERE id = ?', JSON.stringify({ ...checkpoint, steers }), now, id); return 'steered'; }
+      sql.exec("UPDATE task_jobs SET status = 'queued', due_at = ?, checkpoint_json = ?, updated_at = ? WHERE id = ? AND status = 'awaiting_owner'",
+        now, JSON.stringify({ ...checkpoint, steers }), now, id);
+      return 'resumed';
     },
     // A task parked for a crash or a provider outage runs once more after `dueAt` before the owner hears it stopped: its last
     // attempt's checkpoint stays, so the retry resumes from it. Only once per job, and never one parked with an effect in doubt.

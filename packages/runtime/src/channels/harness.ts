@@ -4,7 +4,7 @@ import { modelCost } from '../llm/pricing';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 
-export const FIRE_TARGETS = ['card:brief', 'card:midday', 'card:close', 'fetch', 'briefs', 'nightly'] as const;
+export const FIRE_TARGETS = ['nightly'] as const;
 export type FireTarget = (typeof FIRE_TARGETS)[number];
 
 export type HarnessCommand =
@@ -19,7 +19,7 @@ export type HarnessCommand =
 export const parseHarnessCommand = (text: string | undefined): HarnessCommand | null => {
   const [command, arg] = (text ?? '').trim().split(/\s+/, 2);
   if (command === '/fire') {
-    const target = FIRE_TARGETS.find((name) => name === arg || name === `card:${arg}`) ?? null;
+    const target = FIRE_TARGETS.find((name) => name === arg) ?? null;
     return { kind: 'fire', target };
   }
   if (command === '/trace') return { kind: 'trace', filter: arg ?? null };
@@ -41,7 +41,6 @@ export const E2E_STEPS: readonly Readonly<{ step: string; hops: readonly string[
   { step: 'Memory update', hops: ['memory'], scope: 'request' },
   { step: 'Memory migration', hops: ['memory_backup', 'memory_migration'], scope: 'job' },
   { step: 'Reminder fired', hops: ['reminder'], scope: 'job' },
-  { step: 'Day plan', hops: ['day_plan'], scope: 'job' },
   { step: 'Brief / midday / close card', hops: ['day_card'], scope: 'job' },
   { step: 'Fetch update card', hops: ['update_card'], scope: 'job' },
   { step: 'Pre-event brief', hops: ['brief_sweep'], scope: 'job' },

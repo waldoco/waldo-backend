@@ -6,7 +6,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { consoleAccess, CONSOLE_RUNS_PATH } from '../src/channels/console';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { DASHBOARD_OVERVIEW_PATH } from '../src/channels/dashboard-overview';
 import { GOOGLE_FINISH_PATH } from '../src/channels/google-oauth';
 import { traceBook } from '../src/channels/harness';
@@ -62,6 +61,7 @@ beforeEach(() => {
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: JSON.parse(String(init?.body)).p_do_name, state_version: 1, admission_revision: '2' });
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (fn === 'health_context_read' || fn === 'health_plane' || fn === 'presence_hint') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'health_log_recent' || fn === 'google_connections' || fn === 'connections_list') return Response.json([]);
     if (url === 'https://graph.facebook.com/v26.0/fictional-phone-id/messages') {
       const body = JSON.parse(String(init?.body)) as { to: string; type: string; text?: { body: string } };
@@ -76,6 +76,7 @@ beforeEach(() => {
       if (op === 'calendar_watch') return Response.json({ data: { channelId: 'surface-channel', resourceId: 'res-1', expiration: Date.now() + 86_400_000 } });
       return Response.json({ data: [] });
     }
+    if (fn === 'health_night_read') return Response.json({ night: null });
     world.unlisted.push(fn ?? url);
     return new Response('unexpected', { status: 500 });
   });
@@ -108,7 +109,7 @@ const ON = { OWNER_SURFACE_DEFAULT: '1' }, OFF = { OWNER_SURFACE_DEFAULT: '0' };
 const whatsappOnly = { whatsapp_subject: WA_SUBJECT, wa_last_inbound_ms: Date.now() - 60 * 60_000 };
 
 describe('an owner whose only surface is WhatsApp, on a deploy with no Telegram bot', { timeout: 30_000 }, () => {
-  it('gets the day: the console and runs list load, Google connects from the console and says so on WhatsApp, an event and the Brief arrive', async () => {
+  it('gets the day: the console and runs list load, Google connects from the console and says so on WhatsApp, an event and a reminder arrive', async () => {
     await ownerOn('surface-whatsapp-day', whatsappOnly, ON, async (owner, state) => {
       const consoleAt = await console$(owner, state);
       expect((await consoleAt(DASHBOARD_OVERVIEW_PATH)).status).toBe(200);
@@ -131,9 +132,7 @@ describe('an owner whose only surface is WhatsApp, on a deploy with no Telegram 
       expect(eventOutcome(state)).toEqual({ runs: ['completed'], admission: ['completed'] });
       expect(world.texts).toContain('Event - uptime: Deploy finished');
 
-      const today = new Date().toISOString().slice(0, 10), scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-      dayPlanBook(state.storage.sql).save(today, { card: 'card:brief', time: '00:00', reason: 'planned by the fixture' });
-      await scheduler.schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
+      const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
       state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
       await reminderBook(state.storage.sql, scheduler, { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'rem-surface')
         .set({ note: 'water the plants', at: new Date(Date.now() - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
@@ -146,9 +145,8 @@ describe('an owner whose only surface is WhatsApp, on a deploy with no Telegram 
       expect((await owner.fetch(new Request('https://telegram-owner/whatsapp-status', { method: 'POST', headers: { 'x-waldo-whatsapp-subject': WA_SUBJECT },
         body: JSON.stringify({ delivered: accepted.map(id => ({ id, at: Date.now() })) }) }))).status).toBe(200);
       await passes(1);
-      expect(dayPlanBook(state.storage.sql).read(today).find(card => card.card === 'card:brief')?.sent).toBe(true);
       expect(state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE kind = 'reminder'").toArray().map(row => row.status)).not.toContain('armed');
-      expect(world.texts.slice(before).filter(text => text === REPLY)).toHaveLength(2);
+      expect(world.texts.slice(before).filter(text => text === REPLY)).toHaveLength(1);
 
       expect(telegram.sends).toEqual([]);
       expect(world.unlisted).toEqual([]);

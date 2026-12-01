@@ -28,10 +28,11 @@ const ROW: HealthContextRow = {
   previous: null,
 };
 const EVERY_KIND = healthSignalV1Schema.options;
-const materialFor = async (kinds: readonly string[]) => {
+const SOURCES = ['apple', 'oura', 'whoop', 'samsung', 'health_connect'] as const;
+const materialFor = async (kinds: readonly string[], sources: readonly string[] = ['apple'], row: HealthContextRow | null = ROW) => {
   const call = async (fn: string) => {
-    if (fn === 'health_context_read') return ROW;
-    if (fn === 'health_inventory_read') return { sources: [{ source: 'apple', kinds: kinds.map(signal => ({ signal, newest_at: ago(2), days: 25 })) }] };
+    if (fn === 'health_context_read') return row;
+    if (fn === 'health_inventory_read') return { sources: sources.map(source => ({ source, kinds: kinds.map(signal => ({ signal, newest_at: ago(2), days: 25 })) })) };
     throw new Error(`unexpected rpc ${fn}`);
   };
   const material = await healthContextBook(call, 'owner-every-kind', clock, undefined, undefined, { partial: true, inventory: true }).latest();
@@ -52,8 +53,8 @@ const chatAdmission = () => ownerMessageAdmission({
   allowedDoNames: ['owner-demo'], provider: 'telegram' as const, subject: '1001', text: 'How am I doing today?',
   occurrenceKey: 'chat:every-kind', occurredAt: Date.now() - 1, now: Date.now,
 });
-const compose = async (admission: Parameters<typeof createOwnerTurnContext>[0], kinds: readonly string[]) => {
-  const material = await materialFor(kinds);
+const compose = async (admission: Parameters<typeof createOwnerTurnContext>[0], kinds: readonly string[], sources?: readonly string[], row?: HealthContextRow | null) => {
+  const material = await materialFor(kinds, sources, row);
   const context = createOwnerTurnContext(admission, { health: async () => material });
   return context.composer.compose(context.invocation, { ...context.snapshot(), canary_tokens: CANARIES, replay_context_ref: null });
 };
@@ -66,25 +67,34 @@ describe('the health view composes for an owner whose phone sends every kind', (
     // The last kind of the inventory, so the whole list reached the prompt.
     expect(composed.prompt).toContain(`${HEALTH_SIGNALS[EVERY_KIND.at(-1)!].words} (`);
   });
+  // The longest inventory the schema admits: every kind, each from every source, beside a score row and with no score row at all.
+  it.each([['a score row', ROW], ['no score row', null]] as const)('from every source, with %s', async (_row, row) => {
+    for (const admit of [briefAdmission, chatAdmission]) {
+      const composed = await compose(await admit(), EVERY_KIND, SOURCES, row);
+      expect(composed.ok, JSON.stringify(composed)).toBe(true);
+      if (!composed.ok) return;
+      expect(composed.prompt).toContain(`${HEALTH_SIGNALS[EVERY_KIND.at(-1)!].words} (`);
+    }
+  });
 });
 
 // The largest view each schema admits: every optional piece present and every list at its longest. Each passes the Scribe for
 // the system prompt, so the destination's caps cover whatever the schema lets a view hold; a schema that grows past them fails
 // here, not in an owner's run.
-const SOURCES = ['apple', 'oura', 'whoop', 'samsung', 'health_connect'] as const;
 const shared = {
   authority: 'backend', provenance_refs: ['a', 'b', 'c', 'd'].map(c => `hpr_${c.repeat(32)}`), destination_eligibility: derivedHealthDestinationEligibilitySchema.options,
   baseline_state: { recovery: 'personal', form: 'personal', load: 'provisional' }, sleep_debt: { amount: 'some', trend: 'building' },
   energy_windows: [['07:00', '09:00', 'peak'], ['13:00', '14:00', 'dip'], ['16:00', '18:00', 'peak'], ['21:00', '22:00', 'dip']].map(([start, end, kind]) => ({ start, end, kind })),
   missing_pillars: { recovery: 'stale_inputs', form: 'stale_inputs', load: 'calendar_demand_unavailable', sleep_debt: 'missing_sleep' },
-  inventory: EVERY_KIND.map(signal => ({ signal, grain: HEALTH_SIGNAL_GRAINS[0], newest: 'today', regularity: 'nearly_every_day', sources: [...SOURCES] })),
+  inventory: EVERY_KIND.map(signal => ({ signal, grain: HEALTH_SIGNAL_GRAINS[0], newest: 'today', regularity: 'nearly_every_day', freshness: 'fresh', sources: [...SOURCES] })),
 };
-const common = { ...shared, trend: 'steady', freshness: 'fresh', confidence_band: 'high' };
+const common = { ...shared, trend: 'steady', freshness: 'fresh', confidence_band: 'medium', confidence_reasons: ['daytime_heart_not_measured', 'baseline_still_forming'], as_of_day: 'yesterday' };
 const LARGEST = {
   form: formHealthViewSchema.parse({ ...common, algorithm_version: 'form.v9', form_zone: 'steady', missing_components: crsPillarSchema.options }),
   recovery: recoveryHealthViewSchema.parse({ ...common, algorithm_version: 'recovery.v5', recovery_zone: 'solid', missing_components: recoveryComponentSchema.options }),
   partial: partialHealthViewSchema.parse({ ...shared, availability: 'partial', freshness: 'stale', as_of_day: 'yesterday', sources: [...SOURCES],
-    present: ['last_night_sleep', 'recent_sleep', 'calendar', 'activity', 'workouts'], load_zone: 'moderate', no_score_row: true }),
+    present: ['last_night_sleep', 'recent_sleep', 'calendar', 'activity', 'workouts'], load_zone: 'moderate', no_score_row: true,
+    told_form: { form_zone: 'steady', algorithm_version: 'form.v11', confidence_band: 'low' } }),
 };
 
 describe('the system prompt takes the largest health view the schemas admit', () => {

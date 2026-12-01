@@ -171,9 +171,20 @@ export const deviceContextToolDeviceSchema = z.strictObject({
     age_minutes: deviceContextAge,
   }).nullable(),
 });
+// Each phone's next alarm (ISO with its offset) and scheduled bedtime (HH:MM), as the app last sent them, newest first. Read
+// only while the owner lets Waldo use their health; shared false says the owner does not share health, not that none is set. Optional: absent
+// where the device signals are off.
+const clockTime = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
+export const deviceSleepPlanToolSchema = z.union([
+  z.strictObject({ shared: z.literal(false) }),
+  z.strictObject({ shared: z.literal(true), plans: z.array(z.strictObject({
+    next_alarm_at: z.iso.datetime({ offset: true }).nullable(), bedtime: z.strictObject({ start: clockTime, end: clockTime }).nullable(),
+    observed_at: z.iso.datetime(), age_minutes: z.int().min(0),
+  })).max(8) }),
+]);
 export const getDeviceContextResultSchema = z.discriminatedUnion('state', [
-  z.strictObject({ state: z.literal('available'), devices: z.array(deviceContextToolDeviceSchema).min(1).max(8) }),
-  z.strictObject({ state: z.literal('unavailable'), reason: z.enum(['consent_required', 'consent_withdrawn', 'not_linked', 'no_data', 'read_failed']) }),
+  z.strictObject({ state: z.literal('available'), devices: z.array(deviceContextToolDeviceSchema).min(1).max(8), sleep_plan: deviceSleepPlanToolSchema.optional() }),
+  z.strictObject({ state: z.literal('unavailable'), reason: z.enum(['consent_required', 'consent_withdrawn', 'not_linked', 'no_data', 'read_failed']), sleep_plan: deviceSleepPlanToolSchema.optional() }),
 ]);
 export type GetDeviceContextResult = z.infer<typeof getDeviceContextResultSchema>;
 
@@ -227,6 +238,8 @@ export type GetWeatherArgs = z.infer<typeof getWeatherArgsSchema>;
 // The provider's condition code, such as Clear or ScatteredThunderstorms: a word, never free text.
 const weatherCondition = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/);
 const celsius = z.number().min(-90).max(60);
+// WeatherKit's daily forecast horizon: the tool gives every day it forecasts, from the owner's local today.
+export const WEATHER_DAYS_MAX = 10;
 export const weatherToolDaySchema = z.strictObject({
   date: healthReadDaySchema,
   condition: weatherCondition,
@@ -252,7 +265,7 @@ export const getWeatherResultSchema = z.discriminatedUnion('state', [
       age_minutes: deviceContextAge,
     }),
     now: z.strictObject({ temperature_c: celsius, condition: weatherCondition, uv_index: z.int().min(0).max(20) }).optional(),
-    days: z.array(weatherToolDaySchema).min(1).max(2),
+    days: z.array(weatherToolDaySchema).min(1).max(WEATHER_DAYS_MAX),
     read_at: z.iso.datetime({ offset: true }),
   }),
   z.strictObject({
@@ -284,10 +297,10 @@ export type QueryCalendarArgs = z.infer<typeof queryCalendarArgsSchema>;
 export const calendarPageSchema = z.strictObject({
   events: z.array(z.strictObject({
     id:z.string().min(1).max(1024),title:z.string().max(2000),start:z.string().min(1).max(64),end:z.string().min(1).max(64),all_day:z.boolean(),
-    location:z.string().max(2000).optional(),description:z.string().max(2000).optional(),attendees:z.int().min(0).optional(),etag:z.string().max(1024).optional(),operation_marker:z.string().min(1).max(1024).optional(),
+    location:z.string().max(2000).optional(),description:z.string().optional(),attendees:z.int().min(0).optional(),etag:z.string().max(1024).optional(),operation_marker:z.string().min(1).max(1024).optional(),
     status:z.enum(['confirmed','tentative','cancelled']).optional(),updated:iso8601Schema.optional(),recurring_event_id:z.string().max(1024).optional(),original_start:iso8601Schema.optional(),source_url:z.string().max(2048).optional(),attendee_names:z.array(z.string().max(320)).max(50).optional(),
     attendee_emails:z.array(z.string().min(1).max(320)).max(20).optional(),conference_url:z.string().max(2048).optional(),attachments:z.array(z.strictObject({title:z.string().min(1).max(255),file_id:z.string().max(1024).optional()})).max(20).optional(),
-    owner_status:z.enum(['organizer','accepted']).optional(),waldo_made:z.literal(true).optional(),ical_uid:z.string().min(1).max(1024).optional(),
+    owner_status:z.enum(['organizer','accepted']).optional(),event_type:z.string().min(1).max(64).optional(),waldo_made:z.literal(true).optional(),ical_uid:z.string().min(1).max(1024).optional(),
   }).refine(event => {
     const time = event.all_day ? z.iso.date() : iso8601Schema;
     return time.safeParse(event.start).success && time.safeParse(event.end).success && Date.parse(event.start) < Date.parse(event.end);
@@ -327,12 +340,14 @@ export const searchCommunicationArgsSchema = z.strictObject({
 });
 export type SearchCommunicationArgs = z.infer<typeof searchCommunicationArgsSchema>;
 
-// People search over the owner's own contacts and "other contacts" (people they have mailed).
-// Google matches name and address prefixes; the result carries names and addresses only.
+// People search over the owner's phone contacts, their Google contacts and "other contacts" (people they have mailed).
+// Google matches name and address prefixes and returns names and addresses only. With no query, the phone's whole book is
+// read a page at a time from cursor.
 export const searchContactsArgsSchema = z.strictObject({
   account: z.email().optional(),
-  query: z.string().min(1).max(100),
-  limit: z.int().min(1).max(10).default(5),
+  query: z.string().min(1).max(100).optional(),
+  cursor: z.int().min(0).max(100_000).optional(),
+  limit: z.int().min(1).max(50).default(5),
 });
 export type SearchContactsArgs = z.infer<typeof searchContactsArgsSchema>;
 // A match carries a name and addresses only; there is no field for phone, organisation or photo.
@@ -354,6 +369,27 @@ export const readThreadArgsSchema = z.strictObject({
 }).refine(args => (args.body_message_id === undefined) === (args.body_offset === undefined), { error: 'body_message_id and body_offset go together', path: ['body_offset'] })
   .refine(args => args.body_message_id === undefined || args.cursor === undefined, { error: 'a body continuation does not take a thread cursor', path: ['cursor'] });
 export type ReadThreadArgs = z.infer<typeof readThreadArgsSchema>;
+// One file attached to one mail: the message id and part_id read_thread lists it under. offset continues a long file.
+export const readMailAttachmentArgsSchema = z.strictObject({
+  account: z.email().optional(),
+  thread_id: z.string().min(1).max(256),
+  message_id: z.string().min(1).max(128),
+  part_id: z.string().regex(/^[0-9.]{1,64}$/),
+  offset: z.int().min(0).max(100_000_000).optional(),
+});
+export type ReadMailAttachmentArgs = z.infer<typeof readMailAttachmentArgsSchema>;
+// Waldo's estimate of the work one mail asks of the owner, in minutes, with its reason in words; due_at is the deadline the
+// mail sets, when it sets one. owner_said: the owner gave this figure in their own words this turn.
+export const MAIL_WEIGHT_MAX_MINUTES = 240;
+export const weighMailArgsSchema = z.strictObject({
+  account: z.email(),
+  message_id: z.string().min(1).max(128),
+  minutes: z.int().min(0).max(MAIL_WEIGHT_MAX_MINUTES),
+  reason: z.string().trim().min(1).max(200),
+  due_at: iso8601Schema.optional(),
+  owner_said: z.boolean().optional(),
+});
+export type WeighMailArgs = z.infer<typeof weighMailArgsSchema>;
 
 // 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
 // with the update_task args.
@@ -394,6 +430,8 @@ export const readDriveArgsSchema = z.strictObject({
   page_token: z.string().min(1).max(2048).optional(),
   connection_id: z.string().min(1).max(256).optional(),
   expected_modified_time: z.string().datetime({ offset: true }).optional(),
+  // content: where in the file's text to read from; the last read's next_offset.
+  offset: z.int().min(0).optional(),
 }).refine((a) => (a.action !== 'search' || a.name_contains !== undefined) && (a.action !== 'get' || a.file_id !== undefined) && (a.action !== 'content' || (a.file_id !== undefined && a.connection_id !== undefined && a.expected_modified_time !== undefined)), { message: 'search needs name_contains; get needs file_id; content needs file_id, connection_id and expected_modified_time from a current metadata read' });
 export type ReadDriveArgs = z.infer<typeof readDriveArgsSchema>;
 
@@ -444,6 +482,17 @@ export const readMemoryClaimSchema = z.strictObject({
   // When the fact began to hold and, once something replaced it, when it stopped.
   valid_from: z.string().nullable().optional(),
   valid_to: z.string().nullable().optional(),
+  // How sure Waldo is of the claim, in the words "What Waldo knows" shows, and where it was learned (internal ids the model may
+  // read with their tools; never a reading).
+  confidence: z.strictObject({ level: z.enum(['high', 'medium', 'low']), reason: z.string().min(1) }).optional(),
+  learned_from: z.array(z.strictObject({ kind: z.string().min(1), ref: z.string().min(1), label: z.string().min(1) })).optional(),
+  // On a query read, how the claim was found: its rank in the words search, its rank in the meaning search and its similarity
+  // there (cosine, -1 to 1). A weak match is shown as weak, never dropped; the reader judges it.
+  match: z.strictObject({
+    words_rank: z.int().positive().optional(),
+    meaning_rank: z.int().positive().optional(),
+    similarity: z.number().min(-1).max(1).optional(),
+  }).optional(),
 });
 export const readMemoryResultSchema = z.strictObject({
   claims: z.array(readMemoryClaimSchema),
@@ -460,8 +509,8 @@ export type ReadMemoryResult = z.infer<typeof readMemoryResultSchema>;
 // full. The two never mix: a request names exactly one, and date_range is search-only.
 // (limit carries a schema default, so it is inert in exact-source mode, not rejected.)
 const searchEpisodesFields = {
-  query: z.string().min(1).max(500).optional(),
-  ref: z.string().min(1).max(200).optional(),
+  query: z.string().min(1).max(500).optional().describe('Keywords to search for. A snippet is a fragment of its turn; compare the times before taking a hit as the latest.'),
+  ref: z.string().min(1).max(200).optional().describe('A ref from a hit, alone without query: returns that stored turn in full, or null if there is none.'),
   limit: z.int().min(1).max(20).default(5),
   date_range: dateRangeSchema.optional(),
 };
@@ -549,6 +598,7 @@ export const browseActArgsSchema = z.strictObject({
   task: z.string().min(1).max(1000),
   max_actions: z.int().min(1).max(5).default(3),
   command: browserTaskCommandSchema.optional(),
+  commits: z.boolean().optional().describe('True when the task is meant to submit, pay, send, book or otherwise commit something; every button press then waits for the owner\'s card.'),
 });
 export type BrowseActArgs = z.infer<typeof browseActArgsSchema>;
 

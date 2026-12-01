@@ -21,7 +21,7 @@ const metadata = (url: URL) => {
 };
 
 describe('mailDelta', () => {
-  it('reads inbox history from the cursor: new primary inbox mail with metadata, and label changes, then the new history id', async () => {
+  it('reads inbox history from the cursor: new inbox mail of every tab with metadata (not sent or drafts), and label changes, then the new history id', async () => {
     const { urls, client: google } = client((url) => {
       if (url.pathname.endsWith('/history')) {
         return url.searchParams.get('pageToken') === 'p2'
@@ -37,12 +37,13 @@ describe('mailDelta', () => {
     });
     const delta = await google.mailDelta!('110', 20);
     expect(delta).toEqual({ state: 'delta', history_id: '120', left_out: 0,
-      added: [{ id: 'm1', thread_id: 't-m1', from: 'Sender m1 <m1@example.test>', subject: 'Subject m1', snippet: 'snippet m1', at: new Date(1793000000000).toISOString() }],
+      added: [{ id: 'm1', thread_id: 't-m1', from: 'Sender m1 <m1@example.test>', subject: 'Subject m1', snippet: 'snippet m1', at: new Date(1793000000000).toISOString() },
+        { id: 'promo', thread_id: 't-promo', from: 'Sender promo <promo@example.test>', subject: 'Subject promo', snippet: 'snippet promo', at: new Date(1793000000000).toISOString() }],
       labels: [{ message_id: 'm0', thread_id: 't-m0', change: 'starred' }, { message_id: 'm9', thread_id: 't-m9', change: 'archived' }, { message_id: 'm1', thread_id: 't-m1', change: 'read' }] });
     const history = urls.find(url => url.pathname.endsWith('/history'))!;
     expect(history.searchParams.get('startHistoryId')).toBe('110');
     expect(history.searchParams.getAll('historyTypes').sort()).toEqual(['labelAdded', 'labelRemoved', 'messageAdded']);
-    expect(urls.filter(url => url.pathname.includes('/messages/')).map(url => url.pathname.split('/').pop())).toEqual(['m1']);
+    expect(urls.filter(url => url.pathname.includes('/messages/')).map(url => url.pathname.split('/').pop())).toEqual(['m1', 'promo']);
   });
 
   it('caps the messages it opens and says how many it left out, while still moving to the newest history id', async () => {
@@ -101,13 +102,18 @@ describe('calendarDelta', () => {
       event('invite', { organizer: { email: 'host@example.test' }, attendees: [{ self: true, responseStatus: 'needsAction' }, { email: 'host@example.test', responseStatus: 'accepted' }] }),
       event('series', { recurrence: ['RRULE:FREQ=WEEKLY'] }),
       { id: 'gone', status: 'cancelled', etag: '"gone-2"' },
+      event('block', { extendedProperties: { private: { waldoBlock: 'deep_work' } } }),
+      event('spoof', { extendedProperties: { private: { waldoBlock: 'meeting' } } }),
     ] }) : undefined);
     const delta = await google.calendarDelta!('team@group.example.test', 'sync-1', Date.parse('2026-11-02T00:00:00Z'));
     expect(delta.state).toBe('delta');
     if (delta.state !== 'delta') return;
     expect(delta.sync_token).toBe('sync-2');
     expect(delta.events.map(item => [item.id, item.status, item.invite ?? false, item.series ?? false, item.etag])).toEqual([
-      ['plain', 'confirmed', false, false, '"plain-1"'], ['invite', 'confirmed', true, false, '"invite-1"'], ['series', 'confirmed', false, true, '"series-1"'], ['gone', 'cancelled', false, false, '"gone-2"']]);
+      ['plain', 'confirmed', false, false, '"plain-1"'], ['invite', 'confirmed', true, false, '"invite-1"'], ['series', 'confirmed', false, true, '"series-1"'], ['gone', 'cancelled', false, false, '"gone-2"'],
+      ['block', 'confirmed', false, false, '"block-1"'], ['spoof', 'confirmed', false, false, '"spoof-1"']]);
+    expect(delta.events.map(item => item.waldo_block ?? null)).toEqual([null, null, null, null, 'deep_work', null]);
+    expect(delta.events[0]).toMatchObject({ updated: '2026-11-03T08:00:00Z' });
     const read = urls[0]!;
     expect(read.pathname).toBe('/calendar/v3/calendars/team%40group.example.test/events');
     expect(read.searchParams.get('syncToken')).toBe('sync-1');
@@ -116,7 +122,7 @@ describe('calendarDelta', () => {
     expect(read.searchParams.get('singleEvents')).toBe('false');
   });
 
-  it('re-baselines from the window start on an invalid token (410), keeping the new token and returning no changes', async () => {
+  it('re-baselines from the window start on an invalid token (410), keeping the new token and returning the full read as resync', async () => {
     const { urls, client: google } = client((url) => {
       if (url.searchParams.has('syncToken')) return Response.json({ error: { code: 410, message: 'Sync token is no longer valid, a full sync is required.' } }, { status: 410 });
       return url.searchParams.get('pageToken') === 'more'
@@ -124,7 +130,9 @@ describe('calendarDelta', () => {
         : Response.json({ kind: 'calendar#events', nextPageToken: 'more', items: [event('a')] });
     });
     const from = Date.parse('2026-11-02T00:00:00Z');
-    expect(await google.calendarDelta!('primary', 'stale', from)).toEqual({ state: 'rebased', sync_token: 'fresh' });
+    const found = await google.calendarDelta!('primary', 'stale', from);
+    expect(found).toMatchObject({ state: 'rebased', sync_token: 'fresh' });
+    expect(found.state === 'rebased' ? found.resync?.map(event => event.id) : null).toEqual(['a', 'b']);
     expect(urls[1]!.searchParams.get('timeMin')).toBe(new Date(from).toISOString());
     expect(urls[1]!.searchParams.has('syncToken')).toBe(false);
   });
@@ -138,5 +146,56 @@ describe('calendarDelta', () => {
 
   it('is reachable through the connector proxy', () => {
     expect(GOOGLE_METHODS).toEqual(expect.arrayContaining(['mailDelta', 'calendarDelta']));
+  });
+});
+
+describe('mailFactsPage', () => {
+  it('returns every new message on any label but spam and trash, page by page, with labels and history id', async () => {
+    const { urls, client: google } = client((url) => {
+      if (url.pathname.endsWith('/history')) return url.searchParams.get('pageToken') === 'p2'
+        ? Response.json({ historyId: '130', history: [{ id: '125', messagesAdded: [{ message: message('late', ['Label_3']) }] }] })
+        : Response.json({ historyId: '130', nextPageToken: 'p2', history: [
+          { id: '121', messagesAdded: [{ message: message('promo', ['INBOX', 'CATEGORY_PROMOTIONS']) }, { message: message('spam', ['SPAM']) }, { message: message('sent', ['SENT']) }] },
+          { id: '122', messagesAdded: [{ message: message('moved', ['INBOX']) }, { message: message('gone', ['INBOX']) }] },
+        ] });
+      if (url.pathname.endsWith('/messages/gone')) return Response.json({ error: { code: 404, message: 'Requested entity was not found.' } }, { status: 404 });
+      if (url.pathname.endsWith('/messages/moved')) return Response.json({ id: 'moved', threadId: 't-moved', labelIds: ['TRASH'], payload: { headers: [] } });
+      if (url.pathname.includes('/messages/')) { const id = url.pathname.split('/').pop()!; return Response.json({ id, threadId: `t-${id}`, snippet: `snippet ${id}`, internalDate: '1793000000000', labelIds: id === 'promo' ? ['INBOX', 'CATEGORY_PROMOTIONS'] : ['Label_3'], payload: { headers: [{ name: 'From', value: `S <${id}@example.test>` }, { name: 'Subject', value: `Subject ${id}` }] } }); }
+      return undefined;
+    });
+    const first = await google.mailFactsPage!('120');
+    expect(first).toMatchObject({ state: 'page', next_page_token: 'p2', history_id: '130', items: [{ id: 'promo', labels: ['INBOX', 'CATEGORY_PROMOTIONS'], history_id: '121', subject: 'Subject promo' }, { id: 'sent' }] });
+    const second = await google.mailFactsPage!('120', 'p2');
+    expect(second).toMatchObject({ state: 'page', next_page_token: null, items: [{ id: 'late', labels: ['Label_3'], history_id: '125' }] });
+    expect(urls.find(url => url.pathname.endsWith('/history'))!.searchParams.getAll('historyTypes').sort()).toEqual(['labelAdded', 'labelRemoved', 'messageAdded']);
+    expect(GOOGLE_METHODS).toContain('mailFactsPage');
+  });
+
+  it('rebases a cursor Google no longer knows', async () => {
+    const { client: google } = client((url) => url.pathname.endsWith('/history') ? Response.json({ error: { code: 404 } }, { status: 404 }) : url.pathname.endsWith('/profile') ? Response.json({ historyId: '900' }) : undefined);
+    expect(await google.mailFactsPage!('1')).toEqual({ state: 'rebased', history_id: '900' });
+  });
+});
+
+// Owner ruling, 30 November 2026 (CONTEXT_SWEEP N28, N30): mail reads cover every inbox tab, each mail with its labels, and
+// an event's description reaches Waldo whole.
+describe('whole reads', () => {
+  it('new mail is every inbox tab but spam and trash, each with its Gmail labels', async () => {
+    const { urls, client: google } = client((url) => {
+      if (url.pathname.endsWith('/messages')) return Response.json({ messages: [{ id: 'bill' }] });
+      if (url.pathname.includes('/messages/')) return Response.json({ id: 'bill', threadId: 't-bill', snippet: 'Your bill', internalDate: '1793000000000', labelIds: ['INBOX', 'CATEGORY_UPDATES'], payload: { headers: [{ name: 'From', value: 'Power Co <bills@example.test>' }, { name: 'Subject', value: 'November bill' }] } });
+      return undefined;
+    });
+    expect(await google.newMail!(1_793_000_000_000, 10)).toMatchObject([{ id: 'bill', labels: ['INBOX', 'CATEGORY_UPDATES'] }]);
+    expect(urls.find(url => url.pathname.endsWith('/messages'))!.searchParams.get('q')).toBe('in:inbox -in:spam -in:trash after:1793000000');
+  });
+
+  it('an event description of any length comes back whole', async () => {
+    const agenda = `${'Agenda item with the dial-in and the pre-reads. '.repeat(120)}Last item.`;
+    const { client: google } = client((url) => url.pathname.endsWith('/events')
+      ? Response.json({ kind: 'calendar#events', items: [{ id: 'e1', status: 'confirmed', summary: 'Board meeting', description: agenda, start: { dateTime: '2026-12-02T09:00:00Z' }, end: { dateTime: '2026-12-02T10:00:00Z' } }] })
+      : undefined);
+    const page = await google.calendarPage!('primary', '2026-12-02T00:00:00Z', '2026-12-03T00:00:00Z', 10, false);
+    expect(page.events[0]!.description).toBe(agenda);
   });
 });

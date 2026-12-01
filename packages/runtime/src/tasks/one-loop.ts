@@ -1,0 +1,231 @@
+import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-timers';
+import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
+import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
+import type { LifeView } from '../memory/life-view';
+import { deriveContextBudgetChars, MODEL_CONTEXT_SPECS, SANITISE_DESTINATION_POLICIES, type EndRunArgs, type ModelName, type RunTimer } from '@waldo/contracts';
+import { fitsPromptBudget } from '../prompt/fit-prompt';
+import { runContextText, type InventoryLine } from '../prompt/run-context';
+import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
+import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
+import { outcomeOfEnd, type RunOutcome } from './outcome';
+import type { RunLease } from './run-lease';
+import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
+import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
+
+// ONE_LOOP: one alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
+// gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
+// lease), the owner's own quiet hours (a message held until they end, never dropped), and a loop breaker on timers.
+
+export const INBOX_PAGE = 50;
+// The job-prompt seam (owner-turn) cuts the middle of any job text over half the model's context budget. The run sizes its
+// page under the smallest such cap of any model, so new facts are paged, never cut.
+export const RUN_CONTEXT_CAP = Math.floor(Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as ModelName[])
+  .map(model => deriveContextBudgetChars(model, SANITISE_DESTINATION_POLICIES.internal_context.max_chars))) / 2);
+// A loop run's trace starts with this, and a task the run starts carries that trace as its origin (tasks/brain.ts).
+export const LOOP_TRACE_PREFIX = 'loop_';
+// A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
+export const MIN_TIMER_MS = 5 * 60_000;
+const BRIEF_PREFIX = 'baseline:brief:';
+
+export type OneLoopDeps = Readonly<{
+  jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
+  now: () => number; zone: () => string; baseline?: () => BaselineTimes;
+  // The owner's open loops, whose due times wake runs (loop-jobs.ts syncLoopDueWakes).
+  openLoops?: () => readonly DueLoop[];
+  localNow: (at: number) => string;
+  notes: () => string;
+  // MEMORY_FILES: the memory files section (memory/memory-files-context), standing first in the run and in place of the notes;
+  // '' when the host put it in the cached system text; undefined while the switch is off.
+  files?: () => string | undefined;
+  standingFacts: () => Promise<readonly string[]>;
+  inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
+  // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
+  // end, or null when it is not quiet now). Both are read before the run and again before anything it decided goes out.
+  consent: () => boolean;
+  quietUntil: () => number | null;
+  // The owner's daily_brief switch: off, the day's Brief is skipped with their reason. Check-in and Close still run.
+  briefOff?: () => boolean;
+  // Changes the run made with no card (UNDOABLE_INWARD) are never left untold: lines a run made and did not say wait in the
+  // untold book and ride the next message.
+  madeLines?: (trace: string) => readonly string[];
+  untold?: Readonly<{ read(): readonly Readonly<{ seq: number; line: string }>[]; add(lines: readonly string[]): void; settle(through: number): void }>;
+  // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop): true holds this run.
+  spendStop?: (work: 'loop_run') => boolean;
+  // One log line as each run starts: what started it (its job's kind) and what held it, if anything. A log line only.
+  started?(line: LoopRunStart): void;
+  // The run's end_run call, or null when it closed without one.
+  run: (trace: string, text: string, scope: RunEffectScope) => Promise<EndRunArgs | null>;
+  record: (row: OutcomeRow) => void;
+  newId: () => string;
+  runMs?: number;
+  // A run the run or the ingress classifier judged to be about self-harm or a medical emergency gets one fixed safety line
+  // with the owner's country number appended at delivery; locale is the phone's, used when the zone names no country.
+  crisis?: CrisisPort;
+  // The owner's own stored medicine labels, which may be repeated as they said them (dosing-fence.ts). They are read only when a
+  // message holds an otherwise unexplained amount, and a failed read keeps it blocked.
+  medicineLabels?: () => Promise<readonly string[]>;
+  locale?: () => string | null;
+  // Starts the memory upkeep a life_review row names when it comes due: the nightly pass or the weekly review
+  // (memory/review-timers.ts); absent, none is armed.
+  lifeReview?: (which: MemoryReview) => Promise<void>;
+}>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'consent' | 'quiet' | null }>;
+export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
+
+// When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
+export const quietEndsAt = (start: string | null, end: string | null, now: number, zone: string): number | null => {
+  if (!start || !end || start === end) return null;
+  const day = localDay(now, zone), minute = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
+  const quiet = start < end ? clock >= start && clock < end : clock >= start || clock < end;
+  if (!quiet) return null;
+  const today = zonedMinute(day, minute(end), zone);
+  return today > now ? today : zonedMinute(localDay(zonedMinute(day, 36 * 60, zone), zone), minute(end), zone);
+};
+
+const epochOf = (local: string, zone: string) => zonedMinute(local.slice(0, 10), Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)), zone);
+
+const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId: string) => {
+  const floor = deps.now() + MIN_TIMER_MS;
+  for (const [index, timer] of timers.entries()) {
+    if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
+    const at = Math.max(floor, epochOf(timer.at, deps.zone()));
+    if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
+    else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
+  }
+};
+
+// Changes made with no card that no message has carried yet, a run fenced after making them among them: the run sees them,
+// so it does not make one again, and they ride under its next message.
+const untoldFact = (deps: OneLoopDeps): readonly string[] => {
+  const owed = deps.untold?.read() ?? [];
+  return owed.length ? [`Changes you made that the owner has not been told yet; they go under your next message:\n${owed.map(entry => `- ${entry.line}`).join('\n')}`] : [];
+};
+
+// Every key a run writes is the job's own, so a pass that dies after speaking and is claimed again sends nothing twice and
+// sets no timer twice: the outbox dedupes the message, and arm() keeps the first row of an id.
+export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRow['outcome']> => {
+  const trace = `${LOOP_TRACE_PREFIX}${deps.newId()}`;
+  const at = deps.now(), zone = deps.zone();
+  const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
+  const spent = deps.spendStop?.('loop_run') === true, consent = spent || deps.consent(), quietBefore = spent || !consent ? null : deps.quietUntil();
+  deps.started?.({ event: 'loop_run_start', trace, trigger: job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
+    held: spent ? 'spend' : !consent ? 'consent' : quietBefore !== null ? 'quiet' : null });
+  // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
+  if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
+  // The owner's off switch: nothing Waldo starts on its own runs while follow-ups are off.
+  if (!consent) { deps.jobs.complete(job.id, 'follow-ups off'); deps.record(early('held_consent', 'follow-ups off')); return 'held_consent'; }
+  // Quiet hours hold the run itself until they end: no model run is spent on a message that could not go.
+  if (quietBefore !== null) { await deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
+  const got = deps.lease.acquire('wake', trace);
+  if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
+  const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
+  const files = deps.files?.();
+  const base = {
+    now: at, zone, localNow: deps.localNow(at), why: job.note,
+    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
+    told: await deps.told.today(zone, at),
+    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory: await deps.inventory(),
+  };
+  const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
+    nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
+  let shown = page.facts, text = contextFor(shown);
+  while (shown.length > 0 && !fitsPromptBudget(text, RUN_CONTEXT_CAP)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
+  let cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  // A run that reads past its page (whats_new_since) moves the cursor over what it read, when the read starts at or before
+  // where the cursor stands: a read that jumps ahead skipped facts, which stay unread. Released only with a completed run.
+  const readFacts = (from: number, through: number) => {
+    const stands = cursor === null ? 0 : Number(cursor);
+    if (Number.isSafeInteger(stands) && from <= stands && through > stands) cursor = String(through);
+  };
+  const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
+  // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
+  // the alarm. A fenced run is placed again shortly instead.
+  const failed = async (error: unknown, made: readonly string[] = deps.madeLines?.(trace) ?? []): Promise<OutcomeRow['outcome']> => {
+    deps.lease.release(trace);
+    if (made.length) deps.untold?.add(made);
+    if (error instanceof ClosedRunError) {
+      // Fenced by the owner's message: the job runs again shortly and the facts it was shown are read again.
+      await deps.jobs.postpone(job.id, deps.now() + 60_000);
+      deps.record(row('fenced', null));
+      return 'fenced';
+    }
+    deps.record(row('failed', error instanceof Error ? error.name : null));
+    throw error;
+  };
+  let end: EndRunArgs | null;
+  try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts }); }
+  catch (error) { return failed(error); }
+  const made = deps.madeLines?.(trace) ?? [];
+  const { outcome, words, timers } = outcomeOfEnd(end);
+  await applyTimers(deps, timers, job.id);
+  let settled: OutcomeRow = row(outcome.outcome, outcome.outcome === 'silent' ? outcome.reason : outcome.outcome === 'defer' ? outcome.note : null);
+  let told = false;
+  let dose: DosingCheck;
+  if (outcome.outcome === 'defer') {
+    await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: Math.max(deps.now() + MIN_TIMER_MS, epochOf(outcome.until, zone)), note: outcome.note, set_by: 'model' });
+  } else if (outcome.outcome === 'speak') {
+    const quietEnds = deps.quietUntil();
+    if (!deps.consent()) settled = row('held_consent', 'follow-ups off');
+    else if (quietEnds !== null) {
+      await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
+      settled = row('held_quiet', 'quiet hours');
+    } else if ((dose = await lazyDosingFence([], deps.medicineLabels)(words)).blocked) {
+      // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
+      if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
+      settled = row('fenced', 'dosing');
+    } else {
+      const owed = deps.untold?.read() ?? [];
+      const lines = [...owed.map(entry => entry.line), ...made];
+      const said = withCrisisLine(words, outcome.safety ?? deps.crisis?.crisisOf(trace) ?? null, zone, deps.locale?.() ?? null);
+      const message = lines.length ? `${said}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : said;
+      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace }); }
+      catch (error) { return failed(error, made); }
+      told = true;
+      const through = owed.at(-1)?.seq;
+      if (through !== undefined) deps.untold?.settle(through);
+    }
+  }
+  if (!told && made.length) deps.untold?.add(made);
+  deps.jobs.complete(job.id, settled.reason ?? undefined);
+  deps.lease.release(trace, cursor);
+  deps.record(settled);
+  // A fact that came in while the run worked joined this run's own row, and a page the run could not show waits past its
+  // cursor: either would sit unread until some later fact, so a facts run is placed for them in the usual merge window.
+  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived();
+  return settled.outcome;
+};
+
+// The executor for a `loop_run` schedule row. A row whose run already settled (done or skipped) does nothing, so a second
+// firing of the same row is harmless.
+export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<OutcomeRow['outcome'] | null> => {
+  const job = deps.jobs.get(id);
+  if (job === null || job.status !== 'armed') return null;
+  // A loop closed or re-dated since its wake was armed has no due moment left here; the wake is skipped, not run.
+  if (id.startsWith(LOOP_DUE_PREFIX) && deps.openLoops && !deps.openLoops().some(loop => loop.due !== null && loopDueId({ id: loop.id, due: loop.due }) === id)) {
+    await deps.jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
+    return null;
+  }
+  if (id.startsWith(BRIEF_PREFIX) && deps.briefOff?.()) { await deps.jobs.skip(id, 'the owner turned the daily Brief off', 'owner'); return null; }
+  // Memory upkeep is a worker's, not a run of the brain: the row starts its job and arms the next one.
+  if (job.kind === 'life_review') {
+    const which = reviewOf(job.id) ?? 'week';
+    if (deps.lifeReview) await deps.lifeReview(which);
+    deps.jobs.complete(job.id);
+    if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
+    return null;
+  }
+  return runJob(deps, job);
+};
+
+export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops'>): Promise<void> => {
+  if (deps.openLoops) await syncLoopDueWakes(deps.jobs, deps.openLoops(), deps.now(), deps.zone(), deps.baseline?.());
+};
+
+// Seeds the day's baseline, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,
+// and idempotent.
+export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview' | 'openLoops'>): Promise<void> => {
+  await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+  if (deps.lifeReview) for (const which of ['night', 'week'] as const) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
+  await syncLoopDue(deps);
+};

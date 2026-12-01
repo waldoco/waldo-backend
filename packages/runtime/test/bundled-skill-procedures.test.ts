@@ -8,12 +8,12 @@ it.each(names)('the owner can discover a ready-to-use %s procedure with named to
   expect(skill, name).toBeDefined();
   expect(skill!.trigger_condition.length).toBeLessThanOrEqual(200);
   expect(skill!.required_tools.length).toBeGreaterThan(0);
-  expect(skill!.body_markdown).toContain('Done');
+  expect(skill!.required_tools.some(tool => skill!.body_markdown.includes(tool)), name).toBe(true);
 });
 it('loading a procedure does not duplicate the doing and health instructions', () => {
   const base = messagingSystemPrompt([]);
   const prompt = withOwnerSkillProcedures(base, 'Selected procedure');
-  const boundary = 'Booking, paying, sending something to another person or changing a shared calendar needs';
+  const boundary = "These wait on the owner's yes, on a card";
   expect(base.split(boundary).length).toBe(2);
   expect(prompt.split(boundary).length).toBe(2);
 });

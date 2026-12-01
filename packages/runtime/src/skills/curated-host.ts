@@ -15,7 +15,7 @@ export type OwnerSkillCapability = Readonly<{
  prompt(canaries:readonly string[]):Promise<string>;
  assertProcedureCurrent(expected:string,canaries:readonly string[]):Promise<void>;
 }>;
-const LOAD_DESCRIPTION='Load an enabled skill from the reviewed index for this turn; a few may load while they fit. Its instructions join your next step; it grants no tools.';
+const LOAD_DESCRIPTION='Load an enabled skill from the reviewed index for this turn; load each one the work needs. Its instructions join your next step; it grants no tools.';
 // Existing owner-channel ingress supplies this private capability; model arguments never do.
 export function createScopedCuratedSkillCapability(sql:SqlStorage, turn:CuratedSkillTurn, scope:RunEffectScope):OwnerSkillCapability {
  const owner=turn.owner;
@@ -44,7 +44,7 @@ export function createScopedCuratedSkillCapability(sql:SqlStorage, turn:CuratedS
 }
 // Every turn of one owner shows the same index bytes, sorted by name, so it never moves the cached prompt head; only the
 // owner turning a skill on or off changes it.
-const skillIndex=(book:CuratedOwnerSkills)=>['Reviewed skills (metadata only). When one fits the work in front of you, whether or not the owner asked for it, load it with skills_load before you start. Loading changes your instructions, never your tools. A disabled skill cannot load; only the owner turns one on or off.',
+const skillIndex=(book:CuratedOwnerSkills)=>['Reviewed skills (metadata only). Each line says when to load it: when that moment is the one in front of you, whether or not the owner asked, load it with skills_load before you start, and load every one that applies. Loading changes your instructions, never your tools. A disabled skill cannot load; only the owner turns one on or off.',
  ...book.list().sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0).map(s=>`- ${s.name}@${s.version}${s.enabled?'':' (disabled)'}: ${s.description}`)].join('\n');
 const procedureCapability=(book:CuratedOwnerSkills,turn:CuratedSkillTurn,handlers:OwnerSkillCapability['handlers']):OwnerSkillCapability=>Object.freeze({handlers,metadata:()=>skillIndex(book),
  prompt:async(canaries:readonly string[])=>book.prompt(turn,canaries),

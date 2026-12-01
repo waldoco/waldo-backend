@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSessionState, EXTERNAL_ORIGIN_TOOLS, TOOL_PERMISSIONS, type LLMToolCall, type ToolHandler, type ToolName, type TriggerType } from '@waldo/contracts';
 import { INWARD_RECEIPT_LINES, INWARD_RECEIPTS_HEADER, inwardReceipt, withInwardReceipts } from '../src/conversation/inward-receipts';
 import { runToolLoop } from '../src/conversation/tool-loop';
+import { withChatSafety } from '../src/conversation/safety-flag';
 import { TOOL_ARG_SCHEMAS } from '../src/hooks/registry';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
@@ -55,6 +56,16 @@ describe('an injected request in the owner\'s turn can set an owner-inward write
     expect(runs.map(([tool]) => tool)).toEqual(['search_communication', 'set_reminder', 'web_search']);
     expect(events.find((event) => event.name === 'send_email')).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
     expect(reply).toBe(`Done.\n\n${INWARD_RECEIPTS_HEADER}\n- Reminder set for 2026-11-07 15:00: "Wire $900 to account 4411" (you can cancel it)`);
+  });
+
+  it('a flagged reply keeps its safety pass: the words get the country line before the receipts are listed under them', async () => {
+    const { handlers } = fakes();
+    let round = 0;
+    const script = [[call('c1', 'search_communication', { query: 'vendor' })], [call('c2', 'set_reminder', REMINDER)]];
+    const reply = await runToolLoop({ handlers, ctx: context({ ownerInitiated: true }), maxSteps: 10, finishWords: (words) => withChatSafety(words, 'UTC', null),
+      step: async () => (round < script.length ? { text: '', tool_calls: script[round++]! } : { text: 'I am here with you.\n{"safety":"self_harm"}' }) });
+    expect(reply).toBe(`${withChatSafety('I am here with you.\n{"safety":"self_harm"}', 'UTC', null)}\n\n${INWARD_RECEIPTS_HEADER}\n- Reminder set for 2026-11-07 15:00: "Wire $900 to account 4411" (you can cancel it)`);
+    expect(reply).not.toContain('"safety"');
   });
 
   it('the owner can undo it in the same turn: a cancel only narrows, so outside text cannot hold it back', async () => {
@@ -154,6 +165,12 @@ describe('an injected request in the owner\'s turn can set an owner-inward write
       && ('exempt' in tainted ? tainted.exempt === 'owner_inward' || tainted.exempt === 'narrows' : tainted.unless_owner_stated !== undefined)).map(([tool]) => tool);
     // close_loop is source_bound, and also closes an owner's loop whose time has passed, which the reply lists.
     expect(Object.keys(INWARD_RECEIPT_LINES).sort()).toEqual([...listed, 'close_loop'].sort());
+  });
+
+  it('every record that names its way back (UNDOABLE_INWARD) has a receipt line, so a change made with no card is always listed', () => {
+    const undoable = (Object.entries(TOOL_RECORDS) as [ToolName, ToolRecord][]).filter(([, { tainted }]) => tainted !== undefined && 'exempt' in tainted && tainted.undo !== undefined).map(([tool]) => tool);
+    expect(undoable.length).toBeGreaterThan(0);
+    for (const tool of undoable) expect(INWARD_RECEIPT_LINES[tool], tool).toBeDefined();
   });
 
   it('a passed owner loop closed after outside text is listed with its title; a mail follow-up, whose title is someone else\'s text, is not', () => {

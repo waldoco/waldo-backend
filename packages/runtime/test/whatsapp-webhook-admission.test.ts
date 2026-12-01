@@ -45,3 +45,17 @@ it('a multi-owner payload is acked only if every owner admitted; the one that di
   expect(result.response.status).toBe(503);
   expect(calls).toHaveLength(2);
 });
+
+it('under ONE_LOOP with the ingress queue, enqueues each owner part (dedupe on the message ids) and never calls the DO', async () => {
+  const calls: string[] = [], sent: { do_name: string; dedupe_key: string; payload: { subject: string; value: unknown } }[] = [];
+  const base = env(async url => { calls.push(url); return new Response('ok'); });
+  const queued = { ...base, ONE_LOOP: '1', INGRESS_QUEUE: { send: async (m: never) => { sent.push(m); } } };
+  expect((await handle(body(['15550001111']), queued)).response.status).toBe(200);
+  expect(calls).toEqual([]);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ do_name: 'do-15550001111', dedupe_key: expect.stringMatching(/^whatsapp:[0-9a-f]{64}$/), payload: { subject: '15550001111', value: { messages: [{ id: 'wamid.15550001111.0' }] } } });
+  const again: typeof sent = [];
+  await handle(body(['15550001111']), { ...queued, INGRESS_QUEUE: { send: async (m: never) => { again.push(m); } } });
+  expect(again[0]!.dedupe_key).toBe(sent[0]!.dedupe_key);
+  expect((await handle(body(['15550001111']), { ...base, ONE_LOOP: '1', INGRESS_QUEUE: { send: async () => { throw new Error('down'); } } })).response.status).toBe(503);
+});

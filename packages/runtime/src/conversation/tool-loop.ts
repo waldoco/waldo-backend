@@ -1,6 +1,6 @@
 import { guardArtifactLinks, receiptUrl } from './artifact-link-guard';
 import { inwardReceipt, withInwardReceipts } from './inward-receipts';
-import { fencedCall, HEALTH_FENCE_ERROR, ownerHealthTurn } from './health-fence';
+import { carriesOut, fencedCall, HEALTH_FENCE_ERROR, OUTSIDE_EGRESS_ERROR, ownerHealthTurn } from './health-fence';
 import { LLM_TOOL_TURNS_MAX, PROVIDER_OF, toolError, toolNameSchema, toolParameters, type ConnectIntent, type LLMTool, type LLMToolCall, type LLMToolTurn, type ModelName, type Provider, type RungBlockedOutcome, type ToolError, type ToolName } from '@waldo/contracts';
 import { dispatchTool, guardLabel, type DispatchToolOptions, type ToolDispatcherContext } from '../tools/dispatcher';
 import { toolsWhere } from '../tools/records';
@@ -11,7 +11,9 @@ import { FINAL_ANSWER_RESERVE_MS, MODEL_CALL_TIMEOUT_MS, PROMPT_CACHE_TTL_MS, tu
 import type { RunEffectScope } from '../channels/run-effect-scope';
 import type { StoredPut, ToolOutputStore } from './tool-output-store';
 import { numericHealthInJsonText } from '../scribe/sanitiser';
+import { chosenEnd, replyOfEnd, unchosenEnd, type RunEnd } from './run-end';
 import { META_TOOLS, toolOfCall, type RoutedCall, type ToolLoader } from '../tools/loader';
+import { actsOnOutside } from '../tools/run-authority';
 
 
 export const TOOL_OUTPUT_LIMIT = 16_000;
@@ -140,11 +142,20 @@ export async function runToolLoop(input: Readonly<{
   ctx: ToolDispatcherContext;
   maxSteps: number;
   offload?: ToolOutputStore;
+  // ONE_LOOP: a handler that throws shows the model what it threw (tools/dispatcher.ts showHandlerErrors).
+  showHandlerErrors?: boolean;
   onTool?: (event: ToolLoopEvent) => void;
   // Fired with a call's tool name just before it runs (not for a refused repeat or a withheld tool).
   onToolStart?: (tool: string) => void;
   // Fired once, just before the loop returns, with the truthful exit classification.
   onSettle?: (exit: LoopExit) => void;
+  // Fired once, beside onSettle, with how the run closed: the end the model chose with end_run, or what the loop saw.
+  onRunEnd?: (end: RunEnd) => void;
+  // Each receipt line as the change is made, so a run that fails later still leaves what it changed.
+  onInward?: (line: string) => void;
+  // Applied to the model's words before the receipts are listed under them, so a pass that reads the words' own last line
+  // (the chat's safety flag) still finds it there.
+  finishWords?: (words: string) => string;
   // Shared tool-round budget across a parent turn and its children (subagent orchestration
   // spec): when present, every offered round in EVERY loop holding the same object decrements
   // it, so a turn's stated round cap is absolute - children can never dispatch past it. The
@@ -171,6 +182,12 @@ export async function runToolLoop(input: Readonly<{
   resultRoomBytes?: () => number | undefined;
   // Awaited after each round's results, before the next model call: the worker's checkpoint. A throw ends the loop.
   afterRound?: (turns: readonly LLMToolTurn[]) => Promise<void>;
+  // A fence on the final reply (a stop hook): a reason when the words cross a hard boundary (medication dosing). The first
+  // time, the reason goes back to the model through noteForModel and the loop runs one more round; a second fenced reply is
+  // withheld and the turn ends with fencedReply instead.
+  replyFence?: (words: string) => Readonly<{ reason: string }> | null | Promise<Readonly<{ reason: string }> | null>;
+  noteForModel?: (note: string) => void;
+  fencedReply?: string;
   // Offer the same tool list every round: the list leads the provider's cache prefix, so a change mid-turn re-bills the
   // rest of the turn. propose_action refuses an untainted call and dispatch refuses withheld browsing instead.
   stableMenu?: boolean;
@@ -186,6 +203,9 @@ export async function runToolLoop(input: Readonly<{
   keepMenuToClose?: boolean;
   // Told how many calls a closing round made that were not run, with the menu kept.
   onCloseCalls?: (calls: number) => void;
+  // A run no owner message started: once a round's request showed outside content, its calls that carry text out of the
+  // owner's accounts are refused for the rest of the run (health-fence.ts OUTSIDE_EGRESS_ERROR).
+  outsideEgressFence?: boolean;
 }>): Promise<string> {
   const loader = input.loader && !input.remote ? input.loader(toolDefinitions(input.handlers)) : undefined;
   const tools = input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers);
@@ -291,12 +311,20 @@ export async function runToolLoop(input: Readonly<{
   // task was written after the readings.
   let healthShown = input.ctx.healthShown === true;
   let healthFenced = false;
+  let outsideFenced = false;
   const healthTurns = new Map<LLMToolTurn, Promise<boolean>>();
   let exit: LoopExit = 'completed';
+  let replyFenced = false;
   // Taint the turn started with came from somewhere this loop did not see.
   const ctxOrigins = input.ctx as { taintOrigins?: readonly string[]; toolArgSourceTaint?: unknown };
   ctxOrigins.taintOrigins ??= ctxOrigins.toolArgSourceTaint === 'external' ? ['*'] : [];
   const taintedBy = (origin: string) => { ctxOrigins.taintOrigins = [...(ctxOrigins.taintOrigins ?? ['*']), origin]; };
+  // Every return goes through here, so no run ends without its exit and its closed reason.
+  const close = (settled: LoopExit, end: RunEnd, reply: string): string => {
+    input.onSettle?.(settled);
+    input.onRunEnd?.(inward.length ? { ...end, inward: [...inward] } : end);
+    return withInwardReceipts(input.finishWords ? input.finishWords(reply) : reply, inward);
+  };
   for (let round = 0; ; round += 1) {
     const timeLeft = deadline - Date.now();
     const roundsAvailable = round < input.maxSteps && (input.budget === undefined || input.budget.remaining > 0);
@@ -304,7 +332,7 @@ export async function runToolLoop(input: Readonly<{
     const timeAvailable = timeLeft >= FINAL_ANSWER_RESERVE_MS && !(round > 0 && input.yieldNow?.() === true);
     // propose_action is the route for a privileged call whose arguments came from external content, so it is on the
     // menu exactly while the turn is tainted; the browse tools leave it once browsing is withheld.
-    const tainted = (input.ctx as { toolArgSourceTaint?: unknown }).toolArgSourceTaint === 'external';
+    const tainted = actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown });
     const roundTools = input.stableMenu ? tools : tools.filter((tool) => (tool.name !== 'propose_action' || tainted) && !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const offer = roundTools.length > 0 && roundsAvailable && timeAvailable;
     // An initially empty authority ceiling can reject an illegal request once and
@@ -313,10 +341,7 @@ export async function runToolLoop(input: Readonly<{
     if (exit === 'completed' && !roundsAvailable) exit = 'budget_exhausted';
     else if (exit === 'completed' && !timeAvailable) exit = 'time_exhausted';
     // With no time left even for the answer, say so instead of starting a model call that cannot finish.
-    if (!offer && !repairEmptyCeiling && timeLeft <= 0) {
-      input.onSettle?.('time_exhausted');
-      return withInwardReceipts(unfinishedReply('time_exhausted', done), inward);
-    }
+    if (!offer && !repairEmptyCeiling && timeLeft <= 0) return close('time_exhausted', { reason: 'time_exhausted' }, unfinishedReply('time_exhausted', done));
     if ((offer || repairEmptyCeiling) && input.budget !== undefined) input.budget.remaining -= 1;
     input.ctx.runScope?.admit();
     // Rounds before this one offered the list, and this round's newest result has not been sent.
@@ -334,8 +359,7 @@ export async function runToolLoop(input: Readonly<{
     } catch (error) {
       // A model step that fails once the turn's time is gone ends the turn plainly; a closed or stopped run never does.
       if (error instanceof ClosedRunError || runScope?.signal?.aborted || Date.now() < deadline) throw error;
-      input.onSettle?.('time_exhausted');
-      return withInwardReceipts(unfinishedReply('time_exhausted', done), inward);
+      return close('time_exhausted', { reason: 'time_exhausted' }, unfinishedReply('time_exhausted', done));
     }
     input.ctx.runScope?.admit();
     if (response.model !== undefined) answeredAt.set(PROVIDER_OF[response.model], Date.now());
@@ -347,14 +371,22 @@ export async function runToolLoop(input: Readonly<{
     }
     if (response.tool_calls === undefined || (!offer && !repairEmptyCeiling)) {
       if (closeOnMenu && response.tool_calls?.length) input.onCloseCalls?.(response.tool_calls.length);
-      input.onSettle?.(exit);
-      return withInwardReceipts(guardArtifactLinks(response.text || (exit === 'budget_exhausted' || exit === 'time_exhausted'
-        ? unfinishedReply(exit, done)
-        : tools.length === 0 ? "I couldn't act on that here, so nothing was done." : ''), receiptUrls), inward);
+      const exhausted = exit === 'budget_exhausted' || exit === 'time_exhausted' ? exit : undefined;
+      const words = response.text || (exhausted ? unfinishedReply(exhausted, done) : tools.length === 0 ? "I couldn't act on that here, so nothing was done." : '');
+      const fenced = response.text ? await input.replyFence?.(response.text) ?? null : null;
+      if (fenced && !replyFenced && input.noteForModel) {
+        replyFenced = true;
+        input.noteForModel(`[Your reply was not sent. ${fenced.reason}]`);
+        continue;
+      }
+      if (fenced) return close(exit, unchosenEnd(input.fencedReply ?? '', exhausted), input.fencedReply ?? '');
+      return close(exit, unchosenEnd(words, exhausted), guardArtifactLinks(words, receiptUrls));
     }
     // This round's calls were written from the request just answered, so they are fenced when it showed both.
     if (response.healthInContext === true) { healthShown = true; input.ctx.healthShown = true; }
-    healthFenced ||= healthShown && (input.ctx as { toolArgSourceTaint?: unknown }).toolArgSourceTaint === 'external';
+    const onOutside = actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown });
+    healthFenced ||= healthShown && onOutside;
+    outsideFenced ||= input.outsideEgressFence === true && onOutside;
     let firstCall = true;
     roundStarts.push(turns.length);
     // The model's calls as it made them, which its history replays, and the calls the loop runs for them.
@@ -369,7 +401,8 @@ export async function runToolLoop(input: Readonly<{
     const run = (index: number) => {
       const { call, answer } = routed[index]!;
       if (healthFenced && (fencedCall(call) || fencedCall(calls[index]!))) return Promise.resolve(refusal(HEALTH_FENCE_ERROR, 'forbidden', 'health_fence'));
-      return answer ? Promise.resolve(answer) : input.remote ? input.remote.dispatch(call) : dispatchLoopTool(call, input);
+      if (outsideFenced && (carriesOut(call) || carriesOut(calls[index]!))) return Promise.resolve(refusal(OUTSIDE_EGRESS_ERROR, 'forbidden', 'outside_egress_fence'));
+      return answer ? Promise.resolve(answer) : input.remote ? input.remote.dispatch(call) : dispatchLoopTool(call, { ...input, toolDeadline: deadline - FINAL_ANSWER_RESERVE_MS });
     };
     let batchLead = true;
     for (const [index, made] of calls.entries()) {
@@ -421,9 +454,9 @@ export async function runToolLoop(input: Readonly<{
         readRuns.set(key, { dispatched, at: Date.now() });
         if (result.ok && !META_TOOLS.has(call.name)) done.push(call.name);
         // A write runs one at a time, so the turn's taint here is the taint it was dispatched under.
-        if (result.ok && (input.ctx as { toolArgSourceTaint?: unknown }).toolArgSourceTaint === 'external') {
+        if (result.ok && actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown })) {
           const line = inwardReceipt(call.name, call.arguments, result.data);
-          if (line !== null) inward.push(line);
+          if (line !== null) { inward.push(line); input.onInward?.(line); }
         }
         if (result.ok) recordRead(input.ctx.turnReads, call.name, call.arguments, result.data, started);
       }
@@ -530,15 +563,20 @@ export async function runToolLoop(input: Readonly<{
       });
       batchLead = false;
       if(call.name==='use_mac' && result.ok && result.data && typeof result.data==='object' && 'request_id' in result.data && typeof result.data.request_id==='string') {
-       input.onSettle?.('completed');
        // The handler's status says whether the Mac took the request (and whether it asks for approval) or it is still queued.
        const status='status' in result.data && typeof result.data.status==='string' ? result.data.status : 'Sent to your Mac.';
+       input.onSettle?.('completed');
+       input.onRunEnd?.({ reason: 'handed_off' });
        return `${status} Request: ${result.data.request_id}`;
       }
       if (input.remote?.final === call.name && result.ok) {
         input.onSettle?.('completed');
+        input.onRunEnd?.({ reason: 'handed_off' });
         return '';
       }
+      // The model's own end: the calls before it in this response ran, nothing after it does.
+      const chosen = result.ok && !input.remote ? chosenEnd(call.name, call.arguments) : null;
+      if (chosen) return close('completed', { reason: chosen.outcome, why: chosen.reason, chosen }, guardArtifactLinks(replyOfEnd(chosen), receiptUrls));
     }
     await input.afterRound?.(turns);
   }
@@ -578,7 +616,7 @@ const refusal = (error: ToolError, code: string, reason?: string): LoopToolResul
 
 export async function dispatchLoopTool(
   call: LLMToolCall,
-  input: Readonly<{ handlers: DispatchToolOptions<ToolDispatcherContext>['handlers']; ctx: ToolDispatcherContext; offload?: ToolOutputStore }>,
+  input: Readonly<{ handlers: DispatchToolOptions<ToolDispatcherContext>['handlers']; ctx: ToolDispatcherContext; offload?: ToolOutputStore; toolDeadline?: number; showHandlerErrors?: boolean }>,
 ): Promise<LoopToolResult> {
   const name = toolNameSchema.safeParse(call.name);
   if (!name.success) return refusal(toolError('unknown_tool', `Unknown tool ${call.name}.`), 'invalid_args', 'unknown_tool');
@@ -588,7 +626,7 @@ export async function dispatchLoopTool(
   } catch {
     return refusal(toolError('invalid_json_args'), 'invalid_args', 'invalid_args');
   }
-  const result = await dispatchTool({ id: call.call_id, name: name.data, args }, input.ctx, { handlers: input.handlers, ...(input.offload === undefined ? {} : { offload: input.offload }) });
+  const result = await dispatchTool({ id: call.call_id, name: name.data, args }, input.ctx, { handlers: input.handlers, ...(input.offload === undefined ? {} : { offload: input.offload }), ...(input.toolDeadline === undefined ? {} : { toolDeadline: input.toolDeadline }), ...(input.showHandlerErrors === true ? { showHandlerErrors: true } : {}) });
   // The untrusted marker crosses the model boundary on BOTH arms: a successful external result
   // keeps source_taint 'external' in the JSON the model reads, so provider text never presents
   // as internal truth (security review 2026-09-26); the failure arm keeps it for the same reason.

@@ -6,13 +6,17 @@ export type DriveSearchArgs = DrivePageArgs & Readonly<{nameContains:string}>;
 export type DriveGetArgs = Readonly<{fileId:string}>;
 export type DriveContentArgs = Readonly<{fileId:string;expectedModifiedTime:string}>;
 export type DriveFileContent = Readonly<{file:DriveFileMetadata;text:string;contentMimeType:'text/plain'|'text/csv';version:string;truncated:boolean;returnedBytes:number;observedAt:string}>;
+// A whole file as bytes, for the tool to turn into text and page: a Google Doc or Slides exported as text, a Sheet as a
+// workbook (every sheet), anything else downloaded as it is.
+export type DriveDownloadedFile = Readonly<{file:DriveFileMetadata;mime_type:string;data_base64:string;version:string}>;
 export type DriveRestClient = Readonly<{
+ driveDownloadFile(args:DriveContentArgs):Promise<DriveDownloadedFile>;
  driveListFiles(args:DrivePageArgs):Promise<DriveMetadataPage>;
  driveSearchFiles(args:DriveSearchArgs):Promise<DriveMetadataPage>;
  driveGetFileMetadata(args:DriveGetArgs):Promise<DriveFileMetadata>;
  driveReadFileContent(args:DriveContentArgs):Promise<DriveFileContent>;
 }>;
-export const DRIVE_REST_METHODS = ['driveListFiles','driveSearchFiles','driveGetFileMetadata','driveReadFileContent'] as const;
+export const DRIVE_REST_METHODS = ['driveListFiles','driveSearchFiles','driveGetFileMetadata','driveReadFileContent','driveDownloadFile'] as const;
 export type DriveRestMethod = typeof DRIVE_REST_METHODS[number];
 type DriveErrorCode = 'drive_invalid_request'|'drive_invalid_response'|'drive_auth_failed'|'drive_access_denied'|'drive_scope_missing'|'drive_service_disabled'|'drive_not_found'|'drive_rate_limited'|'drive_read_failed'|'drive_source_changed'|'drive_content_unsupported';
 export class DriveRestError extends Error {
@@ -44,6 +48,18 @@ export const DRIVE_CONTENT_EXPORTS: Readonly<Record<string,'text/plain'|'text/cs
  'application/vnd.google-apps.spreadsheet':'text/csv',
 };
 export const driveContentExport = (mimeType:string):'text/plain'|'text/csv'|undefined => Object.hasOwn(DRIVE_CONTENT_EXPORTS,mimeType)?DRIVE_CONTENT_EXPORTS[mimeType]:undefined;
+// What a whole-file download asks Drive for: Google's own types are exported (a Sheet as a workbook, so every sheet comes
+// through); a folder, shortcut, form or map has no file to read. Anything else is downloaded as stored.
+const XLSX='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const DOWNLOAD_EXPORTS: Readonly<Record<string,string>> = {
+ 'application/vnd.google-apps.document':'text/plain',
+ 'application/vnd.google-apps.presentation':'text/plain',
+ 'application/vnd.google-apps.spreadsheet':XLSX,
+};
+const downloadExport = (mimeType:string):string|null|undefined => Object.hasOwn(DOWNLOAD_EXPORTS,mimeType)?DOWNLOAD_EXPORTS[mimeType]:mimeType.startsWith('application/vnd.google-apps.')?undefined:null;
+// The most one download holds in a worker's memory, the same order as a whole Gmail message.
+export const DRIVE_DOWNLOAD_MAX_BYTES = 32 * 1024 * 1024;
+const base64 = (bytes:Uint8Array):string => {let out='';for(let i=0;i<bytes.length;i+=0x8000)out+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(out);};
 // Shared drives are searched and read like My Drive; a personal account simply has none.
 const ALL_DRIVES = {corpora:'allDrives',includeItemsFromAllDrives:'true',supportsAllDrives:'true'} as const;
 const ROOT = 'https://www.googleapis.com/drive/v3/files';
@@ -139,6 +155,40 @@ export const driveRestClient = (fetcher:typeof fetch,bearer:()=>Promise<string>)
    // Bound token refresh and custom transport implementations as well as native fetch/stream.
    let timeout:ReturnType<typeof setTimeout>|undefined;
    try{return await Promise.race([work(),new Promise<never>((_,reject)=>{timeout=setTimeout(()=>{controller.abort();reject(new DriveRestError(504,'drive_read_failed'));},10_000);})]);}
+   catch(error){if(error instanceof DriveRestError)throw error;throw new DriveRestError(502,'drive_read_failed');}
+   finally{clearTimeout(timeout);}
+  },
+  driveDownloadFile:async value=>{
+   const args=argsObject(value,['fileId','expectedModifiedTime']);
+   if(!text(args.fileId,256)||!/^[-_a-zA-Z0-9]+$/.test(args.fileId)||!text(args.expectedModifiedTime,64)||!Number.isFinite(Date.parse(args.expectedModifiedTime)))return invalid();
+   const controller=new AbortController();const signal=controller.signal;
+   const work=async():Promise<DriveDownloadedFile>=>{
+    const url=new URL(`${ROOT}/${encodeURIComponent(args.fileId as string)}`);
+    url.search=new URLSearchParams({fields:`${FIELDS},version,capabilities(canDownload)`,supportsAllDrives:'true'}).toString();
+    const before=await read(url,signal);
+    if(!object(before))return malformed();
+    const selected=file(before);
+    if(selected.id!==args.fileId||selected.modifiedTime!==args.expectedModifiedTime)throw new DriveRestError(409,'drive_source_changed');
+    if(!text(before.version,30)||!/^\d+$/.test(before.version))return malformed();
+    const exported=downloadExport(selected.mimeType);
+    if(exported===undefined)throw new DriveRestError(400,'drive_content_unsupported');
+    if(!object(before.capabilities)||before.capabilities.canDownload!==true)throw new DriveRestError(403,'drive_access_denied');
+    const contentUrl=new URL(`${ROOT}/${encodeURIComponent(selected.id)}${exported===null?'':'/export'}`);
+    contentUrl.search=new URLSearchParams(exported===null?{alt:'media',supportsAllDrives:'true'}:{mimeType:exported}).toString();
+    const token=await bearer();signal.throwIfAborted();
+    const response=await fetcher(contentUrl.toString(),{method:'GET',redirect:'error',signal,headers:{authorization:`Bearer ${token}`}});
+    if(!response.ok)return httpFailure(response.status);
+    if(!response.body)return malformed();
+    const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
+    try{for(;;){const {done,value:chunk}=await reader.read();if(done)break;size+=chunk.byteLength;if(size>DRIVE_DOWNLOAD_MAX_BYTES){await reader.cancel();throw new DriveRestError(413,'drive_content_unsupported');}chunks.push(chunk);}}finally{reader.releaseLock();}
+    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    const after=await read(url,signal);
+    if(!object(after)||after.id!==selected.id||after.version!==before.version||after.modifiedTime!==selected.modifiedTime||after.mimeType!==selected.mimeType)throw new DriveRestError(409,'drive_source_changed');
+    const served=response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    return {file:selected,mime_type:exported??(served||selected.mimeType),data_base64:base64(bytes),version:before.version};
+   };
+   let timeout:ReturnType<typeof setTimeout>|undefined;
+   try{return await Promise.race([work(),new Promise<never>((_,reject)=>{timeout=setTimeout(()=>{controller.abort();reject(new DriveRestError(504,'drive_read_failed'));},60_000);})]);}
    catch(error){if(error instanceof DriveRestError)throw error;throw new DriveRestError(502,'drive_read_failed');}
    finally{clearTimeout(timeout);}
   },

@@ -1,6 +1,7 @@
 import { browserTaskContinuationSchema, browseActArgsSchema, type BrowseActArgs, type ToolHandler } from '@waldo/contracts';
 import type { ToolDispatcherContext } from '../dispatcher';
-import { proposalStatus, type BrowserSubmitProposal, type CardPlacement } from '../../channels/approvals';
+import { type BrowserSubmitProposal, type CardPlacement } from '../../channels/approvals';
+import { proposalStatus } from '../../channels/approval-status';
 import type { browserTaskContinuity } from '../../channels/browser-task-continuity';
 import type { BrowserSubmitOutcome } from './browser';
 

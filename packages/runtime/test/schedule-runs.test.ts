@@ -1,26 +1,10 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import type { ScheduleEntry } from '@waldo/contracts';
 import { Scheduler, type ScheduleExecutors } from '../src/scheduler/multiplexer';
 import type { Deps } from '../src/seams/deps';
 import type { TestStorageDO } from './support/worker-entry';
 import { TelegramFinalOutbox, standingOrderFinalId } from '../src/channels/telegram-final-outbox';
-import { heartbeatEligible, settleHeartbeat } from '../src/channels/heartbeat';
-import { loopBook, type LoopBook } from '../src/channels/loops';
-// A producer that queues a heartbeat-receipt final and leaves its delivery pending, the way a check-back send does, so these
-// cases drive the scheduler's delivery_pending path. Once the loop holds its cooldown it decides quiet.
-const pendingCheckBack = (scheduler: Scheduler, sql: SqlStorage, loops: LoopBook, outbox: TelegramFinalOutbox, now: () => number) => async (entry: ScheduleEntry): Promise<void | 'delivery_pending'> => {
-  const runId = scheduler.runningRunId(entry.id, entry.occurrence_at)!;
-  const due = loops.list().filter(loop => loop.due !== null && heartbeatEligible({ heartbeat: { id: entry.id, occurrence: 0, schedulerRunId: runId, loops: [{ id: loop.id, due: loop.due! }] } } as never, sql, loops, 'Etc/UTC', now()));
-  if (!due.length) { scheduler.markHeartbeatDecision(runId, 'quiet'); return; }
-  scheduler.markHeartbeatDecision(runId, 'acted');
-  scheduler.markDelivery(runId, 'pending');
-  await outbox.enqueue({ id: `final:${entry.id}:${entry.occurrence_at}`, trace: 'heartbeat-trace', payload: { chat_id: 7, text: `Checked ${due.map(loop => loop.title).join(', ')}` },
-    ownerSubject: 'owner', doName: 'owner-do', heartbeat: { id: entry.id, occurrence: entry.occurrence_at, schedulerRunId: runId, loops: due.map(loop => ({ id: loop.id, due: loop.due!, status: 'open' })) } });
-  return 'delivery_pending';
-};
-
 let seq = 0;
 const stub = () => env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`schedule-runs-${(seq += 1)}`)) as DurableObjectStub<TestStorageDO>;
 const deps = (now: number): Deps => ({ now: () => now, newRunId: () => 'run-fixed', newOutboxId: () => 'out-fixed', sha256Hex: async () => 'sha-fixed' });
@@ -133,41 +117,8 @@ describe('schedule_runs history (C4)', () => {
   });
 });
 
-// The decision + delivery columns are generic run-history shape (heartbeat is their first
-// consumer via the #223 rework); these tests drive them with 'brief' since 'heartbeat'
-// joins the kind enum in the heartbeat PR.
+// The decision + delivery columns are generic run-history shape; these tests drive them with 'brief'.
 describe('run decision + delivery lifecycle (owner shape call)', () => {
-  it('a regular postcommit error keeps the heartbeat pending until its ACK settles delivery', async () => {
-    const result = await runInDurableObject(stub(), async (_instance, state) => {
-      let now = Date.parse('2026-10-02T12:00:00Z');
-      const scheduler = new Scheduler(state.storage.sql, state.storage, { ...deps(now), now: () => now });
-      const loops = loopBook(state.storage.sql, { newId: () => 'due-loop', now: () => now });
-      loops.open({ title: 'Synthetic errand', due: '2026-10-02T11:00' });
-      const outbox = new TelegramFinalOutbox(state.storage.kv, () => now);
-      const tick = pendingCheckBack(scheduler, state.storage.sql, loops, outbox, () => now);
-      await scheduler.schedule({ id: 'postcommit-heartbeat', kind: 'heartbeat', occurrenceAt: now, dueAt: now,
-        recurrence: { type: 'interval', every_ms: 60_000, phase_ms: 0 }, payloadRefs: {} });
-      const dispatched = await scheduler.dispatchDue({ heartbeat: async entry => {
-        await tick(entry);
-        throw new Error('postcommit logging failed');
-      } });
-      const before = state.storage.sql.exec<RunRow>('SELECT * FROM schedule_runs').toArray();
-      const nextOccurrence = scheduler.read('postcommit-heartbeat')?.occurrence_at;
-      now += 1_000;
-      await outbox.drain({ allowed: async record => heartbeatEligible(record, state.storage.sql, loops, 'Etc/UTC', now),
-        send: async () => ({ message_id: 11, chat: { id: 7 } }),
-        settled: async record => { settleHeartbeat(record, state.storage.sql, scheduler); } });
-      return { dispatched, before, nextOccurrence, final: outbox.records()[0],
-        after: state.storage.sql.exec<RunRow>('SELECT * FROM schedule_runs').toArray() };
-    });
-    expect(result.before).toHaveLength(1);
-    expect(result.before[0]).toMatchObject({ outcome: 'running', heartbeat_result: 'acted', delivery: 'pending', settled_at: null });
-    expect(result.dispatched).toHaveLength(1);
-    expect(result.nextOccurrence).toBe(Date.parse('2026-10-02T12:01:00Z'));
-    expect(result.final).toMatchObject({ status: 'delivered', settled: true });
-    expect(result.after[0]).toMatchObject({ outcome: 'ok', delivery: 'sent' });
-  });
-
   it('a reminder postcommit error also leaves its frozen final to settle delivery', async () => {
     const result = await runInDurableObject(stub(), async (_instance, state) => {
       let now = 60_000;
@@ -193,36 +144,36 @@ describe('run decision + delivery lifecycle (owner shape call)', () => {
     expect(result.after[0]).toMatchObject({ outcome: 'ok', delivery: 'sent' });
   });
 
-  it('an ordinary heartbeat failure before final commitment still retries as failed', async () => {
+  it('an ordinary reminder failure before final commitment still retries as failed', async () => {
     const result = await withScheduler(60_000, async (scheduler, readRuns) => {
-      await scheduler.schedule({ id: 'precommit-heartbeat', kind: 'heartbeat', occurrenceAt: 60_000, dueAt: 60_000,
+      await scheduler.schedule({ id: 'precommit-reminder', kind: 'reminder', occurrenceAt: 60_000, dueAt: 60_000,
         recurrence: { type: 'interval', every_ms: 60_000, phase_ms: 0 }, payloadRefs: {} });
-      const dispatched = await scheduler.dispatchDue({ heartbeat: async () => { throw new Error('precommit failure'); } });
-      return { dispatched, entry: scheduler.read('precommit-heartbeat'), runs: readRuns() };
+      const dispatched = await scheduler.dispatchDue({ reminder: async () => { throw new Error('precommit failure'); } });
+      return { dispatched, entry: scheduler.read('precommit-reminder'), runs: readRuns() };
     });
     expect(result.dispatched).toEqual([]);
     expect(result.entry).toMatchObject({ occurrence_at: 60_000, due_at: 90_000, attempts: 1 });
     expect(result.runs[0]).toMatchObject({ outcome: 'failed', delivery: null, error_class: 'run', settled_at: 60_000 });
   });
 
-  it('a committed heartbeat final advances its producer without rerunning or claiming delivery', async () => {
+  it('a committed reminder final advances its producer without rerunning or claiming delivery', async () => {
     const result = await runInDurableObject(stub(), async (_instance, state) => {
       const scheduler = new Scheduler(state.storage.sql, state.storage, deps(60_000));
       const outbox = new TelegramFinalOutbox(state.storage.kv, () => 60_000);
-      await scheduler.schedule({ id: 'committed-heartbeat', kind: 'heartbeat', occurrenceAt: 60_000, dueAt: 60_000,
+      await scheduler.schedule({ id: 'committed-reminder', kind: 'reminder', occurrenceAt: 60_000, dueAt: 60_000,
         recurrence: { type: 'interval', every_ms: 60_000, phase_ms: 0 }, payloadRefs: {} });
-      await expect(scheduler.dispatchDue({ heartbeat: async (entry) => {
+      await expect(scheduler.dispatchDue({ reminder: async (entry) => {
         const schedulerRunId = scheduler.runningRunId(entry.id, entry.occurrence_at)!;
         scheduler.markHeartbeatDecision(schedulerRunId, 'acted');
         scheduler.markDelivery(schedulerRunId, 'pending');
-        await outbox.enqueue({ id: 'heartbeat-final', trace: 'heartbeat-trace', payload: { chat_id: 42, text: 'Useful update' },
-          ownerSubject: 'owner', doName: 'owner-do', heartbeat: { id: entry.id, occurrence: entry.occurrence_at,
-            schedulerRunId, runId: 'producer-run', loops: [{ id: 'due-loop', due: '2026-10-02T12:00:00Z' }] } });
+        await outbox.enqueue({ id: 'reminder-final', trace: 'reminder-trace', payload: { chat_id: 42, text: 'Useful update' },
+          ownerSubject: 'owner', doName: 'owner-do', reminder: { id: entry.id, occurrence: entry.occurrence_at,
+            schedulerRunId, runId: 'producer-run', once: false } });
         throw new Error('crash-injection: after final enqueue');
       } })).rejects.toThrow('crash-injection');
       let replayed = 0;
-      const dispatched = await scheduler.dispatchDue({ heartbeat: async () => { replayed += 1; } });
-      return { replayed, dispatched, entry: scheduler.read('committed-heartbeat'), finals: outbox.records(),
+      const dispatched = await scheduler.dispatchDue({ reminder: async () => { replayed += 1; } });
+      return { replayed, dispatched, entry: scheduler.read('committed-reminder'), finals: outbox.records(),
         runs: state.storage.sql.exec<RunRow>('SELECT * FROM schedule_runs').toArray() };
     });
     expect(result.replayed).toBe(0);
@@ -271,22 +222,22 @@ describe('run decision + delivery lifecycle (owner shape call)', () => {
     expect(dispatched[0]).toMatchObject({ id: 'current-order', occurrence_at: 60_000 });
   });
 
-  it.each(['schedule id', 'occurrence', 'producer kind'])('a committed final with a different %s does not suppress a heartbeat', async (difference) => {
+  it.each(['schedule id', 'occurrence', 'producer kind'])('a committed final with a different %s does not suppress a reminder', async (difference) => {
     const dispatched = await runInDurableObject(stub(), async (_instance, state) => {
       const scheduler = new Scheduler(state.storage.sql, state.storage, deps(60_000));
       const outbox = new TelegramFinalOutbox(state.storage.kv, () => 60_000);
-      await scheduler.schedule({ id: 'current-heartbeat', kind: 'heartbeat', occurrenceAt: 60_000, dueAt: 60_000,
+      await scheduler.schedule({ id: 'current-reminder', kind: 'reminder', occurrenceAt: 60_000, dueAt: 60_000,
         recurrence: { type: 'interval', every_ms: 60_000, phase_ms: 0 }, payloadRefs: {} });
-      const receipt = { id: difference === 'schedule id' ? 'other-heartbeat' : 'current-heartbeat',
+      const receipt = { id: difference === 'schedule id' ? 'other-reminder' : 'current-reminder',
         occurrence: difference === 'occurrence' ? 30_000 : 60_000, schedulerRunId: 'previous-scheduler-run', runId: 'producer-run' };
       await outbox.enqueue({ id: 'unrelated-final', trace: 'prior-trace', payload: { chat_id: 42, text: 'Prior update' },
         ownerSubject: 'owner', doName: 'owner-do', ...(difference === 'producer kind'
-          ? { reminder: { ...receipt, once: false } }
-          : { heartbeat: { ...receipt, loops: [] } }) });
-      return scheduler.dispatchDue({ heartbeat: async () => undefined });
+          ? { standingOrder: { runId: 'producer-run', gate: 'act_and_report' as const } }
+          : { reminder: { ...receipt, once: false } }) });
+      return scheduler.dispatchDue({ reminder: async () => undefined });
     });
     expect(dispatched).toHaveLength(1);
-    expect(dispatched[0]).toMatchObject({ id: 'current-heartbeat', occurrence_at: 60_000 });
+    expect(dispatched[0]).toMatchObject({ id: 'current-reminder', occurrence_at: 60_000 });
   });
 
   it('records a quiet decision with no delivery, distinct from the run outcome', async () => {
@@ -405,21 +356,21 @@ describe('C3 dedupe + missed-run policy', () => {
   });
 
   it.each([1, 9])('a successfully recovered occurrence does not let %s crashed attempts block the next occurrence', async (crashes) => {
-    const scheduleId = `heartbeat:${crypto.randomUUID()}`;
+    const scheduleId = `reminder:${crypto.randomUUID()}`;
     const result = await runInDurableObject(stub(), async (_instance, state) => {
       let now = 60_000;
       const at = () => new Scheduler(state.storage.sql, state.storage, deps(now));
       const recurrence = { type: 'interval', every_ms: 60_000, phase_ms: 0 } as const;
-      await at().schedule({ id: scheduleId, kind: 'heartbeat', occurrenceAt: now, dueAt: now, recurrence, payloadRefs: {} });
+      await at().schedule({ id: scheduleId, kind: 'reminder', occurrenceAt: now, dueAt: now, recurrence, payloadRefs: {} });
       for (let attempt = 0; attempt < crashes; attempt += 1) {
         await expect(at().dispatchDue({
-          heartbeat: async () => { throw new Error('crash-injection: forced'); },
+          reminder: async () => { throw new Error('crash-injection: forced'); },
         })).rejects.toThrow('crash-injection');
       }
       const fired: number[] = [];
-      await at().dispatchDue({ heartbeat: async (entry) => { fired.push(entry.occurrence_at); } });
+      await at().dispatchDue({ reminder: async (entry) => { fired.push(entry.occurrence_at); } });
       now = 120_000;
-      await at().dispatchDue({ heartbeat: async (entry) => { fired.push(entry.occurrence_at); } });
+      await at().dispatchDue({ reminder: async (entry) => { fired.push(entry.occurrence_at); } });
       return { fired, runs: state.storage.sql.exec<RunRow>('SELECT * FROM schedule_runs ORDER BY fired_at, attempt').toArray() };
     });
     expect(result.fired).toEqual([60_000, 120_000]);
@@ -430,33 +381,36 @@ describe('C3 dedupe + missed-run policy', () => {
     ]);
   });
 
-  it('a heartbeat ACK settles attempt 10 and allows the next occurrence after nine crashes', async () => {
-    const scheduleId = `heartbeat:${crypto.randomUUID()}`;
+  it('a reminder ACK settles attempt 10 and allows the next occurrence after nine crashes', async () => {
+    const scheduleId = `reminder:${crypto.randomUUID()}`;
     const occurrence = Date.parse('2026-10-02T12:00:00Z');
     const result = await runInDurableObject(stub(), async (_instance, state) => {
       let now = occurrence;
       const scheduler = new Scheduler(state.storage.sql, state.storage, { ...deps(now), now: () => now });
-      const loops = loopBook(state.storage.sql, { newId: () => 'due-loop', now: () => now });
-      loops.open({ title: 'Synthetic errand', due: '2026-10-02T11:00' });
       const outbox = new TelegramFinalOutbox(state.storage.kv, () => now);
-      const tick = pendingCheckBack(scheduler, state.storage.sql, loops, outbox, () => now);
-      await scheduler.schedule({ id: scheduleId, kind: 'heartbeat', occurrenceAt: occurrence, dueAt: occurrence,
+      await scheduler.schedule({ id: scheduleId, kind: 'reminder', occurrenceAt: occurrence, dueAt: occurrence,
         recurrence: { type: 'interval', every_ms: 60_000, phase_ms: 0 }, payloadRefs: {} });
       for (let attempt = 0; attempt < 9; attempt += 1) {
-        await expect(scheduler.dispatchDue({ heartbeat: async () => { throw new Error('crash-injection: forced'); } }))
+        await expect(scheduler.dispatchDue({ reminder: async () => { throw new Error('crash-injection: forced'); } }))
           .rejects.toThrow('crash-injection');
       }
-      await scheduler.dispatchDue({ heartbeat: tick });
+      await scheduler.dispatchDue({ reminder: async entry => {
+        const schedulerRunId = scheduler.runningRunId(entry.id, entry.occurrence_at)!;
+        await outbox.enqueue({ id: `final:${entry.id}:${entry.occurrence_at}`, trace: 'reminder-trace', payload: { chat_id: 7, text: 'Synthetic reminder' },
+          ownerSubject: 'owner', doName: 'owner-do', reminder: { id: entry.id, occurrence: entry.occurrence_at, schedulerRunId, runId: 'producer-run', once: false } });
+        return 'delivery_pending';
+      } });
       now += 1_000;
-      await outbox.drain({ allowed: async record => heartbeatEligible(record, state.storage.sql, loops, 'Etc/UTC', now),
-        send: async () => ({ message_id: 11, chat: { id: 7 } }),
-        settled: async record => { settleHeartbeat(record, state.storage.sql, scheduler); } });
+      await outbox.drain({ allowed: async () => true, send: async () => ({ message_id: 11, chat: { id: 7 } }),
+        settled: async record => { scheduler.settleDelivery(record.reminder!.schedulerRunId!, record.status === 'delivered'); } });
       now = occurrence + 60_000;
-      const next = await scheduler.dispatchDue({ heartbeat: tick });
+      const next = await scheduler.dispatchDue({ reminder: async entry => {
+        scheduler.markHeartbeatDecision(scheduler.runningRunId(entry.id, entry.occurrence_at)!, 'quiet');
+      } });
       return { receipt: outbox.records()[0], next,
         runs: state.storage.sql.exec<RunRow>('SELECT * FROM schedule_runs ORDER BY fired_at, attempt').toArray() };
     });
-    expect(result.receipt?.heartbeat?.schedulerRunId).toBe(`${scheduleId}:${occurrence}:10`);
+    expect(result.receipt?.reminder?.schedulerRunId).toBe(`${scheduleId}:${occurrence}:10`);
     expect(result.runs[9]).toMatchObject({ id: `${scheduleId}:${occurrence}:10`, outcome: 'ok', delivery: 'sent' });
     expect(result.next.map(entry => entry.occurrence_at)).toEqual([occurrence + 60_000]);
     expect(result.runs[10]).toMatchObject({ outcome: 'ok', heartbeat_result: 'quiet', delivery: null });
@@ -467,18 +421,18 @@ describe('C3 dedupe + missed-run policy', () => {
       let now = 60_000;
       const at = () => new Scheduler(state.storage.sql, state.storage, deps(now));
       const recurrence = { type: 'interval', every_ms: 60_000, phase_ms: 0 } as const;
-      await at().schedule({ id: 'delivery-recovery', kind: 'heartbeat', occurrenceAt: now, dueAt: now, recurrence, payloadRefs: {} });
+      await at().schedule({ id: 'delivery-recovery', kind: 'reminder', occurrenceAt: now, dueAt: now, recurrence, payloadRefs: {} });
       await expect(at().dispatchDue({
-        heartbeat: async () => { throw new Error('crash-injection: forced'); },
+        reminder: async () => { throw new Error('crash-injection: forced'); },
       })).rejects.toThrow('crash-injection');
       let recoveredRunId = '';
-      await at().dispatchDue({ heartbeat: async (entry) => {
+      await at().dispatchDue({ reminder: async (entry) => {
         recoveredRunId = at().runningRunId(entry.id, entry.occurrence_at)!;
         return 'delivery_pending';
       } });
       at().settleDelivery(recoveredRunId, delivered);
       now = 120_000;
-      const next = await at().dispatchDue({ heartbeat: async () => undefined });
+      const next = await at().dispatchDue({ reminder: async () => undefined });
       return { next, runs: state.storage.sql.exec<RunRow>('SELECT * FROM schedule_runs ORDER BY fired_at, attempt').toArray() };
     });
     expect(result.next.map(entry => entry.occurrence_at)).toEqual([120_000]);
@@ -496,24 +450,24 @@ describe('C3 dedupe + missed-run policy', () => {
     { label: 'a different occurrence success', occurrence: 90_000, attempt: 3, outcome: 'ok', delivery: null, otherSchedule: false },
     { label: 'a different schedule success', occurrence: 60_000, attempt: 3, outcome: 'ok', delivery: null, otherSchedule: true },
   ])('$label does not release a genuinely unresolved occurrence', async (history) => {
-    const scheduleId = `heartbeat:${crypto.randomUUID()}`;
+    const scheduleId = `reminder:${crypto.randomUUID()}`;
     const result = await runInDurableObject(stub(), async (_instance, state) => {
       const scheduler = new Scheduler(state.storage.sql, state.storage, deps(120_000));
-      await scheduler.schedule({ id: scheduleId, kind: 'heartbeat', occurrenceAt: 120_000, dueAt: 120_000,
+      await scheduler.schedule({ id: scheduleId, kind: 'reminder', occurrenceAt: 120_000, dueAt: 120_000,
         recurrence: { type: 'interval', every_ms: 60_000, phase_ms: 0 }, payloadRefs: {} });
       state.storage.sql.exec(
-        `INSERT INTO schedule_runs (id, schedule_id, kind, fired_at, attempt) VALUES (?, ?, 'heartbeat', 60_000, 2)`,
+        `INSERT INTO schedule_runs (id, schedule_id, kind, fired_at, attempt) VALUES (?, ?, 'reminder', 60_000, 2)`,
         `${scheduleId}:60000:2`, scheduleId,
       );
       const recoveredScheduleId = history.otherSchedule ? `${scheduleId}:other` : scheduleId;
       state.storage.sql.exec(
         `INSERT INTO schedule_runs (id, schedule_id, kind, fired_at, attempt, outcome, heartbeat_result, delivery, settled_at)
-         VALUES (?, ?, 'heartbeat', ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, 'reminder', ?, ?, ?, ?, ?, ?)`,
         `${recoveredScheduleId}:${history.occurrence}:${history.attempt}`, recoveredScheduleId, history.occurrence,
         history.attempt, history.outcome, history.delivery ? 'acted' : null, history.delivery,
         history.outcome === 'running' ? null : 120_000,
       );
-      const dispatched = await scheduler.dispatchDue({ heartbeat: async () => undefined });
+      const dispatched = await scheduler.dispatchDue({ reminder: async () => undefined });
       return { dispatched, entry: scheduler.read(scheduleId) };
     });
     expect(result.dispatched).toEqual([]);

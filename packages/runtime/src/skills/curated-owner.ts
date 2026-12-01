@@ -39,11 +39,11 @@ export type CuratedSkillTurn = Readonly<{
 type Result = { ok: true; source_taint: null; data: { name: string; version: number; enabled: boolean; source: string } }
  | { ok: false; code: 'rejected'; error: string };
 const denied = (): Result => ({ok:false,code:'rejected',error:'Skill version, source, owner permission or enabled state is unavailable.'});
-const overBudget = (): Result => ({ok:false,code:'rejected',error:'This skill does not fit beside the ones already loaded this turn; carry on with those.'});
-// One procedure's cap, and a turn's: each loaded skill brings its own allowance, and together they never pass one bundled
-// procedure's cap.
+const overBudget = (): Result => ({ok:false,code:'rejected',error:'This skill is larger than one reviewed procedure may be; carry on with the ones already loaded.'});
+// One procedure's cap, and a turn's: each loaded skill brings its own allowance. Which reviewed skills a turn combines is the
+// model's call, so the turn has no cap of its own; the reviewed catalog, every entry within its cap, bounds the block.
 const skillLimit = (s: Skill) => s.name===NAME ? 600 : BUNDLED_SKILL_MAX_BYTES;
-const blockLimit = (skills: readonly Skill[]) => Math.min(BUNDLED_SKILL_MAX_BYTES, skills.reduce((sum,s)=>sum+skillLimit(s),0));
+const blockLimit = (skills: readonly Skill[]) => skills.reduce((sum,s)=>sum+skillLimit(s),0);
 const metadata = (s: Skill, enabled: boolean) => ({name:s.name,version:s.version,enabled,source:sourceOf(s.name,s.version)});
 type Stored = { version:number; provenance:string; identity_locked:number; provisional:number; trigger_types_json:string;
  trigger_condition:string; required_tools_json:string; required_connectors_json:string; body_markdown:string; created_by:string;

@@ -23,10 +23,10 @@ export const SWEEP_RETRY_KEY = 'memory_embed_retry_at_v1';
 // One embedding call per sweep batch; the backfill runs at most SYNC_ROUNDS batches per kick.
 export const SYNC_BATCH = 32;
 export const SYNC_ROUNDS = 8;
-// Candidates the vector leg offers per query, and the cosine floor below which a vector is not a match at all. The floor
-// is a starting value for bge-m3 [inference]; the paraphrase eval sets it.
+// Candidates the vector leg offers per query when the caller names no limit. No floor decides what counts as a match: every
+// hit carries its cosine similarity, and the reader judges a weak one.
 export const NEAR_LIMIT = 8;
-export const MIN_SIMILARITY = 0.5;
+export type NearHit = Readonly<{ id: number; similarity: number }>;
 // Reciprocal rank fusion constant (Cormack et al., 2009).
 const RRF_K = 60;
 // Workers AI returns no token count for an embedding, so the ledger prices an estimate: UTF-8 bytes over four, which
@@ -83,9 +83,7 @@ export type SemanticLog = (event: SemanticEvent) => void;
 export const semanticTraceEntry = (event: SemanticEvent): TurnLogEntry => ({ trace: 'memory:semantic', ms: 0, ...event });
 
 // Precondition: the claims table exists (claimStore has run on this sql).
-export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = embedder, kv, now = Date.now, defer, log, outside = false }: Readonly<{
-  // Also embed and rank notes learned from outside content. They only rank: the store's recall still decides who reads them.
-  outside?: boolean;
+export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = embedder, kv, now = Date.now, defer, log }: Readonly<{
   sql: Pick<SqlStorage, 'exec'>;
   transaction: <T>(work: () => T) => T;
   // Queries use embedder; the background sweep uses sweepEmbedder, the same model with a longer wait.
@@ -120,7 +118,7 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
       throw error;
     }
   };
-  const RECALLABLE = `c.status IN ('active', 'promoted')${outside ? '' : " AND COALESCE(c.origin, '') != 'untrusted'"} AND c.kind != '${NODE_STATEMENT}'`;
+  const RECALLABLE = `c.status IN ('active', 'promoted') AND c.kind != '${NODE_STATEMENT}'`;
 
   // One bounded pass: embed recallable claims with no vector for this model. It is the only writer of claim_vectors and the
   // only retry owner; a failed call leaves the rows missing, and the next kick picks them up. Lexical recall never waits on it.
@@ -191,9 +189,9 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
     defer?.(running);
   };
 
-  // Claim ids nearest in meaning to the query, best first, within this owner's own vectors. Throws when the embedder does;
-  // the caller fails open to the words leg.
-  const near = async (query: string, limit = NEAR_LIMIT): Promise<readonly number[]> => {
+  // Claims nearest in meaning to the query, best first, each with its similarity, within this owner's own vectors. Throws
+  // when the embedder does; the caller fails open to the words leg.
+  const near = async (query: string, limit = NEAR_LIMIT): Promise<readonly NearHit[]> => {
     const input = embeddingText(query);
     if (!input?.trim()) return [];
     const { vectors: [target], sent } = await embed([input], 'query');
@@ -202,10 +200,10 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
     const rows = sql.exec<{ claim_id: number; vector: ArrayBuffer }>(`SELECT v.claim_id AS claim_id, v.vector AS vector FROM claim_vectors v JOIN claims c ON c.id = v.claim_id
       WHERE v.model = ? AND v.dims = ? AND v.vector IS NOT NULL AND ${RECALLABLE}`, model, target.length).toArray();
     const ranked = rows.map((row) => ({ id: row.claim_id, score: cosine(new Float32Array(row.vector), target) }))
-      .filter((row) => row.score >= MIN_SIMILARITY).sort((a, b) => b.score - a.score || a.id - b.id);
+      .filter((row) => Number.isFinite(row.score)).sort((a, b) => b.score - a.score || a.id - b.id);
     log?.({ ...sent, detail: `query rows=${rows.length} scan_ms=${Date.now() - scanning}` });
     kick();
-    return ranked.slice(0, limit).map((row) => row.id);
+    return ranked.slice(0, limit).map((row) => ({ id: row.id, similarity: row.score }));
   };
 
   return { sync, kick, near };
@@ -213,5 +211,5 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
 export type SemanticRecall = ReturnType<typeof semanticRecall>;
 
 // Off unless the deploy sets MEMORY_SEMANTIC_RECALL=1 and binds Workers AI.
-export const semanticRecallFromEnv = (env: Readonly<{ MEMORY_SEMANTIC_RECALL?: string; MEMORY_OUTSIDE_NOTES?: string; AI?: EmbeddingRunner }>, deps: Omit<Parameters<typeof semanticRecall>[0], 'embedder' | 'sweepEmbedder' | 'outside'>): SemanticRecall | undefined =>
-  env.MEMORY_SEMANTIC_RECALL === '1' && env.AI ? semanticRecall({ ...deps, outside: env.MEMORY_OUTSIDE_NOTES === '1', embedder: workersAiEmbedder(env.AI), sweepEmbedder: workersAiEmbedder(env.AI, SWEEP_TIMEOUT_MS) }) : undefined;
+export const semanticRecallFromEnv = (env: Readonly<{ MEMORY_SEMANTIC_RECALL?: string; AI?: EmbeddingRunner }>, deps: Omit<Parameters<typeof semanticRecall>[0], 'embedder' | 'sweepEmbedder'>): SemanticRecall | undefined =>
+  env.MEMORY_SEMANTIC_RECALL === '1' && env.AI ? semanticRecall({ ...deps, embedder: workersAiEmbedder(env.AI), sweepEmbedder: workersAiEmbedder(env.AI, SWEEP_TIMEOUT_MS) }) : undefined;

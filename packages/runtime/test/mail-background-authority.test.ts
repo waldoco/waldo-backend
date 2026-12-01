@@ -59,7 +59,7 @@ it('requires a grounded source for background loop creation while owner tools re
     await create('source-less', { title: 'A third-party request', due: '2026-10-03T10:00' });
     expect(loops.list()).toEqual([]);
     const updates = updateBook(state.storage.sql);
-    updates.observeMail('mail:t1', 't1', 1, 'm1');
+    state.storage.sql.exec('INSERT INTO observed_mail (source_ref, thread_id, observed_at, message_id) VALUES (?, ?, ?, ?)', 'mail:t1', 't1', 1, 'm1');
     updates.record('2026-10-03', 1, [{ source: 'mail', kind: 'new', source_ref: 'mail:t1', source_message_id: 'm1', detail: '{"subject":"Review by 10"}' }], null);
     await create('source-linked', { title: 'Check review', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
     expect(loops.list()[0]?.source_ref).toBe('mail:t1');

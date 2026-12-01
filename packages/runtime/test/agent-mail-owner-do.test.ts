@@ -1,3 +1,4 @@
+import { withChatSafety } from '../src/conversation/safety-flag';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
@@ -144,6 +145,19 @@ describe('agent mail inbound', () => {
     });
   });
 
+  it('under ONE_LOOP with the ingress queue, the delivery is enqueued (raw as base64, keyed on Message-ID), not admitted directly', async () => {
+    doName = 'agent-mail-queued';
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const sent: { do_name: string; source: string; dedupe_key: string; payload: { delivery: { raw_b64: string; handle: string } } }[] = [];
+    const admitted: unknown[] = [];
+    const queued = { ...mailEnv(), ONE_LOOP: '1', INGRESS_QUEUE: { send: async (m: never) => { sent.push(m); } }, OWNER_DO: { idFromName: () => 'x', get: () => ({ admitAgentMail: async (...a: unknown[]) => { admitted.push(a); return 'admitted'; } }) } };
+    expect(await receiveAgentMail(platformMessage({ messageId: 'q1@owner.test.invalid' }), queued as never)).toBe('admitted');
+    expect(admitted).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ do_name: 'agent-mail-queued', source: 'inbound_email', dedupe_key: 'inbound_email:priya:q1@owner.test.invalid', payload: { delivery: { handle: 'priya' } } });
+    expect(atob(sent[0]!.payload.delivery.raw_b64)).toContain('q1@owner.test.invalid');
+  });
+
   it('a directory that cannot answer is not read as an unknown handle: the handler throws', async () => {
     vi.stubGlobal('fetch', async () => new Response('down', { status: 503 }));
     const logs: string[] = [];
@@ -191,6 +205,20 @@ describe('agent mail inbound', () => {
       expect(cards).toHaveLength(1);
       expect(cards[0]!.body.text).toContain('Lunch at the place in the mail');
       expect(sends().some(entry => entry.body.text.includes('asks me to log a lunch'))).toBe(true);
+    });
+  });
+
+  it('mail the owner writes to Waldo gets the crisis fence: the instruction is in its prompt, and a flagged reply reaches them with the country line and no flag line', async () => {
+    await withOwner(async ({ passes }) => {
+      const flagged = "I'm here, and I'm staying with you.\n{\"safety\":\"self_harm\"}";
+      proof.replies.push(flagged);
+      expect(await deliver({ body: 'I do not see the point of going on.' })).toBe('admitted');
+      await passes();
+      expect(mailText()).toContain("Its From line is the owner's own address");
+      expect(mailText()).toContain('stay with them, and end your reply with one more line');
+      const said = sends().map(entry => String(entry.body.text)).find(text => text.includes("I'm staying with you."));
+      expect(said).toBe(withChatSafety(flagged, 'UTC', null));
+      expect(said).not.toContain('"safety"');
     });
   });
 
@@ -394,7 +422,7 @@ describe('agent mail inbound', () => {
     });
   });
 
-  it('attachments reach the model only within LLM_ATTACHMENTS_MAX, and the rest are named as not opened', async () => {
+  it('every readable attachment reaches the model within the providers\' count, and an unreadable one is named as not opened', async () => {
     await withOwner(async ({ passes }) => {
       proof.replies.push('Five PDFs arrived.');
       const pdf = (n: number) => ({ name: `invoice-${n}.pdf`, type: 'application/pdf', bytes: new TextEncoder().encode(`%PDF-1.4 fixture ${n}`) });
@@ -403,8 +431,7 @@ describe('agent mail inbound', () => {
       await passes();
       const request = JSON.parse(mailText()) as { input: { content?: unknown }[] };
       const parts = request.input.flatMap(item => Array.isArray(item.content) ? item.content as { type: string; filename?: string }[] : []);
-      expect(parts.filter(part => part.type === 'input_file').map(part => part.filename)).toEqual(['invoice-1.pdf', 'invoice-2.pdf', 'invoice-3.pdf', 'invoice-4.pdf']);
-      expect(mailText()).toContain('invoice-5.pdf (application/pdf)');
+      expect(parts.filter(part => part.type === 'input_file').map(part => part.filename)).toEqual(['invoice-1.pdf', 'invoice-2.pdf', 'invoice-3.pdf', 'invoice-4.pdf', 'invoice-5.pdf']);
       expect(mailText()).toContain('tool.exe (application/octet-stream, a type Waldo cannot read)');
     });
   });

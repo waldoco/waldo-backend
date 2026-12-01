@@ -35,6 +35,26 @@ const texts = (result: unknown) => (result as { data: { claims: { text: string }
 const vectors = (sql: SqlStorage) => sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM claim_vectors').one().n;
 
 describe('semantic recall through the memory tools, flag on', () => {
+  // Weak matches come back as evidence, not noise: each claim says where the words and the meaning legs ranked it and how
+  // similar it is, and the meaning leg reads as far as the read's own limit, past the old eight.
+  it('read_memory shows each hit with its ranks and similarity, and reads by meaning as far as its limit', async () => {
+    await inOwner(async ({ store, tool, semantic }) => {
+      for (let i = 0; i < 10; i += 1) store.add({ kind: 'fact', text: `Gym locker ${i} has a blue door`, source: 'stated', evidence: `"locker ${i}"`, origin: 'owner', source_ref: 'owner, tg-1' }, '2026-10-26T09:00:00.000Z');
+      store.add({ kind: 'fact', text: DENTIST, source: 'stated', evidence: '"Dr Rao"', origin: 'owner', source_ref: 'owner, tg-1' }, '2026-10-26T09:00:00.000Z');
+      await semantic.sync();
+      const result = await tool('read_memory', { query: 'who looks after my teeth', limit: 11 }, machine) as { data: { claims: { text: string; match?: { meaning_rank?: number; similarity?: number; words_rank?: number } }[] } };
+      expect(readMemoryResultSchema.safeParse(result.data).success).toBe(true);
+      expect(result.data.claims).toHaveLength(11);
+      const [first] = result.data.claims;
+      expect(first).toMatchObject({ text: DENTIST, match: { meaning_rank: 1 } });
+      expect(first!.match!.similarity).toBeGreaterThan(result.data.claims.at(-1)!.match!.similarity!);
+      expect(result.data.claims.every((claim) => typeof claim.match?.similarity === 'number')).toBe(true);
+      expect(result.data.claims.filter((claim) => claim.text !== DENTIST).every((claim) => claim.match!.words_rank === undefined)).toBe(true);
+      const words = await tool('read_memory', { query: 'locker blue door', limit: 3 }, machine) as typeof result;
+      expect(words.data.claims.every((claim) => Number.isInteger(claim.match?.words_rank) && Number.isInteger(claim.match?.meaning_rank))).toBe(true);
+    });
+  });
+
   it('remember embeds after its commit; read_memory finds the claim by a paraphrase; forget_memory takes the vector with the claim', async () => {
     await inOwner(async ({ sql, ai, tool, settle }) => {
       expect(await tool('remember', { kind: 'fact', text: DENTIST, evidence_quote: 'Dr Rao does the teeth cleaning' }, ownerSays(DENTIST))).toMatchObject({ ok: true, data: { status: 'stored' } });
@@ -73,7 +93,7 @@ describe('semantic recall through the memory tools, flag on', () => {
       expect(vectors(sql)).toBe(2);
       const job = forgetPurge({ sql, store, stores: [], now: () => Date.parse('2026-10-26T10:00:00Z'), arm: async () => undefined });
       await job.track(['Rao'], 'everywhere');
-      expect(await semantic.near('my dentist')).toEqual([]);
+      expect((await semantic.near('my dentist')).map((hit) => hit.id)).toEqual([2]);
       expect(sql.exec<{ claim_id: number }>('SELECT claim_id FROM claim_vectors').toArray()).toEqual([{ claim_id: 2 }]);
     });
   });

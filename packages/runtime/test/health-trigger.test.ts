@@ -12,7 +12,7 @@ import type { Loop } from '../src/channels/loops';
 import { DeliveryGateStore } from '../src/delivery-gate/store';
 import { ensureSchema } from '../src/tracer/schema';
 import {
-  calendarEgressClear, comingItemsFrom, healthCardBudget, healthTriggerBook, healthTriggerDueAt, healthTriggerPrompt, healthTriggerView, ownerInstant, parseHealthDecision, runHealthTrigger,
+  calendarEgressClear, comingItemsFrom, healthWordsOf, healthCardBudget, healthTriggerBook, healthTriggerDueAt, healthTriggerPrompt, healthTriggerView, ownerInstant, parseHealthDecision, runHealthTrigger,
   HEALTH_ASK_AFTER_SKIPS, HEALTH_FALSE_ALARM_WINDOW_MS, HEALTH_KEEP_ASKING, HEALTH_TRIGGER_FLOOR_MS, HEALTH_TRIGGER_FORMAT, healthTriggerFormat, resolveHealthMode, type ComingItem, type HealthTriggerDeps, type HealthTriggerOutcome,
 } from '../src/health/trigger';
 
@@ -151,38 +151,7 @@ describe('the health trigger', () => {
       }, ...over }));
   };
 
-  it('lets the delivery gate\'s budget govern: three proposed changes a day, then none until the owner\'s next day, counted in the zone they are in now', async () => {
-    await withTrigger(async h => {
-      ensureSchema(h.storage);
-      const hour = HEALTH_TRIGGER_FLOOR_MS;
-      for (const at of [NOW, NOW + hour + 5_000, NOW + 2 * hour + 10_000]) expect(await gatedRun(h, at, TZ)).toBe('proposed');
-      expect(h.proposals).toHaveLength(3);
-      expect(await gatedRun(h, NOW + 3 * hour + 15_000, TZ)).toBe('budget_gate');
-      expect(h.deps().book.pending(NOW + 3 * hour + 15_000)).toBeNull();
-      // The owner flies to New York: 16:00 UTC is still 21 October there, so the day's budget is spent.
-      expect(await gatedRun(h, Date.parse('2026-10-21T16:00:00Z'), 'America/New_York')).toBe('budget_gate');
-      // 05:00 UTC on the 22nd is 01:00 on the 22nd in New York: a new day.
-      expect(await gatedRun(h, Date.parse('2026-10-22T05:00:00Z'), 'America/New_York')).toBe('proposed');
-      expect(h.proposals).toHaveLength(4);
-      expect(h.prompts).toHaveLength(4);
-    });
-  });
 
-  it('holds a card the gate\'s cooldown still covers and keeps the change for when it ends, though the hourly floor came first', async () => {
-    await withTrigger(async h => {
-      ensureSchema(h.storage);
-      expect(await gatedRun(h, NOW, TZ)).toBe('proposed');
-      // The next evaluation is armed an hour after the last one started; the card was booked five seconds later.
-      const next = healthTriggerDueAt(NOW + 30 * 60_000, h.deps().book.lastRunAt());
-      expect(next).toBe(NOW + HEALTH_TRIGGER_FLOOR_MS);
-      expect(await gatedRun(h, next, TZ)).toBe('held_cooldown');
-      expect(h.prompts).toHaveLength(1);
-      expect(h.reschedules).toEqual([NOW + 5_000 + HEALTH_TRIGGER_FLOOR_MS]);
-      expect(h.deps().book.pending(next)).not.toBeNull();
-      expect(await gatedRun(h, h.reschedules[0]!, TZ)).toBe('proposed');
-      expect(h.proposals).toHaveLength(2);
-    });
-  });
 
   it('respects the per-owner interrupt budget of the delivery gate', async () => {
     await withTrigger(async ({ deps, prompts }) => {
@@ -406,17 +375,17 @@ describe('the health trigger', () => {
     });
   });
 
-  it('refuses a proposal whose calendar title would carry a health word to Google', async () => {
+  it('refuses a calendar title carrying the owner\'s body label or a stated reading to Google; a health word alone is no label', async () => {
     await withTrigger(async ({ deps, proposals }) => {
       deps().book.mark('2026-10-21', NOW - 60_000);
       const create = (title: string) => async () => JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T15:00', end: '2026-10-21T16:00', title, notify_guests: null, reason: 'Protect an hour.' });
-      expect(await runHealthTrigger(deps({ decide: create('Recovery block') }))).toBe('egress_refused');
-      deps().book.mark('2026-10-21', NOW - 30_000);
-      expect(await runHealthTrigger(deps({ decide: create('Compromised: take it slow') }))).toBe('egress_refused');
+      expect(await runHealthTrigger(deps({ decide: create('Recovery: compromised, take it slow') }))).toBe('egress_refused');
+      deps().book.mark('2026-10-21', NOW - 40_000);
+      expect(await runHealthTrigger(deps({ decide: create('HRV 38 ms, easy hour') }))).toBe('egress_refused');
       expect(proposals).toEqual([]);
       deps().book.mark('2026-10-21', NOW - 10_000);
-      expect(await runHealthTrigger(deps({ decide: create('Focus block') }))).toBe('proposed');
-      expect(proposals).toEqual([{ action: 'create', title: 'Focus block', start: '2026-10-21T09:30:00.000Z', end: '2026-10-21T10:30:00.000Z', reason: 'Protect an hour.' }]);
+      expect(await runHealthTrigger(deps({ decide: create('Load the van') }))).toBe('proposed');
+      expect(proposals).toEqual([{ action: 'create', title: 'Load the van', start: '2026-10-21T09:30:00.000Z', end: '2026-10-21T10:30:00.000Z', reason: 'Protect an hour.' }]);
     });
   });
 
@@ -550,12 +519,28 @@ describe('proposal checks', () => {
     expect(ownerInstant('2026-10-21 13:00', 'Asia/Kolkata')).toBeNull();
   });
 
+  it('names each zone in the view\'s words and the stored row\'s, so "Low recovery" is held for a compromised recovery', () => {
+    const words = healthWordsOf(healthTriggerView(ROW, NOW, TZ));
+    expect(words).toEqual(expect.arrayContaining(['recovery compromised', 'low recovery', 'form depleted', 'low form', 'peak load', 'weight peak']));
+    expect(calendarEgressClear({ title: 'Low recovery focus' }, words)).toBe(false);
+    expect(calendarEgressClear({ title: 'Load the van' }, words)).toBe(true);
+  });
+
   it('checks every calendar field that reaches Google, as whole words', () => {
     const words = ['compromised', 'recovery', 'sleep'];
     expect(calendarEgressClear({ title: 'Focus block' }, words)).toBe(true);
     expect(calendarEgressClear({ title: 'Sleep in' }, words)).toBe(false);
     expect(calendarEgressClear({ title: 'Block', description: 'recovery time' }, words)).toBe(false);
     expect(calendarEgressClear({ title: 'Sleepless in Seattle screening' }, words)).toBe(true);
+  });
+
+  it('screens a confirmed body pattern\'s wording as written, capitals and punctuation included, never as a pattern of its own', () => {
+    const words = ['Late calls, then a low next day', 'Mornings (after calls)', 'A.M. low'];
+    expect(calendarEgressClear({ title: 'late calls, then a low next day' }, words)).toBe(false);
+    expect(calendarEgressClear({ title: 'Prep', description: 'mornings (after calls) are slow' }, words)).toBe(false);
+    expect(calendarEgressClear({ title: 'Call the US team' }, words)).toBe(true);
+    // A dot is a dot: "A.M. low" never matches "Abm low".
+    expect(calendarEgressClear({ title: 'Abm low' }, words)).toBe(true);
   });
 
   it('cancels only an event, and asks Google to email guests only when the model said so', () => {
@@ -664,75 +649,32 @@ describe('coming decisions', () => {
   });
 });
 
-describe('the health card budget', () => {
-  it('admits a card on a day with interruptions left, charges it once, and has the next wait out the cooldown', async () => {
+describe('the health card admission', () => {
+  it('admits every card with per-class caps and cooldowns retired; whether to raise it is the run\'s judgment', async () => {
     await runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`health-budget-${sequence++}`)), async (_instance, state) => {
       ensureSchema(state.storage);
       let now = NOW;
       const budget = healthCardBudget(new DeliveryGateStore(state.storage.sql), 'owner-1', TZ, () => now);
-      expect(budget.admit('health:2026-10-21')).toEqual({ verdict: 'send' });
-      budget.charge('health:2026-10-21');
-      const booked = now;
-      now += 10 * 60_000;
-      expect(budget.admit('health:2026-10-21')).toEqual({ verdict: 'wait', until: booked + 60 * 60_000 });
+      for (let i = 0; i < 5; i++) { expect(budget.admit('health:2026-10-21')).toEqual({ verdict: 'send' }); budget.charge('health:2026-10-21'); now += 60_000; }
     });
   });
 });
 
-describe('telling the app a health card is up', () => {
+describe('a health card that goes up', () => {
   const dayOfNow = () => localIso(NOW, TZ).slice(0, 10);
   const mark = (h: Harness, at = NOW) => h.deps().book.mark(dayOfNow(), at - 60_000);
-  const notifying = () => { const told: string[] = []; return { told, notify: async (id: string) => { told.push(id); } }; };
-
-  it('tells the app once, with the approval id, after the card is up and its budget booked', async () => {
-    await withTrigger(async h => {
-      const { told, notify } = notifying();
-      mark(h);
-      expect(await runHealthTrigger(h.deps({ notify, charge: key => { h.charged.push(key); expect(told).toEqual([]); } }))).toBe('proposed');
-      expect(told).toEqual(['p1']);
-      expect(h.charged).toEqual(['health:2026-10-21']);
-    });
-  });
-
-  it('stays silent whenever no card goes up: no consent, nothing coming, no_op, quiet hours, the gate, shadow, a refused title, an off switch', async () => {
-    const quiet: Proactivity = { quiet_start: '07:00', quiet_end: '12:00', volume: 'normal' };
-    const create = (title: string) => async () => JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T15:00', end: '2026-10-21T16:00', title, notify_guests: null, reason: 'Protect an hour.' });
-    const scenarios: readonly (readonly [HealthTriggerOutcome, Partial<HealthTriggerDeps>])[] = [
-      ['no_health', { readHealth: async () => null }],
-      ['nothing_coming', { comingItems: async () => [] }],
-      ['no_op', { decide: async () => noOp }],
-      ['held_quiet', { proactivity: () => quiet }],
-      ['budget_gate', { admit: () => ({ verdict: 'spent' }) }],
-      ['held_cooldown', { admit: () => ({ verdict: 'wait', until: NOW + HEALTH_TRIGGER_FLOOR_MS }) }],
-      ['shadow_proposed', { modeSetting: () => 'shadow' }],
-      ['egress_refused', { decide: create('Recovery block') }],
-      ['invalid', { decide: async () => 'not json' }],
-      ['opted_out', { enabled: () => false }],
-    ];
-    for (const [outcome, over] of scenarios) {
-      await withTrigger(async h => {
-        const { told, notify } = notifying();
-        mark(h);
-        expect([outcome, await runHealthTrigger(h.deps({ ...over, notify }))]).toEqual([outcome, outcome]);
-        expect([outcome, told]).toEqual([outcome, []]);
-      });
-    }
-  });
-
-  it('stays silent for a run with nothing pending and for a change already waiting on its card', async () => {
+  it('a change already waiting on its card puts up no second card', async () => {
     await withTrigger(async h => {
       h.sql.exec('CREATE TABLE ledger (id TEXT PRIMARY KEY, kind TEXT, status TEXT, summary TEXT, payload_json TEXT, undo_json TEXT, created_at INTEGER, decided_at INTEGER, deferred_at INTEGER)');
-      const { told, notify } = notifying();
       const propose = async (args: ProposeCalendarChangeArgs) => {
         h.sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, created_at) VALUES ('p1', 'calendar_change', 'card_unconfirmed', 's', ?, ?)", JSON.stringify({ ...args, account: 'owner@example.test', operation_ref: 'health:x', time_zone: TZ }), NOW);
         return 'p1';
       };
-      expect(await runHealthTrigger(h.deps({ notify, propose }))).toBe('idle');
+      expect(await runHealthTrigger(h.deps({ propose }))).toBe('idle');
       mark(h);
-      expect(await runHealthTrigger(h.deps({ notify, propose }))).toBe('proposed');
+      expect(await runHealthTrigger(h.deps({ propose }))).toBe('proposed');
       mark(h, NOW + 1_000);
-      expect(await runHealthTrigger(h.deps({ notify, propose, now: () => NOW + 1_000 }))).toBe('duplicate');
-      expect(told).toEqual(['p1']);
+      expect(await runHealthTrigger(h.deps({ propose, now: () => NOW + 1_000 }))).toBe('duplicate');
     });
   });
 
@@ -744,40 +686,17 @@ describe('telling the app a health card is up', () => {
   };
   const recorded = (h: Harness) => h.sql.exec<{ outcome: string; approval_id: string | null }>('SELECT outcome, approval_id FROM health_trigger_runs').toArray();
 
-  it('records the run and clears the mark before it tells the app, so nothing the push does can lose the run', async () => {
-    await withTrigger(async h => {
-      mark(h);
-      const seen: unknown[] = [];
-      const notify = async () => { seen.push([recorded(h), h.deps().book.pending(NOW)]); };
-      expect(await runHealthTrigger(h.deps({ notify }))).toBe('proposed');
-      expect(seen).toEqual([[[{ outcome: 'proposed', approval_id: 'p1' }], null]]);
-    });
-  });
-
-  it('a push that hangs leaves the run recorded and the mark cleared', async () => {
-    await withTrigger(async h => {
-      mark(h);
-      let reached!: () => void;
-      const called = new Promise<void>(resolve => { reached = resolve; });
-      void runHealthTrigger(h.deps({ notify: () => { reached(); return new Promise<void>(() => undefined); } }));
-      await called;
-      expect(recorded(h)).toEqual([{ outcome: 'proposed', approval_id: 'p1' }]);
-      expect(h.deps().book.pending(NOW)).toBeNull();
-    });
-  });
-
-  it('a push that throws never fails the run, and the next run puts up no second card and sends no second push', async () => {
+  it('the next run puts up no second card and charges the budget once', async () => {
     await withTrigger(async h => {
       h.sql.exec(LEDGER);
-      const cards = { n: 0 }, propose = waiting(h, cards), told: string[] = [];
-      const notify = async (id: string) => { told.push(id); throw new Error('push directory unavailable'); };
+      const cards = { n: 0 }, propose = waiting(h, cards);
       mark(h);
-      expect(await runHealthTrigger(h.deps({ notify, propose }))).toBe('proposed');
+      expect(await runHealthTrigger(h.deps({ propose }))).toBe('proposed');
       expect(h.charged).toEqual(['health:2026-10-21']);
       expect(h.reschedules).toEqual([]);
       mark(h, NOW + 1_000);
-      expect(await runHealthTrigger(h.deps({ notify, propose, now: () => NOW + 1_000 }))).toBe('duplicate');
-      expect([cards.n, told, recorded(h).map(row => row.outcome)]).toEqual([1, ['p1'], ['proposed', 'duplicate']]);
+      expect(await runHealthTrigger(h.deps({ propose, now: () => NOW + 1_000 }))).toBe('duplicate');
+      expect([cards.n, recorded(h).map(row => row.outcome)]).toEqual([1, ['proposed', 'duplicate']]);
     });
   });
 
@@ -876,8 +795,8 @@ describe('the health-protocols skill', () => {
   });
 
   it('every evidence line carries its grade, so the model can tell science from habit', () => {
-    const body = skill!.body_markdown, start = body.indexOf('## Evidence'), end = body.indexOf('\nDone:', start);
-    expect([start, end].every(at => at > 0)).toBe(true);
+    const body = skill!.body_markdown, start = body.indexOf('## Evidence'), next = body.indexOf('\n## ', start + 1), end = next > 0 ? next : body.length;
+    expect(start).toBeGreaterThan(0);
     const evidence = body.slice(start, end);
     const lines = evidence.split('\n').filter(line => line.startsWith('- '));
     expect(lines.length).toBeGreaterThan(10);

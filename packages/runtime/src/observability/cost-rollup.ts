@@ -6,8 +6,18 @@ import { modelCost } from '../llm/pricing';
 // One owner's spend for one UTC day, cost kind and model, as waldo.cost_ledger_daily stores it.
 // model is '' for spend that is not a model call (sandbox or browser time, broker calls).
 // broker_calls has no producer yet; the column exists so the rollup shape does not change when one lands.
+// run_kind: which kind of run spent it, a closed label (chat, loop, worker, intake, other) read off the trace, so the cache hit
+// rate can be read per run kind with no owner or trace id in the label.
+export const RUN_KINDS = ['chat', 'loop', 'worker', 'intake', 'other'] as const;
+export type RunKind = typeof RUN_KINDS[number];
+export const runKindOf = (trace: string): RunKind =>
+  trace.startsWith('loop_') ? 'loop'
+  : trace.startsWith('task:') ? 'worker'
+  : trace.startsWith('intake') ? 'intake'
+  : /^[a-z]{1,16}-\d+(?:-reply)?$/.test(trace) ? 'chat'
+  : 'other';
 export type CostRollupRow = {
-  day: string; kind: CostKind; model: string;
+  day: string; kind: CostKind; model: string; run_kind?: RunKind;
   calls: number; input: number; output: number; cached: number; cache_write: number; web_searches: number;
   browser_ms: number; sandbox_ms: number; broker_calls: number; usd: number;
 };
@@ -33,25 +43,35 @@ export const costRollupEnabled = (env: Readonly<{ WALDO_COST_LEDGER_SYNC?: strin
 
 export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow | null => {
   const day = new Date(at).toISOString().slice(0, 10);
-  // A paid tool the spend ceiling held: one call on model held:<tool>, costing nothing.
-  if (entry.hop === 'spend_hold') {
-    const tool = entry.code?.match(/^spend_ceiling_reached:([a-z_]+)$/)?.[1];
-    return tool ? { day, kind: entry.cost_kind ?? 'turn', model: `held:${tool}`, calls: 1, input: 0, output: 0, cached: 0, cache_write: 0, web_searches: 0, browser_ms: 0, sandbox_ms: 0, broker_calls: 0, usd: 0 } : null;
-  }
   const { usage } = entry;
   const browserMs = entry.browser_ms ?? 0;
   const sandboxMs = entry.sandbox_ms ?? 0;
   if (!usage && browserMs <= 0 && sandboxMs <= 0) return null;
   return {
-    day, kind: entry.cost_kind ?? 'turn', model: usage?.model ?? '',
+    day, kind: entry.cost_kind ?? 'turn', model: usage?.model ?? '', run_kind: runKindOf(entry.trace),
     calls: usage ? 1 : 0, input: usage?.input ?? 0, output: usage?.output ?? 0, cached: usage?.cached ?? 0, cache_write: usage?.cache_write ?? 0,
     web_searches: usage?.web_searches ?? 0, browser_ms: browserMs, sandbox_ms: sandboxMs, broker_calls: 0,
     usd: usage ? modelCost(usage)?.total ?? 0 : 0,
   };
 };
 
+// One line per model call that answered, for the Worker log: who served it, for which run, its tokens and cost, and whether the
+// route left its first provider or model (a same-model retry is not a fallback). No text, and no owner identity but the owner
+// object's name. A failed call, a billed failed attempt and the template floor are not served calls.
+export const modelServedLine = (entry: TurnLogEntry) => {
+  if (!entry.ok || !entry.usage || !entry.hop.startsWith('llm_') || entry.hop.endsWith('_attempt')) return null;
+  const run = runKindOf(entry.trace), { usage } = entry;
+  return {
+    event: 'model_served' as const, owner: entry.owner, provider: entry.provider, model: usage.model, role: run === 'chat' ? 'reply' : run,
+    cost_kind: entry.cost_kind ?? 'turn', input: usage.input, output: usage.output, cached: usage.cached, cache_write: usage.cache_write ?? 0,
+    usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
+  };
+};
+
 const SUMMED = ['calls', 'input', 'output', 'cached', 'cache_write', 'web_searches', 'browser_ms', 'sandbox_ms', 'broker_calls', 'usd'] as const;
-const sameBucket = (a: CostRollupRow, b: CostRollupRow) => a.day === b.day && a.kind === b.kind && a.model === b.model;
+const sameBucket = (a: CostRollupRow, b: CostRollupRow) => a.day === b.day && a.kind === b.kind && a.model === b.model
+  // A row an earlier DO version left pending has no run_kind; it joins the bucket it would have joined before.
+  && (a.run_kind === undefined || b.run_kind === undefined || a.run_kind === b.run_kind);
 
 const merge = (rows: readonly CostRollupRow[], delta: CostRollupRow): CostRollupRow[] => {
   const index = rows.findIndex((row) => sameBucket(row, delta));

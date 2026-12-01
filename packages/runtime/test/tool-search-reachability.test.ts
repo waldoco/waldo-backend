@@ -1,5 +1,3 @@
-import { env } from 'cloudflare:workers';
-import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, OPENAI_GPT_6_1_SOL_MODEL, TOOL_PERMISSIONS, triggerTypeSchema, type ModelName, type ToolName } from '@waldo/contracts';
@@ -9,7 +7,6 @@ import { createOwnerResponder } from '../src/channels/owner-turn';
 import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
 import { OpenAIResponsesAdapter, type OpenAIResponsesClient } from '../src/llm/openai';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
-import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { ownerTyped } from './helpers/owner-typed';
 
 // With tool search on, a deferred tool reaches the model by name alone: OpenAI shows each namespace's description and loads
@@ -56,9 +53,8 @@ const wire = (provider: keyof typeof reachable, call?: Readonly<{ name: ToolName
   return { provider, model: ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, bodies, gateway: new AnthropicMessagesAdapter({ apiKey: 'synthetic-key-0123456789', client }), said: (body) => JSON.stringify(body.messages) };
 };
 
-const responder = (at: Wire, tools: readonly ReturnType<typeof handler>[], memory?: ClaimStore) => {
+const responder = (at: Wire, tools: readonly ReturnType<typeof handler>[]) => {
   const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'synthetic-key-0123456789', anthropicApiKey: 'synthetic-key-0123456789', toolSearch: true }];
-  if (memory) args[2] = memory;
   args[4] = { timezone: 'UTC', now: () => new Date(Date.UTC(2030, 10, 4, 9)) };
   args[5] = tools as never; args[6] = at.model; args[7] = true; args[10] = at.gateway; args[15] = at.model;
   return createOwnerResponder(...args);
@@ -87,14 +83,4 @@ describe.each(['openai', 'anthropic'] as const)('with tool search on, %s can cal
     expect(reachable[provider](naming(at, 'with close_loop'), 'close_loop')).toBe(true);
   });
 
-  it('search_episodes, on a turn whose recall points at past messages', async () => {
-    const at = wire(provider);
-    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`reachable-recall-${provider}`)), async (_instance, state) => {
-      const memory = claimStore(state.storage.sql);
-      memory.add({ kind: 'fact', text: 'The gym locker code is on the blue card', source: 'stated', evidence: '"locker on the blue card"', origin: 'owner', source_ref: 'owner, tg-1' }, '2030-11-01T09:00:00.000Z');
-      const search = handler('search_episodes', () => ({ ok: true, data: { hits: [] }, source_taint: 'external' }));
-      await responder(at, [search], memory).respond(ownerTyped({ traceId: `recall-${provider}`, conversationRef: `recall-${provider}`, surface: 'app', text: 'where is my gym locker code?', memoryWrites: false }), time);
-    });
-    expect(reachable[provider](naming(at, 'with search_episodes by its ref'), 'search_episodes')).toBe(true);
-  });
 });

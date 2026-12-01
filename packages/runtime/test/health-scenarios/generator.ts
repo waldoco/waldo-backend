@@ -65,7 +65,7 @@ export const history = (spec: OwnerSpec, nights: number, events: Events = () => 
       overnightHrv: e.missingVariability ? [] : [{ value: variability, method: spec.hrvMethod }],
       restingHeartRate: [{ value: pulse, method: 'overnight_resting' }],
       hourly: hourlyOf(day, spec.hrvMethod, variability * 1.1, 72 + 2 * draws[5]!, 20 + 2 * draws[6]!, 12 + 2 * draws[7]!), workouts: [],
-      demand: { meetingMinutes: spec.calendar === null ? null : spec.calendar + 40 * draws[8]!, messageCount: null, openTaskMinutes: null, physicalLoad: load },
+      demand: { meetingMinutes: spec.calendar === null ? null : spec.calendar + 40 * draws[8]!, mailMinutes: null, openTaskMinutes: null, physicalLoad: load },
       vitals: {
         breathingRate: 14 + 0.5 * draws[9]! + (e.breathingDelta ?? 0), bloodOxygen: null, awakeMinutes: null, walkingHeartRate: null,
         wristTemperature: [{ value: 34 + 0.25 * draws[6]! + (e.temperatureDelta ?? 0), method: 'absolute' }],

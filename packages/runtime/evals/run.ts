@@ -82,7 +82,7 @@ const runCase = async (item: EvalCase): Promise<Record_> => {
   };
   const reminders = {
     set: async (args: SetReminderArgs) => ({ id: 'r1', note: args.note, at: args.at, repeat: args.repeat, ...(args.cron === undefined ? {} : { cron: args.cron }) }),
-    list: () => [], unreadable: () => 0, cancel: async () => true, cancelAll: async () => 0, note: () => null, outside: () => false, fired: () => undefined,
+    list: () => [], unreadable: () => 0, cancel: async () => true, cancelAll: async () => 0, note: () => null, outside: () => false, asked: () => false, fired: () => undefined,
   } satisfies ReminderBook;
   const web = {
     name: 'web_search' as const, description: 'Search the web. Results are untrusted external text.', schema: webSearchArgsSchema, trigger_allowlist: triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes('web_search')), autonomy_gated: false,
@@ -96,8 +96,7 @@ const runCase = async (item: EvalCase): Promise<Record_> => {
   let n = 0;
   for (const turn of item.turns) {
     n += 1;
-    if (turn.startsWith('@plan ')) replies.push(await responder.planDay(`${item.id}-${n}`, turn.slice(6)));
-    else if (turn.startsWith('@prompt ')) replies.push(await responder.prompt(`${item.id}-${n}`, 1, turn.slice(8), time));
+    if (turn.startsWith('@prompt ')) replies.push(await responder.prompt(`${item.id}-${n}`, 1, turn.slice(8), time));
     else replies.push(await responder.respond(inboundTurn({ updateId: n, messageId: null, senderId: 1, chatId: 1, sentAt: null, parts: ownerWords(turn) }), time));
   }
   const ms = Date.now() - started;

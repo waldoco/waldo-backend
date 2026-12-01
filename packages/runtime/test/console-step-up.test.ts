@@ -36,7 +36,7 @@ const directory = () => {
     if (url.origin !== directoryEnv.SUPABASE_PROJECT_URL) return new Response('unreachable in this test', { status: 502 });
     const name = url.pathname.split('/rpc/')[1] ?? url.pathname;
     calls.push(name);
-    if (name === 'list_devices' || name === 'member_invites') return Response.json([]);
+    if (name === 'list_devices') return Response.json([]);
     if (name === 'issue_device_pairing_code_owned') return Response.json('41000000-0000-0000-0000-000000000001');
     return Response.json(true);
   }));
@@ -85,8 +85,6 @@ const actions: ReadonlyArray<{ name: string; path: string; read: string; fields:
     ran: calls => calls.includes('issue_link_code') },
   { name: 'whatsapp.link', path: CONTROL_ACTION_PATH, read: `${CONTROLS_PATH}?view=connections`, fields: { view: 'connections', action: 'whatsapp.link' },
     ran: calls => calls.includes('issue_provider_link_code') },
-  { name: 'invite.member', path: OWNER_CONTROLS_ACTION_PATH, read: `${OWNER_CONTROLS_PATH}?view=invites`, fields: { view: 'invites', action: 'invite.member', value: 'friend@example.test' },
-    ran: calls => calls.includes('issue_member_invite') },
   { name: 'account.delete', path: OWNER_CONTROLS_ACTION_PATH, read: `${OWNER_CONTROLS_PATH}?view=account`, fields: { view: 'account', action: 'account.delete', confirmation: 'DELETE' },
     ran: calls => calls.includes('delete_owner') },
 ];
@@ -119,7 +117,7 @@ describe('a fresh email code before an action that creates lasting access', () =
     const calls = directory();
     const o = await owner('step-up-classic');
     await o.codeAge(3 * HOUR);
-    for (const fields of [{ action: 'device.pair' }, { action: 'google.connect', value: 'calendar' }, { action: 'invite.create', value: 'friend@example.test' }] as Record<string, string>[]) {
+    for (const fields of [{ action: 'device.pair' }, { action: 'google.connect', value: 'calendar' }, { action: 'invite.revoke', id: 'invite-id' }] as Record<string, string>[]) {
       const page = await o.post(CONSOLE_ACTION_PATH, { csrf: 'any', ...fields }, { accept: 'text/html' });
       expect(await page.text(), fields.action).not.toContain('/console/signin?confirm=1');
     }

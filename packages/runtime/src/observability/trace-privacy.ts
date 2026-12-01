@@ -29,12 +29,12 @@ const validGuard = (guard: unknown): string | undefined =>
 const SAFE_DETAIL_HOPS = new Set([
   'stop', 'steer', 'connect_offer', 'google_token_migrated', 'memory_backup',
   'egress_scrub', 'egress_redacted', 'oauth_exchange', 'oauth_callback', 'google_linked',
-  'day_plan', 'nightly_memory', 'memory_flush', 'brief_sweep', 'day_card', 'update_card', 'console_action', 'console_link',
+  'nightly_memory', 'memory_flush', 'brief_sweep', 'day_card', 'update_card', 'console_action', 'console_link',
 ]);
 
 // These receipts are strictly enum/count-only, even if a caller supplies a free-form
 // code or detail. Never promote raw claim text or provider payload into a safe hop.
-const MEMORY_EVIDENCE = /^(?:admitted:supported|held:(?:same_day|too_few_claims|untrusted_or_missing)):owner_observation_pattern:1$/;
+const MEMORY_EVIDENCE = /^(?:admitted:supported|held:(?:too_few_claims|untrusted_or_missing|refused|dismissed)):owner_observation_pattern:1$/;
 const HEALTH_READ = /^(?:present|absent|partial|read_failed)$/;
 // Semantic recall's details are counts and its leg name (semantic-recall.ts), checked here rather than trusted.
 const SEMANTIC_COUNTS = /^(?:sweep texts=\d{1,9}|query rows=\d{1,9} scan_ms=\d{1,9}|embedded=\d{1,9} withheld=\d{1,9}|sweep|query)$/;

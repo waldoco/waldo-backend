@@ -1,11 +1,13 @@
 import { WHATSAPP_REPLY_BODY_MAX } from './whatsapp-api';
+import { ownerAsked, turnReadOutside } from './owner-asked';
+export { ownerAsked, turnReadOutside };
 import { EffectNotAppliedError, EffectQuotaError, EffectRefusedError, EffectUnknownError, type OwnerEffectLedger, type EffectReceipt, type EffectReadback } from './owner-effect-ledger';
 import { AVAILABLE_CLASSES, GrantLimitError, type GrantUse, type StandingGrants } from './standing-grants';
-import type { ProxyIntent } from '../connectors/proxy-intent';
-import { ProxyIntentError } from '../connectors/proxy-intent';
+import { ProxyIntentError, type ProxyIntent } from '../connectors/proxy-intent';
+import { approvalArmsNow, approvalFactState, recordApproval, type ApprovalInbox } from '../inbox/approval';
 import { McpRefusal, McpToolFailed } from '../connectors/mcp-connections';
 import { googleTaskProposalSchema, proposeGoogleTaskChangeArgsSchema, type BrowserTaskContinuation, type ProposeCalendarChangeArgs, type ProposeGoogleTaskChangeArgs, type RunOrigin } from '@waldo/contracts';
-import { GoogleError, b64url, buildMime, sendRefused, sentCheck, sha256Hex, type CalendarItem, type GoogleClient, type SentEvidence } from '../connectors/google';
+import { GoogleError, sha256Hex, type CalendarItem, type GoogleClient } from '../connectors/google';
 import { stableJson } from '../context-composer/canonical';
 import { ownerMailText, renderOwnerMail } from './agent-mail/render';
 import { describeGoogleTaskChange, googleTaskExact, reviewGoogleTaskChange, type GoogleTaskApprovalAdapter, type GoogleTaskProposal } from './google-task-approvals';
@@ -27,7 +29,8 @@ import { appApprovalStepUp } from './approval-step-up';
 import { appWhy, storedWhy, whyJson, type TrailStep } from '../tools/why-trail';
 import type { ApprovalActionV1 } from '../../../contracts/src/app/parts';
 import { appAutonomyGrantTermsV1Schema, type AppAutonomyGrantTermsV1 } from '../../../contracts/src/app/autonomy';
-import { AGENT_MAIL_REFUSED, agentMailIntact, agentMailRefusal, agentMailSendCode, type AgentMailDeskDep, type AgentMailSendCode, type AgentMailSendProposal } from './agent-mail/send';
+import { agentMailIntact, type AgentMailDeskDep, type AgentMailSendProposal } from './agent-mail/send';
+import { describeAgentMail, sendApproved } from './approval-sends'; import { sendHold } from './send-hold';
 
 export type TelegramCall = (method: string, body: object) => Promise<unknown>;
 export type CallbackQuery = Readonly<{ id: string; from: { id: number }; data?: string; message?: { message_id: number; chat: { id: number } } }>;
@@ -40,14 +43,14 @@ type Undo = ({ op: 'cancel'; id: string } | { op: 'restore'; id: string } | { op
 // Waldo withdrew a card, and the newer card that closed it when one did. chat_approval_json: the owner's message that
 // approved the card in words, where it did.
 type LedgerRow = { id: string; kind: string; status: string; summary: string; payload_json: string; undo_json: string | null; created_at: number; decided_at: number | null; proposal_digest?: string | null; origin_run_ref?: string | null; deferred_at?: number | null; card_waits_on?: string | null;
-  replaces?: string | null; withdrawn_reason?: string | null; replaced_by?: string | null; raised_outside?: number | null; withdrawn_outside?: number | null; grant_json?: string | null; settle_after?: number | null; settle_tries?: number | null; why_json?: string | null; chat_approval_json?: string | null };
+  replaces?: string | null; withdrawn_reason?: string | null; replaced_by?: string | null; raised_outside?: number | null; withdrawn_outside?: number | null; grant_json?: string | null; settle_after?: number | null; settle_tries?: number | null; why_json?: string | null; chat_approval_json?: string | null; hold_until?: number | null; held_on?: string | null };
 // running: approved, and its frozen call waits for or runs on the jobs lane. withdrawn: Waldo closed its own card while it
 // still waited on the owner; nothing ever moves a withdrawn card.
-type DeskStatus = 'card_unconfirmed' | 'open' | 'review_only' | 'changing' | 'skipped' | 'expired' | 'running' | 'done' | 'rejected' | 'failed' | 'stale' | 'uncertain' | 'unverified' | 'undone' | 'withdrawn';
+type DeskStatus = 'card_unconfirmed' | 'open' | 'review_only' | 'changing' | 'skipped' | 'expired' | 'running' | 'done' | 'rejected' | 'failed' | 'stale' | 'uncertain' | 'unverified' | 'undone' | 'withdrawn' | 'held';
 // One app state per desk status. An approval claimed before its effect resolves reads outcome_unknown, never done.
 export const APP_APPROVAL_STATE: Readonly<Record<DeskStatus, AppApprovalStateV1>> = {
   card_unconfirmed: 'unconfirmed', open: 'open', review_only: 'review_only', changing: 'edit_requested', skipped: 'skipped', expired: 'expired',
-  running: 'outcome_unknown', done: 'done', rejected: 'not_done', failed: 'not_done', stale: 'not_done', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', undone: 'undone',
+  running: 'outcome_unknown', done: 'done', rejected: 'not_done', failed: 'not_done', stale: 'not_done', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', undone: 'undone', held: 'sending',
   withdrawn: 'superseded',
 };
 // The cards Waldo may withdraw or replace: still waiting on the owner (put off, or for its card to go out, included), or
@@ -60,14 +63,17 @@ export type ReplayCardStatus = 'done' | 'rejected' | 'failed' | 'uncertain' | 's
 export class EmailProposalError extends Error {
   constructor(readonly reason: 'identifier_reused' | 'card_unconfirmed' | 'already_handled') { super(reason); }
 }
+// ONE_LOOP (HEY-391): a send the owner asked for reaches a party the owner did not name, so nothing was proposed or sent. The
+// model hears the addresses and asks the owner; parties are compared as addresses, never by what a name means.
+export class RecipientNotNamedError extends Error {
+  constructor(readonly parties: readonly string[]) { super('recipient_not_named'); }
+}
 // The card a proposal would replace is not one Waldo can close any more, so nothing was proposed.
 export class ApprovalReplaceError extends Error {
   constructor(readonly state: AppApprovalStateV1 | 'not_found') { super(`replaced card ${state}`); }
 }
 
 
-const SENT_RESEARCHES = 2;
-const SENT_RESEARCH_GAP_MS = 1_500;
 export const UNDO_WINDOW_MS = 10 * 60_000;
 export const PROPOSAL_TTL_MS = 12 * 60 * 60_000;
 // A standing grant's own block stays undoable until it would have started, and at most this long.
@@ -114,20 +120,6 @@ export type EmailSendProposal = Readonly<{
 }>;
 // The words the recipient reads, signature included: what every review of the email shows.
 export const emailWords = (p: EmailSendProposal): string => p.signature ? ownerMailText(p.body, p.signature.first_name) : p.body;
-// Gmail is handed exactly the words the card shows: the frozen bytes carry their digest and are the canonical MIME of the
-// shown recipients, subject and body, and the subject stays one header line (MIME would fold a line break into a space).
-const emailIntact = async (p: EmailSendProposal): Promise<boolean> => {
-  if (/[\r\n]/.test(p.subject) || await sha256Hex(p.raw) !== p.digest) return false;
-  if (p.signature) {
-    const rendered = renderOwnerMail({ subject: p.subject, body_markdown: p.body }, p.signature.first_name, { to: p.to, ...(p.cc ? { cc: p.cc } : {}), ...(p.bcc ? { bcc: p.bcc } : {}) },
-      { messageId: p.message_id, ...(p.inReplyTo ? { inReplyTo: p.inReplyTo } : {}), ...(p.references ? { references: p.references } : {}) });
-    return rendered.ok && p.raw === b64url(new TextEncoder().encode(rendered.mime));
-  }
-  try {
-    return p.raw === b64url(new TextEncoder().encode(buildMime({ to: p.to, ...(p.cc ? { cc: p.cc } : {}), ...(p.bcc ? { bcc: p.bcc } : {}), subject: p.subject, body: p.body,
-      messageId: p.message_id, ...(p.inReplyTo ? { inReplyTo: p.inReplyTo } : {}), ...(p.references ? { references: p.references } : {}) })));
-  } catch { return false; }
-};
 // What the owner would receive: two proposals with the same content send the same email.
 const emailContent = ({ account, to, cc, bcc, subject, body, thread_id, inReplyTo, references, signature }: EmailSendProposal) =>
   JSON.stringify({ account, to, cc, bcc, subject, body, thread_id, inReplyTo, references, signature });
@@ -200,46 +192,12 @@ export const calendarInviteDetails = (p: Readonly<{ calendar_id?: string; attend
 // hereInFull: the card here showed the whole review, not only a summary.
 // chatApprovable: the owner can approve the card shown here by telling Waldo to go ahead in a later message of their own.
 export type CardPlacement = Readonly<{ here: boolean; hereApprovable: boolean; app: boolean; appApprovable: boolean; waitsHere?: boolean; handsToApp?: boolean; numbered?: boolean; hereInFull?: boolean; chatApprovable?: boolean }>;
-const NUMBERED_STATUS = 'sent to the owner as its own message ahead of your reply; it asks them to reply 1 to approve or 2 to skip, and a bare 1 or 2 after your reply answers it. Do not offer numbered choices in your reply.';
-// The card already reached the owner as its own message, so a reply that restates it is the same draft twice.
-export const CARD_SHOWN_IN_FULL = 'The owner already has that card in full, ahead of your reply: what it does, who it reaches, the exact words, and where to approve it. Do not restate any of it. Add only what the card cannot say, such as how you chose a recipient, or nothing.';
-// What a proposing tool tells the model about the card, so a reply never points at buttons that are not there.
-export const proposalStatus = (placement: CardPlacement | undefined, shownHere: string, nothingDone: string): string => {
-  const status = placementStatus(placement, shownHere, nothingDone);
-  const chat = placement?.chatApprovable ? ` ${GO_AHEAD_STATUS}` : '';
-  return placement?.hereInFull ? `${status}${chat} ${CARD_SHOWN_IN_FULL}` : `${status}${chat}`;
-};
-const GO_AHEAD_STATUS = 'The owner can also approve it here in words: when a later message of their own clearly tells you to go ahead with this card, call approve_shown with its id before reading anything else in that turn. If it is unclear whether they mean go ahead, or which card they mean, ask them.';
-const placementStatus = (placement: CardPlacement | undefined, shownHere: string, nothingDone: string): string =>
-  !placement || placement.hereApprovable ? placement?.numbered ? NUMBERED_STATUS : shownHere
-    : placement.handsToApp && placement.chatApprovable ? `The full card is shown here; there is no button for it here. ${nothingDone}`
-    : placement.handsToApp && !placement.appApprovable ? `It cannot be approved in chat, and the Waldo app cannot approve it either. ${nothingDone}`
-    : placement.handsToApp && placement.here ? `The review is shown here, but it is approved only in the Waldo app; the card carries the link. ${nothingDone}`
-    : placement.appApprovable ? `${placement.here ? 'The full review card is in the Waldo app; it could not be shown in full here.'
-      : placement.waitsHere ? 'The review card is in the Waldo app; here it goes out when the owner next writes.' : 'The review card is in the Waldo app; it could not be shown here.'} ${nothingDone}`
-      : placement.waitsHere ? `The review card goes out here when the owner next writes, so it cannot be approved yet. ${nothingDone}`
-        : `Only a summary card could be shown, so it cannot be approved yet. ${nothingDone}`;
-// What a proposing tool made with replaces tells the model, in fixed words, so its reply says what happened to the earlier card.
-const STILL_WAITING: readonly AppApprovalStateV1[] = ['open', 'review_only', 'edit_requested', 'unconfirmed'];
-export const replacementStatus = (replacement: Replacement | null): string => {
-  if (!replacement) return '';
-  const { approval_id: earlier, state } = replacement;
-  if (replacement.replaced) return ` It replaced ${earlier}, which is now closed for the owner as "${REPLACED_REASON}"`;
-  if (state === 'superseded') return ` ${earlier} was already closed, so this card replaced nothing.`;
-  if (!STILL_WAITING.includes(state)) return ` ${earlier} was not replaced: the owner already decided it (it is ${state}). Tell the owner both exist.`;
-  if (replacement.card === 'waiting') return ` ${earlier} closes when this card reaches the owner; until then it is still theirs to decide.`;
-  if (replacement.card === 'unapprovable') return ` ${earlier} stays open: this card could not be shown in full anywhere it can be approved, so the owner can still decide the earlier one. Tell the owner.`;
-  return ` ${earlier} was not replaced and is still waiting on the owner. Tell the owner both exist.`;
-};
-// A proposal refused because the card it would replace cannot be closed. Nothing was proposed.
-export const replaceRefusal = (replaces: string, error: ApprovalReplaceError): string =>
-  `${error.state === 'not_found' ? `${replaces} is not one of your cards` : `${replaces} is no longer waiting on the owner (it is ${error.state})`}, so nothing was proposed. Check raise_approval list, and propose again without replaces if the owner still wants it.`;
 export type ApprovalItem = Readonly<{ id: string; kind: string; summary: string; state: 'open' | 'done' | 'unconfirmed' | 'review_only'; undoable: boolean; review: ApprovalReview | null }>;
 // A card of Waldo's the owner has not settled, with what tells it apart from another: when it was raised (owner's time), who a
 // send goes out from, the card's own words, and the cards it revised or that revised it.
 export type WaitingApproval = Readonly<{
-  approval_id: string; kind: string; summary: string; state: 'open' | 'review_only' | 'edit_requested' | 'unconfirmed'; put_off: boolean;
-  raised_at: string; from?: string; card: string; replaces?: string;
+  approval_id: string; kind: string; summary: string; state: 'open' | 'review_only' | 'edit_requested' | 'unconfirmed' | 'sending'; put_off: boolean;
+  raised_at: string; from?: string; card: string; replaces?: string; sends_at?: string; // sends_at: when a held send goes, in the owner's zone
   // The card's words may carry outside text: its kind is built from a page, a message or a server's answer, or the turn that
   // raised it had read outside text.
   outside_text?: true;
@@ -282,20 +240,10 @@ export type ApproveShownOutcome = Readonly<{ outcome: 'decided'; decision: Appro
   | { outcome: 'off' | 'not_shown_here' | 'changed_since_shown' | 'shown_after_message' }
   | { outcome: 'app_only'; link?: string }
   | { outcome: 'not_waiting'; state: AppApprovalStateV1 | 'not_found' }>;
-// Whether a tool call runs in a turn that has read outside text.
-export const turnReadOutside = (ctx: Readonly<{ toolArgSourceTaint?: unknown }> | undefined): boolean => ctx?.toolArgSourceTaint === 'external';
 // What the model hears when a request the owner asked for ran with no card: the desk's own words for how it ended and, where it
 // can be undone, how the owner undoes it.
 export const ASKED_UNDO = 'The owner can undo it: if they ask, call raise_approval with operation undo and this approval id.';
 export const askedStatus = (outcome: Readonly<{ message: string; undo: boolean }>): string => `${outcome.message}${outcome.undo ? ` ${ASKED_UNDO}` : ''}`;
-// Whether the owner asked for a call in their own words: the turn was started by the owner's own message alone (the host sets
-// ownerMessage only then, never for quotes or forwards), every part of it is their own words (a transcript of a file they sent
-// may be someone else speaking, and a media note describes what someone else made), the turn has read nothing from outside, and
-// nothing it carries from before (the conversation the model reads, recalled notes and messages) may be someone else's words:
-// an email read last turn can't steer an "ok, handle it" now into a send with no card. Whether a call is what the owner
-// asked for is the model's judgment; what code holds to is that nothing an email, page or tool answer said can reach here.
-export const ownerAsked = (ctx: Readonly<{ ownerMessage?: Readonly<{ ownWordsOnly?: boolean }>; runOrigin?: unknown; toolArgSourceTaint?: unknown; carriedOutside?: boolean }> | undefined): boolean =>
-  ctx?.ownerMessage?.ownWordsOnly === true && ctx.runOrigin === 'owner' && !turnReadOutside(ctx) && ctx.carriedOutside !== true;
 // The provenance line of the owner's "Just do it" choice: a turn the owner started with their own message (the host sets
 // ownerMessage only then, never for a forward, a quote, inbound mail, a Brief, a proactive run or a job) may act even after it
 // read outside text. words are the owner's own typed or spoken words in that message, never a quote, a transcript of a file or
@@ -339,8 +287,8 @@ export type ApprovalDesk = Readonly<{
   approveShown(id: string, said: OwnerSaid, trace: string): Promise<ApproveShownOutcome>;
   pending(now: number): readonly ApprovalItem[];
   approvals(now: number, filter?: Readonly<{ state?: AppApprovalStateV1; id?: string }>): Promise<readonly AppApprovalV1[]>;
-  // Settles the granted changes of unknown outcome that are due, as a list read does, for the heartbeat.
-  settleUnknownGrants(): Promise<void>;
+  // Settles the due granted changes of unknown outcome, as a list read does; answers when the next one still ahead is read back.
+  settleUnknownGrants(): Promise<number | null>; releaseHeld(): Promise<number | null>; held(id: string): boolean;
   // Waldo's unexpired cards the owner has not settled, oldest first, with the ones they put off marked.
   waiting(): readonly WaitingApproval[];
   // The conversations where a card the owner can approve in words waits on this surface, as each card was shown (null where the
@@ -424,7 +372,6 @@ const reviewEmail = (p: EmailSendProposal, signed: boolean) =>
 const reviewMessage = (p: MessageSendProposal) => p.content;
 const reviewAgentMail = (p: AgentMailSendProposal, signed: boolean) =>
   [`From: ${p.from.name} <${p.from.address}>`, `To: ${p.to.join(', ')}`, ...(p.cc.length ? [`Cc: ${p.cc.join(', ')}`] : []), `Subject: ${p.subject}`, '', signed ? p.body : p.body_markdown].join('\n');
-const describeAgentMail = (p: AgentMailSendProposal) => `Send email as Waldo from ${p.from.address} to ${p.to.join(', ')}: "${p.subject}"`;
 // The sends whose card is their exact draft: an email from the owner's Gmail, a message, and an email as Waldo. What goes
 // out is checked against the stored payload the card showed, and the console may send them from that review.
 export const DRAFT_SEND_KINDS: readonly string[] = ['email_send', 'message_send', 'agent_mail_send'];
@@ -488,7 +435,7 @@ const expiresAt = (entry: LedgerRow) => {
 // A request closes at expires_at; one with no readable expiry is closed.
 const pastExpiry = (entry: LedgerRow, now: number) => !(expiresAt(entry) > now);
 const undoUntil = (entry: LedgerRow): number | null =>
-  entry.undo_json && entry.decided_at !== null ? (JSON.parse(entry.undo_json) as Undo | PlanUndo).until ?? entry.decided_at + UNDO_WINDOW_MS : null;
+  entry.status === 'held' ? entry.hold_until ?? null : entry.undo_json && entry.decided_at !== null ? (JSON.parse(entry.undo_json) as Undo | PlanUndo).until ?? entry.decided_at + UNDO_WINDOW_MS : null;
 const operationRefOf = (entry: LedgerRow) => (JSON.parse(entry.payload_json) as { operation_ref?: string }).operation_ref ?? `approval:${entry.id}`;
 // The statuses a request can still be decided or edited from, which its expiry closes.
 const EXPIRING: readonly DeskStatus[] = ['card_unconfirmed', 'open', 'review_only', 'changing'];
@@ -792,6 +739,8 @@ export const endCardWaits = (sql: SqlStorage, surface: string): void => {
 
 export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   effects?: OwnerEffectLedger;
+  // The owner asked to change a card before deciding it: their edit is feedback on what Waldo drafted (ONE_LOOP told-today).
+  edited?(approvalId: string, summary: string): void;
   call: TelegramCall;
   owner: number;
   // The owner's effect identity, shared by every surface's desk; aliases are earlier per-surface refs.
@@ -828,7 +777,8 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // Whether the owner has the app, so this desk's cards also show there. An app desk always does.
   appIdentity?: () => boolean;
   appLink?: (approvalId: string) => string;
-  commit?: <T>(work: () => T) => T;
+  commit?: <T>(work: () => T) => T; inbox?: (windowMs?: number) => ApprovalInbox; // the loop inbox a card's states go to, armed by window
+  settleBy?: (at: number) => void; holdMs?: () => number; holdBy?: (at: number) => void; // when a granted change of unknown outcome is next read back, and how long an approved send is held and when it is due, so the object wakes by then
   // Posts the desk's own fixed message to the owner's main chat under a key, once; best effort.
   notice?: (key: string, text: string) => Promise<void>;
   // Clears a messaging card's decision buttons once another surface decided; best effort.
@@ -855,6 +805,8 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // AUTONOMY_OWNER_TURNS: with autonomous() on, a turn the owner started runs their work with no card even after it read outside
   // text, an MCP call, a standing grant and an undoable calendar cancel included (runAsked).
   ownerTurns?: () => boolean;
+  // ONE_LOOP: an owner-asked send whose recipients the owner did not name is refused back to the model instead of carded.
+  bindRecipients?: () => boolean;
   // Whether the owner already knows a party from their own Google account (known-parties.ts): someone they mailed, or a saved
   // contact. Absent, or false on any failure, the party is unknown.
   knownParty?: (address: string, account?: string) => Promise<boolean>;
@@ -863,14 +815,17 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // When the owner's message this turn answers reached Waldo, from its inbox row. A card shown after that, such as one that
   // waited for this very message or one an earlier queued message's turn raised, is not what the message is about.
   ownerMessageAt?: () => number | undefined;
+  // Tells the owner's phone an approval opened in the app, once, when its card first opens there outside an app chat turn
+  // (inside one, the turn's own reply push covers it). Best effort, never awaited by the card.
+  appPush?: (approvalId: string) => Promise<void>;
 }>): ApprovalDesk => {
   sql.exec(`CREATE TABLE IF NOT EXISTS ledger (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT NOT NULL,
     undo_json TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`);
-  for (const column of ['proposal_digest', 'origin_run_ref', 'card_waits_on', 'replaces', 'withdrawn_reason', 'replaced_by', 'grant_json', 'why_json', 'chat_approval_json']) {
+  for (const column of ['proposal_digest', 'origin_run_ref', 'card_waits_on', 'replaces', 'withdrawn_reason', 'replaced_by', 'grant_json', 'why_json', 'chat_approval_json', 'held_on']) {
     if (!sql.exec<{ name: string }>('PRAGMA table_info(ledger)').toArray().some(existing => existing.name === column)) sql.exec(`ALTER TABLE ledger ADD COLUMN ${column} TEXT`);
   }
-  for (const column of ['deferred_at', 'raised_outside', 'withdrawn_outside', 'settle_after', 'settle_tries']) {
+  for (const column of ['deferred_at', 'raised_outside', 'withdrawn_outside', 'settle_after', 'settle_tries', 'hold_until']) {
     if (!sql.exec<{ name: string }>('PRAGMA table_info(ledger)').toArray().some(existing => existing.name === column)) sql.exec(`ALTER TABLE ledger ADD COLUMN ${column} INTEGER`);
   }
   // Rows are never pruned, so every read by status, kind or recency goes through an index rather than a scan and sort.
@@ -893,7 +848,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   const surface = deps.surface ?? 'telegram';
   // Every surface but the app gets the desk's cards and receipts as messages; the app renders them from the ledger.
   const messages = surface !== 'app';
-  const commit = deps.commit ?? (<T>(work: () => T) => work());
+  const commit = deps.commit ?? (<T>(work: () => T) => work()); const holds = sendHold(sql, deps);
   const bindOrigin = (id: string, origin: string | undefined) => {
     if (origin === undefined) return;
     if (!origin || origin.length > 256 || /[\u0000-\u001f]/.test(origin)) throw new Error('invalid approval origin');
@@ -941,12 +896,12 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (p.action === 'move') return `Move ${name}${p.seen_start && p.seen_end ? ` from ${span(p.seen_start, p.seen_end)}` : ''} to ${span(p.start!, p.end!)}${renamed}${where}${tail}`;
     return `Cancel ${name}${where}${tail}`;
   };
-  const row = (id: string) => sql.exec<LedgerRow>('SELECT * FROM ledger WHERE id = ?', id).toArray()[0];
+  const row = (id: string) => sql.exec<LedgerRow>('SELECT * FROM ledger WHERE id = ?', id).toArray()[0]; const announce = (id: string, as?: DeskStatus) => { const entry = deps.inbox && row(id), status = as ?? entry?.status; if (entry && status && approvalFactState(status)) recordApproval(deps.inbox!(approvalArmsNow(status) ? 0 : undefined), { ...entry, status, origin_run_ref: entry.origin_run_ref ?? null, outside: raisedOutside(entry) || OUTSIDE_TEXT_KINDS.includes(entry.kind) }, deps.now()); };
   // A card that waits for the owner's next message is as pending as an open one, so a repeat of its proposal finds it.
   const cardWaits = (entry: LedgerRow) => entry.status === 'card_unconfirmed' && entry.card_waits_on != null;
   // A withdrawn card stays withdrawn: a decision that awaited past its checks while Waldo withdrew it records nothing over it.
   const setStatus = (id: string, status: DeskStatus, undo: Undo | PlanUndo | null = null) =>
-    sql.exec("UPDATE ledger SET status = ?, undo_json = ?, decided_at = ? WHERE id = ? AND status != 'withdrawn'", status, undo ? JSON.stringify(undo) : null, deps.now(), id);
+    { if (sql.exec("UPDATE ledger SET status = ?, undo_json = ?, decided_at = ? WHERE id = ? AND status != 'withdrawn'", status, undo ? JSON.stringify(undo) : null, deps.now(), id).rowsWritten) announce(id); };
   // Closes a withdrawable card and its cards in one write, so no surface can decide it after; answers the messaging cards
   // whose buttons are cleared once the write has landed. Synchronous, for the commit it runs in.
   const closeWithdrawn = (id: string, reason: string, outside: boolean, replacedBy?: string): readonly Readonly<{ surface: string; message_ref: string }>[] | null => {
@@ -1099,6 +1054,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (inApp) shown.push({ surface: 'app', message_ref: runRef ? `run:${runRef}` : `approval:${id}`, approvable: inApp.approvable, in_full: inApp.approvable });
     const thread = deps.conversationRef?.() ?? null;
     if (!shown.length && !waits) throw sendFailure ?? journalFailure ?? new Error('Approval card not confirmed');
+    let openedInApp = false;
     // The card it revises closes in the commit that first shows this one, and only then: until the owner can see the new
     // card, the earlier one stays theirs to decide.
     const replaced = commit(() => {
@@ -1112,6 +1068,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       }
       for (const s of shown) record(s, null);
       const opened = shown.length ? sql.exec("UPDATE ledger SET status = ? WHERE id = ? AND status = 'card_unconfirmed'", shown.some(s => s.approvable) ? 'open' : 'review_only', id).rowsWritten : 0;
+      openedInApp = opened > 0 && inApp !== null;
       if (waits || sentHere) sql.exec('UPDATE ledger SET card_waits_on = ? WHERE id = ?', waits ? surface : null, id);
       if (raise) sql.exec("UPDATE ledger SET deferred_at = NULL WHERE id = ? AND deferred_at IS NOT NULL AND status IN ('open', 'review_only')", id);
       // Only a card the owner can approve somewhere takes the earlier one's place; one too long to approve leaves it open.
@@ -1120,6 +1077,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     });
     if (replaced === 'closed') await clearButtons(id, shown);
     else if (replaced) await afterWithdrawn(entry.replaces!, replaced);
+    if (openedInApp && thread === null) void deps.appPush?.(id).catch(() => undefined);
     return shown;
   };
   // The cards that showed the whole review on this desk's surface, in this thread, and are still live. Only an app turn names
@@ -1178,7 +1136,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     const state = APP_APPROVAL_STATE[entry.status as DeskStatus];
     const actions = state === 'open' ? withDefer(entry, inApp?.approvable === 1 && inApp.retired_at === null && appShowsInFull(entry) ? approveActions(entry) : ['skip'])
       : state === 'review_only' ? withDefer(entry, ['skip'])
-        : state === 'done' && entry.undo_json && entry.decided_at !== null && now <= undoUntil(entry)! ? ['undo'] as const : [];
+        : state === 'sending' || state === 'done' && entry.undo_json && entry.decided_at !== null && now <= undoUntil(entry)! ? ['undo'] as const : [];
     const surfaces = [...new Set(shown.map(p => p.surface).filter(surface => !NOT_SHOWN.has(surface)))];
     return { approval_id: entry.id, kind: entry.kind as AppApprovalV1['kind'], state, review: appReview(entry).text,
       exact: exactFor(entry), payload_digest: `sha256:${await sha256Hex(entry.payload_json)}`, expires_at: expiresAt(entry), actions: [...actions],
@@ -1205,7 +1163,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // ADR-0054 exactly-once: a second approval of the same idempotency key collapses onto the
   // first send instead of double-delivering.
   const keyHolder = (key: string, selfId: string, kind: 'message_send' | 'agent_mail_send' = 'message_send') =>
-    sql.exec<{ id: string; status: string; payload_json: string }>("SELECT id, status, payload_json FROM ledger WHERE kind = ? AND status IN ('done', 'uncertain') AND id != ? AND json_extract(payload_json, '$.idempotency_key') = ? LIMIT 1", kind, selfId, key).toArray()[0];
+    sql.exec<{ id: string; status: string; payload_json: string }>("SELECT id, status, payload_json FROM ledger WHERE kind = ? AND status IN ('done', 'uncertain', 'held') AND id != ? AND json_extract(payload_json, '$.idempotency_key') = ? LIMIT 1", kind, selfId, key).toArray()[0];
   // Once the apply effect is on record the change may have happened, so expiry never closes that request. A plan's blocks
   // are each their own effect.
   const applyOnRecord = (entry: LedgerRow) => {
@@ -1224,7 +1182,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       let closes: boolean;
       try { closes = pastExpiry(entry, now) && !applyOnRecord(entry); }
       catch { deps.log({ trace: entry.id, hop: 'approval_expiry', ms: 0, ok: false, code: 'unreadable' }); continue; }
-      if (closes && sql.exec("UPDATE ledger SET status = 'expired', decided_at = ? WHERE id = ? AND status = ?", now, entry.id, entry.status).rowsWritten > 0) closed += 1;
+      if (closes && sql.exec("UPDATE ledger SET status = 'expired', decided_at = ? WHERE id = ? AND status = ?", now, entry.id, entry.status).rowsWritten > 0) { closed += 1; announce(entry.id); }
     }
     if (closed) deps.log({ trace: 'approvals', hop: 'approvals_sweep', ms: 0, ok: true, code: 'approvals_expired', detail: String(closed) });
   };
@@ -1425,7 +1383,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const undone = await undoPlan({ client, effect, operationRef, undo: JSON.parse(entry.undo_json!) as PlanUndo });
       deps.log({ trace, hop: 'calendar_plan_undo', ms: deps.now() - started, ok: !undone.unknown.length, code: undone.unknown.length ? 'unknown' : undone.kept.length ? 'partial' : 'undone' });
       if (undone.unknown.length) {
-        sql.exec("UPDATE ledger SET status = 'uncertain' WHERE id = ?", id);
+        sql.exec("UPDATE ledger SET status = 'uncertain' WHERE id = ?", id); announce(id);
         return { toast: 'Outcome unknown', message: `I could not confirm the plan was removed: ${blocksNamed(undone.unknown)} may still be on your calendar. Check your calendar and remove any you don't want.` };
       }
       if (!undone.kept.length) { setStatus(id, 'undone'); return { toast: 'Undone', message: `Undone: removed all ${undone.removed.length} blocks of the plan.` }; }
@@ -1446,14 +1404,12 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     return { toast: 'Outcome unknown', message: `Part of the plan failed and I could not confirm it was all removed: ${blocksNamed(outcome.left)} may still be on your calendar. Check your calendar and remove any you don't want; approving again won't redo this.` };
   };
   const GRANT_UNKNOWN: ApprovalDecision = { toast: 'Outcome unknown', message: 'Whether that change under your standing grant landed is still unknown. Nothing was run again; check your calendar.' };
-  // A granted change whose outcome is unknown settles from its effect record and never runs again: a recorded outcome is
-  // applied, one in flight is read back, and an intent that never reached Google is refused rather than resumed, since the
-  // grant's full recheck (the run's origin, the lead) cannot be rebuilt here. The intent carries the quota it was reserved
-  // with, so it is the same intent.
-  // A row left unknown is tried again only after a wait that doubles each time, so a list read never re-reads it on every look.
+  // A granted change whose outcome is unknown settles from its effect record and never runs again: a recorded outcome is applied,
+  // one in flight is read back, and an intent that never reached Google is refused, not resumed, since the grant's full recheck
+  // cannot be rebuilt here. A row left unknown is read back only after a wait that doubles each time, and the object wakes for it.
   const stillUnknown = (entry: LedgerRow, trace: string, code: string): ApprovalDecision => {
-    const tries = entry.settle_tries ?? 0;
-    sql.exec('UPDATE ledger SET settle_tries = ?, settle_after = ? WHERE id = ?', tries + 1, deps.now() + Math.min(SETTLE_RETRY_FIRST_MS * 2 ** tries, SETTLE_RETRY_MAX_MS), entry.id);
+    const tries = entry.settle_tries ?? 0, after = deps.now() + Math.min(SETTLE_RETRY_FIRST_MS * 2 ** tries, SETTLE_RETRY_MAX_MS);
+    sql.exec('UPDATE ledger SET settle_tries = ?, settle_after = ? WHERE id = ?', tries + 1, after, entry.id); deps.settleBy?.(after);
     deps.log({ trace, hop: 'grant_settle', ms: 0, ok: false, code });
     return GRANT_UNKNOWN;
   };
@@ -1487,14 +1443,15 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     }
   };
   // The due rows, the longest waiting first, a few at a time; each outside any transaction, and a failure never stops the rest.
-  const settleUnknownGrants = async () => {
+  const settleUnknownGrants = async (): Promise<number | null> => {
     const due = sql.exec<{ id: string }>("SELECT id FROM ledger WHERE grant_json IS NOT NULL AND status = 'uncertain' AND COALESCE(settle_after, 0) <= ? ORDER BY COALESCE(settle_after, 0), created_at LIMIT 10", deps.now()).toArray();
     for (const { id } of due) await settleGranted(id, id).catch(() => deps.log({ trace: id, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }));
+    return sql.exec<{ at: number | null }>("SELECT MIN(settle_after) AS at FROM ledger WHERE grant_json IS NOT NULL AND status = 'uncertain' AND settle_after > ?", deps.now()).one().at;
   };
   const CHANGED_SINCE_SHOWN: ApprovalDecision = { toast: 'Card changed', message: 'That card changed after you saw it, so nothing was done.' };
   const replayAccepted = (entry: LedgerRow): ApprovalDecision =>
     ({ toast: 'Approved', message: `Approved: ${describeAny(entry)}. It runs in the background, and I'll tell you how it went.` });
-  const decide = async (id: string, action: DeskAction, trace: string, via: ApprovalVia = { surface }, said?: OwnerSaid): Promise<ApprovalDecision> => {
+  const decide = async (id: string, action: DeskAction, trace: string, via: ApprovalVia = { surface }, said?: OwnerSaid, released = false): Promise<ApprovalDecision> => {
     const started = deps.now();
     expireDue(id);
     const entry = row(id);
@@ -1510,10 +1467,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       || entry.kind === 'calendar_plan' && !!deps.effects.get(`${operationRef}:undo:0`)) && !!entry.undo_json);
     // An approved card whose call waits for or runs on the jobs lane answers every later decision with its approval's
     // receipt; the owner hears how it ended when it ends.
-    if (entry?.status === 'running') return replayAccepted(entry);
+    if (entry?.status === 'running') return replayAccepted(entry); if (entry?.status === 'held' && !released) return action !== 'u' ? holds.sending(entry.hold_until ?? null, describeAny(entry)) : holds.undo(id) ? (announce(id), { toast: 'Undone', message: `Undone: nothing was sent. ${describeAny(entry)}.` }) : { toast: 'Already handled.', message: 'Already handled.' };
     if (entry?.status === 'uncertain' && entry.kind !== 'browser_submit' && action === 'a' && !recovering) return { toast: 'Outcome unknown', message: 'The outcome of that approval is unknown. Check the result before retrying; nothing was sent again.' };
     if (entry?.status === 'card_unconfirmed' && entry.card_waits_on != null) return { toast: 'Not out yet', message: `That card has not reached you on ${entry.card_waits_on} yet; it goes out there when you next write. Nothing was done.` };
-    if (!entry || (entry.status !== expected && !((action === 's' || action === 'd') && entry.status === 'review_only') && !recovering)) return { toast: 'Already handled.', message: 'Already handled.' };
+    if (!entry || (entry.status !== expected && !((action === 's' || action === 'd') && entry.status === 'review_only') && !recovering && !released)) return { toast: 'Already handled.', message: 'Already handled.' };
     if ((action === 'a' || action === 'e') && entry.status === 'open' && !presentedTo(entry, via, said)) return notPresented(entry, via, action);
     // In words, every kind runs only as its card showed it; a card changed since is asked about again rather than failed.
     if (action === 'a' && entry.status === 'open' && (said !== undefined || DRAFT_SEND_KINDS.includes(entry.kind)) && !await shownAsStored(entry, via, said)) {
@@ -1522,10 +1479,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       return changedSend(entry);
     }
     if (said !== undefined && action === 'a') sql.exec('UPDATE ledger SET chat_approval_json = ? WHERE id = ?', JSON.stringify({ surface: via.surface, message_ref: said.messageRef, at: deps.now() }), id);
-    const proposal = JSON.parse(entry.payload_json) as Stored;
+    const proposal = JSON.parse(entry.payload_json) as Stored; if (action === 'a' && !released && entry.kind !== 'task_sources' && (applyOnRecord(entry) || !pastExpiry(entry, deps.now()))) announce(id, 'running');
     try {
       let out: ApprovalDecision;
-      if (!applyOnRecord(entry) && action !== 'u' && action !== 's' && pastExpiry(entry, deps.now())) {
+      if (!applyOnRecord(entry) && !released && action !== 'u' && action !== 's' && pastExpiry(entry, deps.now())) {
         setStatus(id, 'expired');
         out = expiredReply(entry);
       } else if (action === 's') {
@@ -1540,6 +1497,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
           : { toast: 'Already handled.', message: 'Already handled.' };
       } else if (action === 'e') {
         setStatus(id, 'changing');
+        deps.edited?.(id, describeAny(entry));
         out = { toast: 'Tell me what to change', message: `What should I change? (${describeAny(entry)})` };
       } else if (entry.kind === 'task_sources') {
         setStatus(id, 'skipped');
@@ -1653,220 +1611,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
         } else {
           out = { toast: "Can't be undone", message: 'A browser submit cannot be undone from here. Nothing was reversed.' };
         }
-      } else if (entry.kind === 'email_send') {
-        const ep = JSON.parse(entry.payload_json) as EmailSendProposal;
-        if (action === 'u') {
-          out = { toast: "Can't be undone", message: 'A sent email cannot be undone. Nothing was reversed.' };
-        } else {
-          const client = await deps.google({id:`approval:${id}:apply`},'mail',ep.account);
-          if (client === null || (ep.account && client.account?.email?.toLowerCase() !== ep.account.toLowerCase())) {
-            out = { toast: 'Google is not connected', message: 'I could not send that because Google is not connected.' };
-          } else if (!await emailIntact(ep)) {
-            setStatus(id, 'failed');
-            out = changedSend(entry);
-          } else {
-            if (!recovering) {
-              const lost = claimOpen(id);
-              if (lost) return lost;
-            }
-            // Sent needs Gmail metadata with SENT, our exact Message-ID and the intended thread. Each step logs a
-            // fixed code, never content, so a send that ends unknown says which check failed.
-            const hop = (name: string, ok: boolean, code: string, from: number) => deps.log({ trace, hop: name, ms: deps.now() - from, ok, code });
-            let sent: Awaited<ReturnType<GoogleClient['sendRaw']>> | undefined;
-            let refused = false;
-            const pause = deps.wait ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-            // The thread the copy must be in: the proposal's, or else the one the send returned.
-            const intendedThread = () => ep.thread_id ?? sent?.thread_id;
-            const check = async (name: 'email_verify' | 'email_reconcile'): Promise<Readonly<{ code: string; landed?: SentEvidence }>> => {
-              const from = deps.now();
-              try {
-                const landed = await client.findSentByMessageId(ep.message_id, ep.thread_id, sent?.message_id);
-                const code = sentCheck(landed, ep.message_id, intendedThread(), sent?.message_id);
-                const proven = code === 'verified' || code === 'rfc822_rewritten';
-                hop(name, proven, code, from);
-                return proven ? { code, landed: landed as SentEvidence } : { code };
-              } catch { hop(name, false, 'unreadable', from); return { code: 'unreadable' }; }
-            };
-            const readback = async (name: 'email_verify' | 'email_reconcile') => (await check(name)).landed ?? null;
-            // Gmail search can trail a send by seconds, so a miss is searched twice more before it stays unknown.
-            // A copy that was found but failed a check is not searched again.
-            const searched = async () => {
-              for (let attempt = 0; ; attempt++) {
-                const result = await check('email_verify');
-                if (result.code !== 'not_found' || attempt === SENT_RESEARCHES) return result;
-                await pause(SENT_RESEARCH_GAP_MS);
-              }
-            };
-            // After a miss, whether the sent copy carries our Message-ID tells a slow search from a rewritten header.
-            const diagnose = async (): Promise<string | undefined> => {
-              const from = deps.now();
-              let code = 'unavailable';
-              let header: string | undefined;
-              if (sent?.thread_id && client.threadPage) {
-                try {
-                  code = 'not_in_thread';
-                  let cursor: string | undefined;
-                  for (let page = 0; page < 5; page++) {
-                    const read = await client.threadPage(sent.thread_id, 20, cursor);
-                    const copy = read.messages.find(message => message.id === sent!.message_id);
-                    if (copy) { code = copy.message_id === ep.message_id ? 'header_matches' : copy.message_id ? 'header_differs' : 'header_absent'; header = code === 'header_differs' ? copy.message_id : undefined; break; }
-                    if (!read.cursor) break;
-                    cursor = read.cursor;
-                  }
-                } catch { code = 'unreadable'; }
-              }
-              hop('email_diagnose', false, code, from);
-              return header;
-            };
-            // Gmail can rewrite the Message-ID of an API send, so a search by ours never finds it. The header Gmail
-            // gave the copy the send returned is searched strictly instead: SENT, that exact header, the intended
-            // thread and the same Gmail id. A lost response has no id, so it never gets here and stays unknown.
-            const rewritten = async (header: string): Promise<SentEvidence | null> => {
-              for (let attempt = 0; ; attempt++) {
-                const from = deps.now();
-                let code: string;
-                let landed: unknown;
-                try { landed = await client.findSentByMessageId(header, ep.thread_id); code = sentCheck(landed, header, intendedThread(), sent!.message_id); }
-                catch { code = 'unreadable'; }
-                hop('email_verify', code === 'verified', code === 'verified' ? 'rfc822_rewritten' : code, from);
-                if (code === 'verified') return landed as SentEvidence;
-                if (code !== 'not_found' || attempt === 1) return null;
-                await pause(SENT_RESEARCH_GAP_MS);
-              }
-            };
-            hop('email_thread', true, ep.thread_id ? 'thread_set' : 'no_thread', deps.now());
-            try {
-              await effect(`${operationRef}:apply`, 'send_email', ep, async () => {
-                const from = deps.now();
-                try { sent = await client.sendRaw(ep.raw, ep.thread_id); }
-                catch (error) { refused = sendRefused(error); hop('email_send', false, refused ? 'refused' : 'unknown', from); throw error; }
-                hop('email_send', true, 'sent', from);
-                // A search that also filters by the intended thread misses a copy Gmail filed in another thread.
-                if (ep.thread_id) hop('email_thread_match', sent.thread_id === ep.thread_id, sent.thread_id === ep.thread_id ? 'same_thread' : 'other_thread', from);
-                const { code, landed } = await searched();
-                const header = !landed && code === 'not_found' ? await diagnose() : undefined;
-                const proof = landed ?? (header ? await rewritten(header) : null);
-                if (!proof) throw new EffectUnknownError();
-                return { provider_id: proof.message_id, result: proof };
-              }, async () => {
-                const landed = await readback('email_reconcile');
-                return landed ? { status: 'done', receipt: { provider_id: landed.message_id, result: landed } } : refused ? { status: 'not_applied' } : { status: 'unknown' };
-              });
-              setStatus(id, 'done');
-              out = { toast: 'Sent', message: `Sent: ${describeEmail(ep)}. This one can't be undone.` };
-            } catch (error) {
-              if (!deps.effects && !(error instanceof ProxyIntentError) && await readback('email_reconcile')) {
-                setStatus(id, 'done');
-                return { toast: 'Sent', message: `Sent: ${describeEmail(ep)}. Gmail confirmed it after a hiccup; it went out exactly once.` };
-              }
-              if (error instanceof EffectNotAppliedError || (!deps.effects && refused)) {
-                setStatus(id, 'failed');
-                out = { toast: 'Not sent', message: `Gmail refused that send, so nothing went out: ${describeEmail(ep)}. Ask me again; if it keeps failing, reconnect Google.` };
-              } else {
-                setStatus(id, 'uncertain');
-                out = { toast: 'Outcome unknown', message: 'The send outcome is unknown. Check Gmail before retrying; nothing was sent again.' };
-              }
-            }
-          }
-        }
-      } else if (entry.kind === 'message_send') {
-        const mp = JSON.parse(entry.payload_json) as MessageSendProposal;
-        if (action === 'u') {
-          out = { toast: "Can't be undone", message: 'A sent message cannot be undone. Nothing was reversed.' };
-        } else if (!deps.sendMessage) {
-          out = { toast: 'Messaging is not set up', message: 'I could not send that because messaging is not set up on this Waldo yet.' };
-        } else if (deps.canSendMessage?.(mp.channel) === false) {
-          out = { toast: 'Channel not connected', message: `I could not send that because ${mp.channel} is not connected to this Waldo. Nothing was sent.` };
-        } else if (!recovering && (() => { const holder = keyHolder(mp.idempotency_key, id); if (!holder) return false; const held = JSON.parse(holder.payload_json) as MessageSendProposal; return held.channel !== mp.channel || held.content !== mp.content ? 'conflict' : holder.status; })()) {
-          const holder = keyHolder(mp.idempotency_key, id)!;
-          const held = JSON.parse(holder.payload_json) as MessageSendProposal;
-          if (held.channel !== mp.channel || held.content !== mp.content) {
-            setStatus(id, 'failed');
-            out = { toast: 'Key already used', message: 'A different message already used this send key, so nothing was sent. Ask me again and I will prepare a fresh one.' };
-          } else {
-            setStatus(id, holder.status === 'done' ? 'done' : 'skipped');
-            out = holder.status === 'done'
-              ? { toast: 'Already sent', message: `That exact message already went out once, so nothing was sent twice: ${describeMessage(mp)}` }
-              : { toast: 'Already handled.', message: 'That message is already being sent or its outcome is unknown. Nothing was sent again.' };
-          }
-        } else {
-          if (!recovering) {
-            const lost = claimOpen(id);
-            if (lost) return lost;
-          }
-          try {
-            await effect(`${operationRef}:apply`, 'send_message', mp, async () => { const sent = await deps.sendMessage!(mp); if (deps.effects && !sent?.provider_id) throw new EffectUnknownError(); return { provider_id: sent?.provider_id ?? mp.idempotency_key, result: null }; }, async () => ({ status: 'unknown' }));
-            setStatus(id, 'done');
-            out = { toast: 'Sent', message: `Sent: ${describeMessage(mp)} This one can't be undone.` };
-          } catch (error) {
-            deps.log({ trace, hop: 'message_effect_unknown', ms: 0, ok: false, error: String(error) });
-            setStatus(id, 'uncertain');
-            out = { toast: 'Outcome unknown', message: 'The message outcome is unknown. Check the channel before retrying; nothing was sent again.' };
-          }
-        }
-      } else if (entry.kind === 'agent_mail_send') {
-        const ap = JSON.parse(entry.payload_json) as AgentMailSendProposal;
-        // A fixed code only: the provider's message, the addresses, the words and the provider id never reach a log.
-        const hop = (code: string, ok = false) => deps.log({ trace, hop: 'agent_mail_send', ms: deps.now() - started, ok, code });
-        const holder = action === 'a' && !recovering ? keyHolder(ap.idempotency_key, id, 'agent_mail_send') : undefined;
-        // An earlier approval of this card may have sent it, so nothing found now turns it into "not sent".
-        const unknownStill: ApprovalDecision = { toast: 'Outcome unknown', message: "The send outcome is unknown, and the mail service can't be asked afterwards. Check with the recipients before sending it again; nothing was sent again." };
-        if (action === 'u') {
-          out = { toast: "Can't be undone", message: 'A sent email cannot be undone. Nothing was reversed.' };
-        } else if (!deps.agentMail) {
-          out = recovering ? unknownStill : { toast: 'Not set up', message: 'Sending as Waldo is not set up on this Waldo yet, so nothing was sent.' };
-        } else if (holder) {
-          if ((JSON.parse(holder.payload_json) as AgentMailSendProposal).parts_digest !== ap.parts_digest) {
-            setStatus(id, 'failed');
-            out = { toast: 'Key already used', message: 'A different email already used this send key, so nothing was sent. Ask me again and I will prepare a fresh one.' };
-          } else {
-            setStatus(id, holder.status === 'done' ? 'done' : 'skipped');
-            out = holder.status === 'done'
-              ? { toast: 'Already sent', message: `That exact email already went out once, so nothing was sent twice: ${describeAgentMail(ap)}` }
-              : { toast: 'Already handled.', message: 'That email is already being sent or its outcome is unknown. Nothing was sent again.' };
-          }
-        } else {
-          const parts = await deps.agentMail.intact(ap).catch(() => null);
-          if (!parts) {
-            hop('changed');
-            if (recovering) out = unknownStill;
-            else { setStatus(id, 'failed'); out = changedSend(entry); }
-          } else {
-            if (!recovering) {
-              const lost = claimOpen(id);
-              if (lost) return lost;
-            }
-            const agentMail = deps.agentMail;
-            let code: AgentMailSendCode | 'other' = 'other', refused = false;
-            try {
-              const receipt = await effect(`${operationRef}:apply`, 'send_agent_mail', ap, async () => {
-                let sent: { messageId: string };
-                try { sent = await agentMail.send(parts); }
-                catch (error) {
-                  code = agentMailSendCode(error);
-                  refused = agentMailRefusal(code) !== null;
-                  throw refused ? new EffectNotAppliedError() : new EffectUnknownError();
-                }
-                if (typeof sent?.messageId !== 'string' || !sent.messageId) throw new EffectUnknownError();
-                return { provider_id: sent.messageId, result: null };
-              }, async () => ({ status: refused ? 'not_applied' : 'unknown' }));
-              setStatus(id, 'done');
-              hop('sent', true);
-              try { agentMail.sent(receipt.provider_id, ap); } catch { hop('thread_unrecorded'); }
-              out = { toast: 'Sent', message: `Sent: ${describeAgentMail(ap)}. This one can't be undone.` };
-            } catch (error) {
-              hop(code);
-              if (error instanceof EffectNotAppliedError) {
-                const why = agentMailRefusal(code);
-                setStatus(id, 'failed');
-                out = { toast: 'Not sent', message: `Not sent: ${why ? AGENT_MAIL_REFUSED[why] : 'the mail service refused it'}, so nothing went out: ${describeAgentMail(ap)}.` };
-              } else {
-                setStatus(id, 'uncertain');
-                out = unknownStill;
-              }
-            }
-          }
-        }
+      } else if (entry.kind === 'email_send' || entry.kind === 'message_send' || entry.kind === 'agent_mail_send') {
+        const sent = await sendApproved({ id, entry, action, recovering, operationRef, trace, started, deps, effect, keyHolder, changedSend, describeEmail, describeMessage, ...(released ? { setStatus: (sid, status) => { if (row(sid)?.status !== 'undone') setStatus(sid, status); }, claim: sid => holds.claim(sid) ? null : noLongerOpen(sid) } : { setStatus, claim: sid => { const held = holds.hold(sid, surface, describeAny(entry)); return held === null ? claimOpen(sid) : held === 'lost' ? noLongerOpen(sid) : held; } }) });
+        if ('early' in sent) return sent.early;
+        out = sent;
       } else if (entry.kind === 'tainted_action') {
         const tp = JSON.parse(entry.payload_json) as TaintedActionProposal;
         if (action === 'u') {
@@ -2045,7 +1793,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   const earlierUnknown = (entry: LedgerRow): boolean => {
     const p = JSON.parse(entry.payload_json) as { earlier_unknown_at?: string; channel?: string; content?: string };
     if (p.earlier_unknown_at) return true;
-    const unknown = "status IN ('uncertain', 'running') AND id != ?";
+    const unknown = "status IN ('uncertain', 'running', 'held') AND id != ?";
     if (entry.kind === 'message_send') return sql.exec(`SELECT 1 FROM ledger WHERE kind = 'message_send' AND ${unknown} AND json_extract(payload_json, '$.channel') = ? AND json_extract(payload_json, '$.content') = ? LIMIT 1`, entry.id, p.channel ?? null, p.content ?? null).toArray().length > 0;
     if (entry.kind === 'agent_mail_send') return sql.exec(`SELECT 1 FROM ledger WHERE kind = 'agent_mail_send' AND ${unknown} AND proposal_digest = ? LIMIT 1`, entry.id, entry.proposal_digest ?? null).toArray().length > 0;
     return false;
@@ -2111,8 +1859,28 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (wide && how.ownerTurn && entry.kind !== 'standing_grant' && await partiesKnown(entry, how.ownerTurn, reach)) return 'owner';
     return null;
   };
+  // The recipients an owner-asked send is bound to: every party is an address in the owner's own words, one Waldo reached on the
+  // owner's say before, or one in their contacts. Any other is refused, whatever the turn read since and however the draft was
+  // edited; a proactive send (no owner turn) keeps its card, where the owner sees who it reaches.
+  const BOUND_KINDS: readonly string[] = ['email_send', 'agent_mail_send'];
+  const refuseUnnamed = async (entry: LedgerRow, how: AskedOptions): Promise<void> => {
+    if (deps.bindRecipients?.() !== true || !BOUND_KINDS.includes(entry.kind) || !(how.asked || how.ownerTurn)) return;
+    const turn = how.ownerTurn ?? { words: '' };
+    const named = new Set((turn.words.toLowerCase().match(/[^\s<>(),;:"'[\]]+@[^\s<>(),;:"'[\]]+/g) ?? []).map(token => token.replace(/[.!?]+$/, '')));
+    const account = (JSON.parse(entry.payload_json) as { account?: string }).account;
+    const unnamed: string[] = [];
+    for (const address of partiesOf(entry)) {
+      if (named.has(address) || reachedBefore(address)) continue;
+      if (address !== '' && await knownInGoogle(turn, address, account)) continue;
+      unnamed.push(address || '(no address)');
+    }
+    if (!unnamed.length) return;
+    closeWithdrawn(entry.id, 'recipient_not_named', false);
+    throw new RecipientNotNamedError(unnamed);
+  };
   const runAsked = async (id: string, how: AskedOptions, reach?: McpReach): Promise<boolean> => {
     const entry = row(id);
+    if (entry) await refuseUnnamed(entry, how);
     const rule = entry ? await askedRule(entry, how, reach) : null;
     if (!entry || !rule) return false;
     const p = JSON.parse(entry.payload_json) as Stored;
@@ -2138,7 +1906,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     // A run that ended before it acted (an account not connected, a channel not set up) leaves no card behind: the owner never
     // saw one, so it is settled as not done here rather than left open for another surface to approve.
     commit(() => {
-      sql.exec("UPDATE ledger SET status = 'failed', decided_at = ? WHERE id = ? AND status = 'open'", deps.now(), id);
+      sql.exec("UPDATE ledger SET status = 'failed', decided_at = ? WHERE id = ? AND status = 'open'", deps.now(), id); announce(id);
       sql.exec("UPDATE approval_presentations SET retired_at = ? WHERE approval_id = ? AND surface = 'asked' AND retired_at IS NULL", deps.now(), id);
     });
     askedOutcomes.set(id, decision);
@@ -2147,9 +1915,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   };
   const raising = new Set<string>();
   const waitingRow = (entry: LedgerRow) => PROPOSAL_KINDS.includes(entry.kind) && entry.id.startsWith('p') && (entry.status === 'open' || entry.status === 'review_only');
-  // A done change that can be undone gets the same Undo as a tapped one; iMessage shows no buttons.
+  // A done change that can be undone, or a held send, gets the same Undo as a tapped one; iMessage shows no buttons.
   const undoButton = (id: string, out: ApprovalDecision): [string, string][] | undefined =>
-    !NUMBERED.has(surface) && out.toast === 'Done' && out.message.includes('Undo is available') ? [['Undo', `u:${id}`]] : undefined;
+    !NUMBERED.has(surface) && (out.toast === 'Done' && out.message.includes('Undo is available') || out.toast === 'Sending') ? [['Undo', `u:${id}`]] : undefined;
   return {
     decide: (id, action, trace, via) => decideOnce(id, action, trace, via),
     async approveShown(id, said, trace) {
@@ -2190,7 +1958,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       return tp.args_digest === argsDigest && await sha256Hex(stableJson(tp.args)) === argsDigest;
     },
     settleReplay(id, status) {
-      return sql.exec("UPDATE ledger SET status = ?, decided_at = ? WHERE id = ? AND status = 'running'", status, deps.now(), id).rowsWritten > 0;
+      const moved = sql.exec("UPDATE ledger SET status = ?, decided_at = ? WHERE id = ? AND status = 'running'", status, deps.now(), id).rowsWritten > 0; if (moved) announce(id); return moved;
     },
     wordsAwaited() {
       expireDue();
@@ -2213,13 +1981,13 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     },
     waiting() {
       expireDue();
-      return sql.exec<LedgerRow>(`SELECT * FROM ledger WHERE ${WITHDRAWABLE_SQL} ORDER BY created_at, id`).toArray()
+      return sql.exec<LedgerRow>(`SELECT * FROM ledger WHERE (${WITHDRAWABLE_SQL} OR status = 'held') ORDER BY created_at, id`).toArray()
         .filter(entry => PROPOSAL_KINDS.includes(entry.kind) && entry.id.startsWith('p'))
         .map(entry => {
           let card: string;
           try { card = reviewText(entry, false); } catch { card = summaryOf(entry); }
           return { approval_id: entry.id, kind: entry.kind, summary: summaryOf(entry), state: APP_APPROVAL_STATE[entry.status as DeskStatus] as WaitingApproval['state'],
-            put_off: entry.deferred_at != null, raised_at: when(new Date(entry.created_at).toISOString()), ...senderOf(entry), card, ...(entry.replaces ? { replaces: entry.replaces } : {}),
+            put_off: entry.deferred_at != null, raised_at: when(new Date(entry.created_at).toISOString()), ...senderOf(entry), card, ...(entry.replaces ? { replaces: entry.replaces } : {}), ...(entry.status === 'held' && entry.hold_until != null ? { sends_at: when(new Date(entry.hold_until).toISOString()) } : {}),
             ...(raisedOutside(entry) || OUTSIDE_TEXT_KINDS.includes(entry.kind) ? { outside_text: true as const } : {}) };
         });
     },
@@ -2591,7 +2359,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const chatApprovable = !!entry && shownInFullHere(entry).length > 0;
       return { here: on(surface), hereApprovable: on(surface, true), app: on('app'), appApprovable: on('app', true), ...(waitsHere ? { waitsHere } : {}), ...(handsToApp ? { handsToApp } : {}), ...(numbered ? { numbered } : {}), ...(hereInFull ? { hereInFull } : {}), ...(chatApprovable ? { chatApprovable } : {}) };
     },
-    settleUnknownGrants,
+    settleUnknownGrants, held: id => row(id)?.status === 'held', async releaseHeld() { for (const id of holds.due(surface)) { const out = await decide(id, 'a', `hold:${id}`, { surface }, undefined, true).catch(error => (deps.log({ trace: id, hop: 'send_hold_release', ms: 0, ok: false, error: String(error) }), null)); const closed = holds.close(id); if (closed) announce(id); if (out && messages && (closed || row(id)?.status !== 'undone')) await Promise.resolve(say(out.message)).catch(() => {}); } return holds.next(); },
     async approvals(now, filter = {}) {
       expireDue();
       const statuses = filter.state ? (Object.keys(APP_APPROVAL_STATE) as DeskStatus[]).filter(status => APP_APPROVAL_STATE[status] === filter.state) : null;

@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
-import { gmailPushBook } from '../src/channels/gmail-push';
+import { gmailWatchesBook } from '../src/channels/gmail-watches';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
@@ -12,7 +12,8 @@ import { ensureSchema } from '../src/tracer/schema';
 const MAIL = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.compose'];
 const OWNER_ID = '6c2e9b14-3a7d-4f05-9e81-2b4c6d8f0a13';
 const BASE = 'https://directory.fixture.invalid';
-const FACT = 'New emails are not pushed to Waldo';
+// The host fact's own opening, from watchStatusLine: the test finds the fact by it, never by its wording.
+const FACT = 'Google push status, from the host:';
 // The paragraph of the turn context that carries the watch fact. The model is told which accounts the owner connected, by
 // address; the fact itself names no address it has no need of.
 const factIn = (told: string) => told.split('\n\n').find(part => part.includes(FACT)) ?? '';
@@ -54,7 +55,7 @@ it('an owner turn carries the host fact while the Gmail watch is not running, an
     state.storage.kv.put('app_subject', String(appSubjectFor(name)));
     await state.storage.put('origin', 'https://fixture.invalid');
     await state.storage.put('google:accounts', [{ id: 'conn-1', email: 'owner@example.test', scopes: MAIL }]);
-    gmailPushBook(state.storage.kv).fail(Date.now());
+    gmailWatchesBook(state.storage.kv).fail('conn-1', Date.now());
     const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
     const turn = async (id: string) => {
       const sent = await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main/messages', { method: 'POST', headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' }, body: JSON.stringify({ client_message_id: id, text: ASKED }) }));
@@ -74,16 +75,17 @@ it('an owner turn carries the host fact while the Gmail watch is not running, an
     try {
       for (const told of await turn('client-watch-missed')) {
         expect(told.split(FACT).length - 1, 'the fact appears once').toBe(1);
-        expect(factIn(told)).not.toContain('owner@example.test');
+        expect(factIn(told), 'each account not watched is named').toContain('"owner@example.test"');
       }
-      // An older account first in the list keeps the mail route: the fact names it, since reconnecting another would not help.
+      // An account held the older way cannot be watched: the fact names it and no account that is watched.
       await state.storage.put('google:accounts', [{ id: 'local:old@example.test', email: 'old@example.test', refresh_token: 'synthetic-offline-only', scopes: MAIL }, { id: 'conn-1', email: 'owner@example.test', scopes: MAIL }]);
-      gmailPushBook(state.storage.kv).fail(Date.now(), 'local_rail');
+      gmailWatchesBook(state.storage.kv).record('conn-1', { historyId: '555', expiration: Date.now() + 7 * 86_400_000 }, Date.now());
+      gmailWatchesBook(state.storage.kv).fail('local:old@example.test', Date.now(), 'local_rail');
       for (const told of await turn('client-watch-older')) {
-        expect(factIn(told)).toContain('the mail account "old@example.test" is connected the older way');
+        expect(factIn(told)).toContain('"old@example.test"');
         expect(factIn(told)).not.toContain('owner@example.test');
       }
-      gmailPushBook(state.storage.kv).record({ historyId: '555', expiration: Date.now() + 7 * 86_400_000 }, 'conn-1', Date.now());
+      gmailWatchesBook(state.storage.kv).forget('local:old@example.test');
       for (const told of await turn('client-watch-running')) expect(told).not.toContain(FACT);
     } finally { await state.storage.deleteAlarm(); }
   });

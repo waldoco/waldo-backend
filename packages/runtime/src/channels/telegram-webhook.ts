@@ -25,8 +25,9 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   LANGFUSE_CAPTURE_TEXT?: string;
   // 'on' sends per-day spend to waldo.cost_ledger_daily after each turn; anything else keeps it off.
   WALDO_COST_LEDGER_SYNC?: string;
-  // An invited owner's monthly spend ceiling in USD (llm/cost-ledger.ts ownerCeilingUsd); unset or invalid reads as 25.
-  OWNER_SPEND_CEILING_USD?: string;
+  // Comma-separated directory owner ids the monthly hard stop never holds (llm/cost-ledger.ts spendUnlimited). Set as a secret
+  // per environment, never in wrangler.jsonc; a list with any entry that is not a UUID exempts nobody.
+  SPEND_UNLIMITED_OWNERS?: string;
   // 'on' turns conversation compaction on for the app chat; anything else keeps the plain window.
   WALDO_COMPACTION?: string;
   // '1' cuts chat history in steps and holds the start between cuts, so the provider's cache keeps the leading history.
@@ -79,6 +80,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // '1' has the health producer write today's Form curve, measured and then projected, on today's derived row, for the app's
   // calendar day; anything else writes none.
   HEALTH_FORM_CURVE?: string;
+  // With HEALTH_PROVISIONAL_SCORES, the stored row's Form is form.v11 (owner ruling 17). Off unless "1".
+  HEALTH_FORM_V11?: string;
   // '1' has the health decision reason from the reviewed health protocols (skills/health-protocols), read through the
   // owner's next day, in the chat role. Anything else keeps the decision as it was.
   HEALTH_ACTIONS?: string;
@@ -97,7 +100,7 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   HEALTH_PASSIVE_LOAD?: string;
   HEALTH_STRESS_CURVE?: string;
   // "1" lets the night's RMSSD from Waldo's own watch app count toward Recovery, like any other Health Connect reading;
-  // anything else leaves those readings out of every score. Apply migration 20261123100000 before this Worker deploys: without
+  // anything else leaves those readings out of every score. Apply migration 20261201120000 before this Worker deploys: without
   // it the read marks nothing and the off switch leaves nothing out.
   HEALTH_WEAR_HRV?: string;
   HEALTH_COACHING?: string;
@@ -129,30 +132,16 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" lets a typed /stop on iMessage stop the running turn, the messages waiting ahead of it and the owner's background work.
   // Off, it runs as any message does.
   IMESSAGE_STOP?: string;
-  // "1" lets a night that just ended, from an app upload or a WHOOP sync, give a Brief still to come one model turn: send it now,
-  // earlier, or keep it, never later. WAKE_BRIEF_FRESH_MIN (default 180) is how fresh the night's end must be;
-  // WAKE_BRIEF_TURNS_PER_DAY (default 3) caps the turns. Off unless "1".
+  // "1" notes a night that just ended, from an app upload or a WHOOP sync, when its end is fresher than WAKE_BRIEF_FRESH_MIN
+  // (default 180). Off unless "1".
   WAKE_BRIEF?: string;
   WAKE_BRIEF_FRESH_MIN?: string;
-  WAKE_BRIEF_TURNS_PER_DAY?: string;
   // WORKOUT_WAKE: an upload with a workout that just ended wakes the health trigger once that day, which may propose one change
   // to the rest of the day around recovery, or none. Off unless "1"; the owner's health proposals preference still governs it.
   WORKOUT_WAKE?: string;
-  // "1" has the morning Brief end with the rest of the day laid out in time blocks after its paragraph. Off unless "1".
-  BRIEF_DAY_PLAN?: string;
-  // "1" offers propose_calendar_plan to owner turns and the planning Brief: a day plan's new blocks on one card, added in one
+  // "1" offers propose_calendar_plan to owner turns: a day plan's new blocks on one card, added in one
   // tap (approvals revision 9). Off unless "1"; a card already raised stays decidable with it off.
   CALENDAR_PLAN?: string;
-  // "1" keeps a nightly capacity note in memory (how much real work the owner sustains, and when they think best) and has the
-  // Brief and the Close plan deep work and a weekly reset from it. Off unless "1".
-  CAPACITY_PLAN?: string;
-  // "1" has the Close name tomorrow's best hours for focus and put what would protect them on approval cards. Off unless "1".
-  TOMORROW_TODAY?: string;
-  // "1" has the planning Brief, with CAPACITY_PLAN on, move what can give on an overloaded day to a lighter day this week, on its one card. Off unless "1".
-  CAPACITY_BUDGET?: string;
-  // "1" gives owner turns the behavior prompt's version 2: writing guidance per medium (chat, mail, documents) and how to
-  // stay ahead of the owner's day. Off unless "1".
-  WALDO_PROMPT_V2?: string;
   // "1": the progress watchdog checks running background jobs in the owner's alarm pass and its console read reports enabled.
   WALDO_WATCHDOG?: string;
   AUTONOMY_OWN_CALENDAR?: string;
@@ -186,6 +175,9 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" serves /app/v1/device/calendar (the owner's phone-calendar consent and each phone's latest snapshot), hands the
   // changes between snapshots to the update judge, and offers query_phone_calendar. Off unless "1".
   DEVICE_CALENDAR?: string;
+  // "1" serves the device signals (power, app-open, sleep plan) and gives get_device_context the phones' sleep plans. Off unless "1".
+  DEVICE_SIGNALS?: string;
+  UNDO_SEND_HOLD_MS?: string;
   // "1" gives the Brief, the update triage and the intervention look the coverage facts (connected calendars and when each was
   // read, whether the phone calendar is shared, events per weekday over two weeks) and the judgment of whether that is the
   // owner's whole day. Off unless "1".
@@ -198,10 +190,16 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // to look after them (offer to move one a meeting lands on, offer to cancel one no longer needed, leave one the owner
   // changed alone), lets the Close sometimes ask how a block went, and feeds the blocks' and offers' outcomes to the nightly
   // capacity note. Off unless "1".
-  BLOCK_LIFECYCLE?: string;
   // "1" with DEVICE_PLACE "1": a place upload that says the phone just arrived home or at the gym (places the owner named on the
   // phone) brings Waldo's next look forward, as a move to another city does. Off unless "1".
   ARRIVAL_LOOK?: string;
+  // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
+  // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
+  // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
+  ONE_LOOP?: string;
+  // MEMORY_FILES: runs see Waldo's memory files (memory/memory-files-context) in place of the pinned profile and facts blocks
+  // and Waldo's notes page, and the brain gets memory_files; absent or anything but "1", as before. A migration switch.
+  MEMORY_FILES?: string;
   // "1" with DEVICE_PLACE "1" and the four WeatherKit secrets set offers get_weather: today's and tomorrow's weather where the
   // owner's phones last were, from WeatherKit asked with the cell's centre only. Off unless "1".
   DEVICE_WEATHER?: string;
@@ -272,6 +270,10 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // composed context and the last few rows of the owner's exchange instead of the chat replay, under one tool menu and a
   // 1-hour cached head shared by every scheduled job kind (channels/owner-turn.ts).
   WALDO_LEAN_SCHEDULED?: string;
+  // "1": a run Waldo starts (a day card, a check-back, a sweep, an intervention) may leave itself a bounded follow-up with a
+  // note to its future self, which wakes a later check-back and grants nothing (channels/loops.ts).
+  MODEL_SET_WAKES?: string;
+  UNDOABLE_INWARD?: string;
   // "1": the owner's WhatsApp turns read and write the owner's own chain, the one their app chat uses (conversation/one-timeline.ts).
   WALDO_ONE_TIMELINE?: string;
   // "1": the owner's own reply takes a light step that answers quick chat or hands the turn to the strong role, and every task
@@ -305,8 +307,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   DRIVE_READS?: string;
   // "1" with Workers AI bound adds the meaning leg to memory recall; anything else keeps recall to words.
   MEMORY_SEMANTIC_RECALL?: string;
-  // "1" shows the model the memory it chose (pins, what is new since the nightly review, recall stubs) instead of the newest facts.
-  MEMORY_SELECTION?: string;
   AI?: EmbeddingRunner;
   // "1" offers the in-app terms and privacy notice; anything else holds them back, until the owner approves their copy.
   APP_AGREEMENTS?: string;
@@ -315,71 +315,42 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" starts the owner look-up as a background job once the owner's yes and their name are both in (onboarding/lookup.ts);
   // anything else leaves the look-up to the owner's own turns. It also needs OWNER_LOOKUP.
   ONBOARDING_LOOKUP?: string;
-  // "1" runs the second welcome build: sources in order over the constellation so far, look-up findings as Waldo's read, and
-  // late sources read once; anything else keeps the first build.
-  WELCOME_V2?: string;
   // "1" gives every owner turn the owner profile view (memory/owner-profile.ts) in place of the pinned blocks; anything else keeps them.
   OWNER_PROFILE?: string;
   MEMORY_NIGHTLY_SOURCE_UPDATES?: string;
-  // "1" with MEMORY_NIGHTLY_SOURCE_UPDATES also "1": mail and calendar changes reach memory the same day (memory/consolidator.ts).
-  MEMORY_DAYTIME_CONSOLIDATOR?: string;
+  // "1": the nightly pass reads what Waldo did on its own initiative and what became of it, and every turn reads what it learned (memory/outcomes.ts).
+  MEMORY_OUTCOME_LEARNING?: string;
+  // "1" with MEMORY_OUTCOME_LEARNING: that pass also reads the owner's Recovery and Form zone words around each of Waldo's own outcomes.
+  MEMORY_BODY_PATTERNS?: string;
   MEMORY_VALIDITY?: string;
-  // "1": an owner turn also recalls notes learned from mail and calendar, shown as not the owner's words; a turn that recalls one is marked as carrying outside content (memory/claims.ts withOutsideNotes).
-  MEMORY_OUTSIDE_NOTES?: string;
+  // "1": the nightly pass may merge and rewrite notes (memory/claims.ts withOutsideNotes). Every store recalls notes learned from mail and calendar, labelled.
   MEMORY_CLAIM_CONTROLS?: string;
   MEMORY_USED_SHOWN?: string;
   // Opt-in only after mixed-inbox privacy and live usefulness acceptance.
   MAIL_SOURCE_FOLLOWUPS?: string;
-  // Calendar-only prep remains off until controlled owner-path acceptance.
-  CALENDAR_GROUNDED_PREP?: string;
-  // '1' lets a prep note's app push name the meeting and its start; anything else sends the fixed line.
-  PREP_PUSH_NAMES?: string;
   // '1' turns on the day state: the update sweep keeps what each event was, reads two weeks ahead, and its apply turn may
   // revise a delivered day card or push. Anything else keeps the update card as it was.
   WALDO_DAY_STATE?: string;
-  // '1' (with the day state) reads exact Google deltas from history ids and sync tokens across every calendar the owner reads,
-  // watches each, and triages each batch: act, tell, brief or silent. Anything else keeps the update sweep as it was.
-  GOOGLE_REALTIME_TRIAGE?: string;
-  // '1' (with GOOGLE_REALTIME_TRIAGE) keeps a batch held while Waldo could not reach the owner on its update row, and judges it
-  // again, once, at the first sweep that may speak. Anything else leaves it for the next day card, as before.
-  HELD_RAISE?: string;
   // '1' puts every unasked message (triage's act and tell, health proposals) under one set of owner limits: quiet hours, one
   // question waiting, a daily budget the owner can change, the gap between two, and a small urgent allowance past the budget.
   // Anything else keeps each kind's own budget. The three numbers below are the deployment's defaults.
-  PROACTIVE_GATE?: string;
-  // '1': each owner-facing schedule toggle gates only what its label says. Notes before events off stops meeting prep, not the
-  // sweep that carries the update cards, and follow-ups off no longer holds those cards. Anything else keeps the old coupling.
-  SEPARATE_TOGGLES?: string;
-  PROACTIVE_INTERRUPTS_PER_DAY?: string;
-  PROACTIVE_URGENT_PER_DAY?: string;
-  PROACTIVE_GAP_MIN?: string;
-  // '1' has Waldo act ahead: the update sweep's worker prepares the move (a drafted reply, a calendar change) and triage offers
-  // it on one card or stays silent, in the chat role, writing for the owner's surface; and the day shape the owner approved
-  // (a Check-in only when the plan slipped, with its decision on a card; a Close that ends the day). Anything else: as before.
-  PROACTIVE_ACT_AHEAD?: string;
   // An owner who chose no proactive surface and has WhatsApp bound gets proactive work on the app and WhatsApp both.
   PROACTIVE_BOTH_DEFAULT?: string;
-  // '1' has an event notice that reaches the app chat raise one push, under quiet hours and the owner's own limits.
+  // '1' has an event notice that reaches the app chat raise one push, under quiet hours and the owner's follow-ups setting.
   EVENT_PUSH?: string;
-  // "1": when today's first health row is written after the Daily Brief reached the owner, one turn reads it against the Brief
-  // and may revise it (in place where cards can be edited). Once a day. Off unless "1".
-  BRIEF_BODY_REVISION?: string;
-  // The most event pushes in an owner's day, a backstop under the owner's limits (default 3).
-  EVENT_PUSH_PER_DAY?: string;
+  // "1": Waldo knocks on a closed WhatsApp window at most once in 24 hours while something waits, and looks again each day
+  // instead of once per closed window. Off unless "1".
+  WHATSAPP_DAILY_KNOCK?: string;
   // "1": Waldo's own sends follow the owner's choice among their other surfaces even while Telegram is linked.
   PROACTIVE_OVER_TELEGRAM?: string;
   // '1': with no proactive template approved, Waldo's own work outside WhatsApp's window knocks with the re-engage template;
   // and, whichever template knocks, a copy the window keeps raises one app push per closed window.
   REENGAGE_PROACTIVE?: string;
-  // '1' (with PROACTIVE_GATE) has Waldo look across the owner's plate on its own every PROACTIVE_REVIEW_EVERY_MIN minutes
-  // (default 180, at least 30) and raise drift or an anomaly it judges worth one message or card, under the owner's limits.
-  PROACTIVE_INTERVENTIONS?: string;
-  PROACTIVE_REVIEW_EVERY_MIN?: string;
+  // The model role a loop run uses (tasks/loop-run.ts).
+  WAKE_MODEL_LOOK?: string;
   // '1': on the first wake of each release, the owner's Waldo reads the team's announcements and decides how and whether to
   // tell its owner about each new capability that is live for them (announcements.ts). Off unless "1".
   WHATS_NEW?: string;
-  // '1' lets an update push say what changed (titles, times, names), checked at the send; anything else sends the fixed line.
-  UPDATE_PUSH_NAMES?: string;
   WALDO_EGRESS_ALLOWLIST?: string;
 }> & PhoneSmsEnv;
 

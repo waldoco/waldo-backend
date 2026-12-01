@@ -14,9 +14,16 @@ const auth = { readAppCredential: async (credential: string) => (credential === 
 const limiterKeys: string[] = [];
 let limiterAllows = true;
 let coaching: string | undefined;
+let ownerDown = false;
+const modelUse: string[] = [];
+const disconnected: string[] = [];
+let storageWithdrawn = 0;
 const env = () => ({
   ...(coaching === undefined ? {} : { HEALTH_COACHING: coaching }),
-  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }) }) },
+  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
+    setHealthModelUse: async (on: boolean) => { if (ownerDown) throw new Error('owner object down'); modelUse.push(`${on}@${rpcs.length}`); },
+    providerConsentWithdrawn: async (source: string) => { disconnected.push(source); },
+    healthStorageWithdrawn: async () => { storageWithdrawn += 1; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: limiterAllows }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;
@@ -25,7 +32,7 @@ type Rpc = { fn: string; body: Record<string, unknown> };
 const rpcs: Rpc[] = [];
 let rpcResult: unknown = {};
 beforeEach(() => {
-  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined;
+  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined; ownerDown = false; modelUse.length = 0; disconnected.length = 0; storageWithdrawn = 0;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     rpcs.push({ fn: url.split('/rpc/')[1]!, body: JSON.parse(String(init.body)) });
     if (rpcResult instanceof Error) throw rpcResult;
@@ -112,6 +119,23 @@ describe('app health routes: signed database calls', () => {
     const response = await post('/app/v1/health/ingest', whoop, { 'idempotency-key': whoop.request_id });
     expect([response.status, await response.json(), rpcs]).toEqual([400, { error: 'invalid_request' }, []]);
   });
+  it('the app source: its consent rows only from health revision 16, its grant on its own copy, and never an upload in its name', async () => {
+    const appRow = { ...consent, source: 'app', version: 5 }, whoopRow = { ...consent, source: 'whoop', version: 3 };
+    rpcResult = { consents: [appRow, consent, whoopRow] };
+    const asked = (header: string) => handleApp(new Request('https://w.test/app/v1/health/consents', { headers: headers({ 'x-waldo-app-contract': header }) }), env(), auth) as Promise<Response>;
+    expect(await (await asked('health=15')).json()).toEqual({ consents: [consent, whoopRow] });
+    expect(await (await asked('health=16')).json()).toEqual({ consents: [appRow, consent, whoopRow] });
+    rpcs.length = 0;
+    const appGrant = { ...grant, request_id: 'consent-grant-app1', source: 'app', version: 5 };
+    expect((await post('/app/v1/health/consents', { ...appGrant, version: 2 }, { 'idempotency-key': appGrant.request_id })).status).toBe(400);
+    rpcResult = { consent: appRow, replayed: false, deletion_routed: false };
+    const accepted = await post('/app/v1/health/consents', appGrant, { 'idempotency-key': appGrant.request_id });
+    expect([accepted.status, rpcs.map(call => call.fn)]).toEqual([200, ['health_consent_grant']]);
+    rpcs.length = 0;
+    const upload = { ...batch, request_id: 'health-upload-a1', source: 'app' };
+    const refused = await post('/app/v1/health/ingest', upload, { 'idempotency-key': upload.request_id });
+    expect([refused.status, await refused.json(), rpcs]).toEqual([400, { error: 'invalid_request' }, []]);
+  });
   it('takes a WHOOP grant only on the WHOOP notice\'s copy version, and a device grant only on the device copy', async () => {
     const whoopGrant = { ...grant, request_id: 'consent-grant-w01', source: 'whoop', version: HEALTH_PROVIDER_CONSENT_VERSION_V1 };
     for (const refused of [{ ...whoopGrant, version: 2 }, { ...whoopGrant, version: 3 }, { ...grant, version: HEALTH_PROVIDER_CONSENT_VERSION_V1 }]) {
@@ -139,6 +163,46 @@ describe('app health routes: signed database calls', () => {
     const response = await post('/app/v1/health/consents/withdraw', withdraw);
     expect([response.status, (await response.json() as { deletion_routed: boolean }).deletion_routed]).toEqual([200, false]);
     expect(rpcs[0]!.fn).toBe('health_consent_withdraw');
+    // The owner object stopped reading health before the database was called.
+    expect(modelUse[0]).toBe('false@0');
+  });
+  it('withdrawing a provider\'s storage consent disconnects that provider; a phone source or a model-use withdrawal does not', async () => {
+    const stored = (source: string, purpose: string) => ({ consent: { ...consent, source, purpose, status: 'withdrawn', epoch: 2, withdrawn_at: '2026-10-10T09:00:00.000Z' }, replayed: false, deletion_routed: true });
+    for (const [source, purpose] of [['whoop', 'storage_compute'], ['apple', 'storage_compute'], ['whoop', 'model_processing']] as const) {
+      rpcResult = stored(source, purpose);
+      expect((await post('/app/v1/health/consents/withdraw', { ...withdraw, source, purpose })).status).toBe(200);
+    }
+    expect(disconnected).toEqual(['whoop']);
+  });
+  it('withdrawing storage for any health source tells the owner object, which drops the sleep plan, and re-reads model use from the plane', async () => {
+    const stored = (source: string, purpose: string) => ({ consent: { ...consent, source, purpose, status: 'withdrawn', epoch: 2, withdrawn_at: '2026-10-10T09:00:00.000Z' }, replayed: false, deletion_routed: true });
+    rpcResult = stored('apple', 'storage_compute');
+    expect((await post('/app/v1/health/consents/withdraw', { ...withdraw, source: 'apple', purpose: 'storage_compute' })).status).toBe(200);
+    expect(storageWithdrawn).toBe(1);
+    expect(rpcs.map(rpc => rpc.fn)).toEqual(['health_consent_withdraw', 'health_consent_list']);
+    rpcs.length = 0;
+    rpcResult = stored('apple', 'model_processing');
+    expect((await post('/app/v1/health/consents/withdraw', withdraw)).status).toBe(200);
+    expect(storageWithdrawn).toBe(1);
+  });
+  it('a model-use withdrawal fails closed: if the owner object cannot stop reading health, nothing is withdrawn', async () => {
+    ownerDown = true;
+    const response = await post('/app/v1/health/consents/withdraw', withdraw);
+    expect([response.status, rpcs.length]).toEqual([503, 0]);
+  });
+  it('the consent list feeds the owner object: on when any source allows model use, off when none does, nothing when never asked', async () => {
+    const row = (source: string, purpose: string, status: string) => ({ ...consent, source, purpose, status });
+    rpcResult = { consents: [row('apple', 'model_processing', 'withdrawn'), row('samsung', 'model_processing', 'granted')] };
+    await get('/app/v1/health/consents');
+    rpcResult = { consents: [row('apple', 'model_processing', 'withdrawn'), row('apple', 'storage_compute', 'granted')] };
+    await get('/app/v1/health/consents');
+    rpcResult = { consents: [row('apple', 'storage_compute', 'granted')] };
+    await get('/app/v1/health/consents');
+    expect(modelUse.map(entry => entry.split('@')[0])).toEqual(['true', 'false']);
+    // An off the list reports must land, or the read fails.
+    ownerDown = true;
+    rpcResult = { consents: [row('apple', 'model_processing', 'withdrawn')] };
+    expect((await get('/app/v1/health/consents')).status).toBe(503);
   });
   it('ingests a valid batch and returns the receipt', async () => {
     rpcResult = receipt;

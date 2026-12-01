@@ -171,6 +171,33 @@ export const toolNameSchema = z.enum([
   // from them as its read, quoted from the owner's words, until the owner confirms it. Owner chat turns only.
   'read_import',
   'import_memories',
+  // end_run: how a run Waldo started ends, chosen by the model: send, ask the owner, nothing to send, or a follow-up set for later.
+  'end_run',
+  // read_notes/rewrite_notes: Waldo's own page of what it is watching, concluded and expects next; every general wake reads it
+  // first and rewrites it last, and the owner reads and corrects it in chat.
+  'read_notes',
+  'rewrite_notes',
+  // memory_files: Waldo's memory files, the four core ones and the topic files it keeps (view, write, create, rename, retire),
+  // every write a revision; owner lines are kept and only the owner's own turn adds one.
+  'memory_files',
+  // write_home_card: the general wake writes the one card the owner sees first on Home (app.v1 home-card).
+  'write_home_card',
+  // Deep reads over the owner's inbox and health plane: everything new since a cursor, one person joined across contacts,
+  // mail and calendar, one local day of the phone's places and events, and the owner's own per-signal baselines.
+  'whats_new_since',
+  'person_view',
+  'device_day',
+  'get_health_baselines',
+  // query_health: aggregates over the owner's whole health history, turn-only.
+  'query_health',
+  // set_health_baseline: one health department's standing baseline in words, Waldo's read.
+  'set_health_baseline',
+  // request_phone_sync: ask the owner's phone to send what it holds now (socket when the app is open, else a silent push).
+  'request_phone_sync',
+  // read_mail_attachment: one file attached to a mail, read as text in pages (a PDF, an office file, an image described).
+  'read_mail_attachment',
+  // weigh_mail: Waldo's estimate, in minutes, of the work one mail asks of the owner; Weight sums these per day.
+  'weigh_mail',
 ]);
 export type ToolName = z.infer<typeof toolNameSchema>;
 
@@ -193,6 +220,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'get_communication',
     'search_communication',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -215,6 +243,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'get_communication',
     'search_communication',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -234,6 +263,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'get_communication',
     'search_communication',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -298,6 +328,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'search_communication',
     'search_contacts',
     'read_thread',
+    'read_mail_attachment',
     'get_tasks',
     'get_master_metrics',
     'get_context',
@@ -329,6 +360,19 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'send_email',
     'send_agent_mail',
     'offer_replies',
+    'end_run',
+    'read_notes',
+    'rewrite_notes',
+    'memory_files',
+    'write_home_card',
+    'whats_new_since',
+    'weigh_mail',
+    'person_view',
+    'device_day',
+    'get_health_baselines',
+    'query_health',
+    'set_health_baseline',
+    'request_phone_sync',
     'show_chart',
     'show_health_chart',
     'propose_schedule',

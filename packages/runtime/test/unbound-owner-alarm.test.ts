@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
+import { NIGHTLY_ID } from '../src/channels/episodes';
 import { ensureSchema } from '../src/tracer/schema';
 import { OwnerDO } from '../src/channels/owner-do';
 import { rearmSharedAlarm } from '../src/scheduler/alarm-slot';
@@ -78,7 +79,8 @@ it('restoring canonical binding resumes retained scheduled dispatch and normal a
       await owner.alarm();
       expect(state.storage.sql.exec("SELECT 1 FROM schedule WHERE id='retained-reminder'").toArray()).toEqual([]);
       expect(state.storage.sql.exec("SELECT outcome FROM schedule_runs WHERE schedule_id='retained-reminder'").one()).toEqual({ outcome: 'ok' });
-      expect(state.storage.sql.exec("SELECT 1 FROM schedule WHERE kind='pre_activity_spot' AND status='armed'").toArray()).toHaveLength(1);
+      expect(state.storage.sql.exec("SELECT 1 FROM schedule WHERE id=? AND status='armed'", NIGHTLY_ID).toArray()).toHaveLength(1);
+      expect(state.storage.sql.exec("SELECT 1 FROM schedule WHERE kind='pre_activity_spot'").toArray()).toEqual([]);
       expect(await state.storage.getAlarm()).not.toBeNull();
     } finally { vi.unstubAllGlobals(); await state.storage.deleteAlarm(); }
   });

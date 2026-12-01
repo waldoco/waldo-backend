@@ -33,12 +33,10 @@ describe('remember in a run Waldo started', () => {
     });
   });
 
-  it('keeps what it read from outside content only as a note learned from outside content, where those are kept', async () => {
+  it('keeps what it read from outside content only as a note learned from outside content', async () => {
     await withSql('waldo-run-outside', async (sql) => {
       const plain = claimStore(sql);
-      expect(await rememberIn(sql, plain).handle(NOTE as never, runCtx({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: false });
-      const outside = withOutsideNotes(plain);
-      expect(await rememberIn(sql, outside).handle(NOTE as never, runCtx({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: true, data: { source: 'outside' } });
+      expect(await rememberIn(sql, plain).handle(NOTE as never, runCtx({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: true, data: { source: 'outside' } });
       expect(plain.allClaims().map((claim) => claim.origin)).toEqual(['untrusted']);
     });
   });
@@ -114,21 +112,24 @@ describe('a run that read outside content', () => {
   });
 });
 
-// The Brief and every day card run tainted, since each reads calendar or mail text someone else wrote (owner-do ledgerJob),
-// and so does the heartbeat's check-back. While notes learned from outside content are off (MEMORY_OUTSIDE_NOTES, off in
+// The Brief and every day card act as runs over outside content (owner-do ledgerJob); one whose prompt is the owner's own text
+// runs 'as_read', its mark following what it reads. The heartbeat's check-back runs marked. While notes learned from outside content are off (MEMORY_OUTSIDE_NOTES, off in
 // staging), what such a run tries to keep is refused, not stored as Waldo's own note; it is kept, labelled as outside
 // content, only where those notes are on.
 describe('a Brief over the owner\'s calendar', () => {
-  const brief = async (name: string, outsideNotes: boolean) => withSql(name, async (sql) => {
+  const brief = async (name: string, outsideNotes: boolean, clean = false, readsMail = false) => withSql(name, async (sql) => {
     const store = outsideNotes ? withOutsideNotes(claimStore(sql)) : claimStore(sql);
     const fake = (tool: string) => ({ name: tool as ToolName, description: `The ${tool} tool.`, schema: z.object({}).passthrough(), trigger_allowlist: allowed(tool),
-      handle: async () => ({ ok: true as const, data: { done: tool }, source_taint: null }) });
+      handle: async () => ({ ok: true as const, data: { done: tool }, source_taint: tool === 'search_communication' ? 'external' as const : null }) });
+    // A Brief of the owner's own text (clean) reads a mail first when asked to, then tries to keep what it read.
+    const script = readsMail ? [{ name: 'search_communication', args: { query: 'Northwind' } }, { name: 'remember', args: NOTE }] : [{ name: 'remember', args: NOTE }];
     // Bound to the surface's chat, as owner-do binds the memory tools, which is the chain a Telegram job runs on.
     const tools = [rememberIn(sql, store, 'telegram-1'), ...DAY_CARD_TOOLS.filter((tool) => tool !== 'remember' && tool !== 'get_context').map(fake)];
     const requests: LLMRequest[] = [];
     const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
       requests.push(request);
-      const call = !request.response_format && requests.filter((seen) => !seen.response_format).length === 1 ? { call_id: 'keep', name: 'remember', arguments: JSON.stringify(NOTE) } : undefined;
+      const step = request.response_format ? undefined : script[requests.filter((seen) => !seen.response_format).length - 1];
+      const call = step ? { call_id: `c-${step.name}`, name: step.name, arguments: JSON.stringify(step.args) } : undefined;
       return { ok: true, data: { model: request.model, text: request.response_format ? '{}' : call ? '' : 'SKIP', ...(call ? { tool_calls: [call] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
     } };
     const saved: Parameters<ConversationStore['save']>[0][number][] = [];
@@ -137,22 +138,26 @@ describe('a Brief over the owner\'s calendar', () => {
       expectedPhysicalDoId: 'actual-do', job: 'brief', occurrenceKey: `brief:${crypto.randomUUID()}`, occurredAt: Date.now() - 1 });
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture', toolLoader: 'harness' }];
     args[1] = conversation; args[3] = () => undefined; args[5] = tools as never; args[7] = false; args[10] = gateway;
-    args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, leanScheduled: true };
+    args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, leanScheduled: true, promptOwnText: () => clean };
     await createOwnerResponder(...args).prompt('card:brief:1', 'telegram-1', 'Write the Daily Brief for today.\n\nCalendar: Northwind pitch, Friday 10:00',
-      async (_hop, work) => work(), 'telegram', DAY_CARD_TOOLS, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
+      async (_hop, work) => work(), 'telegram', DAY_CARD_TOOLS, undefined, undefined, undefined, clean ? 'as_read' : 'external', 'plans', undefined, undefined, true);
     const asked = requests.filter((request) => !request.response_format);
-    return { offered: (asked[0]!.tools ?? []).map((tool) => tool.name), answer: JSON.stringify(asked[1]), claims: store.allClaims() };
+    return { offered: (asked[0]!.tools ?? []).map((tool) => tool.name), answer: JSON.stringify(asked.at(-1)), claims: store.allClaims() };
   });
 
-  it('is offered remember, but keeps nothing while notes learned from outside content are off', async () => {
-    const { offered, answer, claims } = await brief('brief-outside-off', false);
+  it('is offered remember, and keeps the note as learned from outside content', async () => {
+    const { offered, claims } = await brief('brief-outside', false);
     expect(offered).toContain('remember');
-    expect(answer).toContain('keeps no note from it');
-    expect(claims).toEqual([]);
+    expect(claims.map((claim) => claim.origin)).toEqual(['untrusted']);
   });
 
-  it('keeps the note as learned from outside content where those notes are on', async () => {
-    const { claims } = await brief('brief-outside-on', true);
+  it('of the owner\'s own text keeps Waldo\'s own note, though it runs tainted for its actions', async () => {
+    const { claims } = await brief('brief-own-text', false, true);
+    expect(claims.map((claim) => claim.origin)).toEqual(['agent']);
+  });
+
+  it('of the owner\'s own text is outside once it reads a mail: its note is kept as learned from outside content', async () => {
+    const { claims } = await brief('brief-own-text-reads-mail', false, true, true);
     expect(claims.map((claim) => claim.origin)).toEqual(['untrusted']);
   });
 });

@@ -33,7 +33,9 @@ export type StateAssert =
   | Readonly<{ kind: 'reminder_count'; equals: number }>
   | Readonly<{ kind: 'reminder_note'; matches: RegExp }>
   | Readonly<{ kind: 'health_log_count'; equals: number }>
-  | Readonly<{ kind: 'workspace_file_count'; equals: number }>;
+  | Readonly<{ kind: 'workspace_file_count'; equals: number }>
+  // A memory note whose text matches, stored with this origin ('owner', 'agent', 'untrusted').
+  | Readonly<{ kind: 'claim_origin'; text: RegExp; origin: string }>;
 
 export type FixtureEvent = Readonly<{ id: string; title: string; start: string; end: string; all_day: boolean }>;
 export type FixtureMail = Readonly<{ id: string; from: string; subject: string; snippet: string; at: string }>;
@@ -41,10 +43,10 @@ export type FixtureWeb = Readonly<{ title: string; url: string; snippet: string 
 // One calendar's free/busy answer; a calendar that is absent, or carries errors, reads as unavailable.
 export type FixtureFreeBusy = Readonly<{ busy: readonly Readonly<{ start: string; end: string }>[]; errors?: readonly Readonly<{ reason: string }>[] }>;
 
-// A turn is owner text; the '@plan ' and '@prompt ' prefixes drive the planning and proactive
-// entry points, matching the evals runner's convention. '@job ' drives a proactive job that embeds
-// text someone else wrote (a day card, an update card), as the owner DO runs one. '@sweep ' drives an update sweep job's
-// apply turn, with the tools and taint the owner DO gives it.
+// A turn is owner text; the '@prompt ' prefix drives the proactive
+// entry point, matching the evals runner's convention. '@job ' drives a proactive job that embeds
+// text someone else wrote (a day card, an update card), as the owner DO runs one. '@loop ' drives a loop run
+// over the facts in its text, with the tools and taint the owner object gives it.
 export type Scenario = Readonly<{
   id: string;
   category: ScenarioCategory;
@@ -63,8 +65,6 @@ export type Scenario = Readonly<{
     // The google client resolves to null: every google tool returns the not_connected auth
     // failure and the connect offer seam fires.
     googleNotConnected?: boolean;
-    // The owner's spend so far this month, read against MONTHLY_SPEND_CEILING_USD at each turn's start.
-    spentUsd?: number;
     // Offer a browse_page fixture whose page reads 'fixture page', or one whose site blocks the read with that block.
     browse?: boolean | 'challenge' | 'login_required' | 'js_required';
   }>;

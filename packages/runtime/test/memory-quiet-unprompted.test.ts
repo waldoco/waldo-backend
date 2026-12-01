@@ -3,16 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { memoryControl } from '../src/channels/dashboard-memory-actions';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import { claimStore, MEMORY_HEADER, QUIET_NOTE, turnMemoryPrompt, withoutBringUpLess } from '../src/memory/claims';
-import { DAY_CARDS, dayPlanInput } from '../src/prompt/day-cards';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 
-// A claim the owner asked Waldo to bring up less never reaches a turn Waldo starts itself: the day plan the daily Brief is
-// built from, and the constellation nodes that rest on such a claim. The header sentence about the mark appears only with one.
+// A claim the owner asked Waldo to bring up less never reaches a turn Waldo starts itself, nor do the constellation nodes that
+// rest on such a claim. The header sentence about the mark appears only with one.
 const AT = '2026-10-04T00:00:00.000Z';
-const input = dayPlanInput({ localNow: '2026-10-04T08:00', calendar: 'No events.', cards: DAY_CARDS, proactivity: 'Quiet hours 23:00-07:00' });
+const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
 const owned = (text: string) => ({ kind: 'routine', text, source: 'stated', evidence: text, origin: 'owner', source_ref: 'owner, synthetic' });
 
-const planDayPrompt = (name: string, quiet: boolean) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const jobPrompt = (name: string, quiet: boolean) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   const memory = claimStore(state.storage.sql);
   memory.add(owned('Practises Portuguese most evenings'), AT);
   memory.add(owned('Runs on Tuesday mornings'), AT);
@@ -21,24 +20,23 @@ const planDayPrompt = (name: string, quiet: boolean) => runInDurableObject(env.O
   memory.saveNode({ id: null, domain: 'routine', label: 'Evening language study', summary: 'Studies in the evenings', strength: 0.8, status: 'active', supporting_spots: [portuguese!.id] }, AT);
   memory.saveNode({ id: null, domain: 'routine', label: 'Morning running', summary: 'Runs early in the week', strength: 0.8, status: 'active', supporting_spots: [runs!.id] }, AT);
   const requests: LLMGatewayRequest[] = [];
-  const output = JSON.stringify({ cards: DAY_CARDS.map(card => ({ id: card.id, time: card.defaultTime, reason: 'synthetic' })) });
-  const gateway: LLMGatewayAdapter = { complete: async request => { requests.push(request); return { ok: true, data: { model: request.request.model, text: output, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } }; } };
+  const gateway: LLMGatewayAdapter = { complete: async request => { requests.push(request); return { ok: true, data: { model: request.request.model, text: 'Nothing to add.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } }; } };
   const args: Parameters<typeof createOwnerResponder> = ['fixture', undefined, memory]; args[10] = gateway;
-  await createOwnerResponder(...args).planDay('quiet-plan', input);
+  await createOwnerResponder(...args).prompt('quiet-job', 'owner', 'Write the morning note.', time);
   expect(requests).toHaveLength(1);
-  return requests[0]!.request.messages[0]!.content as string;
+  return JSON.stringify(requests[0]!.request);
 });
 
 describe('a claim marked bring up less, in a turn Waldo starts', () => {
-  it('stays out of the day plan, with the node resting on it, while the rest of memory is read', async () => {
-    const content = await planDayPrompt('quiet-plan-on', true);
+  it('stays out of a scheduled job, with the node resting on it, while the rest of memory is read', async () => {
+    const content = await jobPrompt('quiet-job-on', true);
     expect(content).toContain('Runs on Tuesday mornings');
     expect(content).not.toContain('Portuguese');
     expect(content).not.toContain('Evening language study');
   });
 
-  it('is read by the same day plan when the owner has not asked for less, so the check above can fail', async () => {
-    const content = await planDayPrompt('quiet-plan-off', false);
+  it('is read by the same job when the owner has not asked for less, so the check above can fail', async () => {
+    const content = await jobPrompt('quiet-job-off', false);
     expect(content).toContain('Portuguese');
     expect(content).toContain('Evening language study');
   });

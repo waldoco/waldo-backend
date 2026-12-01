@@ -7,7 +7,7 @@ import {
   callMcpToolResultSchema,
   connectServiceArgsSchema,
   executeActionArgsSchema,
-  getCommunicationArgsSchema, readThreadArgsSchema, searchCommunicationArgsSchema, searchContactsArgsSchema, contactMatchSchema,
+  getCommunicationArgsSchema, readMailAttachmentArgsSchema, weighMailArgsSchema, readThreadArgsSchema, searchCommunicationArgsSchema, searchContactsArgsSchema, contactMatchSchema,
   queryAvailabilityArgsSchema,
   getContextArgsSchema,
   getCrsArgsSchema,
@@ -18,6 +18,7 @@ import {
   getDeviceContextResultSchema,
   getWeatherArgsSchema,
   getWeatherResultSchema,
+  WEATHER_DAYS_MAX,
   healthReadSignalSchema,
   getMasterMetricsArgsSchema,
   getTasksArgsSchema,
@@ -559,10 +560,13 @@ describe('date_range guidance and strictness', () => {
 });
 
 describe('searchContactsArgs', () => {
-  it('needs a name or address of 1 to 100 characters and caps the limit at 10, defaulting to 5', () => {
+  // With no query it pages the phone's whole book (cursor from the last page's next), so a run can read every contact.
+  it('takes a name, address or number of 1 to 100 characters, or none with a cursor, and caps the limit at 50, defaulting to 5', () => {
     expect(searchContactsArgsSchema.parse({ query: 'Priya' })).toEqual({ query: 'Priya', limit: 5 });
+    expect(searchContactsArgsSchema.parse({})).toEqual({ limit: 5 });
     expect(searchContactsArgsSchema.safeParse({ query: 'priya@', limit: 10, account: 'owner@example.com' }).success).toBe(true);
-    for (const bad of [{}, { query: '' }, { query: 'x'.repeat(101) }, { query: 'x', limit: 0 }, { query: 'x', limit: 11 }, { query: 'x', account: 'not-an-address' }, { query: 'x', phone: true }])
+    expect(searchContactsArgsSchema.safeParse({ cursor: 50, limit: 50 }).success).toBe(true);
+    for (const bad of [{ query: '' }, { query: 'x'.repeat(101) }, { query: 'x', limit: 0 }, { query: 'x', limit: 51 }, { cursor: -1 }, { cursor: 1.5 }, { cursor: 100_001 }, { query: 'x', account: 'not-an-address' }, { query: 'x', phone: true }])
       expect(searchContactsArgsSchema.safeParse(bad).success).toBe(false);
   });
   it('a match holds a name and up to three addresses, and nothing else', () => {
@@ -585,6 +589,21 @@ describe('searchCommunicationArgs / readThreadArgs (A1)', () => {
     expect(searchCommunicationArgsSchema.safeParse({ query: '' }).success).toBe(false);
     expect(searchCommunicationArgsSchema.safeParse({ query: 'x', limit: 21 }).success).toBe(false);
     expect(searchCommunicationArgsSchema.safeParse({ query: 'x', extra: 1 }).success).toBe(false);
+  });
+  it('weigh_mail takes minutes up to four hours and a reason', () => {
+    const args = { account: 'owner@example.com', message_id: 'm1', minutes: 45, reason: 'Board deck due Friday' };
+    expect(weighMailArgsSchema.safeParse(args).success).toBe(true);
+    expect(weighMailArgsSchema.safeParse({ ...args, due_at: '2026-12-04T12:00:00Z', owner_said: true }).success).toBe(true);
+    expect(weighMailArgsSchema.safeParse({ ...args, minutes: 241 }).success).toBe(false);
+    expect(weighMailArgsSchema.safeParse({ ...args, minutes: 1.5 }).success).toBe(false);
+    expect(weighMailArgsSchema.safeParse({ ...args, reason: ' ' }).success).toBe(false);
+    expect(weighMailArgsSchema.safeParse({ ...args, word: 'heavy' }).success).toBe(false);
+  });
+  it('read_mail_attachment names one part of one message', () => {
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1', part_id: '1.2', offset: 40_000 }).success).toBe(true);
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1' }).success).toBe(false);
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1', part_id: '../x' }).success).toBe(false);
+    expect(readMailAttachmentArgsSchema.safeParse({ thread_id: 't1', message_id: 'm1', part_id: '2', offset: -1 }).success).toBe(false);
   });
   it('read_thread requires a thread id', () => {
     expect(readThreadArgsSchema.safeParse({ thread_id: 't1' }).success).toBe(true);
@@ -626,6 +645,8 @@ describe('Calendar page receipts',()=>{
  it('admits the owner status only as organizer or accepted',()=>{
   const event={id:'e1',title:'Standup',start:'2026-10-06T09:00:00Z',end:'2026-10-06T09:30:00Z',all_day:false};
   for(const owner_status of ['organizer','accepted'])expect(calendarPageSchema.safeParse({...page,events:[{...event,owner_status}],fetched_count:1}).success).toBe(true);
+  for(const event_type of ['focusTime','outOfOffice'])expect(calendarPageSchema.safeParse({...page,events:[{...event,event_type}],fetched_count:1}).success).toBe(true);
+  for(const event_type of ['','x'.repeat(65),3])expect(calendarPageSchema.safeParse({...page,events:[{...event,event_type}],fetched_count:1}).success).toBe(false);
   for(const owner_status of ['tentative','needsAction','',true])expect(calendarPageSchema.safeParse({...page,events:[{...event,owner_status}],fetched_count:1}).success).toBe(false);
   });
  it('admits the operation marker on an event Waldo changed, and refuses an empty or oversized one',()=>{
@@ -640,6 +661,15 @@ describe('Calendar page receipts',()=>{
  it('rejects invalid observation, count, cursor, account and event times',()=>{
   for(const receipt of [null,{...page,observed_at:'yesterday'},{...page,fetched_count:-1},{...page,next_page_token:''},{...page,account:{connection_id:123,email:null}},{...page,events:[{id:'event',title:'Title',start:'2026-02-30',end:'2026-03-01',all_day:true}],fetched_count:1}])expect(calendarPageSchema.safeParse(receipt).success).toBe(false);
  });
+});
+
+describe('readDriveArgsSchema offset', () => {
+  it('takes a whole-number offset into a file\'s text, never a negative or fractional one', () => {
+    const content = { action: 'content', file_id: 'document_123456', connection_id: 'conn', expected_modified_time: '2026-10-03T10:00:00Z' };
+    expect(readDriveArgsSchema.safeParse({ ...content, offset: 40_000 }).success).toBe(true);
+    expect(readDriveArgsSchema.safeParse({ ...content, offset: -1 }).success).toBe(false);
+    expect(readDriveArgsSchema.safeParse({ ...content, offset: 1.5 }).success).toBe(false);
+  });
 });
 
 describe('readDriveArgsSchema page_token', () => {
@@ -702,13 +732,14 @@ describe('get_weather', () => {
     expect(getWeatherArgsSchema.safeParse({ city: 'Testville' }).success).toBe(false);
   });
 
-  it('answers today and tomorrow for a named place with its age and source, never a cell or coordinate', () => {
+  it('answers the forecast days for a named place with its age and source, never a cell or coordinate', () => {
     expect(getWeatherResultSchema.safeParse(forecast).success).toBe(true);
+    expect(getWeatherResultSchema.safeParse({ ...forecast, days: Array.from({ length: WEATHER_DAYS_MAX }, () => day) }).success).toBe(true);
     expect(getWeatherResultSchema.safeParse({ ...forecast, now: undefined, days: [{ date: day.date, condition: day.condition, high_c: 30, low_c: 20, uv_max: 3 }] }).success).toBe(true);
     for (const bad of [
       { ...forecast, place: { ...place, cell: 'tdr1v' } },
       { ...forecast, place: { ...place, latitude: 12.97 } },
-      { ...forecast, days: [day, day, day] },
+      { ...forecast, days: Array.from({ length: WEATHER_DAYS_MAX + 1 }, () => day) },
       { ...forecast, days: [] },
       { ...forecast, days: [{ ...day, precipitation_chance: 20 }] },
       { ...forecast, source: 'Somewhere else' },
@@ -744,5 +775,13 @@ describe('query_phone_calendar', () => {
     expect(queryPhoneCalendarResultSchema.safeParse({ ...available, events: [{ ...event, ical_uid: 'x@example.test' }] }).success).toBe(false);
     expect(queryPhoneCalendarResultSchema.safeParse({ ...available, events: [{ ...event, account_type: 'outlook' }] }).success).toBe(false);
     expect(queryPhoneCalendarResultSchema.safeParse({ state: 'unavailable', reason: 'consent_withdrawn' }).success).toBe(false);
+  });
+});
+
+describe('calendarPageSchema description', () => {
+  it('carries an event description of any length whole', () => {
+    const event = { id: 'e1', title: 'Board meeting', start: '2026-12-02T09:00:00Z', end: '2026-12-02T10:00:00Z', all_day: false, description: 'Agenda line. '.repeat(500) };
+    expect(calendarPageSchema.safeParse({ events: [event], next_page_token: null, fetched_count: 1, account: { connection_id: null, email: null }, observed_at: '2026-12-01T00:00:00Z' }).success).toBe(true);
+    expect(calendarPageSchema.safeParse({ events: [{ ...event, description: 7 }], next_page_token: null, fetched_count: 1, account: { connection_id: null, email: null }, observed_at: '2026-12-01T00:00:00Z' }).success).toBe(false);
   });
 });

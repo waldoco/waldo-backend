@@ -5,7 +5,8 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { approvalDesk, PROPOSAL_TTL_MS, proposalStatus } from '../src/channels/approvals';
+import { approvalDesk, PROPOSAL_TTL_MS } from '../src/channels/approvals';
+import { proposalStatus } from '../src/channels/approval-status';
 import { iMessageApprovalCaller, iMessageCardIsLatest } from '../src/channels/imessage/approval-cards';
 import { IMessageFinalOutbox, targetOf } from '../src/channels/imessage/final-outbox';
 import type { IMessageInboxRecord } from '../src/channels/imessage/owner-inbox';

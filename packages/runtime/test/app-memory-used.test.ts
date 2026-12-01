@@ -82,11 +82,11 @@ const ON = { MEMORY_USED_SHOWN: '1' };
 beforeEach(() => { seen.prompts = []; seen.calls = []; });
 
 it('names the notes a turn looked at, only to chat revision 7 and only with the switch on', async () => {
+  seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'Leeds', limit: 5 }) }];
   await withExchange('app-memory-used-golden', async (owner, state) => {
     const used = (await replyOf(owner, 'app-memory-used-golden', 'chat=7')).memory_used;
     expect(used).toEqual([{ id: 'memory:claim:1', text: 'Lives in Leeds near the canal' }]);
     expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray()).toEqual([{ claim_ids: '[1]' }]);
-    expect(seen.prompts.some(prompt => prompt.includes('name the notes above you relied on'))).toBe(true);
     for (const contract of [undefined, 'chat=6', 'chat=3']) expect(await replyOf(owner, 'app-memory-used-golden', contract)).not.toHaveProperty('memory_used');
     expect(appHistoryResultV1Schema.safeParse({ messages: (await page(owner, 'app-memory-used-golden', 'chat=7')).messages, next_cursor: null }).success).toBe(true);
   }, 1, ON);
@@ -94,6 +94,7 @@ it('names the notes a turn looked at, only to chat revision 7 and only with the 
 
 const BEES = { text: 'Keeps bees on an allotment' };
 it('does not name a note nothing in the turn looked at', async () => {
+  seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'Leeds', limit: 5 }) }];
   await withExchange('app-memory-used-control', async (owner) => {
     expect((await replyOf(owner, 'app-memory-used-control', 'chat=7')).memory_used).toEqual([{ id: 'memory:claim:1', text: 'Lives in Leeds near the canal' }]);
   }, 1, ON, [BEES]);
@@ -102,8 +103,8 @@ it('does not name a note nothing in the turn looked at', async () => {
 it('records a claim the model opened with read_memory, as the tool answers it', async () => {
   seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'bees', limit: 5 }) }];
   await withExchange('app-memory-used-read', async (owner, state) => {
-    expect((await replyOf(owner, 'app-memory-used-read', 'chat=7')).memory_used).toEqual([{ id: 'memory:claim:1', text: 'Lives in Leeds near the canal' }, { id: 'memory:claim:2', text: 'Keeps bees on an allotment' }]);
-    expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray()).toEqual([{ claim_ids: '[1,2]' }]);
+    expect((await replyOf(owner, 'app-memory-used-read', 'chat=7')).memory_used).toEqual([{ id: 'memory:claim:2', text: 'Keeps bees on an allotment' }]);
+    expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray()).toEqual([{ claim_ids: '[2]' }]);
   }, 1, ON, [BEES]);
 });
 
@@ -111,20 +112,13 @@ it('never records or shows a health claim the model read', async () => {
   seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'heart rate', limit: 5 }) }];
   await withExchange('app-memory-used-health', async (owner, state) => {
     expect(seen.prompts.join(' ')).toContain('51 bpm');
-    expect((await replyOf(owner, 'app-memory-used-health', 'chat=7')).memory_used).toEqual([{ id: 'memory:claim:1', text: 'Lives in Leeds near the canal' }]);
-    expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray()).toEqual([{ claim_ids: '[1]' }]);
+    expect(await replyOf(owner, 'app-memory-used-health', 'chat=7')).not.toHaveProperty('memory_used');
+    expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray().flatMap(row => JSON.parse(String(row.claim_ids)) as number[])).not.toContain(2);
   }, 1, ON, [{ text: 'Resting heart rate was 51 bpm last week', kind: 'health' }]);
 });
 
-it('never records or shows a health claim recall brought into the turn', async () => {
-  await withExchange('app-memory-used-health-recall', async (owner, state) => {
-    expect(seen.prompts.join(' ')).toContain('51 bpm');
-    expect((await replyOf(owner, 'app-memory-used-health-recall', 'chat=7')).memory_used).toEqual([{ id: 'memory:claim:1', text: 'Lives in Leeds near the canal' }]);
-    expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray()).toEqual([{ claim_ids: '[1]' }]);
-  }, 1, ON, [{ text: 'Resting heart rate was 51 bpm near the Leeds canal', kind: 'health' }]);
-});
-
 it('does not name a note the owner asked Waldo to bring up less, though the turn used it', async () => {
+  seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'canal', limit: 5 }) }];
   await withExchange('app-memory-used-quiet', async (owner, state) => {
     expect(seen.prompts.join(' ')).toContain('quiet canal habit');
     expect(await replyOf(owner, 'app-memory-used-quiet', 'chat=7')).toMatchObject({ memory_used: [{ id: 'memory:claim:1', text: 'Lives in Leeds near the canal' }] });
@@ -133,6 +127,7 @@ it('does not name a note the owner asked Waldo to bring up less, though the turn
 });
 
 it('shows a recorded note only while it is not quieted: quiet drops it from the page, bring it back returns it', async () => {
+  seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'Leeds', limit: 5 }) }];
   await withExchange('app-memory-used-requiet', async (owner, state) => {
     const store = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
     expect((await replyOf(owner, 'app-memory-used-requiet', 'chat=7')).memory_used).toEqual([{ id: 'memory:claim:1', text: 'Lives in Leeds near the canal' }]);
@@ -145,14 +140,15 @@ it('shows a recorded note only while it is not quieted: quiet drops it from the 
 });
 
 it('records and shows nothing while the switch is off', async () => {
+  seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'Leeds', limit: 5 }) }];
   await withExchange('app-memory-used-off', async (owner, state) => {
     expect(await replyOf(owner, 'app-memory-used-off', 'chat=7')).not.toHaveProperty('memory_used');
-    expect(seen.prompts.some(prompt => prompt.includes('name the notes above you relied on'))).toBe(false);
     expect(state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name = 'reply_memory_used'").toArray().length === 0 || state.storage.sql.exec('SELECT * FROM reply_memory_used').toArray().length === 0).toBe(true);
   });
 });
 
 it('stops naming a claim the owner forgot, and one a forget is still clearing', async () => {
+  seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'Leeds', limit: 5 }) }];
   await withExchange('app-memory-used-forgotten', async (owner, state) => {
     const store = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
     expect((await replyOf(owner, 'app-memory-used-forgotten', 'chat=7')).memory_used).toHaveLength(1);

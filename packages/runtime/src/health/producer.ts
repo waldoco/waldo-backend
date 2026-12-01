@@ -1,11 +1,13 @@
 import { fromRowZone, toRowZone } from '../../../contracts/src/health/zone-bridge';
-import { healthApiErrorV1Schema, healthSleepNeedMinutesV1Schema } from '../../../contracts/src/app/health-ingest';
+import { HEALTH_SELF_REPORT_SOURCE_V1, healthApiErrorV1Schema, healthSleepNeedMinutesV1Schema } from '../../../contracts/src/app/health-ingest';
 import type { HealthSignal } from '../../../contracts/src/health/signals';
 import { dayLoad } from './scores/day-load';
 import { dayLoadV2, type PassiveInput } from './scores/passive-load';
 import { ENERGY_WINDOWS_VERSION } from './scores/energy-windows';
 import { formCurve, formProjection, withProjection, type FormCurvePoint, type StoredFormCurve } from './scores/form-curve';
 import { stressCurve } from './scores/stress-curve';
+import { FORM_C_ALGORITHM } from './scores/form-c';
+import type { StoredForm } from './scores/form-view';
 import { shiftDay } from './scores/time';
 import { trainingLoad, type TrainingLoad, type WorkoutLoad } from './scores/training-load';
 import { formZone, heldZone, recoveryZone, weightZone } from './scores/zones';
@@ -21,6 +23,11 @@ export type ProducerDeps = Readonly<{
   compute: (input: DailyScoresInput) => DailyScores;
   // Busy minutes per local day across the owner's calendars, for Weight. Absent, failing or late, Weight is unavailable.
   readDemand?: (range: { from: string; to: string; timezone: string }) => Promise<unknown>;
+  // Minutes of work the mail of each local day asks, as Waldo weighed it (inbox/mail-weight.ts): totals only, never a mail,
+  // a sender or a reason. A day nothing was weighed on is absent, so it reads as no reading rather than a light day.
+  readMailDemand?: (range: { from: string; to: string }) => ReadonlyMap<string, number>;
+  // The owner's latest feel tap of a local day (health/feel.ts). Read for today's row only; form.v11 takes it.
+  readFeel?: (day: string) => Promise<1 | 2 | 3 | 4 | 5 | null>;
   demandGraceMs?: number;
   // Told the owner's local today when its row moved to another zone word, against the same sources. It carries the day
   // only: no pillar, zone or score. A failure here never fails the write.
@@ -527,6 +534,19 @@ const rowOf = (day: string, scores: DailyScores, basis: RowSource, readAt: strin
 
 // The row this one replaces: the same day's, written by an earlier upload. A day's first row, a read that fails and an answer
 // for another day are no row.
+// Today's stored Form when it is form.v11, as the Form screen reads it (form-view.ts): the row's score, confidence, activation,
+// the signals it used and how settled its baseline is. Any other version, an unavailable Form, another day or an unreadable
+// answer is none, and the screen computes the same method itself.
+export const storedFormOf = (answer: unknown, day: string): StoredForm | null => {
+  const row = asRecord(asRecord(answer)?.scores);
+  const form = asRecord(row?.form);
+  if (row?.day !== day || !form || form.algorithm_version !== FORM_C_ALGORITHM || typeof form.score !== 'number' || !Number.isFinite(form.score)) return null;
+  const activation = form.activation === 'accepted' ? 'accepted' : 'candidate_unaccepted';
+  const signals = asRecord(form.used)?.signals;
+  const state = asRecord(form.baseline)?.state;
+  return { score: form.score, confidence: typeof form.confidence === 'number' && Number.isFinite(form.confidence) ? form.confidence : null, activation,
+    signals: Array.isArray(signals) ? signals.filter((signal): signal is string => typeof signal === 'string') : [], baselineState: typeof state === 'string' ? state : null, sourceConfidence: null };
+};
 const storedBefore = async (read: ProducerDeps['readScores'], day: string): Promise<Record<string, unknown> | null> => {
   try {
     const same = asRecord(asRecord(await read?.(day))?.scores);
@@ -567,11 +587,6 @@ const steadied = (scores: DailyScores, before: Record<string, unknown> | null): 
 // The writer names the pillars whose zone word changed; only whether any did leaves this function.
 const pillarMoved = (answer: unknown): boolean => { const changed = asRecord(answer)?.changed; return Array.isArray(changed) && changed.length > 0; };
 
-// The only trace of a written row: that it was written, and whether a pillar of it was provisional. No owner, day or value.
-const logWritten = (row: object): void => {
-  const provisional = (['recovery', 'form', 'weight'] as const).some(pillar => asRecord(asRecord((row as Record<string, unknown>)[pillar])?.baseline)?.state === 'provisional');
-  console.log(JSON.stringify({ hop: 'health_scores', code: 'written', provisional }));
-};
 
 const writeOutcome = (answer: unknown): 'written' | 'stale' | 'refused' | 'failed' => {
   const a = asRecord(answer);
@@ -618,20 +633,34 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     // One source's readings are computed on its own, per day. Two wearables' sleep for one night is never added up. The
     // day's source is the highest-ranked one holding that night's sleep, or the highest-ranked with any reading.
     const present = [...series.sources].filter(s => s.readings.length > 0);
-    if (!present.length) return 'no_readings';
+    if (!present.length) {
+      // No reading from any source: an owner without a wearable. Today's Form from their feel tap alone ("from what you told
+      // me") is written on the app source's basis, never accepted; only form.v11 computes one, and without a tap or that
+      // source's live consent there is no row, never invented readiness.
+      const app = series.sources.find(s => s.source === HEALTH_SELF_REPORT_SOURCE_V1);
+      const feel = app && deps.readFeel ? await deps.readFeel(today).catch(() => null) : null;
+      if (!app || !feel) return 'no_readings';
+      const scores = deps.compute({ access: 'granted', targetDay: today, days: [noReadingsDay(today, at.timezone)], sleepNeedMinutes: stated.minutes, asOf: series.readAt, feel });
+      if (scores.form.state !== 'available') return 'no_readings';
+      const answer = await deps.writeContext(JSON.stringify(rowOf(today, scores, { source: app.source, epoch: app.epoch, accepted: false }, series.readAt, at.timezone, [], true)));
+      const written = writeOutcome(answer);
+      return written === 'failed' ? failed('context_write', answerCode(answer)) : written;
+    }
     const rank = (source: string) => { const at = SOURCE_RANK.indexOf(source); return at < 0 ? SOURCE_RANK.length : at; };
     const sleptOn = (s: Source, day: string) => s.readings.some(r => r.signal === 'sleep_duration' && r.day === day);
     const chooseFor = (day: string): Source => [...present].sort((a, b) => Number(sleptOn(b, day)) - Number(sleptOn(a, day)) || rank(a.source) - rank(b.source) || a.source.localeCompare(b.source))[0]!;
     const read = demand && await demand;
     if (read && read.kind !== 'answer') console.log(JSON.stringify({ hop: 'weight_demand', ok: false, code: read.kind === 'late' ? 'demand_late' : 'demand_failed' }));
     const busy = busyByDay(read?.kind === 'answer' ? read.answer : null);
+    const mail = deps.readMailDemand?.(range) ?? null;
+    const mailOn = (day: string) => mail?.get(day) ?? null;
     const recordsOf = (chosen: Source) => {
       const { days: readingDays, zoneChanged: travelled, overlapped } = daysOf(chosen.readings, at.timezone);
-      const days = readingDays.map((day): DayRecord => ({ ...day, demand: { meetingMinutes: busy.get(day.day)?.minutes ?? null, messageCount: null, openTaskMinutes: null, physicalLoad: overlapped.has(day.day) ? null : physicalLoadOf(day) } }));
+      const days = readingDays.map((day): DayRecord => ({ ...day, demand: { meetingMinutes: busy.get(day.day)?.minutes ?? null, mailMinutes: mailOn(day.day), openTaskMinutes: null, physicalLoad: overlapped.has(day.day) ? null : physicalLoadOf(day) } }));
       // A day the calendar reports and the phone sent nothing for still counts toward Weight. It carries no health reading,
       // so Recovery, Form and sleep debt read it as missing, and its physical load is unknown.
       for (const [day, { minutes }] of busy) {
-        if (!days.some(d => d.day === day)) days.push({ day, timezone: at.timezone, sleep: null, overnightHrv: [], restingHeartRate: [], hourly: [], workouts: [], demand: { meetingMinutes: minutes, messageCount: null, openTaskMinutes: null, physicalLoad: null } });
+        if (!days.some(d => d.day === day)) days.push({ day, timezone: at.timezone, sleep: null, overnightHrv: [], restingHeartRate: [], hourly: [], workouts: [], demand: { meetingMinutes: minutes, mailMinutes: mailOn(day), openTaskMinutes: null, physicalLoad: null } });
       }
       return { readingDays, travelled, days };
     };
@@ -656,7 +685,6 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
         const late = { ...scores, form: unavailable('intraday_inputs_unavailable'), weight: unavailable('calendar_demand_unavailable') };
         const row = { ...rowOf(day, late, { source: chosen.source, epoch: chosen.epoch, accepted: acceptable(chosen) }, series.readAt, at.timezone, [], false), backfilled: true };
         const outcome = writeOutcome(await deps.writeContext(JSON.stringify(row)));
-        if (outcome === 'written') logWritten(row);
         // A consent or epoch the database refuses is refused for every later day too.
         if (outcome === 'refused') break;
       }
@@ -668,7 +696,8 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     for (const targetDay of [shiftDay(today, -1), today]) {
       const chosen = chooseFor(targetDay);
       const { readingDays, travelled, days } = recordsOf(chosen);
-      const input: DailyScoresInput = { access: 'granted', targetDay, days, sleepNeedMinutes: stated.minutes, asOf: series.readAt };
+      const feel = targetDay === today && deps.readFeel ? await deps.readFeel(targetDay).catch(() => null) : null;
+      const input: DailyScoresInput = { access: 'granted', targetDay, days, sleepNeedMinutes: stated.minutes, asOf: series.readAt, ...(feel ? { feel } : {}) };
       const scores = deps.compute({ ...input, ...(ask.parts ? { parts: true } : {}), ...(ask.usual ? { usual: true } : {}) });
       provisional ||= scores.windows !== undefined;
       const nothingToShow = [scores.recovery, scores.form, scores.weight].every(p => p.state === 'unavailable');
@@ -704,7 +733,6 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
       const answer = await deps.writeContext(JSON.stringify(row));
       const written = writeOutcome(answer);
       outcomes.push(written === 'failed' ? failed('context_write', answerCode(answer)) : written);
-      if (written === 'written') logWritten(row);
       if (targetDay === today && written === 'written' && pillarMoved(answer) && !needMovedSince(stated, before)) await deps.onZoneChange?.(today).catch(() => console.error('health zone change notice failed'));
     }
     if (provisional && deps.readHistory && !needMoved) {
@@ -720,4 +748,26 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     // A late read still finishes, so the owner object caches it for the next upload.
     await pending?.catch(() => undefined);
   }
+};
+
+// A day with no reading at all, for a Form from the feel tap alone.
+export const noReadingsDay = (day: string, timezone: string): DayRecord => ({ day, timezone, sleep: null, overnightHrv: [], restingHeartRate: [], hourly: [], workouts: [], demand: null });
+
+// The owner's days from one series read, for the Form screen (scores/form-view.ts): the source chosen per day as the
+// producer chooses it, without writing any row. Unreadable or empty series give no days.
+export const daysFromSeries = (raw: unknown, timezone: string): Readonly<{ days: readonly DayRecord[]; readAt: string } | null> => {
+  const parsed = parseSeries(raw);
+  if (parsed.kind !== 'series') return null;
+  const present = parsed.series.sources.filter(source => source.readings.length > 0);
+  if (!present.length) return null;
+  const rank = (source: string) => { const at = SOURCE_RANK.indexOf(source); return at < 0 ? SOURCE_RANK.length : at; };
+  const slept = (source: Source, day: string) => source.readings.some(r => r.signal === 'sleep_duration' && r.day === day);
+  const byDay = new Map<string, DayRecord>();
+  for (const source of [...present].sort((a, b) => rank(a.source) - rank(b.source))) {
+    for (const day of daysOf(source.readings, timezone).days) {
+      const held = byDay.get(day.day);
+      if (!held || (!held.sleep && slept(source, day.day))) byDay.set(day.day, day);
+    }
+  }
+  return { days: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)), readAt: parsed.series.readAt };
 };

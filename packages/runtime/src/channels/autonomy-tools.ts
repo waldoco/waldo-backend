@@ -4,7 +4,8 @@ import {
 } from '@waldo/contracts';
 import type { SurfaceNameV1 } from '../../../contracts/src/app/surfaces';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
-import { askedBy, askedStatus, callWhy, proposalStatus, turnReadOutside, type ApprovalDesk } from './approvals';
+import { askedBy, askedStatus, callWhy, turnReadOutside, type ApprovalDesk } from './approvals';
+import { proposalStatus } from './approval-status';
 import type { StandingGrants } from './standing-grants';
 
 const DAY_MS = 86_400_000;

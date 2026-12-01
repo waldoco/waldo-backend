@@ -25,12 +25,9 @@ const MAX_REFS_PER_READ = 400;
 const MAX_DEPTH = 8;
 // A health ref is a score or signal name, compared without case ("Recovery" and "recovery" name the same score).
 const refOf = (kind: TrailSource['kind'], ref: string): string => kind === 'health_score' ? ref.toLowerCase() : ref;
-// The scores and signals a health step can name, and the words a reading is written with. A line that has one of these and
-// any digit is taken to carry a reading, whatever source its step names: losing such a step is the safe side.
+// The scores and signals a health step can name.
 export const SHARED_HEALTH_SCORES = ['form', 'recovery', 'load'] as const;
 const HEALTH_REFS: ReadonlySet<string> = new Set([...SHARED_HEALTH_SCORES, ...healthReadSignalSchema.options]);
-const HEALTH_WORDS = new RegExp(`\\b(?:${[...HEALTH_REFS].map(ref => ref.replaceAll('_', '[ _]')).join('|')}|slept|readiness|strain|hr|bpm|heart|kg|kcal|calories)\\b`, 'i');
-const carriesReading = (label: string): boolean => /\d/.test(label) && (HEALTH_WORDS.test(label) || numericHealthIn(label));
 
 const collect = (value: unknown, keys: ReadonlySet<string>, into: Set<string>, depth = 0, named = false): void => {
   if (into.size >= MAX_REFS_PER_READ || depth > MAX_DEPTH) return;
@@ -66,15 +63,16 @@ export const recordSharedHealth = (reads: TrailRead[] | undefined, healthText: s
     reads.push({ at, sources: scores.map(ref => ({ kind: 'health_score' as const, ref })) });
 };
 
-// The steps the model claimed that stand on a read of this turn, in time order. A step whose source nothing read is dropped,
-// and so is one whose line carries a health reading, whatever its source, or, for a health step, any number at all.
+// The steps the model claimed that stand on a read of this turn, in time order. A step whose source nothing read is dropped.
+// The trail is the owner's own view, so a health word is an ordinary word in it; the only health check is the fence every
+// stored text has (numericHealthIn: no reading kept), plus no number at all on a step whose source is a health score.
 export const keptSteps = (claimed: unknown, reads: readonly TrailRead[]): readonly TrailStep[] => {
   if (!Array.isArray(claimed)) return [];
   return mergedSteps(claimed.slice(0, APP_WHY_STEPS_MAX_V1).flatMap((raw): TrailStep[] => {
     const step = whyStepArgSchema.safeParse(raw);
     if (!step.success) return [];
     const { verb, label, source } = step.data;
-    if (numericHealthIn(label) || carriesReading(label) || (source.kind === 'health_score' && /\d/.test(label))) return [];
+    if (numericHealthIn(label) || (source.kind === 'health_score' && /\d/.test(label))) return [];
     const ref = refOf(source.kind, source.ref);
     const read = reads.find(candidate => candidate.sources.some(found => found.kind === source.kind && found.ref === ref));
     return read ? [{ at: read.at, verb, label, source: { kind: source.kind, ref } }] : [];

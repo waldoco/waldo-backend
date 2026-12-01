@@ -1,7 +1,6 @@
 import { buildSessionState, toolError, type LLMToolCall, type LLMToolTurn, type ToolName, type TaskResult, type TurnOutcome } from '@waldo/contracts';
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
-import { PAID_RUNG_TOOLS, spendHold } from '../channels/owner-turn';
 import { dispatchLoopTool, leadingNote, toolDefinitions, UNKEPT_EFFECT, type LoopToolResult } from '../conversation/tool-loop';
 import { carriesTopic, hidesTopic, holdsIn } from '../memory/forget-guard';
 import { numericHealthInJsonText, numericHealthInValue } from '../scribe/sanitiser';
@@ -13,9 +12,10 @@ import { inMemoryToolOutputStore, type ToolOutputStore } from '../conversation/t
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import type { ReplayCardStatus } from '../channels/approvals';
 import { isMachine, jobCheckpoint, jobResult, replayBrief, retryBrief, taskBrief, type AskedStep, type JobBook, type JobRow, type ReplayBrief, type ReplayOutcome, type TaskTicket } from './jobs';
-import { BROWSER_TOOLS, FINISH_TASK, jobTools, unreplayable } from './profiles';
+import { BROWSER_TOOLS, FINISH_TASK, HEALTH_INTAKE_READER, jobTools, unreplayable } from './profiles';
 import { type ProviderOutcome, type TaskClaim, type TaskOutcome, type TaskSpend } from './worker-loop';
 import type { NudgeCode } from './watchdog';
+import { LOOP_TRACE_PREFIX } from './one-loop';
 
 // The brain's side of the job protocol. Workers call in through four methods (claim, tool, checkpoint, report); each one
 // checks the attempt's ticket against the job book first, so a fenced attempt can neither read nor write. The jobs lane,
@@ -35,8 +35,6 @@ export type TaskHostDeps = Readonly<{
   serialBrowser<T>(scope: RunEffectScope, work: () => Promise<T>): Promise<T>;
   releaseBrowser(scope: RunEffectScope): void;
   log(entry: TurnLogEntry): void;
-  // The owner's month spend against their ceiling, when this object keeps one. It throws when it cannot be read.
-  spend?(): Readonly<{ spentUsd: number; ceilingUsd: number }> | undefined;
   // Arms the jobs lane's wake.
   wake(due: number): Promise<void>;
   // Runs an approved card's frozen call once, on the surface whose desk froze it, under the given scope. The host checks
@@ -60,6 +58,9 @@ export type TaskHostDeps = Readonly<{
   // Whether a job's own reason to run is gone (the owner look-up's yes no longer counts). Asked at the claim and before each
   // worker call; a lapsed job is cancelled and fenced, so nothing more leaves for it.
   lapsed?(row: JobRow): boolean;
+  // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop). Asked with the lapse for a job Waldo started on
+  // its own, a machine job or a task a loop run started; a stopped job is cancelled and fenced the same way.
+  spendStop?(work: 'waldo_task'): boolean;
   // Whether the directory still admits the owner, asked before each worker call as an owner job asks before each effect.
   // Without it (no directory on this deploy) the owner stands.
   admitted?(): Promise<'admitted' | 'dormant' | 'retry'>;
@@ -68,6 +69,9 @@ export type TaskHostDeps = Readonly<{
   providerHealth?: Pick<InMemoryCircuitBreaker, 'snapshot' | 'recordSuccess' | 'recordFailure'>;
   // The progress watchdog's waiting nudge for a job, taken once by the claim at the round it reached (WALDO_WATCHDOG).
   nudge?(jobId: string, seq: number): NudgeCode | null;
+  // What Waldo knows, for a worker that may read memory (memory/worker-brief.ts), built from the brief's own words at each
+  // claim; the row says which job asks (the join reads its spots here).
+  memoryBrief?(taskText: string, row: JobRow): string;
 }>;
 
 // After a provider outage a task waits before its next attempt: 2, 5, 10, then every 20 minutes until its deadline.
@@ -89,7 +93,10 @@ const storableResult = (result: TaskResult): TaskResult => numericHealthInValue(
 // call or output the shared health floor (numericHealthIn, over each string as written) finds a reading in. A reading that check does not recognise (many
 // lab values) stays in the checkpoint until the job settles or is cancelled. A resumed
 // attempt reads it again if it still needs it, which a read allows; a step that cannot be replayed is told it already ran.
-const UNKEPT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read_mcp_tool']);
+const UNKEPT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read_mcp_tool', 'read_memory', ...HEALTH_INTAKE_READER]);
+// A round that read health in words or numbers the floor may not recognise (a stats object, a reasoning summary restating
+// one) keeps none of its provider items either. The items name every call of the round, so the round is found by those names.
+const roundReadHealth = (items: readonly unknown[]): boolean => { const text = JSON.stringify(items); return HEALTH_INTAKE_READER.some(name => text.includes(`"${name}"`)); };
 export const UNKEPT_OUTPUT = 'Not kept across a restart. Call the tool again if you still need this.';
 export { UNKEPT_EFFECT };
 // The note on dropped steps rides on the first kept turn's output, so it survives when that output is not kept.
@@ -98,7 +105,7 @@ export { UNKEPT_EFFECT };
 // still marks where the round starts.
 const keptTurn = (turn: LLMToolTurn): LLMToolTurn => {
   const readingInCall = numericHealthInJsonText(turn.call.arguments);
-  const readingInItems = turn.prior_items !== undefined && numericHealthInValue(turn.prior_items);
+  const readingInItems = turn.prior_items !== undefined && (roundReadHealth(turn.prior_items) || numericHealthInValue(turn.prior_items));
   const unkeptOutput = UNKEPT_OUTPUT_TOOLS.has(turn.call.name) || readingInCall || numericHealthInJsonText(turn.output);
   if (!unkeptOutput && !readingInItems) return turn;
   return {
@@ -122,10 +129,6 @@ const DECLINED_STEP = {
   fix: `Do not try it again. Finish with what you have, or another way that needs no approval, and say in ${FINISH_TASK} that the owner declined it.`,
 } as const;
 
-// A spend that cannot be read holds the worker at the ceiling (the cheap route, no paid tools): read as no ceiling, a worker's
-// spend would have no bound at all.
-const UNREAD_SPEND = { spentUsd: 0, ceilingUsd: 0 } as const;
-
 // A worker's read too large for one result (a web page, a long thread) is stored for its attempt and paged back with
 // read_tool_output, as an owner turn's is. The store lives in this object's memory beside the attempt's run scope, never in
 // its storage: it is emptied when the attempt is fenced (cancel, report, park, a new attempt, the owner suspended) and on an
@@ -135,19 +138,6 @@ const UNREAD_SPEND = { spentUsd: 0, ceilingUsd: 0 } as const;
 export const TASK_STORED_OUTPUTS_MAX = 16;
 
 export const taskHost = (deps: TaskHostDeps) => {
-  // Warned once per run of failed reads, so a lasting fault is visible without a line per worker call.
-  let spendUnread = false;
-  const ownerSpend = (): Readonly<{ spentUsd: number; ceilingUsd: number }> | undefined => {
-    try {
-      const spend = deps.spend?.();
-      spendUnread = false;
-      return spend;
-    } catch {
-      if (!spendUnread) deps.log({ trace: 'task', hop: 'task_spend_unread', ms: 0, ok: false, code: 'spend_unreadable' });
-      spendUnread = true;
-      return UNREAD_SPEND;
-    }
-  };
   // One run scope per live attempt, so a cancel aborts the attempt's in-flight I/O and every later admit fails.
   const scopes = new Map<string, Readonly<{ attempt: number; scope: RunEffectScope; abort: AbortController; outputs: ToolOutputStore }>>();
   const attemptFor = (ticket: TaskTicket, row: JobRow) => {
@@ -204,11 +194,14 @@ export const taskHost = (deps: TaskHostDeps) => {
     return 'fenced';
   };
 
+  // A task the owner asked for runs on past the hard stop, on the cheap route like their own turn.
+  const waldoStarted = (row: JobRow) => isMachine(row) || row.origin.startsWith(LOOP_TRACE_PREFIX);
   const stopLapsed = (row: JobRow): boolean => {
-    if (!deps.lapsed?.(row)) return false;
+    const code = deps.lapsed?.(row) ? 'lapsed' : waldoStarted(row) && deps.spendStop?.('waldo_task') ? 'spend_hard_stop' : null;
+    if (code === null) return false;
     deps.book.cancel(row.id, 'owner');
     fence(row.id);
-    hop(row, 'task_cancelled', { ok: false, code: 'lapsed' });
+    hop(row, 'task_cancelled', { ok: false, code });
     return true;
   };
   // One worker tool call's work, once the call holds its attempt busy.
@@ -234,16 +227,9 @@ export const taskHost = (deps: TaskHostDeps) => {
       result = { ok: false, error: unchecked.cause, error_code: unchecked.code, fix: unchecked.fix, retryable: true, code: 'transient' };
     } else {
       const handlers = await profileHandlers(row, outputs);
-      const spend = ownerSpend();
       const ctx: ToolDispatcherContext = {
         ...deps.context(row.surface), trigger: 'user_message', canaryTokens: [...canaries], sourceTaint: null, toolArgSourceTaint: 'external',
         hasApproval: () => false, runScope: scope, turnId: traceOf(ticket), toolCallId: call.call_id,
-        // Past the ceiling a worker's paid tools are held the way an owner turn's are; the cost ledger counts each hold.
-        heldTool: (tool: string) => {
-          if (!spend || spend.spentUsd < spend.ceilingUsd || !PAID_RUNG_TOOLS.has(tool)) return null;
-          deps.log({ trace: traceOf(ticket), hop: 'spend_hold', ms: 0, ok: false, code: `spend_ceiling_reached:${tool}`, error_code: 'spend_ceiling_reached', cost_kind: 'worker', job_id: row.id, job_profile: row.profile! });
-          return spendHold(new Date(deps.now()));
-        },
         session: buildSessionState({ trigger: 'user_message', canary_tokens: [...canaries], started_at: started }),
       };
       const effect = unreplayable(call.name);
@@ -429,20 +415,21 @@ export const taskHost = (deps: TaskHostDeps) => {
       if (asked?.decision !== undefined && await answer(ticket, row, asked) === 'fenced') return 'fenced';
       const resumed = asked?.decision !== undefined ? deps.book.get(row.id)! : row;
       const handlers = await profileHandlers(resumed, attemptFor(ticket, resumed).outputs);
-      const spend = ownerSpend();
       const { conversation_ref: _replyChain, asked_in: _askedIn, owner_approved: _approved, ...brief } = taskBrief(resumed);
       const nudge = deps.nudge?.(row.id, resumed.checkpoint_seq) ?? null;
       const { steers, draft } = jobCheckpoint(resumed);
+      const memory = deps.memoryBrief && jobTools(resumed).includes('read_memory')
+        ? deps.memoryBrief([brief.title, brief.goal, brief.context, brief.done_when, ...(steers ?? []).map(steer => steer.text)].join('\n'), resumed) : null;
       return {
         jobId: row.id, profile: row.profile, brief, tools: toolDefinitions(handlers),
         mutations: handlers.filter((handler) => handler.mutates_state || handler.autonomy_gated).map((handler) => handler.name),
         turns: jobCheckpoint(resumed).turns, seq: resumed.checkpoint_seq, deadlineAt: row.deadline_at, roundsUsed: row.rounds,
         ownerRef: deps.context(row.surface).authenticatedUserId,
-        ...(spend ? { spend } : {}),
         ...(deps.providerHealth ? { providerHealth: deps.providerHealth.snapshot() } : {}),
         ...(nudge ? { nudge } : {}),
         ...(steers?.length ? { steers: steers.map(({ text, mode, at }) => ({ text, mode, at })) } : {}),
         ...(draft ? { draft } : {}),
+        ...(memory ? { memory } : {}),
       };
     },
     // One worker tool call, run by the brain with the job's own scope. The profile's allowlist is enforced here, not trusted

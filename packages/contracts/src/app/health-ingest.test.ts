@@ -952,15 +952,15 @@ describe('health revision 15: an hour\'s heart-rate bins and the day\'s load cou
   });
 });
 
-// Health revision 11: Waldo's own watch app measures beat intervals overnight and the phone sends one night's RMSSD from them.
+// Health revision 19: Waldo's own watch app measures beat intervals overnight and the phone sends one night's RMSSD from them.
 // Its origin is read_api wear_sensor with Waldo's package, and that origin rides an overnight RMSSD reading only.
-describe('health revision 11: the night\'s RMSSD from Waldo\'s watch app', () => {
+describe('health revision 19: the night\'s RMSSD from Waldo\'s watch app', () => {
   const wear = { read_api: 'wear_sensor', source_bundle_id: null, source_package_name: HEALTH_WEAR_PACKAGE_V1, source_version: null, source_revision: null, device_ref: null, recording_method: 'automatic' };
   const night = { ...common, sample_id: 'overnight_hrv:wear:rmssd:2026-10-10', start_at: '2026-10-09T23:10:00+05:30', end_at: '2026-10-10T06:40:00+05:30', origin: wear };
   const rmssd = { ...night, signal: 'overnight_hrv', unit: 'milliseconds', method: 'rmssd', value: 41.25 };
 
-  it('is health revision 11, for Waldo\'s own package', () => {
-    expect(HEALTH_WEAR_SENSOR_REVISION_V1).toBe(11);
+  it('is health revision 19, for Waldo\'s own package', () => {
+    expect(HEALTH_WEAR_SENSOR_REVISION_V1).toBe(19);
     expect(HEALTH_WEAR_PACKAGE_V1).toBe('com.heywaldo.app');
   });
   it('takes the night\'s RMSSD in a Health Connect batch, as one change of a revision-3 upload', () => {

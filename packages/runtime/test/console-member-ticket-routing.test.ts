@@ -40,7 +40,6 @@ async function fixture(owner = MEMBER, issuedAt?: number) {
     if (url.pathname.endsWith('/console_auth_throttle')) return Response.json(true);
     if (url.pathname.endsWith('/owner_for_auth')) return Response.json(owner);
     if (url.pathname.endsWith('/member_invites')) return Response.json([]);
-    if (url.pathname.endsWith('/issue_member_invite')) return Response.json(true);
     if (url.pathname.endsWith('/console_session_revoke')) { ended.add(String(args.p_session_hash)); return Response.json(rpcState.revoke); }
     if (url.pathname.endsWith('/console_session_cap')) return Response.json(rpcState.cap);
     if (url.pathname.endsWith('/console_session_inventory')) {
@@ -387,7 +386,7 @@ describe('a fresh email code before lasting access, through the Worker', () => {
   });
 
 
-  it('a link sign-in invites someone without a code, but is asked for one before deleting the account, and the deletion runs after the code', async () => {
+  it('a link sign-in cannot mint an invite, is asked for a code before deleting the account, and the deletion runs after the code', async () => {
     const f = await fixture();
     await runInDurableObject(f.member, async (instance) => { Object.assign((instance as unknown as { env: Record<string, unknown> }).env, directoryEnv); });
     const bindings = { ...f.bindings, RESPONSIBILITY_RATE_LIMITER: { limit: async () => ({ success: true }) } } as unknown as Cloudflare.Env;
@@ -403,8 +402,10 @@ describe('a fresh email code before lasting access, through the Worker', () => {
     };
     const invite = () => act('invites', { action: 'invite.member', value: 'friend@example.test' });
     const deleteAccount = () => act('account', { action: 'account.delete', confirmation: 'DELETE' });
-    expect((await invite()).status).toBe(200);
-    expect(f.rpcCalls.map(call => call.name)).toContain('issue_member_invite');
+    const minted = await invite();
+    expect(minted.status).toBe(403);
+    expect(await minted.json()).toEqual({ error: 'invalid_action' });
+    expect(f.rpcCalls.map(call => call.name)).not.toContain('issue_member_invite');
     const refused = await deleteAccount();
     expect(refused.status).toBe(403);
     expect(await refused.json()).toEqual({ error: 'step_up_required' });

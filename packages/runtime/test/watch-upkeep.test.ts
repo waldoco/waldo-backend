@@ -1,8 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { calendarPushBook } from '../src/channels/calendar-push';
-import { gmailPushBook } from '../src/channels/gmail-push';
 import { WATCH_UPKEEP_ID, watchStatusLine } from '../src/channels/watch-upkeep';
 import { dueFailureNotices } from '../src/scheduler/failure-notice';
 import { ensureSchema } from '../src/tracer/schema';
@@ -12,66 +10,29 @@ const MAIL = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.goo
 const CALENDAR = 'https://www.googleapis.com/auth/calendar.events';
 const VAULT = { id: 'conn-1', email: 'owner@example.test', scopes: [...MAIL, CALENDAR] };
 const OLDER = { id: 'local:old@example.test', email: 'old@example.test', refresh_token: 'synthetic-offline-only', scopes: MAIL };
-const memoryKv = () => {
-  const map = new Map<string, unknown>();
-  return { get: <T>(key: string) => map.get(key) as T | undefined, put: (key: string, value: unknown) => { map.set(key, value); }, delete: (key: string) => map.delete(key) };
-};
 
 describe('the watch status host fact', () => {
-  it('says nothing while every granted watch runs or has not been tried', () => {
-    expect(watchStatusLine({ accounts: [VAULT], gmail: null, calendar: null, timezone: 'UTC' })).toBe('');
+  const none = { gmail: [], calendar: [] };
+  it('says nothing while every account is watched', () => {
+    expect(watchStatusLine({ accounts: [VAULT, OLDER], timezone: 'UTC', perAccount: none })).toBe('');
   });
 
-  it('names the account connected the older way, not a newer one, so reconnecting it is the true fix', () => {
-    const kv = memoryKv();
-    gmailPushBook(kv).fail(AT, 'local_rail');
-    const line = watchStatusLine({ accounts: [OLDER, VAULT], gmail: gmailPushBook(kv).miss(), calendar: null, timezone: 'UTC' });
-    expect(line).toContain('the mail account "old@example.test" is connected the older way');
-    expect(line).toContain('Reconnecting that account, or disconnecting it if no longer used, fixes it.');
-    expect(line).not.toContain('owner@example.test');
-    expect(line).toContain('the app or the console');
-    expect(line).toContain('send_console_link');
-    expect(line).not.toMatch(/conn-|local:|synthetic/);
-  });
-
-  it('names a failed start, when it failed and when Waldo tries again, in the owner\'s zone', () => {
-    const kv = memoryKv();
-    calendarPushBook(kv).fail(AT);
-    const line = watchStatusLine({ accounts: [VAULT], gmail: null, calendar: calendarPushBook(kv).miss(), timezone: 'Asia/Tokyo' });
-    expect(line).toContain('Calendar changes are not pushed');
+  it('names the account whose start failed, when it failed and when Waldo tries again, in the owner\'s zone', () => {
+    const line = watchStatusLine({ accounts: [VAULT], timezone: 'Asia/Tokyo', perAccount: { gmail: [], calendar: [{ account: 'conn-1', at: AT }] } });
+    expect(line).toContain('"owner@example.test"');
     expect(line).toContain('2030-11-04 18:00');
     expect(line).toContain('2030-11-05 00:00');
   });
 
-  it('reads a miss stored before reasons were kept as a failed start', () => {
-    const kv = memoryKv();
-    kv.put('gmail_push', { failedAt: AT });
-    expect(gmailPushBook(kv).miss()).toEqual({ at: AT, reason: 'failed' });
-    expect(watchStatusLine({ accounts: [VAULT], gmail: gmailPushBook(kv).miss(), calendar: null, timezone: 'UTC' })).toContain('New emails are not pushed');
+  it('names an account held the older way and no account that is watched', () => {
+    const line = watchStatusLine({ accounts: [OLDER, VAULT], timezone: 'UTC', perAccount: { gmail: [{ account: OLDER.id, at: AT, reason: 'local_rail' }], calendar: [] } });
+    expect(line).toContain('"old@example.test"');
+    expect(line).not.toContain('owner@example.test');
   });
 
-  it('says nothing for a watch without its grant, or a Calendar start this server could not route', () => {
-    const kv = memoryKv();
-    gmailPushBook(kv).fail(AT, 'local_rail');
-    calendarPushBook(kv).fail(AT, 'skipped');
-    expect(watchStatusLine({ accounts: [{ email: 'owner@example.test', scopes: [CALENDAR] }], gmail: gmailPushBook(kv).miss(), calendar: calendarPushBook(kv).miss(), timezone: 'UTC' })).toBe('');
-  });
-});
-
-describe('a stored book the host fact cannot read', () => {
-  it('is no miss, whatever its shape, and an unknown reason reads as a failed start', () => {
-    for (const stored of ['not a watch', 7, null, [], { failedAt: 'yesterday' }]) {
-      const kv = memoryKv();
-      kv.put('gmail_push', stored);
-      kv.put('calendar_push', stored);
-      expect(gmailPushBook(kv).miss()).toBeNull();
-      expect(calendarPushBook(kv).miss()).toBeNull();
-    }
-    const kv = memoryKv();
-    kv.put('gmail_push', { failedAt: AT, reason: 'retired_reason' });
-    kv.put('calendar_push', { failedAt: AT, reason: 'retired_reason' });
-    expect(gmailPushBook(kv).miss()).toEqual({ at: AT, reason: 'failed' });
-    expect(calendarPushBook(kv).miss()).toEqual({ at: AT, reason: 'failed' });
+  it('says nothing for a miss on an account no longer connected, or one without that grant', () => {
+    expect(watchStatusLine({ accounts: [VAULT], timezone: 'UTC', perAccount: { gmail: [{ account: 'conn-gone', at: AT, reason: 'failed' }], calendar: [] } })).toBe('');
+    expect(watchStatusLine({ accounts: [{ id: 'conn-2', email: 'cal@example.test', scopes: [CALENDAR] }], timezone: 'UTC', perAccount: { gmail: [{ account: 'conn-2', at: AT, reason: 'failed' }], calendar: [] } })).toBe('');
   });
 });
 

@@ -158,10 +158,9 @@ describe('progress pacer wording', () => {
   });
 });
 
-// iMessage works like a person texting back: the reply, with no "still working" notes in between. Both deploys keep the
-// notes off; removing the var turns them back on.
-it('iMessage progress notes are off in production and staging', () => {
+// Production keeps iMessage progress notes off; staging sends them.
+it('iMessage progress notes are off in production and on in staging', () => {
   const parsed = flatConfig(parseJsonc(config)) as { vars: Record<string, string>; env: { staging: { vars: Record<string, string> } } };
   expect(parsed.vars.WALDO_IMESSAGE_PROGRESS).toBe('0');
-  expect(parsed.env.staging.vars.WALDO_IMESSAGE_PROGRESS).toBe('0');
+  expect(parsed.env.staging.vars.WALDO_IMESSAGE_PROGRESS).toBe('1');
 });

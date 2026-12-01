@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { lifeAreaSchema } from '../../memory/area';
+import { appKnowsHealthDepartmentV1Schema } from '../../app/screens';
 import { importSourceSchema } from './imports';
 import { claimOnDateSchema, PEOPLE_PER_CLAIM_MAX, personLinkSchema } from '../../memory/people';
 
@@ -21,6 +22,16 @@ export const rememberArgsSchema = z.strictObject({
   on_date: claimOnDateSchema.optional(),
 });
 export type RememberArgs = z.infer<typeof rememberArgsSchema>;
+// One department's standing baseline in words: what is usual for the owner and how steady it is. It is Waldo's read, revised
+// as evidence changes; an owner's own baseline stands. Never a reading.
+export const setHealthBaselineArgsSchema = z.strictObject({
+  department: appKnowsHealthDepartmentV1Schema,
+  text: z.string().trim().min(1).max(600),
+  confidence: z.enum(['high', 'medium', 'low']),
+  confidence_reason: z.string().trim().min(1).max(300),
+  evidence: z.array(z.strictObject({ ref: z.string().trim().min(1).max(256), label: z.string().trim().min(1).max(200) })).max(10).default([]),
+});
+export type SetHealthBaselineArgs = z.infer<typeof setHealthBaselineArgsSchema>;
 export const forgetMemoryArgsSchema = z.strictObject({
   claim_ids: z.array(claimIdSchema).min(1).optional(),
   topic: z.string().trim().min(1).optional(),
@@ -29,6 +40,9 @@ export const forgetMemoryArgsSchema = z.strictObject({
   import_source: importSourceSchema.optional(),
   // One person and everything memory holds about them: their claims, their name and the addresses Waldo knew them by.
   person: z.int().positive().optional(),
+  // The plan a first call returned, to run on the owner's yes in a later message of their own; given alone.
+  plan_id: z.string().regex(/^fp_[0-9a-f]{16}$/).optional(),
   scope_note: z.string().trim().min(1),
-}).refine(args => args.claim_ids !== undefined || args.topic !== undefined || args.source !== undefined || args.import_source !== undefined || args.person !== undefined, 'a forget selector is required');
+}).refine(args => args.claim_ids !== undefined || args.topic !== undefined || args.source !== undefined || args.import_source !== undefined || args.person !== undefined || args.plan_id !== undefined, 'a forget selector is required')
+  .refine(args => args.plan_id === undefined || (args.claim_ids === undefined && args.topic === undefined && args.source === undefined && args.import_source === undefined && args.person === undefined), 'plan_id is given alone');
 export type ForgetMemoryArgs = z.infer<typeof forgetMemoryArgsSchema>;

@@ -5,6 +5,7 @@ import { lazyWorker } from './lazy-entry';
 const worker = lazyWorker(() => import('./index'));
 
 export { RunLoopDO, RuntimeProbeDO, TracerDO } from './retired-durable-objects';
+export { BackfillWorkflow } from './lazy-entry';
 export class OwnerDO extends worker.OwnerDO {}
 export class DeviceBridgeDO extends worker.DeviceBridgeDO {}
 export class IMessageBridgeDO extends worker.IMessageBridgeDO {}

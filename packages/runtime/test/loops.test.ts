@@ -1,9 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { isQuiet, loopBook, loopHandlers, loopsSection, proactivityLine } from '../src/channels/loops';
+import { isQuiet, loopBook, loopHandlers, loopsSection, proactivityLine, storedProactivity } from '../src/channels/loops';
 import { updateBook } from '../src/channels/update-cards';
-import { updateCardPrompt } from '../src/prompt/update-cards';
 
 let sequence = 0;
 const withSql = <T>(fn: (sql: SqlStorage) => T) =>
@@ -57,7 +56,7 @@ describe('proactive follow-ups are on by default, per-owner opt-out', () => {
       expect(proactivityLine(book.proactivity())).not.toContain('follow-ups');
       book.setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', followups: false });
       expect(book.proactivity().followups).toBe(false);
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume normal; no quiet hours; follow-ups off');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; no quiet hours; follow-ups off');
       book.setProactivity({ quiet_start: '23:00', quiet_end: '07:00', volume: 'low' });
       expect(book.proactivity().followups).toBe(false);
       book.setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', followups: true });
@@ -76,6 +75,30 @@ describe('proactive follow-ups are on by default, per-owner opt-out', () => {
   });
 });
 
+// Volume is no longer the owner's to lower: how much to say is Waldo's judgment, and follow-ups off is the real off switch.
+// The stored field stays for older apps, which may still write it; every read reports high.
+describe('volume is always high; the stored field is accepted and ignored', () => {
+  it('an older app writing volume low succeeds and reads back high, with its quiet hours and follow-ups kept', async () => {
+    await withSql(async (sql) => {
+      const book = loopBook(sql, { newId: () => 'x', now: () => at('2026-09-24T04:00:00Z') });
+      expect(book.setProactivity({ quiet_start: '22:00', quiet_end: '07:00', volume: 'low', followups: false })).toMatchObject({ volume: 'high', quiet_start: '22:00', followups: false });
+      expect(book.proactivity()).toEqual({ quiet_start: '22:00', quiet_end: '07:00', volume: 'high', followups: false });
+      expect(storedProactivity(sql).volume).toBe('high');
+    });
+  });
+  it('set_proactivity no longer offers a volume: the model may omit it, its description never names it, and a sent low reads back high', async () => {
+    await withSql(async (sql) => {
+      const book = loopBook(sql, { newId: () => 'x', now: () => at('2026-09-24T04:00:00Z') });
+      const tool = loopHandlers(book).find((h) => h.name === 'set_proactivity')!;
+      expect(tool.description).not.toMatch(/volume/i);
+      await run(tool, { quiet_start: '23:00', quiet_end: '07:00' });
+      expect(book.proactivity()).toMatchObject({ quiet_start: '23:00', quiet_end: '07:00', volume: 'high' });
+      await run(tool, { quiet_start: null, quiet_end: null, volume: 'low', followups: false });
+      expect(book.proactivity()).toMatchObject({ volume: 'high', followups: false });
+    });
+  });
+});
+
 describe('news of new capabilities is on by default, per-owner opt-out', () => {
   it('"no more feature news" turns it off through the tool, it stays off when later calls omit it, and the ledger line says so', async () => {
     await withSql(async (sql) => {
@@ -83,7 +106,7 @@ describe('news of new capabilities is on by default, per-owner opt-out', () => {
       const tool = loopHandlers(book).find((h) => h.name === 'set_proactivity')!;
       expect(book.proactivity().feature_news).not.toBe(false);
       await run(tool, { quiet_start: null, quiet_end: null, volume: 'normal', feature_news: false });
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume normal; no quiet hours; news of new capabilities off');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; no quiet hours; news of new capabilities off');
       await run(tool, { quiet_start: '23:00', quiet_end: '07:00', volume: 'low', followups: false });
       expect(book.proactivity()).toMatchObject({ feature_news: false, followups: false });
       await run(tool, { quiet_start: null, quiet_end: null, volume: 'normal', feature_news: true });
@@ -94,12 +117,12 @@ describe('news of new capabilities is on by default, per-owner opt-out', () => {
 });
 
 describe('proactivity', () => {
-  it('defaults to normal with no quiet hours and stores owner settings', async () => {
+  it('defaults to high with no quiet hours and stores owner settings', async () => {
     await withSql((sql) => {
       const book = loopBook(sql, { newId: () => 'x', now: () => 0 });
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume normal; no quiet hours');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; no quiet hours');
       book.setProactivity({ quiet_start: '23:00', quiet_end: '07:30', volume: 'low' });
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume low; quiet hours 23:00-07:30');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; quiet hours 23:00-07:30');
       book.setProactivity({ quiet_start: '23:00', quiet_end: null, volume: 'high' });
       expect(book.proactivity()).toEqual({ quiet_start: null, quiet_end: null, volume: 'high' });
     });
@@ -116,7 +139,7 @@ describe('proactivity', () => {
 });
 
 describe('update card feedback', () => {
-  it('records owner ratings on sent cards only and feeds them to the next update prompt', async () => {
+  it('records owner ratings on sent cards only', async () => {
     await withSql((sql) => {
       const updates = updateBook(sql);
       const sent = updates.record('2026-09-24', 1, [{ source: 'calendar', kind: 'cancelled', detail: 'standup' }], 'Standup is off, you have 10-11 free.');
@@ -125,9 +148,6 @@ describe('update card feedback', () => {
       expect(updates.rate(held, 'not useful')).toBe(false);
       const feedback = updates.feedback();
       expect(feedback).toBe('- useful: Standup is off, you have 10-11 free.');
-      const prompt = updateCardPrompt('2026-09-24T10:00', { changes: '- x', ledger: '', feedback, volume: 'high' });
-      expect(prompt).toContain('<feedback>\n- useful: Standup is off');
-      expect(prompt).toContain('also share smaller changes');
     });
   });
 });

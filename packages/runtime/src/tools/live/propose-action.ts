@@ -5,7 +5,9 @@ import {
 } from '@waldo/contracts';
 import type { z } from 'zod';
 import type { RunEffectScope } from '../../channels/run-effect-scope';
-import { callWhy, proposalStatus, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
+import { callWhy, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
+import { proposalStatus } from '../../channels/approval-status';
+import { actsOnOutside } from '../run-authority';
 import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../../hooks/registry';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';
 import { TOOL_RECORDS } from '../records';
@@ -24,13 +26,13 @@ const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger)
 // What the host can do with an approved call: replayable names the tools an approval can run, and raisesOwnCard the
 // ones whose handler only raises the owner's card (send_message), which the model calls directly instead.
 // A proposal for any other tool is refused here, so the owner is never shown a card that cannot run.
-// claims reads the owner's memory, so a forget card can show what each id removes; loop reads the loop an id names, when
-// the turn may close it, so a close card names the loop it closes.
+// claims reads the owner's memory, so a forget card can show what each id removes; loop reads the loop an id names, so a
+// close card names the loop it closes.
 export type ProposeActionHost = Readonly<{
   replayable?(tool: ToolName): boolean;
   raisesOwnCard?(tool: ToolName): boolean;
   claims?(): readonly Readonly<{ id: number; text: string }>[];
-  loop?(id: string, turnId: string | undefined): Readonly<{ title: string; due: string | null; status: string }> | undefined;
+  loop?(id: string): Readonly<{ title: string; due: string | null; status: string }> | undefined;
 }>;
 // The host's answers read from its own handler set: an approval runs a tool the host holds unless its handler needs the
 // live turn that called it, which has ended by the time the owner taps.
@@ -51,7 +53,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
   mutates_state: true,
   handle: async (args: ProposeActionArgs, ctx: ToolDispatcherContext): Promise<ToolResult<unknown>> => {
     // The card is the route for arguments that came from outside; a turn that read nothing from outside calls the tool.
-    if ((ctx as { toolArgSourceTaint?: unknown }).toolArgSourceTaint !== 'external') return { ok: false, error: 'Nothing in this turn came from an email, web page or other outside source, so no approval card is needed; call the tool directly.', code: 'rejected' };
+    if (!actsOnOutside(ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown })) return { ok: false, error: 'Nothing in this turn came from an email, web page or other outside source, so no approval card is needed; call the tool directly.', code: 'rejected' };
     const tool = toolNameSchema.safeParse(args.tool);
     if (!tool.success) return { ok: false, error: `No tool is named ${args.tool}; propose one of the tools you were offered.`, code: 'invalid_args' };
     if (taintedCallRefused(tool.data, 'external')) return { ok: false, error: `${tool.data} is never put on a card. ${TAINT_REFUSED_CAUSE}`, code: 'rejected' };
@@ -60,7 +62,9 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     // still put it on the owner's card.
     const record = TOOL_RECORDS[tool.data].tainted;
     const narrows = record !== undefined && 'exempt' in record && record.exempt === 'narrows';
-    if (!narrows && !(await taintedCallNeedsOwnerApproval(tool.data, 'external', args.args, ctx))) return { ok: false, error: `${tool.data} needs no approval; call it directly.`, code: 'rejected' };
+    // A change that could go ahead because it can be undone (UNDOABLE_INWARD) may still go on the card when the run would rather ask.
+    const undoable = (ctx as { undoableInward?: unknown } | undefined)?.undoableInward === true && record !== undefined && 'exempt' in record && record.undo !== undefined;
+    if (!narrows && !undoable && !(await taintedCallNeedsOwnerApproval(tool.data, 'external', args.args, ctx))) return { ok: false, error: `${tool.data} needs no approval; call it directly.`, code: 'rejected' };
     if (host.raisesOwnCard?.(tool.data) === true) return { ok: false, error: `${tool.data} already asks the owner on its own card; call it directly.`, code: 'rejected' };
     // use_mac admits only an untainted owner turn by its own law, so an approved replay could never run it.
     if (tool.data === 'use_mac' || host.replayable?.(tool.data) === false) {
@@ -93,7 +97,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     // The reasoning is the model's and can name any loop; the card names the one this id closes, from the store.
     if (tool.data === 'close_loop' && host.loop) {
       const { id, outcome } = frozen as CloseLoopArgs;
-      const loop = host.loop(id, ctx.turnId);
+      const loop = host.loop(id);
       if (loop === undefined) return { ok: false, error: `There is no loop with the id ${id} that this turn can close. Propose close_loop only with an id from the open loops listed in this turn.`, code: 'invalid_args' };
       if (loop.status !== 'open') return { ok: false, error: `Loop ${id} is already closed (${loop.status}), so there is nothing to ask the owner. If you meant another loop, propose it with an id from the open loops listed in this turn.`, code: 'rejected' };
       preview = [`${loop.title}${loop.due ? ` (due ${loop.due.replace('T', ' ')})` : ''}, as ${outcome}`];

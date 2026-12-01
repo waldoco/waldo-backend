@@ -22,9 +22,9 @@ export const IMESSAGE_MEDIA_TIMEOUT_MS = 30_000;
 // is told the note could not be transcribed when either ends first.
 export const IMESSAGE_TRANSCRIBE_TIMEOUT_MS = 60_000;
 
-// The most files one message carries across, so a stored inbox record stays small. Above LLM_ATTACHMENTS_MAX, so a message
-// with more files than the model reads is still answered with the too-many reply.
-export const IMESSAGE_MEDIA_FILES_MAX = 32;
+// The most files one message carries across: one more than the model takes (LLM_ATTACHMENTS_MAX, the providers' count), so a
+// message with more files than that is still answered with the too-many reply rather than cut.
+export const IMESSAGE_MEDIA_FILES_MAX = LLM_ATTACHMENTS_MAX + 1;
 /** What crosses from the bridge to the owner: Photon attachments carry Photon's id; a Mac host's files have none. */
 export const iMessageMediaSchema = z.strictObject({
   messageGuid: id,

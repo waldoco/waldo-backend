@@ -3,13 +3,13 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { applyPromotion, claimStore, memoryPrompt, turnMemoryPrompt, type ClaimStore } from '../src/memory/claims';
 import { nodeConfirmation } from '../src/memory/node-sources';
-import { outsideView } from '../src/memory/outside-view';
+import { confirmedBodyPatterns, outsideView } from '../src/memory/outside-view';
 import { readMemoryGraph } from '../src/channels/memory-graph';
 import { confirmWelcomeNode, correctWelcomeNode } from '../src/onboarding/welcome';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 
 // A pattern counts as the owner's confirmed words only when the owner confirmed its own wording. Confirming the notes under it
-// one by one confirms those notes, not the pattern Waldo wrote over them.
+// one by one confirms those notes, not the pattern Waldo wrote over them: it then shows on turns, as Waldo's read.
 const AT = '2026-10-30T04:00:00Z';
 let sequence = 0;
 const withStore = <T>(fn: (store: ClaimStore, sql: SqlStorage) => T, name = `node-statement-${sequence++}`) =>
@@ -38,13 +38,31 @@ const statements = (store: ClaimStore) => store.allClaims().filter((claim) => cl
 const block = (store: ClaimStore) => turnMemoryPrompt(store, 'what is on today');
 
 describe('confirming the notes under a pattern one by one', () => {
-  it('confirms those notes but leaves the pattern Waldo\'s read, out of every turn', async () => {
+  it('confirms those notes and shows the pattern on every turn, still as Waldo\'s read', async () => {
     await withStore((store, sql) => {
       const { id, supports } = mailNode(store);
       for (const support of supports) expect(store.ownerGround(support, AT, 'owner, console')).toBe(true);
       expect(confirmation(store, id)).toBe('waldos_read');
-      expect(block(store)).not.toContain('Investor mornings');
+      expect(block(store)).toContain(`[n${id} · gmail · waldo's read] Investor mornings: Clears investor mail first thing`);
       expect(readMemoryGraph(sql, 'memory').nodes.find((node) => node.local_id === id)?.confirmation).toBe('waldos_read');
+    });
+  });
+
+  it('keeps the pattern off every turn while one note under it from outside content is unconfirmed', async () => {
+    await withStore((store) => {
+      const { supports } = mailNode(store);
+      expect(store.ownerGround(supports[0]!, AT, 'owner, console')).toBe(true);
+      expect(block(store)).not.toContain('Investor mornings');
+    });
+  });
+
+  it('a forget of one confirmed note takes the pattern off every turn again', async () => {
+    await withStore((store) => {
+      const { supports } = mailNode(store);
+      for (const support of supports) store.ownerGround(support, AT, 'owner, console');
+      expect(block(store)).toContain('Investor mornings');
+      store.purge([supports[1]!], AT);
+      expect(block(store)).not.toContain('Investor mornings');
     });
   });
 
@@ -125,7 +143,7 @@ describe('a pattern the nightly promotion draws', () => {
     return store.allClaims().find((claim) => claim.text === text)!.id;
   };
   const promote = (store: ClaimStore, node: Readonly<{ id: number | null; label: string; summary: string }>, spots: readonly number[]) =>
-    applyPromotion(store, JSON.stringify({ nodes: [{ ...node, domain: 'work', strength: 0.6, status: 'active', supporting_spots: spots, durable: true, reason: 'two days' }], edges: [], promoted: [] }), DAY2);
+    applyPromotion(store, JSON.stringify({ constellations: [{ ...node, replaces: [], area: 'work', strength: 0.6, spots }], links: [], promoted: [] }), DAY2);
 
   it('is Waldo\'s read in every turn when its notes came from outside content, though the owner confirmed each note', async () => {
     await withStore((store, sql) => {
@@ -135,11 +153,12 @@ describe('a pattern the nightly promotion draws', () => {
       const id = store.nodes().find((node) => node.label === 'Thursday crunch')!.id;
       expect(confirmation(store, id)).toBe('waldos_read');
       expect(block(store)).not.toContain('· confirmed] Thursday crunch');
+      expect(block(store)).toContain(`[n${id} · their words · waldo's read] Thursday crunch: Thursdays run late`);
       expect(readMemoryGraph(sql, 'memory').nodes.find((node) => node.local_id === id)?.confirmation).toBe('waldos_read');
     });
   });
 
-  it('keeps the owner\'s yes through a nightly re-save of the same wording, and drops it when the wording changes', async () => {
+  it('keeps the owner\'s yes through a nightly re-save, and a pass that would reword it keeps the owner\'s words', async () => {
     await withStore((store) => {
       const supports = [owned(store, 'Writes before ten'), owned(store, 'Mutes chat until noon', DAY2)];
       expect(promote(store, { id: null, label: 'Deep mornings', summary: 'Focus first' }, supports)).toBe('nodes1 edges0 promoted0');
@@ -148,8 +167,8 @@ describe('a pattern the nightly promotion draws', () => {
       promote(store, { id, label: 'Deep mornings', summary: 'Focus first' }, supports);
       expect(confirmation(store, id)).toBe('confirmed');
       promote(store, { id, label: 'Deep mornings', summary: 'Focus until noon' }, supports);
-      expect(confirmation(store, id)).toBe('waldos_read');
-      expect(statements(store).filter((claim) => claim.status !== 'superseded')).toEqual([]);
+      expect(confirmation(store, id)).toBe('confirmed');
+      expect(store.nodes().find((node) => node.id === id)!.summary).toBe('Focus first');
     });
   });
 });
@@ -162,7 +181,7 @@ describe('the statement is a record of the owner\'s yes, never a memory fact', (
       const statement = statements(store)[0]!;
       expect(store.claims().map((claim) => claim.id)).not.toContain(statement.id);
       expect(store.claims('promoted').map((claim) => claim.id)).not.toContain(statement.id);
-      expect(store.recall('investor mornings clears mail first thing')).toEqual([]);
+      expect(store.recall('investor mornings clears mail first thing').map((claim) => claim.id)).not.toContain(statement.id);
       expect(store.recall('', 4, [statement.id])).toEqual([]);
       expect(memoryPrompt(store)).not.toContain(`<claim id="${statement.id}"`);
     });
@@ -184,6 +203,47 @@ describe('the statement is a record of the owner\'s yes, never a memory fact', (
     });
   });
 
+  it('rides with the shared health only once the owner confirmed its wording, words only, while they keep health in memory', async () => {
+    await withStore((store) => {
+      const { id, support } = healthNode(store);
+      const mail = mailNode(store).id;
+      expect(confirmedBodyPatterns(store)).toEqual([]);
+      expect(confirmWelcomeNode(store, id, AT)).toBe(true);
+      expect(confirmWelcomeNode(store, mail, AT)).toBe(true);
+      // A pattern drawn from outside content alone already reaches such a run through memory; it is not carried twice.
+      expect(confirmedBodyPatterns(store)).toEqual(['Late weekend sleeper: Sleeps in on weekends']);
+      expect(confirmedBodyPatterns(store).join()).not.toContain(String(support));
+      expect(confirmedBodyPatterns({ ...store, keepsHealth: () => false })).toEqual([]);
+      // The memory view of a run built from outside content still never holds it.
+      expect(outsideView(store).nodes().map((node) => node.id)).not.toContain(id);
+    });
+  });
+
+  it('never carries a wording that states a reading, or a pattern whose notes are gone', async () => {
+    await withStore((store) => {
+      const reading = read(store, 'Nights end later on weekends', 'apple_health', 'agent');
+      const stated = store.saveNode({ id: null, domain: 'body', label: 'Low after late nights', summary: 'HRV 47.3 the morning after', strength: 0.5, status: 'active', supporting_spots: [reading] }, AT);
+      expect(confirmWelcomeNode(store, stated, AT)).toBe(true);
+      expect(confirmedBodyPatterns(store)).toEqual([]);
+      const { id, support } = healthNode(store);
+      expect(confirmWelcomeNode(store, id, AT)).toBe(true);
+      expect(confirmedBodyPatterns(store)).toHaveLength(1);
+      store.forget(support);
+      expect(confirmedBodyPatterns(store)).toEqual([]);
+    });
+  });
+
+  it('carries a pattern the owner reworded as their words once, and nothing that is no longer active', async () => {
+    await withStore((store) => {
+      const { id } = healthNode(store);
+      expect(correctWelcomeNode(store, id, 'I sleep in after a late Saturday', AT)).not.toBeNull();
+      expect(confirmedBodyPatterns(store)).toEqual(['I sleep in after a late Saturday']);
+      const node = nodeOf(store, id);
+      store.saveNode({ id, domain: node.domain, label: node.label, summary: node.summary, strength: node.strength, status: 'retired', supporting_spots: JSON.parse(node.supporting_spots) as number[] }, AT);
+      expect(confirmedBodyPatterns(store)).toEqual([]);
+    });
+  });
+
   it('never counts as evidence for promoting another pattern', async () => {
     await withStore((store) => {
       const { id } = mailNode(store);
@@ -191,7 +251,7 @@ describe('the statement is a record of the owner\'s yes, never a memory fact', (
       const statement = statements(store)[0]!.id;
       const pattern = owned(store, 'Answers investors first');
       const held: string[] = [];
-      applyPromotion(store, JSON.stringify({ nodes: [{ id: null, domain: 'work', label: 'Investor focus', summary: 'Puts investors first', strength: 0.8, status: 'active', supporting_spots: [statement, pattern], durable: true, reason: 'two days' }], edges: [], promoted: [] }), AT,
+      applyPromotion(store, JSON.stringify({ constellations: [{ id: null, replaces: [], area: 'work', label: 'Investor focus', summary: 'Puts investors first', strength: 0.8, spots: [statement, pattern] }], links: [], promoted: [] }), AT,
         (receipt) => { if (receipt.reason) held.push(receipt.reason); });
       expect(held).toEqual(['untrusted_or_missing']);
       expect(store.nodes().map((node) => node.label)).not.toContain('Investor focus');

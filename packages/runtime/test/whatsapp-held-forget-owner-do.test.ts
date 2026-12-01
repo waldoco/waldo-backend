@@ -1,4 +1,4 @@
-// Owner forget reaches a heartbeat check-back or a reminder that waits in the outbox for a WhatsApp-only owner whose 24-hour
+// Owner forget reaches a reminder that waits in the outbox for a WhatsApp-only owner whose 24-hour
 // window is closed, through the real scheduler, final outbox and window layer, from each of the four places a forget runs:
 // the console's spot and pattern forgets, the forget tool in an owner turn, and a forget finished at the owner's next turn.
 // The waiting copy ends blocked and scrubbed and is never sent; its job ends stopped, not failed; the reminder itself stays.
@@ -8,8 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalDesk } from '../src/channels/approvals';
 import { dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
-import { HEARTBEAT_EVERY_MS, HEARTBEAT_ID } from '../src/channels/heartbeat';
-import { loopBook } from '../src/channels/loops';
 import { reminderBook } from '../src/channels/reminders';
 import { consoleAccess } from '../src/channels/console';
 import { CONTROLS_PATH } from '../src/channels/dashboard-controls';
@@ -23,15 +21,13 @@ import { jobBook, replayKey } from '../src/tasks/jobs';
 import { argumentDigest } from '../src/tools/dispatcher';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
-import { reportMachineJobs } from './helpers/heartbeat-job';
 import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 
-// The forgotten literal comes only from what the model wrote, never from the loop title or the reminder note: a loop whose
-// title carried it would be dropped by the purge, and the outbox would then refuse the check-back for that reason instead.
+// The forgotten literal comes only from what the model wrote, never from the reminder note: a note that carried it would be
+// dropped by the purge, and the outbox would then refuse the reminder for that reason instead.
 const SECRET = 'harbour fund';
-const CHECK_BACK = `The quarterly numbers are still open; the ${SECRET} draft is in your inbox.`;
 const REMINDER = `Time to send the quarterly numbers; the ${SECRET} draft is ready.`;
-const model = vi.hoisted(() => ({ checkBacks: 0, reminders: 0 }));
+const model = vi.hoisted(() => ({ reminders: 0 }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: LLMGatewayRequest) {
@@ -39,7 +35,6 @@ vi.mock('../src/channels/telegram-turn', async load => {
       data: { model: request.request.model, text, ...(tool_calls ? { tool_calls } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.request.response_format) return reply('{}');
     const asked = JSON.stringify(request.request.messages.at(-1)?.content ?? '');
-    if (asked.includes('[Check-back due now')) { model.checkBacks += 1; return reply(CHECK_BACK); }
     if (asked.includes('Reminder due now')) { model.reminders += 1; return reply(REMINDER); }
     if (asked.includes(`forget the ${SECRET}`) && !request.request.tool_turns?.length) {
       return reply('', [{ call_id: 'forget', name: 'forget_memory', arguments: JSON.stringify({ topic: SECRET, scope_note: 'the fund' }) }]);
@@ -49,7 +44,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
 // The owner's message sends what waited before its own turn runs. The in-chat forgets below hold that back, so their forget
-// meets the check-back still waiting.
+// meets the reminder still waiting.
 const release = vi.hoisted(() => ({ held: false }));
 vi.mock('../src/channels/whatsapp-window', async load => {
   const original = await load<typeof import('../src/channels/whatsapp-window')>();
@@ -66,7 +61,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 const wire = { events: [] as string[], wamid: 0, unlinked: false };
 beforeEach(() => {
-  model.checkBacks = 0; model.reminders = 0; release.held = false; wire.events = []; wire.wamid = 0; wire.unlinked = false;
+  model.reminders = 0; release.held = false; wire.events = []; wire.wamid = 0; wire.unlinked = false;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
@@ -92,8 +87,6 @@ type Steps = Readonly<{
   alarms(passes: number): Promise<void>;
   // The owner writes on WhatsApp, which opens the window; `turn` runs the message's real turn instead of a stand-in.
   write(text: string, turn?: boolean): Promise<void>;
-  // A past-due loop and the heartbeat tick due now.
-  heartbeat(): Promise<void>;
   // A reminder due now, one-off or daily; answers its id.
   reminder(repeat: 'none' | 'daily'): Promise<string>;
   forget(kind: 'node' | 'spot', text: string): Promise<boolean | string>;
@@ -106,7 +99,7 @@ type Steps = Readonly<{
   remember(text: string, status?: 'purging'): void;
   outbox(): Row[];
   // The job's background run and the scheduler's run row for the occurrence that ran.
-  job(kind: 'heartbeat' | 'reminder'): Readonly<{ run: { status: string; summary: string | null }[]; scheduled: { outcome: string; delivery: string | null }[] }>;
+  job(kind: 'reminder'): Readonly<{ run: { status: string; summary: string | null }[]; scheduled: { outcome: string; delivery: string | null }[] }>;
   note(id: string): string | null;
   armed(id: string): boolean;
   cancel(id: string): Promise<void>;
@@ -145,7 +138,6 @@ const owned = async (name: string, script: (steps: Steps) => Promise<void>) => {
     const plans = dayPlanBook(state.storage.sql);
     for (const card of ['card:brief', 'card:midday', 'card:close'] as const) plans.save(today(), { card, time: null, reason: 'planned by the fixture' });
     const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-    const loops = loopBook(state.storage.sql, { newId: () => 'fixture', now: Date.now });
     const memory = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
     const owner = new OwnerDO(state, { ...env, ...directory, ...whatsapp, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
     const internals = owner as unknown as { turn(...args: unknown[]): Promise<void>; serial(work: () => Promise<void>): Promise<void>;
@@ -168,18 +160,6 @@ const owned = async (name: string, script: (steps: Steps) => Promise<void>) => {
           expect(response.status).toBe(200);
           await drainWhatsAppTurns(owner);
           runTurn = false;
-        },
-        // The tick writes a check-back job on the first pass; its worker reports (stood in for here) for the passes after.
-        // The interval runs from this occurrence, so the next tick is half an hour away: one on the clock's half hours fired
-        // again in any test that crossed one.
-        heartbeat: async () => {
-          loops.open({ title: 'Send the quarterly numbers', due: new Date(Date.now() - HOUR).toISOString().slice(0, 16) });
-          const occurrenceAt = Date.now() - 60_000;
-          await scheduler.schedule({ id: HEARTBEAT_ID, kind: 'heartbeat', payloadRefs: { id: HEARTBEAT_ID }, occurrenceAt, dueAt: occurrenceAt,
-            recurrence: { type: 'interval', every_ms: HEARTBEAT_EVERY_MS, phase_ms: occurrenceAt % HEARTBEAT_EVERY_MS } });
-          await owner.alarm(); await state.storage.deleteAlarm();
-          expect(scheduler.lookup(HEARTBEAT_ID)).toMatchObject({ state: 'entry', entry: { occurrence_at: occurrenceAt + HEARTBEAT_EVERY_MS } });
-          expect(reportMachineJobs(state.storage.sql)).toHaveLength(1);
         },
         reminder: async repeat => {
           const clock = { timezone: 'UTC', now: () => new Date(Date.now() - HOUR) };
@@ -226,7 +206,7 @@ const owned = async (name: string, script: (steps: Steps) => Promise<void>) => {
         outbox: () => (state.storage.kv.get<Row[]>('telegram_final_outbox_v1') ?? []).map(({ id, status, reason, payload }) => ({ id, status, ...(reason ? { reason } : {}), payload: { text: payload.text } })),
         job: kind => ({
           run: state.storage.sql.exec<{ status: string; summary: string | null }>('SELECT status, summary FROM background_runs WHERE kind = ? ORDER BY started_at', kind).toArray(),
-          scheduled: state.storage.sql.exec<{ outcome: string; delivery: string | null }>("SELECT r.outcome, r.delivery FROM schedule_runs r WHERE r.schedule_id LIKE ? ORDER BY r.id", kind === 'heartbeat' ? HEARTBEAT_ID : 'reminder:%').toArray(),
+          scheduled: state.storage.sql.exec<{ outcome: string; delivery: string | null }>("SELECT r.outcome, r.delivery FROM schedule_runs r WHERE r.schedule_id LIKE ? ORDER BY r.id", 'reminder:%').toArray(),
         }),
         note: id => reminderBook(state.storage.sql, scheduler, { timezone: 'UTC', now: () => new Date() }, () => 'unused').note(id),
         armed: id => scheduler.lookup(id).state === 'entry',
@@ -264,115 +244,9 @@ const owned = async (name: string, script: (steps: Steps) => Promise<void>) => {
   });
 };
 
-const STOPPED_HEARTBEAT = 'heartbeat not sent: it named something you asked me to forget';
 const STOPPED_REMINDER = 'reminder not sent: it named something you asked me to forget';
 
 // Each alarm pass waits out the 250 ms a queued record takes to fall due, so these run past the 5 s default.
-describe('owner forget reaches a heartbeat check-back waiting for WhatsApp', { timeout: 30_000 }, () => {
-  it.each(['node', 'spot'] as const)('cancels and scrubs it from the console (%s), and the reply never sends it', async kind => {
-    await owned(`wa-forget-heartbeat-${kind}`, async ({ alarms, write, heartbeat, forget, outbox, job }) => {
-      await heartbeat();
-      await alarms(3);
-      expect(model.checkBacks).toBe(1);
-      expect(wire.events).toEqual(['template:waldo_proactive_update']);
-      expect(outbox()).toEqual([{ id: expect.stringMatching(/^heartbeat:job_/), status: 'pending', payload: { text: CHECK_BACK } }]);
-
-      expect(await forget(kind, SECRET)).toBe(true);
-      expect(outbox()).toEqual([{ id: expect.stringMatching(/^heartbeat:/), status: 'blocked', reason: 'owner_forget', payload: { text: CHECK_BACK.replace(SECRET, FORGOTTEN) } }]);
-
-      await write('hi');
-      // The cancelled record settles on the outbox's next pass, like every other record that ends.
-      await alarms(1);
-      expect(wire.events).toEqual(['template:waldo_proactive_update', 'turn']);
-      // The tick ran and its check-back was cancelled by the owner, which is neither a failure nor a failed delivery.
-      expect(job('heartbeat')).toEqual({ run: [{ status: 'completed', summary: 'check-back handed to a reader job' }, { status: 'stopped', summary: STOPPED_HEARTBEAT }], scheduled: [{ outcome: 'ok', delivery: null }] });
-      // Nothing writes that occurrence's check-back again.
-      await alarms(3);
-      expect(model.checkBacks).toBe(1);
-      expect(outbox()).toHaveLength(1);
-      expect(wire.events).toEqual(['template:waldo_proactive_update', 'turn']);
-    });
-  });
-
-  it('cancels it from the forget tool in the owner\'s turn', async () => {
-    await owned('wa-forget-heartbeat-tool', async ({ alarms, write, heartbeat, remember, outbox, job, claims, heldTopics }) => {
-      remember(`Chairs the ${SECRET} committee`);
-      await heartbeat();
-      await alarms(3);
-      expect(outbox()).toMatchObject([{ status: 'pending' }]);
-
-      release.held = true;
-      await write(`Please forget the ${SECRET}.`, true);
-      // The forget completed: the claim is gone and no topic waits for a purge that could not verify clean.
-      expect([claims(), heldTopics()]).toEqual([[], []]);
-      expect(outbox()).toEqual([{ id: expect.stringMatching(/^heartbeat:/), status: 'blocked', reason: 'owner_forget', payload: { text: CHECK_BACK.replace(SECRET, FORGOTTEN) } }]);
-      await alarms(1);
-      expect(wire.events.filter(event => event.includes(SECRET) || event === `text:${CHECK_BACK}`)).toEqual([]);
-      expect(job('heartbeat').run).toEqual([{ status: 'completed', summary: 'check-back handed to a reader job' }, { status: 'stopped', summary: STOPPED_HEARTBEAT }]);
-    });
-  });
-
-  it('cancels it when an unfinished forget is finished at the owner\'s next turn', async () => {
-    await owned('wa-forget-heartbeat-retry', async ({ alarms, write, heartbeat, remember, outbox, claims }) => {
-      await heartbeat();
-      await alarms(3);
-      expect(outbox()).toMatchObject([{ status: 'pending' }]);
-
-      remember(SECRET, 'purging');
-      release.held = true;
-      await write('Good morning.', true);
-      expect(claims('purging')).toEqual([]);
-      expect(outbox()).toEqual([{ id: expect.stringMatching(/^heartbeat:/), status: 'blocked', reason: 'owner_forget', payload: { text: CHECK_BACK.replace(SECRET, FORGOTTEN) } }]);
-      await alarms(1);
-      expect(wire.events.filter(event => event.includes(SECRET))).toEqual([]);
-    });
-  });
-});
-
-describe('a heartbeat check-back Meta took, and one whose window never reopens', { timeout: 30_000 }, () => {
-  // Forget that reaches a record Meta has already accepted leaves it to arrive: the check-back was sent, so its run says so.
-  it('finishes "heartbeat sent" when forget reaches an accepted check-back that then arrives', async () => {
-    await owned('wa-forget-heartbeat-accepted-arrived', async ({ alarms, write, heartbeat, forget, report, outbox, job }) => {
-      await heartbeat();
-      await alarms(3);
-      await write('hi');
-      expect(outbox()).toMatchObject([{ status: 'accepted' }]);
-      expect(await forget('node', SECRET)).toBe(true);
-      expect(outbox()).toMatchObject([{ status: 'accepted', payload: { text: CHECK_BACK.replace(SECRET, FORGOTTEN) } }]);
-      await report('delivered');
-      await alarms(1);
-      expect(outbox()).toMatchObject([{ status: 'delivered' }]);
-      expect(job('heartbeat')).toEqual({ run: [{ status: 'completed', summary: 'check-back handed to a reader job' }, { status: 'completed', summary: 'heartbeat sent' }], scheduled: [{ outcome: 'ok', delivery: null }] });
-    });
-  });
-
-  it('ends by forget when Meta then refuses the forgotten, accepted check-back', async () => {
-    await owned('wa-forget-heartbeat-accepted-refused', async ({ alarms, write, heartbeat, forget, report, outbox, job }) => {
-      await heartbeat();
-      await alarms(3);
-      await write('hi');
-      expect(await forget('node', SECRET)).toBe(true);
-      await report('refused');
-      await alarms(1);
-      expect(outbox()).toMatchObject([{ status: 'blocked', reason: 'owner_forget' }]);
-      expect(job('heartbeat')).toEqual({ run: [{ status: 'completed', summary: 'check-back handed to a reader job' }, { status: 'stopped', summary: STOPPED_HEARTBEAT }], scheduled: [{ outcome: 'ok', delivery: null }] });
-    });
-  });
-
-  // Nothing was attempted, so a lapse is neither a failure nor "delivery unconfirmed": the run stopped, as for a reminder.
-  it('a check-back that waited out Meta\'s 30 days for the window ends stopped with the lapse line, not failed as unconfirmed', async () => {
-    await owned('wa-heartbeat-lapsed', async ({ alarms, heartbeat, age, outbox, job }) => {
-      await heartbeat();
-      await alarms(3);
-      expect(outbox()).toMatchObject([{ status: 'pending' }]);
-      age(31 * 24 * HOUR);
-      await alarms(2);
-      expect(outbox()).toMatchObject([{ status: 'blocked', reason: 'lapsed' }]);
-      expect(job('heartbeat')).toEqual({ run: [{ status: 'completed', summary: 'check-back handed to a reader job' }, { status: 'stopped', summary: 'heartbeat not sent; your WhatsApp window stayed closed for 30 days' }], scheduled: [{ outcome: 'ok', delivery: null }] });
-    });
-  });
-});
-
 describe('owner forget reaches a reminder waiting for WhatsApp', { timeout: 30_000 }, () => {
   it.each(['node', 'spot'] as const)('cancels a one-off reminder\'s waiting message (%s) and ends the reminder', async kind => {
     await owned(`wa-forget-reminder-${kind}`, async ({ alarms, write, reminder, forget, outbox, job, note }) => {
@@ -453,6 +327,53 @@ describe('owner forget reaches a reminder waiting for WhatsApp', { timeout: 30_0
     });
   });
 
+  it('cancels it from the forget tool in the owner\'s turn', async () => {
+    await owned('wa-forget-reminder-tool', async ({ alarms, write, reminder, remember, outbox, job, claims, heldTopics }) => {
+      remember(`Chairs the ${SECRET} committee`);
+      await reminder('none');
+      await alarms(3);
+      expect(outbox()).toMatchObject([{ status: 'pending' }]);
+
+      release.held = true;
+      await write(`Please forget the ${SECRET}.`, true);
+      // The forget completed: the claim is gone and no topic waits for a purge that could not verify clean.
+      expect([claims(), heldTopics()]).toEqual([[], []]);
+      expect(outbox()).toEqual([{ id: expect.stringMatching(/^reminder:/), status: 'blocked', reason: 'owner_forget', payload: { text: REMINDER.replace(SECRET, FORGOTTEN) } }]);
+      await alarms(1);
+      expect(wire.events.filter(event => event.includes(SECRET) || event === `text:${REMINDER}`)).toEqual([]);
+      expect(job('reminder').run).toEqual([{ status: 'stopped', summary: STOPPED_REMINDER }]);
+    });
+  });
+
+  it('cancels it when an unfinished forget is finished at the owner\'s next turn', async () => {
+    await owned('wa-forget-reminder-retry', async ({ alarms, write, reminder, remember, outbox, claims }) => {
+      await reminder('none');
+      await alarms(3);
+      expect(outbox()).toMatchObject([{ status: 'pending' }]);
+
+      remember(SECRET, 'purging');
+      release.held = true;
+      await write('Good morning.', true);
+      expect(claims('purging')).toEqual([]);
+      expect(outbox()).toEqual([{ id: expect.stringMatching(/^reminder:/), status: 'blocked', reason: 'owner_forget', payload: { text: REMINDER.replace(SECRET, FORGOTTEN) } }]);
+      await alarms(1);
+      expect(wire.events.filter(event => event.includes(SECRET))).toEqual([]);
+    });
+  });
+
+  // Nothing was attempted, so a lapse is neither a failure nor "delivery unconfirmed": the run stopped.
+  it('a reminder that waited out Meta\'s 30 days for the window ends stopped with the lapse line, not failed as unconfirmed', async () => {
+    await owned('wa-reminder-lapsed', async ({ alarms, reminder, age, outbox, job }) => {
+      await reminder('none');
+      await alarms(3);
+      expect(outbox()).toMatchObject([{ status: 'pending' }]);
+      age(31 * 24 * HOUR);
+      await alarms(2);
+      expect(outbox()).toMatchObject([{ status: 'blocked', reason: 'lapsed' }]);
+      expect(job('reminder')).toEqual({ run: [{ status: 'stopped', summary: 'reminder not sent; your WhatsApp window stayed closed for 30 days' }], scheduled: [{ outcome: 'ok', delivery: null }] });
+    });
+  });
+
   it('cancels only the waiting occurrence of a repeating reminder; the reminder stays armed', async () => {
     await owned('wa-forget-reminder-daily', async ({ alarms, write, reminder, forget, outbox, job, note, armed }) => {
       const id = await reminder('daily');
@@ -523,7 +444,7 @@ describe('the job-report redactor covers heartbeat check-backs, reminders and up
     const kv = { get: <T>(key: string) => structuredClone(values.get(key)) as T | undefined, put: (key: string, value: unknown) => { values.set(key, structuredClone(value)); } };
     const outbox = new TelegramFinalOutbox(kv, () => 1000);
     const base = { trace: 'fixture', payload: { chat_id: 42, text: `Still open: the ${SECRET}.` }, ownerSubject: '42', doName: 'owner' };
-    const heartbeat = { id: HEARTBEAT_ID, occurrence: 900, schedulerRunId: 'run', loops: [{ id: 'o1', due: '2026-10-18T08:00', status: 'open' }] };
+    const heartbeat = { id: 'heartbeat-tick', occurrence: 900, schedulerRunId: 'run', loops: [{ id: 'o1', due: '2026-10-18T08:00', status: 'open' }] };
     const reminder = { id: 'reminder:r1', occurrence: 900, runId: 'run', schedulerRunId: 'run', once: true };
     await outbox.enqueue({ ...base, id: 'heartbeat', heartbeat });
     await outbox.enqueue({ ...base, id: 'reminder', reminder });
@@ -552,7 +473,7 @@ describe('the job-report redactor covers heartbeat check-backs, reminders and up
     const values = new Map<string, unknown>();
     const kv = { get: <T>(key: string) => structuredClone(values.get(key)) as T | undefined, put: (key: string, value: unknown) => { values.set(key, structuredClone(value)); } };
     await new TelegramFinalOutbox(kv, () => 1000).enqueue({ id: 'heartbeat', trace: 'fixture', payload: { chat_id: 42, text: `Your ${String.fromCharCode(0x212a)}ite lesson is still open.` }, ownerSubject: '42', doName: 'owner',
-      heartbeat: { id: HEARTBEAT_ID, occurrence: 900, schedulerRunId: 'run', loops: [{ id: 'o1', due: '2026-10-18T08:00', status: 'open' }] } });
+      heartbeat: { id: 'heartbeat-tick', occurrence: 900, schedulerRunId: 'run', loops: [{ id: 'o1', due: '2026-10-18T08:00', status: 'open' }] } });
     expect(redactJobReportEntries(kv, ['kite'], FORGOTTEN)).toEqual({ rewritten: 1, remaining: 0 });
     expect(new TelegramFinalOutbox(kv).records()[0]!.payload.text).toBe(`Your ${FORGOTTEN} lesson is still open.`);
     expect(redactJobReportEntries(kv, ['forgotten'], FORGOTTEN)).toEqual({ rewritten: 1, remaining: 1 });
@@ -565,7 +486,7 @@ describe('a forget while a job\'s run is still open', () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('forget-open-run')), async (_instance, state) => {
       const memory = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
       const runs = runBook(state.storage.sql, { timezone: 'UTC', now: () => new Date() }, () => crypto.randomUUID());
-      runs.start('heartbeat', HEARTBEAT_ID);
+      runs.start('reminder', 'reminder:r1');
       runs.finish(runs.start('standing_order', 'order:o1').id, 'completed', `Checked the ${SECRET}`);
       memory.add({ kind: 'fact', text: SECRET, source: 'stated', evidence: `"${SECRET}"`, origin: 'owner' }, new Date().toISOString());
       const purge = memory.purge([memory.claims()[0]!.id], new Date().toISOString());

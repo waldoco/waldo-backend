@@ -1,15 +1,14 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
+import { buildSessionState, queryPhoneCalendarResultSchema } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import type { CalendarChange, GoogleClient, MailItem } from '../src/connectors/google';
 import { deviceCalendarBook, deviceCalendarRequest } from '../src/channels/device-calendar';
-import { updateBook } from '../src/channels/update-cards';
-import { updateSweepCheck } from '../src/channels/update-sweep';
-import { jobBook, taskBrief, type JobRow } from '../src/tasks/jobs';
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../src/tools/live/phone-calendar';
+import { dispatchTool } from '../src/tools/dispatcher';
+import { sanitise } from '../src/scribe/sanitiser';
 
-// The owner object's side: the routes answer from the book in one transaction, the update sweep takes the phone's changes
-// with its own, and the read tool leaves out what Google already shows by iCal UID. Synthetic events, ids and times.
+// The owner object's side: the routes answer from the book in one transaction, and the read tool leaves out what Google
+// already shows by iCal UID. Synthetic events, ids and times.
 const NOW = Date.parse('2026-11-09T06:00:00Z');
 const DEVICE = '0c9d6a7e-1f2b-4c3d-8e9f-0a1b2c3d4e5f';
 const meeting = { device_event_id: '1042', calendar_id: '7', start: '2026-11-09T09:00:00Z', end: '2026-11-09T10:00:00Z', all_day: false, title: 'Ops review', availability: 'busy', ical_uid: 'shared-uid@example.test' };
@@ -41,25 +40,6 @@ describe('the owner object\'s phone-calendar routes', () => {
     expect((await ask(post('/nowhere', {}))).status).toBe(404);
   }));
 
-  it('a phone change waits for the update sweep and becomes part of its one job, once', () => inObject(async (state) => {
-    const sql = state.storage.sql, phone = deviceCalendarBook(sql, () => NOW), tx = <T,>(work: () => T) => state.storage.transactionSync(work);
-    phone.grant(grant, 'g');
-    phone.ingest(snapshot([meeting, standup]) as never, 'a');
-    phone.ingest(snapshot([standup]) as never, 'b');
-    let n = 0;
-    const jobs = jobBook(sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
-    const updates = updateBook(sql);
-    updates.mark('mail_since', NOW - 600_000); updates.mark('calendar_since', NOW - 600_000);
-    const google = { changedEvents: async (): Promise<CalendarChange[]> => [], newMail: async (): Promise<MailItem[]> => [] } as unknown as GoogleClient;
-    const check = () => updateSweepCheck({ updates, jobs, google, now: NOW, day: '2026-11-09', timezone: 'UTC', surface: 'app', sourceFollowups: false, phone,
-      gate: () => null, providerDown: () => false, transaction: tx, enqueued: () => undefined, held: () => [], dayChanged: async () => undefined });
-    expect((await check()).code).toBe('enqueued');
-    const [job] = sql.exec<JobRow>('SELECT * FROM task_jobs').toArray();
-    expect(taskBrief(job!).context).toContain('calendar cancelled');
-    expect(taskBrief(job!).context).toContain('Ops review');
-    expect(phone.takeChanges()).toEqual([]);
-  }));
-
   it('the read tool leaves out a phone event Google shows under the same iCal UID, and says what it could not compare', () => inObject(async (state) => {
     const book = deviceCalendarBook(state.storage.sql, () => NOW);
     book.grant(grant, 'g');
@@ -83,5 +63,41 @@ describe('the owner object\'s phone-calendar routes', () => {
     expect(await answer(queryPhoneCalendarHandler(phoneCalendarReader(book, full), clock))).toMatchObject({ on_google: 0, google_compared: false });
     book.withdraw({ request_id: 'dcal-wd-0001', purpose: 'storage_compute', expected_epoch: 1 }, 'w');
     expect(await answer(queryPhoneCalendarHandler(phoneCalendarReader(book, google([])), clock))).toEqual({ state: 'unavailable', reason: 'consent_required' });
+  }));
+
+  // Through the dispatcher a model call goes through, not the handler alone: the events and both kinds of unavailable reach the
+  // model as other people's words (source_taint 'external'), never as a failed call.
+  it('the read tool answers through the dispatcher, marked as other people\'s words', () => inObject(async (state) => {
+    const book = deviceCalendarBook(state.storage.sql, () => NOW);
+    const clock = { now: () => new Date(NOW + 30 * 60_000), timezone: 'UTC' } as never;
+    const google = { state: async () => [], client: async () => null } as never;
+    const handler = queryPhoneCalendarHandler(phoneCalendarReader(book, google), clock);
+    const context = { authenticatedUserId: 'owner', trigger: 'user_message' as const, turnId: 'turn-1', hasApproval: () => false, sourceTaint: null, toolArgSourceTaint: null, sanitise,
+      session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }) };
+    const call = () => dispatchTool({ id: `call-${crypto.randomUUID()}`, name: 'query_phone_calendar', args: {} }, context as never, { handlers: [handler as never] });
+    expect(await call()).toMatchObject({ ok: true, source_taint: 'external', data: { state: 'unavailable', reason: 'consent_required' } });
+    book.grant(grant, 'g');
+    expect(await call()).toMatchObject({ ok: true, source_taint: 'external', data: { state: 'unavailable', reason: 'no_data' } });
+    book.ingest(snapshot([meeting, standup]) as never, 'a');
+    const read = await call();
+    expect(read).toMatchObject({ ok: true, source_taint: 'external', data: { state: 'available', phones: [{ phone: 1 }] } });
+    expect((read as { data: { events: { title: string }[] } }).data.events.map(event => event.title)).toEqual(['Ops review', 'Standup']);
+  }));
+
+  // An owner who reinstalls a build gets a new device id each time. The owner object keeps the eight installs heard from last, so
+  // the read's answer always fits its own schema however often the app is reinstalled.
+  it('keeps the eight phones heard from last, and its answer fits the result schema', () => inObject(async (state) => {
+    const book = deviceCalendarBook(state.storage.sql, () => NOW);
+    book.grant(grant, 'g');
+    for (let i = 0; i < 10; i += 1) {
+      const device = `0c9d6a7e-1f2b-4c3d-8e9f-0a1b2c3d4e${i.toString(16).padStart(2, '0')}`;
+      expect(book.ingest({ ...snapshot([{ ...standup, device_event_id: `s${i}`, title: `Standup ${i}` }], NOW - (10 - i) * 60_000), device_id: device } as never, `d${i}`)).toMatchObject({ replayed: false });
+    }
+    const clock = { now: () => new Date(NOW + 30 * 60_000), timezone: 'UTC' } as never;
+    const data = await answer(queryPhoneCalendarHandler(phoneCalendarReader(book, { state: async () => [], client: async () => null } as never), clock));
+    expect(queryPhoneCalendarResultSchema.safeParse(data).success).toBe(true);
+    const read = data as { phones: { phone: number }[]; events: { phone: number; title: string }[] };
+    expect(read.phones.map(phone => phone.phone)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(read.events.map(event => event.title).sort()).toEqual(['Standup 2', 'Standup 3', 'Standup 4', 'Standup 5', 'Standup 6', 'Standup 7', 'Standup 8', 'Standup 9']);
   }));
 });

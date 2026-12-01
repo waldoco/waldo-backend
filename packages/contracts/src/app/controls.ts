@@ -252,6 +252,25 @@ export const APP_CONTROLS_DAY_CARD_REVISION = 9;
 // proposals ("Why this changed", ./why), the same steps their approval cards carry. Below 14 it is never sent.
 export const APP_CONTROLS_WHY_REVISION = 14;
 const ownerName = text.min(1).max(80);
+// Controls revision 26 (`controls=26`): the day view carries sent_today, the messages Waldo sent first today (anything but a
+// reply in the owner's own conversation), newest first, and total counts every one of them. Each names its kind, the surface
+// (null while the delivery outbox has not bound it to one), when it was written (epoch ms) and its outcome: waiting (code says
+// what holds it), delivered, failed (code: a short reason, such as whatsapp_payment_required) or unknown (it may have arrived;
+// nothing proves it). Kinds, codes and times only, never the words or an internal id. Below 26 it is never sent.
+export const APP_CONTROLS_SENT_TODAY_REVISION = 26;
+// Controls revision 27 (`controls=27`): a paused day card also carries state_code, why its last run failed, as a closed code
+// (the same reason its state_reason line gives in words); absent when no reason was recorded. Below 27 it is never sent.
+export const APP_CONTROLS_CARD_PAUSE_REASON_REVISION = 27;
+export const APP_RUN_FAILURE_CODES_V1 = ['model_unavailable', 'model_failed', 'timed_out', 'not_delivered', 'owner_check', 'outbox_full', 'storage', 'unknown'] as const;
+export const APP_SENT_TODAY_MAX_V1 = 50;
+const sendCode = z.string().regex(/^[a-z][a-z0-9_:]{0,63}$/);
+const sentToday = z.strictObject({
+  items: z.array(z.strictObject({
+    kind: z.string().regex(/^[a-z][a-z_]{0,31}$/), surface: z.enum(['app', 'telegram', 'whatsapp', 'imessage']).nullable(), at: z.int().positive(),
+    outcome: z.enum(['waiting', 'delivered', 'failed', 'unknown']), code: sendCode.optional(),
+  }).refine(item => item.outcome !== 'delivered' || item.code === undefined, { error: 'a delivered send carries no code', path: ['code'] })).max(APP_SENT_TODAY_MAX_V1),
+  total: count,
+}).refine(page => page.total >= page.items.length, { error: 'total counts every send today', path: ['total'] });
 export const APP_CARD_STATE_REASON_MAX_V1 = 120;
 export const APP_CARD_RETRIES_PER_DAY_V1 = 3;
 export const appDayCardStateV1Schema = z.enum(['pending', 'held', 'sent', 'skipped', 'generating', 'failed', 'paused']);
@@ -291,12 +310,14 @@ export const appControlDayDataV1Schema = z.strictObject({
   cards: z.array(z.strictObject({ id: text, name: text, defaultTime: text, time: text.nullable(), reason: text, sent: z.boolean(), pin: text.nullable(), latest: latestDelivery.nullable().optional(),
     state: appDayCardStateV1Schema.optional(), state_reason: text.min(1).max(APP_CARD_STATE_REASON_MAX_V1).optional(),
     retries_left: z.int().min(0).max(APP_CARD_RETRIES_PER_DAY_V1).optional(), revision: z.int().min(1).optional(), revised_at: z.int().positive().optional(),
-    why: appWhyV1Schema.optional() })
+    why: appWhyV1Schema.optional(), state_code: z.enum(APP_RUN_FAILURE_CODES_V1).optional() })
+    .refine(card => card.state_code === undefined || card.state === 'paused', { error: 'state_code comes only with a paused card', path: ['state_code'] })
     .refine(card => card.state === undefined || card.sent === (card.state === 'sent' || card.state === 'skipped'), { error: 'state and sent disagree', path: ['state'] })
     .refine(card => (card.revision === undefined) === (card.revised_at === undefined), { error: 'revision and revised_at come together', path: ['revision'] })),
   proactivity: z.strictObject({ quiet_start: text.nullable(), quiet_end: text.nullable(), volume: z.enum(['low', 'normal', 'high']) }),
   schedules: z.strictObject({ daily_brief: z.boolean(), followups: z.boolean(), event_briefs: z.boolean(), nightly: z.boolean(), heartbeat: z.boolean() }),
   carrying: firstPage(carried).optional(),
+  sent_today: sentToday.optional(),
   open_loops: firstPage(openLoop).optional(),
   updates: updates.optional(),
   // Controls revision 11: where Waldo writes first (value) and what the owner can choose now (choices). A choice is offered
@@ -447,9 +468,11 @@ const memoryNode = z.strictObject({
   sources: z.array(appNodeSourceV13Schema).max(appNodeSourceV13Schema.options.length).optional(),
   confirmation: z.enum(['waldos_read', 'confirmed']).optional(),
 });
-// The one-time welcome build that starts when setup ends. Each source's stage settles: done with nodes, empty when the
-// source had nothing, skipped when it is not connected or not offered, revoked when its consent or grant was withdrawn, and
-// unavailable when the read failed. nodes counts the nodes the build wrote. A build that has not started has no times.
+// The one-time welcome build that starts when setup ends. Each source's stage settles: done when it gave Waldo something to
+// join, empty when the source had nothing, skipped when it is not connected or not offered, revoked when its consent or grant
+// was withdrawn, and unavailable when the read failed. Once the stages settle, one join draws the constellations from what
+// every source gave; the build reads done after that join, and nodes counts the constellations standing then. A build that
+// has not started has no times.
 export const APP_WELCOME_STAGES_V1 = ['health', 'calendar', 'mail', 'web'] as const;
 // Controls revision 5 (`controls=5`) adds the setup stage: the first nodes Waldo draws from the owner's own setup answers, so an
 // owner who connected nothing still gets a constellation. Revisions 1 to 4 never receive the key. At every revision a stage that

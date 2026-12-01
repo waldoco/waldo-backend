@@ -1,5 +1,5 @@
 import {
-  getHealthArgsSchema, HEALTH_READ_MAX_HOURLY_DAYS, HEALTH_READ_MAX_SESSIONS, HEALTH_SIGNALS, healthWorkoutSessionParts, healthWorkoutSessionSchema, TOOL_PERMISSIONS, triggerTypeSchema,
+  getHealthArgsSchema, readingFreshness, HEALTH_READ_MAX_HOURLY_DAYS, HEALTH_READ_MAX_SESSIONS, HEALTH_SIGNALS, healthWorkoutSessionParts, healthWorkoutSessionSchema, TOOL_PERMISSIONS, triggerTypeSchema,
   type GetHealthArgs, type GetHealthResult, type HealthReadSignal, type HealthSignal, type ToolHandler,
 } from '@waldo/contracts';
 import type { z } from 'zod';
@@ -7,8 +7,10 @@ import { md5Hex } from '../../channels/md5';
 import { parseSeries, untruncated, withoutWear, type Reading, type SleepStages } from '../../health/producer';
 import { localIso } from '../../channels/reminders';
 import { daysBetween, localDayWindow, shiftDay } from '../../health/scores/time';
+import { baselineFor, BASELINE_READ_DAYS, type Baseline, type DailyRow } from '../../health/baselines';
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { OwnerClock } from './get-context';
+import { healthAggregateAnswerSchema, healthAggregateQuerySchema, type HealthAggregateAnswer, type HealthAggregateQuery } from '../../health/aggregate';
 
 // The owner's own readings for the owner's own model context. One read path, the router-signed series read the
 // scores producer already uses; consent for both purposes is checked on every call; the result lives in the turn that
@@ -21,6 +23,10 @@ type SeriesRange = Readonly<{ from: string; to: string; signals: readonly string
 export type HealthReadBook = Readonly<{
   consent(): Promise<ConsentState>;
   series(range: SeriesRange): Promise<unknown>;
+  // Per-day aggregates over long history (waldo.health_daily_read), for baselines.
+  daily?(range: SeriesRange): Promise<unknown>;
+  // Aggregates over any window of history (waldo.health_aggregate), for the query tool: buckets, trend and lagged comparison.
+  aggregate?(query: HealthAggregateQuery): Promise<HealthAggregateAnswer | Readonly<{ error: 'invalid_request' | 'not_linked' | 'read_failed' }>>;
 }>;
 
 const REQUIRED_PURPOSES = ['storage_compute', 'model_processing'] as const;
@@ -72,6 +78,23 @@ export const healthReadBook = (call: SignedCall | null, doName: string | null): 
     // otherwise be refused outright.
     const payload = JSON.stringify({ ...range, signals: [...new Set(range.signals)] });
     return call('health_series_read', `health.series_read.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload });
+  },
+  async aggregate(query) {
+    if (!call || !doName) return { error: 'not_linked' };
+    const parsed = healthAggregateQuerySchema.safeParse(query);
+    if (!parsed.success) return { error: 'invalid_request' };
+    const payload = JSON.stringify(parsed.data);
+    let raw: unknown;
+    try { raw = await call('health_aggregate', `health.aggregate.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload }); } catch { return { error: 'read_failed' }; }
+    const error = (raw as { error?: unknown } | null)?.error;
+    if (error === 'invalid_request' || error === 'not_linked') return { error };
+    const answer = healthAggregateAnswerSchema.safeParse(raw);
+    return answer.success ? answer.data : { error: 'read_failed' };
+  },
+  async daily(range) {
+    if (!call || !doName) return null;
+    const payload = JSON.stringify({ ...range, signals: [...new Set(range.signals)] });
+    return call('health_daily_read', `health.daily_read.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload });
   },
 });
 
@@ -127,8 +150,6 @@ const sessionOf = (reading: Reading): Session | null => {
   const session = healthWorkoutSessionSchema.safeParse({ day: reading.day, activity: workout.activity, minutes: reading.value, ...parts });
   return session.success ? session.data : null;
 };
-const FRESH_MS = 36 * 3_600_000;
-const STALE_MS = 72 * 3_600_000;
 
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 // A reading's instant is when it ended, so a night's sleep ages from waking, not from falling asleep.
@@ -265,7 +286,7 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock, option
     const age = clock.now().getTime() - newest;
     return result({
       state: 'available', timezone, from: args.from, to: args.to, read_at: parsed.series.readAt, signals: series,
-      freshness: age <= FRESH_MS ? 'fresh' : age <= STALE_MS ? 'stale' : 'expired',
+      freshness: readingFreshness(age),
       coverage: Math.round((valued / (signals.length * days.length)) * 1000) / 1000,
       ...(sessions ? { sessions } : {}),
     });
@@ -281,3 +302,33 @@ const UNAVAILABLE_NEXT: Readonly<Record<Extract<GetHealthResult, { state: 'unava
   read_failed: 'The health store could not be read just now. Try the same read once more; if it fails again, tell the owner their readings could not be checked right now.',
 };
 const result = (data: GetHealthResult) => ({ ok: true as const, data, source_taint: null });
+
+// Baselines for up to eight signals as of today: the owner's normal over the 28 days before, today's robust deviation, and
+// the same week last year. Consent is checked as for get_health and the result is turn-only. Not yet a registered tool:
+// the catalogue wires it (as get_health's baseline reads or its own tool) when the loop moves over.
+// The stored signals waldo.health_daily_read answers for: numeric day values (no workouts, nutrition or bins).
+// sleep_midpoint is left out: a minute of day wraps at midnight, so its median needs a noon anchor first.
+const BASELINE_STORED: ReadonlySet<string> = new Set(['sleep_duration','sleep_efficiency','overnight_hrv','resting_heart_rate','daylight_duration','movement_duration','heart_rate_window','hrv_window','spo2','respiratory_rate','steps_window','active_energy_window',
+  'wrist_temperature','walking_heart_rate_average','vo2_max','heart_rate_recovery','mindful_duration','body_mass','body_fat_percentage','lean_body_mass','stand_hour']);
+export type HealthBaselineRead = Readonly<{ state: 'available'; day: string; baselines: readonly Baseline[] }> | Readonly<{ state: 'unavailable'; reason: ConsentRefusal | 'unsupported' }>;
+export const readHealthBaselines = async (book: HealthReadBook, clock: OwnerClock, signals: readonly HealthReadSignal[]): Promise<HealthBaselineRead> => {
+  if (!book.daily) return { state: 'unavailable', reason: 'unsupported' };
+  // A signal read through its own extractor (a sleep stage out of the night's record) is not the stored day value: left out.
+  const wanted = [...new Set(signals)].filter(signal => BASELINE_STORED.has(SIGNALS[signal].stored) && !SIGNALS[signal].value).slice(0, 8);
+  if (!wanted.length) return { state: 'unavailable', reason: 'unsupported' };
+  const consent = await book.consent();
+  if (consent.kind !== 'granted') return { state: 'unavailable', reason: consent.kind };
+  const today = localDayOf(clock.now(), clock.timezone);
+  let raw: unknown;
+  try { raw = await book.daily({ from: shiftDay(today, -(BASELINE_READ_DAYS - 1)), to: today, signals: [...new Set(wanted.map(signal => SIGNALS[signal].stored))] }); } catch { return { state: 'unavailable', reason: 'read_failed' }; }
+  const body = raw as { error?: unknown; access?: unknown; days?: unknown } | null;
+  if (body?.error === 'not_linked') return { state: 'unavailable', reason: 'not_linked' };
+  if (body?.access === 'consent_withdrawn' || body?.access === 'consent_required') return { state: 'unavailable', reason: body.access };
+  if (!body || !Array.isArray(body.days)) return { state: 'unavailable', reason: 'read_failed' };
+  const rows = (body.days as unknown[]).flatMap((entry): DailyRow[] => {
+    const row = entry as Partial<DailyRow> | null;
+    if (!row || typeof row.source !== 'string' || !consent.sources.has(row.source) || typeof row.signal !== 'string' || typeof row.day !== 'string' || typeof row.n !== 'number') return [];
+    return [{ source: row.source, signal: row.signal, method: typeof row.method === 'string' ? row.method : null, day: row.day, n: row.n, mean: typeof row.mean === 'number' ? row.mean : null, sum: typeof row.sum === 'number' ? row.sum : null, newest: typeof row.newest === 'number' ? row.newest : null }];
+  });
+  return { state: 'available', day: today, baselines: wanted.map(signal => ({ ...baselineFor(rows, SIGNALS[signal].stored, SIGNALS[signal].fold, today), signal })) };
+};

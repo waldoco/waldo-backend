@@ -1,4 +1,5 @@
 import {
+  readingFreshness,
   derivedBaselineStateSchema,
   derivedEnergyWindowsSchema,
   derivedHealthDestinationViewSchema,
@@ -28,9 +29,11 @@ import type { ContextHealthMaterial, ZoneHealthMaterial } from '../context-compo
 import { TRAINING_LOAD_PHRASES } from '../health/scores/training-load';
 import { shiftDay } from '../health/scores/time';
 import { STEADY_SCORE_MOVE } from '../health/scores/zones';
+import { confidenceBand as confidenceBandOf, formConfidenceReasons } from '../health/scores/form-c';
 import type { OwnerClock } from '../tools/live/get-context';
 import { localIso } from './reminders';
 import { md5Hex } from './md5';
+import { HEALTH_SELF_REPORT_SOURCE_V1 } from '../../../contracts/src/app/health-ingest';
 
 // D5 health context read (Art-9 read-only slice): derived pillar results are stored in the
 // read model; this channel reads them over the signed router rail and redacts them to the
@@ -244,6 +247,12 @@ const daySummaryParts = (context: RowContext): string[] => {
   return parts;
 };
 
+// A row's or reading's local day against the owner's local today.
+const asOfDayOf = (day: string, clock: OwnerClock): PartialHealthView['as_of_day'] => {
+  const now = clock.now().getTime();
+  return day === localIso(now, clock.timezone).slice(0, 10) ? 'today' : day === localIso(now - 24 * HOUR_MS, clock.timezone).slice(0, 10) ? 'yesterday' : 'earlier';
+};
+
 type RowStamp = Readonly<{ compiledAt: string; freshness: 'fresh' | 'stale' | 'expired' }>;
 // compiled_at is the row's own compilation time (app updated_at), never the read time:
 // prepareHealth requires it at or before the turn's snapshot time, and a read-time stamp
@@ -289,12 +298,21 @@ const lastScoredDayParts = (context: RowContext, previous: HealthContextRow['pre
   return [`The last scored day was yesterday (the night before last): Recovery ${recovery}${load === null ? '' : `; Load ${load}`}.`];
 };
 
+// A Form computed from the owner's feel tap alone: the row stands on the app source only, so no body reading is behind it.
+const toldForm = (context: RowContext): PartialHealthView['told_form'] => {
+  const basis = Array.isArray(context.basis) ? context.basis : [];
+  if (!basis.length || !basis.every(entry => isRecord(entry) && entry['source'] === HEALTH_SELF_REPORT_SOURCE_V1)) return undefined;
+  const zone = pillarScore(context.form) === null ? null : fromRowZone('form', pillarZone(context.form));
+  const version = zone === null ? null : pillarVersion(context.form, 'form');
+  if (zone === null || version === null) return undefined;
+  const confidence = isRecord(context.form) ? context.form['confidence'] : undefined;
+  return { form_zone: zone, algorithm_version: version, confidence_band: confidenceBandOf(typeof confidence === 'number' && Number.isFinite(confidence) ? confidence : null) };
+};
+
 // A day whose body data made no Recovery, or whose newest row is over three days old. It says only what the row records, in
 // words; an expired row gives nothing of its old day but its age and sources.
 const partialMaterial = (context: RowContext, previous: HealthContextRow['previous'], clock: OwnerClock, stamp: RowStamp, onError?: (error: unknown) => void): ContextHealthMaterial | null => {
-  const now = clock.now().getTime();
-  const asOfDay: PartialHealthView['as_of_day'] = context.day === localIso(now, clock.timezone).slice(0, 10) ? 'today'
-    : context.day === localIso(now - 24 * HOUR_MS, clock.timezone).slice(0, 10) ? 'yesterday' : 'earlier';
+  const asOfDay = asOfDayOf(context.day, clock);
   const shared = {
     authority: 'backend' as const, availability: 'partial' as const, freshness: stamp.freshness, as_of_day: asOfDay,
     sources: sourcesOf(context.basis),
@@ -309,8 +327,10 @@ const partialMaterial = (context: RowContext, previous: HealthContextRow['previo
     // A sleep debt the row could not compute is named among the missing pillars, not again as an unknown amount.
     const sleepDebt = missingReason(context.sleep_debt) === undefined ? sleepDebtWords(context.sleep_debt) : undefined;
     const windows = energyWindows(context.windows);
+    const told = toldForm(context);
     view = {
       ...shared, present: presentOf(context), missing_pillars: missingPillarsOf(context),
+      ...(told === undefined ? {} : { told_form: told }),
       ...(load === undefined ? {} : { load_zone: load }),
       ...(loadState === undefined ? {} : { baseline_state: { load: loadState } }),
       ...(sleepDebt === undefined ? {} : { sleep_debt: sleepDebt }),
@@ -327,11 +347,15 @@ const partialMaterial = (context: RowContext, previous: HealthContextRow['previo
   return { view: viewParsed.data, narrative: narrativeParsed.data, source: sourceOf(context, stamp.compiledAt) };
 };
 
-// The inventory: each kind of body data the owner's live sources sent in the last thirty local days, merged across sources, in
-// words. The read answers each source's kinds with their newest reading time and their days; a source or kind this side does not
-// know is left out, and an answer of any other shape is no inventory.
+// The inventory: each kind of body data the owner's live sources hold, merged across sources, in words. The read answers each
+// source's kinds with their newest reading time, their days in the last thirty local days, and (from the read that added them)
+// their first day and days across the whole history, so the model learns older history exists; a source or kind this side does
+// not know is left out, and an answer of any other shape is no inventory.
 export const INVENTORY_DAYS = 30;
-type InventoryKind = Readonly<{ signal: string; newest_at: string; days: number }>;
+const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+type InventoryKind = Readonly<{ signal: string; newest_at: string; days: number; first_day?: string; days_in_all?: number }>;
+const historyOf = (kind: Record<string, unknown>) => typeof kind['first_day'] === 'string' && DAY.test(kind['first_day'])
+  && Number.isInteger(kind['days_in_all']) && (kind['days_in_all'] as number) > 0 ? { first_day: kind['first_day'], days_in_all: kind['days_in_all'] as number } : null;
 const inventoryKinds = (raw: unknown): { source: string; kind: InventoryKind }[] | null => {
   const sources = isRecord(raw) ? raw['sources'] : undefined;
   if (!Array.isArray(sources)) return null;
@@ -339,9 +363,13 @@ const inventoryKinds = (raw: unknown): { source: string; kind: InventoryKind }[]
     const source = partialHealthSourceSchema.safeParse(isRecord(entry) ? entry['source'] : undefined);
     const kinds = isRecord(entry) ? entry['kinds'] : undefined;
     if (!source.success || !Array.isArray(kinds)) return [];
-    return kinds.flatMap((kind) => isRecord(kind) && typeof kind['signal'] === 'string' && typeof kind['newest_at'] === 'string'
-      && Number.isSafeInteger(Date.parse(kind['newest_at'])) && Number.isInteger(kind['days']) && (kind['days'] as number) > 0
-      ? [{ source: source.data, kind: kind as InventoryKind }] : []);
+    return kinds.flatMap((kind) => {
+      if (!isRecord(kind) || typeof kind['signal'] !== 'string' || typeof kind['newest_at'] !== 'string' || !Number.isSafeInteger(Date.parse(kind['newest_at']))
+        || !Number.isInteger(kind['days']) || (kind['days'] as number) < 0) return [];
+      const history = historyOf(kind);
+      if ((kind['days'] as number) === 0 && history === null) return [];
+      return [{ source: source.data, kind: { signal: kind['signal'], newest_at: kind['newest_at'], days: kind['days'] as number, ...history } }];
+    });
   });
 };
 const newestWord = (at: number, now: number, timezone: string): HealthInventoryEntry['newest'] => {
@@ -349,25 +377,32 @@ const newestWord = (at: number, now: number, timezone: string): HealthInventoryE
   if (now - at <= 3 * HOUR_MS) return 'within_hours';
   if (day(at) === day(now)) return 'today';
   if (day(at) === day(now - 24 * HOUR_MS)) return 'yesterday';
-  return now - at <= 7 * 24 * HOUR_MS ? 'this_week' : 'this_month';
+  if (now - at <= 7 * 24 * HOUR_MS) return 'this_week';
+  return now - at <= INVENTORY_DAYS * 24 * HOUR_MS ? 'this_month' : 'earlier';
 };
 const regularityWord = (days: number): HealthInventoryEntry['regularity'] =>
-  days >= 26 ? 'nearly_every_day' : days >= 15 ? 'most_days' : days >= 4 ? 'some_days' : 'a_few_days';
+  days >= 26 ? 'nearly_every_day' : days >= 15 ? 'most_days' : days >= 4 ? 'some_days' : days >= 1 ? 'a_few_days' : 'none_this_month';
 export type HealthInventory = Readonly<{ entries: readonly HealthInventoryEntry[]; newestAt: number }>;
 export const toHealthInventory = (raw: unknown, clock: OwnerClock): HealthInventory | null => {
   const kinds = inventoryKinds(raw);
   if (kinds === null) return null;
   const now = clock.now().getTime();
-  const merged = new Map<string, { newestAt: number; days: number; sources: Set<PartialHealthView['sources'][number]> }>();
+  type Held = { newestAt: number; days: number; firstDay?: string; daysInAll?: number; sources: Set<PartialHealthView['sources'][number]> };
+  const merged = new Map<string, Held>();
   for (const { source, kind } of kinds) {
     if (!(HEALTH_SIGNAL_NAMES as readonly string[]).includes(kind.signal)) continue;
     const at = Math.min(Date.parse(kind.newest_at), now);
-    const held = merged.get(kind.signal) ?? { newestAt: at, days: 0, sources: new Set() };
-    merged.set(kind.signal, { newestAt: Math.max(held.newestAt, at), days: Math.max(held.days, kind.days), sources: held.sources.add(source as PartialHealthView['sources'][number]) });
+    const held: Held = merged.get(kind.signal) ?? { newestAt: at, days: 0, sources: new Set() };
+    const firstDay = [held.firstDay, kind.first_day].filter((day): day is string => day !== undefined).sort()[0];
+    const daysInAll = Math.max(held.daysInAll ?? 0, kind.days_in_all ?? 0);
+    merged.set(kind.signal, { newestAt: Math.max(held.newestAt, at), days: Math.max(held.days, kind.days), sources: held.sources.add(source as PartialHealthView['sources'][number]),
+      ...(firstDay === undefined ? {} : { firstDay }), ...(daysInAll === 0 ? {} : { daysInAll }) });
   }
   const entries = HEALTH_SIGNAL_NAMES.flatMap((signal) => {
     const held = merged.get(signal);
-    return held === undefined ? [] : [{ signal, grain: HEALTH_SIGNALS[signal].grain, newest: newestWord(held.newestAt, now, clock.timezone), regularity: regularityWord(held.days), sources: [...held.sources].sort() }];
+    return held === undefined ? [] : [{ signal, grain: HEALTH_SIGNALS[signal].grain, newest: newestWord(held.newestAt, now, clock.timezone), regularity: regularityWord(held.days),
+      freshness: readingFreshness(now - held.newestAt), ...(held.firstDay === undefined ? {} : { first_day: held.firstDay }),
+      ...(held.daysInAll === undefined ? {} : { days_in_all: held.daysInAll }), sources: [...held.sources].sort() }];
   });
   const parsed = healthInventorySchema.safeParse(entries);
   return parsed.success ? { entries: parsed.data, newestAt: Math.max(...[...merged.values()].map((held) => held.newestAt), Number.NEGATIVE_INFINITY) } : null;
@@ -382,8 +417,7 @@ const inventoryMaterial = (inventory: HealthInventory, clock: OwnerClock): Conte
   const day = localIso(inventory.newestAt, clock.timezone).slice(0, 10);
   const view = {
     authority: 'backend' as const, availability: 'partial' as const, no_score_row: true as const,
-    freshness: age <= 36 * HOUR_MS ? 'fresh' as const : age <= 72 * HOUR_MS ? 'stale' as const : 'expired' as const,
-    as_of_day: day === localIso(now, clock.timezone).slice(0, 10) ? 'today' as const : day === localIso(now - 24 * HOUR_MS, clock.timezone).slice(0, 10) ? 'yesterday' as const : 'earlier' as const,
+    freshness: readingFreshness(age), as_of_day: asOfDayOf(day, clock),
     sources: [...new Set(inventory.entries.flatMap((entry) => entry.sources))].sort(), present: [], missing_pillars: {}, inventory: inventory.entries,
     provenance_refs: [`hpr_${md5Hex(`health-inventory.${compiledAt}`)}`], destination_eligibility: ['trigger_prompt' as const],
   };
@@ -465,9 +499,16 @@ export function toContextHealthMaterial(
     // An expired row is absence for the prompt, as no row is, unless the partial block says how old it is.
     if (freshness === 'expired') return null;
 
-    const confidence = typeof context.confidence === 'number' && Number.isFinite(context.confidence) ? context.confidence : null;
-    const confidenceBand: FormHealthView['confidence_band'] =
-      confidence === null ? 'low' : confidence >= 0.66 ? 'high' : confidence >= 0.33 ? 'medium' : 'low';
+    // Form's one confidence (owner ruling 17): a Form shown is as sure as its own pillar says, the number the app's Form screen
+    // reads too; a Recovery view, or an older row whose Form keeps none, falls back to the row's (Recovery's).
+    const numberOf = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+    const formShownHere = zone !== undefined && formVersion !== null;
+    const confidence = (formShownHere ? numberOf(isRecord(context.form) ? context.form['confidence'] : undefined) : null) ?? numberOf(context.confidence);
+    const confidenceBand: FormHealthView['confidence_band'] = confidenceBandOf(confidence);
+    const used = formShownHere && isRecord(context.form) && isRecord(context.form['used']) ? context.form['used']['signals'] : undefined;
+    const reasons = Array.isArray(used)
+      ? formConfidenceReasons({ signals: used.filter((signal): signal is string => typeof signal === 'string'), baselineState: pillarBaselineState(context.form) ?? null, sourceConfidence: null })
+      : [];
 
     // Only the pillars the prompt names are labelled, and only when the row labels them.
     const states = [
@@ -483,7 +524,7 @@ export function toContextHealthMaterial(
     const { form: _form, ...notShownBesideForm } = notShown;
     const missingPillars = formShown ? notShownBesideForm : notShown;
     const common = {
-      authority: 'backend' as const, trend, freshness, confidence_band: confidenceBand,
+      authority: 'backend' as const, trend, freshness, confidence_band: confidenceBand, ...(reasons.length ? { confidence_reasons: reasons } : {}), as_of_day: asOfDayOf(context.day, clock),
       provenance_refs: [`hpr_${md5Hex(`health-context.${context.id}`)}`], destination_eligibility: ['trigger_prompt' as const],
       ...(states.length === 0 ? {} : { baseline_state: Object.fromEntries(states) }),
       ...(sleepDebt === undefined ? {} : { sleep_debt: sleepDebt }),

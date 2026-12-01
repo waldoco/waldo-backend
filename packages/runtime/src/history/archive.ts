@@ -156,7 +156,6 @@ export type ApprovalSummary = (id: string) => string | null;
 // A card still in one of these is the desk's to show, not history's.
 export const UNDECIDED_CARD_STATUSES = ['open', 'changing', 'card_unconfirmed', 'review_only'] as const;
 const iso = (at: number | null) => at === null ? null : new Date(at).toISOString();
-const MAX_WORDS = 8;
 // args.ref (recall chain on) reads that one entry.
 export const searchHistory = (sql: Sql, args: SearchHistoryChainArgs, approvalSummary: ApprovalSummary): SearchHistoryResult => {
   const kinds = new Set<HistoryKind>(args.kinds ?? ['run', 'task', 'scheduled', 'approval']);
@@ -176,28 +175,41 @@ export const searchHistory = (sql: Sql, args: SearchHistoryChainArgs, approvalSu
     parts.push(`SELECT 'ledger:' || id, 'approval', kind, status, COALESCE(decided_at, created_at), decided_at, summary, 0 FROM ledger WHERE status NOT IN (${UNDECIDED_CARD_STATUSES.map(status => `'${status}'`).join(', ')})`);
   }
   if (!parts.length) return { entries: [], total: 0, next_cursor: null };
-  const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_WORDS);
+  // A query ranks rather than filters: an entry matches when any of its words appears in its summary, kind or status, and
+  // ranks by how many distinct words appear, newest first among equals. Every word counts (the schema bounds the query).
+  const words = [...new Set((args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean))];
+  const score = words.length ? words.map(() => "(instr(lower(COALESCE(summary, '') || ' ' || type || ' ' || status), ?) > 0)").join(' + ') : '0';
   const filters: string[] = [], params: SqlStorageValue[] = [];
-  for (const word of words) { filters.push("instr(lower(COALESCE(summary, '') || ' ' || type || ' ' || status), ?) > 0"); params.push(word); }
+  if (words.length) { filters.push(`score > 0`); }
   if (args.from !== undefined) { filters.push('ts >= ?'); params.push(Date.parse(args.from)); }
   if (args.to !== undefined) { filters.push('ts < ?'); params.push(Date.parse(args.to)); }
   if (args.ref !== undefined) { filters.push('ref = ?'); params.push(args.ref); }
-  const history = `WITH history (ref, grp, type, status, ts, ended, summary, archived) AS (${parts.join(' UNION ALL ')})`;
+  const history = `WITH history0 (ref, grp, type, status, ts, ended, summary, archived) AS (${parts.join(' UNION ALL ')}),
+    history AS (SELECT *, ${score} AS score FROM history0)`;
+  const scoreParams: SqlStorageValue[] = words;
   const where = (extra: string[]) => extra.length ? ` WHERE ${extra.join(' AND ')}` : '';
-  const total = sql.exec<{ n: number }>(`${history} SELECT COUNT(*) AS n FROM history${where(filters)}`, ...params).one().n;
+  const total = sql.exec<{ n: number }>(`${history} SELECT COUNT(*) AS n FROM history${where(filters)}`, ...scoreParams, ...params).one().n;
   const page = [...filters], pageParams = [...params];
+  // The cursor is "<time>:<ref>"; a ranked page's is "<time>:<score>/<ref>", so a page resumes after the last entry in the
+  // same order (score, then time, then ref) and a row moved between pages is neither repeated nor skipped.
   if (args.cursor !== undefined) {
     const split = args.cursor.indexOf(':');
-    const at = Number(args.cursor.slice(0, split)), ref = args.cursor.slice(split + 1);
-    page.push('(ts < ? OR (ts = ? AND ref < ?))'); pageParams.push(at, at, ref);
+    const at = Number(args.cursor.slice(0, split)), rest = args.cursor.slice(split + 1);
+    const ranked = words.length ? /^(\d{1,4})\/(.+)$/.exec(rest) : null;
+    if (ranked) {
+      const last = Number(ranked[1]);
+      page.push('(score < ? OR (score = ? AND (ts < ? OR (ts = ? AND ref < ?))))'); pageParams.push(last, last, at, at, ranked[2]!);
+    } else {
+      page.push('(ts < ? OR (ts = ? AND ref < ?))'); pageParams.push(at, at, rest);
+    }
   }
-  type Row = Readonly<{ ref: string; grp: HistoryKind; type: string; status: string; ts: number; ended: number | null; summary: string | null; archived: number }>;
-  const rows = sql.exec<Row>(`${history} SELECT * FROM history${where(page)} ORDER BY ts DESC, ref DESC LIMIT ?`, ...pageParams, args.limit + 1).toArray();
+  type Row = Readonly<{ ref: string; grp: HistoryKind; type: string; status: string; ts: number; ended: number | null; summary: string | null; archived: number; score: number }>;
+  const rows = sql.exec<Row>(`${history} SELECT * FROM history${where(page)} ORDER BY score DESC, ts DESC, ref DESC LIMIT ?`, ...scoreParams, ...pageParams, args.limit + 1).toArray();
   const entries: HistoryEntry[] = rows.slice(0, args.limit).map(row => ({
     ref: row.ref, kind: row.grp, type: row.type, status: row.status,
     summary: row.grp === 'approval' ? approvalSummary(row.ref.slice('ledger:'.length)) : row.summary,
     started_at: iso(row.ts)!, ended_at: iso(row.ended), archived: row.archived === 1,
   }));
   const last = rows.length > args.limit ? rows[args.limit - 1]! : null;
-  return { entries, total, next_cursor: last ? `${last.ts}:${last.ref}` : null };
+  return { entries, total, next_cursor: last ? (words.length ? `${last.ts}:${last.score}/${last.ref}` : `${last.ts}:${last.ref}`) : null };
 };

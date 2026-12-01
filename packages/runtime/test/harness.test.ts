@@ -10,8 +10,10 @@ const withSql = <T>(fn: (sql: SqlStorage) => T) =>
 
 describe('owner harness', () => {
   it('parses fire, trace and e2e commands and ignores ordinary text', () => {
-    expect(parseHarnessCommand('/fire brief')).toEqual({ kind: 'fire', target: 'card:brief' });
-    expect(parseHarnessCommand('/fire fetch')).toEqual({ kind: 'fire', target: 'fetch' });
+    expect(parseHarnessCommand('/fire nightly')).toEqual({ kind: 'fire', target: 'nightly' });
+    expect(parseHarnessCommand('/fire brief')).toEqual({ kind: 'fire', target: null });
+    expect(parseHarnessCommand('/fire fetch')).toEqual({ kind: 'fire', target: null });
+    expect(parseHarnessCommand('/fire briefs')).toEqual({ kind: 'fire', target: null });
     expect(parseHarnessCommand('/fire nonsense')).toEqual({ kind: 'fire', target: null });
     expect(parseHarnessCommand('/trace tg-12')).toEqual({ kind: 'trace', filter: 'tg-12' });
     expect(parseHarnessCommand('/e2e')).toEqual({ kind: 'e2e' });

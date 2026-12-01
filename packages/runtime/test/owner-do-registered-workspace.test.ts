@@ -96,7 +96,10 @@ async function proof(work: (h: {
     const localFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input); const prefix = `${fixtureEnv.SUPABASE_PROJECT_URL}/rest/v1/rpc/`;
       if (!url.startsWith(prefix) || init?.method !== 'POST') { unexpected.push(url); throw new Error(`local fixture denies unexpected network: ${url}`); }
-      const fn = url.slice(prefix.length); rpc.push(fn);
+      const fn = url.slice(prefix.length);
+      // The night fact's read when the runtime starts: no sleep pattern.
+      if (fn === 'health_night_read') return Response.json({ night: null });
+      rpc.push(fn);
       const args = JSON.parse(String(init.body)) as Record<string, any>;
       expect(new Headers(init.headers).get('apikey')).toBe('fictional-publishable');
       expect(new Headers(init.headers).get('content-profile')).toBe('waldo');

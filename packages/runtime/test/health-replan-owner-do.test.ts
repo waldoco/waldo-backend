@@ -7,12 +7,11 @@ import { HEALTH_RECOMPUTE_ID, HEALTH_RECOMPUTE_WINDOW_MS } from '../src/health/r
 import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { notifyOwnerHealthSamples } from '../src/health/zone-change-route';
 import { armAlarm } from '../src/scheduler/alarm-slot';
-import { jobBook } from '../src/tasks/jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
-// Weight follows the day, end to end on the real owner object: a meeting added to today shows up in the ten-minute
-// sweep, which asks for one recompute; the recompute reads today's busy minutes again, Weight moves band, the producer
+// Weight follows the day, end to end on the real owner object: a meeting added to today arrives as a calendar fact, which
+// asks for one recompute; the recompute reads today's busy minutes again, Weight moves band, the producer
 // reports the zone change, and the health trigger evaluates it once and puts up at most one approval card. Google, the
 // health plane and the model are fakes; every reading is synthetic and none may be found where it is not allowed.
 const SECRET = 'router-secret-fixture-0000000000';
@@ -31,8 +30,6 @@ const world = vi.hoisted(() => ({
   rows: new Map<string, Record<string, unknown>>(), trace: [] as string[], requests: [] as LLMGatewayRequest[],
   busy: [] as { start: string; end: string }[], changed: [] as CalendarChange[], events: [] as CalendarItem[],
   access: 'granted', scoresAccess: true, decision: '' as string, latencyMs: 0,
-  // How many update records the sweep had saved each time the health row was read.
-  recorded: null as null | (() => number), recordedAtRead: [] as number[],
   // The kind of each event Waldo created, as the approval handed it to Google.
   created: [] as string[],
 }));
@@ -105,7 +102,7 @@ const pillars = ['recovery', 'form', 'weight'] as const;
 let sequence = 0;
 const printed: string[] = [];
 beforeEach(() => {
-  world.rows.clear(); world.trace = []; world.requests = []; world.changed = []; world.events = []; world.access = 'granted'; world.scoresAccess = true; world.latencyMs = 0; world.recorded = null; world.recordedAtRead = []; world.created = []; printed.length = 0;
+  world.rows.clear(); world.trace = []; world.requests = []; world.changed = []; world.events = []; world.access = 'granted'; world.scoresAccess = true; world.latencyMs = 0; world.created = []; printed.length = 0;
   // A month of one to two hours of meetings a day, and today's hour at 10:00 so far.
   world.busy = Array.from({ length: 31 }, (_, i) => block(addDays(TODAY, -i), 10, i === 0 ? 1 : 1 + (i % 3) * 0.5));
   world.decision = JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T11:30', end: '2026-10-21T12:30', title: 'Focus block', notify_guests: null, reason: 'Load is peaking with the offsite; an hour clear before it keeps the day steady.' });
@@ -122,7 +119,6 @@ beforeEach(() => {
     if (fn === 'health_scores_read') {
       const day = String(payload.day), row = world.rows.get(day);
       world.trace.push(`scores_read:${day}`);
-      if (world.recorded) world.recordedAtRead.push(world.recorded());
       if (!world.scoresAccess) return Response.json({ unavailable: 'consent_withdrawn' });
       return Response.json(row ? { scores: { day, timezone: TZ, compiled_at: new Date().toISOString(), freshness: 'fresh', ...row } } : { unavailable: 'no_readings' });
     }
@@ -160,11 +156,10 @@ const dump = (state: DurableObjectState) => JSON.stringify([
   [...state.storage.kv.list()],
 ]);
 type Desk = { propose(args: Record<string, unknown>, turnKey?: string): Promise<string>; decide(id: string, action: 'a', trace: string, via?: { surface: string }): Promise<{ toast: string }> };
-type Runtime = { ready: Promise<unknown>; updateCheck(trace: string): Promise<void>; desk: Desk };
+type Runtime = { ready: Promise<unknown>; calendarFactsLanded(facts: readonly Record<string, unknown>[]): Promise<void>; desk: Desk };
 type Owner = { fetch(request: Request): Promise<Response>; alarm(): Promise<void>; setup(channel: string): Runtime };
-const withOwner = (work: (o: { state: DurableObjectState; sweep(): Promise<void>; pass(): Promise<void>; upload(): Promise<void>; desk(): Desk }) => Promise<void>, google = true, config: Record<string, unknown> = CONFIG) => {
+const withOwner = (work: (o: { state: DurableObjectState; facts(): Promise<void>; pass(): Promise<void>; upload(): Promise<void>; desk(): Desk }) => Promise<void>, google = true, config: Record<string, unknown> = CONFIG) => {
   const doName = `health-replan-do-${sequence++}`;
-  let sweeps = 0;
   world.trace = [];
   return runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_i, state) => {
     ensureSchema(state.storage);
@@ -173,19 +168,19 @@ const withOwner = (work: (o: { state: DurableObjectState; sweep(): Promise<void>
     if (google) await state.storage.put('google:accounts', [{ id: 'local:owner@example.test', email: 'owner@example.test', refresh_token: 'synthetic-offline-only',
       scopes: [`${AUTH}calendar.events`, `${AUTH}calendar.events.freebusy`, `${AUTH}calendar.calendarlist.readonly`] }]);
     const owner = new OwnerDO(state, config as never) as unknown as Owner;
-    world.recorded = () => state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'update_cards'").toArray().length
-      ? state.storage.sql.exec<{ n: number }>('SELECT count(*) AS n FROM update_cards').one().n : 0;
     const upload = () => notifyOwnerHealthSamples({ idFromName: (name: string) => name as never, get: () => ({ fetch: (request: Request) => owner.fetch(request) }) }, SECRET, doName);
     const pass = async () => { await armAlarm(state.storage, Date.now()); await state.storage.deleteAlarm(); state.storage.kv.put('owner_alarm_last_v1', 0); await owner.alarm(); };
-    // The ten-minute sweep's update check, as the schedule runs it. A sweep's reader job holds the window until it settles,
-    // and its worker has reported by the next sweep: the one still open from the last sweep is settled here first.
-    const sweep = async () => {
-      const jobs = jobBook(state.storage.sql, { now: Date.now, newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() });
-      const open = jobs.openMachine('update_sweep', 'owner');
-      if (open) jobs.cancel(open.id, 'owner');
-      const runtime = owner.setup('telegram'); await runtime.ready; await runtime.updateCheck(`update:${sweeps++}:${Date.now()}`);
+    // Google's changes since the last look, as calendar ingress hands them to the owner object: one fact each, the way
+    // inbox/calendar.ts writes them (a cancellation comes without times). An owner with no Google calendar gets none.
+    const facts = async () => {
+      const seen = world.changed; world.changed = [];
+      if (!google || !seen.length) return;
+      const runtime = owner.setup('app'); await runtime.ready;
+      await runtime.calendarFactsLanded(seen.map(event => ({ kind: 'calendar', account: 'owner@example.test', calendar_id: 'primary', event_id: event.id,
+        change: event.status === 'cancelled' ? 'cancelled' : event.created && Date.now() - Date.parse(event.created) < 5 * 60_000 ? 'created' : 'updated',
+        title: event.title, starts_at: event.start || null, ends_at: event.end || null })));
     };
-    try { await work({ state, sweep, pass, upload, desk: () => owner.setup('app').desk }); } finally { await state.storage.deleteAlarm(); }
+    try { await work({ state, facts, pass, upload, desk: () => owner.setup('app').desk }); } finally { await state.storage.deleteAlarm(); }
   });
 };
 const entry = (state: DurableObjectState, id: string) => state.storage.sql.exec<{ due_at: number }>('SELECT due_at FROM schedule WHERE id = ?', id).toArray()[0] ?? null;
@@ -193,16 +188,15 @@ const cards = (state: DurableObjectState) => state.storage.sql.exec<{ kind: stri
 const runs = (state: DurableObjectState) => state.storage.sql.exec<{ mode: string; outcome: string }>('SELECT mode, outcome FROM health_trigger_runs').toArray();
 const calendarLogs = () => printed.flatMap(line => { try { const e = JSON.parse(line) as Record<string, unknown>; return e.hop === 'health_calendar_change' ? [{ ok: e.ok, code: e.code }] : []; } catch { return []; } });
 
-// The morning as the phone left it: today's rows from an upload and a light calendar, then the sweep's first look, which
-// only notes the time. The trigger state that upload left is cleared, so what follows is the calendar's doing alone.
-const morning = async (o: { state: DurableObjectState; sweep(): Promise<void>; pass(): Promise<void>; upload(): Promise<void> }) => {
+// The morning as the phone left it: today's rows from an upload and a light calendar. The trigger state that upload left is cleared, so what follows is the calendar's doing alone.
+const morning = async (o: { state: DurableObjectState; facts(): Promise<void>; pass(): Promise<void>; upload(): Promise<void> }) => {
   await o.upload();
   vi.setSystemTime(NOW + HEALTH_RECOMPUTE_WINDOW_MS);
   await o.pass();
   expect(world.rows.has(TODAY)).toBe(true);
   o.state.storage.sql.exec('DELETE FROM health_trigger_pending');
   o.state.storage.sql.exec('DELETE FROM schedule WHERE id = ?', HEALTH_TRIGGER_ID);
-  await o.sweep();
+  await o.facts();
   world.trace = []; world.requests = [];
 };
 // At 10:10 the owner accepts a six-hour offsite this afternoon, while the morning's read of today's busy minutes is still
@@ -233,16 +227,13 @@ describe('Weight follows the day', () => {
       await morning(o);
       const weightBefore = (world.rows.get(TODAY)!.weight as Record<string, unknown>).zone;
       offsiteAdded();
-      world.recordedAtRead = [];
-      await o.sweep();
+      await o.facts();
       expect(calendarLogs()).toEqual([{ ok: true, code: 'asked' }]);
-      // The sweep saved what changed before it read the health row, so a slow or failed read cannot lose the change.
-      expect(world.recordedAtRead).toEqual([1]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toEqual({ due_at: Date.now() + HEALTH_RECOMPUTE_WINDOW_MS });
       // A second change inside the window is the same recompute.
       vi.setSystemTime(Date.now() + 20_000);
       world.changed = [{ ...OFFSITE, end: '2026-10-21T19:30:00+05:30', status: 'confirmed', created: new Date(NOW - 86_400_000).toISOString() }];
-      await o.sweep();
+      await o.facts();
       expect(calendarLogs()).toEqual([{ ok: true, code: 'asked' }, { ok: true, code: 'asked' }]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toEqual({ due_at: NOW + 10 * 60_000 + HEALTH_RECOMPUTE_WINDOW_MS });
       vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
@@ -265,14 +256,14 @@ describe('Weight follows the day', () => {
   });
 
   // Two evaluations on one day: the offsite added at 10:10 gives the first card, its cancellation at 10:40 moves Weight
-  // back, and the floor's run lands five seconds inside the cooldown of the first card and waits for it. The model takes
-  // five seconds, so each card is booked after its run started. `second` is what the model answers the second time.
-  const twoEvaluations = async (o: { state: DurableObjectState; sweep(): Promise<void>; pass(): Promise<void>; upload(): Promise<void> }, second: string) => {
+  // back, and the second evaluation runs at the hourly floor's re-check (the delivery gate no longer holds a card for a
+  // cooldown). The model takes five seconds, so each card is booked after its run started. `second` is what the model answers the second time.
+  const twoEvaluations = async (o: { state: DurableObjectState; facts(): Promise<void>; pass(): Promise<void>; upload(): Promise<void> }, second: string) => {
     const REVIEW: CalendarItem = { id: 'gcal-review-2', title: 'Quarterly board review', start: '2026-10-21T16:00:00+05:30', end: '2026-10-21T16:30:00+05:30', all_day: false, attendees: 6, etag: 'r2' };
     await morning(o);
     offsiteAdded();
     world.events = [OFFSITE, REVIEW];
-    await o.sweep();
+    await o.facts();
     vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
     await o.pass();
     const firstRun = Date.now();
@@ -284,17 +275,14 @@ describe('Weight follows the day', () => {
     world.busy = world.busy.filter(b => b.start !== block(TODAY, 13, 6).start);
     world.changed = [{ id: OFFSITE.id, title: '(no title)', start: '', end: '', all_day: true, status: 'cancelled', created: '' }];
     world.decision = second;
-    await o.sweep();
+    await o.facts();
     expect(calendarLogs().at(-1)).toEqual({ ok: true, code: 'asked' });
     vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
     await o.pass();
     expect(world.trace.filter(step => step.startsWith(`context_write:${TODAY}`)).at(-1)).toBe(`context_write:${TODAY}:weight`);
     expect(entry(o.state, HEALTH_TRIGGER_ID)).toEqual({ due_at: firstRun + 60 * 60_000 });
+    // No gate cooldown holds the second card: the second evaluation runs at the hourly floor's re-check.
     vi.setSystemTime(firstRun + 60 * 60_000);
-    await o.pass();
-    expect(runs(o.state).map(run => run.outcome)).toEqual(['proposed']);
-    expect(entry(o.state, HEALTH_TRIGGER_ID)).toEqual({ due_at: firstRun + 5_000 + 60 * 60_000 });
-    vi.setSystemTime(firstRun + 5_000 + 60 * 60_000);
     await o.pass();
     return world.requests.filter(r => r.request.response_format?.name === 'health_proposal').map(r => JSON.stringify(r.request));
   };
@@ -306,7 +294,7 @@ describe('Weight follows the day', () => {
     await run();
   };
 
-  it('puts up a second card the same day once the gate\'s cooldown ends, showing the model the first and that it is still waiting', sameDay(async () => {
+  it('puts up a second card the same day at the next re-check, showing the model the first and that it is still waiting', sameDay(async () => {
     await withOwner(async o => {
       const evaluations = await twoEvaluations(o, JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T15:00', end: '2026-10-21T15:30', title: 'Buffer', notify_guests: null, reason: 'The afternoon opened up; a short buffer before the review keeps it steady.' }));
       expect(runs(o.state)).toEqual([{ mode: 'live', outcome: 'proposed' }, { mode: 'live', outcome: 'proposed' }]);
@@ -333,7 +321,7 @@ describe('Weight follows the day', () => {
       await morning(o);
       world.scoresAccess = false;
       offsiteAdded();
-      await o.sweep();
+      await o.facts();
       expect(calendarLogs()).toEqual([{ ok: true, code: 'no_row' }]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toBeNull();
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
@@ -345,9 +333,9 @@ describe('Weight follows the day', () => {
 
   it('begins nothing from the calendar alone when today has no health row yet, as when the wearable has not synced', async () => {
     await withOwner(async o => {
-      await o.sweep();
+      await o.facts();
       offsiteAdded();
-      await o.sweep();
+      await o.facts();
       expect(calendarLogs()).toEqual([{ ok: true, code: 'no_row' }]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toBeNull();
       expect(world.rows.size).toBe(0);
@@ -358,7 +346,7 @@ describe('Weight follows the day', () => {
     await withOwner(async o => {
       await morning(o);
       offsiteAdded();
-      await o.sweep();
+      await o.facts();
       world.access = 'withdrawn';
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
       await o.pass();
@@ -373,14 +361,14 @@ describe('Weight follows the day', () => {
       vi.setSystemTime(NOW + 10 * 60_000);
       const tomorrow = { ...OFFSITE, start: '2026-10-22T13:00:00+05:30', end: '2026-10-22T19:00:00+05:30' };
       world.changed = [{ ...tomorrow, status: 'confirmed', created: new Date(Date.now() - 60_000).toISOString() }];
-      await o.sweep();
+      await o.facts();
       expect(calendarLogs()).toEqual([]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toBeNull();
     });
     await withOwner(async o => {
       offsiteAdded();
-      await o.sweep();
-      await o.sweep();
+      await o.facts();
+      await o.facts();
       expect(world.trace).toEqual([]);
       expect(calendarLogs()).toEqual([]);
     }, false);
@@ -397,7 +385,7 @@ describe('Weight follows the day', () => {
     const id = await desk.propose({ action: 'create', title: 'Protected time', start: '2026-10-21T14:00:00+05:30', end: '2026-10-21T17:00:00+05:30', reason: 'Keep the afternoon clear.', block: kind }, 'turn-block');
     expect((await desk.decide(id, 'a', 'approve-block', { surface: 'app' })).toast).toBe('Done');
     expect(world.created).toEqual([kind]);
-    await o.sweep();
+    await o.facts();
     expect(calendarLogs()).toEqual([{ ok: true, code: 'asked' }]);
     vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
     await o.pass();

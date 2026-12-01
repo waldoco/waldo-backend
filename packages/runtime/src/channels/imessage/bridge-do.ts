@@ -1,3 +1,4 @@
+import { routeIMessageTapback, routeIMessageTurn, type EdgeQueueEnv } from '../../ingress/edge';
 import { DurableObject } from 'cloudflare:workers';
 import {
   iMessageBindingSchema, iMessageCapabilitiesSchema, iMessageCommandSchema, iMessageEventSchema,
@@ -21,7 +22,7 @@ import { configuredPublicOrigin, type PublicOriginEnv } from '../../connectors/p
 import { CONSOLE_IMESSAGE_PATH } from './console';
 import { withSwitches } from '../../switches';
 
-export type IMessageEnv = OwnerDirectoryEnv & PhotonEnv & PublicOriginEnv & Readonly<{
+export type IMessageEnv = OwnerDirectoryEnv & PhotonEnv & PublicOriginEnv & EdgeQueueEnv & Readonly<{
   WALDO_ENVIRONMENT?: string;
   IMESSAGE_CONNECTOR_ENABLED?: string;
   IMESSAGE_CONNECTOR_POLICY?: string;
@@ -114,7 +115,7 @@ export const LINK_REPLIES = {
 export const enrolledReply = (url: string) =>
   `Hi, I'm Waldo. This number is set up for your Waldo account but not linked yet. Open ${url} and tap Open Messages to finish.`;
 export const onboardingReply = (url: string) =>
-  `Hi, I'm Waldo. This number only talks to people with their own Waldo. To get yours, join here: ${url} - already have one? Text waldo followed by the code from your Waldo console.`;
+  `Hi, I'm Waldo. This number only talks to people with their own Waldo. To get yours, get the Waldo app: ${url} - already have one? Text waldo followed by the code from your Waldo console.`;
 const onboardingUrl = (raw: string | undefined): string | null => {
   try { const u = new URL(raw ?? ''); return u.protocol === 'https:' && !u.username && !u.password ? u.toString() : null; } catch { return null; }
 };
@@ -504,7 +505,10 @@ export class IMessageBridgeDO extends DurableObject<IMessageEnv> {
         bridgeDoName: iMessageBridgeName(environment, binding.bridgeId, binding.accountId), ownerDoName: grant.doName, occurredAt: Date.parse(event.occurredAt),
         ...(media ? { media } : {}), ...(replyQuote !== null ? { replyQuote } : {}), ...(unreadable ? { unreadable: true as const } : {}),
       }));
-      const admitted = await this.owner(authority.doName).admitIMessageTurn(handoff);
+      // ONE_LOOP with the ingress queue: the same handoff through the queue, keyed on its own dedup key.
+      const admitted = await routeIMessageTurn(this.env, authority.doName, handoff, () => this.owner(authority.doName).admitIMessageTurn(handoff));
+      if (admitted === 'queued') return 'handed';
+      if (admitted === 'failed') return 'retry';
       if (admitted === 'admitted' || admitted === 'duplicate') return 'handed';
       if (admitted === 'capacity') return 'retry';
       return 'held';
@@ -534,6 +538,11 @@ export class IMessageBridgeDO extends DurableObject<IMessageEnv> {
     if (!owner || !binding || binding.subject !== event.actorHandle || binding.chatGuid !== event.chatGuid) return 'reaction_ignored';
     const quoted = quoteSent(store, event.target.messageGuid!, owner.doName, event.chatGuid);
     if (quoted === null) return 'reaction_untracked';
+    // ONE_LOOP with the ingress queue: the tapback becomes a reaction fact (lane C's feedback).
+    const tapback = { targetGuid: event.target.messageGuid!, type: String(event.reaction.type), action: event.action, occurredAt: event.occurredAt };
+    const routed = await routeIMessageTapback(this.env, owner.doName, tapback, async () => null);
+    if (routed === 'queued') return 'reaction_noted';
+    if (routed === 'failed') return 'retry';
     try {
       const noted = await this.owner(owner.doName).noteIMessageReaction({ binding, revision: owner.revision, environment, bridgeDoName: iMessageBridgeName(environment, bridgeId, accountId),
         ownerDoName: owner.doName, action: event.action, type: event.reaction.type, target: { messageGuid: event.target.messageGuid!, partIndex: event.target.partIndex ?? 0 }, quoted });
