@@ -226,4 +226,16 @@ describe('the undo-send hold', () => {
       expect(h.sends).toEqual([]);
     });
   });
+
+  it('Waldo\'s list of its cards shows a held send, with when it goes, until it leaves', async () => {
+    await owner('hold-list', async state => {
+      const h = deskIn(state);
+      const id = await h.desk.proposeSendMessage(message('n'));
+      await h.desk.decide(id, 'a', 'test');
+      expect(h.desk.waiting().find(card => card.approval_id === id)).toMatchObject({ state: 'sending', sends_at: expect.any(String) });
+      h.at(NOW + HOLD);
+      await h.desk.releaseHeld();
+      expect(h.desk.waiting().find(card => card.approval_id === id)).toBeUndefined();
+    });
+  });
 });

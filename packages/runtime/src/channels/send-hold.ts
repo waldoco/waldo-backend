@@ -55,7 +55,14 @@ export const heldSurfaces = (sql: SqlStorage, now: number): readonly string[] =>
 // due key follows the earliest send still held, or goes.
 export const releaseHeldSends = async (storage: DurableObjectStorage, deskFor: (surface: string) => Readonly<{ releaseHeld(): Promise<number | null> }>,
   failed: (surface: string) => void, dueKey: string): Promise<void> => {
-  for (const surface of heldSurfaces(storage.sql, Date.now())) await deskFor(surface).releaseHeld().catch(() => failed(surface));
+  // Never throws: the schedule lane also runs the owner's reminders and loop runs. A surface whose desk can't be had, or whose
+  // release fails, has its due sends closed as not done, so they neither go unseen nor wake the object again and again.
+  for (const surface of heldSurfaces(storage.sql, Date.now())) {
+    try { await deskFor(surface).releaseHeld(); } catch {
+      failed(surface);
+      storage.sql.exec("UPDATE ledger SET status = 'failed', decided_at = ? WHERE status = 'held' AND held_on = ? AND hold_until <= ?", Date.now(), surface, Date.now());
+    }
+  }
   const next = storage.sql.exec<{ at: number | null }>("SELECT MIN(hold_until) AS at FROM ledger WHERE status = 'held'").one().at;
   if (next === null) storage.kv.delete(dueKey); else storage.kv.put(dueKey, next);
 };

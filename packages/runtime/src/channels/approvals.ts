@@ -196,8 +196,8 @@ export type ApprovalItem = Readonly<{ id: string; kind: string; summary: string;
 // A card of Waldo's the owner has not settled, with what tells it apart from another: when it was raised (owner's time), who a
 // send goes out from, the card's own words, and the cards it revised or that revised it.
 export type WaitingApproval = Readonly<{
-  approval_id: string; kind: string; summary: string; state: 'open' | 'review_only' | 'edit_requested' | 'unconfirmed'; put_off: boolean;
-  raised_at: string; from?: string; card: string; replaces?: string;
+  approval_id: string; kind: string; summary: string; state: 'open' | 'review_only' | 'edit_requested' | 'unconfirmed' | 'sending'; put_off: boolean;
+  raised_at: string; from?: string; card: string; replaces?: string; sends_at?: string; // sends_at: when a held send goes, in the owner's zone
   // The card's words may carry outside text: its kind is built from a page, a message or a server's answer, or the turn that
   // raised it had read outside text.
   outside_text?: true;
@@ -1981,13 +1981,13 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     },
     waiting() {
       expireDue();
-      return sql.exec<LedgerRow>(`SELECT * FROM ledger WHERE ${WITHDRAWABLE_SQL} ORDER BY created_at, id`).toArray()
+      return sql.exec<LedgerRow>(`SELECT * FROM ledger WHERE (${WITHDRAWABLE_SQL} OR status = 'held') ORDER BY created_at, id`).toArray()
         .filter(entry => PROPOSAL_KINDS.includes(entry.kind) && entry.id.startsWith('p'))
         .map(entry => {
           let card: string;
           try { card = reviewText(entry, false); } catch { card = summaryOf(entry); }
           return { approval_id: entry.id, kind: entry.kind, summary: summaryOf(entry), state: APP_APPROVAL_STATE[entry.status as DeskStatus] as WaitingApproval['state'],
-            put_off: entry.deferred_at != null, raised_at: when(new Date(entry.created_at).toISOString()), ...senderOf(entry), card, ...(entry.replaces ? { replaces: entry.replaces } : {}),
+            put_off: entry.deferred_at != null, raised_at: when(new Date(entry.created_at).toISOString()), ...senderOf(entry), card, ...(entry.replaces ? { replaces: entry.replaces } : {}), ...(entry.status === 'held' && entry.hold_until != null ? { sends_at: when(new Date(entry.hold_until).toISOString()) } : {}),
             ...(raisedOutside(entry) || OUTSIDE_TEXT_KINDS.includes(entry.kind) ? { outside_text: true as const } : {}) };
         });
     },
@@ -2359,7 +2359,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const chatApprovable = !!entry && shownInFullHere(entry).length > 0;
       return { here: on(surface), hereApprovable: on(surface, true), app: on('app'), appApprovable: on('app', true), ...(waitsHere ? { waitsHere } : {}), ...(handsToApp ? { handsToApp } : {}), ...(numbered ? { numbered } : {}), ...(hereInFull ? { hereInFull } : {}), ...(chatApprovable ? { chatApprovable } : {}) };
     },
-    settleUnknownGrants, held: id => row(id)?.status === 'held', async releaseHeld() { for (const id of holds.due(surface)) { const out = await decide(id, 'a', `hold:${id}`, { surface }, undefined, true).catch(error => (deps.log({ trace: id, hop: 'send_hold_release', ms: 0, ok: false, error: String(error) }), null)); if (holds.close(id)) announce(id); if (out && messages) await Promise.resolve(say(out.message)).catch(() => {}); } return holds.next(); },
+    settleUnknownGrants, held: id => row(id)?.status === 'held', async releaseHeld() { for (const id of holds.due(surface)) { const out = await decide(id, 'a', `hold:${id}`, { surface }, undefined, true).catch(error => (deps.log({ trace: id, hop: 'send_hold_release', ms: 0, ok: false, error: String(error) }), null)); const closed = holds.close(id); if (closed) announce(id); if (out && messages && (closed || row(id)?.status !== 'undone')) await Promise.resolve(say(out.message)).catch(() => {}); } return holds.next(); },
     async approvals(now, filter = {}) {
       expireDue();
       const statuses = filter.state ? (Object.keys(APP_APPROVAL_STATE) as DeskStatus[]).filter(status => APP_APPROVAL_STATE[status] === filter.state) : null;
