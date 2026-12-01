@@ -3,7 +3,8 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimStore } from '../src/memory/claims';
 import { FIRST_RUN_ID } from '../src/onboarding/core-set';
-import { KNOW_THE_OWNER } from '../src/onboarding/know-the-owner';
+import { KNOW_THE_OWNER, KNOW_THE_OWNER_MARK } from '../src/onboarding/know-the-owner';
+import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
@@ -123,5 +124,20 @@ describe('creating a login starts the main agent', () => {
         expect(model.requests.some(request => request.includes('This run:') && request.includes('know the owner'))).toBe(true);
       });
     } finally { vi.useRealTimers(); }
+  });
+
+  it('onboarding run again on an existing account adds the goal to notes already written, once', async () => {
+    await freshAccount(async ({ state, owner, start }) => {
+      const notes = waldoNotesBook(state.storage.sql);
+      notes.write({ text: 'Prefers short replies before 9.', revision: 0, by: 'waldo', outside: false, at: new Date().toISOString() });
+      expect((await start('onboarding-rerun-1')).status).toBe(200);
+      expect((await start('onboarding-rerun-2')).status).toBe(200);
+      model.script = [call('end_run', { outcome: 'silent', reason: 'nothing new' })];
+      await runDue(state, owner);
+      const text = notes.read().text;
+      expect(text.split(KNOW_THE_OWNER_MARK)).toHaveLength(2);
+      expect(text).toContain('Prefers short replies before 9.');
+      expect(text.startsWith(KNOW_THE_OWNER_MARK)).toBe(true);
+    });
   });
 });
