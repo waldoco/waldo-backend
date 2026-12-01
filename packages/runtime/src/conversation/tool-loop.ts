@@ -154,6 +154,8 @@ export async function runToolLoop(input: Readonly<{
   // Applied to the model's words before the receipts are listed under them, so a pass that reads the words' own last line
   // (the chat's safety flag) still finds it there.
   finishWords?: (words: string) => string;
+  // Fired when a call closed the turn with its own answer (ctx.closeTurn), with that answer, before the loop returns it.
+  onClose?: (reply: string) => void;
   // Shared tool-round budget across a parent turn and its children (subagent orchestration
   // spec): when present, every offered round in EVERY loop holding the same object decrements
   // it, so a turn's stated round cap is absolute - children can never dispatch past it. The
@@ -206,6 +208,9 @@ export async function runToolLoop(input: Readonly<{
   const tools = input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers);
   const offeredNames = new Set(tools.map((tool) => tool.name));
   const turns: LLMToolTurn[] = [...(input.resume?.turns ?? [])];
+  // The turn's whole answer, once a call made it so; the round it came in still runs to its end.
+  let closing: string | null = null;
+  const closeTurn = (reply: string) => { closing = reply; };
   const seen = new Map<string, LoopToolResult>();
   // A resumed step that cannot be repeated and already ran is refused if called again, as it is within one slice. One whose
   // arguments were left out (they carried a health reading) no longer matches its repeat, so any later call of that tool
@@ -388,7 +393,7 @@ export async function runToolLoop(input: Readonly<{
     const run = (index: number) => {
       const { call, answer } = routed[index]!;
       if (outsideFenced && (carriesOut(call) || carriesOut(calls[index]!))) return Promise.resolve(refusal(OUTSIDE_EGRESS_ERROR, 'forbidden', 'outside_egress_fence'));
-      return answer ? Promise.resolve(answer) : input.remote ? input.remote.dispatch(call) : dispatchLoopTool(call, { ...input, toolDeadline: deadline - FINAL_ANSWER_RESERVE_MS });
+      return answer ? Promise.resolve(answer) : input.remote ? input.remote.dispatch(call) : dispatchLoopTool(call, { ...input, toolDeadline: deadline - FINAL_ANSWER_RESERVE_MS, closeTurn });
     };
     let batchLead = true;
     for (const [index, made] of calls.entries()) {
@@ -565,6 +570,11 @@ export async function runToolLoop(input: Readonly<{
       const chosen = result.ok && !input.remote ? chosenEnd(call.name, call.arguments) : null;
       if (chosen) return close('completed', { reason: chosen.outcome, why: chosen.reason, chosen }, guardArtifactLinks(replyOfEnd(chosen), receiptUrls));
     }
+    // A reaction that stands for the reply is the run's reply.
+    if (closing !== null) {
+      input.onClose?.(closing);
+      return close('completed', { reason: 'replied', why: 'reacted' }, closing);
+    }
     await input.afterRound?.(turns);
   }
 }
@@ -603,7 +613,7 @@ const refusal = (error: ToolError, code: string, reason?: string): LoopToolResul
 
 export async function dispatchLoopTool(
   call: LLMToolCall,
-  input: Readonly<{ handlers: DispatchToolOptions<ToolDispatcherContext>['handlers']; ctx: ToolDispatcherContext; offload?: ToolOutputStore; toolDeadline?: number; showHandlerErrors?: boolean }>,
+  input: Readonly<{ handlers: DispatchToolOptions<ToolDispatcherContext>['handlers']; ctx: ToolDispatcherContext; offload?: ToolOutputStore; toolDeadline?: number; showHandlerErrors?: boolean; closeTurn?: (reply: string) => void }>,
 ): Promise<LoopToolResult> {
   const name = toolNameSchema.safeParse(call.name);
   if (!name.success) return refusal(toolError('unknown_tool', `Unknown tool ${call.name}.`), 'invalid_args', 'unknown_tool');
@@ -613,7 +623,7 @@ export async function dispatchLoopTool(
   } catch {
     return refusal(toolError('invalid_json_args'), 'invalid_args', 'invalid_args');
   }
-  const result = await dispatchTool({ id: call.call_id, name: name.data, args }, input.ctx, { handlers: input.handlers, ...(input.offload === undefined ? {} : { offload: input.offload }), ...(input.toolDeadline === undefined ? {} : { toolDeadline: input.toolDeadline }), ...(input.showHandlerErrors === true ? { showHandlerErrors: true } : {}) });
+  const result = await dispatchTool({ id: call.call_id, name: name.data, args }, input.ctx, { handlers: input.handlers, ...(input.offload === undefined ? {} : { offload: input.offload }), ...(input.toolDeadline === undefined ? {} : { toolDeadline: input.toolDeadline }), ...(input.showHandlerErrors === true ? { showHandlerErrors: true } : {}), ...(input.closeTurn ? { closeTurn: input.closeTurn } : {}) });
   // The untrusted marker crosses the model boundary on BOTH arms: a successful external result
   // keeps source_taint 'external' in the JSON the model reads, so provider text never presents
   // as internal truth (security review 2026-09-26); the failure arm keeps it for the same reason.

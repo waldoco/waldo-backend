@@ -73,7 +73,7 @@ import type { RunBook } from './background-runs';
 import { toolOutputLedger } from '../conversation/tool-output-ledger';
 import { replyGate, withReplyStream } from '../conversation/reply-gate';
 import { recordSharedHealth, type TrailRead } from '../tools/why-trail';
-import { localIso } from './reminders';
+import { localIso } from './reminders'; import { reactedNote } from './whatsapp-reaction';
 import { fitsScheduledMenu, leanWindow, LOOK_BACK, LOOK_BACK_DIRECT, recentExchangeText, SCHEDULED_DIRECT, SCHEDULED_MENU, sentText } from './scheduled-run';
 
 const TURN_ONLY_OUTPUT = JSON.stringify({ retained: false, reason: 'turn_only_output' });
@@ -813,7 +813,7 @@ export const createOwnerResponder = (
         maxSteps: turnRounds,
         ...(machine ? { yieldNow: machine.yieldNow } : {}),
         // The owner's own turn shows what kind of work a starting tool is on, where its reply streams.
-        onToolStart: (tool) => { if (ownerTurnActive) activeOwnerTurn?.replyStream?.activity(toolActivity(tool)); },
+        onToolStart: (tool) => { if (ownerTurnActive) activeOwnerTurn?.replyStream?.activity(toolActivity(tool)); }, onClose: (reply) => { turnAnswer.reaction = reply; },
         ctx: loopCtx,
         step: async function turnStep(tools, turns, view) {
           const steered = await consumeRound();
@@ -1025,7 +1025,7 @@ export const createOwnerResponder = (
   let lightFirst = false;
   // Room left in the system prompt for owner memory: the sanitiser drops a system prompt over its limit whole.
   const systemRoom = (others: string) => SANITISE_DESTINATION_POLICIES.system_prompt.max_chars - others.length - 2_048;
-  let turnToolEvents: LoopEventLike[] = []; let turnFiles: ConversationFile[] = []; const TURN_FILES_MAX = 4;
+  let turnToolEvents: LoopEventLike[] = []; let turnFiles: ConversationFile[] = []; const TURN_FILES_MAX = 4; let turnAnswer: { reaction?: string } = {}; // turnAnswer: the reaction that stood for this turn's reply, which later turns read as one
   // The claims this turn's recall showed in full and its read_memory calls returned (MEMORY_USED_SHOWN).
   const usedClaims = new Set<number>();
   const readClaimIds = (output: string): number[] => {
@@ -1149,7 +1149,7 @@ export const createOwnerResponder = (
     turnSanitise = { forgets: '', memo: new TurnSanitiseMemo() };
     replyBaseTokens = undefined;
     lightFirst = fromOwner && privateOwner?.lightChat === true && turnOwnWordsOnly;
-    turnToolEvents = []; turnFiles = [];
+    turnToolEvents = []; turnFiles = []; turnAnswer = {};
     usedClaims.clear();
     control.begin(fromOwner);
     try {
@@ -1191,7 +1191,7 @@ export const createOwnerResponder = (
       const out = [reply, notice?.line, receipt?.line].filter(Boolean).join('\n\n');
       const redact = literalTextRedactor([...removedTopics], FORGOTTEN);
       const answered = tree.get(publication.leafId)!;
-      const told = notice ? { ...answered, modelPayload: `${answered.modelPayload}\n\n${notice.modelLine}` } : answered;
+      const reaction = turnAnswer.reaction, reacted = reaction !== undefined && answered.modelPayload.startsWith(reaction) ? { ...answered, modelPayload: `${reactedNote(reaction)}${answered.modelPayload.slice(reaction.length)}` } : answered;; const told = notice ? { ...reacted, modelPayload: `${reacted.modelPayload}\n\n${notice.modelLine}` } : reacted;
       const readOutside = readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external';
       // The charts this turn drew go with its reply, so the app reads them back with it.
       const charts = fromOwner && context ? privateOwner?.turnCharts?.(id) ?? [] : [];
