@@ -59,9 +59,9 @@ export const getHealthArgsSchema = z
     from: healthReadDaySchema.optional(),
     to: healthReadDaySchema.optional(),
     aggregation: z.enum(['daily', 'summary', 'hourly', 'nightly']).optional().describe(
-      'readings only, default daily. hourly: each hour, at most two days (heart_rate, heart_rate_peak, heart_rate_bins, daytime_hrv, steps, movement, daylight, active_energy, stand_hours). nightly: each night with its start and end (sleep and its stages, sleep_midpoint, sleep_efficiency, hrv, wrist_temperature). heart_rate, daytime_hrv, respiratory_rate, spo2 and hr_recovery are day means; heart_rate_peak is the highest hourly peak.'),
-    day: healthReadDaySchema.optional().describe('day only: the local day, no later than today'),
-    window: z.union(HEALTH_SCORE_WINDOWS.map(n => z.literal(n))).optional().describe('days only: the last 7, 30 or 90 days ending today'),
+      'readings only, default daily. hourly: at most two days, for signals read by the hour. nightly: each night with its start and end. Means by day: heart_rate, daytime_hrv, respiratory_rate, spo2, hr_recovery.'),
+    day: healthReadDaySchema.optional().describe('day only'),
+    window: z.union(HEALTH_SCORE_WINDOWS.map(n => z.literal(n))).optional().describe('days only'),
   })
   .superRefine((args, ctx) => {
     const own = ARGS_OF[args.what];
