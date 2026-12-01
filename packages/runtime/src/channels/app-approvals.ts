@@ -1,4 +1,4 @@
-import { appApprovalAtRevision, appApprovalKindShownAt, appApprovalDecisionResultV1Schema, appApprovalDecisionV1Schema, appApprovalListQueryV1Schema, appApprovalListV1Schema, appApprovalV1Schema, type AppApprovalStateV1, type AppApprovalV1 } from '../../../contracts/src/app/approvals';
+import { APP_APPROVALS_SENDING_REVISION, appApprovalAtRevision, appApprovalKindShownAt, appApprovalDecisionResultV1Schema, appApprovalDecisionV1Schema, appApprovalListQueryV1Schema, appApprovalListV1Schema, appApprovalV1Schema, type AppApprovalStateV1, type AppApprovalV1 } from '../../../contracts/src/app/approvals';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import { approvalControlReceipt, controlRevision, loadReceiptBook, receiptCapacityReached, RECEIPT_BOOK_KEY, type ControlReceipt } from './dashboard-control-actions';
 import { APP_APPROVAL_DECISIONS_PATH, APP_APPROVALS_PATH } from './app-api';
@@ -11,7 +11,7 @@ export type AppApprovalsHost = Readonly<{
 }>;
 const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } });
 const LETTER = { approve: 'a', skip: 's', edit: 'e', undo: 'u', defer: 'd' } as const;
-// A decision is recorded only when the row moved to the state that decision produces.
+// A decision is recorded only when the row moved to the state that decision produces; an approved send may first be held.
 const TARGET = { approve: 'done', skip: 'skipped', edit: 'edit_requested', undo: 'undone' } as const satisfies Readonly<Record<Exclude<keyof typeof LETTER, 'defer'>, AppApprovalStateV1>>;
 
 // Caller serializes this inside the authenticated owner DO and has checked the session row.
@@ -40,7 +40,10 @@ export async function appApprovalsRequest(request: Request, host: AppApprovalsHo
   const { approval_id: id, action, expected_digest, request_id } = decision.data;
   const [item] = await listed({ id });
   if (!item) return reply({ error: 'not_found' }, 404);
-  const result = (receipt: ControlReceipt, state: AppApprovalStateV1, duplicate = false) => appApprovalDecisionResultV1Schema.parse({ request_id, receipt, duplicate, approval_state: state });
+  // A build before the held send reads it as outcome_unknown, as its list does.
+  const heldReads = appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'approvals') >= APP_APPROVALS_SENDING_REVISION;
+  const result = (receipt: ControlReceipt, state: AppApprovalStateV1, duplicate = false) =>
+    appApprovalDecisionResultV1Schema.parse({ request_id, receipt, duplicate, approval_state: state === 'sending' && !heldReads ? 'outcome_unknown' : state });
   // A stale digest records nothing, so retrying it repeats the same answer and the request id stays free.
   if (item.payload_digest !== expected_digest) return reply(result({ state: 'rejected', message: 'That proposal changed since you reviewed it. Review the current version before deciding.' }, 'superseded'), 409);
   const session = await controlRevision(host.csrf), key = `${session}:${request_id}`, fingerprint = await controlRevision({ approval_id: id, action, expected_digest });
@@ -57,7 +60,7 @@ export async function appApprovalsRequest(request: Request, host: AppApprovalsHo
     const out = await host.desk.decide(id, LETTER[action], 'app:approval', { surface: 'app' });
     state = (await listed({ id }))[0]?.state ?? 'outcome_unknown';
     // Not now leaves the row where it was, so the desk's own answer proves it, alongside the unchanged state.
-    const moved = action === 'defer' ? out.toast === 'Later' && state === item.state : state === TARGET[action] && item.state !== state;
+    const moved = action === 'defer' ? out.toast === 'Later' && state === item.state : (state === TARGET[action] || action === 'approve' && state === 'sending') && item.state !== state;
     receipt = approvalControlReceipt(out, moved ? 'recorded' : state === 'outcome_unknown' ? 'unconfirmed' : 'rejected');
     status = receipt.state === 'recorded' ? 200 : receipt.state === 'unconfirmed' ? 503 : 409;
   } catch { console.error('app approval decision outcome unconfirmed'); }

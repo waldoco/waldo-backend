@@ -102,7 +102,7 @@ import { oneTimelineEnabled, timelineSeed } from '../conversation/one-timeline';
 import { compactChatTimeline, whatsappTimelineContext, type ChatTimelineHost, type TimelineChat } from './whatsapp-timeline';
 import { TelegramOwnerInbox, OWNER_INBOX_KEY, TELEGRAM_TURN_DEADLINE_MS, needsRecoveryNotice, ownerInboxDue, type InboxRecord } from './telegram-owner-inbox';
 import { sameSecret, TELEGRAM_WEBHOOK_PATH, type TelegramWebhookEnv } from './telegram-webhook';
-import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, COMPACTION_DUE_KEY, GRANT_SETTLE_DUE_KEY, armCompactionWake, armGrantSettleWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
+import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, COMPACTION_DUE_KEY, GRANT_SETTLE_DUE_KEY, SEND_HOLD_DUE_KEY, armCompactionWake, armGrantSettleWake, armSendHoldWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
 import { APP_NO_PUSH, APP_OUTBOX_RECORD, APP_THREAD, SEND_NOW_ONLY, admittedRoute, routedDelivery, withPlainCopy, type OutboxRoute } from './delivery-routes';
 import { TelegramFinalOutbox, standingOrderFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CopyOf, type FinalRecord } from './telegram-final-outbox';
 import { focusReport, morningAt, nextTurn, nightLine, nightWatch } from './night';
@@ -253,7 +253,7 @@ import { APP_DEVICE_CALENDAR_PATH, deviceCalendarBook, deviceCalendarRequest, ty
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../tools/live/phone-calendar';
 import { weatherTools } from '../tools/live/weather';
 import { cacheApiWeatherCache } from '../connectors/weatherkit';
-import { NUMBERED_REPLY, appApprovalPartFor, appApprovalParts, approvalDesk, endCardWaits, forgetWaitingCards, forgetTrails, ledgerSummary, taskAskRef, withdrawRunCards, type ApprovalDesk, type CallbackQuery } from './approvals';
+import { NUMBERED_REPLY, appApprovalPartFor, appApprovalParts, approvalDesk, endCardWaits, forgetWaitingCards, forgetTrails, ledgerSummary, taskAskRef, withdrawRunCards, type ApprovalDesk, type CallbackQuery } from './approvals'; import { releaseHeldSends } from './send-hold';
 import { googleTaskApprovals } from './google-task-approvals';
 import { googleTaskHandlers } from '../tools/live/tasks';
 import { approvalHandlers, approveShownHandler } from '../tools/live/raise-approval';
@@ -3869,7 +3869,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const dueTransport = finals.some(r => r.status === 'attempting' || ((r.status === 'pending' || r.status === 'accepted') && r.dueAt <= Date.now()) || (r.status !== 'pending' && r.status !== 'accepted' && !r.settled));
       const browserDue = Math.min(this.ctx.storage.kv.get<number>('browser_owner_task_due_v1') ?? Infinity, this.ctx.storage.kv.get<number>(COMMON_BROWSER_DUE) ?? Infinity,
         this.ctx.storage.kv.get<number>(COMMON_BROWSER_LEASE_DUE) ?? Infinity);
-      const readyKinds = [dueInbox, dueTransport, scheduler.hasDue(), browserDue !== undefined && browserDue !== null && browserDue <= Date.now()];
+      const readyKinds = [dueInbox, dueTransport, scheduler.hasDue() || (this.ctx.storage.kv.get<number>(SEND_HOLD_DUE_KEY) ?? Infinity) <= Date.now(), browserDue !== undefined && browserDue !== null && browserDue <= Date.now()];
       const last = this.ctx.storage.kv.get<number>('owner_alarm_last_v1') ?? 2;
       // The failing lane goes first in its retry pass, so its streak clears only when it has run.
       let selected = -1;
@@ -3968,7 +3968,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await notices();
         // An owner who never opens the approvals list still has a granted change of unknown outcome settled.
         const nextSettle = await grants.settleUnknownGrants().catch(() => { log({ trace: `alarm:${started}`, hop: 'grant_settle', ms: 0, ok: false, code: 'failed' }); return null; });
-        if (nextSettle === null) this.ctx.storage.kv.delete(GRANT_SETTLE_DUE_KEY); else this.ctx.storage.kv.put(GRANT_SETTLE_DUE_KEY, nextSettle);
+        if (nextSettle === null) this.ctx.storage.kv.delete(GRANT_SETTLE_DUE_KEY); else this.ctx.storage.kv.put(GRANT_SETTLE_DUE_KEY, nextSettle); await releaseHeldSends(this.ctx.storage, surface => this.setup(surface as ChannelKind).desk, () => log({ trace: `alarm:${started}`, hop: 'send_hold_release', ms: 0, ok: false, code: 'failed' }), SEND_HOLD_DUE_KEY);
       });
     });
     if (!entered) await this.rearmWithSchedule();
@@ -5256,7 +5256,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       knownParty: knownPartyLookup({ mail: account => google.client('mail', undefined, undefined, account), contacts: account => google.client('contacts', undefined, undefined, account) }),
       conversationRef: () => this.activeApp?.conversationRef,
       ownerMessageAt: () => this.activeApp?.admittedAt ?? this.activeWhatsApp?.admittedAt ?? this.activeIMessage?.admittedAt,
-      surface: channel, appLink: appApprovalLink, commit: work => storage.transactionSync(work), settleBy: at => { this.ctx.waitUntil(armGrantSettleWake(storage, at)); }, writesFirstNow, renames: this.env.HEALTH_EASE_WORKOUT === '1', undoCancels: this.env.CALENDAR_UNDO_CANCEL === '1',
+      surface: channel, appLink: appApprovalLink, commit: work => storage.transactionSync(work), settleBy: at => { this.ctx.waitUntil(armGrantSettleWake(storage, at)); }, holdMs: () => Number(this.env.UNDO_SEND_HOLD_MS ?? 0) || 0, holdBy: at => { this.ctx.waitUntil(armSendHoldWake(storage, at)); }, writesFirstNow, renames: this.env.HEALTH_EASE_WORKOUT === '1', undoCancels: this.env.CALENDAR_UNDO_CANCEL === '1',
       // A card closed in a turn that read outside text: the desk's own words reach the owner's main chat once, through the outbox.
       notice: (key, text) => finalOutbox.enqueue({ id: key, trace: key, payload: { chat_id: owner, text }, notice: true, ownerSubject: String(owner),
         doName: storage.kv.get<string>('do_name') ?? '', expiresAt: deps.now() + 86_400_000 }),

@@ -169,6 +169,9 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `WALDO_TOOL_RESULTS_KEEP_LATEST` | 3 | 3 | `src/conversation/context-budget.ts:33` |
 | `WALDO_WHATS_NEW_CHARS` | 1200 | 1200 | `src/conversation/context-budget.ts:33` |
 | `WHATSAPP_QUIET_MS` | 3000 | 3000 | `src/channels/owner-do.ts:633`, `src/channels/owner-do.ts:636`, `src/channels/owner-do.ts:2888` |
+| `UNDO_SEND_HOLD_MS` | 0 | 0 | `src/channels/owner-do.ts` (the desk's `holdMs`), `src/channels/send-hold.ts` |
+
+`UNDO_SEND_HOLD_MS` (added 1 December 2026, lane C) is the value and the switch together: how long an approved send waits before it goes, while the owner can still undo it in the app, with the chat Undo button, or by asking Waldo. 0 sends at once, as before. It ships dark, 0 in both, and staging moves to 10000 only once the app build that reads approvals revision 10 ships: an older build has no honest state for a send approved but not yet gone, so it would read every held send as outcome unknown. Decide by 31 January 2027 whether the hold stays, and at what length, then set it as a constant in `send-hold.ts` and remove the switch, or remove the hold.
 
 ## 4. Never read: removed now (3)
 

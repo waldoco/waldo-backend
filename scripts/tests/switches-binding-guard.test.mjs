@@ -76,7 +76,7 @@ test('every handler of the Worker\'s default export flattens its env', () => {
 const BEFORE_MOVE = '1808c6ed83c9d84be2b4ae36ad05e9d27343b772';
 const CHANGED_SINCE = {
   staging: { OPEN_SIGNUP: '1', PHONE_SMS_VERIFY: '1', WHATSAPP_REENGAGE_TEMPLATE: 'waldo_update_ready', WHATSAPP_REENGAGE_TEMPLATE_LANGUAGE: 'en', MEDICATIONS: '1',
-    WHATSAPP_PROACTIVE_TEMPLATE: 'waldo_proactive_update', WHATSAPP_PROACTIVE_TEMPLATE_LANGUAGE: 'en' },
+    WHATSAPP_PROACTIVE_TEMPLATE: 'waldo_proactive_update', WHATSAPP_PROACTIVE_TEMPLATE_LANGUAGE: 'en', WALDO_IMESSAGE_PROGRESS: '1' },
 };
 // Open sign-up has no join cap (owner ruling, 27 Nov 2026): the Worker no longer reads either cap. The daily count and gap of
 // Waldo's own unasked messages were never read after the 27 Nov ruling, and were removed. Memory selection went with turn
