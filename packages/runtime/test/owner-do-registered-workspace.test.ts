@@ -1,7 +1,7 @@
 // Actual deployed constructor, authenticated inbox and alarm, dispatcher, workspace host,
 // SQLite manifest and R2-shaped byte fixture. No private owner host or live provider exists.
 import { env, runInDurableObject } from 'cloudflare:test';
-import { beforeEach, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import type { WorkspaceState } from '@waldo/workspace';
 import { md5Hex } from '../src/channels/md5';
 import { OwnerDO } from '../src/channels/owner-do';
@@ -17,6 +17,10 @@ import { browserDownloadToWorkspace } from '../src/channels/browser-download-wor
 import { generalDigest } from '../src/channels/general-browser-observation';
 import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, armAlarm } from '../src/scheduler/alarm-slot';
 import { toolOutput } from './fixtures/tool-output';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 type InputItem = { type?: string; call_id?: string; name?: string; output?: string };
 type RequestBody = { tools?: { name: string }[]; input: string | InputItem[]; text?: { format?: { name?: string } }; instructions?: string };

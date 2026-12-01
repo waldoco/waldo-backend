@@ -256,10 +256,10 @@ describe('console chat', () => {
     const status = async (body: unknown, headers: Record<string, string> = {}) => (await handleConsoleChat(call(`${CONSOLE_CHAT_PATH}/messages`, { method: 'POST', body, headers }), env, fakeAuth()))!.status;
     expect(await status({ ...send, owner: 'someone-else' })).toBe(400);
     expect(await status({ ...send, text: '   ' })).toBe(400);
-    expect(await status({ ...send, text: 'x'.repeat(4001) })).toBe(400);
+    expect(await status({ ...send, text: 'x'.repeat(65_537) })).toBe(400);
     expect(await status('{not json')).toBe(400);
     expect(await status(send, { 'content-type': 'text/plain' })).toBe(415);
-    expect(await status({ ...send, text: 'x'.repeat(40_000) })).toBe(413);
+    expect(await status({ ...send, text: 'x'.repeat(400_000) })).toBe(413);
     expect(forwards).toHaveLength(0);
   });
 
