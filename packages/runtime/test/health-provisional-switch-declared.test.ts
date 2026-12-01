@@ -199,9 +199,9 @@ describe('DEVICE_WEATHER in the Worker config', () => {
 });
 
 describe('MEMORY_FILES in the Worker config', () => {
-  // Staging stays off until the owner object's forget reaches memory_files; the wiring commit turns it on.
-  it('is off in production and in staging until the forget wiring lands; it needs no Supabase migration', () => {
+  // On in staging by owner ruling (1 Dec) before forget reaches memory_files; production stays off.
+  it('is on in staging and off in production; it needs no Supabase migration', () => {
     expect(parsed.vars.MEMORY_FILES).toBe('0');
-    expect(parsed.env.staging.vars.MEMORY_FILES).toBe('0');
+    expect(parsed.env.staging.vars.MEMORY_FILES).toBe('1');
   });
 });

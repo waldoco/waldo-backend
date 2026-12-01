@@ -385,7 +385,7 @@
           "HEALTH_ACTIONS": "1",
           "MEDICATIONS": "1",
           "SCREEN_TIME": "1",
-          "PHONE_CONTEXT": "0",
+          "PHONE_CONTEXT": "1",
           "DEVICE_SIGNALS": "1",
           "UNDO_SEND_HOLD_MS": "0",
           "MEMORY_FILES": "1",
