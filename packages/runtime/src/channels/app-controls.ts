@@ -1,5 +1,5 @@
 import { APP_CONTROLS_PEOPLE_REVISION, APP_PEOPLE_MAX_V1, APP_MEMORY_PAGE_MAX_V1, APP_CONTROLS_CLAIM_CONTROLS_REVISION, APP_CONTROLS_CONNECTIONS_CATALOGUE_REVISION, type AppWearableV1, APP_CONTROLS_QUESTS_REVISION, type AppQuestV1, APP_CONTROLS_WELCOME_WEB_REVISION, appNodeSourceV1Schema, APP_CONTROLS_AGENT_MAIL_REVISION, APP_CONTROLS_PROACTIVE_SURFACE_REVISION, APP_CONTROLS_CARD_STATE_REVISION, APP_CONTROLS_DAY_CARD_REVISION, APP_CONTROLS_WHY_REVISION, APP_CONTROLS_DAY_HISTORY_REVISION, APP_CONTROLS_IDENTITY_REVISION, APP_CONTROLS_MEMORY_REVISION, APP_CONTROLS_MEMORY_SIGNAL_REVISION, type AppWelcomeBuildV1, appControlActionV1Schema, appControlProjectionV1Schema, appControlQueryV1Schema, appControlRequestIdV1Schema, appControlResultV1Schema, APP_CONTROLS_WELCOME_SETUP_REVISION, APP_CONTROLS_WHATSAPP_PROOF_REVISION, APP_CONTROLS_SCHEDULE_REVISION } from '../../../contracts/src/app/controls';
-import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION, APP_CONTROLS_SENT_TODAY_REVISION, APP_SENT_TODAY_MAX_V1, declaresActWithoutAsking } from '../../../contracts/src/app/controls';
+import { APP_CONTROLS_CONSTELLATION_SPAN_REVISION, APP_CONTROLS_CARD_PAUSE_REASON_REVISION, APP_CONTROLS_SENT_TODAY_REVISION, APP_SENT_TODAY_MAX_V1, declaresActWithoutAsking } from '../../../contracts/src/app/controls';
 import { sentTodayPage, type SendRow } from './send-outcomes';
 import type { AppWhyV1 } from '../../../contracts/src/app/why';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
@@ -81,8 +81,26 @@ const withoutLocalId=(webSources:boolean)=>({local_id:_local,...item}:Item)=>web
 // revision 1 reads that claim as confirmed, as it always did. Interpretations carry neither.
 const pinOf=(pins:ReadonlyMap<number,string>|undefined,extras?:ReadonlyMap<number,Item>)=>(item:Item):Item=>item.type==='interpretation'?item
   :pins?{...item,pinned:pins.get(item.local_id!)??null,...(extras?.get(item.local_id!)??{})}:item.source==='waldo_confirmed'?{...item,source:'confirmed'}:item;
-const appMemoryGraph=({view,actions:_actions,views:_views,items,item,center,nodes,...rest}:Record<string,unknown>,pins:ReadonlyMap<number,string>|undefined,webSources:boolean,extras?:ReadonlyMap<number,Item>)=>{
-  const shown=withoutLocalId(webSources);
+// Controls revision 28: each spot's day and each pattern's span, read from the stored rows the graph was drawn from. A
+// pattern's spots are the ones it lists (support.claim_ids); it last changed at the later of its confirmation and its newest spot.
+const ON_DATE=/^(?:\d{4}-|--)\d{2}-\d{2}$/;
+const spanOf=(sql:Pick<SqlStorage,'exec'>)=>{
+  const tables=new Set(sql.exec<{name:string}>("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('claims','constellation_nodes')").toArray().map(row=>row.name));
+  const rows=<T,>(table:string)=>tables.has(table)?sql.exec<Record<string,SqlStorageValue>>(`SELECT * FROM ${table}`).toArray() as unknown as T[]:[];
+  const claims=new Map(rows<{id:number;kind:string;on_date?:string|null;last_seen_at:string}>('claims').map(row=>[row.id,row]));
+  const nodes=new Map(rows<{id:number;first_seen:string;last_confirmed:string}>('constellation_nodes').map(row=>[row.id,row]));
+  const latest=(dates:readonly string[])=>dates.filter(Boolean).reduce<string|null>((most,date)=>most===null||date>most?date:most,null);
+  return (item:Item):Item=>{
+    if(item.type!=='interpretation'){const day=claims.get(item.local_id!)?.on_date;return {...item,on_date:typeof day==='string'&&ON_DATE.test(day)?day:null};}
+    const node=nodes.get(item.local_id!),ids=((item.support as {claim_ids?:string[]}|undefined)?.claim_ids??[]);
+    const spots=ids.map(ref=>claims.get(Number(ref.split(':').pop()))).filter(spot=>spot!==undefined);
+    const lastSeen=latest(spots.map(spot=>spot.last_seen_at)),updated=latest([node?.last_confirmed??'',lastSeen??'']);
+    return {...item,spot_count:ids.length,...(node?.first_seen?{first_seen:node.first_seen}:{}),last_seen:lastSeen,
+      kinds:[...new Set(spots.map(spot=>spot.kind).filter(Boolean))].sort(),...(updated?{updated_at:updated}:{})};
+  };
+};
+const appMemoryGraph=({view,actions:_actions,views:_views,items,item,center,nodes,...rest}:Record<string,unknown>,pins:ReadonlyMap<number,string>|undefined,webSources:boolean,extras?:ReadonlyMap<number,Item>,span?:(item:Item)=>Item)=>{
+  const shown=(entry:Item)=>withoutLocalId(webSources)(span?span(entry):entry);
   return {
     ...rest,memory_view:view,
     ...(Array.isArray(items)?{items:items.map(pinOf(pins,extras)).map(shown)}:{}),...(item?{item:shown(pinOf(pins,extras)(item as Item))}:{}),
@@ -104,6 +122,7 @@ const googleSignin=async(env:PhoneSmsEnv,owner:string,google:{connectAvailable:b
   return signin&&!google.accounts.some(account=>account.email.toLowerCase()===signin.email)?{signin:{email:signin.email}}:{};
 };
 const readsAgentMail=(request:Request)=>appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'controls')>=APP_CONTROLS_AGENT_MAIL_REVISION;
+const showsSpan=(request:Request)=>appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'controls')>=APP_CONTROLS_CONSTELLATION_SPAN_REVISION;
 const namesWebSources=(request:Request)=>appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'controls')>=APP_CONTROLS_WELCOME_WEB_REVISION;
 // Controls revision 12 names WhatsApp as a way to prove the number; builds below it never receive it.
 const whatsappProofFor=(request:Request,host:AppControlsHost)=>appContractRevision(request.headers.get(APP_CONTRACT_HEADER),'controls')>=APP_CONTROLS_WHATSAPP_PROOF_REVISION?host.whatsappProof:undefined;
@@ -178,9 +197,9 @@ const claimExtrasOf=(sql:Pick<SqlStorage,'exec'>):ReadonlyMap<number,Item>=>{
     .map(claim=>[claim.id,{held_as:claimHeldAs(claim),bring_up:claim.bring_up_less_at?'less':'normal',source_url:urls.get(claim.id)??null,actions:appClaimActions(claim)}]));
 };
 // One constellation read, as the app sees it: paged from the console graph, its local ids gone, pins added for revision 2.
-const constellationData=(storage:DurableObjectStorage,paging:readonly (readonly [string,string])[],pins:boolean,webSources:boolean,extras?:ReadonlyMap<number,Item>)=>{
+const constellationData=(storage:DurableObjectStorage,paging:readonly (readonly [string,string])[],pins:boolean,webSources:boolean,extras?:ReadonlyMap<number,Item>,span=false)=>{
   const paged=pageMemoryGraph(readMemoryGraph(storage.sql,MEMORY_SCOPE),new URLSearchParams(paging as [string,string][]));
-  return paged.status===200?{status:200,data:appMemoryGraph(paged.body,pins?pinsOf(storage.sql):undefined,webSources,extras)}:{status:paged.status,error:paged.body.error};
+  return paged.status===200?{status:200,data:appMemoryGraph(paged.body,pins?pinsOf(storage.sql):undefined,webSources,extras,span?spanOf(storage.sql):undefined)}:{status:paged.status,error:paged.body.error};
 };
 // Controls revision 22: the people in the owner's memory. A person is listed while a claim about them is listed in the
 // constellation (so a forget still clearing hides them as it hides the claim); their claims are the constellation's own items.
@@ -237,7 +256,7 @@ export async function appControlsRequest(request:Request,host:AppControlsHost):P
       const {memory_view,cursor,limit,id,max_nodes,max_links}=query.data;
       const paging=Object.entries({view:memory_view,cursor,limit,id,max_nodes,max_links}).filter((entry):entry is [string,string]=>entry[1]!==undefined);
       let graph:ReturnType<typeof constellationData>;
-      try{graph=constellationData(host.storage,paging,showsPins(request),namesWebSources(request),claimControlsFor(request,host)?claimExtrasOf(host.storage.sql):undefined);}catch{return reply({error:'projection_unavailable'},503);}
+      try{graph=constellationData(host.storage,paging,showsPins(request),namesWebSources(request),claimControlsFor(request,host)?claimExtrasOf(host.storage.sql):undefined,showsSpan(request));}catch{return reply({error:'projection_unavailable'},503);}
       if(graph.status!==200||!graph.data)return reply({error:graph.error},graph.status);
       const data=graph.data.memory_view==='summary'&&host.welcome?{...graph.data,welcome:welcomeForRevision(request,host.welcome())}:graph.data,parsed=appControlProjectionV1Schema.safeParse({version:1,state:'available',view:'constellation',revision:await controlRevision(data),data});
       await host.assertCurrent();return parsed.success?reply(parsed.data):reply({error:'projection_unavailable'},503);
@@ -334,7 +353,7 @@ export async function appControlsRequest(request:Request,host:AppControlsHost):P
     const {id,action:name,value,revision,request_id}=action.data,form=new FormData();
     for(const [key,field] of Object.entries({csrf:host.csrf,view:'memory',action:name,id:id!.split(':')[2]!,revision,request_id,...(value===undefined?{}:{value:value.trim()})}))form.set(key,field);
     const response=await controlAction(form,{csrf:host.csrf,expires:host.expires,sessions:host.sessions,store:host.storage,view:read,
-      projection:async()=>{const detail=constellationData(host.storage,[['view','detail'],['id',id!]],showsPins(request),namesWebSources(request));return detail.status===200?detail.data as never:null;},
+      projection:async()=>{const detail=constellationData(host.storage,[['view','detail'],['id',id!]],showsPins(request),namesWebSources(request),undefined,showsSpan(request));return detail.status===200?detail.data as never:null;},
       act:async node=>{await host.assertCurrent();return host.act({...node,made:`app:${name}`});}});
     const body:unknown=await response.json();if(!body||typeof body!=='object'||!('receipt'in body))return reply(body as object,response.status);
     const result=appControlResultV1Schema.safeParse({...body,request_id});
@@ -351,7 +370,7 @@ export async function appControlsRequest(request:Request,host:AppControlsHost):P
     const {id,action:name,value,revision,request_id}=action.data,form=new FormData();
     for(const [key,field] of Object.entries({csrf:host.csrf,view:'memory',action:SPOT_ACTION[name]!,id:id!.split(':')[2]!,revision,request_id,...(value===undefined?{}:{value:name==='claim.edit'?value.trim():value})}))form.set(key,field);
     const response=await controlAction(form,{csrf:host.csrf,expires:host.expires,sessions:host.sessions,store:host.storage,view:read,
-      projection:async()=>{const detail=constellationData(host.storage,[['view','detail'],['id',id!]],true,namesWebSources(request),claimControls?claimExtrasOf(host.storage.sql):undefined);return detail.status===200?detail.data as never:null;},
+      projection:async()=>{const detail=constellationData(host.storage,[['view','detail'],['id',id!]],true,namesWebSources(request),claimControls?claimExtrasOf(host.storage.sql):undefined,showsSpan(request));return detail.status===200?detail.data as never:null;},
       act:async spot=>{await host.assertCurrent();return host.act({...spot,made:`app:${name}`});}});
     const body:unknown=await response.json();if(!body||typeof body!=='object'||!('receipt'in body))return reply(body as object,response.status);
     const result=appControlResultV1Schema.safeParse({...body,request_id});

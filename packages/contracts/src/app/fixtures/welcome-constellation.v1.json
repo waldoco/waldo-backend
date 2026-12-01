@@ -3,7 +3,8 @@
     "An action's revision is the revision of GET /app/v1/controls?view=constellation&memory_view=detail&id=<node id>. Another revision answers 409 stale_read.",
     "node.correct answers 403 step_up_required when the session signed in more than two hours ago; node.confirm and node.forget do not.",
     "Poll memory_view=summary every 3 s while welcome.state is building, for up to 3 minutes.",
-    "summary_setup_v5 is what a build sending x-waldo-app-contract: controls=5 reads: welcome.stages also carries setup, the nodes Waldo drew from the owner's setup answers. Older revisions never receive the key, but read welcome.state building while the setup stage runs. At every revision a skipped stage may go back to pending once, when its source is connected later, and welcome.state reads building again until it settles."
+    "summary_setup_v5 is what a build sending x-waldo-app-contract: controls=5 reads: welcome.stages also carries setup, the nodes Waldo drew from the owner's setup answers. Older revisions never receive the key, but read welcome.state building while the setup stage runs. At every revision a skipped stage may go back to pending once, when its source is connected later, and welcome.state reads building again until it settles.",
+    "interpretations_span_v28 and claims_span_v28 are what a build sending x-waldo-app-contract: controls=28 reads: each spot also carries on_date (YYYY-MM-DD, --MM-DD for a yearly day, or null), and each pattern spot_count, first_seen, last_seen (null with no listed spot), kinds (the distinct free-text kinds of its spots) and updated_at (the later of its last confirmation and its newest spot). Older revisions never receive these keys."
   ],
   "summary_building": {
     "version": 1,
@@ -246,6 +247,153 @@
           "web": "skipped",
           "setup": "done"
         }
+      }
+    }
+  },
+  "interpretations_span_v28": {
+    "version": 1,
+    "state": "available",
+    "view": "constellation",
+    "revision": "3333333333333333333333333333333333333333333333333333333333333333",
+    "data": {
+      "version": 1,
+      "state": "available",
+      "complete": true,
+      "unavailable_claim_count": 0,
+      "memory_view": "interpretations",
+      "items": [
+        {
+          "id": "memory:node:12",
+          "type": "interpretation",
+          "label": "Late weekend sleeper",
+          "summary": "Sleeps in on Saturdays and Sundays, then starts slowly.",
+          "domain": "health",
+          "stored_status": "active",
+          "recorded_active_at": "2026-10-25T13:40:00.000Z",
+          "estimate": 0.5,
+          "estimate_kind": "uncalibrated_model_estimate",
+          "support": {
+            "state": "stored_links",
+            "claim_ids": [
+              "memory:claim:41"
+            ],
+            "unavailable_count": 0,
+            "distinct_source_refs": 1,
+            "independent_observations": "unverified"
+          },
+          "sources": [
+            "apple_health"
+          ],
+          "confirmation": "waldos_read",
+          "spot_count": 1,
+          "first_seen": "2026-10-25",
+          "last_seen": "2026-10-27",
+          "kinds": [
+            "routine",
+            "sleep"
+          ],
+          "updated_at": "2026-10-27"
+        },
+        {
+          "id": "memory:node:13",
+          "type": "interpretation",
+          "label": "Monday planning ritual",
+          "summary": "Blocks Monday mornings to plan the week with the team.",
+          "domain": "work",
+          "stored_status": "active",
+          "recorded_active_at": "2026-10-25T13:40:05.000Z",
+          "estimate": 0.5,
+          "estimate_kind": "uncalibrated_model_estimate",
+          "support": {
+            "state": "stored_links",
+            "claim_ids": [
+              "memory:claim:42"
+            ],
+            "unavailable_count": 0,
+            "distinct_source_refs": 1,
+            "independent_observations": "unverified"
+          },
+          "sources": [
+            "calendar"
+          ],
+          "confirmation": "confirmed",
+          "spot_count": 1,
+          "first_seen": "2026-10-25",
+          "last_seen": "2026-10-27",
+          "kinds": [
+            "calendar"
+          ],
+          "updated_at": "2026-10-27"
+        }
+      ],
+      "page": {
+        "limit": 50,
+        "returned": 2,
+        "total": 2,
+        "next_cursor": null
+      }
+    }
+  },
+  "claims_span_v28": {
+    "version": 1,
+    "state": "available",
+    "view": "constellation",
+    "revision": "3333333333333333333333333333333333333333333333333333333333333333",
+    "data": {
+      "version": 1,
+      "state": "available",
+      "complete": true,
+      "unavailable_claim_count": 0,
+      "memory_view": "claims",
+      "items": [
+        {
+          "id": "memory:claim:1",
+          "kind": "sleep",
+          "text": "Sleeps better after an evening walk",
+          "source": "stated",
+          "origin": "agent",
+          "status": "active",
+          "evidence": {
+            "kind": "writer_note",
+            "text": "Seen in three weeks of sleep"
+          },
+          "source_reference": {
+            "state": "unverified",
+            "link": null,
+            "visibility": "withheld_unverified_pointer",
+            "retrievable": false
+          },
+          "recorded_at": "2026-10-27",
+          "writer_seen_count": 3,
+          "on_date": "2026-10-24"
+        },
+        {
+          "id": "memory:claim:2",
+          "kind": "person",
+          "text": "Sister's birthday",
+          "source": "stated",
+          "origin": "owner",
+          "status": "active",
+          "evidence": {
+            "kind": "writer_note",
+            "text": "Said so in chat"
+          },
+          "source_reference": {
+            "state": "unavailable",
+            "link": null,
+            "visibility": "withheld_unverified_pointer",
+            "retrievable": false
+          },
+          "recorded_at": "2026-10-20",
+          "writer_seen_count": 1,
+          "on_date": "--03-14"
+        }
+      ],
+      "page": {
+        "limit": 10,
+        "returned": 2,
+        "total": 2,
+        "next_cursor": null
       }
     }
   }
