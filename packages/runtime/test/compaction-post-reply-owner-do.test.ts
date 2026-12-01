@@ -243,6 +243,23 @@ it('a health number in a summary that the owner did not write is kept (owner rul
   });
 });
 
+// A summary keeps readings (owner ruling, 1 December 2026), so a forget must reach them there too.
+it('a forget reaches a health reading in a stored summary: the summary keeps nothing of it', async () => {
+  directory();
+  const name = 'compaction-post-reply-forget-reading';
+  const reading = 'resting HR 52 bpm at the Lotus Hall gym';
+  await inOwner(name, async (state) => {
+    const owner = await ownerFor(name, state, 'on');
+    await seed(state);
+    model.summary = () => `Facts:\n- The owner logged ${reading}.\n- The owner prefers harbour walks.`;
+    await turn(owner, state, name, 'What is on today?');
+    expect(summaries(state)[0]!.modelPayload).toContain(reading);
+    await turn(owner, state, name, `Please forget the ${reading}`, { name: 'forget_memory', args: { topic: reading, scope_note: 'the gym reading' } });
+    expect(JSON.stringify(stored(state))).not.toContain('52 bpm');
+    expect(JSON.stringify(summaries(state))).not.toContain('52 bpm');
+  });
+});
+
 it('an owner message sent while the summary is being written stops it: its turn starts at once, and nothing is written', async () => {
   directory();
   const name = 'compaction-post-reply-mid';
