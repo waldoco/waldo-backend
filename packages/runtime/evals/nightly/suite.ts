@@ -43,9 +43,7 @@ export type NightlyRun = Readonly<{
   progress?: (card: ReturnType<typeof scorecard>) => void;
   // The memory the trials run with; the raw-history baseline when set to raw_history.
   memory?: MemoryMode;
-  // Triage turns as Waldo-first scheduled runs on the lean view (WALDO_LEAN_SCHEDULED=1), and leaving themselves
-  // follow-ups (MODEL_SET_WAKES=1), as the staging profile names them.
-  leanScheduled?: true;
+  // Triage turns leaving themselves follow-ups (MODEL_SET_WAKES=1), as the staging profile names them.
   modelSetWakes?: true;
   // Semantic recall on: each trial embeds over a runner from this.
   embeddings?: () => EmbeddingRunner;
@@ -89,7 +87,7 @@ export const runNightly = async (scenarios: readonly NightlyScenario[], run: Nig
       if (scenario.blocked) { outcomes.push('blocked'); continue; }
       if (run.budget.exhausted()) { outcomes.push('budget_exhausted'); continue; }
       const missed = run.ablationMisses?.() ?? 0;
-      const record = await runTrial(run.compaction ? { ...scenario, world: { ...scenario.world, compaction: run.compaction } } : scenario, { gateway: run.gateway(), budget: run.budget, ...(run.model ? { model: run.model } : {}), ...(run.toolSearch ? { toolSearch: true } : {}), ...(run.toolLoader ? { toolLoader: run.toolLoader } : {}), ...(run.fallbackKey ? { fallbackKey: run.fallbackKey } : {}), ...(run.forgetBarrier ? { forgetBarrier: run.forgetBarrier } : {}), ...(run.memory ? { memory: run.memory } : {}), ...(run.embeddings ? { embeddings: run.embeddings() } : {}), ...(run.leanScheduled ? { leanScheduled: true } : {}), ...(run.modelSetWakes ? { modelSetWakes: true } : {}) });
+      const record = await runTrial(run.compaction ? { ...scenario, world: { ...scenario.world, compaction: run.compaction } } : scenario, { gateway: run.gateway(), budget: run.budget, ...(run.model ? { model: run.model } : {}), ...(run.toolSearch ? { toolSearch: true } : {}), ...(run.toolLoader ? { toolLoader: run.toolLoader } : {}), ...(run.fallbackKey ? { fallbackKey: run.fallbackKey } : {}), ...(run.forgetBarrier ? { forgetBarrier: run.forgetBarrier } : {}), ...(run.memory ? { memory: run.memory } : {}), ...(run.embeddings ? { embeddings: run.embeddings() } : {}), ...(run.modelSetWakes ? { modelSetWakes: true } : {}) });
       metrics.push(record.metrics);
       if (record.status !== 'ran') { outcomes.push(record.status); if (record.error) errors.push(record.error); continue; }
       // A trial whose rules were not all dropped measured nothing about them.

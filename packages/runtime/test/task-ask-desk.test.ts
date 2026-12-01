@@ -17,6 +17,7 @@ import { argumentDigest, type ToolDispatcherContext } from '../src/tools/dispatc
 // Ask and resume through the real approval desk, wired as the owner object wires it (tasks/asks.ts): the desk, job book,
 // brain host and jobs lane over Durable Object SQLite, with the serial queue, the browser and the model as fakes. The browser
 // serves only the active run scope, as the owner's does, so the approved step can run only inside the task's own attempt.
+// The task's steps act for a run flagged for stranger content: only that sends a step to the owner's card.
 const T0 = 1_800_000_000_000;
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 const BOOK = { url: 'https://tables.example.com/book', task: 'Book the 8pm table for two at Juniper.' };
@@ -31,6 +32,8 @@ type Harness = Readonly<{
   task(): TaskTicket; pass(): Promise<void>;
   // The attempts the lane started.
   started: TaskTicket[];
+  // Whether the steps act for a flagged run (flag_stranger_content); on unless a test turns it off.
+  flag: { on: boolean };
 }>;
 let seq = 0;
 const withDesk = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
@@ -44,6 +47,7 @@ const withDesk = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
     let active: RunEffectScope | undefined;
     const raising: Harness['raising'] = {};
+    const flag = { on: true };
     const browseAct: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
       name: 'browse_act', description: 'Act in the owner browser.', schema: browseActArgsSchema, trigger_allowlist: allowlist('browse_act'), autonomy_gated: false, mutates_state: true,
       async handle(_args, ctx) {
@@ -88,7 +92,10 @@ const withDesk = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     });
     const task = () => {
       const { job } = book.create({ kind: 'task', profile: 'errand', idempotencyKey: `k${n += 1}`, origin: 'app-1', surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
-      return book.startAttempt(job.id)!;
+      const started = book.startAttempt(job.id)!;
+      // The job's own flag, as a worker's flag_stranger_content call raises it (tasks/brain.ts jobFlag).
+      if (flag.on) book.flag(started);
+      return started;
     };
     const pass = async () => { await runJobsLane({
       book, host, now: () => T0, timezone: 'UTC', surface: 'app', quiet: () => false, log: entry => { log.push(entry); },
@@ -97,7 +104,7 @@ const withDesk = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
       approvals: { replays: () => asks.replays(desk), replayReceipt: (id, status, message) => desk.replayReceipt(id, status, message), settleReplay: (id, status) => desk.settleReplay(id, status) },
       askedCard: id => asks.card(desk, id),
     }); };
-    return work({ desk, book, sql, host, ran, log, serial, raising, task, pass, started });
+    return work({ desk, book, sql, host, ran, log, serial, raising, task, pass, started, flag });
   });
 
 const scripted = (calls: readonly Readonly<{ name: string; args: unknown }>[], seen: LLMToolTurn[][]): TaskModel => {
@@ -112,7 +119,7 @@ const scripted = (calls: readonly Readonly<{ name: string; args: unknown }>[], s
 const status = (sql: SqlStorage, id: string) => sql.exec<{ status: string }>('SELECT status FROM ledger WHERE id = ?', id).one().status;
 const blocks = (host: TaskHost, ticket: TaskTicket) => runTaskAttempt(ticket, { brain: host, model: scripted([{ name: 'browse_act', args: BOOK }], []), sliceEnd: T0 + 60_000 });
 
-describe('a task asks the owner through the real desk', () => {
+describe('a task in a flagged run asks the owner through the real desk', () => {
   it('approve: the card resumes the task, whose next attempt runs the step once in its own scope, settles the card done, and finishes', async () => {
     await withDesk(async ({ desk, book, sql, host, ran, serial, task, pass, started }) => {
       const t = task();
@@ -224,6 +231,17 @@ describe('a task asks the owner through the real desk', () => {
       host.endAsk(book.get(t.jobId)!);
       expect(status(sql, other)).toBe('running');
       expect(status(sql, waiting)).toBe('open');
+    });
+  });
+
+  it('unflagged, the step runs in the task\'s own attempt with no card and the task finishes', async () => {
+    await withDesk(async ({ book, sql, host, ran, task, flag }) => {
+      flag.on = false;
+      const t = task();
+      expect(await runTaskAttempt(t, { brain: host, model: scripted([{ name: 'browse_act', args: BOOK }, { name: FINISH_TASK, args: done('Booked.') }], []), sliceEnd: T0 + 60_000 })).toBe('reported');
+      expect(ran).toEqual([`browse_act:task:${t.jobId}`]);
+      expect(sql.exec<{ n: number }>("SELECT count(*) AS n FROM ledger").one().n).toBe(0);
+      expect(book.get(t.jobId)!.status).not.toBe('awaiting_owner');
     });
   });
 });

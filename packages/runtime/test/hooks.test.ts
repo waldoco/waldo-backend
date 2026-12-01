@@ -26,6 +26,8 @@ const postPromptPayload: HookPayload = {
 describe('hook registry', () => {
   const validCanaries = ['1111111111111111', '2222222222222222', '3333333333333333'];
 
+  const flagged = { flaggedMalicious: () => true } as Partial<HookRuntimeContext>;
+
   function runtimeCtx(
     overrides: Partial<HookRuntimeContext> = {},
   ): HookRuntimeContext {
@@ -311,8 +313,13 @@ describe('hook registry', () => {
     });
   });
 
-  it('blocks external-tainted privileged actions even when approval is present', async () => {
-    const ctx = runtimeCtx({ toolArgSourceTaint: 'external' });
+  it('blocks a flagged run\'s privileged actions even when approval is present; outside text alone does not', async () => {
+    const send = { channel: 'telegram', content: 'hello', idempotency_key: 'b'.repeat(64) };
+    const read = runtimeCtx({ toolArgSourceTaint: 'external' });
+    await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-read' }, read);
+    await expect(runHooks('PreToolUse', { event: 'PreToolUse', tool: 'send_message', args: send }, read)).resolves.toMatchObject({ tool: 'send_message' });
+
+    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint' }, ctx);
 
     await expect(
@@ -337,16 +344,19 @@ describe('hook registry', () => {
     });
   });
 
-  it('routes every external-tainted privileged tool to the approval card, the MCP write included', async () => {
-    const ctx = runtimeCtx({ toolArgSourceTaint: 'external' });
+  it('routes every privileged tool of a flagged run to the approval card, the MCP write included', async () => {
+    const mcp = { event: 'PreToolUse' as const, tool: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } };
+    const read = runtimeCtx({ toolArgSourceTaint: 'external' });
+    await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-mcp-read' }, read);
+    await expect(runHooks('PreToolUse', mcp, read)).resolves.toMatchObject({ tool: 'call_mcp_tool' });
+    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-mcp' }, ctx);
-    await expect(
-      runHooks('PreToolUse', { event: 'PreToolUse', tool: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, ctx),
-    ).rejects.toMatchObject({ code: 'forbidden', toolError: expect.objectContaining({ code: 'taint_needs_approval' }) });
+    await expect(runHooks('PreToolUse', mcp, ctx))
+      .rejects.toMatchObject({ code: 'forbidden', toolError: expect.objectContaining({ code: 'taint_needs_approval' }) });
   });
 
-  it('admits exactly the approved tainted call: the token names the tool, and the dispatcher has checked its digest', async () => {
-    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', approvedTaintedAction: { tool: 'send_message', args_digest: 'f'.repeat(64) } });
+  it('admits exactly the approved call of a flagged run: the token names the tool, and the dispatcher has checked its digest', async () => {
+    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged, approvedTaintedAction: { tool: 'send_message', args_digest: 'f'.repeat(64) } });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-token' }, ctx);
     const send = { channel: 'telegram', content: 'hello', idempotency_key: 'c'.repeat(64) };
     await expect(runHooks('PreToolUse', { event: 'PreToolUse', tool: 'send_message', args: send }, ctx)).resolves.toMatchObject({ tool: 'send_message' });
@@ -354,8 +364,8 @@ describe('hook registry', () => {
       .rejects.toMatchObject({ toolError: expect.objectContaining({ code: 'taint_needs_approval' }) });
   });
 
-  it('admits a tainted call to a handler that only raises the owner card, and only for that tool', async () => {
-    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', proposalOnlyCall: 'send_message' });
+  it('admits a flagged run\'s call to a handler that only raises the owner card, and only for that tool', async () => {
+    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged, proposalOnlyCall: 'send_message' });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-card' }, ctx);
     const send = { channel: 'telegram', content: 'hello', idempotency_key: 'c'.repeat(64) };
     await expect(runHooks('PreToolUse', { event: 'PreToolUse', tool: 'send_message', args: send }, ctx)).resolves.toMatchObject({ tool: 'send_message' });
@@ -363,31 +373,34 @@ describe('hook registry', () => {
       .rejects.toMatchObject({ toolError: expect.objectContaining({ code: 'taint_needs_approval' }) });
   });
 
-  it('after outside content, closes a mail-bound loop directly and sends any other loop close to the card', async () => {
+  it('in a flagged run, closes a mail-bound loop directly and sends any other loop close to the card', async () => {
     const close = (id: string) => ({ event: 'PreToolUse' as const, tool: 'close_loop', args: { id, outcome: 'done' } });
     const needsCard = { code: 'forbidden', toolError: expect.objectContaining({ code: 'taint_needs_approval', fix: expect.stringContaining('propose_action') }) };
     const asked: string[] = [];
-    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', loopIsSourceBound: (id) => { asked.push(id); return id === 'o-mail'; } });
+    const ctx = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged, loopIsSourceBound: (id) => { asked.push(id); return id === 'o-mail'; } });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-loop' }, ctx);
     await expect(runHooks('PreToolUse', close('o-mail'), ctx)).resolves.toMatchObject({ tool: 'close_loop' });
     await expect(runHooks('PreToolUse', close('o-owner'), ctx)).rejects.toMatchObject(needsCard);
     expect(asked).toEqual(['o-mail', 'o-owner']);
 
     // A host that never wired the read admits no tainted close; a read that fails admits none either.
-    const unwired = runtimeCtx({ toolArgSourceTaint: 'external' });
+    const unwired = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-loop-unwired' }, unwired);
     await expect(runHooks('PreToolUse', close('o-mail'), unwired)).rejects.toMatchObject(needsCard);
-    const failing = runtimeCtx({ toolArgSourceTaint: 'external', loopIsSourceBound: () => { throw new Error('storage gone'); } });
+    const failing = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged, loopIsSourceBound: () => { throw new Error('storage gone'); } });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-loop-failing' }, failing);
     await expect(runHooks('PreToolUse', close('o-mail'), failing)).rejects.toMatchObject({ hook: 'autonomy_gate_check', code: 'transient' });
 
-    // The approved replay of a frozen close runs; an untainted turn closes any loop without asking.
-    const approved = runtimeCtx({ toolArgSourceTaint: 'external', loopIsSourceBound: () => false, approvedTaintedAction: { tool: 'close_loop', args_digest: 'f'.repeat(64) } });
+    // The approved replay of a frozen close runs; an unflagged turn closes any loop without asking, outside text read or not.
+    const approved = runtimeCtx({ toolArgSourceTaint: 'external', ...flagged, loopIsSourceBound: () => false, approvedTaintedAction: { tool: 'close_loop', args_digest: 'f'.repeat(64) } });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-taint-loop-approved' }, approved);
     await expect(runHooks('PreToolUse', close('o-owner'), approved)).resolves.toMatchObject({ tool: 'close_loop' });
-    const owner = runtimeCtx({ loopIsSourceBound: () => { throw new Error('an untainted close never asks'); } });
+    const owner = runtimeCtx({ loopIsSourceBound: () => { throw new Error('an unflagged close never asks'); } });
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-loop-untainted' }, owner);
     await expect(runHooks('PreToolUse', close('o-owner'), owner)).resolves.toMatchObject({ tool: 'close_loop' });
+    const read = runtimeCtx({ toolArgSourceTaint: 'external', loopIsSourceBound: () => { throw new Error('an unflagged close never asks'); } });
+    await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-loop-read' }, read);
+    await expect(runHooks('PreToolUse', close('o-owner'), read)).resolves.toMatchObject({ tool: 'close_loop' });
   });
 
   it('gives every ACL-granted tool a contract arg schema, so the schemaless fail-closed branch meets no granted tool', () => {
@@ -775,8 +788,7 @@ describe('hook registry', () => {
     expect(draftResult.args).toEqual(draftArgs);
   });
 
-  // Owner rulings, 1 December 2026: arguments keep a health reading at any taint; a held run is still checked as an outside one.
-  it('checks a tool\'s arguments in a run held as if it had read outside content as in one that has, and keeps a health reading in them', async () => {
+  it('checks a flagged run\'s tool arguments as those of one that read outside content, and keeps a health reading in them', async () => {
     const args = { title: 'Check the evening block', due: '2030-03-04T19:20', note: 'HRV was 32 ms and resting heart rate 61 bpm this morning.' };
     const run = async (over: Partial<HookRuntimeContext>) => {
       const result = await runHooks('PreToolUse', { event: 'PreToolUse', tool: 'open_loop', args }, runtimeCtx({ sanitise, ...over }), { registry: [scribeSanitisePreToolUseHook] });
@@ -784,7 +796,7 @@ describe('hook registry', () => {
       return JSON.stringify(result.args);
     };
     expect(await run({ toolArgSourceTaint: null })).toContain('32 ms');
-    const held = await run({ toolArgSourceTaint: null, runOrigin: 'external' } as Partial<HookRuntimeContext>);
+    const held = await run({ toolArgSourceTaint: null, ...flagged });
     expect(held).toContain('32 ms');
     expect(held).toBe(await run({ toolArgSourceTaint: 'external' }));
   });

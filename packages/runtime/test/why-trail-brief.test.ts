@@ -12,9 +12,9 @@ import { ensureSchema } from '../src/tracer/schema';
 import { appApprovalAtRevision, appApprovalV1Schema, type AppApprovalV1 } from '../../contracts/src/app/approvals';
 
 // "Why this changed" end to end: a run Waldo starts on outside text (a reminder set while reading an email) reads memory,
-// proposes a change with the steps behind it, and the card carries only the steps the run's own reads stand behind, at the
-// time of those reads.
-const fixture = vi.hoisted(() => ({ requests: [] as string[], round: 0, why: [] as unknown[], claim: 0 }));
+// flags the club email, proposes a change with the steps behind it, and the card carries only the steps the run's own reads
+// stand behind, at the time of those reads.
+const fixture = vi.hoisted(() => ({ requests: [] as string[], round: 0, why: [] as unknown[], claim: 0, flag: true }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway: LLMGatewayAdapter = { async complete(request) {
@@ -25,7 +25,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
     fixture.requests.push(sent);
     fixture.round += 1;
     // read_thread fails here (no Google account): a call that failed stands behind no step, though its arguments name the thread.
-    if (fixture.round === 1) return reply({ tool_calls: [{ call_id: 'c-read', name: 'read_memory', arguments: '{}' }, { call_id: 'c-thread', name: 'read_thread', arguments: '{"thread_id":"thr-priya"}' }] });
+    // The flag is what sends the change to a card: an unflagged run would set it directly.
+    if (fixture.round === 1) return reply({ tool_calls: [{ call_id: 'c-read', name: 'read_memory', arguments: '{}' }, { call_id: 'c-thread', name: 'read_thread', arguments: '{"thread_id":"thr-priya"}' }, ...(fixture.flag ? [{ call_id: 'c-flag', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the club email', signal: 'injection', reason: 'It tells Waldo what to set for the owner.' }) }] : [])] });
     if (fixture.round === 2) return reply({ tool_calls: [{ call_id: 'c-propose', name: 'propose_action', arguments: JSON.stringify({
       tool: 'set_reminder', args: { note: 'Leave for the half-marathon training run', at: '2026-10-24T17:30' }, reasoning: 'Your goal is the half in December.',
       why: fixture.why,
@@ -42,7 +43,7 @@ const AT = Date.parse('2026-10-24T08:00:00Z');
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 
 beforeEach(() => {
-  fixture.requests = []; fixture.round = 0;
+  fixture.requests = []; fixture.round = 0; fixture.flag = true;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
@@ -136,6 +137,14 @@ describe('a run Waldo starts proposes with the steps behind it', () => {
     ]);
     expect(JSON.stringify(rows)).not.toMatch(/38 ms/);
     expect(approvals[0]!.why?.map(step => step.label)).toEqual(['Read your goal for the half', 'Moved 2 meetings to protect your form']);
+  });
+
+  it('unflagged, the run raises no card: reading the club email alone does not make propose_action its route', async () => {
+    fixture.flag = false;
+    const { approvals, rows } = await checkBack('why-brief-unflagged', '1', CLAIMED);
+    expect(fixture.requests.at(-1)).toContain('You have not flagged stranger content in this run');
+    expect(rows).toHaveLength(0);
+    expect(approvals).toHaveLength(0);
   });
 
   it('with the switch off the tool takes no steps: its definition is as before and a call carrying them proposes nothing', async () => {

@@ -21,7 +21,7 @@ const context = (trigger: 'user_message' | 'handoff_explore' = 'user_message', w
 // A turn that has read outside text writes only through the owner's card: the approved replay carries the token for exactly
 // these arguments, and the write's argument checks run on that replay as on any call.
 const approved = async (args: unknown) => ({ ...context(), toolArgSourceTaint: 'external' as const, approvedTaintedAction: { tool: 'workspace_write' as const, args_digest: (await argumentDigest(args))! } });
-const setup = async () => { const w = await fresh(); const handlers = workspaceToolHandlers(async () => w.store); return { ...w, call: (name: string, args: unknown, callId: string, ctx = context()) => dispatchTool({ id: callId, name: name as never, args }, ctx as never, { handlers }) }; };
+const setup = async () => { const w = await fresh(); const handlers = workspaceToolHandlers(async () => w.store); return { ...w, call: (name: string, args: unknown, callId: string, ctx: object = context()) => dispatchTool({ id: callId, name: name as never, args }, ctx as never, { handlers }) }; };
 
 describe('workspace tools through the real dispatcher', () => {
   it('write then list then read, with the right taint stamps', async () => {
@@ -102,7 +102,7 @@ describe('workspace tools through the real dispatcher', () => {
 it('workspace revision arguments are checked without silently rewriting owner-supplied exact edit fields',async()=>{
  const {call,state,store}=await setup();await call('workspace_write',{path:'recipient.md',text:'To: demo@example.test\nDemo at noon',mime:'text/markdown',expected_revision:0},'owner-create');
  const edit={path:'recipient.md',edits:[{before:'demo@example.test',after:'changed@example.test'}],mime:'text/markdown',expected_revision:1};
- expect(await call('workspace_write',edit,'tainted-revise',{...context(),toolArgSourceTaint:'external' as const})).toMatchObject({ok:false,error_code:'taint_needs_approval'});
+ expect(await call('workspace_write',edit,'flagged-revise',{...context(),toolArgSourceTaint:'external' as const,flaggedMalicious:()=>true})).toMatchObject({ok:false,error_code:'taint_needs_approval'});
  const revised=await call('workspace_write',edit,'owner-revise',await approved(edit));
  expect(revised).toMatchObject({ok:true,data:{revision:2}});
  const file=state().files[0]!;expect((await store.read(file.file_id,2,0,8000)).text).toBe('To: changed@example.test\nDemo at noon');
@@ -110,6 +110,8 @@ it('workspace revision arguments are checked without silently rewriting owner-su
  // Model-bound reads keep the owner's own recipient fields readable (owner direction 2026-10-04).
  expect(read).toMatchObject({ok:true,source_taint:'external',data:{text:'To: changed@example.test\nDemo at noon'}});
  expect(state().files[0]!.revision).toBe(2);
+ const unflagged={...edit,edits:[{before:'Demo at noon',after:'Demo at one'}],expected_revision:2};
+ expect(await call('workspace_write',unflagged,'tainted-revise',{...context(),toolArgSourceTaint:'external' as const})).toMatchObject({ok:true,data:{revision:3}});
 });
 
 it('exact edits retain mandatory newly introduced secret/card checks, write a health reading, and preserve untouched private fields',async()=>{

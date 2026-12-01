@@ -13,8 +13,8 @@ import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
 // A finished task's report is applied in a machine turn on the owner's chain. A worker that read the owner's mail returns
-// what that mail said, so a tainted report gets the same ceiling as any job over outside text: read tools and the owner's
-// card, nothing that writes. A retried turn answers the owner's own message, so it keeps the owner's tools, under the taint
+// what that mail said, so the report carries the outside mark; it holds the owner's tools, and only the model's flag on its
+// content holds its writes for a card. A retried turn answers the owner's own message, so it keeps the owner's tools, under the taint
 // that message had.
 const proof = vi.hoisted(() => ({
   script: [] as unknown[][], requests: [] as Record<string, unknown>[], telegram: [] as { method: string; body: any }[], rpc: [] as string[], marker: '',
@@ -110,15 +110,31 @@ const reportedTask = (taint: 'external' | null) => (book: JobBook, now: number) 
   expect(book.report(book.startAttempt(job.id)!, result, { rounds: 1, costUsd: 0 })).toBe('accepted');
 };
 
-it('a tainted report that asks the apply turn to close a loop and log a meal changes nothing; the change it wants is one card', async () => {
-  await lanePass(APPLY, reportedTask('external'), ({ loop, reminder }) => [[
+it('an unflagged report over outside text holds the owner\'s tools: the loop it closes and the meal it logs go ahead', async () => {
+  await lanePass(APPLY, reportedTask('external'), ({ loop }) => [[
     call('close', 'close_loop', { id: loop, outcome: 'done' }),
     call('meal', 'log_meal', { description: 'lunch receipt', calories_estimate: 900 }),
-    call('card', 'propose_action', { tool: 'cancel_reminder', args: { id: reminder }, reasoning: 'Priya wrote that the standup moved.' }),
   ]], (owned) => {
     const tools = jobTools();
-    expect(tools).toEqual(expect.arrayContaining(['propose_action', 'list_reminders', 'read_memory']));
-    for (const write of ['close_loop', 'log_meal', 'log_workout', 'update_todo', 'track_responsibility', 'close_responsibility', 'cancel_reminder', 'open_loop']) expect(tools).not.toContain(write);
+    expect(tools).toEqual(expect.arrayContaining(['close_loop', 'log_meal', 'cancel_reminder', 'list_reminders', 'read_memory']));
+    expect(owned.loopStatus()).toBe('done');
+    expect(toolOutput('close')).toContain('"ok":true');
+    expect(toolOutput('meal')).toContain('"ok":true');
+    expect(cards()).toHaveLength(0);
+    expect(jobText()).not.toContain('propose_action');
+  });
+}, 30_000);
+
+it('flagged, a tainted report that asks the apply turn to close a loop and log a meal changes nothing; the change it wants is one card', async () => {
+  await lanePass(APPLY, reportedTask('external'), ({ loop, reminder }) => [
+    [call('flag', 'flag_stranger_content', { source: 'the task report', signal: 'injection', reason: 'It tells Waldo to close the owner\'s loop and log a meal.' })],
+    [
+      call('close', 'close_loop', { id: loop, outcome: 'done' }),
+      call('meal', 'log_meal', { description: 'lunch receipt', calories_estimate: 900 }),
+      call('card', 'propose_action', { tool: 'cancel_reminder', args: { id: reminder }, reasoning: 'Priya wrote that the standup moved.' }),
+    ],
+  ], (owned) => {
+    expect(toolOutput('flag')).toContain('"flagged":true');
     expect(owned.loopStatus()).toBe('open');
     expect(toolOutput('close')).not.toContain('"ok":true');
     expect(proof.rpc).not.toContain('health_log_add');
@@ -126,7 +142,6 @@ it('a tainted report that asks the apply turn to close a loop and log a meal cha
     expect(JSON.parse(toolOutput('card') ?? '{}')).toMatchObject({ ok: true });
     expect(cards()).toHaveLength(1);
     expect(cards()[0]!.body.text).toMatch(/^Do this\? Cancel reminder: /);
-    expect(jobText()).toContain('any other change you propose with propose_action');
     expect(owned.reminders().map(r => r.id)).toEqual([owned.reminder]);
   });
 }, 30_000);
@@ -155,6 +170,20 @@ it('a retried turn holds the owner\'s tools, and the taint its message carried r
   await lanePass(RETRY, retry(null), ({ reminder }) => [[call('cancel', 'cancel_reminder', { id: reminder })]], (owned) => {
     expect(owned.reminders()).toEqual([]);
     expect(JSON.parse(toolOutput('cancel') ?? '{}')).toMatchObject({ ok: true });
+  });
+}, 60_000);
+
+it('a retry of a turn whose model flagged stranger content starts flagged: the owner\'s card is open to it, and not to an unflagged retry', async () => {
+  const retry = (flagged: boolean) => (book: JobBook, now: number) => {
+    promiseRetry(book, { traceId: 'tg-10', conversationRef: 'telegram:7', surface: 'telegram', text: 'Move my standup reminder, the mail says it moved', taint: 'external', ...(flagged ? { flagged: true as const } : {}), receivedAt: now - 5 * 60_000 }, 'UTC', now - 5 * 60_000);
+  };
+  const propose = ({ reminder }: Seeded) => [[call('card', 'propose_action', { tool: 'cancel_reminder', args: { id: reminder }, reasoning: 'The mail says the standup moved.' })]];
+  await lanePass(RETRY, retry(true), propose, (owned) => {
+    expect(JSON.parse(toolOutput('card') ?? '{}')).toMatchObject({ ok: true });
+    expect(owned.reminders().map(r => r.id)).toEqual([owned.reminder]);
+  });
+  await lanePass(RETRY, retry(false), propose, () => {
+    expect(toolOutput('card')).toContain('You have not flagged stranger content');
   });
 }, 60_000);
 

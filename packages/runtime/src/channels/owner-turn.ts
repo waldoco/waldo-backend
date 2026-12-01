@@ -72,8 +72,8 @@ import type { RunBook } from './background-runs';
 import { toolOutputLedger } from '../conversation/tool-output-ledger';
 import { replyGate, withReplyStream } from '../conversation/reply-gate';
 import { recordSharedHealth, type TrailRead } from '../tools/why-trail';
-import { localIso } from './reminders'; import { reactedNote } from './whatsapp-reaction';
-import { fitsScheduledMenu, leanWindow, LOOK_BACK, LOOK_BACK_DIRECT, recentExchangeText, SCHEDULED_DIRECT, SCHEDULED_MENU, sentText } from './scheduled-run';
+import { reactedNote } from './whatsapp-reaction';
+import { LOOK_BACK, LOOK_BACK_DIRECT } from './scheduled-run';
 
 const TURN_ONLY_OUTPUT = JSON.stringify({ retained: false, reason: 'turn_only_output' });
 // What find_tools returned, or a tool outside the core list the model reached by name: either stays offered next turn.
@@ -158,15 +158,11 @@ export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; 
   // While an alarm runs machine turns: the time they may run to (the alarm's end less the close margin) and whether the
   // owner's own message is waiting for the chain. Undefined outside an alarm, where a machine turn keeps TURN_TIME_BUDGET_MS.
   machineTime?: () => Readonly<{ deadline: number; yieldNow(): boolean }> | undefined;
-  // WALDO_LEAN_SCHEDULED: a run its caller marks Waldo-first reads the lean scheduled view (scheduled-run.ts) instead of the chat replay.
-  leanScheduled?: boolean;
   // The tools this owner's runs offer in the function list beyond the core ones (tools/loaded.ts and the owner's sources), read
   // once per call so every round offers the same list; and where a tool the model loaded or reached by name is noted.
   promotedTools?: () => readonly string[]; noteLoaded?: (names: readonly string[]) => void;
   // MODEL_SET_WAKES: a run Waldo starts may leave itself a follow-up (open_loop with no mail source; channels/loops.ts bounds it).
   modelSetWakes?: boolean;
-  // The messages the owner's outbox delivered to the owner lately, oldest first: what a lean scheduled run reads of what Waldo said.
-  waldoSent?: () => readonly Readonly<{ at: number; text: string }>[];
   // What the owner's day holds now (channels/now-frame.ts), read once per owner message and fenced as data, one section per item.
   nowFrame?: (trace: string) => Promise<readonly string[]>;
   // How a Waldo-started run ended, once per return of its loop: the end it chose and the tools that succeeded, by name only.
@@ -178,7 +174,7 @@ export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; 
 export type RunSpend = Readonly<{ calls: number; model: string; input: number; cached: number; output: number; usd: number | null }>;
 export type RunEndReport = Readonly<{ reason: string; why?: string; tools: readonly string[]; spend?: RunSpend; inward?: readonly string[]; chosen?: EndRunArgs }>;
 // This owner's spend so far this month and the ceiling it is held to, read once when a turn starts.
-type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; leanScheduled?: boolean; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; waldoSent?: OwnerContextIntegration['waldoSent']; nowFrame?: OwnerContextIntegration['nowFrame']; modelSetWakes?: boolean; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
+type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; modelSetWakes?: boolean; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
 
 // Which scoped responder each owner field reaches. A scoped responder is built per run scope: the owner's own message
 // ('chat'), a Waldo-started run as the admitted owner ('job'), or a compaction pass over one chain ('compaction'). Every
@@ -197,9 +193,9 @@ const SCOPED_FIELDS = {
   memoryUsed: ['chat', 'job'], turnCharts: ['chat', 'job'],
   // The tools the model loaded stay offered on the owner's next message and on Waldo's next run alike.
   promotedTools: ['chat', 'job'], noteLoaded: ['chat', 'job'],
-  // A Waldo-started run's own: the memory chat it writes, its prompt's authorship, the alarm's time, the lean view and its
-  // outcome rows. None reaches the owner's own turn.
-  memoryChat: ['job'], promptOwnText: ['job'], machineTime: ['job'], leanScheduled: ['job'], jobOutcomeRows: ['job'], waldoSent: ['job'],
+  // A Waldo-started run's own: the memory chat it writes, its prompt's authorship, the alarm's time and its outcome rows.
+  // None reaches the owner's own turn.
+  memoryChat: ['job'], promptOwnText: ['job'], machineTime: ['job'], jobOutcomeRows: ['job'],
   // MODEL_SET_WAKES: a run Waldo starts may leave itself a follow-up; the owner's own turn opens loops as the owner.
   modelSetWakes: ['job'],
   // UNDOABLE_INWARD: an undoable inward change runs without a card in the owner's turn and in a run Waldo started alike.
@@ -292,8 +288,7 @@ export const createOwnerResponder = (
   // backgroundScope: a loop run's own scope (its lease and readFacts) for the tools it calls; a turn's is privateRunScope.
   let backgroundCurrent: (() => Promise<void>) | undefined, backgroundScope: RunEffectScope | undefined, transientDecision = false;
   let backgroundSourceTaint: 'external' | null = null;
-  // A run Waldo started whose caller vouched for its prompt ('as_read'): its mark follows what it reads, while what it may do and
-  // send stays that of a run over outside content (runOrigin 'external', tools/run-authority).
+  // A run Waldo started whose caller vouched for its prompt ('as_read'): its mark follows what it reads.
   let markFollowsReads = false;
   let backgroundOwnerModel = false;
   // A reminder the owner set on their own words is firing: their ask, made earlier. Its inward, undoable writes need no card
@@ -398,7 +393,7 @@ export const createOwnerResponder = (
     // a turn that read someone else's words, from the start or in a round before the floor, keeps its retry tainted.
     const tainted = readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external';
     return floor.promise({ traceId: turn.traceId, conversationRef: turn.conversationRef, surface: turn.surface, text: renderForModel(turn.parts).text,
-      taint: tainted ? 'external' : null,
+      taint: tainted ? 'external' : null, ...(maliciousFlag ? { flagged: true as const } : {}),
       ...(turn.messageRef ? { messageRef: turn.messageRef.id } : {}), receivedAt: ownerTurnStartedAt });
   };
   // Memory checks a span against the text the model read, so it gets that text and the spans the owner did not write.
@@ -460,7 +455,6 @@ export const createOwnerResponder = (
         const effort = planning && step.model === model ? PLANNING_EFFORT : modelEffort;
         return {
           cache_key: cacheKey,
-          ...(leanRun && purpose === 'reply' ? { cache_profile: 'scheduled' as const } : {}),
           system, messages: userMessages.map(({ attachments: _names, ...message }) => message), max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(format ? { response_format: format } : {}), ...(attachments ? { attachments: [...attachments] } : {}),
@@ -494,7 +488,6 @@ export const createOwnerResponder = (
         current_bytes: utf8Bytes(userMessages.at(-1)?.content ?? ''), attachments: attachments?.length ?? 0,
         system_tokens_est: layers.system, history_tokens_est: layers.history, current_tokens_est: layers.current,
         ...(purpose === 'reply' && historyMoved !== undefined ? { history_moved: historyMoved } : {}),
-        ...(leanRun && purpose === 'reply' ? { lean_scheduled: true, recent_bytes: leanRecentBytes } : {}),
         ...(purpose === 'reply' ? { ceiling_tokens: contextBudget.ceilingTokens, over_ceiling: base + estimatedTokens(turns?.length ? utf8Bytes(JSON.stringify(turns)) : 0) > contextBudget.ceilingTokens } : {}),
         ...(typeof systemPrompt === 'string' ? {} : { system_sections: systemPrompt.sections, ...(systemPrompt.contextSections ? { context_sections: systemPrompt.contextSections } : {}) }),
       },
@@ -614,7 +607,7 @@ export const createOwnerResponder = (
   const path = new JoinedConversationPath(composer, {
     complete: async (request) => {
       await assertCurrent();
-        const trace = traceId;
+        const trace = traceId; const runFlag = { flaggedMalicious: () => maliciousFlag, flagMalicious: ({ signal }: Readonly<{ signal: string }>) => { maliciousFlag = true; log({ trace, hop: 'malicious_flag', ms: 0, ok: true, code: signal }); } };
       noteHealthWithheld(trace, request.composition);
       // Capture-mode probe turns run on the stripped handler set; delegation wraps that
       // same set so probe confinement applies to children too (children are read-only by
@@ -629,15 +622,15 @@ export const createOwnerResponder = (
       const eligibilityStarted = Date.now();
       const ranTools: string[] = [];
       // One catalogue (ADR-0089): with the loader every run is offered every tool, and a job's names only shape its direct
-      // tools and lean view. The loader's off path is the rollback, and there a job keeps its list so the function list fits.
-      const offered: readonly string[] | undefined = harnessLoader ? undefined : leanRun ? SCHEDULED_MENU : backgroundToolNames;
+      // tools. The loader's off path is the rollback, and there a job keeps its list so the function list fits.
+      const offered: readonly string[] | undefined = harnessLoader ? undefined : backgroundToolNames;
       // A run that holds any tool can get a result too long to show, which points at read_tool_output, so it holds that too.
       const pointsBack = offered === undefined || offered.length > 0;
       // What only some runs may do is refused per call at dispatch from these facts (run-authority runToolRefusal), never by
       // leaving a tool out. end_run is run control, not a capability: the owner's chat ends by its reply, so it is not shown it.
       const runTools = ownerRunFacts({ ownerTurn: activeOwnerTurn !== undefined, chat: ownerTurnActive, ownerMemoryWrites: activeOwnerTurn?.memoryWrites, jobRun: backgroundToolNames !== undefined,
         runScope: privateRunScope !== undefined, asyncTools: asyncTools(), probeSuppressesMemory: probeGuard?.suppressMemory === true });
-      const { handlers: admittedHandlers, report: eligibility } = await eligibleHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive)));
+      const { handlers: admittedHandlers, report: eligibility } = await eligibleHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || handler.name === 'flag_stranger_content' || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive)));
       await assertCurrent();
       const turnDirect: ReadonlySet<string> = new Set([...backgroundDirect, ...(privateOwner?.promotedTools?.() ?? [])]);
       if (eligibility.not_connected + eligibility.not_configured + eligibility.check_failed > 0) log({ trace, hop: 'tool_eligibility', ms: Date.now() - eligibilityStarted, ok: true, detail: `not_connected=${eligibility.not_connected} not_configured=${eligibility.not_configured} check_failed=${eligibility.check_failed}` });
@@ -652,7 +645,7 @@ export const createOwnerResponder = (
       const todayFact = () => {
         try { return privateOwner?.dayCards?.() || undefined; } catch { log({ trace, hop: 'day_cards_fact', ms: 0, ok: false, code: 'day_cards_fact_failed' }); return undefined; }
       };
-      const today = activeOwnerTurn || leanRun ? todayFact() : undefined;
+      const today = activeOwnerTurn ? todayFact() : undefined;
       // Moves with every forget this turn makes, whatever selected what it removed (a topic, ids, a span).
       let forgetEpoch = 0;
       const guardedHandlers: DispatchToolOptions<ToolDispatcherContext>['handlers'] = admittedHandlers.map(handler => {
@@ -740,7 +733,7 @@ export const createOwnerResponder = (
           budget: turnBudget,
           // The child starts with whatever outside text the parent has read by now, so its reads write nothing on that text's say,
           // and a child whose task was written after the owner's readings were shown fences its egress once it is tainted.
-          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), runTools: { ...runTools, chat: false, memoryWrites: false }, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
+          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), ...runFlag, turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), runTools: { ...runTools, chat: false, memoryWrites: false }, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
           controlRound: consumeRound,
           complete: async (content, tools, turns) => {
             await assertCurrent();
@@ -770,7 +763,7 @@ export const createOwnerResponder = (
       let turnSuffix: FrozenSuffix | undefined;
       // The turn's reads, kept only while a proposing tool can take steps behind its card.
       const turnReads: TrailRead[] | undefined = turnHandlers.some(handler => handler.takes_why) ? [] : undefined;
-      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), runTools, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
+      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), ...runFlag, turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), runTools, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
       turnLoopCtx = loopCtx;
       // The dosing fence on the streamed and final reply (dosing-fence.ts): a first dosed reply goes back with the reason, a second
       // is withheld. Amounts from the owner's own words this turn and their stored labels (read lazily) pass.
@@ -792,7 +785,7 @@ export const createOwnerResponder = (
         resultRoomBytes: () => replyBaseTokens === undefined ? undefined : Math.max(0, contextBudget.ceilingTokens - replyBaseTokens) * BYTES_PER_TOKEN_EST,
         budget: turnBudget,
         ...(offloadStore === undefined ? {} : { offload: offloadStore }),
-        maxSteps: turnRounds, ...(leanRun ? { cacheProfile: 'scheduled' as const } : {}),
+        maxSteps: turnRounds,
         ...(machine ? { yieldNow: machine.yieldNow } : {}),
         // The owner's own turn shows what kind of work a starting tool is on, where its reply streams.
         onToolStart: (tool) => { if (ownerTurnActive) activeOwnerTurn?.replyStream?.activity(toolActivity(tool)); }, onClose: (reply) => { turnAnswer.reaction = reply; },
@@ -866,18 +859,8 @@ export const createOwnerResponder = (
           };
           const raw = reuseSuffix ? undefined : await gather();
           // Everything this call shows the model crosses the forget barrier here, once.
-          // A lean scheduled run reads the owner's own exchange and what Waldo delivered to the owner instead of the replayed
-          // chain (scheduled-run.ts). The current message rides last in each so the barrier, which always keeps a view's last
-          // message, judges every row before it. Delivered messages may carry what Waldo read elsewhere, so they read as outside.
-          const lean = leanRun ? leanWindow(tree, trace, privateOwner?.waldoSent?.() ?? [], compaction.budgetTokens) : undefined;
-          const recent = lean?.exchange;
-          const sent = lean?.sent ?? [];
-          if (sent.length) (loopCtx as { carriedOutside?: boolean }).carriedOutside = true;
-          if (recent?.readOutside) (loopCtx as { carriedOutside?: boolean }).carriedOutside = true;
           const cut = applyForgetBarrier({
             history: { kind: 'messages', messages: request.messages },
-            recent: { kind: 'messages', messages: recent ? [...recent.messages, request.messages.at(-1)!] : [] },
-            sent: { kind: 'messages', messages: sent.length ? [...sent.map((message) => ({ role: 'assistant' as const, content: message.text })), request.messages.at(-1)!] : [] },
             replyQuote: { kind: 'text', origin: 'external', text: turnReplyContext },
             jobContext: { kind: 'text', origin: 'external', text: promptContext },
             orders: { kind: 'lines', origin: 'owner_record', text: standingOrders?.() ?? '' },
@@ -928,18 +911,12 @@ export const createOwnerResponder = (
           if (control.revision() !== contextSteering) throw new ClosedRunError();
           turnSuffix = built.suffix;
           const turnPrompt = built.prompt;
-          const entries = leanRun ? cut.history.slice(-1) : cut.history;
+          const entries = cut.history;
           const current = entries[entries.length - 1]!;
           const ownTail = current.content + (cut.replyQuote ? '\n\n' + cut.replyQuote : '') + (cut.jobContext ? '\n\n' + cut.jobContext : '') + added;
-          const recentRows = cut.recent.slice(0, -1);
-          const kept = new Set(cut.sent.slice(0, -1).map((message) => message.content));
-          const sentRows = sent.filter((message) => kept.has(message.text)).map((message) => ({ at: localIso(message.at, clock.timezone).slice(0, 16).replace('T', ' '), text: message.text }));
-          const recentBlock = (recentRows.length ? fenced('recent conversation with the owner, oldest first', recentExchangeText(recentRows)) : '')
-            + (sentRows.length ? fenced('messages Waldo sent the owner lately, oldest first, as delivered', sentText(sentRows)) : '');
-          leanRecentBytes = utf8Bytes(recentBlock);
           // A run Waldo started reads only the newest of the owner's conversation, so it is told where the rest is.
           const lookBack = !ownerTurnActive && turnHandlers.some((handler) => handler.name === 'search_episodes') ? `\n\n${LOOK_BACK}` : '';
-          entries[entries.length - 1] = { ...current, content: ownTail + recentBlock + lookBack + built.suffix.text };
+          entries[entries.length - 1] = { ...current, content: ownTail + lookBack + built.suffix.text };
           const browserImages = privateOwner?.skillHost?.browserAttachments?.(privateRunScope) ?? [];
           const attachments = openedFiles.with([...(pending ?? []), ...browserImages]);
           const system = { text: turnPrompt.system, sections: turnPrompt.sections, contextSections: built.suffix.sections };
@@ -994,12 +971,9 @@ export const createOwnerResponder = (
     try { return JSON.parse(raw); } catch (error) { log({ trace: traceId, hop: 'receipt_args_parse', ms: 0, ok: false, error: `${tool}: ${String(error).slice(0, 120)}` }); return undefined; }
   };
   let backgroundToolNames: readonly string[] | undefined;
-  // A Waldo-first scheduled run reading the lean view, and the bytes of the recent exchange its last call carried.
-  let leanRun = false;
   let waldoFirstRun = false;
   // A confirm_first standing order's fire: nothing that changes something runs until the owner confirms (safety.heldTool).
   let changesHeld = false;
-  let leanRecentBytes = 0;
   // Tools a job's prompt names to be offered directly under the harness loader; none for any other turn.
   let backgroundDirect: ReadonlySet<string> = NO_DIRECT;
   // The reply this turn just sent, so chooseReaction reacts to the exchange (gist of what the
@@ -1013,17 +987,18 @@ export const createOwnerResponder = (
   let turnOwnWordsOnly = false;
   // Whether the conversation the model reads before this owner message may carry someone else's words (chainCarriesOutside).
   let turnCarriedOutside = false;
-  // Whether this turn starts out having read text someone else wrote: a job over outside data, a reply to another
-  // person's message, or a quote or forward the transport marked in the owner's own message (a forwarded recording's
-  // transcript included). The owner's own voice note is not counted: it is how owners speak.
+  // Whether the model flagged stranger content in this run as malicious (flag_stranger_content); a delegated child shares it, and a retry of a flagged turn starts with it (flagCarried).
+  let maliciousFlag = false, flagCarried = false;
+  // Whether this turn starts out having read text someone else wrote: a job over outside data, a reply to another person's
+  // message, or a quote or forward in the owner's own message (their own voice note is not). It sets the mark only.
   const readOthersWords = (): boolean => backgroundSourceTaint !== null || (turnReplyContext !== '' && !turnReplyOwnAuthored)
     || (activeOwnerTurn?.parts.some((part) => part.authorship === 'quoted' || part.authorship === 'forwarded') ?? false);
-  // Set once as the turn starts, from what started it; what its tools read afterwards never changes it.
-  const runOrigin = (): RunOrigin => readOthersWords() || markFollowsReads ? 'external' : activeOwnerTurn ? 'owner' : 'waldo';
+  // What started the run, the owner's turn or Waldo; what it reads never changes it, and only a flag restricts it (run-authority).
+  const runOrigin = (): RunOrigin => activeOwnerTurn ? 'owner' : 'waldo';
   // The owner's own message that started this turn, for a tool that acts on their word: only a turn started by their message
   // alone, with no quote, forward or other person's words in it. Its ref is the surface's message id, else the host's trace.
   const ownerMessage = () => runOrigin() === 'owner' && activeOwnerTurn
-    ? { ownerMessage: { messageRef: activeOwnerTurn.messageRef?.id ?? activeOwnerTurn.traceId, receivedAt: ownerTurnStartedAt, ownWordsOnly: activeOwnerTurn.parts.length > 0 && activeOwnerTurn.parts.every((part) => part.authorship === 'owner'),
+    ? { ownerMessage: { messageRef: activeOwnerTurn.messageRef?.id ?? activeOwnerTurn.traceId, receivedAt: ownerTurnStartedAt, ownWordsOnly: !readOthersWords() && activeOwnerTurn.parts.length > 0 && activeOwnerTurn.parts.every((part) => part.authorship === 'owner'),
       words: activeOwnerTurn.parts.filter((part) => part.authorship === 'owner').map((part) => part.text).join('\n') } } : {};
   const quoteContext = async (reply: ReplyContext | undefined): Promise<string> => {
     if (!reply) return '';
@@ -1105,7 +1080,7 @@ export const createOwnerResponder = (
     ownerTurnActive = fromOwner;
     turnSanitise = { forgets: '', memo: new TurnSanitiseMemo() };
     replyBaseTokens = undefined;
-    turnToolEvents = []; turnFiles = []; turnAnswer = {};
+    turnToolEvents = []; turnFiles = []; turnAnswer = {}; maliciousFlag = flagCarried;
     usedClaims.clear();
     control.begin(fromOwner);
     try {
@@ -1114,8 +1089,8 @@ export const createOwnerResponder = (
       // A late answer to the owner's message reads the same chain the message would have, so it counts what that chain carried.
       turnCarriedOutside = (fromOwner || activeOwnerTurn !== undefined) && userEntry.parentId !== null && chainCarriesOutside(tree, userEntry.parentId, compaction);
       // A run whose mark follows its reads starts marked when what it is shown besides its caller's text may hold someone
-      // else's words: a chain that read outside content, or (lean) what Waldo delivered lately, which may carry what it read.
-      if (markFollowsReads && ((userEntry.parentId !== null && chainCarriesOutside(tree, userEntry.parentId, compaction)) || (leanRun && (privateOwner?.waldoSent?.().length ?? 0) > 0))) backgroundSourceTaint = 'external';
+      // else's words: a chain that read outside content.
+      if (markFollowsReads && userEntry.parentId !== null && chainCarriesOutside(tree, userEntry.parentId, compaction)) backgroundSourceTaint = 'external';
       // Once stored, the row is the input's record: a forget in this turn rewrites it and its witness in place, so the turn
       // publishes its reply alone, never its own copy of the input.
       const inputStored = fromOwner && context !== undefined && privateRunScope !== undefined && conversationStore?.persistOwnerInput !== undefined;
@@ -1318,7 +1293,7 @@ export const createOwnerResponder = (
         turnReplyContext = '';
         turnReplyOwnAuthored = false;
         turnOwnWordsOnly = false;
-        turnCarriedOutside = false;
+        turnCarriedOutside = false; maliciousFlag = false;
       }
     },
     async remind(id, conversationRef, note, time, surface, timing, ownerAsked) {
@@ -1379,20 +1354,18 @@ export const createOwnerResponder = (
         waldoFirstRun = waldoFirst === true;
         changesHeld = holdChanges === true;
         const jobTools = waldoFirstRun && privateOwner?.modelSetWakes && listed !== undefined && !listed.includes('open_loop') ? [...listed, 'open_loop' as const] : listed;
-        // Lean only where the caller marked the run Waldo-first and its own tools sit inside the shared menu.
-        leanRun = waldoFirst === true && privateOwner?.leanScheduled === true && fitsScheduledMenu(jobTools);
-        backgroundDirect = new Set(leanRun ? SCHEDULED_DIRECT : [...(directTools ?? []), ...LOOK_BACK_DIRECT]);
+        backgroundDirect = new Set([...(directTools ?? []), ...LOOK_BACK_DIRECT]);
         // A late answer to the owner's own message runs as that message's turn would have: its owner-only tools, memory grounded in
         // its words, the owner's say-so for inward writes. It stays a machine turn otherwise, so it is stored as Waldo's run, never
         // as a new owner message, and a provider outage defers it through its job instead of promising another retry.
         if (lateOwner) {
           activeOwnerTurn = { traceId: id, conversationRef: lateOwner.conversationRef, surface: lateOwner.surface, text: lateOwner.text,
             parts: lateOwner.text ? [{ authorship: 'owner', text: lateOwner.text }] : [], messageRef: { id: lateOwner.messageRef, conversationRef: lateOwner.conversationRef }, memoryWrites: true };
-          ownerTurnStartedAt = lateOwner.receivedAt;
+          ownerTurnStartedAt = lateOwner.receivedAt; flagCarried = lateOwner.flagged === true;
         }
         return await converse(id, conversationRef, said, time, false, surface, jobTools);
       } finally {
-        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; leanRun = false; waldoFirstRun = false; changesHeld = false; leanRecentBytes = 0; }
+        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; maliciousFlag = false; flagCarried = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; waldoFirstRun = false; changesHeld = false; }
     },
     async consolidate(trace, day, sides, policy) {
       const asOwner = await asOwnerJob(trace, job => job.consolidate(trace, day, sides, policy));

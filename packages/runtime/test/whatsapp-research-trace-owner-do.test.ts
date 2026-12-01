@@ -91,8 +91,8 @@ describe('asked on WhatsApp after reading outside text', { timeout: 30_000 }, ()
         expect(asked.status).toBe(200);
         await drainWhatsAppTurns(owner);
 
-        // 2. It started at once: no card, one private job (after outside text a web job goes to the owner's card) that remembers
-        // it was asked on WhatsApp, and the start line here.
+        // 2. It started at once: no card, one private job, marked as started after outside text, that remembers it was asked on
+        // WhatsApp, and the start line here.
         expect(ledger()).toEqual([]);
         const [job] = book.open().filter(row => row.kind === 'task');
         expect(job).toMatchObject({ profile: 'private', taint: 'external' });

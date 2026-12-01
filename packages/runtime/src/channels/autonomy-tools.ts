@@ -4,7 +4,7 @@ import {
 } from '@waldo/contracts';
 import type { SurfaceNameV1 } from '../../../contracts/src/app/surfaces';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
-import { askedBy, askedStatus, callWhy, turnReadOutside, type ApprovalDesk } from './approvals';
+import { askedBy, askedStatus, callWhy, type ApprovalDesk } from './approvals';
 import { proposalStatus } from './approval-status';
 import type { StandingGrants } from './standing-grants';
 
@@ -28,8 +28,8 @@ export const autonomyHandlers = (grants: Pick<StandingGrants, 'enabled' | 'revok
     mutates_state: true,
     proposal_only: true,
     async handle(args: ProposeStandingGrantArgs, ctx?: ToolDispatcherContext) {
-      // A grant widens what Waldo may do, so only a turn the owner started, that has read nothing from outside, may ask for one.
-      if (ctx?.runOrigin !== 'owner' || turnReadOutside(ctx)) return refused("Nothing was proposed: only the owner's own message, in a turn that has read no email or page, can ask for this. Ask the owner to tell you in a message of their own.");
+      // A grant widens what Waldo may do, so only a turn the owner started, with no stranger content flagged in it, may ask for one.
+      if (ctx?.runOrigin !== 'owner' || ctx.flaggedMalicious?.() === true) return refused("Nothing was proposed: only the owner's own message, in a turn where you have not flagged stranger content, can ask for this. Ask the owner to tell you in a message of their own.");
       if (!grants.enabled()) return refused('Nothing was proposed: Waldo cannot act on its own here yet. Tell the owner it keeps asking for each change.');
       const account = await deps.account(args.account);
       if (!account || (args.account !== undefined && account.toLowerCase() !== args.account.toLowerCase())) return refused(`Nothing was proposed: ${args.account ?? 'no Google account'} is not connected for that calendar. Ask the owner to connect it first.`);

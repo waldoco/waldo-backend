@@ -71,7 +71,7 @@ describe('the rules that pulled against each other are gone', () => {
     for (const [surface, prompt] of prompts()) {
       const on = messagingSystemPrompt(HOTEL_TURN_TOOLS, SURFACES.find((item) => item.surface === surface), { toolSearch: true });
       expect(bytes(on) - bytes(prompt), surface).toBe(bytes(TOOL_SEARCH_LINE) + 2);
-      expect(bytes(on), surface).toBeLessThanOrEqual(16_500 + bytes(TOOL_SEARCH_LINE) + 2);
+      expect(bytes(on), surface).toBeLessThanOrEqual(16_700 + bytes(TOOL_SEARCH_LINE) + 2);
     }
     expect(bytes(TOOL_SEARCH_LINE)).toBeLessThanOrEqual(400);
   });
@@ -109,9 +109,10 @@ describe('the behavior prompt', () => {
 
   // Version 2 is the short base B10 asked for: intent and fences, judged by scenario evals rather than by its words. The budget
   // is the size of the behaviour text a turn sends (its trace's sections.behavior), with room for the surface lines and the
-  // harness catalogue: it was 27,204 bytes before B10 and is about 15,700 after.
-  it('keeps every delivered text under 16,500 bytes', () => {
-    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(16_500);
+  // harness catalogue: it was 27,204 bytes before B10 and is about 15,700 after. The stranger-content line (flag_stranger_content)
+  // added about 230 bytes.
+  it('keeps every delivered text under 16,700 bytes', () => {
+    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(16_700);
   });
 
   // The owner's ten philosophies lead every prompt, word for word, once, right after who Waldo is, so they sit in the cached head.

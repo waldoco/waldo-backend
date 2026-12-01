@@ -51,7 +51,7 @@ export type ReminderTiming = Readonly<{ due: string; now: string; timezone: stri
 // The owner's own message a job answers late (a retry after every provider failed): the run holds what that owner turn would
 // have held, the owner-only tools and memory grounded in these words, under the taint the message carried. text is empty when
 // the message held health details and was not kept.
-export type LateOwnerMessage = Readonly<{ text: string; messageRef: string; conversationRef: string; surface: string; receivedAt: number }>;
+export type LateOwnerMessage = Readonly<{ text: string; messageRef: string; conversationRef: string; surface: string; receivedAt: number; flagged?: true }>;
 // What a background job runs on (OwnerResponder.prompt's ownerModel).
 export type OwnerJobModel = boolean | 'decides' | 'plans';
 export type JobSourceTaint = 'external' | 'as_read';
@@ -71,7 +71,7 @@ export type OwnerResponder = Readonly<{
   // stays that of a run over outside content. Absent: a clean run, as before.
   // `attachments` reach the model with `said` on this turn only, as an owner turn's files do; they are never stored.
   // `waldoFirst` marks a run Waldo starts on a schedule (a day card, a check-back, a sweep, an intervention), never one that
-  // answers the owner: with WALDO_LEAN_SCHEDULED it reads the lean scheduled view instead of the chat replay.
+  // answers the owner.
   prompt(id: string, conversationRef: string, said: string, time: TurnTimer, surface?: string, toolNames?: readonly ToolName[], current?: () => Promise<void>, decision?: Readonly<{ name: string; schema: Record<string, unknown> }>, turnContext?: string, sourceTaint?: JobSourceTaint, ownerModel?: OwnerJobModel, attachments?: readonly LLMAttachment[], directTools?: readonly ToolName[], waldoFirst?: boolean, lateOwner?: LateOwnerMessage,
     // The owner set this run to change nothing until they confirm (a confirm_first standing order): every tool that changes
     // something is refused at dispatch, except the owner's own card.

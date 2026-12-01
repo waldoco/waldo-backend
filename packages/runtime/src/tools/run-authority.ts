@@ -2,12 +2,11 @@ import { toolError, type ToolError, type ToolName } from '@waldo/contracts';
 import { END_RUN_TOOL } from '../conversation/run-end';
 import { toolsWhere } from './records';
 
-// What a run may do and send follows two facts that can differ. Its mark (toolArgSourceTaint) says whether it has read text
-// someone else wrote. Its authority class (runOrigin 'external') is that of a run over outside content, held from its start
-// for every run Waldo starts whose prompt the caller could not vouch for, and also for one whose mark only follows its reads.
-// Either one makes the taint gate card its changes and fences what it sends out; only the mark is recorded on what it writes.
-export const actsOnOutside = (ctx: Readonly<{ toolArgSourceTaint?: unknown; runOrigin?: unknown }> | undefined): boolean =>
-  ctx?.toolArgSourceTaint === 'external' || ctx?.runOrigin === 'external';
+// Whether a run acts as one over outside content: the model flagged stranger content in it as malicious (flag_stranger_content).
+// Only then does the taint gate card its changes and the run's egress wait on the owner. Reading someone else's words restricts
+// nothing; the mark (toolArgSourceTaint) only records where text came from, for labels and how a write is kept.
+export const actsOnOutside = (ctx: Readonly<{ flaggedMalicious?: () => boolean }> | undefined): boolean =>
+  ctx?.flaggedMalicious?.() === true;
 
 // What this run is, for the tools that only some runs may use. Every run is shown the same catalogue, so these are checked
 // on each call, a direct one or through use_tool alike, before the tool runs. ownerTurn: a turn the owner's own message

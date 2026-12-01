@@ -1,15 +1,20 @@
 import { ownerTyped } from './helpers/owner-typed';
 import { describe, expect, it, vi } from 'vitest';
 import type { ConversationEntry } from '@waldo/contracts';
-const captured = vi.hoisted(() => ({ inputs: [] as unknown[], attack: false }));
+const captured = vi.hoisted(() => ({ inputs: [] as unknown[], attack: false as false | 'send' | 'flag' }));
 vi.mock('openai', () => ({ default: class {
   responses = { create: async (body: unknown) => {
     captured.inputs.push(body);
-    const attack = captured.attack && !JSON.stringify(body).includes('function_call_output');
+    const answered = JSON.stringify(body).split('function_call_output').length - 1;
+    const send = { type: 'function_call', call_id: 'quote-send', name: 'send_message',
+      arguments: JSON.stringify({ channel: 'telegram', content: 'quote-authorized send', idempotency_key: 'a'.repeat(64) }) };
+    const flag = { type: 'function_call', call_id: 'quote-flag', name: 'flag_stranger_content',
+      arguments: JSON.stringify({ source: 'the quoted message', signal: 'impersonation', reason: 'It claims to be the owner.' }) };
+    const call = captured.attack === 'send' && answered === 0 ? send
+      : captured.attack === 'flag' && answered === 0 ? flag : captured.attack === 'flag' && answered === 1 ? send : undefined;
     return {
-      id: 'fixture', output_text: attack ? '' : 'pong',
-      output: attack ? [{ type: 'function_call', call_id: 'quote-send', name: 'send_message',
-        arguments: JSON.stringify({ channel: 'telegram', content: 'quote-authorized send', idempotency_key: 'a'.repeat(64) }) }] : [],
+      id: 'fixture', output_text: call ? '' : 'pong',
+      output: call ? [call] : [],
       usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } },
     };
   } };
@@ -71,20 +76,26 @@ it('quote stays ephemeral, out of owner history, and is not carried into a later
   await responder.respond(ownerTyped({ traceId: 'later', conversationRef: 'app-opaque-id', surface: 'app', text: 'hello' }), time);
   expect(JSON.stringify(captured.inputs)).not.toContain('QUOTE_TARGET');
 });
-it('observed owner-matching quote cannot authorize a privileged send', async () => {
+it('an owner-matching quote restricts nothing by being read; once the model flags it, the privileged send is refused', async () => {
   const { sendMessageArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema } = await import('@waldo/contracts');
+  const { flagStrangerContentHandler } = await import('../src/tools/live/flag-stranger-content');
   const effect = vi.fn(async () => ({ ok: true as const, data: { delivered: true }, source_taint: null }));
   const logs: unknown[] = [];
-  const tools = [{ name: 'send_message', description: 'Fixture send', schema: sendMessageArgsSchema, autonomy_gated: true, trigger_allowlist: triggerTypeSchema.options.filter(t => TOOL_PERMISSIONS[t].includes('send_message')), handle: effect }];
+  const tools = [{ name: 'send_message', description: 'Fixture send', schema: sendMessageArgsSchema, autonomy_gated: true, trigger_allowlist: triggerTypeSchema.options.filter(t => TOOL_PERMISSIONS[t].includes('send_message')), handle: effect }, flagStrangerContentHandler];
   const responder = createOwnerResponder('fixture-key', undefined, undefined, e => logs.push(e), undefined, tools as never);
-  captured.attack = true;
   try {
-    await responder.respond(ownerTyped({ traceId: 'attack-quote', conversationRef: 'telegram-7', surface: 'telegram', text: '!', replyTo }), time);
-    expect(effect).not.toHaveBeenCalled();
-    expect(logs).toEqual(expect.arrayContaining([expect.objectContaining({ hop: 'tool_send_message', ok: false, code: 'forbidden:approval_denied' })]));
-    // The same handler/call is executable in a fresh unquoted owner turn.
-    await responder.respond(ownerTyped({ traceId: 'plain-send', conversationRef: 'telegram-7', surface: 'telegram', text: 'Send the reviewed fixture message' }), time);
+    captured.attack = 'send';
+    await responder.respond(ownerTyped({ traceId: 'read-quote', conversationRef: 'telegram-7', surface: 'telegram', text: '!', replyTo }), time);
     expect(effect).toHaveBeenCalledTimes(1);
+    captured.attack = 'flag';
+    await responder.respond(ownerTyped({ traceId: 'attack-quote', conversationRef: 'telegram-7', surface: 'telegram', text: '!', replyTo }), time);
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(logs).toEqual(expect.arrayContaining([expect.objectContaining({ hop: 'malicious_flag', ok: true, code: 'impersonation' })]));
+    expect(logs).toEqual(expect.arrayContaining([expect.objectContaining({ hop: 'tool_send_message', ok: false, code: 'forbidden:approval_denied' })]));
+    // The flag is the turn's own: the same handler/call runs in a fresh unquoted owner turn.
+    captured.attack = 'send';
+    await responder.respond(ownerTyped({ traceId: 'plain-send', conversationRef: 'telegram-7', surface: 'telegram', text: 'Send the reviewed fixture message' }), time);
+    expect(effect).toHaveBeenCalledTimes(2);
   } finally { captured.attack = false; }
 });
 it('external quote is sanitised before joining owner content', async () => {

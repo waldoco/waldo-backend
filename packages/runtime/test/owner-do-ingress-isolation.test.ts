@@ -3,6 +3,7 @@
 import { env } from 'cloudflare:workers';
 import { WALDO_CHAT_MODEL } from '@waldo/contracts';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
+import { skipBaselines } from './helpers/baseline-clock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INTERRUPTED_NOTICES } from '../src/prompt/fixed-lines';
 import type { OwnerDirectory, OwnerRoute } from '../src/identity/owner-directory';
@@ -194,9 +195,10 @@ it.each(['2026-10-04T12:00:00.000Z', '2026-10-04T18:29:00.000Z', '2026-10-04T18:
   // Evict the registered DO itself: recovery must not depend on its in-memory attempt set.
   await runInDurableObject(stub, async (instance, state) => {
     await state.storage.put({ telegram_subject: String(subject), do_name: route(subject).doName });
-    // Before setup, which would otherwise arm the nightly job, heartbeat, brief sweep and day cards and plan the pinned day.
+    // Before setup, which would otherwise arm the heartbeat, brief sweep and day cards and plan the pinned day. The nightly
+    // memory pass is armed whatever the owner's settings; its row is dropped with the pinned world below.
     const preferences = schedulePreferences(state.storage.sql, loopBook(state.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }));
-    for (const kind of ['nightly', 'heartbeat', 'event_briefs', 'daily_brief'] as const) preferences.set(kind, false);
+    for (const kind of ['heartbeat', 'event_briefs', 'daily_brief'] as const) preferences.set(kind, false);
     const runtime = instance as unknown as { setup(channel: string): { ready: Promise<void> }; serial(work: () => Promise<void>): Promise<void> };
     await runtime.setup('telegram').ready;
     await runtime.serial(async () => undefined);
@@ -245,9 +247,11 @@ it.each(['2026-10-04T12:00:00.000Z', '2026-10-04T18:29:00.000Z', '2026-10-04T18:
   });
   } finally { vi.useRealTimers(); }
   // Back on the real clock, nothing armed at the pinned instant may be due, or a stray alarm runs it during a later test.
-  // The one loop plans its baseline runs for the pinned day, which the real clock has long passed; they are dropped with the world.
+  // The one loop plans its baseline runs for the pinned day and the nightly memory pass is armed for the pinned night, both long
+  // passed on the real clock; they are dropped with the world.
+  const { NIGHTLY_ID } = await import('../src/channels/episodes');
   await runInDurableObject(stub, async (_instance, state) => {
-    state.storage.sql.exec("DELETE FROM schedule WHERE kind = 'loop_run' AND due_at <= ?", Date.now());
+    state.storage.sql.exec("DELETE FROM schedule WHERE (kind = 'loop_run' OR id = ?) AND due_at <= ?", NIGHTLY_ID, Date.now());
     expect(state.storage.sql.exec('SELECT id, due_at FROM schedule WHERE due_at <= ?', Date.now()).toArray()).toEqual([]);
   });
 });
@@ -376,11 +380,13 @@ it('actual eviction with a committed final reconciles delivery without a competi
   outbox.length = 0;
   try {
   await runInDurableObject(stub, async (instance, state) => {
-    // The pinned-clock cases above can leave this owner's nightly job overdue on the real clock and no day plan for the real date,
-    // so setup and alarm() start scheduled model work beside delivery. With the owner's scheduled behaviors off, any model call
-    // after eviction is a replay.
+    // The pinned-clock cases above can leave no day plan for the real date, so setup and alarm() would start scheduled model work
+    // beside delivery. With the owner's scheduled behaviors off, any model call after eviction is a replay. The nightly memory
+    // pass runs whatever the settings; those cases drop its row with their pinned world, so none is overdue here.
     const owned = preferences(state.storage.sql);
-    for (const kind of ['nightly', 'heartbeat', 'event_briefs', 'daily_brief'] as const) owned.set(kind, false);
+    for (const kind of ['heartbeat', 'event_briefs', 'daily_brief'] as const) owned.set(kind, false);
+    // So is a Brief, Check-in or Close slot that passed within the hour on the real clock: it would run beside delivery.
+    await skipBaselines(state, state.storage.kv.get<string>('timezone') ?? 'UTC');
     const { TelegramOwnerInbox } = await import('../src/channels/telegram-owner-inbox');
     const { persistInboxWake, armAlarm } = await import('../src/scheduler/alarm-slot');
     const inbox = new TelegramOwnerInbox(state.storage, persistInboxWake);
