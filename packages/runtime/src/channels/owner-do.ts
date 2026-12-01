@@ -499,10 +499,10 @@ export const consoleEntry = (entry: TurnLogEntry, phases: Map<string, Record<str
     if (phases.size > COMPOSER_TRACES_KEPT) phases.delete(phases.keys().next().value!);
     return null;
   }
+  // The run's reason stays in its outcome row and trace; the printed line carries how it ended, never the model's words.
   if (entry.hop === 'run_end') {
-    const folded = phases.get(entry.trace);
-    phases.delete(entry.trace);
-    return folded ? { ...entry, composer_phase: folded } : entry;
+    const folded = phases.get(entry.trace), { detail: _reason, ...line } = entry; phases.delete(entry.trace);
+    return folded ? { ...line, composer_phase: folded } : line;
   }
   return entry.ok ? null : entry;
 };

@@ -224,6 +224,20 @@ describe('otlpTurnExporter', () => {
     expect(hops.every((span) => span.traceId === root!.traceId && span.parentSpanId === root!.spanId)).toBe(true);
   });
 
+  it('closes a loop run\'s trace on its one_loop line, a run that said nothing included', async () => {
+    const { calls, send, spans } = capture();
+    const log = otlpTurnExporter({ endpoint: 'https://x/v1/traces', headers: {} }, context, send, () => 5_000);
+    await log({ trace: 'loop_1', hop: 'llm_reply', ms: 400, ok: true });
+    await log({ trace: 'loop_1', hop: 'run_end', ms: 0, ok: true, code: 'nothing_to_send' });
+    expect(calls).toHaveLength(0);
+    await log({ trace: 'loop_1', hop: 'one_loop', ms: 0, ok: true, code: 'silent' });
+    expect(calls).toHaveLength(1);
+    const [root, ...hops] = spans(0);
+    expect(root!.name).toBe('telegram.loop');
+    expect(hops.map((span) => span.name)).toEqual(['llm_reply', 'run_end']);
+    expect(hops.every((span) => span.parentSpanId === root!.spanId)).toBe(true);
+  });
+
   it('exports a recovered turn_aborted on its own, under the lost turn\'s trace key, with only its last persisted state', async () => {
     const { calls, send, spans } = capture();
     const log = otlpTurnExporter({ endpoint: 'https://x/v1/traces', headers: {} }, { ...context, captureText: true }, send, () => 5_000);
