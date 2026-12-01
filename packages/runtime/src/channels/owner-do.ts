@@ -37,7 +37,7 @@ import { CONSOLE_IMESSAGE_PATH, CONSOLE_PHOTON_START_PATH, iMessageConsoleAction
 import { photonStart } from './imessage/photon-routes';
 import { IMESSAGE_TURN_DEADLINE_MS, IMessageOwnerInbox, type IMessageInboxRecord } from './imessage/owner-inbox';
 import { admitIMessageHandoff, currentIMessageAuthority, drainIMessageOutbox, handOffIMessageProgress, handOffIMessageStopAnswer, iMessageOwnerContext, iMessageTapbacks, iMessageTurnParts, iMessageTurnText, noteIMessageReactionHandoff, openIMessageTurnMedia, openedForTurn, type OwnerHost } from './imessage/owner-runtime';
-import { reactToMessageHandler, type TapbackPort } from '../tools/live/react-to-message';
+import { reactToMessageHandler } from '../tools/live/react-to-message'; import { whatsAppReactions, type WhatsAppTurnReaction } from './whatsapp-reaction';
 import { PROGRESS_WRITE_MAX_MS, ProgressPacer, progressInput, type ProgressTiming } from './progress-pacer';
 import { AppSessionAuthorityError, appSessionAuthority } from '../identity/app-session-authority';
 import { APP_SESSION_FENCE_PATH, appSessionFenceSignature } from '../identity/app-session-fence';
@@ -792,7 +792,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private readonly whyHolder: WhyHolder = {};
   // The WhatsApp turn running now: the owner's message it answers (its wamid), whether that message was itself a swipe-reply,
   // and the emoji the model chose for it, which goes out after the reply.
-  private activeWhatsApp: { scope: RunEffectScope; wamid: string; admittedAt: number; threaded: boolean; reaction?: string } | null = null;
+  private activeWhatsApp: { scope: RunEffectScope; wamid: string; admittedAt: number; threaded: boolean; reaction?: WhatsAppTurnReaction } | null = null;
   private activeAbort: AbortController | undefined;
   // The chain compaction running in the serial queue, if any; an owner's new app message stops it so its turn starts now.
   private compactionAbort: AbortController | undefined;
@@ -4772,26 +4772,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // owner_message_heard; a turn whose chat offers no newer messages (ownerChat) is answered not_owner_turn.
     const secondMessageTools = secondMessageEnabled(this.env) ? [this.secondMessages.handler] : [];
     // A tapback goes only where a host sends one: iMessage, while the turn's bridge reports tapbacks verified.
-    // On WhatsApp the reaction, any one emoji, is held for the running turn and sent after its reply, on the owner's message it
-    // answers.
-    const whatsappTapbacks: TapbackPort = {
-      anyEmoji: true,
-      ready: async () => !!this.activeWhatsApp?.wamid,
-      freeze: (reaction: string, scope: RunEffectScope) => {
-        const active = this.activeWhatsApp;
-        if (!active || active.scope.runId !== scope.runId || active.scope.attempt !== scope.attempt) throw new ClosedRunError();
-        if (active.reaction && active.reaction !== reaction) return 'conflict';
-        active.reaction = reaction;
-        return 'queued';
-      },
-    };
+    // On WhatsApp the turn holds one reaction, any one emoji, on the owner's message it answers (channels/whatsapp-reaction.ts).
+    const whatsappReactions = whatsAppReactions(() => this.activeWhatsApp, (wamid, emoji) => routedCall('sendReaction', { message_id: wamid, emoji })), whatsappTapbacks = whatsappReactions.port;
     const tapbackTools = ({ imessage: () => [reactToMessageHandler(iMessageTapbacks(this.imessageHost, () => this.activeIMessage))], whatsapp: () => [reactToMessageHandler(whatsappTapbacks)] } as Partial<Record<ChannelKind, () => ReturnType<typeof reactToMessageHandler>[]>>)[channel]?.() ?? [];
     // What a surface adds around a turn's reply. WhatsApp: the owner's reactions since their last turn, each one line the turn
     // reads beside their words; the reply's quote of the owner's message where that helps (a later message of theirs came in
     // after it, or it was itself a swipe-reply) and the mark that it is the turn's own reply; and the reaction the model chose,
-    // sent after the reply.
+    // sent after the reply or in its place.
     type InboundTurn = import('./telegram-polling').TelegramInboundTurn;
-    type TurnHooks = Readonly<{ notes(turn: InboundTurn): readonly string[]; listener: Pick<import('./telegram-listener').TelegramOwnerListenerOptions, 'replyFields' | 'deliverReaction'> }>;
+    type TurnHooks = Readonly<{ notes(turn: InboundTurn): readonly string[]; listener: Pick<import('./telegram-listener').TelegramOwnerListenerOptions, 'replyFields' | 'deliverReaction' | 'answeredWith'> }>;
     const runningWhatsApp = (turn: InboundTurn) => { const active = this.activeWhatsApp; return active?.wamid && active.scope.runId === turn.runScope?.runId ? active : null; };
     const whatsappTurnHooks: TurnHooks = {
       notes: () => takeWhatsAppReactionNotes(identity, Date.now()),
@@ -4801,12 +4790,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           const quote = active && (active.threaded || identity.get<string>(WA_LAST_INBOUND_ID_KEY) !== active.wamid) ? { quote_message_id: active.wamid } : {};
           return { ...quote, turn_reply: true };
         },
-        deliverReaction: async turn => {
-          const active = runningWhatsApp(turn);
-          if (!active?.reaction) return;
-          turn.runScope?.admit();
-          await routedCall('sendReaction', { message_id: active.wamid, emoji: active.reaction });
-        },
+        deliverReaction: whatsappReactions.deliver, answeredWith: whatsappReactions.answeredWith,
       },
     };
     const turnHooks = ({ whatsapp: whatsappTurnHooks } as Partial<Record<ChannelKind, TurnHooks>>)[channel];
