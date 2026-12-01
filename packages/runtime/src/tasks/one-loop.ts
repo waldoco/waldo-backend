@@ -2,13 +2,13 @@ import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-t
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
-import { MODEL_CONTEXT_SPECS, type ModelName } from '@waldo/contracts';
+import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } from '@waldo/contracts';
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
 import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
-import { readOutcome, type RunOutcome, type Timer } from './outcome';
+import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
@@ -36,6 +36,9 @@ export type OneLoopDeps = Readonly<{
   openLoops?: () => readonly DueLoop[];
   localNow: (at: number) => string;
   notes: () => string;
+  // MEMORY_FILES: the memory files section (memory/memory-files-context), standing first in the run and in place of the notes;
+  // '' when the host put it in the cached system text; undefined while the switch is off.
+  files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
   // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
@@ -52,7 +55,8 @@ export type OneLoopDeps = Readonly<{
   spendStop?: (work: 'loop_run') => boolean;
   // One log line as each run starts: what started it (its job's kind) and what held it, if anything. A log line only.
   started?(line: LoopRunStart): void;
-  run: (trace: string, text: string, scope: RunEffectScope) => Promise<string>;
+  // The run's end_run call, or null when it closed without one.
+  run: (trace: string, text: string, scope: RunEffectScope) => Promise<EndRunArgs | null>;
   record: (row: OutcomeRow) => void;
   newId: () => string;
   runMs?: number;
@@ -83,14 +87,21 @@ export const quietEndsAt = (start: string | null, end: string | null, now: numbe
 
 const epochOf = (local: string, zone: string) => zonedMinute(local.slice(0, 10), Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)), zone);
 
-const applyTimers = async (deps: OneLoopDeps, timers: readonly Timer[] | undefined, jobId: string) => {
+const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId: string) => {
   const floor = deps.now() + MIN_TIMER_MS;
-  for (const [index, timer] of (timers ?? []).entries()) {
+  for (const [index, timer] of timers.entries()) {
     if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
     if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
     else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
   }
+};
+
+// Changes made with no card that no message has carried yet, a run fenced after making them among them: the run sees them,
+// so it does not make one again, and they ride under its next message.
+const untoldFact = (deps: OneLoopDeps): readonly string[] => {
+  const owed = deps.untold?.read() ?? [];
+  return owed.length ? [`Changes you made that the owner has not been told yet; they go under your next message:\n${owed.map(entry => `- ${entry.line}`).join('\n')}`] : [];
 };
 
 // Every key a run writes is the job's own, so a pass that dies after speaking and is claimed again sends nothing twice and
@@ -111,17 +122,25 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const got = deps.lease.acquire('wake', trace);
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
+  const files = deps.files?.();
   const base = {
     now: at, zone, localNow: deps.localNow(at), why: job.note,
-    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
+    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: await deps.told.today(zone, at),
-    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: await deps.standingFacts(), inventory: await deps.inventory(),
+    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory: await deps.inventory(),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
   let shown = page.facts, text = contextFor(shown);
   const cap = deps.model === undefined ? RUN_CONTEXT_CAP : jobPromptChars(deps.model);
   while (shown.length > 0 && !fitsPromptBudget(text, cap)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
+  let cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  // A run that reads past its page (whats_new_since) moves the cursor over what it read, when the read starts at or before
+  // where the cursor stands: a read that jumps ahead skipped facts, which stay unread. Released only with a completed run.
+  const readFacts = (from: number, through: number) => {
+    const stands = cursor === null ? 0 : Number(cursor);
+    if (Number.isSafeInteger(stands) && from <= stands && through > stands) cursor = String(through);
+  };
   const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
   // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
   // the alarm. A fenced run is placed again shortly instead.
@@ -137,20 +156,21 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     deps.record(row('failed', error instanceof Error ? error.name : null));
     throw error;
   };
-  let reply: string;
-  // A call over its model's window is tried again on half the page; the facts left out are the next run's.
+  let end: EndRunArgs | null;
+  // A call over its model's window is tried again on half the page; the facts left out, and any the failed attempt read past
+  // its page, are the next run's.
   for (;;) {
-    try { reply = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); break; }
+    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts }); break; }
     catch (error) {
       if (!(error instanceof OversizeError) || shown.length === 0) return failed(error);
       shown = shown.slice(0, Math.floor(shown.length / 2));
       text = contextFor(shown);
+      cursor = shown.at(-1)?.id ?? deps.lease.cursor();
     }
   }
-  const cursor = shown.at(-1)?.id ?? deps.lease.cursor();
   const made = deps.madeLines?.(trace) ?? [];
-  const { outcome, words } = readOutcome(reply);
-  await applyTimers(deps, outcome.timers, job.id);
+  const { outcome, words, timers } = outcomeOfEnd(end);
+  await applyTimers(deps, timers, job.id);
   let settled: OutcomeRow = row(outcome.outcome, outcome.outcome === 'silent' ? outcome.reason : outcome.outcome === 'defer' ? outcome.note : null);
   let told = false;
   let dose: DosingCheck;
@@ -182,6 +202,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   deps.jobs.complete(job.id, settled.reason ?? undefined);
   deps.lease.release(trace, cursor);
   deps.record(settled);
+  // A fact that came in while the run worked joined this run's own row, and a page the run could not show waits past its
+  // cursor: either would sit unread until some later fact, so a facts run is placed for them in the usual merge window.
+  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived();
   return settled.outcome;
 };
 

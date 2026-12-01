@@ -7,6 +7,7 @@ import { PHONE_CONTEXT_REVISION_V2 } from './contacts-location';
 import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_HEALTH_CHART_REVISION } from './core';
 import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION } from './controls';
+import { APP_DEVICE_CONTRACT_REVISION } from './device-signals';
 import { APP_ONBOARDING_MEMORY_FILES_REVISION_V1 } from './onboarding';
 import { APP_SCREENS_CONTRACT_REVISION } from './screens';
 import { appContractHeaderV1Schema } from './core';
@@ -21,6 +22,7 @@ export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
   controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
+  device: APP_DEVICE_CONTRACT_REVISION,
   phone_context: PHONE_CONTEXT_REVISION_V2,
 };
 
@@ -39,6 +41,9 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     14: 'The day\'s load as a score and today\'s hourly stress curve.',
     15: 'Hourly heart-rate bins split by workout cover, and a day load counting every observed minute.',
     16: 'The owner\'s own word in the app is a health source, app, with its own consent rows.',
+  },
+  device: {
+    1: 'The phone\'s locale beside its time zone, charging and unplugged, app opens, and the next alarm and bedtime the owner set.',
   },
   chat: {
     2: 'A running message carries its draft so far.',

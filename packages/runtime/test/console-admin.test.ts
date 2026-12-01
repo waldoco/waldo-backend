@@ -20,13 +20,15 @@ describe('console admin', () => {
     expect(html).toContain('value="i-open"');
     expect(html).not.toContain('value="i-used"');
     expect(html).toContain('value="csrf-1"');
+    expect(html).not.toContain('invite.create');
+    expect(html).not.toContain('name="value"');
   });
 
-  it('signs admin calls for the calling owner and lowercases invited addresses', async () => {
+  it('signs admin calls for the calling owner', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(json(true)).mockResolvedValueOnce(json(null));
     const auth = consoleAuth(env, fetcher as unknown as typeof fetch, now)!;
-    expect(await auth.invite('do-admin', ' New@Test.invalid ', 'ABCDEFGHJKLMNPQRSTUV')).toBe(true);
-    expect(JSON.parse(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body))).toMatchObject({ p_do_name: 'do-admin', p_email: 'new@test.invalid' });
+    expect(await auth.revokeInvite('do-admin', 'i-open')).toBe(true);
+    expect(JSON.parse(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body))).toMatchObject({ p_do_name: 'do-admin', p_invite: 'i-open' });
     expect(await auth.adminOverview('do-user')).toBeNull();
   });
 });

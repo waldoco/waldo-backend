@@ -31,6 +31,9 @@ export type AppHealthInput = Readonly<{
   // The owner object's copy of health model use (ingress/health-consent.ts), fed from this plane's consents, the only record
   // of them. Off is written before a model-use withdrawal reaches the database and must land; on is copied after, best effort.
   healthModelUse?: (on: boolean) => Promise<void>;
+  // A health source's storage consent was withdrawn: the owner object drops what it keeps under health consent (the phones'
+  // sleep plans). Best effort after the plane has withdrawn; a failure is logged as a code.
+  healthStorageWithdrawn?: () => Promise<void>;
   // A provider whose storage consent was withdrawn is disconnected (its tokens revoked) by the owner object; its sync already
   // stops on the missing consent. Best effort after the database answers: the owner can disconnect again from the app.
   providerConsentWithdrawn?: (source: string) => Promise<void>;
@@ -420,7 +423,10 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     const result = await invokeHealth(rpc, doName, operation, JSON.stringify(body.data));
     // Model use is owner-wide while consent is per source: the copy follows the whole list after any model-use change.
     const changed = healthConsentChangeV1Schema.safeParse(result);
-    if (modelUse && changed.success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    const storageWithdrawn = operation === 'consent_withdraw' && changed.success && changed.data.consent.purpose === 'storage_compute';
+    // A storage withdrawal may take model use with it in the plane, so the copy re-reads the list after either.
+    if ((modelUse || storageWithdrawn) && changed.success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    if (storageWithdrawn && input.healthStorageWithdrawn) await input.healthStorageWithdrawn().catch(() => { console.error(JSON.stringify({ event: 'health_storage_withdrawn_copy_failed' })); });
     if (operation === 'consent_withdraw' && changed.success && changed.data.consent.purpose === 'storage_compute' && isHealthProviderSourceV1(changed.data.consent.source) && input.providerConsentWithdrawn) {
       await input.providerConsentWithdrawn(changed.data.consent.source).catch(() => { console.error(JSON.stringify({ event: 'provider_disconnect_failed', source: changed.data.consent.source })); });
     }

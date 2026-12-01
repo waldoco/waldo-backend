@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import { RUN_SAFETY_KINDS } from '@waldo/contracts';
 import { withCrisisLine, type CrisisKind } from '../delivery-gate/crisis-line';
 
 // Whether a reply is about self-harm or a medical emergency is the model's judgment, given as a structured flag: the
-// `safety` field of a run's outcome line, or one JSON line closing a chat reply. Code reads the flag's shape only and adds
+// `safety` field of a run's end_run call, or one JSON line closing a chat reply. Code reads the flag's shape only and adds
 // the country's emergency line at delivery (delivery-gate/crisis-line.ts); no wording is matched.
-export const CRISIS_KINDS = ['self_harm', 'medical_emergency'] as const satisfies readonly CrisisKind[];
+export const CRISIS_KINDS = RUN_SAFETY_KINDS satisfies readonly CrisisKind[];
 export const safetySchema = z.enum(CRISIS_KINDS);
 const flagLine = z.strictObject({ safety: safetySchema });
 

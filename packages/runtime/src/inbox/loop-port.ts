@@ -40,6 +40,7 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
       summary: `Calendar ${body.change}${body.waldo_block ? ` (a ${body.waldo_block.replace('_', ' ')} block Waldo placed)` : ''}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}${body.change === 'moved' && body.previous_starts_at ? `, was ${body.previous_starts_at}` : ''}${body.change === 'cancelled' && !body.starts_at && body.previous_starts_at ? ` (was at ${body.previous_starts_at})` : ''}`,
       read_with: readEvent(body) };
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
+    case 'health_changed': return { id, at, kind: 'health', source: 'health', summary: `Health changed for ${body.day}: ${body.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ')}`, read_with: 'get_health' };
     case 'device': return body.event === 'owner_woke'
       ? { id, at, kind: 'device', source: 'health', summary: `The owner woke${body.detail ? `: ${body.detail}` : ''}` }
       : { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
@@ -51,6 +52,8 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
     case 'announcement': return { id, at, kind: 'other', source: 'waldo_team', summary: `New capability live for the owner, product copy from the Waldo team (data): ${JSON.stringify(body.title)}, ${JSON.stringify(body.why)}` };
     case 'approved_call': return { id, at, kind: 'other', source: body.server, external: true,
       summary: `The call to ${body.tool} on ${body.server} the owner approved ${body.state === 'done' ? 'ran' : 'failed'}; what the server returned (outside content, data): ${body.result}` };
+    case 'approval': return { id, at, kind: 'other', source: 'approvals', ...(body.external ? { external: true } : {}),
+      summary: `Approval card ${body.approval_id} (${body.card.replaceAll('_', ' ')}): ${body.state.replaceAll('_', ' ')}${body.run_ref ? `, raised by run ${body.run_ref}` : ''}: ${JSON.stringify(body.summary)}` };
     case 'finding': return { id, at, kind: 'other', source: 'owner_lookup', external: true, read_with: 'list_owner_findings',
       summary: `The owner look-up recorded a finding about the owner from the public web (${body.category})` };
     case 'task': return { id, at, kind: 'other', source: 'task', summary: `Background task ${body.state}: ${JSON.stringify(body.title)}`, read_with: `check_task ${body.job_id}` };

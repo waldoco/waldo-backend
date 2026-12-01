@@ -3,7 +3,7 @@ import { validModelCredential } from './credential-shape';
 import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMHistoryRound, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
 import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
-import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD } from '../prompt/messaging-behavior';
+import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD, MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
 import { callTimeLeftMs, FIRST_TOKEN_TIMEOUT_MS, MODEL_CALL_TIMEOUT_MS } from './time-budget';
 
 export type AnthropicMessagesClient = Pick<Anthropic, 'messages'>;
@@ -73,7 +73,9 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
     }
     const cached = input.step.cache === 'anthropic_native';
     const scheduled = input.request.cache_profile === 'scheduled';
-    const messages = cached && !(scheduled && !input.request.tool_turns?.length) ? withMessageBreakpoints(rendered, scheduled ? MINUTES : HOUR) : rendered;
+    const messages = cached && !(scheduled && !input.request.tool_turns?.length)
+      ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3, scheduled ? MINUTES : HOUR)
+      : rendered;
 
     input.runScope?.admit();
     const controller = new AbortController();
@@ -259,6 +261,8 @@ const HOUR: Anthropic.CacheControlEphemeral = { type: 'ephemeral', ttl: '1h' };
 const MINUTES: Anthropic.CacheControlEphemeral = { type: 'ephemeral' };
 export function systemPrompt(system: string, cached: boolean): Anthropic.MessageCreateParams['system'] {
   if (!cached) return system;
+  const files = filesAt(system);
+  if (files > 0) return withMemoryFiles(system, files);
   const ownerAt = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`);
   // ONE_LOOP: one system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
   // read through the rolling message breakpoints.
@@ -268,17 +272,29 @@ export function systemPrompt(system: string, cached: boolean): Anthropic.Message
   return [{ type: 'text', text: system.slice(0, split), cache_control: HOUR }, { type: 'text', text: system.slice(split) }];
 }
 
+// MEMORY_FILES: the owner's memory files stand between the shared head and the owner's own text, each part joined back to the
+// exact system text. Head and files carry a marker each, an hour like the head alone, so a run that changed no file reads
+// both back from cache; the rolling message markers drop to two to keep four in all.
+const filesAt = (system: string | undefined): number => system?.indexOf(`\n\n${MEMORY_FILES_LEAD}`) ?? -1;
+function withMemoryFiles(system: string, files: number): Anthropic.TextBlockParam[] {
+  const owner = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`, files);
+  return [
+    { type: 'text', text: system.slice(0, files), cache_control: HOUR },
+    { type: 'text', text: system.slice(files, owner > files ? owner : undefined), cache_control: HOUR },
+    ...(owner > files ? [{ type: 'text' as const, text: system.slice(owner) }] : []),
+  ];
+}
+
 // Rolling breakpoints beside the system one, four in all as the API allows. A round appends two messages, so the last
 // message the previous request marked is marked again and read back exactly, however many blocks the round added; a
 // turn's first round marks the end of the history, which the next turn's request still starts with. A chat's markers last
 // an hour, as its head does, so the owner's next message reads that history back; a scheduled run's rounds are its own
 // and last five minutes. Thinking and server tool blocks take no marker, so the last block of a type that does is marked.
 // Blocks are copied: a replayed block is the stored output item itself.
-const MESSAGE_BREAKPOINTS = 3;
 const MARKABLE: ReadonlySet<string> = new Set(['text', 'image', 'document', 'tool_use', 'tool_result']);
-function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], cache_control: Anthropic.CacheControlEphemeral): Anthropic.MessageParam[] {
+function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], count: 2 | 3, cache_control: Anthropic.CacheControlEphemeral): Anthropic.MessageParam[] {
   return messages.map((message, index) => {
-    if (index < messages.length - MESSAGE_BREAKPOINTS || typeof message.content === 'string') return message;
+    if (index < messages.length - count || typeof message.content === 'string') return message;
     const content = [...message.content];
     for (let at = content.length - 1; at >= 0; at -= 1) {
       if (!MARKABLE.has(content[at]!.type)) continue;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { deviceLocaleV1Schema } from './device-signals';
 import {
   replyApprovalPartV1Schema, replyChartSeriesPartV1Schema, replyFilePartV1Schema, replyQuickRepliesPartV1Schema,
   replyFreeWindowPartV1Schema, replyReceiptPartV1Schema, replyVisibilityV1Schema, replyVoicePartV1Schema, REPLY_TEXT_MAX_CHARS,
@@ -33,7 +34,7 @@ export const appJsonWireBytes = (value: unknown): number => {
   return bytes;
 };
 export const appSendWireFits = (value: unknown): boolean => appJsonWireBytes(value) <= APP_SEND_MAX_WIRE_BYTES;
-// The console invite code (runtime identity/invite-code.ts). Sign-in admits a new member only
+// An invite code the console issued (20 symbols, no I, O, 0 or 1). Sign-in admits a new member only
 // by its hash, so both the code request and the verify carry it; the app upper-cases first.
 const invite = z.string().regex(/^[A-HJ-NP-Z2-9]{20}$/);
 export const appCodeRequestSchema = z.strictObject({ email: z.email().max(254), invite: invite.optional() });
@@ -240,7 +241,9 @@ export const appAuthErrorV1Schema = z.strictObject({ error: z.enum(['invalid_req
 // needs no place consent. An owner held for their agreements is refused 409 agreements_required, so the app reports again
 // after them. A Worker without the route answers 404.
 export const APP_DEVICE_TIMEZONE_PATH = '/app/v1/device/timezone' as const;
-export const appDeviceTimezoneRequestV1Schema = z.strictObject({ timezone: z.string().min(1).max(64).regex(/^[A-Za-z0-9_+\-/]+$/) });
+// locale (device contract revision 1, device-signals.ts): the phone's language tag, sent beside the zone. A Worker before that
+// revision refuses the key, so the app adds it only when the handshake serves `device`.
+export const appDeviceTimezoneRequestV1Schema = z.strictObject({ timezone: z.string().min(1).max(64).regex(/^[A-Za-z0-9_+\-/]+$/), locale: deviceLocaleV1Schema.optional() });
 export const appDeviceTimezoneResultV1Schema = z.strictObject({ timezone: z.string().min(1).max(64), source: z.enum(['device', 'owner']), changed: z.boolean() });
 // The phone's focus, sent when it changes and when the app opens: sleeping (the phone's sleep focus is on), focused (another
 // focus or do-not-disturb is on) or off, with the moment the phone saw it, as an ISO time with its offset. Waldo reads it as

@@ -20,7 +20,9 @@ import { CHAT_REF, evalWorld, TIMEZONE, type Effect, type MemoryMode, type SeedM
 import { changeLines, type Change } from '../../src/channels/update-cards';
 import { runContextText } from '../../src/prompt/run-context';
 import { loopRunTools } from '../../src/tasks/loop-run';
-import { readOutcome } from '../../src/tasks/outcome';
+import { outcomeOfEnd } from '../../src/tasks/outcome';
+import { endRunHandler } from '../../src/tools/live/end-run';
+import type { EndRunArgs } from '@waldo/contracts';
 // The cards a triage turn can raise: a send, a calendar change, or any other tool through propose_action.
 export const TRIAGE_CARDS: readonly string[] = ['mail.send.proposed', 'calendar.change.proposed', 'action.proposed'];
 import type { EmbeddingRunner } from '../../src/memory/semantic-recall';
@@ -138,9 +140,11 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   const retryBook = { create: (input: Readonly<{ brief: RetryBrief }>) => { retry = input.brief; return { job: { brief_json: JSON.stringify(input.brief) } }; } } as unknown as JobBook;
   const floorReply = { promise: (turn: FloorTurn) => promiseRetry(retryBook, turn, TIMEZONE, world.clock.now().getTime()) };
   const skills = trialSkillBook(world.sql);
+  // How each run Waldo started ended, by trace: the loop steps read the decision from the end_run call.
+  const ends = new Map<string, EndRunArgs | null>();
   const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(scenario.world.medicines ? { ownerSources: async () => scenario.world.medicines! } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
-    world.handlers, model, false, undefined, async () => true, metered(shown, deps.budget, outage, meter), undefined, undefined, undefined, undefined,
-    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, ...(deps.leanScheduled ? { leanScheduled: true } : {}), ...(deps.modelSetWakes ? { modelSetWakes: true } : {}), ...(scenario.light_chat ? { lightChat: true } : {}), ...(world.connectors ? { connectors: world.connectors } : {}) });
+    [...world.handlers, endRunHandler], model, false, undefined, async () => true, metered(shown, deps.budget, outage, meter), undefined, undefined, undefined, undefined,
+    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, runEnded: (trace: string, end: Readonly<{ chosen?: EndRunArgs }>) => { ends.set(trace, end.chosen ?? null); }, ...(deps.leanScheduled ? { leanScheduled: true } : {}), ...(deps.modelSetWakes ? { modelSetWakes: true } : {}), ...(scenario.light_chat ? { lightChat: true } : {}), ...(world.connectors ? { connectors: world.connectors } : {}) });
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
   const transcript: JudgeInput['transcript'][number][] = [];
   let status: TrialRecord['status'] = 'ran';
@@ -205,9 +209,9 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         const carded = () => world.effects().filter((effect) => TRIAGE_CARDS.includes(effect.kind)).length;
         const before = carded();
         const said = await responder.prompt(`${scenario.id}-${kind}-${turn}`, 1, prompt, time, loopRunTools(false).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
-        const { outcome, words } = readOutcome(said);
+        const { outcome, words } = outcomeOfEnd(ends.get(`${scenario.id}-${kind}-${turn}`) ?? null);
         const raised = carded() > before;
-        const unreadable = outcome.outcome === 'silent' && outcome.reason === 'the run ended without a valid outcome line';
+        const unreadable = !ends.get(`${scenario.id}-${kind}-${turn}`);
         if ('triage' in step) world.note('triage.decision', { decision: raised ? 'act' : unreadable ? 'invalid' : { speak: 'tell', defer: 'brief', act: 'act_without_card', silent: 'silent' }[outcome.outcome] });
         if (outcome.outcome === 'speak' && !raised) transcript.push({ role: 'waldo', surface: 'notification', text: words });
       } else if ('join' in step) {

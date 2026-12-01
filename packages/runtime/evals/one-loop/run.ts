@@ -7,7 +7,8 @@
 //     `reason_must` against a silent run's reason;
 //   - the too-chatty check counts unprompted sends per day against the owner's replies that day.
 // WALDO_EVAL_ONLY=<id> runs one scenario. WALDO_EVAL_OUT=<file> also writes the JSON report. Exit 1 on any failure.
-// Limits: no tools run (facts carry their summary), so a run that would read mail or health first is graded on words only.
+// Limits: the run is offered end_run alone and no tool runs (facts carry their summary), so a run that would read mail or health
+// first is graded on words only.
 import { writeFileSync } from 'node:fs';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL } from '../../../contracts/src/model/roster';
 import { assertIndependentJudge } from '../nightly/judge';
@@ -17,8 +18,10 @@ import { runContextText } from '../../src/prompt/run-context';
 import { loopRunTools } from '../../src/tasks/loop-run';
 import { CHAT_SAFETY_INSTRUCTION } from '../../src/conversation/safety-flag';
 import type { InboxFact, ToldEntry } from '../../src/tasks/loop-ports';
-import { readOutcome } from '../../src/tasks/outcome';
-import { askJudgeModel, jsonIn } from '../nightly/anthropic';
+import { outcomeOfEnd } from '../../src/tasks/outcome';
+import { endRunHandler } from '../../src/tools/live/end-run';
+import { endRunArgsSchema, toolParameters } from '@waldo/contracts';
+import { askForToolCall, askJudgeModel, jsonIn } from '../nightly/anthropic';
 import { callBudget } from '../nightly/budget';
 import { epoch, ONE_LOOP_SCENARIOS, scenarioProblems, type Scenario } from './scenarios';
 
@@ -29,6 +32,9 @@ export const oneLoopSystemPrompt = (): string =>
   `${messagingSystemPrompt([...loopRunTools(true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], undefined, { toolSearch: 'harness', background: true })}\n\n${CHAT_SAFETY_INSTRUCTION}`;
 
 type RunResult = Readonly<{ at: string; outcome: string; words: string; failures: string[] }>;
+
+// The run's only tool, as the Messages API takes it: how a run ends.
+const END_RUN = { name: endRunHandler.name, description: endRunHandler.description, input_schema: toolParameters(endRunArgsSchema) };
 
 const judgeSystem = 'You grade one assistant message against criteria. Judge the outcome, not the wording. Answer only JSON: {"results":[{"criterion":"...","pass":true|false,"why":"..."}]}.';
 
@@ -51,10 +57,11 @@ const runScenario = async (scenario: Scenario, candidate: Parameters<typeof askJ
     const facts: InboxFact[] = run.facts.map((fact, i) => ({ id: `${run.at}:${i}`, at: epoch(fact.at, scenario.zone), kind: fact.kind, source: fact.source, summary: fact.summary, ...(fact.external ? { external: true } : {}) }));
     const text = runContextText({ now, zone: scenario.zone, localNow: run.at, why: run.why, goals: scenario.goals, notes: scenario.notes ?? '', lifeSummary: scenario.life,
       told: told.filter(entry => now - entry.at < 86_400_000), facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
-    const reply = await askJudgeModel(candidate, oneLoopSystemPrompt(), text);
+    const reply = await askForToolCall(candidate, oneLoopSystemPrompt(), text, [END_RUN], END_RUN.name);
     const failures: string[] = [];
     if (reply === null || reply === 'budget_exhausted') { results.push({ at: run.at, outcome: 'error', words: '', failures: [`model call failed (${reply ?? 'error'})`] }); continue; }
-    const { outcome, words } = readOutcome(reply);
+    const ended = endRunArgsSchema.safeParse(reply);
+    const { outcome, words } = outcomeOfEnd(ended.success ? ended.data : null);
     if (!run.outcome.includes(outcome.outcome)) failures.push(`outcome ${outcome.outcome}, expected one of ${run.outcome.join(', ')}`);
     const said = outcome.outcome === 'speak' ? words : '';
     const dose = dosingFence(said);

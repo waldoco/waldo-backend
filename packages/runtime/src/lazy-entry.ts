@@ -40,7 +40,7 @@ export const lazyWorker = (load: () => Promise<FullWorker>) => ({
     queue: async (batch: MessageBatch<unknown>, env: Env): Promise<void> => (await load()).default.queue(batch, env),
   } satisfies ExportedHandler<Env>,
   OwnerDO: lazyDurableObject(async () => (await load()).OwnerDO, { fetch: true, alarm: true, webSocketMessage: true, webSocketClose: true, taskClaim: true, taskTool: true, taskCheckpoint: true,
-    taskReport: true, taskHeartbeat: true, taskSpent: true, admitIMessageTurn: true, noteIMessageReaction: true, recordIMessageResult: true, admitAgentMail: true, admitMacDelivery: true, loopFactsArrived: true, appendFacts: true, ensureAlarm: true, appendIngress: true, setHealthModelUse: true, holdsOwner: true, providerConsentWithdrawn: true, backfillMailPage: true, backfillCalendarPage: true, answerWaiter: true, applyKnowsEdit: true }),
+    taskReport: true, taskHeartbeat: true, taskSpent: true, admitIMessageTurn: true, noteIMessageReaction: true, recordIMessageResult: true, admitAgentMail: true, admitMacDelivery: true, loopFactsArrived: true, appendFacts: true, healthStorageWithdrawn: true, ensureAlarm: true, appendIngress: true, setHealthModelUse: true, holdsOwner: true, providerConsentWithdrawn: true, backfillMailPage: true, backfillCalendarPage: true, answerWaiter: true, applyKnowsEdit: true }),
   DeviceBridgeDO: lazyDurableObject(async () => (await load()).DeviceBridgeDO, { fetch: true, alarm: true, webSocketMessage: true, webSocketClose: true,
     webSocketError: true, admitNonce: true, enqueueCommand: true, listCommands: true, revoke: true, status: true }),
   IMessageBridgeDO: lazyDurableObject(async () => (await load()).IMessageBridgeDO, { alarm: true, hostRequest: true, enqueueReply: true, tapbacksReady: true,

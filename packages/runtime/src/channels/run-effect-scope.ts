@@ -8,6 +8,9 @@ export type RunEffectScope = Readonly<{
   admit(): void;
   // Check and local publication share one host synchronization boundary.
   commit<T>(work: () => T): T;
+  // A loop run's inbox read past its page: every fact after `from` through `through` was read. The loop moves its cursor
+  // over each read that joins what it already covered; other runs have no cursor and leave this out.
+  readFacts?(from: number, through: number): void;
 }>;
 export class ClosedRunError extends Error {
   constructor() { super('run is closed or expired'); }

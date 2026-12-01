@@ -52,7 +52,7 @@ const app = (flag: string | ReturnType<typeof mailEnv>, run: (o: { read(): Call;
     let wakes = 0;
     const host: AppControlsHost = { csrf: 'c'.repeat(64), expires: Date.now() + 60_000, signedInAt: options.signedInAt ?? new Date().toISOString(), storage: state.storage, assertCurrent: async () => {},
       sessions: async () => [{ csrf: 'c'.repeat(64), expires: Date.now() + 60_000 }], view: unused, act: unused,
-      account: { owner: 'owner-app-mail', auth: null, requestUrl: 'https://app.fixture.invalid/app/v1/controls', purgeOwnerFiles: unused, eraseOwnerStorage: unused },
+      account: { owner: 'owner-app-mail', auth: null, purgeOwnerFiles: unused, eraseOwnerStorage: unused },
       phone: mailEnv('1'), whatsappUnlinked: unused,
       agentMail: { env: typeof flag === 'string' ? mailEnv(flag) : flag, kv: state.storage.kv, owner: options.owner ?? 'owner-app-mail', ownerName: () => 'Priya Sharma', wake: async () => { wakes++; } } };
     const headers = { [APP_CONTRACT_HEADER]: `controls=${options.revision ?? APP_CONTROLS_AGENT_MAIL_REVISION}` };

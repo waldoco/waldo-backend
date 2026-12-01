@@ -171,9 +171,20 @@ export const deviceContextToolDeviceSchema = z.strictObject({
     age_minutes: deviceContextAge,
   }).nullable(),
 });
+// Each phone's next alarm (ISO with its offset) and scheduled bedtime (HH:MM), as the app last sent them, newest first. Read
+// only while the owner lets Waldo use their health; shared false says the owner does not share health, not that none is set. Optional: absent
+// where the device signals are off.
+const clockTime = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
+export const deviceSleepPlanToolSchema = z.union([
+  z.strictObject({ shared: z.literal(false) }),
+  z.strictObject({ shared: z.literal(true), plans: z.array(z.strictObject({
+    next_alarm_at: z.iso.datetime({ offset: true }).nullable(), bedtime: z.strictObject({ start: clockTime, end: clockTime }).nullable(),
+    observed_at: z.iso.datetime(), age_minutes: z.int().min(0),
+  })).max(8) }),
+]);
 export const getDeviceContextResultSchema = z.discriminatedUnion('state', [
-  z.strictObject({ state: z.literal('available'), devices: z.array(deviceContextToolDeviceSchema).min(1).max(8) }),
-  z.strictObject({ state: z.literal('unavailable'), reason: z.enum(['consent_required', 'consent_withdrawn', 'not_linked', 'no_data', 'read_failed']) }),
+  z.strictObject({ state: z.literal('available'), devices: z.array(deviceContextToolDeviceSchema).min(1).max(8), sleep_plan: deviceSleepPlanToolSchema.optional() }),
+  z.strictObject({ state: z.literal('unavailable'), reason: z.enum(['consent_required', 'consent_withdrawn', 'not_linked', 'no_data', 'read_failed']), sleep_plan: deviceSleepPlanToolSchema.optional() }),
 ]);
 export type GetDeviceContextResult = z.infer<typeof getDeviceContextResultSchema>;
 

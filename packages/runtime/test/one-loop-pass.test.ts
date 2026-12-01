@@ -10,9 +10,11 @@ import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-po
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, toolNameSchema } from '@waldo/contracts';
 import { fitsPromptBudget, jobPromptChars } from '../src/prompt/fit-prompt';
 import { INBOX_PAGE, RUN_CONTEXT_CAP, quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
-import { readOutcome } from '../src/tasks/outcome';
+import { outcomeOfEnd } from '../src/tasks/outcome';
+import type { EndRunArgs } from '@waldo/contracts';
 import { OversizeError } from '../src/llm/call-ceiling';
 import { runLease } from '../src/tasks/run-lease';
+import { followsUp, nothingToSend, sends } from './helpers/run-end';
 
 const inObject = <T>(name: string, work: (sql: SqlStorage, storage: DurableObjectStorage) => Promise<T> | T) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), (_i, state) => { ensureSchema(state.storage); return work(state.storage.sql, state.storage); });
@@ -20,7 +22,7 @@ const schedulerAt = (sql: SqlStorage, storage: DurableObjectStorage, now: () => 
 const ZONE = 'Asia/Kolkata';
 const T0 = zonedMinute('2026-11-30', 7 * 60, ZONE);
 
-const harness = (sql: SqlStorage, storage: DurableObjectStorage, reply: (text: string) => string | Promise<string>, over: Partial<OneLoopDeps> = {}) => {
+const harness = (sql: SqlStorage, storage: DurableObjectStorage, reply: (text: string) => EndRunArgs | null | Promise<EndRunArgs | null>, over: Partial<OneLoopDeps> = {}) => {
   const clock = { now: T0 };
   const rows: OutcomeRow[] = [], prompts: string[] = [];
   const outbox = memoryOutbox(), inbox = memoryInbox(), told = memoryToldToday();
@@ -41,12 +43,16 @@ const harness = (sql: SqlStorage, storage: DurableObjectStorage, reply: (text: s
   return { deps, clock, rows, prompts, outbox, inbox, told, scheduler, pass };
 };
 
-describe('outcome line', () => {
-  it('reads each outcome and treats a bad line as silent, never speech', () => {
-    expect(readOutcome('Hi there\n{"outcome":"speak"}')).toEqual({ outcome: { outcome: 'speak' }, words: 'Hi there' });
-    expect(readOutcome('{"outcome":"defer","until":"2026-11-30T18:00","note":"after work"}').outcome.outcome).toBe('defer');
-    expect(readOutcome('Hello owner').outcome).toMatchObject({ outcome: 'silent' });
-    expect(readOutcome('\n{"outcome":"speak"}').outcome.outcome).toBe('silent');
+describe('the end a run chose', () => {
+  it('maps each end_run outcome, and a run with no end_run is silent, never speech', () => {
+    expect(outcomeOfEnd(sends('Hi there'))).toEqual({ outcome: { outcome: 'speak' }, words: 'Hi there', timers: [] });
+    expect(outcomeOfEnd(followsUp('after work', '2026-11-30T18:00')).outcome).toEqual({ outcome: 'defer', until: '2026-11-30T18:00', note: 'after work' });
+    expect(outcomeOfEnd(followsUp('reminder set for noon')).outcome).toEqual({ outcome: 'act' });
+    expect(outcomeOfEnd(nothingToSend('already done')).outcome).toEqual({ outcome: 'silent', reason: 'already done' });
+    expect(outcomeOfEnd(null).outcome).toMatchObject({ outcome: 'silent' });
+  });
+  it('reads a flag line written into the message as the safety field, and takes it off the words', () => {
+    expect(outcomeOfEnd(sends('I am here.\n{"safety":"self_harm"}'))).toEqual({ outcome: { outcome: 'speak', safety: 'self_harm' }, words: 'I am here.', timers: [] });
   });
 });
 
@@ -87,10 +93,95 @@ describe('loop jobs in the schedule table', () => {
   });
 });
 
+describe('facts the run did not read', () => {
+  const factsRuns = (h: ReturnType<typeof harness>) => h.deps.jobs.upcoming().filter(job => job.kind === 'facts');
+  it('a fact that arrives while a facts run works, and joins its row, gets a facts run of its own', async () => {
+    await inObject('unread-1', async (sql, storage) => {
+      let late = true;
+      const h = harness(sql, storage, async () => {
+        // As the owner object does: the fact lands and asks for a facts run, which the running row answers.
+        if (late) { late = false; h.inbox.push({ id: 'f2', at: T0, kind: 'mail', source: 'gmail', summary: 'arrived mid-run' }); await h.deps.jobs.factsArrived(); }
+        return nothingToSend();
+      });
+      h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'first' });
+      await h.deps.jobs.factsArrived();
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 5, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe('f1');
+      expect(factsRuns(h)).toHaveLength(1);
+      h.clock.now = factsRuns(h)[0]!.due_at!;
+      await h.pass();
+      expect(h.prompts.at(-1)).toContain('arrived mid-run');
+      expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+  it('a backlog past the page gets the next facts run; a run that saw everything arms none', async () => {
+    await inObject('unread-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i}` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(factsRuns(h)).toHaveLength(1);
+      h.clock.now = factsRuns(h)[0]!.due_at!;
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(`f${INBOX_PAGE + 3}`);
+      expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+});
+
+describe('one loop pass: the cursor moves to what the run read', () => {
+  // Facts are numbered as the inbox numbers them; a run that reads past its page with whats_new_since reports each read
+  // through its scope, and the cursor moves over every contiguous read that starts at or before it.
+  const factsRuns = (h: ReturnType<typeof harness>) => h.deps.jobs.upcoming().filter(job => job.kind === 'facts');
+  const backlog = (h: ReturnType<typeof harness>) => { for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: String(i), at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i}` }); };
+  const reading = (reads: readonly (readonly [number, number])[]) => ({
+    run: async (_t: string, _text: string, scope: Parameters<OneLoopDeps['run']>[2]) => { for (const [from, through] of reads) scope.readFacts?.(from, through); return nothingToSend('read it all'); },
+  });
+  it('a run that read the rest of the backlog moves the cursor to its end, and arms no facts run for facts it read', async () => {
+    await inObject('frontier-1', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), reading([[INBOX_PAGE, INBOX_PAGE + 3]]));
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(String(INBOX_PAGE + 3));
+      expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+  it('reads chained page by page move it the whole way', async () => {
+    await inObject('frontier-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), reading([[INBOX_PAGE, INBOX_PAGE + 1], [INBOX_PAGE + 1, INBOX_PAGE + 3]]));
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(String(INBOX_PAGE + 3));
+    });
+  });
+  it('a read that starts past what was shown skips facts, so the cursor stays at the page end and the rest is read again', async () => {
+    await inObject('frontier-3', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), reading([[INBOX_PAGE + 2, INBOX_PAGE + 3]]));
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(String(INBOX_PAGE));
+      expect(factsRuns(h)).toHaveLength(1);
+    });
+  });
+  it('a run that fails keeps the old cursor whatever it read', async () => {
+    await inObject('frontier-4', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), { run: async (_t, _text, scope) => { scope.readFacts?.(INBOX_PAGE, INBOX_PAGE + 3); throw new Error('synthetic failure'); } });
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass().catch(() => undefined);
+      expect(h.deps.lease.cursor()).toBeNull();
+    });
+  });
+});
+
 describe('one loop pass: a long backlog pages, never drops', () => {
   it('names a real paging tool with the cursor where the page ended', async () => {
     await inObject('page-1', async (sql, storage) => {
-      const h = harness(sql, storage, () => '{"outcome":"silent","reason":"nothing to say"}');
+      const h = harness(sql, storage, () => nothingToSend('nothing to say'));
       for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i}` });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
@@ -104,7 +195,7 @@ describe('one loop pass: a long backlog pages, never drops', () => {
   });
   it('shrinks a page over the job-prompt budget instead of letting the middle be cut', async () => {
     await inObject('page-2', async (sql, storage) => {
-      const h = harness(sql, storage, () => '{"outcome":"silent","reason":"nothing to say"}');
+      const h = harness(sql, storage, () => nothingToSend('nothing to say'));
       const wide = 'x'.repeat(Math.ceil(RUN_CONTEXT_CAP / 20));
       for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} ${wide}` });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
@@ -123,24 +214,32 @@ describe('one loop pass: a long backlog pages, never drops', () => {
 
     await inObject('page-oversize', async (sql, storage) => {
       // A call over its model's window comes back oversize: the run tries again on half the page, and the cursor moves only
-      // past what the run that answered was shown.
+      // past what the run that answered was shown. What the attempt that failed read past its page stays unread.
       const facts = (text: string) => [...text.matchAll(/mail (\d+) /g)].length;
-      const h = harness(sql, storage, (text) => { if (facts(text) > 12) throw new OversizeError(); return '{"outcome":"silent","reason":"nothing to say"}'; });
-      for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} short` });
+      const prompts: string[] = [];
+      const h = harness(sql, storage, () => nothingToSend(), {
+        run: async (_t, text, scope) => {
+          prompts.push(text);
+          if (facts(text) <= 12) return nothingToSend('nothing to say');
+          if (prompts.length === 1) scope.readFacts?.(INBOX_PAGE, INBOX_PAGE + 3);
+          throw new OversizeError();
+        },
+      });
+      for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: String(i), at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} short` });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
-      expect(h.prompts.map(facts)).toEqual([50, 25, 12]);
+      expect(prompts.map(facts)).toEqual([50, 25, 12]);
       expect(h.rows).toHaveLength(1);
       expect(h.rows[0]).toMatchObject({ outcome: 'silent', facts: 12 });
-      expect(h.deps.lease.cursor()).toBe('f12');
-      expect(h.prompts.at(-1)).toContain('cursor f12');
+      expect(h.deps.lease.cursor()).toBe('12');
+      expect(prompts.at(-1)).toContain('cursor 12');
     });
 
     await inObject('page-model', async (sql, storage) => {
       // The page is sized from the model that runs it, so a large window sees more of the same facts.
       const model = ANTHROPIC_CLAUDE_SONNET_5_5_MODEL;
       expect(jobPromptChars(model)).toBeGreaterThan(RUN_CONTEXT_CAP * 2);
-      const h = harness(sql, storage, () => '{"outcome":"silent","reason":"nothing to say"}', { model });
+      const h = harness(sql, storage, () => nothingToSend('nothing to say'), { model });
       const wide = 'x'.repeat(Math.ceil(RUN_CONTEXT_CAP / 20));
       for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} ${wide}` });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
@@ -156,7 +255,7 @@ describe('one loop pass: a long backlog pages, never drops', () => {
 describe('one loop pass', () => {
   it('runs the Brief with every new fact, speaks, and moves the cursor', async () => {
     await inObject('pass-1', async (sql, storage) => {
-      const h = harness(sql, storage, () => 'Morning. Two things today.\n{"outcome":"speak"}');
+      const h = harness(sql, storage, () => sends('Morning. Two things today.'));
       h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'Sam: offsite dates', read_with: 'read_mail' });
       h.inbox.push({ id: 'f2', at: T0, kind: 'health', source: 'health', summary: 'Last night\'s sleep landed' });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
@@ -170,9 +269,19 @@ describe('one loop pass', () => {
       expect(h.scheduler.nextWake()).toBe(zonedMinute('2026-11-30', 13 * 60, ZONE));
     });
   });
+  it('a flagged message names the country the phone\'s locale gives when the zone names none', async () => {
+    for (const [locale, india] of [['en-IN', true], [null, false]] as const) await inObject(`pass-locale-${locale}`, async (sql, storage) => {
+      const h = harness(sql, storage, () => sends('I am here.\n{"safety":"self_harm"}'), { zone: () => 'Etc/GMT-5', locale: () => locale });
+      h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'A synthetic note', read_with: 'read_mail' });
+      h.clock.now = zonedMinute('2026-11-30', 451, 'Etc/GMT-5');
+      await h.pass();
+      expect(h.outbox.sent.length).toBe(1);
+      expect(h.outbox.sent[0]!.words.includes('Tele-MANAS'), String(locale)).toBe(india);
+    });
+  });
   it('defers, sets follow-ups and skips a baseline as the model says', async () => {
     await inObject('pass-2', async (sql, storage) => {
-      const h = harness(sql, storage, () => '{"outcome":"defer","until":"2026-11-30T18:00","note":"tell them after work","timers":[{"op":"skip","id":"baseline:check_in:2026-11-30","reason":"in a workshop"},{"op":"add","at":"2026-11-30T07:31","note":"check the flight"}]}');
+      const h = harness(sql, storage, () => followsUp('tell them after work', '2026-11-30T18:00', { timers: [{ op: 'skip', id: 'baseline:check_in:2026-11-30', reason: 'in a workshop' }, { op: 'add', at: '2026-11-30T07:31', note: 'check the flight' }] }));
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       const upcoming = h.deps.jobs.upcoming();
@@ -186,7 +295,7 @@ describe('one loop pass', () => {
   it('quiet hours hold the run itself until they end, with no model run', async () => {
     await inObject('pass-3', async (sql, storage) => {
       const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
-      const h = harness(sql, storage, () => 'A thing\n{"outcome":"speak"}', { quietUntil: () => quietEnd });
+      const h = harness(sql, storage, () => sends('A thing'), { quietUntil: () => quietEnd });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(h.prompts).toHaveLength(0);
@@ -198,7 +307,7 @@ describe('one loop pass', () => {
     await inObject('pass-3b', async (sql, storage) => {
       const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
       let quiet = false;
-      const h = harness(sql, storage, () => { quiet = true; return 'A thing\n{"outcome":"speak"}'; }, { quietUntil: () => (quiet ? quietEnd : null) });
+      const h = harness(sql, storage, () => { quiet = true; return sends('A thing'); }, { quietUntil: () => (quiet ? quietEnd : null) });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(h.outbox.sent).toHaveLength(0);
@@ -207,7 +316,7 @@ describe('one loop pass', () => {
   });
   it('follow-ups off: nothing Waldo starts runs, and speech decided while they turned off stays unsent', async () => {
     await inObject('pass-3c', async (sql, storage) => {
-      const off = harness(sql, storage, () => 'x\n{"outcome":"speak"}', { consent: () => false });
+      const off = harness(sql, storage, () => sends('x'), { consent: () => false });
       off.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await off.pass();
       expect(off.prompts).toHaveLength(0);
@@ -215,7 +324,7 @@ describe('one loop pass', () => {
     });
     await inObject('pass-3d', async (sql, storage) => {
       let on = true;
-      const h = harness(sql, storage, () => { on = false; return 'x\n{"outcome":"speak"}'; }, { consent: () => on });
+      const h = harness(sql, storage, () => { on = false; return sends('x'); }, { consent: () => on });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(h.outbox.sent).toHaveLength(0);
@@ -226,7 +335,7 @@ describe('one loop pass', () => {
     await inObject('pass-start-lines', async (sql, storage) => {
       const starts: unknown[] = [];
       let quiet: number | null = null, consent = true, spent = false;
-      const h = harness(sql, storage, () => 'x\n{"outcome":"silent","reason":"nothing new"}', {
+      const h = harness(sql, storage, () => nothingToSend('nothing new'), {
         started: line => { starts.push(line); }, quietUntil: () => quiet, consent: () => consent, spendStop: () => spent,
       });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
@@ -246,7 +355,7 @@ describe('one loop pass', () => {
   });
   it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {
     await inObject('pass-brief-off', async (sql, storage) => {
-      const h = harness(sql, storage, () => 'x\n{"outcome":"silent","reason":"nothing new"}', { briefOff: () => true });
+      const h = harness(sql, storage, () => nothingToSend('nothing new'), { briefOff: () => true });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(h.prompts).toHaveLength(0);
@@ -268,9 +377,9 @@ describe('one loop pass', () => {
       expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'armed', due_at: h.clock.now + 60_000 });
     });
   });
-  it('a model reply without an outcome line sends nothing', async () => {
+  it('a run that closes without end_run sends nothing', async () => {
     await inObject('pass-5', async (sql, storage) => {
-      const h = harness(sql, storage, () => 'I think I will say hello');
+      const h = harness(sql, storage, () => null);
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(h.outbox.sent).toHaveLength(0);
@@ -297,7 +406,7 @@ describe('owner fence from ingress', () => {
 describe('safe to run twice', () => {
   it('a row fired twice sends nothing twice and sets no timer twice', async () => {
     await inObject('twice-1', async (sql, storage) => {
-      const reply = 'Morning\n{"outcome":"speak","timers":[{"op":"add","at":"2026-11-30T12:00","note":"check in on the deck"}]}';
+      const reply = sends('Morning', { timers: [{ op: 'add', at: '2026-11-30T12:00', note: 'check in on the deck' }] });
       const h = harness(sql, storage, () => reply);
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await seedLoop(h.deps);
@@ -314,7 +423,7 @@ describe('safe to run twice', () => {
   it('a run that throws is retried by the scheduler and re-armed', async () => {
     await inObject('retry-1', async (sql, storage) => {
       let fail = true;
-      const h = harness(sql, storage, () => { if (fail) throw new Error('provider down'); return 'ok\n{"outcome":"speak"}'; });
+      const h = harness(sql, storage, () => { if (fail) throw new Error('provider down'); return sends('ok'); });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(h.rows[0]!.outcome).toBe('failed');
@@ -327,16 +436,33 @@ describe('safe to run twice', () => {
       expect(h.outbox.sent).toHaveLength(1);
     });
   });
+  it('a run fenced after a change sees that change when it runs again, so it does not make it twice', async () => {
+    await inObject('untold-rerun', async (sql, storage) => {
+      const kept: { seq: number; line: string }[] = [];
+      const untold = { read: () => kept, add: (lines: readonly string[]) => { for (const line of lines) kept.push({ seq: kept.length + 1, line }); }, settle: (through: number) => { kept.splice(0, kept.filter(k => k.seq <= through).length); } };
+      let attempt = 0;
+      const h = harness(sql, storage, () => { attempt += 1; if (attempt === 1) throw new ClosedRunError(); return sends('Deck reminder is set.'); },
+        { madeLines: () => (attempt === 1 ? ['Reminder set for 2026-11-30 11:30: "Send the deck" (you can cancel it)'] : []), untold });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.rows[0]!.outcome).toBe('fenced');
+      h.clock.now += 60_000;
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Reminder set for 2026-11-30 11:30: "Send the deck"');
+      expect(h.prompts[0]).not.toContain('Send the deck');
+    });
+  });
   it('changes made with no card are told: carried into the next message, or kept when the run says nothing', async () => {
     await inObject('untold-1', async (sql, storage) => {
       const kept: { seq: number; line: string }[] = [];
       const untold = { read: () => kept, add: (lines: readonly string[]) => { for (const line of lines) kept.push({ seq: kept.length + 1, line }); }, settle: (through: number) => { kept.splice(0, kept.filter(k => k.seq <= through).length); } };
-      let reply = '{"outcome":"silent","reason":"nothing worth saying"}';
+      let reply = nothingToSend('nothing worth saying');
       const h = harness(sql, storage, () => reply, { madeLines: () => ['Moved the gym block to 18:00'], untold });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(kept.map(k => k.line)).toEqual(['Moved the gym block to 18:00']);
-      reply = 'Heads up\n{"outcome":"speak"}';
+      reply = sends('Heads up');
       h.clock.now = zonedMinute('2026-11-30', 13 * 60 + 1, ZONE);
       await h.pass({ ...h.deps, madeLines: () => [] });
       expect(h.outbox.sent.at(-1)!.words).toContain('Moved the gym block to 18:00');

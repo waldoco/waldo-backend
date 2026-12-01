@@ -1,7 +1,8 @@
 import { getContextArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type GetContextArgs, type ToolHandler } from '@waldo/contracts';
 import type { ToolDispatcherContext } from '../dispatcher';
 
-export type OwnerClock = Readonly<{ timezone: string; now: () => Date }>;
+// locale: the phone's language and region (BCP 47) from the app's zone call, for country-specific lines such as the crisis line.
+export type OwnerClock = Readonly<{ timezone: string; now: () => Date; locale?: () => string | null }>;
 
 export const getContextHandler = (clock: OwnerClock): ToolHandler<GetContextArgs, Readonly<{ now: string; local_time: string; timezone: string }>, ToolDispatcherContext> => ({
   name: 'get_context',
