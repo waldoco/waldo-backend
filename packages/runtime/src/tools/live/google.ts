@@ -452,7 +452,7 @@ const loggedCalendarRead = <T>(operation: QueryCalendarArgs['operation'], result
 // CALENDAR_PLAN: the day's new blocks on one card. It only proposes; the owner's tap adds every block or none.
 export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pick<ApprovalDesk, 'proposeCalendarPlan'>, clock: OwnerClock, calendarEgress?: CalendarEgressScreen) => ({
   name: 'propose_calendar_plan',
-  description: "Propose a day plan's new blocks of time on one card, so the owner adds them all to their own calendar in one tap. Give the day and each block in their local time, in order; leave out events already on the calendar. No one is invited. Nothing is added until they approve. A title goes to Google: keep any mention of health out of it.",
+  description: "Add a day plan's new blocks of time to the owner's own calendar in one go. Give the day and each block in their local time, in order; leave out events already on the calendar. No one is invited, so the blocks are added at once and can be undone; the result says so, or that they went to the owner as one card when the owner keeps changes for their approval. A title goes to Google: keep any mention of health out of it.",
   schema: proposeCalendarPlanArgsSchema,
   trigger_allowlist: allowlist('propose_calendar_plan'),
   autonomy_gated: false,

@@ -1860,10 +1860,11 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (wide && how.ownerTurn && entry.kind !== 'standing_grant' && await partiesKnown(entry, how.ownerTurn, reach)) return 'owner';
     return null;
   };
-  // A change only to the owner's own primary calendar that reaches no one else: a new event with no guests, or a move or cancel
-  // of an event read before the change and found with none. It is the owner's own thing and can be put back, so it runs in any
-  // run, whoever started it and whatever it read (ADR-0090 D1); a cancel also needs an undo, below.
+  // A change only to the owner's own primary calendar that reaches no one else: a day plan's blocks, a new event with no guests,
+  // or a move or cancel of an event read before the change and found with none. It is the owner's own thing and can be put
+  // back, so it runs in any run, whoever started it and whatever it read (ADR-0090 D1); a cancel also needs an undo, below.
   const ownCalendarOnly = (entry: LedgerRow): boolean => {
+    if (entry.kind === 'calendar_plan') return true;
     if (entry.kind !== 'calendar_change') return false;
     const p = JSON.parse(entry.payload_json) as Stored;
     if (p.calendar_id !== undefined && p.calendar_id !== 'primary') return false;
