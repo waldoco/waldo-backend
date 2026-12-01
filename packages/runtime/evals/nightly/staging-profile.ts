@@ -52,7 +52,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
 
   WALDO_STREAM_REPLIES: gap('the trial calls respond directly and shows no streamed draft; streaming changes delivery, not the words [inference]'),
   WALDO_DAY_STATE: gap('the day-card gate it holds is not run in a trial'),
-  PROACTIVE_OVER_TELEGRAM: gap('where unasked messages go for an owner still linked on Telegram; no trial runs an unasked message or a Telegram owner'),
   PROACTIVE_BOTH_DEFAULT: gap('where unasked messages go for an owner with WhatsApp bound; no trial runs an unasked message'),
   EVENT_PUSH: inert('the app push raised after an event notice reaches the app chat; no model turn runs for it'),
   WHATSAPP_DAILY_KNOCK: inert('how often a closed WhatsApp window is knocked on; no model turn runs for it'),

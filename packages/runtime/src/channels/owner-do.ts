@@ -894,21 +894,18 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const bound: Readonly<Record<ProactiveTarget, boolean>> = { app: this.appBound(), whatsapp: this.whatsappBound(), imessage: this.imessageBound() };
     if (this.env.TELEGRAM_BOT_TOKEN && kv.get<boolean>('telegram_unlinked') !== true
       && resolveOwnerTelegramId(kv.get<string>('telegram_subject'), this.env, consoleAuth(this.env) !== null) > 0
-      && !(this.proactiveOverTelegram() && (bound.app || bound.whatsapp))) return 'telegram';
+      && !(this.surfaceRouting() && (bound.app || bound.whatsapp))) return 'telegram';
     return wantedTargets(proactiveSurface(kv, proactiveBothDefault(this.env))).find(target => bound[target])
       ?? (bound.app ? 'app' : bound.whatsapp ? 'whatsapp' : bound.imessage ? 'imessage' : 'app');
   }
   private surfaceRouting(): boolean { return this.env.OWNER_SURFACE_DEFAULT === '1'; }
-  // Waldo's own sends follow the owner's choice among the app and WhatsApp even while Telegram is linked; Telegram keeps
-  // them while neither is bound. iMessage takes no notice outside a turn, so it never displaces Telegram here.
-  // It needs OWNER_SURFACE_DEFAULT too: ownerSurface() answers Telegram without it, and once the owner's timezone is confirmed
-  // the alarm pass routes the day where ownerSurface() sends event notices.
-  private proactiveOverTelegram(): boolean { return this.surfaceRouting() && this.env.PROACTIVE_OVER_TELEGRAM === '1'; }
-  // An app owner's scheduled work waits for a time zone they confirmed. With PROACTIVE_OVER_TELEGRAM on, a Telegram-linked
-  // owner's zone counts too: their work already ran on it there, and moving it off Telegram must not hold it.
+  // With surface routing, Waldo's own sends follow the owner's choice among the app and WhatsApp even while Telegram is linked;
+  // Telegram keeps them while neither is bound. iMessage takes no notice outside a turn, so it never displaces Telegram here.
+  // An app owner's scheduled work waits for a time zone they confirmed. With surface routing a Telegram-linked owner's zone
+  // counts too: their work already ran on it there, and moving it off Telegram must not hold it.
   private zoneSettled(): boolean {
     const kv = this.ctx.storage.kv;
-    return kv.get<boolean>('timezone_confirmed') === true || (this.proactiveOverTelegram() && telegramLinked(kv));
+    return kv.get<boolean>('timezone_confirmed') === true || (this.surfaceRouting() && telegramLinked(kv));
   }
   // REENGAGE_PROACTIVE: a copy of an app message that WhatsApp's closed window keeps raises a push, unless an app push already
   // reached the owner in this closed window (the Brief's own push, or this push for an earlier copy). The sender holds quiet hours, and a push that reached no device leaves the next copy to try.
@@ -1916,15 +1913,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       doName: this.ctx.storage.kv.get<string>('do_name') ?? '', ...(kind ? { copyOf: kind } : {}) };
     return whatsapp.finalOutbox.enqueue(copy, { supersedes: copySupersedes(copy, whatsapp.finalOutbox.records()) });
   }
-  // Settles each record and, once a follow-up (a loop's check-back or a mail follow-up, and under PROACTIVE_OVER_TELEGRAM a
-  // record marked copied) has reached the app, queues a copy for each surface the owner chose under the record's own id, so
+  // Settles each record and, once a follow-up (a loop's check-back or a mail follow-up, and with surface routing a record
+  // marked copied) has reached the app, queues a copy for each surface the owner chose under the record's own id, so
   // settling it again queues nothing new. Pause notices stay in the app: a chat copy could arrive after their moment.
   private copiedFollowups(settle: (record: FinalRecord) => Promise<void>, copies: readonly ProactiveTarget[]): (record: FinalRecord) => Promise<void> {
     const app = this.setup('app');
     return async record => {
       await settle(record);
       // An in-place revision is an edit of a card WhatsApp does not have: copied, it would be a message the limits never counted.
-      if (record.inPlace || record.status !== 'delivered' || !((record.copied && this.proactiveOverTelegram()) || loopRecord(record) || record.mailFollowup || record.update || record.id.startsWith(MAC_FOLLOWUP_RECORD_PREFIX) || record.id.startsWith(LOOKUP_RECORD_PREFIX)) || record.payload.chat_id !== app.owner) return;
+      if (record.inPlace || record.status !== 'delivered' || !((record.copied && this.surfaceRouting()) || loopRecord(record) || record.mailFollowup || record.update || record.id.startsWith(MAC_FOLLOWUP_RECORD_PREFIX) || record.id.startsWith(LOOKUP_RECORD_PREFIX)) || record.payload.chat_id !== app.owner) return;
       for (const target of copies) {
         const copy = this.copyQueues[target];
         try { await copy?.queue(`${copy.prefix}${record.id}`, record.payload.fallback_text ?? record.payload.text, copyOf(record)); }
@@ -3761,7 +3758,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           && this.env.OWNER_DO && this.env.OWNER_DO.idFromName(doName).toString() === this.ctx.id.toString();
         if (this.whatsappBound()) rememberWhatsAppSubject(this.ctx.storage.kv, this.ctx.storage.kv.get<string>('whatsapp_subject')!);
         // Telegram runs the pass ahead of every other surface unless the owner's choice is asked first (zoneSettled).
-        const telegramFirst = telegramBound && !(this.proactiveOverTelegram() && this.zoneSettled());
+        const telegramFirst = telegramBound && !(this.surfaceRouting() && this.zoneSettled());
         const appOwner = telegramFirst ? null : await this.appOwnerLookup();
         // A directory that cannot say whether WhatsApp is still bound holds the pass, as an outage of the app lookup does.
         const targets = appOwner?.kind === 'admitted' ? await this.proactiveTargets(auth) : null;
@@ -3813,8 +3810,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // Messages still waiting for a WhatsApp number that no longer takes proactive work go to the app; they are due now.
       const leftForWhatsApp = whatsappTarget === null ? null : this.leftForWhatsApp(whatsappTarget);
       if (leftForWhatsApp) await finalOutbox.wake(waldoFirstWaitingFor(leftForWhatsApp));
-      // Waldo's own messages and notices left queued for Telegram once PROACTIVE_OVER_TELEGRAM decided go to the app, now.
-      const leftForTelegram = telegramAlongside && this.proactiveOverTelegram() && this.appBound() ? new Set([this.ctx.storage.kv.get<string>('telegram_subject')!]) : null;
+      // Waldo's own messages and notices left queued for Telegram before surface routing took them go to the app, now.
+      const leftForTelegram = telegramAlongside && this.surfaceRouting() && this.appBound() ? new Set([this.ctx.storage.kv.get<string>('telegram_subject')!]) : null;
       if (leftForTelegram) await finalOutbox.wake(waldoFirstWaitingFor(leftForTelegram, true));
       await lane('mac', () => this.drainMacDeliveries(appWithTelegramCopy ? 'app' : channel));
       await lane('mail', () => this.drainAgentMail());
@@ -4868,9 +4865,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         if (!transition.send) return;
         // A new ticket revokes the owner's open ones, so where no button can carry it (a surface that declares connect
         // guidance) nothing is minted.
-        // Nor once PROACTIVE_OVER_TELEGRAM takes a Telegram-linked owner's notices to the app the directory admits them on: the
+        // Nor once surface routing takes a Telegram-linked owner's notices to the app the directory admits them on: the
         // notice is Waldo's own. Otherwise the button stays where it was.
-        if (connectGuidance[channel] !== undefined || (this.proactiveOverTelegram() && this.appBound() && (await this.appOwnerLookup()).kind === 'admitted')) { this.ctx.waitUntil(this.serial(() => queueReauthNotice(id))); return; }
+        if (connectGuidance[channel] !== undefined || (this.surfaceRouting() && this.appBound() && (await this.appOwnerLookup()).kind === 'admitted')) { this.ctx.waitUntil(this.serial(() => queueReauthNotice(id))); return; }
         const account = (await accounts()).find((known) => known.id === id);
         const url = await google.connectUrl('calendar');
         const sent = url !== null && (await deliverConnectLink(url, 'reconnect', account?.email));
