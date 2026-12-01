@@ -1,4 +1,4 @@
-<!-- MIRRORED FROM waldo-brain/.claude/rules/security-checklist.md @ 0688c22f440a -->
+<!-- MIRRORED FROM waldo-brain/.claude/rules/security-checklist.md @ ede8b92cb3fc (Pin4sf/waldo-brain#72) -->
 <!-- Do not edit locally. Edit canonical in waldo-brain, then resync. -->
 <!-- Sync ritual: see waldo-brain/.claude/rules/MIRROR-SYNC.md -->
 
@@ -57,7 +57,7 @@ Apply when the described pattern is present in the change:
 | **Shell scripts** | **[MUST]** `set -euo pipefail`. Quote variables. `mktemp` + cleanup trap. **[REDLINE]** `eval` with user input; `curl ... \| bash`; secrets in CLI args. |
 | **Frontend code (waldo-app)** | **[REDLINE]** `dangerouslySetInnerHTML` / `v-html` / `innerHTML` with user-controlled data. **[MUST]** No tokens/secrets in `AsyncStorage` / `MMKV` / plain SQLite — SQLCipher only for health data. **[MUST]** Validate redirect targets against allowlist (prevent open redirects). **[MUST]** Sanitise rich text with a vetted library before rendering. **[SHOULD]** No source maps in production. **[SHOULD]** No PII, internal IDs, or debug data in client state/URLs. **[SHOULD]** `rel="noopener noreferrer"` on external links with `target="_blank"`. |
 | **IaC (Terraform/Cloudflare config)** | **[MUST]** No public buckets. Encrypt at rest. Least-privilege IAM (no `Action:"*"`). **[SHOULD]** Minimise `0.0.0.0/0` ingress. |
-| **AI/LLM code** | **[MUST]** No raw user input in system/privileged prompts — clear delimiters between instructions and user content. **[MUST]** Mask PII/secrets/health-values before sending to any LLM (Scribe sanitiser — ADR-0024). **[MUST]** Sanitise model output before rendering in UI (XSS risk). **[MUST]** Do not use LLM output for auth/authz decisions. **[MUST]** Do not send customer data to external LLMs without explicit consent + DPA. **[REDLINE]** Passing LLM output directly to `eval`, SQL, shell commands, or `innerHTML` — leads to code injection / command injection / SQLi / XSS. **[SHOULD]** Validate/filter model outputs before downstream use. **[SHOULD]** Log categories of data sent to LLMs (not raw content). **[SHOULD]** Rate-limit LLM API calls to prevent abuse + cost overrun. |
+| **AI/LLM code** | **[MUST]** No raw user input in system/privileged prompts — clear delimiters between instructions and user content. **[MUST]** Never send secrets or credentials to any LLM. The owner's own data, health included, reaches the model in full within the owner's authorization and health-processing consent; do not mask, blank, drop or cut it (owner rulings, 29 Nov and 1 Dec 2026; each repo's CLAUDE.md holds the closed list of fences). Fences are that closed list only; a review may flag a risk but does not add a fence. **[MUST]** Sanitise model output before rendering in UI (XSS risk). **[MUST]** Do not use LLM output for auth/authz decisions. **[MUST]** Do not send customer data to external LLMs without explicit consent + DPA. **[REDLINE]** Passing LLM output directly to `eval`, SQL, shell commands, or `innerHTML` — leads to code injection / command injection / SQLi / XSS. **[SHOULD]** Validate/filter model outputs before downstream use. **[SHOULD]** Log categories of data sent to LLMs (not raw content). **[SHOULD]** Rate-limit LLM API calls to prevent abuse + cost overrun. |
 | **Agent tools / MCP tools** | **[MUST]** Tool inputs validated with schemas and least privilege. **[MUST]** Search/read before create/update/delete to prevent duplicates or wrong target mutation. **[MUST]** Present pagination/count context for search results. **[SHOULD]** Prefer OAuth/short-lived tokens over long-lived API keys. **[SHOULD]** Feature-flag high-risk tools (write, query, delete, execute). |
 | **Shared contracts** | **[MUST]** No removed, renamed, or retyped exported schema/API/event/tool fields without migration plan, downstream validation, and rollback. **[MUST]** New fields are backwards-compatible with defaults or optional handling. |
 | **Docker / containers** | **[MUST]** Non-root user. Pin base image versions. **[REDLINE]** Secrets in build layers; `privileged: true`. |
@@ -83,7 +83,7 @@ High-value conformance candidates:
 - Secret scanning and credentials-in-logs scanning.
 - Unpinned external GitHub Actions.
 - Missing auth/rate-limit/input validation on new endpoints.
-- Raw health values in logs, traces, eval fixtures, prompts, or client storage.
+- Raw health values in logs, metric labels, eval fixtures or plain client storage (staging traces for opted-in testers are allowed by owner ruling; production traces carry no text).
 - Contract drift in `@pin4sf/waldo-types` schemas and agent tool outputs.
 - High-cardinality metric labels.
 - Swallowed exceptions and client-visible internal errors.
@@ -130,12 +130,11 @@ Fix: [concrete fix — implement immediately for CRITICAL/HIGH]
 
 Waldo handles GDPR Art-9 special-category health data. The data plane has stricter rules than typical applications:
 
-- **Health values** (HRV, HR, SpO2, sleep duration, weight, blood pressure, calorie burn, etc.) **MUST NEVER** appear in:
-  - `agent_logs`, DO SQLite tables, R2 archive
-  - LLM prompts (Scribe sanitiser ADR-0024 enforces 5 checks at runtime)
-  - Application logs, OTel spans, Sentry breadcrumbs
-  - Trace evaluations, eval fixtures (use synthetic values)
-- **Raw health values** live ONLY in Supabase Postgres with RLS `auth.uid() = user_id` on every row.
+- **Health values** (HRV, HR, SpO2, sleep duration, weight, blood pressure, calorie burn, etc.):
+  - **MAY** reach the model and the owner's own channels end to end, and stay in conversation context and in memory files or the life model, numbers included (owner rulings, 1 Dec 2026). Synced series are read live from the health plane rather than mirrored.
+  - **MUST NEVER** appear in `agent_logs`, application logs, metric labels, Sentry breadcrumbs, R2 archive, or eval fixtures (use synthetic values); production traces carry no text.
+  - **MUST NEVER** go to another person unless the owner asks to share that item (a send to anyone else needs the owner's card).
+- **Synced health readings** have their system of record in Supabase Postgres with RLS `auth.uid() = user_id` on every row.
 - **Storage on the device** (waldo-app) **MUST** use SQLCipher for health values — never `AsyncStorage`, never `MMKV`, never plain SQLite.
 - **OAuth tokens** for health providers (WHOOP, Oura, Google, Apple) **MUST** be stored in Supabase Vault — never in env vars, never in code, never logged.
 - **The service-role key** is used ONLY by `build-intelligence` and audit-write code paths. **MUST NEVER** leave that boundary.
@@ -153,7 +152,7 @@ Every new endpoint **MUST** have before merging:
 - [ ] Input validation (schema, allowlists, length limits — Zod for TS code)
 - [ ] Rate limiting (keyed by user/IP as appropriate; return 429 + `Retry-After`)
 - [ ] Error responses that don't leak internals
-- [ ] Health-value scrubbing if response could carry physiological data
+- [ ] Health values only to the owner they belong to (owner-scoped auth), never to another user
 
 ---
 
