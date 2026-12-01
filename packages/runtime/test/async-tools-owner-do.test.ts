@@ -122,6 +122,13 @@ const worker = (host: Host, ticket: TaskTicket, access: Parameters<typeof taskMo
 const attemptOf = (state: DurableObjectState, id: string) => jobBook(state.storage.sql, { now: Date.now, newId: () => 'unused', newToken: () => crypto.randomUUID() }).startAttempt(id)!;
 // The long tools these owners register (read_drive needs DRIVE_READS, delegate_task its own switch).
 const LONG_HELD = ['browse_page', 'browse_act'];
+// What the owner's first call is shown: its function list, and the harness loader's catalogue, which lists each group's tool
+// names then the group's description (which may name a tool held elsewhere).
+const shown = () => {
+  const system = seen.state.ownerSystem[0]!;
+  const catalogue = system.slice(system.indexOf('Tool catalogue:')).split('\n').slice(1).filter(line => line.startsWith('- ')).map(line => line.split('. ')[0]!);
+  return [...seen.state.ownerTools[0]!, ...catalogue].join('\n');
+};
 // The owner path here runs on OpenAI.
 const { chat: CHAT_MODEL } = OWNER_MODELS[OPENAI_PROVIDER];
 
@@ -129,10 +136,9 @@ it('with WALDO_ASYNC_TOOLS on, the owner turn starts long work as a task and ans
   await withOwner({ WALDO_ASYNC_TOOLS: '1' }, async (owner, state, name) => {
     await send(owner, name, 'async-a-0001', 'Find me three hotels near the venue with prices');
     await completed(owner, name, 'async-a-0001');
-    // The owner's turn offered start_task and, as every run is, the long tools, which a call refuses to the task path; the model
-    // chose to start the work.
-    expect(seen.state.ownerTools[0]).toContain('start_task');
-    for (const tool of LONG_HELD) expect(seen.state.ownerTools[0]).toContain(tool);
+    // The owner's turn is shown start_task and, as every run is, the long tools (in its function list or the catalogue), which a
+    // call refuses to the task path; the model chose to start the work.
+    for (const tool of ['start_task', ...LONG_HELD]) expect(shown()).toContain(tool);
     const [job] = jobs(state.storage.sql);
     expect(job).toMatchObject({ kind: 'task', profile: 'reader', status: 'queued', surface: 'app' });
     // The reply says what was started, by the task's title.
@@ -188,12 +194,8 @@ it('with the harness tool loader, the owner turn is shown the long tools, in its
   await withOwner({ WALDO_ASYNC_TOOLS: '1', WALDO_TOOL_LOADER: 'harness' }, async (owner, _state, name) => {
     await send(owner, name, 'loader-a-0001', 'What time is it?');
     await completed(owner, name, 'loader-a-0001');
-    const system = seen.state.ownerSystem[0]!;
-    // The catalogue lists each group's tool names, then the group's description, which may name a tool held elsewhere.
-    const catalogue = system.slice(system.indexOf('Tool catalogue:')).split('\n').slice(1).filter(line => line.startsWith('- ')).map(line => line.split('. ')[0]!);
-    expect(catalogue.join('\n')).toContain('start_task');
-    for (const tool of LONG_HELD) expect([...seen.state.ownerTools[0]!, ...catalogue].join('\n')).toContain(tool);
-    expect(system).toContain('Background work');
+    for (const tool of ['start_task', ...LONG_HELD]) expect(shown()).toContain(tool);
+    expect(seen.state.ownerSystem[0]).toContain('Background work');
   });
 }, 60_000);
 

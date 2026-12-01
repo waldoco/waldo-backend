@@ -19,13 +19,16 @@ import { MAIL_ONLY_GOOGLE } from './helpers/google-grant';
 import { sends } from './helpers/run-end';
 
 const CARD_TEXT = 'Your morning is clear until noon.';
-const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[], reply: '', end: null as null | string }));
+const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[], reply: '', end: null as null | string, call: null as null | Readonly<{ name: string; arguments: string }> }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     model.calls += 1;
     model.requests.push(JSON.stringify(request.request));
     // A loop run ends with the scripted end_run call.
+    // A loop run may make one scripted call first, then end.
+    const first = model.call !== null && JSON.stringify(request.request).includes('This run:') ? model.call : null;
+    if (first) { model.call = null; return { ok: true as const, data: { model: request.request.model, text: '', tool_calls: [{ call_id: 'scripted', ...first }], input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } }; }
     const ends = model.end !== null && JSON.stringify(request.request).includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
     return { ok: true as const, data: { model: request.request.model, text: ends ? '' : model.reply || CARD_TEXT, ...(ends ? { tool_calls: [{ call_id: 'end', name: 'end_run', arguments: model.end! }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
@@ -40,7 +43,7 @@ const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', S
 const wire = { saved: [] as string[], telegramSent: 0, other: [] as string[], healthLogs: [] as unknown[] };
 
 beforeEach(() => {
-  model.calls = 0; model.requests = []; model.reply = ''; model.end = null; wire.saved = []; wire.telegramSent = 0; wire.other = []; wire.healthLogs = [];
+  model.calls = 0; model.requests = []; model.reply = ''; model.end = null; model.call = null; wire.saved = []; wire.telegramSent = 0; wire.other = []; wire.healthLogs = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
@@ -180,17 +183,20 @@ describe('proactive work for an owner who only uses the app', () => {
     return [...kv, ...tables.flatMap(table => state.storage.sql.exec(`SELECT * FROM "${table}"`).toArray().map(row => JSON.stringify(row)))].join('\n');
   };
 
-  // A run Waldo starts is a machine turn: it raises an action through propose_action, never the owner's own raise_approval.
-  it('a loop run is a machine turn: it is never offered raise_approval', async () => {
+  // A run Waldo starts is a machine turn. It is shown the one catalogue, raise_approval with it, but undoing the owner's card is
+  // the owner's word: the call is refused at dispatch, not hidden.
+  it('a loop run is a machine turn: its undo of an owner card is refused', async () => {
     await withAppOwner('proactive-no-raise', { zone: 'UTC', confirmed: true }, async (owner, state) => {
       await owner.setup('app').ready;
       await loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now)
         .arm({ id: 'follow_up:raise:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check in on the owner\'s day.', set_by: 'model' });
       model.requests = [];
+      model.call = { name: 'raise_approval', arguments: JSON.stringify({ operation: 'undo', approval_id: 'pfixture-1' }) };
       await owner.alarm();
-      const offered = model.requests.map(request => (JSON.parse(request) as { tools?: { name?: string }[] }).tools?.map(tool => tool.name) ?? []);
-      expect(offered.some(names => names.length > 0)).toBe(true);
-      expect(offered.flat()).not.toContain('raise_approval');
+      expect(model.call).toBeNull();
+      const after = model.requests.find(request => request.includes('"call_id":"scripted"') && request.includes('raise_approval') && request.includes('"output"'));
+      expect(after).toBeDefined();
+      expect(after).toContain('was not started by one of theirs');
     });
   });
 
