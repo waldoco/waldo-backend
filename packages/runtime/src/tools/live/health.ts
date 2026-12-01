@@ -17,10 +17,7 @@ import { healthAggregateAnswerSchema, healthAggregateQuerySchema, type HealthAgg
 // asked (turn_only_output), so no value reaches the tool ledger, memory, logs or storage.
 type SignedCall = (fn: string, message: string, args: Record<string, string | number>) => Promise<unknown>;
 type ConsentRefusal = 'consent_required' | 'consent_withdrawn' | 'not_linked' | 'read_failed';
-// unmixed: set when a source keeps storage live without model use. A derived row (scores, the Form curve) does not say which
-// sources it was computed from, so while any source is in that state a derived read refuses rather than show a row that
-// may rest on it.
-type ConsentState = Readonly<{ kind: 'granted'; sources: ReadonlySet<string>; unmixed?: 'consent_withdrawn' | 'consent_required' }> | Readonly<{ kind: ConsentRefusal }>;
+type ConsentState = Readonly<{ kind: 'granted'; sources: ReadonlySet<string> }> | Readonly<{ kind: ConsentRefusal }>;
 type SeriesRange = Readonly<{ from: string; to: string; signals: readonly string[] }>;
 
 export type HealthReadBook = Readonly<{
@@ -67,14 +64,12 @@ const consentState = (raw: unknown): ConsentState => {
   }
   const sources = new Set<string>();
   let withdrawn = false;
-  let unmixed: 'consent_withdrawn' | 'consent_required' | undefined;
   for (const [source, purposes] of bySource) {
     const statuses = REQUIRED_PURPOSES.map((purpose) => purposes.get(purpose)?.status);
     if (statuses.every((status) => status === 'granted')) sources.add(source);
     else if (statuses.includes('withdrawn')) withdrawn = true;
-    if (statuses[0] === 'granted' && statuses[1] !== 'granted') unmixed = statuses[1] === 'withdrawn' || unmixed === 'consent_withdrawn' ? 'consent_withdrawn' : 'consent_required';
   }
-  if (sources.size > 0) return { kind: 'granted', sources, ...(unmixed ? { unmixed } : {}) };
+  if (sources.size > 0) return { kind: 'granted', sources };
   return { kind: withdrawn ? 'consent_withdrawn' : 'consent_required' };
 };
 
