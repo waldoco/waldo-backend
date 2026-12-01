@@ -26,6 +26,7 @@ vi.mock('../src/connectors/google', async load => {
   }) };
 });
 
+// The owner names the address: an owner-asked send goes only to a recipient the owner's own words, a past exchange or their contacts name.
 const proposeTheNote = () => {
   proof.outputs.push([{ type: 'function_call', call_id: 'note-sam', name: 'send_email', arguments: JSON.stringify(NOTE) }], []);
   proof.replies.push('', 'Here is the note to Sam for your approval.');
@@ -93,7 +94,7 @@ it('app: a turn after the owner approves an email from the app sees that the des
       const credential = (await (await app('/auth/verify', { email: EMAIL, code: '123456' })).json() as { credential: string }).credential;
 
       proposeTheNote();
-      await turn(credential, 'note-sam-client-0001', 'Draft a note to Sam saying I am ten minutes late, and send it once I approve.');
+      await turn(credential, 'note-sam-client-0001', 'Draft a note to sam@example.test saying I am ten minutes late, and send it once I approve.');
       const [card] = appApprovalListV1Schema.parse(await (await app('/approvals?state=open', undefined, credential)).json()).approvals;
       expect(card).toMatchObject({ kind: 'email_send', state: 'open' });
       expect(proof.sentRaw).toEqual([]);
@@ -129,7 +130,7 @@ it('Telegram: a turn after the owner taps Send it sees that the desk carried it 
     };
     try {
       proposeTheNote();
-      await deliver({ update_id: 100, message: { message_id: 1, from: { id: 7, is_bot: false }, chat: { id: 7, type: 'private' }, text: 'Draft a note to Sam saying I am ten minutes late, and send it once I approve.' } });
+      await deliver({ update_id: 100, message: { message_id: 1, from: { id: 7, is_bot: false }, chat: { id: 7, type: 'private' }, text: 'Draft a note to sam@example.test saying I am ten minutes late, and send it once I approve.' } });
       const card = proof.telegram.find(call => call.method === 'sendMessage' && JSON.stringify(call.body.reply_markup ?? {}).includes('"a:'))!;
       const id = /"a:([A-Za-z0-9_-]+)"/.exec(JSON.stringify(card.body.reply_markup))![1]!;
       expect(proof.sentRaw).toEqual([]);

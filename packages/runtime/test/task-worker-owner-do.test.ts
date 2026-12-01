@@ -8,6 +8,7 @@ import { persistInboxWake, TASK_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot
 import { jobBook, type JobRow } from '../src/tasks/jobs';
 import { TASK_ALARM_SLICE_MS, taskWorkerName } from '../src/tasks/worker-do';
 import { OPEN_OWNER_MARK_KEY } from '../src/identity/open-owner-hold';
+import { skipBaselines } from './helpers/baseline-clock';
 
 // The worker layer end to end in workerd: an owner turn starts a task, the owner's alarm starts a real TaskWorkerDO, the
 // worker's alarm runs the attempt and reports over RPC, and the owner's next alarm tells the owner once. The model and
@@ -56,6 +57,7 @@ it('an owner turn starts a task; the worker runs with no authority and the resul
   seen.outputs.push(fn('start_task', BRIEF), []);
   await runInDurableObject(owner(), async (instance, state) => {
     await state.storage.put({ telegram_subject: '42', do_name: NAME, origin: 'https://fixture.invalid' });
+    await skipBaselines(state);
     const inbox = new TelegramOwnerInbox(state.storage, persistInboxWake);
     await inbox.admit({ bot: env.TELEGRAM_BOT_TOKEN!.split(':')[0]!, subject: '42', doName: NAME }, 1,
       JSON.stringify({ update_id: 1, message: { message_id: 1, from: { id: 42, is_bot: false }, chat: { id: 42, type: 'private' }, date: 1, text: 'Go through my inbox since Monday and tell me who is waiting on me' } }));
@@ -223,6 +225,7 @@ it('three model failures in one job open the breaker for that job\'s next attemp
   // The deferred job's next try is made due now, and the owner's alarm starts it on a worker that runs on its own alarm.
   const nextTry = async (deferrals: number) => {
     await runInDurableObject(stub, async (_instance, state) => {
+    await skipBaselines(state);
       state.storage.sql.exec("UPDATE task_jobs SET due_at = ? WHERE status = 'queued'", Date.now());
       await state.storage.put(TASK_JOBS_DUE_KEY, Date.now());
     });

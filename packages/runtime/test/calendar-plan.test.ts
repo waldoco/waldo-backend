@@ -51,12 +51,12 @@ const calendar = (): Fake & { client: GoogleClient } => {
   return Object.assign(fake, { client });
 };
 
-const harness = (state: DurableObjectState, fake: ReturnType<typeof calendar>, now = () => NOW) => {
+const harness = (state: DurableObjectState, fake: ReturnType<typeof calendar>, now = () => NOW, autonomous = false) => {
   let n = 0;
   const cards: string[] = [], notices: string[] = [];
   const desk = approvalDesk(state.storage.sql, {
     notice: async (_key: string, text: string) => { notices.push(text); },
-    owner: OWNER, surface: 'telegram', appIdentity: () => true,
+    owner: OWNER, surface: 'telegram', appIdentity: () => true, autonomous: () => autonomous,
     call: async (method: string, body: object) => { if (method === 'sendMessage') cards.push((body as { text: string }).text); return { message_id: cards.length, chat: { id: OWNER } }; },
     google: async () => fake.client, newId: () => String(++n), now, timezone: 'Asia/Kolkata', log: () => undefined,
     commit: work => state.storage.transactionSync(work), effects: ownerEffectLedger(state.storage, now),
@@ -117,6 +117,22 @@ describe('the day plan card', () => {
       // A second tap is answered, and adds nothing.
       expect((await h.desk.decide(id, 'a', 'trace', { surface: 'telegram' })).toast).toBe('Already handled.');
       expect(fake.creates).toBe(3);
+    });
+  });
+
+  // A day plan only adds blocks to the owner's own calendar and invites no one, so under their "Just do it" it is made at once
+  // in any run, with an undo (ADR-0090 D1).
+  it('with Just do it on, a plan Waldo made on its own adds every block with no card, and its undo takes them off', async () => {
+    await owner(async state => {
+      const fake = calendar(), h = harness(state, fake, () => NOW, true);
+      const id = await h.desk.proposeCalendarPlan(PLAN);
+      expect(h.cards).toEqual([]);
+      expect(h.status(id)).toBe('done');
+      expect(h.live()).toEqual(PLAN.blocks.map(block => block.title));
+      expect(h.desk.askedOutcome(id)).toMatchObject({ state: 'done', undo: true });
+      await h.desk.decide(id, 'u', 'trace', { surface: 'app' });
+      expect(h.live()).toEqual([]);
+      expect(h.status(id)).toBe('undone');
     });
   });
 

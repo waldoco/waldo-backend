@@ -41,7 +41,8 @@ beforeEach(() => {
     if (fn === 'health_log_recent') return Response.json([]);
     if (url.startsWith('https://api.telegram.org/')) { wire.telegram.push(url.slice(url.lastIndexOf('/') + 1)); return Response.json({ ok: true, result: { message_id: 1, chat: { id: 7 } } }); }
     if (url === 'https://exp.host/--/api/v2/push/send') {
-      for (const message of JSON.parse(String(init?.body)) as { body: string; data: unknown }[]) wire.pushes.push({ body: message.body, data: message.data });
+      // The silent content-available sync nudge (no text) rides alongside every app message; only visible pushes are counted here.
+      for (const message of JSON.parse(String(init?.body)) as { body?: string; data: unknown }[]) if (message.body !== undefined) wire.pushes.push({ body: message.body, data: message.data });
       return Response.json({ data: [{ status: 'ok', id: 'ticket-1' }] });
     }
     return Response.json(true);
