@@ -147,7 +147,7 @@ type Method = NonNullable<Available['method']>;
 type Fold = 'newest' | 'sum' | 'mean' | 'max';
 // stored: the plane's signal. asleep: only time asleep is read, never time in bed. methods: a signal read one method at a
 // time, never blended. value: what the signal reads from the stored reading, when it is not the reading's own value.
-type Spec = Readonly<{ stored: HealthSignal; unit: Available['unit']; fold: Fold; asleep?: true; methods?: readonly Method[]; value?: (reading: Reading) => number | null }>;
+type Spec = Readonly<{ stored: HealthSignal; unit: Available['unit']; fold: Fold; asleep?: true; awake?: true; methods?: readonly Method[]; value?: (reading: Reading) => number | null }>;
 const stage = (key: keyof SleepStages): Spec => ({ stored: 'sleep_duration', unit: 'minutes', fold: 'newest', asleep: true, value: reading => reading.stages?.[key] ?? null });
 export const SIGNALS: Record<HealthReadSignal, Spec> = {
   sleep: { stored: 'sleep_duration', unit: 'minutes', fold: 'newest', asleep: true },
@@ -177,7 +177,7 @@ export const SIGNALS: Record<HealthReadSignal, Spec> = {
   protein: { stored: 'nutrition', unit: 'g', fold: 'sum', value: reading => reading.nutrition?.protein_g ?? null },
   carbs: { stored: 'nutrition', unit: 'g', fold: 'sum', value: reading => reading.nutrition?.carbohydrate_g ?? null },
   fat: { stored: 'nutrition', unit: 'g', fold: 'sum', value: reading => reading.nutrition?.fat_g ?? null },
-  daytime_hrv: { stored: 'hrv_window', unit: 'ms', fold: 'mean', methods: ['rmssd', 'sdnn'] },
+  daytime_hrv: { stored: 'hrv_window', unit: 'ms', fold: 'mean', methods: ['rmssd', 'sdnn'], awake: true },
   heart_rate_peak: { stored: 'heart_rate_window', unit: 'bpm', fold: 'max', value: reading => reading.max ?? null },
   // Read hourly only, as each hour's bands (bins); the value a fold would take is the hour's seconds counted.
   heart_rate_bins: { stored: 'heart_rate_bins_window', unit: 'seconds', fold: 'sum', value: reading => (reading.bins ? reading.bins.outside.reduce((a, b) => a + b, 0) + reading.bins.inside.reduce((a, b) => a + b, 0) : null) },
@@ -209,18 +209,30 @@ export const localDayOf = (now: Date, timeZone: string): string => {
 };
 
 type Group = Readonly<{ source: string; method: Method | null; readings: readonly Reading[] }>;
+// Every span the owner was asleep, by any source given: the owner was asleep whichever device said so. A reading falls
+// in one when its middle does, the rule the producer uses for a night's vitals.
+const asleepSpans = (sources: readonly Readonly<{ readings: readonly Reading[] }>[]): (readonly [number, number])[] =>
+  sources.flatMap((source) => source.readings.flatMap((reading) => reading.signal === 'sleep_duration' && (reading.method === null || reading.method === 'asleep_duration') && reading.startAt && reading.endAt
+    ? [[Date.parse(reading.startAt), Date.parse(reading.endAt)] as const] : []));
+const duringSleep = (reading: Reading, spans: readonly (readonly [number, number])[]): boolean => {
+  if (!reading.startAt || !reading.endAt) return false;
+  const middle = (Date.parse(reading.startAt) + Date.parse(reading.endAt)) / 2;
+  return spans.some(([from, to]) => middle >= from && middle <= to);
+};
 // One source per signal, the one with the most readings; for a signal with methods one method as well, so they never blend.
 // For a signal summed over a day, a part of a reading (a food entry's protein) is given for that day only when every reading
 // that day carries it, so a day's sum is never a partial one. A signal that takes one reading (a night's deep sleep) is
 // unaffected by another reading that lacks the part.
 export const chooseGroup = (signal: HealthReadSignal, sources: readonly Readonly<{ source: string; readings: readonly Reading[] }>[]): Group | null => {
   const spec = SIGNALS[signal];
+  const asleep = spec.awake ? asleepSpans(sources) : [];
   const groups = new Map<string, { source: string; method: Method | null; readings: Reading[] }>();
   const partial = new Set<string>();
   for (const source of sources) {
     for (const reading of source.readings) {
       if (reading.signal !== spec.stored) continue;
       if (spec.asleep && reading.method !== null && reading.method !== 'asleep_duration') continue;
+      if (spec.awake && duringSleep(reading, asleep)) continue;
       const method = spec.methods?.find(known => known === reading.method) ?? null;
       if (spec.methods && method === null) continue;
       const value = spec.value ? spec.value(reading) : reading.value;
@@ -304,7 +316,7 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock): ToolH
     }
     let raw: unknown;
     try {
-      raw = await book.series({ from: args.from, to: args.to, signals: [...new Set(signals.map((signal) => SIGNALS[signal].stored))] });
+      raw = await book.series({ from: args.from, to: args.to, signals: [...new Set(signals.flatMap((signal) => SIGNALS[signal].awake ? [SIGNALS[signal].stored, 'sleep_duration' as const] : [SIGNALS[signal].stored]))] });
     } catch {
       return unavailable('read_failed');
     }
