@@ -1746,14 +1746,15 @@ function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseRes
   const secret = containsCanaryOrSecret(input.payload, input);
   if (secret !== undefined) return secret;
 
-  const health = containsForbiddenHealth(input);
-  if (health.invalid !== undefined) return denyInvalid(health.invalid);
-  if (health.matched) return deny('health_value', 'health_value_leak');
+  // fence: health readings kept out of stored copies. A reading is withheld in place and the rest is kept; the copy is
+  // refused only when the floor still finds one after that (structured readings, or a span the rewrite cannot reach).
+  const kept = withoutHealthSpans(input, withheld);
+  if ('ok' in kept) return kept;
 
   // The offload store persists, so it never gets the model/owner readable seam: redact as memory_block.
-  const pii = redactPii(input.payload, 'memory_block', input.source_taint, input.canary_tokens);
+  const pii = redactPii(kept.payload, 'memory_block', input.source_taint, input.canary_tokens);
   if (pii.invalid) return denyInvalid({ stage: 'pii' });
-  pii.redactions.unshift(...withheld);
+  pii.redactions.unshift(...kept.redactions);
 
   const instructions = inspectsInstructions(input) ? inspectInstructions(pii.payload, pii.redactions) : { payload: pii.payload, redactions: pii.redactions };
   if ('ok' in instructions) return instructions;
@@ -1763,6 +1764,18 @@ function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseRes
     source_taint: input.source_taint,
     redactions: instructions.redactions,
   };
+}
+
+function withoutHealthSpans(input: PreparedInput, redactions: Redaction[]): SanitiseResult | { payload: JsonValue; redactions: Redaction[] } {
+  const health = containsForbiddenHealth(input);
+  if (health.invalid !== undefined) return denyInvalid(health.invalid);
+  if (!health.matched) return { payload: input.payload, redactions };
+  const spans = redactExternalHealthSpans(input.payload, redactions, sparesPlainWords(input));
+  if (spans.invalid) return denyInvalid({ stage: 'external_health' });
+  const rescanned = containsForbiddenHealth({ ...input, payload: spans.payload });
+  if (rescanned.invalid !== undefined) return denyInvalid(rescanned.invalid);
+  if (rescanned.matched) return deny('health_value', 'health_value_leak');
+  return { payload: spans.payload, redactions: spans.redactions };
 }
 
 // Verify-only pass for the final assembled provider prompt (renderProviderPrompt). Every fragment

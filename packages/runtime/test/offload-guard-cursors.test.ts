@@ -3,7 +3,7 @@ import { buildSessionState } from '@waldo/contracts';
 import { googleClient } from '../src/connectors/google';
 import { googleHandlers, scribedBody } from '../src/tools/live/google';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
-import { DEEP_ENCODING_MARKER, guardForOffload, sanitise } from '../src/scribe/sanitiser';
+import { DEEP_ENCODING_MARKER, guardForOffload, HEALTH_SPAN_MARKER, numericHealthInJsonText, sanitise } from '../src/scribe/sanitiser';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { dispatchLoopTool } from '../src/conversation/tool-loop';
 
@@ -254,8 +254,13 @@ describe('a value encoded past the decode limit is withheld, not the whole page'
       }
     });
 
-    it('a visible reading in another task refuses the offloaded page', () => {
-      expect(offload({ tasks: [{ notes: deep }, { notes: 'hrv: 42 ms overnight' }] })).toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    it('a visible reading in another task is withheld in place, and the offloaded page keeps the rest', () => {
+      const scribed = offload({ tasks: [{ notes: deep }, { notes: 'hrv: 42 ms overnight' }] });
+      expect(scribed).toMatchObject({ ok: true });
+      const text = JSON.stringify((scribed as { payload: unknown }).payload);
+      expect(text).toContain(HEALTH_SPAN_MARKER);
+      expect(text).toContain('overnight');
+      expect(text).not.toContain('42');
     });
   });
 
@@ -315,9 +320,29 @@ describe('the offload guard still refuses hidden content in a stored page', () =
     }
   });
 
-  it('a raw sensor reading in a stored page is still refused', () => {
-    const page = JSON.stringify({ tasks: [{ title: 'note', notes: 'hrv: 42 ms overnight' }], next_page_token: null });
+  it('a raw sensor reading in a stored page is withheld in place; the page is kept and holds no reading', () => {
+    const page = JSON.stringify({ tasks: [{ title: 'Book the dentist', notes: 'hrv: 42 ms overnight' }], next_page_token: null });
+    const guarded = guardForOffload({ payload: page, destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' });
+    expect(guarded).toMatchObject({ ok: true, redactions: [{ kind: 'health_value', count: 1 }] });
+    const kept = String((guarded as { payload: unknown }).payload);
+    expect(kept).toContain('Book the dentist');
+    expect(kept).toContain(HEALTH_SPAN_MARKER);
+    expect(numericHealthInJsonText(kept)).toBe(false);
+  });
+
+  it('a structured reading the span rewrite cannot reach still refuses the stored page', () => {
+    const page = JSON.stringify({ items: [{ metric: 'heart_rate_variability', value: 42, unit: 'ms' }] });
     expect(guardForOffload({ payload: page, destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' }))
       .toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+  });
+
+  it('a large page with one reading reaches the model through its pointer, says what was withheld, and stores no reading', async () => {
+    const { result, store } = await dispatch(getTasks(tasksFetcher('resting hr 52 bpm this morning, call Ana')), { limit: 100 });
+    expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output', readings_withheld: { count: 1 } } });
+    if (!result.ok) return;
+    const read = (await store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000))!;
+    expect(read.text).toContain('call Ana');
+    expect(read.text).toContain(HEALTH_SPAN_MARKER);
+    expect(numericHealthInJsonText(read.text)).toBe(false);
   });
 });
