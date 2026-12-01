@@ -153,10 +153,9 @@ export const isQuiet = (settings: Proactivity, now: number, timezone: string): b
     : clock >= settings.quiet_start || clock < settings.quiet_end;
 };
 
-// A daily number of unasked messages an earlier build stored is kept but never shown: no code holds such a limit, so nothing
-// promises one.
+// volume is not shown: older apps still send it, and it is ignored (Waldo judges how much to say).
 export const proactivityLine = (settings: Proactivity): string =>
-  `Proactivity: volume ${settings.volume}; ${settings.quiet_start ? `quiet hours ${settings.quiet_start}-${settings.quiet_end}` : 'no quiet hours'}${settings.followups === false ? '; follow-ups off' : ''}${settings.feature_news === false ? '; news of new capabilities off' : ''}`;
+  `Proactivity: ${settings.quiet_start ? `quiet hours ${settings.quiet_start}-${settings.quiet_end}` : 'no quiet hours'}${settings.followups === false ? '; follow-ups off' : ''}${settings.feature_news === false ? '; news of new capabilities off' : ''}`;
 
 const ownCheck = (loop: Loop) => loop.origin === 'waldo' ? "(Waldo's own check) " : '';
 
