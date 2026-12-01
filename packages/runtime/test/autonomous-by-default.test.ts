@@ -39,13 +39,16 @@ type Surface = 'whatsapp' | 'imessage' | 'telegram' | 'app';
 
 const harness = (state: DurableObjectState, surface: Surface, options: Readonly<{ autonomous?: boolean; now?: () => number; idPrefix?: string; channelUp?: boolean; undoCancels?: boolean; guests?: number; noEtag?: boolean }> = {}) => {
   const { sql } = state.storage;
-  const retired: string[] = [], messages: { text: string; buttons: string[] }[] = [], sent: string[] = [], created: unknown[] = [], cancelled: string[] = [], emails: string[] = [], submitted: string[] = [];
+  const retired: string[] = [], messages: { text: string; buttons: string[] }[] = [], sent: string[] = [], created: unknown[] = [], cancelled: string[] = [], emails: string[] = [], submitted: string[] = [], moved: string[] = [];
   let n = 0, ref = 0;
+  // The version each event is on after a change this harness made, so an undo's compare-and-swap sees what it wrote.
+  const versions = new Map<string, string>();
   const client = {
     account: { connection_id: 'local:owner@example.test', email: 'owner@example.test' },
     createEvent: async (input: unknown) => { created.push(input); return { id: `ev${created.length}`, title: 'Focus', start: '', end: '', all_day: false, etag: 'v2' }; },
     cancelEvent: async (id: string) => { cancelled.push(id); return { id, status: 'cancelled', etag: 'v3' }; },
-    event: async (id: string) => ({ id, title: 'Focus', start: '2026-11-09T15:00:00Z', end: '2026-11-09T16:00:00Z', all_day: false, ...(options.noEtag ? {} : { etag: 'v2' }), status: 'confirmed', ...(options.guests ? { attendees: options.guests } : {}) }),
+    moveEvent: async (id: string, start: string, end: string) => { moved.push(`${id} ${start}`); versions.set(id, `v${moved.length + 2}`); return { id, title: 'Focus', start, end, all_day: false, etag: versions.get(id) }; },
+    event: async (id: string) => ({ id, title: 'Focus', start: '2026-11-09T15:00:00Z', end: '2026-11-09T16:00:00Z', all_day: false, ...(options.noEtag ? {} : { etag: versions.get(id) ?? 'v2' }), status: 'confirmed', ...(options.guests ? { attendees: options.guests } : {}) }),
     sendRaw: async (raw: string) => { emails.push(raw); return { message_id: `g${emails.length}` }; },
     findSentByMessageId: async (messageId: string) => ({ message_id: 'g1', thread_id: 't', rfc822_message_id: messageId, label_ids: ['SENT'] }),
   } as unknown as GoogleClient;
@@ -68,7 +71,7 @@ const harness = (state: DurableObjectState, surface: Surface, options: Readonly<
   });
   const status = (id: string) => sql.exec<{ status: string }>('SELECT status FROM ledger WHERE id = ?', id).one().status;
   const tap = (data: string) => desk.callback({ id: `tap-${data}`, from: { id: OWNER }, data, message: { message_id: 0, chat: { id: OWNER } } }, 'trace');
-  return { desk, retired, messages, sent, created, cancelled, emails, submitted, status, tap, sql };
+  return { desk, retired, messages, sent, created, cancelled, emails, submitted, moved, status, tap, sql };
 };
 const owner = (name: string, work: (state: DurableObjectState) => Promise<void>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`${name}-${crypto.randomUUID()}`)), (_instance, state) => work(state));
@@ -232,6 +235,91 @@ describe('an owner-asked run keeps the desk\'s other guarantees', () => {
       expect(await handler!.handle({ operation: 'undo', approval_id: id } as never, ownTurn())).toMatchObject({ ok: false });
       expect(on.cancelled).toEqual([]);
       expect(on.status(id)).toBe('done');
+    });
+  });
+});
+
+// A change to the owner's own things that can be undone needs no card, in any run, even one that read mail (ADR-0090 D1): a
+// change only to the owner's primary calendar, touching no one else, is made at once with a receipt and an undo. Anything that
+// invites or notifies another person keeps its card unless the owner asked for it.
+describe('a change to the owner\'s own calendar that touches no one else runs with no card, in any run', () => {
+  const MOVE = { action: 'move' as const, event_id: 'ev5', title: 'Focus', start: '2026-11-09T17:00:00Z' as never, end: '2026-11-09T18:00:00Z' as never, reason: 'after the call' };
+  it('a block Waldo adds on its own is made with no card and its undo takes it off again', async () => {
+    await owner('inward-create', async state => {
+      let at = NOW;
+      const f = harness(state, 'whatsapp', { now: () => at });
+      const id = await f.desk.propose(HOLD, 'turn-1', 'op-1', {});
+      expect(f.messages).toEqual([]);
+      expect(f.created).toHaveLength(1);
+      expect(f.desk.askedOutcome(id)).toMatchObject({ state: 'done', undo: true });
+      at = NOW + 5 * 60_000;
+      const [handler] = approvalHandlers(f.desk);
+      expect((await handler!.handle({ operation: 'undo', approval_id: id } as never, ownTurn())).ok).toBe(true);
+      expect(f.cancelled).toEqual(['ev1']);
+      expect(f.status(id)).toBe('undone');
+    });
+  });
+
+  it('moving the owner\'s own event with no guests runs with no card, after outside content too, and its undo moves it back', async () => {
+    await owner('inward-move', async state => {
+      let at = NOW;
+      const f = harness(state, 'whatsapp', { now: () => at });
+      const id = await f.desk.propose(MOVE, 'turn-1', 'op-1', { outside: true });
+      expect(f.messages).toEqual([]);
+      expect(f.moved).toEqual(['ev5 2026-11-09T17:00:00Z']);
+      expect(f.desk.askedOutcome(id)).toMatchObject({ state: 'done', undo: true });
+      at = NOW + 5 * 60_000;
+      const [handler] = approvalHandlers(f.desk);
+      expect((await handler!.handle({ operation: 'undo', approval_id: id } as never, ownTurn())).ok).toBe(true);
+      expect(f.moved).toEqual(['ev5 2026-11-09T17:00:00Z', 'ev5 2026-11-09T15:00:00Z']);
+      expect(f.status(id)).toBe('undone');
+    });
+  });
+
+  it('an event with guests keeps its card when Waldo started the change, and a new event that invites someone does too', async () => {
+    await owner('inward-guests', async state => {
+      const f = harness(state, 'whatsapp', { guests: 2 });
+      const moved = await f.desk.propose(MOVE, 'turn-1', 'op-1', {});
+      expect(f.moved).toEqual([]);
+      expect(f.status(moved)).toBe('open');
+      const invite = await f.desk.propose({ ...HOLD, attendees: ['sam@team.example'] }, 'turn-2', 'op-2', {});
+      expect(f.created).toEqual([]);
+      expect(f.status(invite)).toBe('open');
+      const shared = await f.desk.propose({ ...HOLD, calendar_id: 'team@group.calendar.google.com' }, 'turn-3', 'op-3', {});
+      expect(f.created).toEqual([]);
+      expect(f.status(shared)).toBe('open');
+    });
+  });
+
+  it('the owner asking to move a shared meeting still runs it with no card', async () => {
+    await owner('asked-shared-move', async state => {
+      const f = harness(state, 'whatsapp', { guests: 2 });
+      const id = await f.desk.propose(MOVE, 'turn-1', 'op-1', { asked: true });
+      expect(f.moved).toEqual(['ev5 2026-11-09T17:00:00Z']);
+      expect(f.desk.askedOutcome(id)).toMatchObject({ state: 'done' });
+    });
+  });
+
+  it('cancelling the owner\'s own event with no guests runs only where Waldo can put it back', async () => {
+    await owner('inward-cancel', async state => {
+      const cancel = { action: 'cancel' as const, event_id: 'ev6', reason: 'not needed' };
+      const permanent = harness(state, 'whatsapp');
+      const carded = await permanent.desk.propose(cancel as never, 'turn-1', 'op-1', {});
+      expect(permanent.cancelled).toEqual([]);
+      expect(permanent.status(carded)).toBe('open');
+      const undoable = harness(state, 'whatsapp', { undoCancels: true, idPrefix: 'u' });
+      const ran = await undoable.desk.propose(cancel as never, 'turn-2', 'op-2', {});
+      expect(undoable.cancelled).toEqual(['ev6']);
+      expect(undoable.desk.askedOutcome(ran)).toMatchObject({ state: 'done', undo: true });
+    });
+  });
+
+  it('with the owner\'s "Just do it" off, the same block is a card', async () => {
+    await owner('inward-off', async state => {
+      const f = harness(state, 'whatsapp', { autonomous: false });
+      const id = await f.desk.propose(HOLD, 'turn-1', 'op-1', {});
+      expect(f.created).toEqual([]);
+      expect(f.status(id)).toBe('open');
     });
   });
 });

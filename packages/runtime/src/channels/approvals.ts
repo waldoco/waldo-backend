@@ -1850,14 +1850,24 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // AUTONOMY_OWNER_TURNS. A tool its server marks destructive keeps its card (a permanent deletion), and so does a standing
   // grant asked for after an outside read.
   const WIDE_KINDS: readonly string[] = ['mcp_call', 'standing_grant'];
-  const askedRule = async (entry: LedgerRow, how: AskedOptions, reach?: McpReach): Promise<'asked' | 'owner' | null> => {
+  const askedRule = async (entry: LedgerRow, how: AskedOptions, reach?: McpReach): Promise<'asked' | 'owner' | 'inward' | null> => {
     if (!autonomous()) return null;
+    if (ownCalendarOnly(entry)) return 'inward';
     const wide = deps.ownerTurns?.() === true;
     if (WIDE_KINDS.includes(entry.kind) ? !wide : !ASKED_RUN_KINDS.includes(entry.kind)) return null;
     if (entry.kind === 'mcp_call' && reach?.destructive !== false) return null;
     if (how.asked) return 'asked';
     if (wide && how.ownerTurn && entry.kind !== 'standing_grant' && await partiesKnown(entry, how.ownerTurn, reach)) return 'owner';
     return null;
+  };
+  // A change only to the owner's own primary calendar that reaches no one else: a new event with no guests, or a move or cancel
+  // of an event read before the change and found with none. It is the owner's own thing and can be put back, so it runs in any
+  // run, whoever started it and whatever it read (ADR-0090 D1); a cancel also needs an undo, below.
+  const ownCalendarOnly = (entry: LedgerRow): boolean => {
+    if (entry.kind !== 'calendar_change') return false;
+    const p = JSON.parse(entry.payload_json) as Stored;
+    if (p.calendar_id !== undefined && p.calendar_id !== 'primary') return false;
+    return p.action === 'create' ? !p.attendees?.length : p.seen_etag !== undefined && !p.seen_guests;
   };
   // The recipients an owner-asked send is bound to: every party is an address in the owner's own words, one Waldo reached on the
   // owner's say before, or one in their contacts. Any other is refused, whatever the turn read since and however the draft was
