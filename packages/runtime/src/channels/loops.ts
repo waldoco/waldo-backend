@@ -80,6 +80,16 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
       return closed;
     },
     get: (id: string): Loop | undefined => sql.exec<Loop>('SELECT * FROM loops WHERE id = ?', id).toArray()[0],
+    // Waldo's own open follow-ups in due order, each with its row number, which the app names it by (app-watching.ts).
+    watching: (limit: number): readonly (Loop & { row: number })[] =>
+      sql.exec<Loop & { row: number }>("SELECT rowid AS row, * FROM loops WHERE status = 'open' AND origin = 'waldo' AND due IS NOT NULL ORDER BY due, created_at LIMIT ?", limit).toArray(),
+    ownByRow: (row: number): Loop | undefined => sql.exec<Loop>("SELECT * FROM loops WHERE rowid = ? AND origin = 'waldo'", row).toArray()[0],
+    // The owner moved when Waldo looks again at one of its own open follow-ups; its due wake follows through `changed`.
+    moveOwn(id: string, due: string): boolean {
+      const moved = sql.exec("UPDATE loops SET due = ? WHERE id = ? AND status = 'open' AND origin = 'waldo' RETURNING id", due, id).toArray().length > 0;
+      if (moved) deps.changed?.();
+      return moved;
+    },
     // An open loop whose due time is behind the owner's clock, by the same rule as the words the model reads beside it (a due
     // date alone once that day is over), so the model is never told a loop is ahead that outside content may close uncarded.
     passed(id: string, now: number, timezone: string): boolean {

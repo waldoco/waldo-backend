@@ -11,7 +11,7 @@ const specifiersOf = (text: string) =>
   [...text.matchAll(/\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]|\bimport\s+['"]([^'"]+)['"]/g)].map(match => match[1] ?? match[2] ?? match[3] ?? '');
 
 it('app contracts import only zod and sibling app files, so the app can pin this directory verbatim', () => {
-  expect(sources).toEqual(['activity.ts', 'approvals.ts', 'autonomy.ts', 'calendar-day.ts', 'calendar-proposal.ts', 'cards.ts', 'contacts-location.ts', 'contract-history.ts', 'controls.ts', 'core.ts', 'device-context.ts', 'device-signals.ts', 'devices.ts', 'health-history.ts', 'health-ingest.ts', 'health-providers.ts', 'home-card.ts', 'onboarding.ts', 'parts.ts', 'screen-time.ts', 'screens.ts', 'surfaces.ts', 'sync.ts', 'threads.ts', 'today.ts', 'why.ts']);
+  expect(sources).toEqual(['activity.ts', 'approvals.ts', 'autonomy.ts', 'calendar-day.ts', 'calendar-proposal.ts', 'cards.ts', 'contacts-location.ts', 'contract-history.ts', 'controls.ts', 'core.ts', 'device-context.ts', 'device-signals.ts', 'devices.ts', 'health-history.ts', 'health-ingest.ts', 'health-providers.ts', 'home-card.ts', 'onboarding.ts', 'parts.ts', 'screen-time.ts', 'screens.ts', 'surfaces.ts', 'sync.ts', 'threads.ts', 'today.ts', 'watching.ts', 'why.ts']);
   for (const name of sources) {
     const specifiers = specifiersOf(readFileSync(new URL(name, here), 'utf8'));
     expect(specifiers).toContain('zod');
