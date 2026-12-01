@@ -1,3 +1,4 @@
+import { cardOf } from '../card-flags';
 import { ownerEffectOperationRef } from '../../channels/owner-effect-ledger';
 import {
   TOOL_PERMISSIONS, buildSessionState, proposeActionArgsSchema, toolNameSchema, triggerTypeSchema,
@@ -120,7 +121,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     const proposal_id = await desk.proposeTaintedAction({
       operation_ref: await ownerEffectOperationRef(ctx), tool: tool.data, args: frozen, args_digest: digest, reasoning: args.reasoning, source: 'external',
       ...(preview ? { preview } : {}), ...(ctx.askedIn ? { asked_in: ctx.askedIn } : {}),
-    }, { why: callWhy(ctx), call: ctx?.toolCallId });
+    }, { why: callWhy(ctx), ...cardOf(ctx) });
     return {
       ok: true,
       data: { proposal_id, tool: tool.data, status: proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Not now buttons', 'Nothing ran.'), executed: false },

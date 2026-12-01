@@ -1,3 +1,4 @@
+import { cardOf } from '../card-flags';
 import { ownerEffectOperationRef } from '../../channels/owner-effect-ledger';
 // The tool ran and rejected the call (MCP isError, SEP-1303): deterministic, model-correctable.
 class ToolExecutionError extends Error {}
@@ -246,7 +247,7 @@ export const callMcpToolHandler = (serversRaw: string | undefined, desk?: McpDes
         // The server's destructive mark is its own claim; it is trusted only to ask first, never to run.
         const reach: McpReach = { catalogue: frozen.catalogue, destructive: frozen.def.annotations?.destructiveHint === true, sendsAsOwner: frozen.sends_as_owner };
         const proposal_id = await desk.proposeMcpCall({ server, tool, args, connection: frozen.connection, tool_digest: frozen.digest, ...(answers ? { answers, questions: questions!.map(({ id, message }) => ({ id, message })) } : {}), operation_ref: await ownerEffectOperationRef(ctx) },
-          { ...askedBy(ctx), reach, call: ctx?.toolCallId });
+          { ...askedBy(ctx), reach, ...cardOf(ctx) });
         const asked = desk.askedOutcome?.(proposal_id);
         if (asked) return { ok: true, data: { proposal_id, status: askedStatus(asked), applied: asked.state === 'done' }, source_taint: 'external' };
         return { ok: true, data: { proposal_id, status: proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Not now buttons', 'Nothing has run.'), applied: false }, source_taint: 'external' };
@@ -259,7 +260,7 @@ export const callMcpToolHandler = (serversRaw: string | undefined, desk?: McpDes
     if (isGoogleHost(found.url) && !isGoogleMcpRead(found.url, tool)) return refusal(new McpReadOnlyError(server, tool))!;
     if (isGranolaHost(found.url) && !isGranolaRead(tool)) return { ok: false, code: 'forbidden', error: `tool "${tool}" on MCP server "${server}" is not a read Waldo allows. Waldo reads Granola and never changes notes, folders, workspaces or sign-in there.`, source_taint: 'external' };
     if (desk) {
-      const proposal_id = await desk.proposeMcpCall({ server, tool, args, operation_ref: await ownerEffectOperationRef(ctx) }, { call: ctx?.toolCallId });
+      const proposal_id = await desk.proposeMcpCall({ server, tool, args, operation_ref: await ownerEffectOperationRef(ctx) }, cardOf(ctx));
       // call_mcp_tool is external-origin by contract: the stamp holds even though nothing
       // external ran yet (the dispatcher rejects a null stamp on this tool).
       return { ok: true, data: { proposal_id, status: proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Not now buttons', 'Nothing has run.'), applied: false }, source_taint: 'external' };

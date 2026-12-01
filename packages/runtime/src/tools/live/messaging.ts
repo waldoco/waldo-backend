@@ -1,3 +1,4 @@
+import { cardOf } from '../card-flags';
 import { ownerEffectOperationRef } from '../../channels/owner-effect-ledger';
 import {
   sendMessageArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema,
@@ -32,7 +33,7 @@ export const sendMessageHandler = (desk: MessageDesk): ToolHandler<SendMessageAr
       channel: args.channel,
       content: args.content,
       idempotency_key: args.idempotency_key,
-    }, { outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
+    }, { outside: turnReadOutside(ctx), why: callWhy(ctx), ...cardOf(ctx), ...askedBy(ctx) });
     const asked = desk.askedOutcome?.(proposal_id);
     if (asked) return { ok: true, data: { proposal_id, status: askedStatus(asked), sent: asked.state === 'done' }, source_taint: null };
     return { ok: true, data: { proposal_id, status: proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Send it / Modify / Not now buttons', 'Nothing was sent.'), sent: false }, source_taint: null };

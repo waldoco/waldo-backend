@@ -13,6 +13,7 @@ import {
   APP_APPROVALS_CALENDAR_PLAN_REVISION,
   APP_APPROVALS_CONTRACT_REVISION,
   APP_APPROVALS_STANDING_GRANT_REVISION,
+  APP_APPROVALS_TIME_SENSITIVE_REVISION,
   APP_APPROVALS_WITHDRAWAL_REVISION,
   type AppApprovalV1,
 } from './approvals';
@@ -282,7 +283,7 @@ describe('the exact draft of a send, approvals revision 3', () => {
   });
 
   it('a build reading revision 1 or 2 gets exactly the shape before the draft, and a revision 3 build gets the same object', () => {
-    expect(APP_APPROVALS_CONTRACT_REVISION).toBe(10);
+    expect(APP_APPROVALS_CONTRACT_REVISION).toBe(11);
     for (const [draft, before] of [[mailDraft, email], [messageDraft, message]] as const) {
       const parsed = appApprovalV1Schema.parse(draft) as AppApprovalV1;
       for (const revision of [1, 2]) expect([revision, JSON.stringify(appApprovalAtRevision(parsed, revision))]).toEqual([revision, JSON.stringify(before)]);
@@ -377,7 +378,7 @@ describe('a card that asks to create a standing grant, approvals revision 7', ()
   const terms = card.exact.grant;
 
   it('accepts a card that shows exactly the grant terms the autonomy settings confirm', () => {
-    expect([APP_APPROVALS_STANDING_GRANT_REVISION, APP_APPROVALS_CONTRACT_REVISION]).toEqual([7, 10]);
+    expect([APP_APPROVALS_STANDING_GRANT_REVISION, APP_APPROVALS_CONTRACT_REVISION]).toEqual([7, 11]);
     expect(appApprovalV1Schema.safeParse(card).success).toBe(true);
     expect(appApprovalListV1Schema.safeParse({ approvals: [card, email] }).success).toBe(true);
     expect(replyApprovalPartV1Schema.safeParse({ type: 'approval', approval_id: card.approval_id, kind: card.kind, review: card.review, payload_digest: card.payload_digest,
@@ -494,5 +495,16 @@ describe('a day plan, approvals revision 9', () => {
     for (const kind of ['calendar_change', 'email_send', 'message_send', 'browser_submit', 'mcp_call', 'google_task_change', 'tainted_action'] as const) expect(appApprovalKindShownAt(kind, 1)).toBe(true);
     const parsed = appApprovalV1Schema.parse(plan) as AppApprovalV1;
     expect(appApprovalAtRevision(parsed, 9)).toBe(parsed);
+  });
+});
+
+describe('a time-sensitive card, approvals revision 11', () => {
+  it('carries the mark only as true, and a build before revision 11 never receives it', () => {
+    const card = appApprovalV1Schema.parse(email);
+    expect(appApprovalV1Schema.safeParse({ ...card, time_sensitive: true }).success).toBe(true);
+    expect(appApprovalV1Schema.safeParse({ ...card, time_sensitive: false }).success).toBe(false);
+    const marked = appApprovalV1Schema.parse({ ...card, time_sensitive: true }) as AppApprovalV1;
+    expect(appApprovalAtRevision(marked, APP_APPROVALS_TIME_SENSITIVE_REVISION).time_sensitive).toBe(true);
+    expect('time_sensitive' in appApprovalAtRevision(marked, APP_APPROVALS_TIME_SENSITIVE_REVISION - 1)).toBe(false);
   });
 });
