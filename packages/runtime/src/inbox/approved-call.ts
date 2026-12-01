@@ -1,4 +1,4 @@
-import { inboxDedupeKey } from '@waldo/contracts';
+import { inboxDedupeKey, literalTextRedactor } from '@waldo/contracts';
 import type { AppendResult, InboxPort } from './store';
 
 export type ApprovedCall = Readonly<{ approvalId: string; server: string; tool: string; state: 'done' | 'failed'; result: string; at: number }>;
@@ -22,4 +22,18 @@ export const keepApprovedCall = (inbox: Pick<InboxPort, 'append'>, call: Readonl
   const result = whole.length <= ROW_CHARS ? whole : `${whole.slice(0, ROW_CHARS - 120)}\n[first ${ROW_CHARS - 120} of ${whole.length} characters kept]`; // fence: schema (the fact row's bound)
   recordApprovedCall(inbox, { approvalId, server: call.server, tool: call.tool, state: call.state, result, at: call.at });
   return `Result (external content): ${whole.length} characters, kept for the next run as the approved_call fact for ${approvalId}.`;
+};
+
+// A forget reaches every approved call's kept result: each text it names is redacted in place, the rest of the fact stays.
+// Returns how many results still carry one.
+export const forgetApprovedCalls = (sql: Pick<SqlStorage, 'exec'>, texts: readonly string[], marker: string): number => {
+  const redact = literalTextRedactor(texts, marker);
+  let left = 0;
+  for (const row of sql.exec<{ seq: number; body: string }>("SELECT seq, body FROM inbox_facts WHERE kind = 'approved_call'").toArray()) {
+    const body = JSON.parse(row.body) as { result: string };
+    const result = redact(body.result);
+    if (result !== body.result) sql.exec('UPDATE inbox_facts SET body = ? WHERE seq = ?', JSON.stringify({ ...body, result }), row.seq);
+    if (redact(result) !== result) left += 1;
+  }
+  return left;
 };
