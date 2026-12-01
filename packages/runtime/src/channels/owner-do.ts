@@ -4528,15 +4528,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return `Fired ${command.target}.\n\n${traces.recent(timezone, null, 10)}`;
   }
 
-  // A deploy without the directory has one owner, who runs it: every command is theirs and fires are not spaced. With the
-  // directory, the admin commands need its admin check, and fires are spaced and capped per owner.
+  // Without the directory, a deploy that names its one owner (WALDO_OWNER_TELEGRAM_ID) is theirs: every command, fires unspaced;
+  // one that names none has lost its directory and has no admins. With it, admin commands need its signed admin check.
   private async harnessAdmin(): Promise<boolean> {
     const auth = consoleAuth(this.env), doName = this.ctx.storage.kv.get<string>('do_name');
-    return auth ? Boolean(doName && await auth.adminOverview(doName)) : true;
+    return auth ? Boolean(doName && await auth.adminCheck(doName)) : !!this.env.WALDO_OWNER_TELEGRAM_ID;
   }
 
   private async admitHarness(command: HarnessCommand, budget?: () => boolean): Promise<HarnessRefusal | null> {
-    if (!consoleAuth(this.env)) return budget && !budget() ? { reason: 'budget' } : null;
+    if (!consoleAuth(this.env) && this.env.WALDO_OWNER_TELEGRAM_ID) return budget && !budget() ? { reason: 'budget' } : null;
     return admitHarnessCommand(command, { admin: () => this.harnessAdmin(), kv: this.ctx.storage.kv, now: Date.now, ...(budget ? { budget } : {}) });
   }
 
