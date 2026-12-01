@@ -78,7 +78,9 @@ Each kind of health data, the outside services it can reach, the consent that ga
 | Long health history (onboarding upload) | Health plane only; aggregates to the model provider in the owner's turn | `long_history` plus storage and model use | Owner to confirm |
 | Trace text in staging Langfuse (opted-in testers, ruling of 10 October) | Langfuse (staging project only; production captures no text, enforced in code) | Tester opt-in | Owner to confirm (Langfuse DPA) |
 | Voice replies that speak health (ElevenLabs, Smallest) | The voice provider, when the owner asks for a spoken reply | The same per-turn health consent as the reply's text | Owner to confirm |
-| Web search queries (Brave), browser jobs (Browserbase, Browser Use), third-party sends, drafts, logs, R2, metric labels | Never carry health values (CLAUDE.md, sensitive chat at ingress) | Not applicable: blocked | Not applicable |
+| A health figure in a web search query (Brave), a browser job (Browserbase, Browser Use) or a connected app's call, when the model puts one there for the owner's own research | That provider | The owner's model-use consent; the call is not fenced (owner rulings of 1 December 2026: the closed fence list in CLAUDE.md has no egress fence for it) | Owner to confirm |
+| Third-party sends and drafts | Another person only through the owner's card, with recipient binding, and only an item the owner asks to share | The owner's approval on the card | Not applicable |
+| Logs, R2 system archives, audit records, metric labels | Never carry health values | Not applicable: blocked | Not applicable |
 | Oura readings | Not taken in bulk: Oura's terms allow AI use only through its own connector, with no caching. Oura readings the phone copied into Apple Health arrive as `apple` with their `origin` kept, for the owner to rule on | Owner to rule | Oura terms |
 
 Withdrawal: withdrawing `model_processing` in the app turns the owner object's copy off before the database records it (fail closed), and the next turn's health read refuses (`test/health-withdrawal-next-turn.test.ts`).
