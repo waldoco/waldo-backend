@@ -42,6 +42,17 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     15: 'Hourly heart-rate bins split by workout cover, and a day load counting every observed minute.',
     16: 'The owner\'s own word in the app is a health source, app, with its own consent rows.',
   },
+  approvals: {
+    2: 'A calendar change shows its guests, place, calendar, account and time zone.',
+    3: 'A send carries its exact draft.',
+    4: 'A card the health trigger raised carries its reason.',
+    5: 'A send as Waldo, from the owner\'s Waldo address, with its sender.',
+    6: 'A card Waldo withdrew says why, and which card replaced it.',
+    7: 'A card that asks the owner to create a standing grant.',
+    8: 'A card carries the steps behind it.',
+    9: 'A day plan added in one tap.',
+    10: 'An approved send waits a few seconds before it goes: its state is sending, and undo stops it until undo_until.',
+  },
   device: {
     1: 'The phone\'s locale beside its time zone, charging and unplugged, app opens, and the next alarm and bedtime the owner set.',
   },
