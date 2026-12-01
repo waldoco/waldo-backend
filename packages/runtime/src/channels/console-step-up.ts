@@ -92,8 +92,6 @@ export const STEP_UP_ACTIONS: Readonly<Record<string, StepUpRule>> = {
   'device.revoke': { gated: false, why: 'Unpairs a Mac; removes access.' },
   'device.query': { gated: false, why: 'Asks a Mac already paired one question; creates no new access.' },
   'device.notify': { gated: false, why: 'Shows one notice on a Mac already paired; creates no new access.' },
-  'invite.create': { gated: false, why: 'Creates an invite that brings a new owner in.' },
-  'invite.member': { gated: false, why: 'Invites someone to this Waldo.' },
   'invite.revoke': { gated: false, why: 'Withdraws an unused invite; removes access.' },
   'announcement.create': { gated: false, why: 'Writes product copy, in dry run, that the database admits only from an admin; nothing is said until an admin sends it live.' },
   'announcement.live': { gated: false, why: 'Lets every owner\'s Waldo in one environment tell its owner about an announcement; admin only, by the database.' },

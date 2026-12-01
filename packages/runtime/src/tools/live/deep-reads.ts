@@ -22,7 +22,12 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
     name: 'whats_new_since',
     description: 'Every fact Waldo was told after a cursor (mail, calendar, device, place, weather, contacts, health arrivals, timers), oldest first, optionally only some kinds. Pages: pass back next until it is null. unreadable counts facts that could not be read.',
     schema: whatsNewSinceArgsSchema, trigger_allowlist: allowlist('whats_new_since'), autonomy_gated: false,
-    async handle(args) { return { ok: true, data: whatsNewSince(inbox(), args.cursor, args.kinds, args.limit), source_taint: EXTERNAL_SOURCE_TAINT }; },
+    async handle(args, ctx) {
+      const { through, ...read } = whatsNewSince(inbox(), args.cursor, args.kinds, args.limit);
+      // A read of some kinds skipped the others, so only a read of every kind counts as read for the loop's cursor.
+      if (!args.kinds) ctx.runScope?.readFacts?.(args.cursor, through);
+      return { ok: true, data: read, source_taint: EXTERNAL_SOURCE_TAINT };
+    },
   };
   const person: ToolHandler<PersonViewArgs, unknown, ToolDispatcherContext> = {
     name: 'person_view',

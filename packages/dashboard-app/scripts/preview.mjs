@@ -160,12 +160,9 @@ const server = createServer((req, res) => {
     let body=''; req.on('data',chunk=>body+=chunk);req.on('end',()=>{
       const form=new URLSearchParams(body); const action=form.get('action');
       if(form.get('csrf')!==admin.csrf){res.writeHead(403);res.end();return;}
-      if(action==='invite.create') {
-        if(admin.current_issuer.issued_count>=5){res.writeHead(409);res.end();return;}
-        admin.current_issuer.issued_count++;admin.owners[0].issued_count++;
-        admin.invites.unshift({id:`synthetic-${admin.current_issuer.issued_count}`,email:form.get('value'),issued_by:'issuer',issuer_email:'admin@example.test',created_at:admin.as_of,expires_at:'2026-10-14T08:00:00Z',used_at:null,revoked_at:null});
-      } else if(action==='invite.revoke') {const invite=admin.invites.find(i=>i.id===form.get('id'));if(invite)invite.revoked_at=admin.as_of;}
-      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({message:action==='invite.create'?'Synthetic receipt only. Copy it now and send it yourself. Waldo did not email anyone.':'Synthetic receipt only. Invite revoked. Waldo did not email anyone.',...(action==='invite.create'?{code:'SYNTHETICCODE'}:{})}));
+      if(action!=='invite.revoke'){res.writeHead(403,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({error:'invalid_action'}));return;}
+      const invite=admin.invites.find(i=>i.id===form.get('id'));if(invite)invite.revoked_at=admin.as_of;
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({message:'Synthetic receipt only. Invite revoked. Waldo did not email anyone.'}));
       if(selected==='admin-refresh-failure')adminReadFailed=true;
     });return;
   }

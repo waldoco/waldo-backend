@@ -20,6 +20,23 @@ describe('deep read tools', () => {
       expect(await device!.handle({ day: '2026-11-29' }, {})).toMatchObject({ ok: true, data: { day: '2026-11-29', places: [] } });
     });
   });
+  it('whats_new_since tells the run how far it read, and only for a read of every kind', async () => {
+    const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName('deep-reads-frontier'));
+    await runInDurableObject(stub, async (_i, state) => {
+      const inbox = inboxStore(state.storage.sql);
+      for (let i = 1; i <= 5; i += 1) inbox.append({ dedupe_key: `loc:${i}`, occurred_at: Date.parse('2026-11-29T04:00:00Z') + i, body: { kind: 'location', place: `Place ${i}`, change: 'arrived' } });
+      const [whatsNew] = deepReadHandlers(() => inbox, clock, health) as never as Array<{ handle(a: unknown, c: unknown): Promise<{ ok: boolean; data?: Record<string, unknown> }> }>;
+      const read: [number, number][] = [];
+      const ctx = { runScope: { readFacts: (from: number, through: number) => { read.push([from, through]); } } };
+      const page = await whatsNew!.handle({ cursor: 2, limit: 2 }, ctx);
+      expect(page.data).toMatchObject({ next: 4 });
+      expect(page.data).not.toHaveProperty('through');
+      await whatsNew!.handle({ cursor: 4, limit: 50 }, ctx);
+      expect(read).toEqual([[2, 4], [4, 5]]);
+      await whatsNew!.handle({ cursor: 0, limit: 50, kinds: ['mail'] }, ctx);
+      expect(read).toHaveLength(2);
+    });
+  });
   it('query_health asks the health plane for aggregates or daily rows and says when consent is missing', async () => {
     const asked: unknown[] = [];
     const answer = { access: 'granted', metric: 'steps_window', grain: 'week', from: '2026-11-02', to: '2026-11-15', buckets: [{ key: '2026-11-02', n: 7, mean: 1 }] };

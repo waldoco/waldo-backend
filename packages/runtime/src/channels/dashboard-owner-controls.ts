@@ -1,5 +1,4 @@
 import type { ConsoleAuth } from '../identity/console-auth';
-import { inviteLink, newInviteCode } from '../identity/invite-code';
 import { parseConsoleAction } from './console';
 import { controlRevision } from './dashboard-control-actions';
 import { DASHBOARD_OVERVIEW_HEADERS } from './dashboard-overview';
@@ -7,10 +6,10 @@ import { DASHBOARD_OVERVIEW_HEADERS } from './dashboard-overview';
 export const OWNER_CONTROLS_PATH = '/console/dashboard/api/v1/owner';
 export const OWNER_CONTROLS_ACTION_PATH = `${OWNER_CONTROLS_PATH}/actions`;
 export type OwnerControlsView = 'invites' | 'account';
-type Auth = Pick<ConsoleAuth, 'memberInvites' | 'memberInvite' | 'deleteOwner'>;
+type Auth = Pick<ConsoleAuth, 'memberInvites' | 'deleteOwner'>;
 type Store = { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
 export type OwnerControlsDeps = {
-  owner: string; csrf: string; expires: number; auth: Auth | null; requestUrl: string; store: Store;
+  owner: string; csrf: string; expires: number; auth: Auth | null; store: Store;
   sessions(): Promise<readonly { csrf: string; expires: number }[]>;
   purgeOwnerFiles(): Promise<boolean>;
   eraseOwnerStorage(): Promise<void>;
@@ -20,7 +19,6 @@ type Stored = { fingerprint: string; expires: number; status: number; receipt: R
 const reply = (value: object, status = 200) => Response.json(value, { status, headers: DASHBOARD_OVERVIEW_HEADERS });
 const unavailable = () => reply({ error: 'owner_controls_unavailable' }, 503);
 const unknown: Receipt = { state: 'unconfirmed', message: 'The outcome is unconfirmed. Inspect your invite history or account state before any new request. This request will not run again.' };
-const inviteRecorded: Receipt = { state: 'recorded', message: 'Invite issuance was recorded. Its one-time code cannot be recovered or resent. Waldo did not email anyone.' };
 
 async function projection(view: OwnerControlsView, deps: OwnerControlsDeps) {
   if (!deps.auth || !deps.owner) return null;
@@ -46,11 +44,10 @@ export async function ownerControlsRead(view: OwnerControlsView, deps: OwnerCont
   } catch { return unavailable(); }
 }
 
-// Each owner-controls view takes exactly one action.
-export const OWNER_CONTROL_VIEW_ACTIONS: Readonly<Record<string, string>> = { invites: 'invite.member', account: 'account.delete' };
+// The account view takes exactly one action; the invites view is read only.
+export const OWNER_CONTROL_VIEW_ACTIONS: Readonly<Record<string, string>> = { account: 'account.delete' };
 
-// The authenticated owner DO serializes this operation. Only content-free receipts
-// survive a request: raw invite codes and signup links never enter the durable journal.
+// The authenticated owner DO serializes this operation. Only content-free receipts survive a request.
 export async function ownerControlsAction(form: FormData, deps: OwnerControlsDeps): Promise<Response> {
   const fields = ['csrf', 'action', 'value', 'view', 'revision', 'request_id', 'confirmation'];
   if ([...form.keys()].some(key => !fields.includes(key) || form.getAll(key).length !== 1) || [...form.values()].some(value => typeof value !== 'string' || value.length > 4096)) return reply({ error: 'invalid_action' }, 400);
@@ -76,20 +73,9 @@ export async function ownerControlsAction(form: FormData, deps: OwnerControlsDep
   try { current = await projection(view as OwnerControlsView, deps); } catch { return unavailable(); }
   if (!current) return unavailable();
   if (await controlRevision(current) !== form.get('revision')) return reply({ error: 'stale_read' }, 409);
-  if (view === 'invites' && 'creation_available' in current.data && !current.data.creation_available) return reply({ error: 'quota_exhausted' }, 409);
   book[key] = { fingerprint, expires: deps.expires, status: 503, receipt: unknown };
   await deps.store.put('console:owner-control-receipts', book);
   let receipt: Receipt = unknown, status = 503;
-  if (action.action === 'invite.member') {
-    const code = newInviteCode();
-    let done;
-    try { done = await deps.auth.memberInvite(deps.owner, action.value, code); } catch { return reply({ receipt: unknown, duplicate: false }, 503); }
-    receipt = done ? inviteRecorded : { state: 'rejected', message: 'Invite creation was not applied. Review quota, recipient eligibility and existing invites; no email was sent.' };
-    status = done ? 200 : 409;
-    book[key] = { fingerprint, expires: deps.expires, status, receipt };
-    try { await deps.store.put('console:owner-control-receipts', book); } catch { return reply({ receipt: unknown, duplicate: false }, 503); }
-    return reply({ receipt, duplicate: false, ...(done ? { invite: { email: action.value, code, link: inviteLink(deps.requestUrl, action.value, code), expiry_days: 14 } } : {}) }, status);
-  }
   // Files first: it is the one step that can fail without losing the account, so the owner can simply ask again.
   let filesGone = false;
   try { filesGone = await deps.purgeOwnerFiles(); } catch { filesGone = false; }

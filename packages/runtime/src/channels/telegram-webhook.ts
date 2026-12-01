@@ -171,6 +171,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" serves /app/v1/device/calendar (the owner's phone-calendar consent and each phone's latest snapshot), hands the
   // changes between snapshots to the update judge, and offers query_phone_calendar. Off unless "1".
   DEVICE_CALENDAR?: string;
+  // "1" serves the device signals (power, app-open, sleep plan) and gives get_device_context the phones' sleep plans. Off unless "1".
+  DEVICE_SIGNALS?: string;
   // "1" gives the Brief, the update triage and the intervention look the coverage facts (connected calendars and when each was
   // read, whether the phone calendar is shared, events per weekday over two weeks) and the judgment of whether that is the
   // owner's whole day. Off unless "1".
@@ -190,6 +192,9 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
   // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
   ONE_LOOP?: string;
+  // MEMORY_FILES: runs see Waldo's memory files (memory/memory-files-context) in place of the pinned profile and facts blocks
+  // and Waldo's notes page, and the brain gets memory_files; absent or anything but "1", as before. A migration switch.
+  MEMORY_FILES?: string;
   // "1" with DEVICE_PLACE "1" and the four WeatherKit secrets set offers get_weather: today's and tomorrow's weather where the
   // owner's phones last were, from WeatherKit asked with the cell's centre only. Off unless "1".
   DEVICE_WEATHER?: string;

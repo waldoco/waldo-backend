@@ -34,6 +34,9 @@ export type OneLoopDeps = Readonly<{
   openLoops?: () => readonly DueLoop[];
   localNow: (at: number) => string;
   notes: () => string;
+  // MEMORY_FILES: the memory files section (memory/memory-files-context), standing first in the run and in place of the notes;
+  // '' when the host put it in the cached system text; undefined while the switch is off.
+  files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
   // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
@@ -117,9 +120,10 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const got = deps.lease.acquire('wake', trace);
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
+  const files = deps.files?.();
   const base = {
     now: at, zone, localNow: deps.localNow(at), why: job.note,
-    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
+    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: await deps.told.today(zone, at),
     timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory: await deps.inventory(),
   };
@@ -127,7 +131,13 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
   let shown = page.facts, text = contextFor(shown);
   while (shown.length > 0 && !fitsPromptBudget(text, RUN_CONTEXT_CAP)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
-  const cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  let cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  // A run that reads past its page (whats_new_since) moves the cursor over what it read, when the read starts at or before
+  // where the cursor stands: a read that jumps ahead skipped facts, which stay unread. Released only with a completed run.
+  const readFacts = (from: number, through: number) => {
+    const stands = cursor === null ? 0 : Number(cursor);
+    if (Number.isSafeInteger(stands) && from <= stands && through > stands) cursor = String(through);
+  };
   const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
   // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
   // the alarm. A fenced run is placed again shortly instead.
@@ -144,7 +154,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     throw error;
   };
   let end: EndRunArgs | null;
-  try { end = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); }
+  try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts }); }
   catch (error) { return failed(error); }
   const made = deps.madeLines?.(trace) ?? [];
   const { outcome, words, timers } = outcomeOfEnd(end);
