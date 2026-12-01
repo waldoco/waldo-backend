@@ -1,5 +1,5 @@
 import type { RunEffectScope } from './run-effect-scope';
-import { conversationChartTexts, literalTextRedactor, redactConversationEntry, type ConversationEntry, type ConversationTree } from '@waldo/contracts';
+import { conversationChartTexts, conversationModelMessages, literalTextRedactor, redactConversationEntry, type ConversationEntry, type ConversationTree } from '@waldo/contracts';
 import { redactSecretUrls } from './egress-guard';
 import { carriesTopic, hidesTopic } from '../memory/forget-guard';
 import { forgetSourceBatch, type ForgetSource, type ForgetBatch } from '../memory/selective-forget';
@@ -76,6 +76,40 @@ export const durableConversationStore = (storage: KeyValueStorage, compaction?: 
     };
     if (scope) { if (!storage.kv) throw new Error('fenced synchronous history store unavailable'); scope.commit(() => { for (const [key, value] of Object.entries(writes)) storage.kv!.put(key, value); }); }
     else await storage.put<unknown>(writes);
+  },
+  // A chat's own chain compacts as the owner's chain does: the summary row is appended after the span it covers and never
+  // moves the leaf, the summary it replaces is marked superseded in place, and the fence is checked in the unit that writes.
+  async appendCompaction(row, supersededId, scope, fence) {
+    if (row.role !== 'compaction') throw new Error('conversation compaction row invalid');
+    const summary = redactSecretUrls(row.modelPayload), shown = redactSecretUrls(row.appPayload);
+    const entry = summary.count + shown.count > 0 ? { ...row, modelPayload: summary.text, appPayload: shown.text } : row;
+    const modelText = (stored: ConversationEntry | undefined) => stored && (conversationModelMessages([stored])[0]?.content ?? null);
+    const unit = (rows: ReadonlyMap<string, ConversationEntry>, count: number): Record<string, unknown> | boolean => {
+      const byId = new Map([...rows.values()].map((stored) => [stored.id, stored]));
+      if (byId.has(entry.id)) return true;
+      if (fence && !(fence.sources.every((source) => { const stored = modelText(byId.get(source.id)); return stored !== undefined && stored === modelText(source); }) && fence.admits())) return false;
+      const prior = supersededId === null ? undefined : [...rows].find(([, stored]) => stored.id === supersededId);
+      return { [entryKey(count)]: entry, 'conv-count': count + 1, ...(prior ? { [prior[0]]: supersededCompaction(prior[1]) } : {}) };
+    };
+    if (scope) {
+      if (!storage.kv?.list || !('get' in storage.kv)) throw new Error('fenced synchronous history store unavailable');
+      const kv = storage.kv as Pick<DurableObjectStorage['kv'], 'get' | 'list' | 'put'>;
+      return scope.commit(() => {
+        const writes = unit(new Map(kv.list<ConversationEntry>({ prefix: 'conv:' })), kv.get<number>('conv-count') ?? 0);
+        if (typeof writes === 'boolean') return writes;
+        for (const [key, value] of Object.entries(writes)) kv.put(key, value);
+        return true;
+      });
+    }
+    const writes = unit(await storage.list<ConversationEntry>({ prefix: 'conv:' }), (await storage.get<number>('conv-count')) ?? 0);
+    if (typeof writes === 'boolean') return writes;
+    await storage.put<unknown>(writes);
+    return true;
+  },
+  compactionAttempt: async (chainRef) => (await storage.get<number>(`compaction-attempt:${chainRef}`)) ?? null,
+  async noteCompactionAttempt(chainRef, at, scope) {
+    if (scope) { if (!storage.kv) throw new Error('fenced synchronous history store unavailable'); scope.commit(() => storage.kv!.put(`compaction-attempt:${chainRef}`, at)); }
+    else await storage.put<unknown>({ [`compaction-attempt:${chainRef}`]: at });
   },
   windowStart: async (chainRef) => (await storage.get<WindowStart>(`window-start:${chainRef}`)) ?? null,
   async noteWindowStart(chainRef, start, scope) {
