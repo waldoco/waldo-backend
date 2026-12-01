@@ -100,6 +100,8 @@ export const appApprovalV1Schema = z.strictObject({
   health: appApprovalHealthV1Schema.optional(), withdrawal: appApprovalWithdrawalV1Schema.optional(),
   // "Why this changed", approvals revision 8: the steps behind the card, present only when Waldo kept any (./why).
   why: appWhyV1Schema.optional(),
+  // Approvals revision 11: the model judged this card loses its use if the owner decides late.
+  time_sensitive: z.literal(true).optional(),
 }).refine(approval => approval.exact[EXACT_BY_KIND[approval.kind]] !== undefined, { error: 'exact must name what this kind changes', path: ['exact'] })
   .refine(({ kind, exact: { message } }) => message === undefined || (kind === 'email_send' || kind === 'agent_mail_send' ? message.subject !== null : kind === 'message_send' && message.subject === null),
     { error: 'a draft belongs to a send: an email with its subject, a message without one', path: ['exact', 'message'] })
@@ -126,21 +128,25 @@ export const APP_APPROVALS_WHY_REVISION = 8;
 export const APP_APPROVALS_CALENDAR_PLAN_REVISION = 9;
 // A build that predates revision 10 reads a held send as outcome_unknown, with nothing to decide on it.
 export const APP_APPROVALS_SENDING_REVISION = 10;
-export const APP_APPROVALS_CONTRACT_REVISION = 10;
+// A build that predates revision 11 is never sent time_sensitive.
+export const APP_APPROVALS_TIME_SENSITIVE_REVISION = 11;
+export const APP_APPROVALS_CONTRACT_REVISION = 11;
 // A kind with no shape an older build can parse is never shown to that build as a card: it is left out of the list, and
 // the chat carries its words instead (appApprovalParts), never a card hidden without a word.
 const KIND_SINCE_REVISION: Readonly<Partial<Record<ApprovalKindV1, number>>> = {
   agent_mail_send: APP_APPROVALS_AGENT_MAIL_REVISION, standing_grant: APP_APPROVALS_STANDING_GRANT_REVISION, calendar_plan: APP_APPROVALS_CALENDAR_PLAN_REVISION,
 };
 export const appApprovalKindShownAt = (kind: ApprovalKindV1, revision: number): boolean => revision >= (KIND_SINCE_REVISION[kind] ?? 1);
-// An approval as a build reading `revision` parses it: revision 9 and below is the shape before a held send, revision 7 and below is the shape before the steps behind it, revision 5 the shape before the withdrawal, revision 3 the shape
+// An approval as a build reading `revision` parses it: revision 10 and below is the shape before a time-sensitive mark, revision 9 and below the shape before a held send, revision 7 and below is the shape before the steps behind it, revision 5 the shape before the withdrawal, revision 3 the shape
 // before the health origin, revision 2 the shape before the draft of a send, and revision 1 the shape before the calendar
 // details too. An approval a revision leaves whole is returned as it is.
 export const appApprovalAtRevision = (held: AppApprovalV1, revision: number): AppApprovalV1 => {
   const { undo_until: _held, ...unheld } = held;
   const approval: AppApprovalV1 = revision < APP_APPROVALS_SENDING_REVISION && held.state === 'sending' ? { ...unheld, state: 'outcome_unknown', actions: [] } : held;
-  const { why, ...withoutWhy } = approval;
-  const explained = revision < APP_APPROVALS_WHY_REVISION && why !== undefined ? withoutWhy : approval;
+  const { time_sensitive: _urgent, ...unflagged } = approval;
+  const flagged = revision < APP_APPROVALS_TIME_SENSITIVE_REVISION && approval.time_sensitive !== undefined ? unflagged : approval;
+  const { why, ...withoutWhy } = flagged;
+  const explained = revision < APP_APPROVALS_WHY_REVISION && why !== undefined ? withoutWhy : flagged;
   const { withdrawal, ...withoutWithdrawal } = explained;
   const current = revision < APP_APPROVALS_WITHDRAWAL_REVISION && withdrawal !== undefined ? withoutWithdrawal : explained;
   const { health, ...withoutHealth } = current;

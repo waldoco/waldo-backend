@@ -1,6 +1,7 @@
 import type { RunEffectScope } from '../channels/run-effect-scope';
 import { noteHealthRead } from '../memory/memory-file-fence';
 import { peelWhy, type TrailRead, type TrailStep } from './why-trail';
+import { CARD_FLAG_TOOLS, peelCardFlags } from './card-flags';
 import type { RunOrigin } from '@waldo/contracts';
 import {
   TOOL_PERMISSIONS,
@@ -109,6 +110,8 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   // The numbers this run's health-plane reads returned, which no memory file write may carry (memory/memory-file-fence).
   healthReadNumbers?: Set<string>;
   claimedWhy?: unknown;
+  // A proposing call's time_sensitive, taken off its arguments (tools/card-flags).
+  claimedTimeSensitive?: boolean;
   whySteps?: readonly TrailStep[];
   // Where the owner asked: the surface and conversation of the owner's own turn, or of the turn whose card an approved replay
   // runs. Work it starts answers there.
@@ -318,7 +321,8 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
     return failDispatch(call.id, tool.data, toolError('approval_denied'), 'forbidden', 'approval_denied');
   }
   const hookCtx: Ctx = handler.proposal_only === true ? { ...ctx, proposalOnlyCall: tool.data } : ctx;
-  const { args: callArgs, why: claimedWhy } = handler.takes_why === true ? peelWhy(call.args) : { args: call.args, why: undefined };
+  const { args: whyless, why: claimedWhy } = handler.takes_why === true ? peelWhy(call.args) : { args: call.args, why: undefined };
+  const { args: callArgs, timeSensitive: claimedTimeSensitive } = CARD_FLAG_TOOLS.has(tool.data) ? peelCardFlags(whyless) : { args: whyless, timeSensitive: false };
 
   let preToolPayload: Extract<HookPayload, { event: 'PreToolUse' }> = {
     event: 'PreToolUse',
@@ -398,7 +402,7 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
       ctx.runScope?.admit();
       const store = options.offload;
       const limit = readLimitMs(tool.data, options.toolDeadline);
-      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, text, ctx, store) } : {}) }), limit);
+      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedTimeSensitive ? { claimedTimeSensitive } : {}), ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, text, ctx, store) } : {}) }), limit);
       if (settled === GIVEN_UP) return failDispatch(call.id, tool.data, readTimedOut(limit!), 'transient', 'timed_out');
       handlerResult = settled;
     }

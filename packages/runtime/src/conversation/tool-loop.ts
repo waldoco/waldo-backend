@@ -5,6 +5,7 @@ import { LLM_TOOL_TURNS_MAX, PROVIDER_OF, toolError, toolNameSchema, toolParamet
 import { dispatchTool, guardLabel, type DispatchToolOptions, type ToolDispatcherContext } from '../tools/dispatcher';
 import { toolsWhere } from '../tools/records';
 import { recordRead, withWhyParameter } from '../tools/why-trail';
+import { CARD_FLAG_TOOLS, withCardFlags } from '../tools/card-flags';
 import { CONNECT_BUTTON_SENT, CONNECT_BUTTON_UNSENT } from '../tools/live/connect-text';
 import { ClosedRunError } from '../channels/run-effect-scope';
 import { FINAL_ANSWER_RESERVE_MS, MODEL_CALL_TIMEOUT_MS, PROMPT_CACHE_TTL_MS, turnDeadlineFor, withCallDeadline } from '../llm/time-budget';
@@ -50,7 +51,7 @@ export const toolDefinitions = (handlers: DispatchToolOptions<ToolDispatcherCont
   handlers.map((handler) => ({
     name: handler.name,
     description: handler.description,
-    parameters: handler.takes_why ? withWhyParameter(toolParameters(handler.schema)) : toolParameters(handler.schema),
+    parameters: (CARD_FLAG_TOOLS.has(handler.name) ? withCardFlags : (p: Record<string, unknown>) => p)(handler.takes_why ? withWhyParameter(toolParameters(handler.schema)) : toolParameters(handler.schema)),
   }));
 
 // The model judges progress within hard round/shared budgets and run-scope fences. It hears about the budget only near

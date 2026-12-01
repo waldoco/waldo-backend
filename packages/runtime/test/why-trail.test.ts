@@ -97,8 +97,8 @@ describe('the why argument on a proposing tool', () => {
   it('appears in a tool definition only when the tool takes it, beside the tool\'s own parameters', () => {
     const plain = { name: 'propose_calendar_change', description: 'Propose a change.', schema: z.strictObject({ reason: z.string() }) };
     const [before] = toolDefinitions([plain] as never), [after] = toolDefinitions([{ ...plain, takes_why: true }] as never);
-    expect(Object.keys((before!.parameters as { properties: object }).properties)).toEqual(['reason']);
-    expect(Object.keys((after!.parameters as { properties: object }).properties)).toEqual(['reason', 'why']);
+    expect(Object.keys((before!.parameters as { properties: object }).properties)).toEqual(['reason', 'time_sensitive']);
+    expect(Object.keys((after!.parameters as { properties: object }).properties)).toEqual(['reason', 'why', 'time_sensitive']);
     expect((after!.parameters as { required?: string[] }).required ?? []).not.toContain('why');
   });
 

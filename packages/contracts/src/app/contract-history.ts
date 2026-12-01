@@ -52,6 +52,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     8: 'A card carries the steps behind it.',
     9: 'A day plan added in one tap.',
     10: 'An approved send waits a few seconds before it goes: its state is sending, and undo stops it until undo_until.',
+    11: 'A card Waldo judged loses its use if decided late carries time_sensitive.',
   },
   device: {
     1: 'The phone\'s locale beside its time zone, charging and unplugged, app opens, and the next alarm and bedtime the owner set.',

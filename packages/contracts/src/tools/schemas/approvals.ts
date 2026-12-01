@@ -43,3 +43,7 @@ export const whyStepArgSchema = z.strictObject({
 export const whyArgSchema = z.array(whyStepArgSchema).min(1).max(APP_WHY_STEPS_MAX_V1)
   .describe('Optional. Up to 8 steps behind this card, each tied to something you read this turn. A step naming nothing you read is dropped.');
 export type WhyStepArg = z.infer<typeof whyStepArgSchema>;
+
+// On a proposing tool: the card loses its use if the owner decides late. The model's judgment; the app may show it first.
+export const timeSensitiveArgSchema = z.boolean().optional()
+  .describe('Optional. true when this card is worth less if the owner decides late: a reply before a meeting starts, a slot that will go, a form that closes. Leave it out otherwise.');
