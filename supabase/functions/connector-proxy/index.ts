@@ -6,7 +6,7 @@ import { accessTokenCache, cachedGoogleBearer, GOOGLE_REVOKE_OUTCOMES, googleAcc
 import { executeProxyIntent, ProxyIntentError, type IntentClaim } from '../../../packages/runtime/src/connectors/proxy-intent.ts';
 import { callMcpTransport, McpAuthError, McpHttpError, McpToolError } from '../../../packages/runtime/src/connectors/mcp-transport.ts';
 import { GOOGLE_MCP_READ_ONLY, googleMcpServer, isGoogleMcpRead } from '../../../packages/runtime/src/connectors/google-mcp.ts';
-import { CALENDAR_PUSH_PATH, describePushFailure, GooglePushError, startCalendarWatch, startGmailWatch, stopChannel } from '../../../packages/runtime/src/connectors/google-push.ts';
+import { CALENDAR_PUSH_PATH, describePushFailure, GooglePushError, PUSH_UNSUPPORTED, pushUnsupported, startCalendarWatch, startGmailWatch, stopChannel } from '../../../packages/runtime/src/connectors/google-push.ts';
 import { safeMcpErrorDiagnostic, type McpErrorDiagnostic } from '../../../packages/runtime/src/connectors/mcp-error-diagnostic.ts';
 
 declare const Deno: {env:{get(name:string):string|undefined};serve(handler:(request:Request)=>Promise<Response>):unknown};
@@ -56,7 +56,7 @@ const LOGGED_CODES = new Set([...READ_FAILURE_CODES, GOOGLE_MCP_READ_ONLY, 'unkn
   'intent_required', 'intent_conflict', 'intent_pending', 'unreadable response', 'google token failed: invalid_grant', 'google token transient failure', 'google token configuration failure',
   'google token protocol failure', 'drive_invalid_request', 'drive_invalid_response', 'drive_auth_failed', 'drive_access_denied', 'drive_scope_missing', 'drive_service_disabled',
   'drive_not_found', 'drive_rate_limited', 'drive_read_failed', 'drive_source_changed', 'drive_content_unsupported',
-  'google_push_invalid_request', 'google_push_auth', 'google_push_refused', 'google_push_transient', 'google_push_malformed']);
+  'google_push_invalid_request', 'google_push_auth', 'google_push_refused', 'google_push_transient', 'google_push_malformed', PUSH_UNSUPPORTED]);
 
 // One structured line per call: operation, method, outcome and duration. Never the code, verifier,
 // token, account or arguments. The operation and method come from the request body, so only known ones are logged.
@@ -123,7 +123,7 @@ const handle = async (body: Body): Promise<Response> => {
       } catch (error) {
         if (error instanceof GooglePushError) {
           console.error(JSON.stringify({ event: 'google_watch_failed', op: body.op, ...describePushFailure(error) }));
-          return fail(error.status, error.message);
+          return fail(error.status, pushUnsupported(error) ? PUSH_UNSUPPORTED : error.message);
         }
         if (error instanceof GoogleTokenError) return fail(error.status, 'google_refresh_failed');
         return fail(502, 'google_push_transient');
