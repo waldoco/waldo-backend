@@ -34,6 +34,9 @@ export type OneLoopDeps = Readonly<{
   openLoops?: () => readonly DueLoop[];
   localNow: (at: number) => string;
   notes: () => string;
+  // MEMORY_FILES: the memory files section (memory/memory-files-context), standing first in the run and in place of the notes;
+  // '' when the host put it in the cached system text; undefined while the switch is off.
+  files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
   // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
@@ -117,9 +120,10 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const got = deps.lease.acquire('wake', trace);
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
+  const files = deps.files?.();
   const base = {
     now: at, zone, localNow: deps.localNow(at), why: job.note,
-    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(),
+    goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: await deps.told.today(zone, at),
     timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory: await deps.inventory(),
   };

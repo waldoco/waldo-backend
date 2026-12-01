@@ -18,6 +18,7 @@ const TABLES: Record<string, Row> = {
   // Memory and derived stores
   reminder_notes: purged('memory-forget-do-provider.test.ts'),
   waldo_notes: purged('forget-waldo-notes.test.ts'),
+  memory_files: purged('forget-memory-files.test.ts'),
   home_card: purged('forget-home-card.test.ts'),
   wake_untold: purged('forget-wake-untold.test.ts'),
   told_today: purged('forget-told-today.test.ts'),

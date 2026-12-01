@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { BINDING_BUDGET, checkConfig, checkSources, runbookSecretNames } from '../guards/guard-switches-binding.mjs';
+import { BINDING_BUDGET, checkConfig, checkMigrationSwitches, checkSources, MIGRATION_SWITCHES, runbookSecretNames } from '../guards/guard-switches-binding.mjs';
 import { parseJsonc } from '../jsonc.mjs';
 import { flatConfig } from '../wrangler-vars.mjs';
 
@@ -100,4 +100,17 @@ test('the move kept every var the Worker reads, by name and value, in both envir
 test('switches added after the move and then removed stay absent in both environments', () => {
   const now = flatConfig(config);
   for (const vars of [now.vars, now.env.staging.vars]) for (const name of ['EVENT_PUSH_PER_DAY', 'GENERAL_WAKE', 'WAKE_EVENT_GAP_MIN', 'HELD_RAISE', 'SEPARATE_TOGGLES', 'NIGHT_RULE', 'BRIEF_BODY_REVISION', 'OWNER_SPEND_CEILING_USD', 'MEMORY_OUTSIDE_NOTES']) assert.ok(!Object.hasOwn(vars, name), name);
+});
+
+test('a migration switch past its removal date fails wherever it still stands; before it, or once removed, it passes', () => {
+  const [name, { removeAfter }] = [...MIGRATION_SWITCHES][0];
+  assert.ok(Object.hasOwn(config.vars.WALDO_SWITCHES, name) && Object.hasOwn(config.env.staging.vars.WALDO_SWITCHES, name));
+  assert.deepEqual(checkMigrationSwitches(config, removeAfter), []);
+  const after = checkMigrationSwitches(config, '2099-01-01');
+  assert.ok(after.some(line => line.startsWith(`production: migration switch ${name}`)) && after.some(line => line.startsWith(`staging: migration switch ${name}`)), after.join('; '));
+  const removed = clone();
+  delete removed.vars.WALDO_SWITCHES[name];
+  for (const block of Object.values(removed.env)) if (block.vars?.WALDO_SWITCHES) delete block.vars.WALDO_SWITCHES[name];
+  if (removed.previews?.vars?.WALDO_SWITCHES) delete removed.previews.vars.WALDO_SWITCHES[name];
+  assert.deepEqual(checkMigrationSwitches(removed, '2099-01-01'), []);
 });
