@@ -646,22 +646,21 @@ describe('claim origin classes (gate provenance)', () => {
     });
   });
 
-  it('a claim seen once can never promote - recurrence is enforced in code, not prompted', async () => {
+  it('promotion is the model\'s call under a constellation it admitted, from the first sighting; without one, nothing promotes', async () => {
     await withSql((sql) => {
       const store = claimStore(sql);
       store.add({ kind: 'observation', text: 'Single episode', source: 'stated', evidence: 'said once', origin: 'owner' }, AT);
-      const once = store.claims()[0]!;
-      const detail = applyPromotion(store, JSON.stringify({
-        constellations: [],
-        links: [],
-        promoted: [once.id],
-      }), AT);
-      expect(detail).toBe('nodes0 edges0 promoted0 rejected1');
-      expect(store.claims()[0]!.status).toBe('active');
-      store.seen(once.id, AT);
-      const second = applyPromotion(store, JSON.stringify({ constellations: [], links: [], promoted: [once.id] }), AT);
-      expect(second).toBe('nodes0 edges0 promoted0 rejected1');
+      store.add({ kind: 'pattern', text: 'Related pattern', source: 'stated', evidence: 'said too', origin: 'owner' }, '2026-09-25T04:00:00Z');
+      const [once, other] = [...store.claims()].sort((a, b) => a.id - b.id);
+      expect(once!.seen_count).toBe(1);
+      expect(applyPromotion(store, JSON.stringify({ constellations: [], links: [], promoted: [once!.id] }), AT)).toBe('nodes0 edges0 promoted0 rejected1');
       expect(store.claims('promoted')).toEqual([]);
+      const detail = applyPromotion(store, JSON.stringify({
+        constellations: [{ id: null, replaces: [], area: 'work', label: 'Episodes', summary: 'Two related notes', strength: 0.6, spots: [once!.id, other!.id] }],
+        links: [], promoted: [once!.id],
+      }), AT);
+      expect(detail).toBe('nodes1 edges0 promoted1');
+      expect(store.claims('promoted').map((claim) => claim.id)).toEqual([once!.id]);
     });
   });
 
