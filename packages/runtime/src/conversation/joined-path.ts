@@ -18,6 +18,8 @@ export type JoinedConversationModel = Readonly<{
   }>): Promise<string>;
 }>;
 
+export type WindowedHistory = Readonly<{ messages: readonly ConversationModelMessage[]; entryIds: readonly string[]; stats: CompactedStats }>;
+
 export type JoinedConversationRequest = Readonly<{
   runScope?: RunEffectScope;
   authenticatedOwnerId: string;
@@ -45,7 +47,12 @@ export class JoinedConversationPath {
     private readonly model: JoinedConversationModel,
     private readonly tree = new ConversationTree(),
     private readonly publications = new Map<string, JoinedConversationPublication>(),
-    private readonly observers?: { onWindow?: (stats: CompactedStats) => void },
+    private readonly observers?: {
+      onWindow?: (stats: CompactedStats) => void;
+      // The tool rounds behind each earlier reply, attached to the window before its stats are read (B12): clearing old
+      // results happens before the compaction trigger is measured.
+      rounds?: (history: WindowedHistory) => Promise<Readonly<{ messages: readonly ConversationModelMessage[]; stats: CompactedStats }>>;
+    },
     private readonly compaction: CompactionSettings = COMPACTION,
   ) {}
 
@@ -69,7 +76,8 @@ export class JoinedConversationPath {
     // F1: bound the model input before the call - the full ancestor path grows without limit
     // otherwise, and provider-side overflow is a failed turn (paper audit, arXiv 2609.20804).
     // With compaction on, a live summary row is kept ahead of the window instead of being its first casualty.
-    const windowed = compactedHistory(this.tree, request.userEntry.id, request.historyStartRef, this.compaction, request.windowFrom);
+    const plain = compactedHistory(this.tree, request.userEntry.id, request.historyStartRef, this.compaction, request.windowFrom);
+    const windowed = this.observers?.rounds ? await this.observers.rounds(plain) : plain;
     this.observers?.onWindow?.(windowed.stats);
     request.runScope?.admit();
     const text = await this.model.complete({

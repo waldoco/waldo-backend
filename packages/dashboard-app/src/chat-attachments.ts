@@ -8,7 +8,7 @@ export const UPLOAD_URL = `${CHAT_URL}/uploads`;
 export const UPLOAD_KIND_HEADER = 'x-waldo-upload-kind';
 export const UPLOAD_NAME_HEADER = 'x-waldo-upload-name';
 export const UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
-export const CAPTION_MAX_CHARS = 1024;
+export const CAPTION_MAX_CHARS = 65_536;
 // The image types the upload route takes as a photo. Any other file, an image of another type included, goes as a file.
 export const PHOTO_TYPES: readonly string[] = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 // The longest name the route takes for a file.

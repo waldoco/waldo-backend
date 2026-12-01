@@ -46,9 +46,6 @@ export const showChartHandler = (book: TurnChartBook): ToolHandler<ShowChartArgs
   turn_bound: true,
   async handle(args, ctx) {
     if (ctx.trigger !== 'user_message' || ctx.ownerInitiated !== true || !ctx.turnId) return result({ shown: false, reason: 'not_owner_turn' });
-    // Raw readings never go into the transcript, and a chart's points are kept there: a turn whose model has seen a reading
-    // (from a tool or in its own context) draws none.
-    if (ctx.healthShown === true) return result({ shown: false, reason: 'health_in_turn' });
     // Chart text is stored like the reply's own, so a secret-bearing link in it is removed the same way.
     const kept = (text: string) => redactSecretUrls(text).text;
     const left = book.queue(ctx.turnId, { title: kept(args.title), unit: kept(args.unit), alt_text: kept(args.alt_text),
@@ -68,15 +65,16 @@ type HealthRead = Readonly<{ series: HealthSeries }> | Readonly<{ unavailable: E
 const dayStart = (day: string): number => Date.parse(`${day}T00:00:00Z`);
 // Only days with a value become points: nothing is invented for a day the store has none for.
 export const readHealthSeries = async (query: HealthChartQuery, read: HealthChartRead): Promise<HealthRead> => {
-  const answer = await read({ signals: [query.signal as GetHealthArgs['signals'][number]], from: query.from, to: query.to, aggregation: 'daily' });
+  const answer = await read({ signals: [query.signal as NonNullable<GetHealthArgs['signals']>[number]], from: query.from, to: query.to, aggregation: 'daily' });
   if (!answer.ok) return { refused: answer.error };
   if (answer.data.state === 'unavailable') return { unavailable: answer.data.reason };
+  if (!('signals' in answer.data)) return { unavailable: 'read_failed' };
   const [series] = answer.data.signals;
   const points = (series?.days ?? []).flatMap(day => day.value === null ? [] : [{ t: dayStart(day.day), v: day.value }]);
   return points.length && series ? { series: { unit: series.unit, points } } : { unavailable: 'no_readings' };
 };
 const SIGNAL_LABELS: Readonly<Record<string, string>> = {
-  sleep: 'Sleep', sleep_midpoint: 'Sleep midpoint', hrv: 'HRV', resting_hr: 'Resting heart rate', heart_rate: 'Heart rate', movement: 'Movement',
+  sleep: 'Sleep', sleep_midpoint: 'Sleep midpoint', hrv: 'HRV', resting_hr: 'Resting heart rate', heart_rate: 'Heart rate', heart_rate_peak: 'Heart rate peak', movement: 'Movement',
   daylight: 'Daylight', sleep_light: 'Light sleep', sleep_deep: 'Deep sleep', sleep_rem: 'REM sleep', sleep_awake: 'Awake in bed',
   sleep_efficiency: 'Sleep efficiency', respiratory_rate: 'Breathing rate', spo2: 'Blood oxygen', wrist_temperature: 'Wrist temperature',
   walking_hr: 'Walking heart rate', hr_recovery: 'Heart rate recovery', vo2_max: 'VO2 max', steps: 'Steps', active_energy: 'Active energy',

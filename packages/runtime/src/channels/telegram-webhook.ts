@@ -30,25 +30,13 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   SPEND_UNLIMITED_OWNERS?: string;
   // 'on' turns conversation compaction on for the app chat; anything else keeps the plain window.
   WALDO_COMPACTION?: string;
-  // '1' cuts chat history in steps and holds the start between cuts, so the provider's cache keeps the leading history.
-  WALDO_STEPPED_WINDOW?: string;
-  // '1' caps standing orders and quests in the prompt and clears a turn's tool results down to the latest few past a size.
-  WALDO_CONTEXT_CAPS?: string;
   // '1' runs the compaction a drain makes due in a later alarm pass of its own, never in the pass that ran the owner's turns.
   WALDO_COMPACTION_WAKE?: string;
-  // '1' holds every chat's history to the conversation layer of the call budget and measures each call against its class's ceiling.
-  WALDO_CALL_CEILINGS?: string;
   // The context budget's sizes (conversation/context-budget.ts); each defaults to its value there.
   WALDO_HISTORY_BUDGET_TOKENS?: string;
-  WALDO_CHAT_CEILING_TOKENS?: string;
-  WALDO_JOB_CEILING_TOKENS?: string;
-  WALDO_HARD_CEILING_TOKENS?: string;
   WALDO_STEPPED_WINDOW_TARGET?: string;
-  WALDO_TOOL_RESULTS_CLEAR_AT_CHARS?: string;
   WALDO_TOOL_RESULTS_KEEP_LATEST?: string;
-  WALDO_STANDING_ORDERS_CHARS?: string;
   WALDO_WHATS_NEW_CHARS?: string;
-  WALDO_QUESTS_CHARS?: string;
   WALDO_TIMEZONE_ASK?: string;
   WALDO_ENVIRONMENT?: string;
   WALDO_OWNER_DO_NAMESPACE?: string;
@@ -58,9 +46,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // The provider that runs the owner path: 'openai' or 'anthropic' (the default). The other provider is every route's
   // fallback when its key is deployed; a chosen provider without a deployed key yields to the one that has it.
   WALDO_MODEL_PROVIDER?: string;
-  // 'on' loads the brain's core tools up front and the rest through the provider's tool search, with strict OpenAI
-  // schemas; anything else (the default, and every environment until a staging smoke passes) sends every tool up front.
-  WALDO_TOOL_SEARCH?: string;
   WALDO_TOOL_LOADER?: string;
   // 'on' shows owner replies while they are written (Telegram drafts, the app's receipt draft). Off when unset.
   WALDO_STREAM_REPLIES?: string;
@@ -171,6 +156,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" serves /app/v1/device/calendar (the owner's phone-calendar consent and each phone's latest snapshot), hands the
   // changes between snapshots to the update judge, and offers query_phone_calendar. Off unless "1".
   DEVICE_CALENDAR?: string;
+  // "1" serves the owner's phone contacts (consent and uploads, /app/v1/phone-context/) and search_contacts reads them. Off unless "1".
+  PHONE_CONTEXT?: string;
   // "1" serves the device signals (power, app-open, sleep plan) and gives get_device_context the phones' sleep plans. Off unless "1".
   DEVICE_SIGNALS?: string;
   UNDO_SEND_HOLD_MS?: string;
@@ -191,8 +178,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   ARRIVAL_LOOK?: string;
   // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
-  // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
-  ONE_LOOP?: string;
   // MEMORY_FILES: runs see Waldo's memory files (memory/memory-files-context) in place of the pinned profile and facts blocks
   // and Waldo's notes page, and the brain gets memory_files; absent or anything but "1", as before. A migration switch.
   MEMORY_FILES?: string;
@@ -272,19 +257,11 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   UNDOABLE_INWARD?: string;
   // "1": the owner's WhatsApp turns read and write the owner's own chain, the one their app chat uses (conversation/one-timeline.ts).
   WALDO_ONE_TIMELINE?: string;
-  // "1": the owner's own reply takes a light step that answers quick chat or hands the turn to the strong role, and every task
-  // worker runs on the chat model (async-tools.ts).
-  WALDO_LIGHT_CHAT?: string;
   // "1": Claude's thinking is replayed through a turn's tool loop, and the loop keeps one tool list to its close (llm/anthropic.ts).
   WALDO_THINKING_REPLAY?: string;
   // "1": the runs that decide something or write the owner's memory, and the reader worker, run on the chat model; planning
   // runs ask for PLANNING_EFFORT (owner-turn.ts).
   WALDO_STRONG_ROLES?: string;
-  // The light chat roles' models (roster ids) and the light step's output cap; unset, each is its default (async-tools.ts lightChatRoles).
-  WALDO_LIGHT_ROLE_MODEL?: string;
-  WALDO_STRONG_ROLE_MODEL?: string;
-  WALDO_STRONG_ROLE_FALLBACK_MODEL?: string;
-  WALDO_LIGHT_ROLE_MAX_TOKENS?: string;
   // "1": a WhatsApp message admitted while other work holds the owner's chain gets one line saying it is next (owner-first.ts).
   // The approved re-engagement template (WhatsApp Manager) sent when the 24-hour window is closed; unset holds without knocking.
   WHATSAPP_REENGAGE_TEMPLATE?: string;
@@ -337,8 +314,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1": Waldo knocks on a closed WhatsApp window at most once in 24 hours while something waits, and looks again each day
   // instead of once per closed window. Off unless "1".
   WHATSAPP_DAILY_KNOCK?: string;
-  // "1": Waldo's own sends follow the owner's choice among their other surfaces even while Telegram is linked.
-  PROACTIVE_OVER_TELEGRAM?: string;
   // '1': with no proactive template approved, Waldo's own work outside WhatsApp's window knocks with the re-engage template;
   // and, whichever template knocks, a copy the window keeps raises one app push per closed window.
   REENGAGE_PROACTIVE?: string;

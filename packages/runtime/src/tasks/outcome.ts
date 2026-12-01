@@ -2,7 +2,7 @@ import type { EndRunArgs, RunTimer } from '@waldo/contracts';
 import { readSafetyFlag } from '../conversation/safety-flag';
 import type { CrisisKind } from '../delivery-gate/crisis-line';
 
-// ONE_LOOP: what a run decided, from the end_run call that closed it (schema-checked at dispatch). Code maps shape only; which
+// What a run decided, from the end_run call that closed it (schema-checked at dispatch). Code maps shape only; which
 // end to choose is the model's. A run that closed without end_run is silent with that reason, never speech: words the model
 // did not choose to send are not sent. The words are the call's message, never the loop's reply text, so receipts or anything
 // else the host adds to a reply cannot displace the decision.

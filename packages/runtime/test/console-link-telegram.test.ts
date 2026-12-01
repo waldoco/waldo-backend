@@ -133,7 +133,8 @@ it('the owner\'s own request sends one link to their Telegram chat; it reaches n
     await vi.waitFor(() => expect(turn().map(span => span['langfuse.observation.metadata.hop'])).toEqual(expect.arrayContaining(['tool_send_console_link', 'console_link', 'llm_reply'])));
     // The turn's text really reached every sink: the scan below is not vacuous.
     const sinks = await everywhere(owner.state, owner);
-    for (const sink of ['prompts', 'otlp', 'logs'] as const) expect(sinks[sink], sink).toContain('send_console_link');
+    // A successful hop prints nothing to the console any more, so the log sink is still scanned below but not asserted non-empty.
+    for (const sink of ['prompts', 'otlp'] as const) expect(sinks[sink], sink).toContain('send_console_link');
     expect(sinks.otlp).toContain('Can you send me my console link?');
     expect(sinks.traces).toContain('send_console_link');
     expect(prompts()).toContain('"sent":true,"surface":"telegram"');

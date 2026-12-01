@@ -56,7 +56,7 @@ describe('proactive follow-ups are on by default, per-owner opt-out', () => {
       expect(proactivityLine(book.proactivity())).not.toContain('follow-ups');
       book.setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', followups: false });
       expect(book.proactivity().followups).toBe(false);
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; no quiet hours; follow-ups off');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: no quiet hours; follow-ups off');
       book.setProactivity({ quiet_start: '23:00', quiet_end: '07:00', volume: 'low' });
       expect(book.proactivity().followups).toBe(false);
       book.setProactivity({ quiet_start: null, quiet_end: null, volume: 'normal', followups: true });
@@ -106,7 +106,7 @@ describe('news of new capabilities is on by default, per-owner opt-out', () => {
       const tool = loopHandlers(book).find((h) => h.name === 'set_proactivity')!;
       expect(book.proactivity().feature_news).not.toBe(false);
       await run(tool, { quiet_start: null, quiet_end: null, volume: 'normal', feature_news: false });
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; no quiet hours; news of new capabilities off');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: no quiet hours; news of new capabilities off');
       await run(tool, { quiet_start: '23:00', quiet_end: '07:00', volume: 'low', followups: false });
       expect(book.proactivity()).toMatchObject({ feature_news: false, followups: false });
       await run(tool, { quiet_start: null, quiet_end: null, volume: 'normal', feature_news: true });
@@ -120,9 +120,9 @@ describe('proactivity', () => {
   it('defaults to high with no quiet hours and stores owner settings', async () => {
     await withSql((sql) => {
       const book = loopBook(sql, { newId: () => 'x', now: () => 0 });
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; no quiet hours');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: no quiet hours');
       book.setProactivity({ quiet_start: '23:00', quiet_end: '07:30', volume: 'low' });
-      expect(proactivityLine(book.proactivity())).toBe('Proactivity: volume high; quiet hours 23:00-07:30');
+      expect(proactivityLine(book.proactivity())).toBe('Proactivity: quiet hours 23:00-07:30');
       book.setProactivity({ quiet_start: '23:00', quiet_end: null, volume: 'high' });
       expect(book.proactivity()).toEqual({ quiet_start: null, quiet_end: null, volume: 'high' });
     });

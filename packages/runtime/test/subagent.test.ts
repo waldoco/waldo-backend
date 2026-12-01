@@ -22,13 +22,14 @@ import { evaluateTurnClaims, receiptsFromLoopEvents } from '../src/hooks/claim-h
 import { receiptLine } from '../src/hooks/receipt-line';
 import { sanitise } from '../src/scribe/sanitiser';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const ctx = {
   authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES,
   sourceTaint: null, toolArgSourceTaint: null,
-  sanitise: adapters.safety.sanitise,
+  sanitise: adapters.safety.sanitise, runTools: OWNER_CHAT_RUN,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 0 }),
 };
 
@@ -87,7 +88,7 @@ describe('delegate_task (subagent orchestration v1)', () => {
     const outputs: string[] = [];
     let n = 0;
     await runToolLoop({
-      handlers: [delegate], ctx: { ...ctx }, maxSteps: 25,
+      handlers: [delegate], ctx: { ...ctx, ownerInitiated: true }, maxSteps: 25,
       onTool: (event) => outputs.push(event.output),
       step: async (tools) => {
         n += 1;
@@ -183,6 +184,7 @@ describe('subagent dispatcher boundary (S1 taint)', () => {
       sourceTaint: null,
       toolArgSourceTaint: null,
       sanitise,
+      runTools: OWNER_CHAT_RUN,
     };
   }
 

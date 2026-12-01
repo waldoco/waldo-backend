@@ -1,0 +1,145 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { claimStore } from '../src/memory/claims';
+import { FIRST_RUN_ID } from '../src/onboarding/core-set';
+import { KNOW_THE_OWNER, KNOW_THE_OWNER_MARK } from '../src/onboarding/know-the-owner';
+import { waldoNotesBook } from '../src/channels/waldo-notes';
+import { loopJobs } from '../src/tasks/loop-jobs';
+import { loopBook } from '../src/channels/loops';
+import { Scheduler } from '../src/scheduler/multiplexer';
+import { productionDeps } from '../src/seams/deps';
+import { ensureSchema } from '../src/tracer/schema';
+import { setHealthModelUse } from '../src/ingress/health-consent';
+import { skipBaselines } from './helpers/baseline-clock';
+
+// The owner creates their login and Waldo's main agent starts: the app's first onboarding call arms one loop run, with no wait
+// for answers or connections, and that run carries the standing goal to know the owner. Every later run reads the same goal
+// from Waldo's own notes. Through the real owner object, with a scripted model: the calls prove the plumbing, not judgment.
+type Call = Readonly<{ name: string; arguments: string }>;
+const model = vi.hoisted(() => ({ script: [] as { name: string; arguments: string }[], requests: [] as string[] }));
+vi.mock('../src/channels/telegram-turn', async load => {
+  const original = await load<typeof import('../src/channels/telegram-turn')>();
+  const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
+    const sent = JSON.stringify(request);
+    model.requests.push(sent);
+    const reply = (text: string, call?: Call) => ({ ok: true as const, data: { model: request.request.model, text, ...(call ? { tool_calls: [{ call_id: `c${model.script.length}`, ...call }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
+    if (request.request.response_format) return reply('{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}');
+    // A tool find_tools named is called by name, as the loop does; otherwise the script advances only on a tool the run offers.
+    const next = sent.includes('This run:') && model.script[0] && request.request.tools?.some(tool => tool.name === model.script[0]!.name || tool.name === 'find_tools') ? model.script.shift() : undefined;
+    return next ? reply('', next) : reply('Done.');
+  } };
+  return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
+});
+const { OwnerDO } = await import('../src/channels/owner-do');
+
+const OWNER_ID = '6c4d5e6f-7a81-4b9c-8dae-2f3a4b5c6d7e';
+const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
+const call = (name: string, args: Record<string, unknown>): Call => ({ name, arguments: JSON.stringify(args) });
+
+beforeEach(() => {
+  model.script = []; model.requests = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(String(input instanceof Request ? input.url : input))?.[1];
+    const asked = init?.body ? JSON.parse(String(init.body)) as Record<string, string> : {};
+    if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
+    if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' });
+    if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
+    return new Response('unexpected', { status: 500 });
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+let n = 0;
+const freshAccount = (work: (o: { state: DurableObjectState; owner: InstanceType<typeof OwnerDO>; start(id: string): Promise<Response>; runs(): string[] }) => Promise<void>) => {
+  const name = `sign-up-wakes-${n++}`;
+  return runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+    ensureSchema(state.storage);
+    state.storage.kv.put('do_name', name);
+    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_OWNER_TIMEZONE: 'UTC', WALDO_TOOL_LOADER: 'harness' });
+    const start = (id: string) => owner.fetch(new Request('https://telegram-owner/app/v1/onboarding/actions', {
+      method: 'POST', headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' },
+      body: JSON.stringify({ request_id: id, action: 'start' }),
+    }));
+    const runs = () => state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop'").toArray().map(row => row.note ?? '');
+    try { await work({ state, owner, start, runs }); } finally { await state.storage.deleteAlarm(); }
+  });
+};
+const runDue = async (state: DurableObjectState, owner: InstanceType<typeof OwnerDO>) => { skipBaselines(state, 'UTC'); await state.storage.deleteAlarm(); await owner.alarm(); };
+
+describe('creating a login starts the main agent', () => {
+  it('the first onboarding call arms one loop run, a repeat arms none, and the run carries the goal, reads and writes', async () => {
+    await freshAccount(async ({ state, owner, start, runs }) => {
+      // Mail, calendar and health connected, as they are once the owner links them; the reads themselves fail on this fixture.
+      setHealthModelUse(state.storage.kv, true);
+      await state.storage.put('origin', 'https://fixture.invalid');
+      await state.storage.put('google:accounts', [{ id: 'local:owner@example.test', email: 'owner@example.test', refresh_token: 'synthetic-offline-only',
+        scopes: ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/calendar.events'] }]);
+      expect((await start('sign-up-start-1')).status).toBe(200);
+      expect((await start('sign-up-start-2')).status).toBe(200);
+      const book = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
+      expect(book.get(FIRST_RUN_ID)).toMatchObject({ status: 'armed' });
+      model.script = [
+        call('find_tools', { names: ['search_communication'] }), call('search_communication', { query: 'newer_than:30d' }), call('get_health', {}), call('query_calendar', {}),
+        call('remember', { kind: 'routine', text: 'Signs up late in the evening', evidence_quote: 'created the account at night' }),
+        call('rewrite_notes', { text: `${KNOW_THE_OWNER}\n\nFirst pass: nothing connected yet; ask about mail and health.`, revision: 1 }),
+        call('end_run', { outcome: 'silent', reason: 'first read done, nothing to say yet' }),
+      ];
+      await runDue(state, owner);
+      expect(runs()).toHaveLength(1);
+      const read = model.requests.filter(request => request.includes('This run:'));
+      expect(read[0]).toContain('know the owner');
+      expect(model.script).toEqual([]);
+      for (const tool of ['search_communication', 'get_health', 'query_calendar']) expect(read.some(request => request.includes(`"name":"${tool}","arguments"`) && request.includes('"tool_turns"'))).toBe(true);
+      expect(claimStore(state.storage.sql).claims().some(claim => claim.text === 'Signs up late in the evening')).toBe(true);
+      expect(book.get(FIRST_RUN_ID)?.status).not.toBe('armed');
+
+      // A later run, woken by facts, reads the same goal.
+      await book.arm({ id: 'follow_up:later:0', kind: 'follow_up', due_at: Date.now() - 1, note: 'Look again.', set_by: 'model' });
+      model.requests = []; model.script = [call('end_run', { outcome: 'silent', reason: 'nothing new' })];
+      await runDue(state, owner);
+      expect(model.requests.filter(request => request.includes('This run:')).some(request => request.includes('know the owner'))).toBe(true);
+    });
+  });
+
+  it('a fresh account with nothing connected still gets the run and the goal', async () => {
+    await freshAccount(async ({ state, owner, start, runs }) => {
+      expect((await start('sign-up-bare-1')).status).toBe(200);
+      model.script = [call('end_run', { outcome: 'silent', reason: 'nothing connected yet' })];
+      await runDue(state, owner);
+      expect(runs()).toEqual(['silent']);
+      expect(model.requests.filter(request => request.includes('This run:')).some(request => request.includes('know the owner'))).toBe(true);
+    });
+  });
+
+  it('a sign-up late at night still thinks: quiet hours change when Waldo speaks, never whether the run thinks', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-12-03T23:30:00Z'));
+    try {
+      await freshAccount(async ({ state, owner, start, runs }) => {
+        loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '22:00', quiet_end: '07:00', volume: 'high' });
+        expect((await start('sign-up-night-1')).status).toBe(200);
+        model.script = [call('end_run', { outcome: 'silent', reason: 'late; read in the morning' })];
+        await runDue(state, owner);
+        expect(runs()).toEqual(['silent']);
+        expect(model.requests.some(request => request.includes('This run:') && request.includes('know the owner'))).toBe(true);
+      });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('onboarding run again on an existing account adds the goal to notes already written, once', async () => {
+    await freshAccount(async ({ state, owner, start }) => {
+      const notes = waldoNotesBook(state.storage.sql);
+      notes.write({ text: 'Prefers short replies before 9.', revision: 0, by: 'waldo', outside: false, at: new Date().toISOString() });
+      expect((await start('onboarding-rerun-1')).status).toBe(200);
+      expect((await start('onboarding-rerun-2')).status).toBe(200);
+      model.script = [call('end_run', { outcome: 'silent', reason: 'nothing new' })];
+      await runDue(state, owner);
+      const text = notes.read().text;
+      expect(text.split(KNOW_THE_OWNER_MARK)).toHaveLength(2);
+      expect(text).toContain('Prefers short replies before 9.');
+      expect(text.startsWith(KNOW_THE_OWNER_MARK)).toBe(true);
+    });
+  });
+});

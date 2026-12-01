@@ -2,7 +2,7 @@ import type { InboxFact } from '../tasks/loop-ports';
 import type { ToldEntry } from '../tasks/loop-ports';
 import type { LoopJob } from '../tasks/loop-jobs';
 
-// ONE_LOOP: what every run sees, and nothing chosen for it. The fixed base (instructions, catalogue) is cached and never
+// What every run sees, and nothing chosen for it. The fixed base (instructions, catalogue) is cached and never
 // carries per-owner text; everything below is the run's own message, after the cache marker:
 //   standing files: goals, Waldo's notes and the life-model summary, the told-today record, the time and zone, facts such
 //   as night and the owner's quiet hours;
@@ -30,7 +30,7 @@ export type RunContextInput = Readonly<{
 const time = (at: number, zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
 
 export const OUTCOME_INSTRUCTION = [
-  'Long work (research, reading many mails, drafting) goes to start_task; end the run at once and say what you started. A finished task arrives as a fact on a later run.',
+  'Long work (research, reading many mails, drafting) can go to start_task, so this run need not wait for it; say what you started. A finished task arrives as a fact on a later run.',
   'End the run with end_run; nothing you write outside it is sent. send (message: what the owner hears now) or ask_owner (message: the one question only they can answer);',
   'follow_up with until ("YYYY-MM-DDTHH:MM", local time) to run again then and decide what to say, or without until when you changed things and have nothing to add; nothing_to_send to say nothing. The reason is for the record.',
   'timers: [{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] set follow-ups or move or skip the Brief, Check-in or Close.',

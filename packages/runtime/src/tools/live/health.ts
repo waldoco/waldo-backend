@@ -1,6 +1,6 @@
 import {
   getHealthArgsSchema, readingFreshness, HEALTH_READ_MAX_HOURLY_DAYS, HEALTH_READ_MAX_SESSIONS, HEALTH_SIGNALS, healthWorkoutSessionParts, healthWorkoutSessionSchema, TOOL_PERMISSIONS, triggerTypeSchema,
-  type GetHealthArgs, type GetHealthResult, type HealthReadSignal, type HealthSignal, type ToolHandler,
+  type GetHealthArgs, type GetHealthResult, type HealthReadingsResult, type HealthReadSignal, type HealthSignal, type ToolHandler,
 } from '@waldo/contracts';
 import type { z } from 'zod';
 import { md5Hex } from '../../channels/md5';
@@ -27,6 +27,17 @@ export type HealthReadBook = Readonly<{
   daily?(range: SeriesRange): Promise<unknown>;
   // Aggregates over any window of history (waldo.health_aggregate), for the query tool: buckets, trend and lagged comparison.
   aggregate?(query: HealthAggregateQuery): Promise<HealthAggregateAnswer | Readonly<{ error: 'invalid_request' | 'not_linked' | 'read_failed' }>>;
+  // One local day's stored scores row (waldo.health_scores_read), whose form_curve is the day's Form curve.
+  scores?(day: string): Promise<unknown>;
+  // Each day's scores over the last 7, 30 or 90 local days, with parts (waldo.health_scores_history).
+  history?(window: number): Promise<unknown>;
+  // The newest scored day as the model's context reads it (waldo.health_context_read), the one read that carries training load.
+  context?(): Promise<unknown>;
+  // What exists: consent rows, kinds per live source, long-history progress and the owner's health settings.
+  consentRows?(): Promise<unknown>;
+  inventory?(from: string, to: string): Promise<unknown>;
+  progress?(): Promise<unknown>;
+  settings?(): Promise<unknown>;
 }>;
 
 const REQUIRED_PURPOSES = ['storage_compute', 'model_processing'] as const;
@@ -91,6 +102,39 @@ export const healthReadBook = (call: SignedCall | null, doName: string | null): 
     const answer = healthAggregateAnswerSchema.safeParse(raw);
     return answer.success ? answer.data : { error: 'read_failed' };
   },
+  async scores(day) {
+    if (!call || !doName) return null;
+    const payload = JSON.stringify({ day });
+    return call('health_scores_read', `health.scores_read.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload });
+  },
+  async history(window) {
+    if (!call || !doName) return null;
+    const payload = JSON.stringify({ days: window, parts: true });
+    return call('health_scores_history', `health.scores_history.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload });
+  },
+  async context() {
+    if (!call || !doName) return null;
+    return call('health_context_read', `healthctx.read.${doName}`, { p_do_name: doName });
+  },
+  async consentRows() {
+    if (!call || !doName) return { error: 'not_linked' };
+    return call('health_consent_list', `health.consent_list.${doName}.${md5Hex('{}')}`, { p_do_name: doName, p_payload: '{}' });
+  },
+  async inventory(from, to) {
+    if (!call || !doName) return { error: 'not_linked' };
+    const payload = JSON.stringify({ from, to });
+    return call('health_inventory_read', `health.inventory_read.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload });
+  },
+  // Before answering, the plane drops the upload-progress rows of a source whose storage consent was withdrawn: the same
+  // owner-scoped cleanup the app's onboarding read runs, which enforces the withdrawal and changes nothing the owner sees.
+  async progress() {
+    if (!call || !doName) return { error: 'not_linked' };
+    return call('health_history_progress', `health.history_progress.${doName}.${md5Hex('{}')}`, { p_do_name: doName, p_payload: '{}' });
+  },
+  async settings() {
+    if (!call || !doName) return { error: 'not_linked' };
+    return call('health_settings_read', `health.settings_read.${doName}.${md5Hex('{}')}`, { p_do_name: doName, p_payload: '{}' });
+  },
   async daily(range) {
     if (!call || !doName) return null;
     const payload = JSON.stringify({ ...range, signals: [...new Set(range.signals)] });
@@ -98,12 +142,12 @@ export const healthReadBook = (call: SignedCall | null, doName: string | null): 
   },
 });
 
-type Available = Extract<GetHealthResult, { state: 'available' }>['signals'][number];
+type Available = Extract<HealthReadingsResult, { state: 'available' }>['signals'][number];
 type Method = NonNullable<Available['method']>;
-type Fold = 'newest' | 'sum' | 'mean';
+type Fold = 'newest' | 'sum' | 'mean' | 'max';
 // stored: the plane's signal. asleep: only time asleep is read, never time in bed. methods: a signal read one method at a
 // time, never blended. value: what the signal reads from the stored reading, when it is not the reading's own value.
-type Spec = Readonly<{ stored: HealthSignal; unit: Available['unit']; fold: Fold; asleep?: true; methods?: readonly Method[]; value?: (reading: Reading) => number | null }>;
+type Spec = Readonly<{ stored: HealthSignal; unit: Available['unit']; fold: Fold; asleep?: true; awake?: true; methods?: readonly Method[]; value?: (reading: Reading) => number | null }>;
 const stage = (key: keyof SleepStages): Spec => ({ stored: 'sleep_duration', unit: 'minutes', fold: 'newest', asleep: true, value: reading => reading.stages?.[key] ?? null });
 export const SIGNALS: Record<HealthReadSignal, Spec> = {
   sleep: { stored: 'sleep_duration', unit: 'minutes', fold: 'newest', asleep: true },
@@ -133,7 +177,10 @@ export const SIGNALS: Record<HealthReadSignal, Spec> = {
   protein: { stored: 'nutrition', unit: 'g', fold: 'sum', value: reading => reading.nutrition?.protein_g ?? null },
   carbs: { stored: 'nutrition', unit: 'g', fold: 'sum', value: reading => reading.nutrition?.carbohydrate_g ?? null },
   fat: { stored: 'nutrition', unit: 'g', fold: 'sum', value: reading => reading.nutrition?.fat_g ?? null },
-  daytime_hrv: { stored: 'hrv_window', unit: 'ms', fold: 'mean', methods: ['rmssd', 'sdnn'] },
+  daytime_hrv: { stored: 'hrv_window', unit: 'ms', fold: 'mean', methods: ['rmssd', 'sdnn'], awake: true },
+  heart_rate_peak: { stored: 'heart_rate_window', unit: 'bpm', fold: 'max', value: reading => reading.max ?? null },
+  // Read hourly only, as each hour's bands (bins); the value a fold would take is the hour's seconds counted.
+  heart_rate_bins: { stored: 'heart_rate_bins_window', unit: 'seconds', fold: 'sum', value: reading => (reading.bins ? reading.bins.outside.reduce((a, b) => a + b, 0) + reading.bins.inside.reduce((a, b) => a + b, 0) : null) },
 };
 type Session = z.infer<typeof healthWorkoutSessionSchema>;
 // One session as the tool shows it: each stored part kept only when it is the shape the result admits, and an average heart
@@ -162,18 +209,30 @@ export const localDayOf = (now: Date, timeZone: string): string => {
 };
 
 type Group = Readonly<{ source: string; method: Method | null; readings: readonly Reading[] }>;
+// Every span the owner was asleep, by any source given: the owner was asleep whichever device said so. A reading falls
+// in one when its middle does, the rule the producer uses for a night's vitals.
+const asleepSpans = (sources: readonly Readonly<{ readings: readonly Reading[] }>[]): (readonly [number, number])[] =>
+  sources.flatMap((source) => source.readings.flatMap((reading) => reading.signal === 'sleep_duration' && (reading.method === null || reading.method === 'asleep_duration') && reading.startAt && reading.endAt
+    ? [[Date.parse(reading.startAt), Date.parse(reading.endAt)] as const] : []));
+const duringSleep = (reading: Reading, spans: readonly (readonly [number, number])[]): boolean => {
+  if (!reading.startAt || !reading.endAt) return false;
+  const middle = (Date.parse(reading.startAt) + Date.parse(reading.endAt)) / 2;
+  return spans.some(([from, to]) => middle >= from && middle <= to);
+};
 // One source per signal, the one with the most readings; for a signal with methods one method as well, so they never blend.
 // For a signal summed over a day, a part of a reading (a food entry's protein) is given for that day only when every reading
 // that day carries it, so a day's sum is never a partial one. A signal that takes one reading (a night's deep sleep) is
 // unaffected by another reading that lacks the part.
 export const chooseGroup = (signal: HealthReadSignal, sources: readonly Readonly<{ source: string; readings: readonly Reading[] }>[]): Group | null => {
   const spec = SIGNALS[signal];
+  const asleep = spec.awake ? asleepSpans(sources) : [];
   const groups = new Map<string, { source: string; method: Method | null; readings: Reading[] }>();
   const partial = new Set<string>();
   for (const source of sources) {
     for (const reading of source.readings) {
       if (reading.signal !== spec.stored) continue;
       if (spec.asleep && reading.method !== null && reading.method !== 'asleep_duration') continue;
+      if (spec.awake && duringSleep(reading, asleep)) continue;
       const method = spec.methods?.find(known => known === reading.method) ?? null;
       if (spec.methods && method === null) continue;
       const value = spec.value ? spec.value(reading) : reading.value;
@@ -192,6 +251,7 @@ export const foldDay = (fold: Fold, readings: readonly Reading[], timezone: stri
   if (readings.length === 0) return null;
   if (fold === 'sum') return Math.round(readings.reduce((total, reading) => total + reading.value, 0));
   if (fold === 'mean') return round1(readings.reduce((total, reading) => total + reading.value, 0) / readings.length);
+  if (fold === 'max') return Math.max(...readings.map((reading) => reading.value));
   return [...readings].sort((a, b) => instantOf(b, timezone) - instantOf(a, timezone))[0]!.value;
 };
 
@@ -209,6 +269,12 @@ const byHour = (signal: HealthReadSignal, readings: readonly Reading[], timezone
     return value === null ? [] : [{ at: localIso(at, timezone), value }];
   });
 };
+// Each hour's heart-rate bands, oldest first; an hour sent twice keeps its newest.
+const binsByHour = (readings: readonly Reading[], timezone: string) => {
+  const hours = new Map<number, Reading>();
+  for (const reading of readings) if (reading.startAt && reading.bins) { const at = Date.parse(reading.startAt); const held = hours.get(at); if (!held || instantOf(reading, timezone) >= instantOf(held, timezone)) hours.set(at, reading); }
+  return [...hours.entries()].sort(([a], [b]) => a - b).map(([at, reading]) => ({ at: localIso(at, timezone), from_bpm: reading.bins!.fromBpm, outside_workouts: [...reading.bins!.outside], in_workouts: [...reading.bins!.inside] }));
+};
 // A day's night: its newest reading with a start and an end, and when it began and ended.
 const nightOf = (day: string, readings: readonly Reading[], timezone: string) => {
   const night = [...readings].filter((reading) => reading.startAt && reading.endAt).sort((a, b) => instantOf(b, timezone) - instantOf(a, timezone))[0];
@@ -220,28 +286,37 @@ const allowlist = triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS
 export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock): ToolHandler<GetHealthArgs, GetHealthResult, ToolDispatcherContext> => ({
   name: 'get_health',
   description:
-    "The owner's own health readings, up to 31 days ending today, one source per signal: by local day, a summary, hourly over at most two days (heart_rate, daytime_hrv, steps, movement, daylight, active_energy, stand_hours), or nightly with each night's start and end (sleep and its stages, sleep_midpoint, sleep_efficiency, hrv, wrist_temperature). Sleep is time asleep, never time in bed. HRV, daytime_hrv and wrist temperature carry their method, never blended. heart_rate, daytime_hrv, respiratory_rate, spo2 and hr_recovery are day means. food_energy, protein, carbs and fat are what the owner's food app logged; a macro is missing on a day an entry lacked it. Context for a plan, never a judgement of what the owner ate. The numbers stay in this turn and are never stored or logged.",
+    "The owner's own health data, read live. readings (default): signals over up to 31 days ending today, one source per signal, by day, summary, hourly or nightly; sleep is time asleep; HRV and wrist temperature carry their method; food is what the owner's food app logged, never a judgement. day: one day's Form, Recovery and Weight with parts, usual ranges, day load, sleep debt, drivers, today's energy windows and stress curve, and training load on the newest scored day. days: scores of the last 7, 30 or 90 days. status: what health data exists and how fresh, consent per source, upload progress and sleep need; no readings.",
   schema: getHealthArgsSchema,
   trigger_allowlist: allowlist,
   autonomy_gated: false,
   turn_only_output: true,
-  async handle(args) {
+  async handle(input) {
+    const what = input.what ?? 'readings';
     const timezone = clock.timezone;
     const today = localDayOf(clock.now(), timezone);
-    if (daysBetween(args.to, today) < 0) return { ok: false, code: 'invalid_args', error: `to must not be after today (${today}) in the owner's time zone` };
-    const unavailable = (reason: Extract<GetHealthResult, { state: 'unavailable' }>['reason']): ReturnType<typeof result> => result({ state: 'unavailable', reason, next: UNAVAILABLE_NEXT[reason] });
+    if (what === 'status') return result(await readStatus(book, today));
+    if (what === 'day' && daysBetween(input.day!, today) < 0) return { ok: false, code: 'invalid_args', error: `day must not be after today (${today}) in the owner's time zone` };
+    const args = { signals: input.signals ?? [], from: input.from ?? today, to: input.to ?? today, aggregation: input.aggregation ?? 'daily' };
     const signals = [...new Set(args.signals)];
-    if (args.aggregation === 'hourly' || args.aggregation === 'nightly') {
-      const allowed = readsOfGrain(GRAIN_OF[args.aggregation]);
-      const refused = signals.filter((signal) => !allowed.includes(signal));
-      if (refused.length > 0) return { ok: false, code: 'invalid_args', error: `${args.aggregation} reads only ${allowed.join(', ')}; not ${refused.join(', ')}` };
-      if (args.aggregation === 'hourly' && daysBetween(args.from, args.to) >= HEALTH_READ_MAX_HOURLY_DAYS) return { ok: false, code: 'invalid_args', error: `hourly reads at most ${HEALTH_READ_MAX_HOURLY_DAYS} days` };
+    if (what === 'readings') {
+      if (daysBetween(args.to, today) < 0) return { ok: false, code: 'invalid_args', error: `to must not be after today (${today}) in the owner's time zone` };
+      if (args.aggregation !== 'hourly' && signals.some(signal => signal === 'heart_rate_bins')) return { ok: false, code: 'invalid_args', error: 'the bands are read hourly only: aggregation hourly' };
+      if (args.aggregation === 'hourly' || args.aggregation === 'nightly') {
+        const allowed = readsOfGrain(GRAIN_OF[args.aggregation]);
+        const refused = signals.filter((signal) => !allowed.includes(signal));
+        if (refused.length > 0) return { ok: false, code: 'invalid_args', error: `${args.aggregation} reads only ${allowed.join(', ')}; not ${refused.join(', ')}` };
+        if (args.aggregation === 'hourly' && daysBetween(args.from, args.to) >= HEALTH_READ_MAX_HOURLY_DAYS) return { ok: false, code: 'invalid_args', error: `hourly reads at most ${HEALTH_READ_MAX_HOURLY_DAYS} days` };
+      }
     }
     const consent = await book.consent();
     if (consent.kind !== 'granted') return unavailable(consent.kind);
+    if (what === 'day' || what === 'days') {
+      return what === 'day' ? readDay(book, input.day!, today) : readDays(book, input.window!);
+    }
     let raw: unknown;
     try {
-      raw = await book.series({ from: args.from, to: args.to, signals: [...new Set(signals.map((signal) => SIGNALS[signal].stored))] });
+      raw = await book.series({ from: args.from, to: args.to, signals: [...new Set(signals.flatMap((signal) => SIGNALS[signal].awake ? [SIGNALS[signal].stored, 'sleep_duration' as const] : [SIGNALS[signal].stored]))] });
     } catch {
       return unavailable('read_failed');
     }
@@ -254,7 +329,7 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock): ToolH
     for (let day = args.from; daysBetween(day, args.to) >= 0; day = shiftDay(day, 1)) days.push(day);
     let newest = Number.NEGATIVE_INFINITY;
     let valued = 0;
-    const series: Extract<GetHealthResult, { state: 'available' }>['signals'] = [];
+    const series: Extract<HealthReadingsResult, { state: 'available' }>['signals'] = [];
     for (const signal of signals) {
       const group = chooseGroup(signal, sources);
       if (!group) continue;
@@ -271,6 +346,7 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock): ToolH
       const held = (day: string) => byDay.get(day) ?? [];
       series.push(args.aggregation === 'summary'
         ? { ...base, summary: { mean: present.length ? round1(present.reduce((total, value) => total + value, 0) / present.length) : null, min: present.length ? Math.min(...present) : null, max: present.length ? Math.max(...present) : null, days_with_value: present.length } }
+        : args.aggregation === 'hourly' && signal === 'heart_rate_bins' ? { ...base, bins: days.flatMap((day) => binsByHour(held(day), timezone)) }
         : args.aggregation === 'hourly' ? { ...base, hours: days.flatMap((day) => byHour(signal, held(day), timezone)) }
         : args.aggregation === 'nightly' ? { ...base, nights: days.flatMap((day) => nightOf(day, held(day), timezone)) }
         : { ...base, days: values });
@@ -300,6 +376,80 @@ const UNAVAILABLE_NEXT: Readonly<Record<Extract<GetHealthResult, { state: 'unava
   read_failed: 'The health store could not be read just now. Try the same read once more; if it fails again, tell the owner their readings could not be checked right now.',
 };
 const result = (data: GetHealthResult) => ({ ok: true as const, data, source_taint: null });
+type UnavailableReason = Extract<GetHealthResult, { state: 'unavailable' }>['reason'];
+const unavailable = (reason: UnavailableReason) => result({ state: 'unavailable', reason, next: UNAVAILABLE_NEXT[reason] });
+const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null);
+// The plane's answer when it has no row: why, as get_health names it.
+const planeRefusal = (raw: unknown): UnavailableReason => {
+  const body = record(raw);
+  if (body?.error === 'not_linked') return 'not_linked';
+  const reason = body?.unavailable;
+  return reason === 'consent_required' || reason === 'consent_withdrawn' || reason === 'no_readings' ? reason : 'read_failed';
+};
+const present = (row: Record<string, unknown>, key: string, as = key): Record<string, unknown> => (row[key] === undefined || row[key] === null ? {} : { [as]: row[key] });
+const scoreOf = (value: unknown): Record<string, unknown> | null => record(value);
+
+// One day's scores row, as stored. Training load lives on the newest scored day only (the model context read): any other day
+// says so rather than show nothing as if it were none.
+const readDay = async (book: HealthReadBook, day: string, today: string) => {
+  if (!book.scores) return unavailable('read_failed');
+  let raw: unknown;
+  try { raw = await book.scores(day); } catch { return unavailable('read_failed'); }
+  const row = record(record(raw)?.scores);
+  if (!row || row.day !== day || typeof row.timezone !== 'string' || typeof row.compiled_at !== 'string') return unavailable(row ? 'no_readings' : planeRefusal(raw));
+  let context: Record<string, unknown> | null = null;
+  try { context = record(record(await book.context?.())?.context); } catch { context = null; }
+  const trainingLoad = context?.day === day ? (record(context.training_load) ?? { state: 'unavailable' as const, reason: 'not_computed' as const }) : { state: 'unavailable' as const, reason: 'newest_day_only' as const };
+  return result({
+    state: 'available', what: 'day', day, timezone: row.timezone, compiled_at: row.compiled_at,
+    ...present(row, 'freshness'), form: scoreOf(row.form), recovery: scoreOf(row.recovery), weight: scoreOf(row.weight),
+    ...present(row, 'components', 'parts'), ...present(row, 'usual'), ...present(row, 'day_load'), ...present(row, 'sleep_debt'), ...present(row, 'drivers'),
+    ...(day === today ? { ...present(row, 'windows', 'energy_windows'), ...present(row, 'stress_curve') } : {}),
+    training_load: trainingLoad,
+  } as GetHealthResult);
+};
+
+const readDays = async (book: HealthReadBook, window: number) => {
+  if (!book.history) return unavailable('read_failed');
+  let raw: unknown;
+  try { raw = await book.history(window); } catch { return unavailable('read_failed'); }
+  const history = record(record(raw)?.history);
+  if (!history || typeof history.from !== 'string' || typeof history.to !== 'string' || !Array.isArray(history.days)) return unavailable(planeRefusal(raw));
+  const days = history.days.flatMap((entry) => {
+    const row = record(entry);
+    return row && typeof row.day === 'string' ? [{ day: row.day, form: scoreOf(row.form), recovery: scoreOf(row.recovery), weight: scoreOf(row.weight), ...present(row, 'components', 'parts'), ...(row.backfilled === true ? { backfilled: true as const } : {}) }] : [];
+  });
+  return result({ state: 'available', what: 'days', from: history.from, to: history.to, days });
+};
+
+// What exists, never a reading: each part read on its own and named unavailable on its own when it fails.
+const STATUS_INVENTORY_DAYS = 30;
+const readStatus = async (book: HealthReadBook, today: string): Promise<GetHealthResult> => {
+  const part = async <T>(read: (() => Promise<unknown>) | undefined, shape: (raw: Record<string, unknown>) => T | undefined) => {
+    if (!read) return { state: 'unavailable' as const, reason: 'read_failed' as const };
+    try {
+      const raw = record(await read());
+      if (raw?.error === 'not_linked') return { state: 'unavailable' as const, reason: 'not_linked' as const };
+      const shaped = raw && !raw.error ? shape(raw) : undefined;
+      return shaped === undefined ? { state: 'unavailable' as const, reason: 'read_failed' as const } : shaped;
+    } catch { return { state: 'unavailable' as const, reason: 'read_failed' as const }; }
+  };
+  const [consent, inventory, longHistory, sleepNeed] = await Promise.all([
+    part(book.consentRows, (raw) => {
+      if (!Array.isArray(raw.consents)) return undefined;
+      const newest = new Map<string, ConsentRow>();
+      for (const row of raw.consents.map(consentRow)) if (row) { const key = `${row.source}\u0000${row.purpose}`; const held = newest.get(key); if (!held || row.epoch > held.epoch) newest.set(key, row); }
+      return [...newest.values()].map(({ source, purpose, status }) => ({ source, purpose, status }));
+    }),
+    part(book.inventory && (() => book.inventory!(shiftDay(today, -STATUS_INVENTORY_DAYS), today)), (raw) => Array.isArray(raw.sources) ? raw.sources as never : undefined),
+    part(book.progress, (raw) => Array.isArray(raw.kinds) ? {
+      granted: raw.long_history === true, horizon: typeof raw.horizon === 'string' ? raw.horizon : null,
+      uploads: raw.kinds.flatMap((kind) => { const k = record(kind); return k && typeof k.source === 'string' && typeof k.kind === 'string' ? [{ source: k.source, kind: k.kind, chunks: Number(k.chunks) || 0, samples: Number(k.samples) || 0 }] : []; }),
+    } : undefined),
+    part(book.settings, (raw) => 'sleep_need_minutes' in raw ? (typeof raw.sleep_need_minutes === 'number' ? raw.sleep_need_minutes : null) : undefined),
+  ]);
+  return { state: 'available', what: 'status', consent, inventory, long_history: longHistory, sleep_need_minutes: sleepNeed } as GetHealthResult;
+};
 
 // Baselines for up to eight signals as of today: the owner's normal over the 28 days before, today's robust deviation, and
 // the same week last year. Consent is checked as for get_health and the result is turn-only. Not yet a registered tool:
@@ -328,5 +478,5 @@ export const readHealthBaselines = async (book: HealthReadBook, clock: OwnerCloc
     if (!row || typeof row.source !== 'string' || !consent.sources.has(row.source) || typeof row.signal !== 'string' || typeof row.day !== 'string' || typeof row.n !== 'number') return [];
     return [{ source: row.source, signal: row.signal, method: typeof row.method === 'string' ? row.method : null, day: row.day, n: row.n, mean: typeof row.mean === 'number' ? row.mean : null, sum: typeof row.sum === 'number' ? row.sum : null, newest: typeof row.newest === 'number' ? row.newest : null }];
   });
-  return { state: 'available', day: today, baselines: wanted.map(signal => ({ ...baselineFor(rows, SIGNALS[signal].stored, SIGNALS[signal].fold, today), signal })) };
+  return { state: 'available', day: today, baselines: wanted.map(signal => ({ ...baselineFor(rows, SIGNALS[signal].stored, SIGNALS[signal].fold as Exclude<Fold, 'max'>, today), signal })) };
 };

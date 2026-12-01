@@ -1,6 +1,6 @@
 import type { SanitiseDestination, SanitiseInput } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import { sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
 
 const CANARIES = ['1111111111111111', '2222222222222222', '3333333333333333'] as const;
 const run = (payload: SanitiseInput['payload'], destination: SanitiseDestination, source_taint: 'external' | null) =>
@@ -26,12 +26,31 @@ describe('owner health readings reach the owner-bound model destinations', () =>
     expect(run(structured, destination, null)).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
   });
 
-  it('externally tainted structured readings stay denied even at model destinations', () => {
-    expect(run(structured, 'internal_context', 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+  // Owner ruling, 1 December 2026: what the model reads and what the owner is told keep readings from outside content too; the
+  // egress fence keeps them in the account, and every other destination keeps the denial.
+  it('externally tainted readings reach the model and the owner whole, and stay denied everywhere else', () => {
+    expect(run(structured, 'internal_context', 'external')).toEqual({ ok: true, source_taint: 'external', redactions: [], payload: structured });
+    expect(run('HRV 58 ms', 'owner_reply', 'external')).toMatchObject({ ok: true, payload: 'HRV 58 ms' });
+    expect(run('HRV 58 ms', 'system_prompt', 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    for (const destination of ['send_message', 'memory_block', 'audit_log'] as const) {
+      expect(run(structured, destination, 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    }
   });
 
-  it('secrets and canaries still deny at the owner-bound destinations', () => {
-    expect(run('HRV 58 ms 1111111111111111', 'owner_reply', null)).toMatchObject({ ok: false, check: 'canary_token' });
+  it('a canary or a secret never reaches the model or the owner: its span is removed in place and the reading beside it is kept (owner ruling, 1 December 2026)', () => {
+    const reply = run('HRV 58 ms 1111111111111111', 'owner_reply', null);
+    expect(reply).toMatchObject({ ok: true, payload: `HRV 58 ms ${CREDENTIAL_MARKER}`, redactions: [{ kind: 'credential', count: 1 }] });
+    const secret = `sk-proj-${'A1b2C3d4'.repeat(4)}`;
+    for (const taint of [null, 'external'] as const) {
+      const context = run({ text: `HRV 58 ms 1111111111111111 key ${secret}` }, 'internal_context', taint);
+      expect(context).toMatchObject({ ok: true, payload: { text: `HRV 58 ms ${CREDENTIAL_MARKER} key ${CREDENTIAL_MARKER}` }, redactions: [{ kind: 'credential', count: 2 }] });
+      expect(JSON.stringify(context)).not.toMatch(/1111111111111111|sk-proj-/);
+    }
+    expect(run(`HRV 58 ms ${btoa('1111111111111111')}`, 'owner_reply', null)).toMatchObject({ ok: false, check: 'canary_token' });
+    expect(run({ text: `HRV 58 ms ${btoa('1111111111111111')}` }, 'internal_context', null)).toMatchObject({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+    for (const destination of ['send_message', 'memory_block'] as const) {
+      expect(run('HRV 58 ms 1111111111111111', destination, null)).toMatchObject({ ok: false, check: 'canary_token' });
+    }
   });
 });
 

@@ -33,10 +33,10 @@ const remind = async (call?: Readonly<{ name: string; args: object }>) => {
 };
 
 describe('a reminder the owner set can do what they asked for at that time', () => {
-  it('holds the sends that go on the owner\'s card and the reads, never the owner-only tools or memory writes', async () => {
+  it('holds the sends that go on the owner\'s card and the reads, and is shown the owner-only tools it is refused at the call', async () => {
     const { offered, asked } = await remind();
     expect(offered).toEqual(expect.arrayContaining(['search_communication', 'web_search', 'send_email', 'draft_email', 'propose_action', 'set_reminder']));
-    for (const name of ['remember', 'track_medication']) expect(offered).not.toContain(name);
+    for (const name of ['remember', 'track_medication']) expect(offered).toContain(name);
     expect(asked.messages.at(-1)!.content).toContain('do it now with your tools');
   });
 

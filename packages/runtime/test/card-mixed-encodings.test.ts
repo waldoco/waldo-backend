@@ -144,9 +144,10 @@ describe('a realistic card with two-layer links beside one-layer siblings', () =
     expect(scan(`${realistic}\n${fragment}`)).toMatchObject({ ok: false, reason: 'invalid_payload' });
   });
 
-  it('denies external health inside an encoded span, and lets the owner\'s own through', () => {
+  // Owner rulings, 1 December 2026: the model reads health inside outside content as written.
+  it('lets health inside an encoded span through where the model reads, outside or the owner\'s own', () => {
     const note = `Note ${btoa(encodeURIComponent('hrv: 42 ms resting heart rate 51 bpm'))}`;
-    expect(scanAt(`${card}\n${note}`, 'external')).toMatchObject({ ok: false, reason: 'health_value_leak' });
+    expect(scanAt(`${card}\n${note}`, 'external')).toMatchObject({ ok: true });
     expect(scanAt(`${card}\n${note}`, null)).toMatchObject({ ok: true });
     // Beside the two-layer links the note nests past the limit, so external content withholds the whole value.
     expect(scanAt(`${realistic}\n${note}`, 'external')).toEqual({

@@ -4,9 +4,9 @@ import { APP_APPROVALS_CONTRACT_REVISION } from './approvals';
 import { APP_AUTONOMY_CONTRACT_REVISION } from './autonomy';
 import { APP_CARDS_CONTRACT_REVISION } from './cards';
 import { PHONE_CONTEXT_REVISION_V2 } from './contacts-location';
-import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_HEALTH_CHART_REVISION } from './core';
+import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_LONG_TEXT_REVISION } from './core';
 import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
-import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION } from './controls';
+import { APP_CONTROLS_CONSTELLATION_SPAN_REVISION } from './controls';
 import { APP_DEVICE_CONTRACT_REVISION } from './device-signals';
 import { APP_ONBOARDING_MEMORY_FILES_REVISION_V1 } from './onboarding';
 import { APP_SCREENS_CONTRACT_REVISION } from './screens';
@@ -18,9 +18,9 @@ import { APP_SYNC_CONTRACT_REVISION } from './sync';
 // each revision added, taken from the revision notes beside each
 // constant. A revision whose note was never written is null: the handshake says the shape is unknown rather than inventing it.
 export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
-  health: HEALTH_SELF_REPORT_REVISION_V1, chat: APP_CHAT_HEALTH_CHART_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
+  health: HEALTH_SELF_REPORT_REVISION_V1, chat: APP_CHAT_LONG_TEXT_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
-  controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
+  controls: APP_CONTROLS_CONSTELLATION_SPAN_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
   device: APP_DEVICE_CONTRACT_REVISION,
   phone_context: PHONE_CONTEXT_REVISION_V2,
@@ -59,13 +59,14 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
   chat: {
     2: 'A running message carries its draft so far.',
     3: 'A running message carries what kind of work its tools are on.',
-    4: null, 5: null,
+    4: 'A reply carries a file part for each file its turn produced (an exported PDF), opened at GET /app/v1/files/<file_ref>.', 5: null,
     6: 'A rated reply carries its rating.',
     7: 'A reply carries the notes Waldo had in front of it (memory_used).',
     8: 'A reply Waldo drew a chart in carries it as a chart_series part.',
     9: 'A thread carries the cards its background tasks wait on.',
     10: 'A free-window offer carries a free_window part.',
     11: 'A chart of the owner\'s own readings is a chart_series part, drawn from live points.',
+    12: 'The owner\'s message may be up to 65,536 characters, with or without an attachment.',
   },
   phone_context: {
     2: 'A contact carries the owner\'s own label for the person, and a full book can be sent in pages that land together.',

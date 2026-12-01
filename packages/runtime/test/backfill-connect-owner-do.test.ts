@@ -8,7 +8,7 @@ import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
-// The first-connect backfill through the owner object's Google consent finish under ONE_LOOP. Google, the directory and the
+// The first-connect backfill through the owner object's Google consent finish. Google, the directory and the
 // Workflows binding are fakes; the binding refuses a second instance with the same id, as Workflows does. Every address,
 // token and code is synthetic.
 vi.mock('../src/channels/telegram-api', async load => ({ ...await load<typeof import('../src/channels/telegram-api')>(), createTelegramCaller: () => async () => { throw Error('No Telegram binding exists'); } }));
@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe('a newly connected Google account under ONE_LOOP', () => {
+describe('a newly connected Google account', () => {
   it('starts one backfill per kind its grant reads, and connecting the same account again starts none', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(NAME)), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -52,7 +52,7 @@ describe('a newly connected Google account under ONE_LOOP', () => {
         made.set(options.id, options.params);
       } };
       const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: undefined, SUPABASE_PUBLISHABLE_KEY: undefined, WALDO_ROUTER_HMAC_SECRET: undefined,
-        OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1', OWNER_SURFACE_DEFAULT: '1',
+        OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, OWNER_SURFACE_DEFAULT: '1',
         GOOGLE_CLIENT_ID: 'synthetic-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'synthetic-client-secret', WALDO_OAUTH_STATE_SECRET: 'synthetic-state-secret', BACKFILL } as never);
       const finish = (owner as unknown as { finishGoogle(input: Readonly<{ nonce: string; code: string }>): Promise<unknown> }).finishGoogle.bind(owner);
       const connect = async (nonce: string) => {

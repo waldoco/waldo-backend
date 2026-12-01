@@ -10,6 +10,10 @@ import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 // A due check-back is a fresh machine turn: the model reads the current state with read tools and decides what, if anything,
 // to say. The stored note is context for that turn, never the message.
@@ -118,7 +122,8 @@ describe('a due reminder runs a fresh check-back turn', () => {
       expect(offered(first!)).toEqual(expect.arrayContaining(['get_context', 'read_memory', 'search_episodes']));
       // A reminder the owner set may do what they asked for at that time; a send goes on their card (owner-reminder-tools.test.ts).
       expect(offered(first!)).toEqual(expect.arrayContaining(['set_reminder', 'propose_action']));
-      for (const write of ['remember', 'forget_memory']) expect(offered(first!)).not.toContain(write);
+      // One catalogue: memory writes are shown and refused at the call to a run that may not make them.
+      for (const write of ['remember', 'forget_memory']) expect(offered(first!)).toContain(write);
       expect(second!.tool_turns?.map(turn => turn.call.name)).toEqual(['get_context']);
       await transportPass(owner, state);
       expect(wire.sent).toEqual([FOUND]);

@@ -3,7 +3,7 @@ import { buildSessionState } from '@waldo/contracts';
 import { googleClient } from '../src/connectors/google';
 import { googleHandlers, scribedBody } from '../src/tools/live/google';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
-import { DEEP_ENCODING_MARKER, guardForOffload, sanitise } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, DEEP_ENCODING_MARKER, guardForOffload, HEALTH_SPAN_MARKER, numericHealthInJsonText, sanitise } from '../src/scribe/sanitiser';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { dispatchLoopTool } from '../src/conversation/tool-loop';
 
@@ -61,8 +61,8 @@ const getTasks = (fetcher: typeof fetch) => {
 const dispatch = (handler: ReturnType<typeof getTasks>, args: Record<string, unknown>, store = inMemoryToolOutputStore()) =>
   dispatchTool({ id: 'gt1', name: handler.name, args }, ctx, { handlers: [handler], offload: store }).then((result) => ({ result, store }));
 
-const storedJson = (store: ReturnType<typeof inMemoryToolOutputStore>, id: string) => {
-  const read = store.read(id, 0, 1_000_000)!;
+const storedJson = async (store: ReturnType<typeof inMemoryToolOutputStore>, id: string) => {
+  const read = (await store.read(id, 0, 1_000_000))!;
   expect(read.truncated).toBe(false);
   return JSON.parse(read.text) as { next_page_token: string | null; tasks: unknown[] };
 };
@@ -73,7 +73,7 @@ describe('offloaded Google pages with continuations', () => {
     const { result, store } = await dispatch(handler, { limit: 100 });
     expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output' } });
     if (!result.ok) return;
-    const page = storedJson(store, (result.data as { stored_output: string }).stored_output);
+    const page = await storedJson(store, (result.data as { stored_output: string }).stored_output);
     expect(page.tasks).toHaveLength(100);
     expect(page.next_page_token).toMatch(/^[a-z2-7]+\.[0-9a-f]{64}$/);
 
@@ -122,7 +122,7 @@ describe('offloaded Google pages with continuations', () => {
     const result = await dispatchTool({ id: 'qc1', name: 'query_calendar', args }, ctx, { handlers: [handler], offload: store });
     expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output' } });
     if (!result.ok) return;
-    const page = JSON.parse(store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000)!.text) as { next_page_token: string };
+    const page = JSON.parse((await store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000))!.text) as { next_page_token: string };
     const next = await dispatchTool({ id: 'qc2', name: 'query_calendar', args: { ...args, page_token: page.next_page_token } }, ctx, { handlers: [handler], offload: store });
     expect(next.ok).toBe(true);
   });
@@ -237,14 +237,21 @@ describe('a value encoded past the decode limit is withheld, not the whole page'
     const inline = (payload: Record<string, unknown>) => sanitise({ payload: payload as never, destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' });
     const offload = (payload: Record<string, unknown>) => guardForOffload({ payload: JSON.stringify(payload), destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' });
 
-    it('a plain canary in another task refuses the page, inline and offloaded', () => {
+    // Owner ruling, 1 December 2026: a canary the rewrite reaches loses its span in place on the inline path. The offloaded copy
+    // still refuses the page, because the deep-value pass reads the page before the rewrite and the copy's strings are
+    // serialized there; on its own (no deep value) the same canary loses its span in the copy too.
+    it('a plain canary in another task loses its span inline; the offloaded page is refused', () => {
       const page = { tasks: [{ notes: deep }, { notes: `ref ${canaryTokens[1]}` }] };
-      for (const scribed of [inline(page), offload(page)]) expect(scribed).toMatchObject({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      expect(inline(page)).toEqual({ ok: true, source_taint: 'external', redactions: [{ kind: 'deep_encoding', count: 1 }, { kind: 'credential', count: 1 }], payload: { tasks: [{ notes: DEEP_ENCODING_MARKER }, { notes: `ref ${CREDENTIAL_MARKER}` }] } });
+      expect(offload(page)).toEqual({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      expect(offload({ tasks: [{ notes: `ref ${canaryTokens[1]}` }] })).toMatchObject({ ok: true, payload: JSON.stringify({ tasks: [{ notes: `ref ${CREDENTIAL_MARKER}` }] }), redactions: [{ kind: 'credential', count: 1 }] });
     });
 
     it('a plain canary glued to a deep token refuses the page rather than going with the widened span', () => {
       const page = { tasks: [{ notes: `ref ${canaryTokens[1]}${deep} y` }] };
-      for (const scribed of [inline(page), offload(page)]) expect(scribed).toMatchObject({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      // Inline it is refused as a decode, not a canary: the deep-value pass does not withhold this token in place.
+      expect(inline(page)).toEqual({ ok: false, check: 'size_cap', reason: 'invalid_payload', diagnostic: { stage: 'decode', decode: { cause: 'nesting', kind: 'base64', depth: 3 } } });
+      expect(offload(page)).toEqual({ ok: false, check: 'canary_token', reason: 'canary_leak' });
     });
 
     it('a deep key beside a deep value refuses the page as a decode, inline and offloaded', () => {
@@ -254,8 +261,12 @@ describe('a value encoded past the decode limit is withheld, not the whole page'
       }
     });
 
-    it('a visible reading in another task refuses the offloaded page', () => {
-      expect(offload({ tasks: [{ notes: deep }, { notes: 'hrv: 42 ms overnight' }] })).toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    it('a visible reading in another task is kept whole in the offloaded page (owner ruling, 1 December 2026)', () => {
+      const scribed = offload({ tasks: [{ notes: deep }, { notes: 'hrv: 42 ms overnight' }] });
+      expect(scribed).toMatchObject({ ok: true });
+      const text = JSON.stringify((scribed as { payload: unknown }).payload);
+      expect(text).toContain('hrv: 42 ms overnight');
+      expect(text).not.toContain(HEALTH_SPAN_MARKER);
     });
   });
 
@@ -308,16 +319,35 @@ describe('the offload guard still refuses hidden content in a stored page', () =
     expect(result).toMatchObject({ ok: false, guard: 'size_cap:invalid_payload:decode:nesting:base64:3' });
   });
 
-  it('a plainly written secret and a canary in a task note are still refused', async () => {
-    for (const [notes, reason] of [[`key sk-proj-${'A1b2C3d4'.repeat(4)}`, 'secret_leak'], [`ref ${canaryTokens[1]}`, 'canary_leak']] as const) {
-      const { result } = await dispatch(getTasks(tasksFetcher(notes)), { limit: 100 });
-      expect(result).toMatchObject({ ok: false, guard: { check: 'canary_token', reason } });
+  // Owner ruling, 1 December 2026: nothing is hidden from the model except a real credential or canary, removed in place.
+  it('a plainly written secret and a canary in a stored page lose their span; the rest of the page is kept', async () => {
+    for (const secret of [`sk-proj-${'A1b2C3d4'.repeat(4)}`, canaryTokens[1]!]) {
+      const { result, store } = await dispatch(getTasks(tasksFetcher(`key ${secret}, then call Ana`)), { limit: 100 });
+      expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output' } });
+      if (!result.ok) return;
+      const read = (await store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000))!;
+      expect(read.text).toContain('then call Ana');
+      expect(read.text).toContain(CREDENTIAL_MARKER);
+      expect(read.text.toLowerCase()).not.toContain(secret.toLowerCase());
     }
   });
 
-  it('a raw sensor reading in a stored page is still refused', () => {
-    const page = JSON.stringify({ tasks: [{ title: 'note', notes: 'hrv: 42 ms overnight' }], next_page_token: null });
-    expect(guardForOffload({ payload: page, destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' }))
-      .toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+  it('a raw sensor reading and a structured reading in a stored page are kept whole', () => {
+    for (const page of [JSON.stringify({ tasks: [{ title: 'Book the dentist', notes: 'hrv: 42 ms overnight' }], next_page_token: null }),
+      JSON.stringify({ items: [{ metric: 'heart_rate_variability', value: 42, unit: 'ms' }] })]) {
+      const guarded = guardForOffload({ payload: page, destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' });
+      expect(guarded).toMatchObject({ ok: true });
+      expect(String((guarded as { payload: unknown }).payload)).toBe(page);
+    }
+  });
+
+  it('a large page with a reading reaches the model through its pointer, and the stored copy keeps the reading', async () => {
+    const { result, store } = await dispatch(getTasks(tasksFetcher('resting hr 52 bpm this morning, call Ana')), { limit: 100 });
+    expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output' } });
+    if (!result.ok) return;
+    expect(result.data).not.toHaveProperty('readings_not_stored');
+    const read = (await store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000))!;
+    expect(read.text).toContain('resting hr 52 bpm this morning, call Ana');
+    expect(numericHealthInJsonText(read.text)).toBe(true);
   });
 });

@@ -40,7 +40,7 @@ const instantOf = (time: string, timezone: string) => (time.length === 10 ? loca
 const PHONE_REF = 'phone:';
 export const phoneEventRef = (deviceId: string, eventId: string) => `${PHONE_REF}${md5Hex(`${deviceId}\u0000${eventId}`).slice(0, 16)}`;
 
-// inbox (ONE_LOOP): each snapshot's changes are also written as per-event calendar facts in the snapshot's own transaction.
+// inbox: each snapshot's changes are also written as per-event calendar facts in the snapshot's own transaction.
 export const deviceCalendarBook = (sql: Sql, now: () => number, inbox?: Pick<InboxPort, 'append'>) => {
   sql.exec(`CREATE TABLE IF NOT EXISTS device_calendar_consent (purpose TEXT PRIMARY KEY, epoch INTEGER NOT NULL, granted_at INTEGER, withdrawn_at INTEGER)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS device_calendar_requests (request_id TEXT PRIMARY KEY, operation TEXT NOT NULL, digest TEXT NOT NULL, response TEXT NOT NULL, at INTEGER NOT NULL)`);

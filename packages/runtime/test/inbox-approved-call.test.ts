@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { inboxFactBodySchema } from '@waldo/contracts';
-import { recordApprovedCall } from '../src/inbox/approved-call';
+import { keepApprovedCall, recordApprovedCall } from '../src/inbox/approved-call';
 import { loopInboxPort } from '../src/inbox/loop-port';
 import { inboxStore } from '../src/inbox/store';
 
@@ -43,5 +43,38 @@ describe('the result of an approved connected-app call', () => {
     expect(inboxFactBodySchema.safeParse(body).success).toBe(true);
     for (const bad of [{ state: 'unknown' }, { approval_id: '' }, { result: 3 }, { extra: true }])
       expect(inboxFactBodySchema.safeParse({ ...body, ...bad }).success).toBe(false);
+  });
+
+  it('an approved call keeps its whole result for the next run, keyed by the approval its intent names, and the receipt points to it', async () => {
+    const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('approved-call-keep'));
+    await runInDurableObject(stub, async (_instance, state) => {
+      const inbox = inboxStore(state.storage.sql);
+      const receipt = keepApprovedCall(inbox, { intentId: 'approval:appr-3:apply', server: 'Fixture CRM', tool: 'list_rows', state: 'done', result: JSON.parse(LONG), at: 2 });
+      expect(receipt).toContain(`${LONG.length} characters`);
+      expect(receipt).toContain('appr-3');
+      expect(receipt).not.toContain('row-0');
+      const [fact] = loopInboxPort(inbox).since(null, 10).facts;
+      expect(fact).toMatchObject({ external: true });
+      expect(fact!.summary).toContain(LONG);
+    });
+  });
+
+  it('a stored result keeps a health reading as the call returned it (owner ruling, 1 December 2026)', async () => {
+    const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('approved-call-reading'));
+    await runInDurableObject(stub, async (_instance, state) => {
+      const inbox = inboxStore(state.storage.sql);
+      keepApprovedCall(inbox, { intentId: 'approval:appr-4:apply', server: 'Fixture Clinic', tool: 'get_visit', state: 'done', result: 'Visit booked for Tuesday. Resting HR 52 bpm at intake.', at: 3 });
+      const [fact] = loopInboxPort(inbox).since(null, 10).facts;
+      expect(fact!.summary).toContain('Visit booked for Tuesday. Resting HR 52 bpm at intake.');
+    });
+  });
+
+  it('a call whose intent names no approval keeps nothing', async () => {
+    const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('approved-call-no-approval'));
+    await runInDurableObject(stub, async (_instance, state) => {
+      const inbox = inboxStore(state.storage.sql);
+      expect(keepApprovedCall(inbox, { intentId: 'manual:1', server: 'Fixture CRM', tool: 'list_rows', state: 'done', result: '{}', at: 1 })).toContain('2 characters');
+      expect(loopInboxPort(inbox).since(null, 10).facts).toHaveLength(0);
+    });
   });
 });

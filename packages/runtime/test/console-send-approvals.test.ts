@@ -93,8 +93,9 @@ it('the console Waiting view shows an email draft exactly, and approves, skips a
       expect(after.data.proposals.find(item => item.id === editId)).toBeUndefined();
       expect(proof.sentRaw).toHaveLength(1);
       for (const response of [approved, skipped, changed]) expect(response.text).not.toMatch(/PRIVATE-/);
-      // The send's own hops reach the log, and none of them carries the draft.
-      expect(proof.logged.some(line => line.includes('"hop":"email_send"'))).toBe(true);
+      // The send's own hops stay in the trace table (a successful hop prints nothing), and no log line carries the draft.
+      expect(state.storage.sql.exec("SELECT 1 FROM trace_log WHERE hop = 'email_send'").toArray().length).toBeGreaterThan(0);
+      expect(JSON.stringify(state.storage.sql.exec('SELECT * FROM trace_log').toArray())).not.toMatch(/PRIVATE-/);
       expect(proof.logged.join('\n')).not.toMatch(/PRIVATE-/);
     } finally { logs.mockRestore(); errors.mockRestore(); }
   });
