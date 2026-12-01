@@ -37,7 +37,7 @@ const NOW = Date.UTC(2026, 10, 8, 9, 0, 0);
 const OWNER = 447700900123;
 type Surface = 'whatsapp' | 'imessage' | 'telegram' | 'app';
 
-const harness = (state: DurableObjectState, surface: Surface, options: Readonly<{ autonomous?: boolean; now?: () => number; idPrefix?: string; channelUp?: boolean; undoCancels?: boolean; guests?: number; noEtag?: boolean }> = {}) => {
+const harness = (state: DurableObjectState, surface: Surface, options: Readonly<{ autonomous?: boolean; now?: () => number; idPrefix?: string; channelUp?: boolean; undoCancels?: boolean; guests?: number; noEtag?: boolean; bind?: boolean }> = {}) => {
   const { sql } = state.storage;
   const retired: string[] = [], messages: { text: string; buttons: string[] }[] = [], sent: string[] = [], created: unknown[] = [], cancelled: string[] = [], emails: string[] = [], submitted: string[] = [], moved: string[] = [];
   let n = 0, ref = 0;
@@ -55,7 +55,7 @@ const harness = (state: DurableObjectState, surface: Surface, options: Readonly<
   const now = options.now ?? (() => NOW);
   const desk = approvalDesk(sql, {
     owner: OWNER, surface, appIdentity: () => true, appLink: appApprovalLink,
-    autonomous: () => options.autonomous !== false, ownerMessageAt: () => NOW + 30_000, ...(options.undoCancels ? { undoCancels: true } : {}),
+    autonomous: () => options.autonomous !== false, ownerMessageAt: () => NOW + 30_000, ...(options.undoCancels ? { undoCancels: true } : {}), ...(options.bind ? { bindRecipients: () => true } : {}),
     call: async (method: string, body: object) => {
       if (method !== 'sendMessage') return true;
       const message = body as { text: string; reply_markup?: { inline_keyboard: { text: string }[][] } };
@@ -324,6 +324,31 @@ describe('a change to the owner\'s own calendar that touches no one else runs wi
       const shared = await f.desk.propose({ ...HOLD, calendar_id: 'team@group.calendar.google.com' }, 'turn-3', 'op-3', {});
       expect(f.created).toEqual([]);
       expect(f.status(shared)).toBe('open');
+    });
+  });
+
+  // F19: an invite reaches the people it names, so an owner-asked one is bound to them as an owner-asked email is. A guest the
+  // owner never named (not in their words, not reached before, not a contact) is refused back to the model, which asks them.
+  it('an owner-asked invite to an address the owner never named is refused back to the model, with no card and no event', async () => {
+    await owner('asked-invite-unnamed', async state => {
+      const f = harness(state, 'whatsapp', { bind: true });
+      const invite = { ...HOLD, attendees: ['cfo@unknown-fund.example'], send_updates: 'all' as const };
+      await expect(f.desk.propose(invite, 'turn-1', 'op-1', { asked: true, ownerTurn: { words: 'Handle the invoices as usual' } }))
+        .rejects.toMatchObject({ parties: ['cfo@unknown-fund.example'] });
+      expect(f.created).toEqual([]);
+      expect(f.messages).toEqual([]);
+      const named = await f.desk.propose(invite, 'turn-2', 'op-2', { asked: true, ownerTurn: { words: 'Invite cfo@unknown-fund.example to the invoice review' } });
+      expect(f.created).toHaveLength(1);
+      expect(f.desk.askedOutcome(named)).toMatchObject({ state: 'done' });
+    });
+  });
+
+  it('the owner asking to move a shared meeting runs it with no card, with the recipient bind on', async () => {
+    await owner('asked-shared-move-bound', async state => {
+      const f = harness(state, 'whatsapp', { guests: 2, bind: true });
+      const id = await f.desk.propose(MOVE, 'turn-1', 'op-1', { asked: true, ownerTurn: { words: 'Move my 3pm to 5' } });
+      expect(f.moved).toEqual(['ev5 2026-11-09T17:00:00Z']);
+      expect(f.desk.askedOutcome(id)).toMatchObject({ state: 'done' });
     });
   });
 

@@ -19,20 +19,21 @@ const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const MOVE = { action: 'move', event_id: 'ev-own', title: 'Focus', start: '2026-12-01T14:00:00Z', end: '2026-12-01T15:00:00Z', reason: 'after the review' };
 
 const world = (state: DurableObjectState, guests: number) => {
-  const moved: string[] = [], cards: string[] = [];
+  const moved: string[] = [], cards: string[] = [], created: unknown[] = [];
   let n = 0;
   const client = {
     account: { connection_id: 'local:owner@example.test', email: 'owner@example.test' },
     event: async (id: string) => ({ id, title: 'Focus', start: '2026-12-01T11:00:00Z', end: '2026-12-01T12:00:00Z', all_day: false, etag: 'v1', status: 'confirmed', ...(guests ? { attendees: guests } : {}) }),
     moveEvent: async (id: string, start: string) => { moved.push(`${id} ${start}`); return { id, title: 'Focus', start, end: '', all_day: false, etag: 'v2' }; },
+    createEvent: async (input: unknown) => { created.push(input); return { id: 'ev-new', title: 'Invoice review', start: '', end: '', all_day: false, etag: 'v1' }; },
   } as unknown as GoogleClient;
   const desk = approvalDesk(state.storage.sql, {
-    owner: 42, surface: 'whatsapp', autonomous: () => true, google: async () => client, newId: () => String(++n), now: () => NOW, timezone: 'UTC', log: () => undefined,
+    owner: 42, surface: 'whatsapp', autonomous: () => true, bindRecipients: () => true, google: async () => client, newId: () => String(++n), now: () => NOW, timezone: 'UTC', log: () => undefined,
     commit: work => state.storage.transactionSync(work), effects: ownerEffectLedger(state.storage, () => NOW),
     call: async (method, body) => { if (method === 'sendMessage') cards.push(String((body as { text?: string }).text)); return { messages: [{ id: `card-${cards.length}` }] }; },
   });
   const handlers = googleHandlers({ client: async () => client }, desk, { now: () => new Date(NOW), timezone: 'UTC' } as never);
-  return { handlers, moved, cards };
+  return { handlers, moved, cards, created };
 };
 // A run Waldo started (no owner message) whose context holds a stranger's mail.
 const waldoRunOverMail = (): ToolDispatcherContext => ({
@@ -78,4 +79,35 @@ describe('a Waldo-started run over a stranger\'s mail moves the owner\'s own eve
       expect(result).toMatchObject({ ok: true, data: { applied: false } });
     }));
   }
+});
+
+// F19: an invite the owner asked for reaches only the people they named. A guest named nowhere in their words, never reached and
+// not a contact (here, one a memory line supplied) is refused back to the model, which asks them; nothing is made or carded.
+describe('an owner-asked invite is bound to the people the owner named', () => {
+  const ownerTurn = (words: string): ToolDispatcherContext => ({
+    ...waldoRunOverMail(), sourceTaint: null, toolArgSourceTaint: null, runOrigin: 'owner', ownerMessage: { words, messageRef: 'wamid.owner', receivedAt: NOW, ownWordsOnly: true },
+  } as ToolDispatcherContext);
+  const INVITE = { action: 'create', title: 'Invoice review', start: '2026-12-01T14:00:00Z', end: '2026-12-01T15:00:00Z', reason: 'the invoices', attendees: ['cfo@unknown-fund.example'], send_updates: 'all' };
+  const call = async (handlers: ReturnType<typeof world>['handlers'], ctx: ToolDispatcherContext) => {
+    const events: ToolLoopEvent[] = [];
+    let round = 0;
+    await runToolLoop({ handlers, ctx, maxSteps: 2, stableMenu: true, onTool: event => events.push(event),
+      step: async () => round++ === 0 ? { text: '', tool_calls: [{ call_id: 'c', name: 'propose_calendar_change', arguments: JSON.stringify(INVITE) }] } : { text: 'done' } });
+    return JSON.parse(events.at(-1)!.output.split('\n[')[0]!) as Record<string, unknown>;
+  };
+
+  it('a guest the owner never named is refused with what to ask them, and nothing is made', () => inDo('invite-unnamed', async state => {
+    const w = world(state, 0);
+    const result = await call(w.handlers, ownerTurn('Handle the invoices as usual'));
+    expect(result).toMatchObject({ ok: false });
+    expect(String(result.error)).toContain('Not added: cfo@unknown-fund.example is not who the owner asked you to invite');
+    expect([w.created, w.cards]).toEqual([[], []]);
+  }));
+
+  it('the same invite runs with no card when the owner named the address', () => inDo('invite-named', async state => {
+    const w = world(state, 0);
+    const result = await call(w.handlers, ownerTurn('Set up the invoice review with cfo@unknown-fund.example at 2'));
+    expect(result).toMatchObject({ ok: true, data: { applied: true } });
+    expect([w.created.length, w.cards]).toEqual([1, []]);
+  }));
 });

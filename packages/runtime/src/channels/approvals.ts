@@ -1879,10 +1879,11 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (p.calendar_id !== undefined && p.calendar_id !== 'primary') return false;
     return p.action === 'create' ? !p.attendees?.length : p.seen_etag !== undefined && !p.seen_guests;
   };
-  // The recipients an owner-asked send is bound to: every party is an address in the owner's own words, one Waldo reached on the
-  // owner's say before, or one in their contacts. Any other is refused, whatever the turn read since and however the draft was
-  // edited; a proactive send (no owner turn) keeps its card, where the owner sees who it reaches.
-  const BOUND_KINDS: readonly string[] = ['email_send', 'agent_mail_send'];
+  // The recipients an owner-asked send or invite is bound to: every party is an address in the owner's own words, one Waldo
+  // reached on the owner's say before, or one in their contacts. Any other is refused, whatever the turn read since and however
+  // the draft was edited; a proactive one (no owner turn) keeps its card, where the owner sees who it reaches. An invite's
+  // parties are the guests a new event names; a move or cancel of an event names none, so it reaches only the guests it had.
+  const BOUND_KINDS: readonly string[] = ['email_send', 'agent_mail_send', 'calendar_change'];
   const refuseUnnamed = async (entry: LedgerRow, how: AskedOptions): Promise<void> => {
     if (deps.bindRecipients?.() !== true || !BOUND_KINDS.includes(entry.kind) || !(how.asked || how.ownerTurn)) return;
     const turn = how.ownerTurn ?? { words: '' };

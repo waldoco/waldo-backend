@@ -718,6 +718,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
           return { proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Modify / Not now buttons', 'Nothing has changed.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: false };
         } catch (error) {
           if (error instanceof ApprovalReplaceError) return { refused: replaceRefusal(replaces!, error) };
+          if (error instanceof RecipientNotNamedError) return { refused: recipientRefusal(error, 'invite') };
           throw error;
         }
       }, args.account);
