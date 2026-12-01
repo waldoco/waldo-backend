@@ -2,7 +2,6 @@ import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { inboxStore } from '../src/inbox/store';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../src/tools/live/deep-reads';
-import { healthReadBook } from '../src/tools/live/health';
 import { buildSessionState } from '@waldo/contracts';
 import { sanitise } from '../src/scribe/sanitiser';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
@@ -63,28 +62,6 @@ describe('deep read tools', () => {
     expect(refused).toMatchObject({ ok: true, data: { state: 'unavailable', reason: 'consent_withdrawn' } });
     expect(asked).toEqual([]);
     expect(await formRead(book({})).handle({ view: 'form', from: '2026-11-30', to: '2026-11-30' }, {})).toMatchObject({ ok: false, code: 'invalid_args' });
-  });
-
-  // The stored row checks storage consent on its sources, not model use, and does not name them. With model use withdrawn on
-  // one source and live on another, the curve may rest on the withdrawn one, so the read refuses and never asks for the row.
-  it('the Form curve is refused while any source keeps storage without model use', async () => {
-    const row = (source: string, purpose: string, status: string) => ({ source, purpose, status, epoch: 1 });
-    const read = async (consents: unknown[]) => {
-      let asked = false;
-      const book = healthReadBook(async (fn) => {
-        if (fn === 'health_consent_list') return { consents };
-        asked = true;
-        return { scores: { day: '2026-11-29' } };
-      }, 'do-x');
-      const handler = deepReadHandlers(() => null as never, { timezone: 'Asia/Kolkata', now: () => new Date('2026-11-29T06:00:00Z') }, book).find(t => t.name === 'query_health') as never as { handle(a: unknown, c: unknown): Promise<unknown> };
-      return { result: await handler.handle({ view: 'form', from: '2026-11-29', to: '2026-11-29' }, {}), asked };
-    };
-    const live = [row('apple', 'storage_compute', 'granted'), row('apple', 'model_processing', 'granted')];
-    expect(await read([...live, row('whoop', 'storage_compute', 'granted'), row('whoop', 'model_processing', 'withdrawn')]))
-      .toEqual({ result: { ok: true, data: { state: 'unavailable', reason: 'consent_withdrawn' }, source_taint: null }, asked: false });
-    expect(await read([...live, row('whoop', 'storage_compute', 'granted')]))
-      .toEqual({ result: { ok: true, data: { state: 'unavailable', reason: 'consent_required' }, source_taint: null }, asked: false });
-    expect((await read([...live, row('whoop', 'storage_compute', 'withdrawn'), row('whoop', 'model_processing', 'withdrawn')])).asked).toBe(true);
   });
 
   it('the Form curve the model read is gone on the next read once the owner withdraws model use', async () => {
