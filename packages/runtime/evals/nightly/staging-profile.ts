@@ -113,6 +113,7 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   ONE_LOOP: gap('turns the one loop on for every staging run; the nightly trial does not set it, so its runs can differ from staging until the collapse removes the switch'),
   MEMORY_FILES: gap('runs read the memory files in place of the pinned blocks and the notes page; the nightly trial does not set it, so its runs read the old blocks until the switch is removed'),
   PHONE_CONTEXT: inert('the app routes for contacts and location and the consent page; off in staging, and no model turn reads it'),
+  DEVICE_SIGNALS: gap('the world serves no phone power, app-open or sleep plan, so the trial\'s get_device_context carries no sleep_plan and the run map no alarm line; staging has it on'),
   DEVICE_CALENDAR: gap('the world serves no phone calendar and the trial offers no query_phone_calendar; staging has it on'),
   CALENDAR_COVERAGE: gap('the coverage facts read Google calendars over two weeks and the phone calendar, which a trial world does not serve; no case judges the coverage question yet'),
   FREE_WINDOW_OFFERS: gap('offers come from the update triage and the intervention look, which a trial does not run; no case judges a free-window offer yet'),

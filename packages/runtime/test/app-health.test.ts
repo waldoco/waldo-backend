@@ -17,11 +17,13 @@ let coaching: string | undefined;
 let ownerDown = false;
 const modelUse: string[] = [];
 const disconnected: string[] = [];
+let storageWithdrawn = 0;
 const env = () => ({
   ...(coaching === undefined ? {} : { HEALTH_COACHING: coaching }),
   OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
     setHealthModelUse: async (on: boolean) => { if (ownerDown) throw new Error('owner object down'); modelUse.push(`${on}@${rpcs.length}`); },
-    providerConsentWithdrawn: async (source: string) => { disconnected.push(source); } }) },
+    providerConsentWithdrawn: async (source: string) => { disconnected.push(source); },
+    healthStorageWithdrawn: async () => { storageWithdrawn += 1; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: limiterAllows }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;
@@ -30,7 +32,7 @@ type Rpc = { fn: string; body: Record<string, unknown> };
 const rpcs: Rpc[] = [];
 let rpcResult: unknown = {};
 beforeEach(() => {
-  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined; ownerDown = false; modelUse.length = 0; disconnected.length = 0;
+  rpcs.length = 0; limiterKeys.length = 0; limiterAllows = true; rpcResult = {}; coaching = undefined; ownerDown = false; modelUse.length = 0; disconnected.length = 0; storageWithdrawn = 0;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     rpcs.push({ fn: url.split('/rpc/')[1]!, body: JSON.parse(String(init.body)) });
     if (rpcResult instanceof Error) throw rpcResult;
@@ -171,6 +173,17 @@ describe('app health routes: signed database calls', () => {
       expect((await post('/app/v1/health/consents/withdraw', { ...withdraw, source, purpose })).status).toBe(200);
     }
     expect(disconnected).toEqual(['whoop']);
+  });
+  it('withdrawing storage for any health source tells the owner object, which drops the sleep plan, and re-reads model use from the plane', async () => {
+    const stored = (source: string, purpose: string) => ({ consent: { ...consent, source, purpose, status: 'withdrawn', epoch: 2, withdrawn_at: '2026-10-10T09:00:00.000Z' }, replayed: false, deletion_routed: true });
+    rpcResult = stored('apple', 'storage_compute');
+    expect((await post('/app/v1/health/consents/withdraw', { ...withdraw, source: 'apple', purpose: 'storage_compute' })).status).toBe(200);
+    expect(storageWithdrawn).toBe(1);
+    expect(rpcs.map(rpc => rpc.fn)).toEqual(['health_consent_withdraw', 'health_consent_list']);
+    rpcs.length = 0;
+    rpcResult = stored('apple', 'model_processing');
+    expect((await post('/app/v1/health/consents/withdraw', withdraw)).status).toBe(200);
+    expect(storageWithdrawn).toBe(1);
   });
   it('a model-use withdrawal fails closed: if the owner object cannot stop reading health, nothing is withdrawn', async () => {
     ownerDown = true;

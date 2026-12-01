@@ -129,6 +129,54 @@ describe('facts the run did not read', () => {
   });
 });
 
+describe('one loop pass: the cursor moves to what the run read', () => {
+  // Facts are numbered as the inbox numbers them; a run that reads past its page with whats_new_since reports each read
+  // through its scope, and the cursor moves over every contiguous read that starts at or before it.
+  const factsRuns = (h: ReturnType<typeof harness>) => h.deps.jobs.upcoming().filter(job => job.kind === 'facts');
+  const backlog = (h: ReturnType<typeof harness>) => { for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: String(i), at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i}` }); };
+  const reading = (reads: readonly (readonly [number, number])[]) => ({
+    run: async (_t: string, _text: string, scope: Parameters<OneLoopDeps['run']>[2]) => { for (const [from, through] of reads) scope.readFacts?.(from, through); return nothingToSend('read it all'); },
+  });
+  it('a run that read the rest of the backlog moves the cursor to its end, and arms no facts run for facts it read', async () => {
+    await inObject('frontier-1', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), reading([[INBOX_PAGE, INBOX_PAGE + 3]]));
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(String(INBOX_PAGE + 3));
+      expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+  it('reads chained page by page move it the whole way', async () => {
+    await inObject('frontier-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), reading([[INBOX_PAGE, INBOX_PAGE + 1], [INBOX_PAGE + 1, INBOX_PAGE + 3]]));
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(String(INBOX_PAGE + 3));
+    });
+  });
+  it('a read that starts past what was shown skips facts, so the cursor stays at the page end and the rest is read again', async () => {
+    await inObject('frontier-3', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), reading([[INBOX_PAGE + 2, INBOX_PAGE + 3]]));
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.deps.lease.cursor()).toBe(String(INBOX_PAGE));
+      expect(factsRuns(h)).toHaveLength(1);
+    });
+  });
+  it('a run that fails keeps the old cursor whatever it read', async () => {
+    await inObject('frontier-4', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend(), { run: async (_t, _text, scope) => { scope.readFacts?.(INBOX_PAGE, INBOX_PAGE + 3); throw new Error('synthetic failure'); } });
+      backlog(h);
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass().catch(() => undefined);
+      expect(h.deps.lease.cursor()).toBeNull();
+    });
+  });
+});
+
 describe('one loop pass: a long backlog pages, never drops', () => {
   it('names a real paging tool with the cursor where the page ended', async () => {
     await inObject('page-1', async (sql, storage) => {
@@ -180,6 +228,16 @@ describe('one loop pass', () => {
       expect(h.deps.lease.cursor()).toBe('f2');
       expect(h.deps.jobs.upcoming()[0]!.id).toBe('baseline:check_in:2026-11-30');
       expect(h.scheduler.nextWake()).toBe(zonedMinute('2026-11-30', 13 * 60, ZONE));
+    });
+  });
+  it('a flagged message names the country the phone\'s locale gives when the zone names none', async () => {
+    for (const [locale, india] of [['en-IN', true], [null, false]] as const) await inObject(`pass-locale-${locale}`, async (sql, storage) => {
+      const h = harness(sql, storage, () => sends('I am here.\n{"safety":"self_harm"}'), { zone: () => 'Etc/GMT-5', locale: () => locale });
+      h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'A synthetic note', read_with: 'read_mail' });
+      h.clock.now = zonedMinute('2026-11-30', 451, 'Etc/GMT-5');
+      await h.pass();
+      expect(h.outbox.sent.length).toBe(1);
+      expect(h.outbox.sent[0]!.words.includes('Tele-MANAS'), String(locale)).toBe(india);
     });
   });
   it('defers, sets follow-ups and skips a baseline as the model says', async () => {

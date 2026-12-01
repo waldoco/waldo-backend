@@ -22,12 +22,12 @@ describe('restricted admin presentation',()=>{
 
 import { vi } from 'vitest';
 import { AdminPanel } from './Admin';
-import { readAdmin,submitInvite,type AdminRecord } from './admin-model';
+import { readAdmin,revokeInvite,type AdminRecord } from './admin-model';
 const admin:AdminRecord={csrf:'csrf',as_of:'2026-09-30T00:00:00Z',current_issuer:{id:'o',email:'admin@test.invalid',issued_count:7},owners:[{id:'o',email:'<script>@test.invalid',state:'active',presences:['telegram'],created_at:'2026-09-01T00:00:00Z',issued_count:7},{id:'m',email:'member@test.invalid',state:'active',presences:[],created_at:'2026-09-02T00:00:00Z',issued_count:5}],invites:[{id:'hash',email:'recipient@test.invalid',issued_by:'o',issuer_email:'<script>@test.invalid',created_at:'2026-09-29T00:00:00Z',expires_at:'2026-10-13T00:00:00Z',used_at:null,revoked_at:null},{id:'hash2',email:'friend@test.invalid',issued_by:'m',issuer_email:'member@test.invalid',created_at:'2026-09-28T00:00:00Z',expires_at:'2026-10-12T00:00:00Z',used_at:null,revoked_at:null}]};
 describe('admin data and recovery',()=>{
  it('renders canonical attribution, an uncapped admin past five, capped members, escaping and no recovered codes',()=>{
   const html=renderToStaticMarkup(<AdminPanel state={{kind:'ready',data:admin}} onRefresh={async()=>{}}/>);
-  expect(html).toContain('admin@test.invalid: 7 issued · no limit');expect(html).not.toContain('All five codes');expect(html.match(/<form[^]*?<\/form>/)?.[0]).not.toContain('disabled');
+  expect(html).not.toContain('All five codes');expect(html).not.toContain('<form');expect(html).not.toContain('Create one-use code');
   expect(html).toContain('<td>7 issued · no limit</td>');expect(html).toContain('<td>5 of 5 used</td>');expect(html).toContain('<small class="issuer-quota">7 issued · no limit</small>');expect(html).toContain('5 of 5 used · revoke does not restore quota');
   expect(html).toContain('&lt;script&gt;');expect(html).not.toContain('<script>');expect(html).not.toContain('>hash<');expect(html).toContain('Revoke invitation for');
   const denied=renderToStaticMarkup(<AdminPanel state={{kind:'absent'}} onRefresh={async()=>{}}/>);
@@ -39,22 +39,22 @@ describe('admin data and recovery',()=>{
  });
  it('turns a malformed successful receipt into honest unknown-outcome guidance',async()=>{
   const original=globalThis.fetch;globalThis.fetch=vi.fn(async()=>new Response('{',{status:200}));
-  try{await expect(submitInvite(admin,'invite.create','recipient@test.invalid')).rejects.toThrow('code cannot be recovered');}finally{globalThis.fetch=original;}
+  try{await expect(revokeInvite(admin,'hash')).rejects.toThrow('receipt is unavailable');}finally{globalThis.fetch=original;}
  });
 });
 
 it('labels a lost transport response as unknown outcome rather than retryable failure',async()=>{
  const original=globalThis.fetch;globalThis.fetch=vi.fn(async()=>{throw new TypeError('Failed to fetch');});
- try{await expect(submitInvite(admin,'invite.create','a@test.invalid')).rejects.toThrow('Refresh records before retrying; a code cannot be recovered');}finally{globalThis.fetch=original;}
+ try{await expect(revokeInvite(admin,'hash')).rejects.toThrow('action result is unavailable');}finally{globalThis.fetch=original;}
 });
 
-it('keeps a prepared signup link in the one-time receipt and rejects foreign link origins', async () => {
+it('revokes by id only and posts nothing that could mint a code', async () => {
  const original = globalThis.fetch;
- vi.stubGlobal('location', { origin: 'https://w.test' });
  try {
-  globalThis.fetch = vi.fn(async () => Response.json({ code: 'ABC', message: 'Prepared', link: 'https://w.test/console/signup#email=a%40test.invalid&invite=ABC' }));
-  expect((await submitInvite(admin, 'invite.create', 'a@test.invalid')).link).toContain('/console/signup#');
-  globalThis.fetch = vi.fn(async () => Response.json({ code: 'ABC', message: 'Prepared', link: 'https://foreign.test/console/signup#invite=ABC' }));
-  await expect(submitInvite(admin, 'invite.create', 'a@test.invalid')).rejects.toThrow('link receipt is unavailable');
- } finally { globalThis.fetch = original; vi.unstubAllGlobals(); }
+  const mock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ message: 'Invite revoked.' }));
+  globalThis.fetch = mock as typeof fetch;
+  expect(await revokeInvite(admin, 'hash')).toEqual({ message: 'Invite revoked.' });
+  const body = new URLSearchParams(String(mock.mock.calls[0]![1]!.body));
+  expect(Object.fromEntries(body)).toEqual({ csrf: 'csrf', action: 'invite.revoke', id: 'hash' });
+ } finally { globalThis.fetch = original; }
 });
