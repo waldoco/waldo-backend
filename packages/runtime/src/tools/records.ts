@@ -120,6 +120,8 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   // claim null: an end says how the run closed, never that anything was done. A replay changes nothing: the run's end lives
   // only in the loop that chose it.
   end_run: { brain: 'reminders', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: null, replay: read('ends the run in the loop that holds it; writes nothing') },
+  // core: the model flags as it reads, so it is never one search away. claim null: a flag only narrows the run, so there is no effect to claim.
+  flag_stranger_content: { brain: 'core', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: null, replay: read('sets this run\'s flag in the loop that holds it; writes nothing') },
   react_to_message: { brain: 'core', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: null, replay: { replay: 'provider_idempotent', basis: 'the commandId is fixed by the turn and the reaction, and the bridge mailbox and the host journal keep one command per commandId', evidence: { file: 'channels/imessage/final-outbox.ts', needle: 'wrx_' } } },
   attach_file: { brain: 'actions', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: null, replay: unknown('queues the file; the send after the reply is keyed only in the local effect ledger, WhatsApp cannot be asked whether an upload landed, so an unknown send is never retried') },
   // claim null: its not-sent outcomes are ok results too, so a done label would claim a send that never happened.
@@ -313,7 +315,7 @@ const TOOL_ACTIVITY: Readonly<Record<ToolName, AppChatActivityKind>> = {
   create_artifact: 'artifacts', revise_artifact: 'artifacts', restore_artifact: 'artifacts', export_artifact: 'artifacts', list_artifacts: 'artifacts', read_artifact: 'artifacts',
   set_proactivity: 'settings', set_schedule_preference: 'settings', set_quest: 'health', set_experiment: 'health', review_experiment: 'health', set_standing_order: 'settings', cancel_standing_order: 'settings', list_standing_orders: 'settings', propose_standing_grant: 'calendar', revoke_standing_grant: 'settings', pause_autonomy: 'settings', send_console_link: 'settings', connect_app: 'settings',
   search_tools: 'skills', skills_list: 'skills', skills_load: 'skills', skills_install: 'skills', skills_disable: 'skills',
-  send_message: 'actions', propose_action: 'actions', raise_approval: 'actions', approve_shown: 'actions', send_progress_note: 'actions', owner_message_heard: 'working', attach_file: 'actions', react_to_message: 'actions', offer_replies: 'actions', end_run: 'working', show_chart: 'actions', show_health_chart: 'actions', use_mac: 'actions', update_todo: 'actions', execute_action: 'actions', execute_code: 'actions',
+  send_message: 'actions', propose_action: 'actions', raise_approval: 'actions', approve_shown: 'actions', send_progress_note: 'actions', owner_message_heard: 'working', attach_file: 'actions', react_to_message: 'actions', offer_replies: 'actions', end_run: 'working', flag_stranger_content: 'working', show_chart: 'actions', show_health_chart: 'actions', use_mac: 'actions', update_todo: 'actions', execute_action: 'actions', execute_code: 'actions',
   get_context: 'working', connect_service: 'working', delegate_task: 'working', start_task: 'working', cancel_task: 'working', check_task: 'working', steer_task: 'working',
 };
 // From the name alone, never the call's arguments. A name outside the record (a connected server's tool, a test double) is generic work.

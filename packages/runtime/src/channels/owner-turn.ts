@@ -292,8 +292,7 @@ export const createOwnerResponder = (
   // backgroundScope: a loop run's own scope (its lease and readFacts) for the tools it calls; a turn's is privateRunScope.
   let backgroundCurrent: (() => Promise<void>) | undefined, backgroundScope: RunEffectScope | undefined, transientDecision = false;
   let backgroundSourceTaint: 'external' | null = null;
-  // A run Waldo started whose caller vouched for its prompt ('as_read'): its mark follows what it reads, while what it may do and
-  // send stays that of a run over outside content (runOrigin 'external', tools/run-authority).
+  // A run Waldo started whose caller vouched for its prompt ('as_read'): its mark follows what it reads.
   let markFollowsReads = false;
   let backgroundOwnerModel = false;
   // A reminder the owner set on their own words is firing: their ask, made earlier. Its inward, undoable writes need no card
@@ -614,7 +613,7 @@ export const createOwnerResponder = (
   const path = new JoinedConversationPath(composer, {
     complete: async (request) => {
       await assertCurrent();
-        const trace = traceId;
+        const trace = traceId; const runFlag = { flaggedMalicious: () => maliciousFlag, flagMalicious: ({ signal }: Readonly<{ signal: string }>) => { maliciousFlag = true; log({ trace, hop: 'malicious_flag', ms: 0, ok: true, code: signal }); } };
       noteHealthWithheld(trace, request.composition);
       // Capture-mode probe turns run on the stripped handler set; delegation wraps that
       // same set so probe confinement applies to children too (children are read-only by
@@ -637,7 +636,7 @@ export const createOwnerResponder = (
       // leaving a tool out. end_run is run control, not a capability: the owner's chat ends by its reply, so it is not shown it.
       const runTools = ownerRunFacts({ ownerTurn: activeOwnerTurn !== undefined, chat: ownerTurnActive, ownerMemoryWrites: activeOwnerTurn?.memoryWrites, jobRun: backgroundToolNames !== undefined,
         runScope: privateRunScope !== undefined, asyncTools: asyncTools(), probeSuppressesMemory: probeGuard?.suppressMemory === true });
-      const { handlers: admittedHandlers, report: eligibility } = await eligibleHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive)));
+      const { handlers: admittedHandlers, report: eligibility } = await eligibleHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || handler.name === 'flag_stranger_content' || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive)));
       await assertCurrent();
       const turnDirect: ReadonlySet<string> = new Set([...backgroundDirect, ...(privateOwner?.promotedTools?.() ?? [])]);
       if (eligibility.not_connected + eligibility.not_configured + eligibility.check_failed > 0) log({ trace, hop: 'tool_eligibility', ms: Date.now() - eligibilityStarted, ok: true, detail: `not_connected=${eligibility.not_connected} not_configured=${eligibility.not_configured} check_failed=${eligibility.check_failed}` });
@@ -740,7 +739,7 @@ export const createOwnerResponder = (
           budget: turnBudget,
           // The child starts with whatever outside text the parent has read by now, so its reads write nothing on that text's say,
           // and a child whose task was written after the owner's readings were shown fences its egress once it is tainted.
-          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), runTools: { ...runTools, chat: false, memoryWrites: false }, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
+          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), ...runFlag, turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), runTools: { ...runTools, chat: false, memoryWrites: false }, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
           controlRound: consumeRound,
           complete: async (content, tools, turns) => {
             await assertCurrent();
@@ -770,7 +769,7 @@ export const createOwnerResponder = (
       let turnSuffix: FrozenSuffix | undefined;
       // The turn's reads, kept only while a proposing tool can take steps behind its card.
       const turnReads: TrailRead[] | undefined = turnHandlers.some(handler => handler.takes_why) ? [] : undefined;
-      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), runTools, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
+      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), ...runFlag, turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), runTools, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
       turnLoopCtx = loopCtx;
       // The dosing fence on the streamed and final reply (dosing-fence.ts): a first dosed reply goes back with the reason, a second
       // is withheld. Amounts from the owner's own words this turn and their stored labels (read lazily) pass.
@@ -1013,13 +1012,14 @@ export const createOwnerResponder = (
   let turnOwnWordsOnly = false;
   // Whether the conversation the model reads before this owner message may carry someone else's words (chainCarriesOutside).
   let turnCarriedOutside = false;
-  // Whether this turn starts out having read text someone else wrote: a job over outside data, a reply to another
-  // person's message, or a quote or forward the transport marked in the owner's own message (a forwarded recording's
-  // transcript included). The owner's own voice note is not counted: it is how owners speak.
+  // Whether the model flagged stranger content in this run as malicious (flag_stranger_content); a delegated child shares it.
+  let maliciousFlag = false;
+  // Whether this turn starts out having read text someone else wrote: a job over outside data, a reply to another person's
+  // message, or a quote or forward in the owner's own message (their own voice note is not). It sets the mark only.
   const readOthersWords = (): boolean => backgroundSourceTaint !== null || (turnReplyContext !== '' && !turnReplyOwnAuthored)
     || (activeOwnerTurn?.parts.some((part) => part.authorship === 'quoted' || part.authorship === 'forwarded') ?? false);
-  // Set once as the turn starts, from what started it; what its tools read afterwards never changes it.
-  const runOrigin = (): RunOrigin => readOthersWords() || markFollowsReads ? 'external' : activeOwnerTurn ? 'owner' : 'waldo';
+  // What started the run, the owner's turn or Waldo; what it reads never changes it, and only a flag restricts it (run-authority).
+  const runOrigin = (): RunOrigin => activeOwnerTurn ? 'owner' : 'waldo';
   // The owner's own message that started this turn, for a tool that acts on their word: only a turn started by their message
   // alone, with no quote, forward or other person's words in it. Its ref is the surface's message id, else the host's trace.
   const ownerMessage = () => runOrigin() === 'owner' && activeOwnerTurn
@@ -1105,7 +1105,7 @@ export const createOwnerResponder = (
     ownerTurnActive = fromOwner;
     turnSanitise = { forgets: '', memo: new TurnSanitiseMemo() };
     replyBaseTokens = undefined;
-    turnToolEvents = []; turnFiles = []; turnAnswer = {};
+    turnToolEvents = []; turnFiles = []; turnAnswer = {}; maliciousFlag = false;
     usedClaims.clear();
     control.begin(fromOwner);
     try {
@@ -1318,7 +1318,7 @@ export const createOwnerResponder = (
         turnReplyContext = '';
         turnReplyOwnAuthored = false;
         turnOwnWordsOnly = false;
-        turnCarriedOutside = false;
+        turnCarriedOutside = false; maliciousFlag = false;
       }
     },
     async remind(id, conversationRef, note, time, surface, timing, ownerAsked) {
@@ -1392,7 +1392,7 @@ export const createOwnerResponder = (
         }
         return await converse(id, conversationRef, said, time, false, surface, jobTools);
       } finally {
-        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; leanRun = false; waldoFirstRun = false; changesHeld = false; leanRecentBytes = 0; }
+        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; maliciousFlag = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; leanRun = false; waldoFirstRun = false; changesHeld = false; leanRecentBytes = 0; }
     },
     async consolidate(trace, day, sides, policy) {
       const asOwner = await asOwnerJob(trace, job => job.consolidate(trace, day, sides, policy));

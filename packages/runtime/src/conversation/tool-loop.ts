@@ -333,7 +333,7 @@ export async function runToolLoop(input: Readonly<{
     const timeAvailable = timeLeft >= FINAL_ANSWER_RESERVE_MS && !(round > 0 && input.yieldNow?.() === true);
     // propose_action is the route for a privileged call whose arguments came from external content, so it is on the
     // menu exactly while the turn is tainted; the browse tools leave it once browsing is withheld.
-    const tainted = actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown });
+    const tainted = actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean });
     const roundTools = input.stableMenu ? tools : tools.filter((tool) => (tool.name !== 'propose_action' || tainted) && !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const offer = roundTools.length > 0 && roundsAvailable && timeAvailable;
     // An initially empty authority ceiling can reject an illegal request once and
@@ -447,7 +447,7 @@ export async function runToolLoop(input: Readonly<{
         readRuns.set(key, { dispatched, at: Date.now() });
         if (result.ok && !META_TOOLS.has(call.name)) done.push(call.name);
         // A write runs one at a time, so the turn's taint here is the taint it was dispatched under.
-        if (result.ok && actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown })) {
+        if (result.ok && actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean })) {
           const line = inwardReceipt(call.name, call.arguments, result.data);
           if (line !== null) { inward.push(line); input.onInward?.(line); }
         }
