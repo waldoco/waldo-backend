@@ -9,6 +9,10 @@ import { AGENT_MAIL_TURN_TOOLS, AGENT_MAIL_UNFINISHED } from '../src/channels/ag
 import { presenceAuthority } from './helpers/directory-presence';
 import { agentMailDirectory, claimAgentMailHandle } from '../src/channels/agent-mail/handles';
 import { AGENT_MAIL_RULE_DUE_KEY, agentMailRuleHandles, intendAgentMailRule } from '../src/channels/agent-mail/rules';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 // Mail to an owner's Waldo address, from the Worker's email handler through the owner's object to the alarm's turn. The
 // message is a real stream and real Headers, as the platform hands them over; the owner object is the pool's real one.

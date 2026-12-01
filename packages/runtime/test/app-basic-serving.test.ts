@@ -9,6 +9,7 @@ import { handleApp } from '../src/channels/app-api';
 import { routerSignature, linkCodeHash } from '../src/identity/owner-directory';
 import { APP_SESSION_FENCE_PATH, appSessionFenceSignature } from '../src/identity/app-session-fence';
 import { INTERRUPTED_NOTICES } from '../src/prompt/fixed-lines';
+import { skipBaselines } from './helpers/baseline-clock';
 
 const proof=vi.hoisted(()=>({inputs:[] as any[],outputs:[] as any[][],telegram:0,hold:null as null|(()=>Promise<void>)}));
 vi.mock('openai',()=>({default:class {responses={create:async(input:any)=>{
@@ -21,6 +22,7 @@ it('signed no-Telegram app signin, chat history, lost ACK restart readback, isol
   proof.inputs=[];proof.outputs=[];proof.telegram=0;
   const name=`basic-app-owner-${crypto.randomUUID()}`,stub=env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   await runInDurableObject(stub,async(_unused,state)=>{
+    await skipBaselines(state);
     const SECRET='fictional-basic-app-router-secret-000000000000',DIRECTORY='https://basic-app.fixture.invalid',OWNER='10000000-0000-0000-0000-000000000001',AUTH='20000000-0000-0000-0000-000000000001',EMAIL='owner@example.test';
     const calls:string[]=[];let hash:string|undefined,live=false,directoryUnavailable=false,settingsWrites=0;let savedZone='UTC',healthReads=0;const created=new Date().toISOString(),expires=Date.now()+3600000;
     const fetcher=vi.spyOn(globalThis,'fetch').mockImplementation(async(input,init)=>{
