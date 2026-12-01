@@ -419,7 +419,7 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
           scope: `removed from memory and recall now; ${history} ${cleaned ? 'now' : 'in the background, and hidden from Waldo until that finishes'}; not removed: an earlier message that put the fact in other words, and messages already delivered to the owner's chat apps, which Waldo cannot delete; backups expire per retention`,
           reply: `Confirm briefly without repeating the forgotten words; your saved reply shows them as ${FORGOTTEN}. Say what was removed and what was not, from scope.` });
       } },
-    { ...base('set_health_baseline', 'One health department\'s standing baseline in words: what is usual for the owner and how steady. Replaces your earlier one, keeping history; the owner\'s own stands. Never a reading.'),
+    { ...base('set_health_baseline', 'One health department\'s standing baseline in words: what is usual for the owner and how steady. Replaces your earlier one, keeping history; the owner\'s own stands.'),
       schema: setHealthBaselineArgsSchema, mutates_state: true,
       async handle(args: SetHealthBaselineArgs, ctx) {
         // A baseline is the owner's health in Waldo's words; a run that read outside content may carry someone else's.

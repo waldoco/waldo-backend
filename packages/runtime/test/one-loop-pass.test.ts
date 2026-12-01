@@ -292,15 +292,16 @@ describe('one loop pass', () => {
       expect(h.outbox.sent).toHaveLength(0);
     });
   });
-  it('quiet hours hold the run itself until they end, with no model run', async () => {
+  it('quiet hours: the run goes ahead, and its message waits in the outbox until they end', async () => {
     await inObject('pass-3', async (sql, storage) => {
       const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
       const h = harness(sql, storage, () => sends('A thing'), { quietUntil: () => quietEnd });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
-      expect(h.prompts).toHaveLength(0);
-      expect(h.rows[0]!.outcome).toBe('held_quiet');
-      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'armed', due_at: quietEnd });
+      expect(h.prompts).toHaveLength(1);
+      expect(h.outbox.sent).toMatchObject([{ words: 'A thing', deliverAt: quietEnd }]);
+      expect(h.rows[0]!.outcome).toBe('speak');
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'done' });
     });
   });
   it('speech that meets quiet hours begun during the run waits for their end', async () => {
@@ -310,8 +311,8 @@ describe('one loop pass', () => {
       const h = harness(sql, storage, () => { quiet = true; return sends('A thing'); }, { quietUntil: () => (quiet ? quietEnd : null) });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
-      expect(h.outbox.sent).toHaveLength(0);
-      expect(h.deps.jobs.get('defer:baseline:brief:2026-11-30')).toMatchObject({ due_at: quietEnd });
+      expect(h.outbox.sent).toMatchObject([{ words: 'A thing', deliverAt: quietEnd }]);
+      expect(h.deps.jobs.get('defer:baseline:brief:2026-11-30')).toBeNull();
     });
   });
   it('follow-ups off: the run still happens and only its message is held, including speech decided while they turned off', async () => {
@@ -348,11 +349,11 @@ describe('one loop pass', () => {
       expect(starts).toEqual(['baseline', 'facts', 'timer', 'timer'].map(trigger => ({ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger, held: null })));
       starts.length = 0;
       const held = async (id: string) => { await h.deps.jobs.arm({ id, kind: 'follow_up', due_at: at, note: 'n', set_by: 'model' }); await runLoopTimer(h.deps, id); };
+      // Quiet hours and follow-ups off hold only what a run would say, so those runs start unheld.
       quiet = h.clock.now + 60_000; await held('follow_up:q:0');
-      // Follow-ups off holds only what a run would say, so the run starts unheld.
       quiet = null; consent = false; await held('follow_up:c:0');
       spent = true; await held('follow_up:s:0');
-      expect(starts).toEqual(['quiet', null, 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
+      expect(starts).toEqual([null, null, 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
     });
   });
   it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {

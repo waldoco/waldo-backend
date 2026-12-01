@@ -261,6 +261,9 @@ export const APP_CONTROLS_SENT_TODAY_REVISION = 26;
 // Controls revision 27 (`controls=27`): a paused day card also carries state_code, why its last run failed, as a closed code
 // (the same reason its state_reason line gives in words); absent when no reason was recorded. Below 27 it is never sent.
 export const APP_CONTROLS_CARD_PAUSE_REASON_REVISION = 27;
+// Controls revision 28 (`controls=28`): a constellation spot carries on_date, and a pattern its spot_count, first_seen, last_seen,
+// kinds and updated_at, all read from what Waldo stored. Below 28 none is sent.
+export const APP_CONTROLS_CONSTELLATION_SPAN_REVISION = 28;
 export const APP_RUN_FAILURE_CODES_V1 = ['model_unavailable', 'model_failed', 'timed_out', 'not_delivered', 'owner_check', 'outbox_full', 'storage', 'unknown'] as const;
 export const APP_SENT_TODAY_MAX_V1 = 50;
 const sendCode = z.string().regex(/^[a-z][a-z0-9_:]{0,63}$/);
@@ -452,6 +455,9 @@ const memoryClaim = z.strictObject({
   bring_up: z.enum(['normal', 'less']).optional(),
   source_url: z.string().max(2048).nullable().optional(),
   actions: z.array(z.enum(['claim.pin', 'claim.unpin', 'claim.edit', 'claim.confirm', 'claim.forget', 'claim.dismiss', 'claim.quiet', 'claim.unquiet'])).optional(),
+  // Controls revision 28: the day the spot is about (YYYY-MM-DD, or --MM-DD for one that comes round every year, a birthday),
+  // apart from recorded_at, when Waldo learned it; null when it is about no one day.
+  on_date: z.string().regex(/^(?:\d{4}-|--)\d{2}-\d{2}$/).nullable().optional(),
 });
 // Where a node's support came from, when Waldo read it from a connected source; empty for a node resting on what the owner
 // said. confirmation is confirmed once the owner confirmed the node's own wording, and waldos_read until then, whoever wrote
@@ -467,6 +473,11 @@ const memoryNode = z.strictObject({
   support: z.strictObject({ state: z.enum(['stored_links', 'incomplete', 'invalid']), claim_ids: z.array(memoryId), unavailable_count: count, distinct_source_refs: count, independent_observations: z.literal('unverified') }),
   sources: z.array(appNodeSourceV13Schema).max(appNodeSourceV13Schema.options.length).optional(),
   confirmation: z.enum(['waldos_read', 'confirmed']).optional(),
+  // Controls revision 28: how many listed spots hold the pattern up (support.claim_ids), when Waldo first drew it, when its newest
+  // spot was last seen (null with none listed), the distinct kinds of those spots as Waldo wrote them (free text, not a fixed
+  // set), and when it last changed: the later of its last confirmation and its newest spot, so the app can show what moved this week.
+  spot_count: count.optional(), first_seen: text.min(1).optional(), last_seen: text.min(1).nullable().optional(),
+  kinds: z.array(text.min(1)).optional(), updated_at: text.min(1).optional(),
 });
 // The one-time welcome build that starts when setup ends. Each source's stage settles: done when it gave Waldo something to
 // join, empty when the source had nothing, skipped when it is not connected or not offered, revoked when its consent or grant

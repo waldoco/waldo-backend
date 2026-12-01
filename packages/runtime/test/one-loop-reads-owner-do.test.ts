@@ -2,9 +2,11 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
+import { GOOGLE_CONSENT_SCOPES } from '../src/connectors/google';
 import { traceBook } from '../src/channels/harness';
 import { inboxStore } from '../src/inbox/store';
 import { loopBook } from '../src/channels/loops';
+import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { reminderBook } from '../src/channels/reminders';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
@@ -12,7 +14,7 @@ import { productionDeps } from '../src/seams/deps';
 import { INBOX_PAGE } from '../src/tasks/one-loop';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
-import { endRunCall, nothingToSend } from './helpers/run-end';
+import { endRunCall, nothingToSend, sends } from './helpers/run-end';
 import { presenceAuthority } from './helpers/directory-presence';
 
 // What a loop run on the real owner object reads. A run that reads past its page with whats_new_since moves the inbox cursor
@@ -64,7 +66,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 // A backlog one page and three facts long, and one due facts run over it; returns where the cursor stands after the run and
 // how many facts runs are armed for what is left.
-const run = (name: string, script: readonly Call[], seed: (state: DurableObjectState) => Promise<void> = async () => undefined) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const run = (name: string, script: readonly Call[], seed: (state: DurableObjectState) => Promise<void> = async () => undefined, vars: Readonly<Record<string, string>> = {}, after: (state: DurableObjectState) => void = () => undefined) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   model.script = [...script];
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
   state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
@@ -75,10 +77,11 @@ const run = (name: string, script: readonly Call[], seed: (state: DurableObjectS
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   const jobs = loopJobs(state.storage.sql, scheduler, Date.now);
   await jobs.arm({ id: 'facts:seed', kind: 'facts', due_at: NOW - 1_000, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
-  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
+  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...vars });
   try {
     await state.storage.deleteAlarm();
     await owner.alarm();
+    after(state);
     return {
       cursor: state.storage.sql.exec<{ inbox_cursor: string | null }>('SELECT inbox_cursor FROM loop_runs WHERE slot = 1').one().inbox_cursor,
       factsRuns: jobs.upcoming().filter(job => job.kind === 'facts').length,
@@ -119,5 +122,54 @@ describe('what a loop run is pointed at for loops and reminders', () => {
     expect(loopRun).toContain('reminders and routines (1): list_reminders');
     expect(loopRun).toContain('- open loops: listed in this run');
     expect(model.requests.at(-1)).toContain('Water the ferns');
+  });
+});
+
+// One catalogue (ADR-0089): a loop run Waldo starts is shown what every run is, the core tools with find_tools and use_tool,
+// and searches the owner's mail in depth like any other run. What it may do is checked per call.
+describe('the tools a loop run reaches', () => {
+  it('a loop run finds tools and searches the owner\'s mail', async () => {
+    const google = async (state: DurableObjectState) => {
+      await state.storage.put('origin', 'https://fixture.invalid');
+      await state.storage.put('google:accounts', [{ id: 'conn-1', email: 'owner@example.test', refresh_token: 'synthetic-offline-only', scopes: [...GOOGLE_CONSENT_SCOPES] }]);
+    };
+    const result = await run('loop-one-catalogue', [
+      { name: 'find_tools', arguments: JSON.stringify({ names: ['search_communication'] }) },
+      { name: 'search_communication', arguments: JSON.stringify({ query: 'from:studio newer_than:30d' }) },
+      endRunCall(nothingToSend('read the mail')),
+    ], google, { WALDO_TOOL_LOADER: 'harness' });
+    expect(result.left).toBe(0);
+    const loopRun = model.requests.filter(sent => sent.includes('This run:'));
+    const offered = (sent: string, name: string) => (JSON.parse(sent) as { request: { tools?: { name: string }[] } }).request.tools?.some(tool => tool.name === name) === true;
+    expect(offered(loopRun[0]!, 'find_tools')).toBe(true);
+    // Each call reached its handler: neither is refused as unknown, not offered, or barred from this run.
+    expect(loopRun.join('\n')).not.toMatch(/unknown_tool|not offered|run_refused/);
+  });
+});
+
+// Quiet hours are the owner's say over when Waldo speaks, never over whether it thinks: a run at 23:30 inside them reads,
+// writes its notes, and its message waits in the outbox for the end of the quiet window.
+describe('a loop run inside the owner\'s quiet hours', () => {
+  it('at 23:30 the run reads and writes its notes, and its message is held until 07:00', async () => {
+    vi.setSystemTime(Date.parse(`${DAY}T23:30:00Z`));
+    const quietEnd = Date.parse(`${DAY}T07:00:00Z`) + 86_400_000;
+    const quiet = async (state: DurableObjectState) => {
+      loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '22:00', quiet_end: '07:00', volume: 'high' });
+    };
+    const said = 'Three arrivals this evening; nothing needs you before morning.';
+    let notes = '', held: { deliverAt?: number; dueAt?: number } | undefined;
+    const result = await run('quiet-run-thinks', [
+      { name: 'read_notes', arguments: '{}' },
+      { name: 'rewrite_notes', arguments: JSON.stringify({ text: 'Evening arrivals noted at Place 1 to 3.', revision: 0 }) },
+      endRunCall(sends(said)),
+    ], quiet, {}, state => {
+      notes = waldoNotesBook(state.storage.sql).read().text;
+      held = (state.storage.kv.get<{ id: string; deliverAt?: number; dueAt?: number }[]>('telegram_final_outbox_v1') ?? []).find(record => record.id === 'loop:facts:seed');
+    });
+    expect(result.left).toBe(0);
+    expect(model.requests.filter(sent => sent.includes('This run:')).length).toBeGreaterThan(0);
+    expect(notes).toBe('Evening arrivals noted at Place 1 to 3.');
+    expect(held).toMatchObject({ deliverAt: quietEnd });
+    expect(held!.dueAt).toBeGreaterThanOrEqual(quietEnd);
   });
 });

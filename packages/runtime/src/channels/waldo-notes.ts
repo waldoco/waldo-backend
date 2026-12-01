@@ -81,7 +81,7 @@ export const waldoNotesHandlers = (book: ReturnType<typeof waldoNotesBook>, now:
   } satisfies ToolHandler<ReadNotesArgs, WaldoNotes, ToolDispatcherContext>,
   {
     name: 'rewrite_notes',
-    description: 'Rewrite Waldo\'s own notes as a whole page, in plain words: what you are watching, what you concluded, what you expect next. Pass the revision you read. When the owner corrects the page, rewrite it their way. Never a reading or a number about the body.',
+    description: 'Rewrite Waldo\'s own notes as a whole page, in plain words: what you are watching, what you concluded, what you expect next. Pass the revision you read. When the owner corrects the page, rewrite it their way.',
     schema: rewriteNotesArgsSchema,
     trigger_allowlist: allowlist('rewrite_notes'),
     autonomy_gated: false,

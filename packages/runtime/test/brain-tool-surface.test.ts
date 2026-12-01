@@ -9,19 +9,17 @@ import { OpenAIResponsesAdapter, type OpenAIResponsesClient } from '../src/llm/o
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
 import { MESSAGING_BEHAVIOR, TOOL_SEARCH_LINE } from '../src/prompt/messaging-behavior';
-import { BRAIN_NAMESPACES, TOOL_RECORDS, brainTools, offeredPlacement } from '../src/tools/records';
+import { BRAIN_NAMESPACES, TOOL_RECORDS, offeredPlacement } from '../src/tools/records';
 import { ensureSchema } from '../src/tracer/schema';
 import { toolDefinitions } from '../src/conversation/tool-loop';
 import { delegateTaskHandler } from '../src/conversation/subagent';
 import { browseActHandler, browsePageHandler } from '../src/tools/live/browser';
 import { readDriveHandler } from '../src/tools/live/drive';
-import { reactToMessageHandler } from '../src/tools/live/react-to-message';
 import { TASK_PROFILE_SPECS } from '../src/tasks/profiles';
 import { runTaskAttempt, type TaskBrainPort } from '../src/tasks/worker-loop';
 import config from '../wrangler.jsonc?raw';
 import { parseJsonc } from '../../../scripts/jsonc.mjs';
 import { flatConfig } from '../../../scripts/wrangler-vars.mjs';
-import { TOOL_DEFINITION_BUDGET_TOKENS } from './helpers/tool-budget';
 
 // The brain's tool surface on a real owner turn: an app message to an owner with every Google feature connected, so the
 // tool list is the production one. The scripted model records the request; both adapters then build their wire bodies
@@ -51,8 +49,7 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); model.requests = []; model.respond = undefined; });
 
-// flag: the owner DO's WALDO_TOOL_SEARCH, undefined as in a deploy without the var.
-const ownerReply = async (name: string, flag: string | undefined, settings: Readonly<Record<string, string>> = {}): Promise<LLMRequest> => {
+const ownerReply = async (name: string, settings: Readonly<Record<string, string>> = {}): Promise<LLMRequest> => {
   model.requests = [];
   vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2030-11-04T09:00:00Z') });
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -72,7 +69,7 @@ const ownerReply = async (name: string, flag: string | undefined, settings: Read
     state.storage.kv.put('app_subject', String(appSubjectFor(name)));
     await state.storage.put('origin', 'https://fixture.invalid');
     await state.storage.put('google:accounts', [{ id: 'conn-1', email: 'owner@example.test', scopes: [...GOOGLE_CONSENT_SCOPES] }]);
-    const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_TOOL_SEARCH: flag, ...settings });
+    const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, ...settings });
     try {
       const sent = await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main/messages', { method: 'POST', headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' }, body: JSON.stringify({ client_message_id: `client-${name}`, text: ASKED }) }));
       expect(sent.status).toBe(202);
@@ -142,8 +139,8 @@ describe('the brain tool surface', () => {
     }
   });
 
-  it('switch off: the request and both wire bodies carry every tool up front, non-strict, as before', async () => {
-    const request = await ownerReply('tool-surface-off', 'off');
+  it('the request and both wire bodies carry every tool up front, non-strict, with no provider tool search', async () => {
+    const request = await ownerReply('tool-surface-off');
     expect(request.tool_search).toBeUndefined();
     expect(request.tools!.some((tool) => tool.namespace !== undefined || tool.defer_loading !== undefined)).toBe(false);
     expect(request.system).not.toContain(TOOL_SEARCH_LINE);
@@ -153,79 +150,13 @@ describe('the brain tool surface', () => {
     expect(anthropic).toEqual(request.tools!.map((tool) => ({ name: tool.name, description: tool.description, input_schema: { ...tool.parameters, type: 'object' } })));
   });
 
-  // Only the exact string 'on' turns search on: unset and every other spelling send the full menu, as production does.
-  it.each([undefined, '', 'off', 'ON', 'true', 'on '].map((flag, index) => [JSON.stringify(flag) ?? 'unset', flag, index] as const))('switch %s is off: no tool search, no deferred tool', async (_label, flag, index) => {
-    const request = await ownerReply(`tool-surface-flag-${index}`, flag);
-    expect(request.tool_search).toBeUndefined();
-    expect(request.tools!.some((tool) => tool.namespace !== undefined || tool.defer_loading !== undefined)).toBe(false);
-  });
-
-  it('switch on: tool definitions per round within the budget for both providers, strict on OpenAI where it fits', async () => {
-    const off = await ownerReply('tool-surface-before', 'off');
-    const request = await ownerReply('tool-surface-on', 'on');
-    expect(request.system).toContain(TOOL_SEARCH_LINE);
-    // One menu every round with the switch on or off, so propose_action is offered before anything outside arrives: the
-    // same tools either way, each placed by its record.
-    expect(off.tools!.map((tool) => tool.name)).toContain('propose_action');
-    expect(request.tools!.map((tool) => tool.name)).toEqual(off.tools!.map((tool) => tool.name));
-    expect(brainTools(request.tools!.map(({ namespace: _n, defer_loading: _d, ...tool }) => tool), true)).toEqual({ tools: request.tools, tool_search: request.tool_search });
-
-    const openAI = (await openAIBody(request)).tools as WireTool[];
-    const functions = openAI.filter((tool) => tool.type === 'function');
-    const namespaces = openAI.filter((tool) => tool.type === 'namespace');
-    expect(openAI.filter((tool) => tool.type === 'tool_search')).toHaveLength(1);
-    // Every deferred function sits inside a namespace: OpenAI shows a loose deferred function's description up front.
-    expect(functions.every((tool) => tool.defer_loading === undefined)).toBe(true);
-    for (const namespace of namespaces) {
-      expect(namespace.tools!.length).toBeLessThan(10);
-      expect(namespace.tools!.every((tool) => tool.defer_loading === true)).toBe(true);
-    }
-    const strict = [...functions, ...namespaces.flatMap((namespace) => namespace.tools!)];
-    const anthropic = (await anthropicBody(request)).tools as WireTool[];
-    expect(anthropic[0]).toEqual({ type: 'tool_search_tool_bm25_20251119', name: 'tool_search_tool_bm25' });
-    expect(anthropic.some((tool) => tool.strict !== undefined)).toBe(false);
-
-    // This owner has no browser binding, so browse_page (core) and browse_act (web) are not offered; a production owner
-    // with browsing has both. They are added here with their own definitions so the figure covers that owner too.
-    const browse = brainTools(toolDefinitions([browsePageHandler(undefined, undefined, undefined), browseActHandler(undefined, undefined, undefined)]), true).tools!;
-    const withBrowse = { ...request, tools: [...request.tools!, ...browse], tool_search: { namespaces: { ...request.tool_search!.namespaces, web: BRAIN_NAMESPACES.web } } };
-    const openAIBrowse = (await openAIBody(withBrowse)).tools as WireTool[];
-    const anthropicBrowse = (await anthropicBody(withBrowse)).tools as WireTool[];
-    expect(openAIBrowse.filter((tool) => tool.type === 'function').map((tool) => tool.name)).toContain('browse_page');
-    // An iMessage owner turn whose host verified tapbacks also carries react_to_message (core), on top of browsing.
-    const tapback = brainTools(toolDefinitions([reactToMessageHandler({ ready: async () => true, freeze: () => 'queued' })]), true).tools!;
-    const withTapback = { ...withBrowse, tools: [...withBrowse.tools, ...tapback] };
-    const openAITapback = (await openAIBody(withTapback)).tools as WireTool[];
-    const anthropicTapback = (await anthropicBody(withTapback)).tools as WireTool[];
-    const report = {
-      tools: request.tools!.length,
-      before_bytes: bytes(off.tools), before_tokens_est: Math.round(bytes(off.tools) / BYTES_PER_TOKEN_EST),
-      openai_visible_bytes: bytes(openAIVisible(openAI)), openai_visible_tokens_est: Math.round(bytes(openAIVisible(openAI)) / BYTES_PER_TOKEN_EST),
-      openai_calendar_loaded_tokens_est: Math.round((bytes(openAIVisible(openAI)) + bytes(namespaces.find((namespace) => namespace.name === 'calendar')!.tools)) / BYTES_PER_TOKEN_EST),
-      anthropic_visible_bytes: bytes(anthropicVisible(anthropic)), anthropic_visible_tokens_est: Math.round(bytes(anthropicVisible(anthropic)) / BYTES_PER_TOKEN_EST),
-      browsing_openai_visible_bytes: bytes(openAIVisible(openAIBrowse)), browsing_openai_visible_tokens_est: Math.round(bytes(openAIVisible(openAIBrowse)) / BYTES_PER_TOKEN_EST),
-      browsing_anthropic_visible_bytes: bytes(anthropicVisible(anthropicBrowse)), browsing_anthropic_visible_tokens_est: Math.round(bytes(anthropicVisible(anthropicBrowse)) / BYTES_PER_TOKEN_EST),
-      tapback_openai_visible_tokens_est: Math.round(bytes(openAIVisible(openAITapback)) / BYTES_PER_TOKEN_EST), tapback_anthropic_visible_tokens_est: Math.round(bytes(anthropicVisible(anthropicTapback)) / BYTES_PER_TOKEN_EST),
-      core_bytes: Object.fromEntries(openAITapback.filter((tool) => tool.type === 'function').map((tool) => [tool.name, bytes(tool)])), namespaces: Object.fromEntries(namespaces.map((namespace) => [namespace.name, namespace.tools!.map((tool) => tool.name)])),
-      strict: strict.filter((tool) => tool.strict === true).length, non_strict: strict.filter((tool) => tool.strict !== true).map((tool) => tool.name),
-    };
-    console.log(`BRAIN_TOOL_SURFACE ${JSON.stringify(report)}`);
-    expect(report.openai_visible_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.anthropic_visible_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.browsing_openai_visible_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.browsing_anthropic_visible_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.tapback_openai_visible_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.tapback_anthropic_visible_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.before_tokens_est).toBeGreaterThan(report.openai_visible_tokens_est * 2);
-  });
-
-  // A worker round sends every tool of its profile, with no tool search: the owner-round budget above does not cover it, so
+  // A worker round sends every tool of its profile, with no tool search, so
   // each profile's round is pinned at its measured size plus a small margin, and growing it is a decision, not drift. The
   // owner has MCP reads on, and browsing and Drive reads (long tools, added from their handlers where the owner's round does
   // not carry them), so every profile tool is in the round.
   it('a task worker\'s round stays within the size pinned for its profile', async () => {
     const mcp = JSON.stringify([{ name: 'gmail', url: 'https://gmailmcp.googleapis.com/mcp/v1', auth: 'google' }, { name: 'calendar', url: 'https://calendarmcp.googleapis.com/mcp/v1', auth: 'google' }, { name: 'drive', url: 'https://drivemcp.googleapis.com/mcp/v1', auth: 'google' }]);
-    const request = await ownerReply('tool-surface-worker', 'off', { DRIVE_READS: '1', MCP_READ_INTENTS: '1', WALDO_MCP_SERVERS: mcp });
+    const request = await ownerReply('tool-surface-worker', { DRIVE_READS: '1', MCP_READ_INTENTS: '1', WALDO_MCP_SERVERS: mcp });
     const long = toolDefinitions([browsePageHandler(undefined, undefined, undefined), browseActHandler(undefined, undefined, undefined), readDriveHandler(undefined as never, true, true)]);
     const owned = [...request.tools!, ...long.filter((tool) => !request.tools!.some((held) => held.name === tool.name))];
     const PINNED = { reader: { openai: 5_480, anthropic: 5_330 }, errand: { openai: 6_840, anthropic: 6_690 } } as const;
@@ -259,36 +190,6 @@ describe('the brain tool surface', () => {
 
   // A round after a search replays the provider's search items, and an OpenAI tool_search_output carries the loaded
   // definitions: health tools among them. The scribe reads each tool turn whole, so it must pass them unchanged.
-  it('a search round replays through the scribe unchanged, health tool definitions included', async () => {
-    let produced: Record<string, unknown>[] = [];
-    model.respond = async (request) => {
-      if (!request.tool_search || request.tool_turns?.length || !JSON.stringify(request.messages.at(-1)?.content ?? '').includes(ASKED)) return undefined;
-      const loaded = ((await openAIBody(request)).tools as WireTool[]).filter((tool) => tool.type === 'namespace' && (tool.name === 'health' || tool.name === 'reminders'));
-      expect(loaded.map((tool) => tool.name).sort()).toEqual(['health', 'reminders']);
-      produced = [
-        { type: 'tool_search_call', id: 'ts_1', call_id: null, execution: 'server', status: 'completed', arguments: { query: 'meal log and reminders' } },
-        { type: 'tool_search_output', id: 'tso_1', call_id: null, execution: 'server', status: 'completed', tools: loaded },
-        { type: 'function_call', id: 'fc_1', call_id: 'c1', name: 'list_reminders', namespace: 'reminders', arguments: '{}' },
-      ];
-      return { text: '', tool_calls: [{ call_id: 'c1', name: 'list_reminders', arguments: '{}' }], output_items: produced };
-    };
-    await ownerReply('tool-surface-search-round', 'on');
-    const searched = model.requests.find((request) => request.tool_turns?.some((turn) => turn.call.name === 'list_reminders'));
-    expect(searched, 'the round after the search reached the model').toBeDefined();
-    const turn = searched!.tool_turns!.find((item) => item.call.name === 'list_reminders')!;
-    expect(JSON.stringify(produced)).toContain('log_meal');
-    expect(turn.prior_items).toEqual(produced);
-    const wire = (await openAIBody(searched!)).input as Record<string, unknown>[];
-    expect(wire.map((item) => item.type).filter(Boolean)).toEqual(['tool_search_call', 'tool_search_output', 'function_call', 'function_call_output']);
-  });
-});
-
-// The deployed switch: off in both. OpenAI refused the tool-search request shape on every staging round (400 on `tools`),
-// so each round paid a refused request before the full-menu resend; on comes back once a live round is accepted.
-it('neither staging nor production runs tool search', () => {
-  const parsed = flatConfig(parseJsonc(config)) as { vars: Record<string, string>; env: { staging: { vars: Record<string, string> } } };
-  expect(parsed.env.staging.vars.WALDO_TOOL_SEARCH).toBe('off');
-  expect(parsed.vars.WALDO_TOOL_SEARCH).toBe('off');
 });
 
 // Staging loads tools through the harness (find_tools/use_tool), the same on any provider; production keeps the full menu.

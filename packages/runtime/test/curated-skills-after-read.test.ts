@@ -5,6 +5,7 @@ import { createScopedCuratedSkillCapability } from '../src/skills/curated-host';
 import { dispatchTool } from '../src/tools/dispatcher';
 import { runToolLoop } from '../src/conversation/tool-loop';
 import { sanitise } from '../src/scribe/sanitiser';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 const canaries=['ababcdbcdbababcd','cdcdababcdcdabab','bababcdcbababcdc'];
 // Loading a reviewed procedure carries instructions, not a tool, so a turn that has read outside text may still choose one.
 // Lifecycle changes stay the owner's, and the selection's owner and run binding still hold.
@@ -14,7 +15,7 @@ it('after an external workspace read a skill still loads, without widening lifec
   let closed=false;const scope={runId:'run',attempt:'attempt',deadline:Date.now()+15*60_000,signal:new AbortController().signal,admit(){if(closed)throw new Error('closed');},commit<T>(work:()=>T){this.admit();return work();}};
   const turn={owner:'owner',turnId:'turn',trigger:'user_message' as const,ownerText:'/skills install document-email-preparation@1',assertCurrent:async()=>scope.admit()};
   const cap=createScopedCuratedSkillCapability(state.storage.sql,turn,scope);
-  const ctx={authenticatedUserId:'owner',turnId:'turn',runScope:scope,trigger:'user_message' as const,canaryTokens:canaries,session:buildSessionState({trigger:'user_message',canary_tokens:canaries,started_at:1}),hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null as 'external'|null,sanitise};
+  const ctx={authenticatedUserId:'owner',turnId:'turn',runScope:scope,trigger:'user_message' as const,canaryTokens:canaries,session:buildSessionState({trigger:'user_message',canary_tokens:canaries,started_at:1}),hasApproval:()=>true,runTools:OWNER_CHAT_RUN,sourceTaint:null,toolArgSourceTaint:null as 'external'|null,sanitise};
   const version={name:'document-email-preparation',version:1};
   expect(await dispatchTool({id:'install',name:'skills_install',args:version},ctx,{handlers:cap.handlers})).toMatchObject({ok:true});
   const externalList={name:'workspace_list' as const,description:'Fixture private metadata',schema:workspaceListArgsSchema,trigger_allowlist:['user_message'] as const,autonomy_gated:false,handle:async()=>({ok:true as const,data:{files:[]},source_taint:'external' as const})};

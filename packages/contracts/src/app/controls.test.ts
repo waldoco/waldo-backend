@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { appContractRevision } from './core';
-import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION, APP_CONTROLS_SENT_TODAY_REVISION, APP_SENT_TODAY_MAX_V1, APP_ACT_WITHOUT_ASKING_RECEIPTS_V1, APP_ACT_WITHOUT_ASKING_STILL_ASKS_V1, APP_ACT_WITHOUT_ASKING_CONTRACT, APP_ACT_WITHOUT_ASKING_CONTRACT_REVISION, declaresActWithoutAsking, APP_CONTROLS_CLAIM_CONTROLS_REVISION, APP_CONTROLS_WELCOME_WEB_REVISION, appNodeSourceV1Schema, appNodeSourceV13Schema, APP_CONTROLS_WHATSAPP_PROOF_REVISION, APP_CONTROLS_PROACTIVE_SURFACE_REVISION, APP_PROACTIVE_SURFACE_RECEIPTS_V1, APP_CONTROLS_SCHEDULE_REVISION, APP_CONTROLS_QUESTS_REVISION, APP_QUESTS_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, appClock12V1, appScheduleTimeReceiptV1, APP_AGENT_MAIL_HANDLE_INPUT_MAX_V1, APP_AGENT_MAIL_RECEIPTS_V1, APP_CLAIM_TEXT_MAX_V1, APP_CONTROLS_AGENT_MAIL_REVISION, APP_CONTROLS_IDENTITY_REVISION, APP_CONTROLS_MEMORY_REVISION, APP_IMESSAGE_ENROLL_RECEIPTS_V1, APP_PHONE_SET_RECEIPTS_V1, APP_MEMORY_PAGE_MAX_V1, APP_NODE_CORRECTION_MAX_V1, appChannelStatusV1Schema, appControlActionV1Schema, appControlProjectionV1Schema, appControlQueryV1Schema, appControlReceiptV1Schema, appControlResultV1Schema, APP_WELCOME_STAGES_V1, APP_WELCOME_STAGES_V5, appWelcomeBuildV1Schema } from './controls';
+import { APP_CONTROLS_CONSTELLATION_SPAN_REVISION, APP_CONTROLS_CARD_PAUSE_REASON_REVISION, APP_CONTROLS_SENT_TODAY_REVISION, APP_SENT_TODAY_MAX_V1, APP_ACT_WITHOUT_ASKING_RECEIPTS_V1, APP_ACT_WITHOUT_ASKING_STILL_ASKS_V1, APP_ACT_WITHOUT_ASKING_CONTRACT, APP_ACT_WITHOUT_ASKING_CONTRACT_REVISION, declaresActWithoutAsking, APP_CONTROLS_CLAIM_CONTROLS_REVISION, APP_CONTROLS_WELCOME_WEB_REVISION, appNodeSourceV1Schema, appNodeSourceV13Schema, APP_CONTROLS_WHATSAPP_PROOF_REVISION, APP_CONTROLS_PROACTIVE_SURFACE_REVISION, APP_PROACTIVE_SURFACE_RECEIPTS_V1, APP_CONTROLS_SCHEDULE_REVISION, APP_CONTROLS_QUESTS_REVISION, APP_QUESTS_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, appClock12V1, appScheduleTimeReceiptV1, APP_AGENT_MAIL_HANDLE_INPUT_MAX_V1, APP_AGENT_MAIL_RECEIPTS_V1, APP_CLAIM_TEXT_MAX_V1, APP_CONTROLS_AGENT_MAIL_REVISION, APP_CONTROLS_IDENTITY_REVISION, APP_CONTROLS_MEMORY_REVISION, APP_IMESSAGE_ENROLL_RECEIPTS_V1, APP_PHONE_SET_RECEIPTS_V1, APP_MEMORY_PAGE_MAX_V1, APP_NODE_CORRECTION_MAX_V1, appChannelStatusV1Schema, appControlActionV1Schema, appControlProjectionV1Schema, appControlQueryV1Schema, appControlReceiptV1Schema, appControlResultV1Schema, APP_WELCOME_STAGES_V1, APP_WELCOME_STAGES_V5, appWelcomeBuildV1Schema } from './controls';
 
 const revision = 'f'.repeat(64);
 const connections = {
@@ -267,6 +267,19 @@ describe('constellation view', () => {
       { ...valid[1], items: [node] }, { ...valid[1], memory_view: 'interpretations' }, { ...valid[3], kind: 'interpretation' },
       { ...valid[2], items: [{ ...node, estimate: 1.5 }] }, { ...valid[5], associations: [{ ...link, writer_evidence_count: 0 }] },
       { ...valid[1], items: [{ ...claim, origin: 'model' }] }, { ...valid[0], state: 'stale' }, { ...valid[0], memory_view: 'graph' },
+    ]) expect(appControlProjectionV1Schema.safeParse(view(data)).success).toBe(false);
+  });
+
+  it('controls revision 28: a spot may carry the day it is about, and a pattern its spot count, span, kinds and last change', () => {
+    expect(APP_CONTROLS_CONSTELLATION_SPAN_REVISION).toBe(28);
+    const spot = { ...claim, on_date: '2026-10-01' }, yearly = { ...claim, on_date: '--03-14' }, undated = { ...claim, on_date: null };
+    const pattern = { ...node, spot_count: 1, first_seen: '2026-09-20', last_seen: '2026-10-02', kinds: ['routine'], updated_at: '2026-10-02' };
+    for (const data of [{ ...valid[1], items: [spot, yearly, undated] }, { ...valid[2], items: [pattern] }, { ...valid[4], item: pattern }, { ...valid[2], items: [{ ...pattern, last_seen: null, kinds: [] , spot_count: 0 }] }])
+      expect(appControlProjectionV1Schema.safeParse(view(data)).success).toBe(true);
+    for (const data of [
+      { ...valid[1], items: [{ ...claim, on_date: 'last week' }] }, { ...valid[1], items: [{ ...claim, on_date: '2026-1-1' }] },
+      { ...valid[2], items: [{ ...pattern, spot_count: -1 }] }, { ...valid[2], items: [{ ...pattern, spot_count: 1.5 }] },
+      { ...valid[2], items: [{ ...pattern, kinds: 'routine' }] }, { ...valid[2], items: [{ ...pattern, first_seen: '' }] }, { ...valid[2], items: [{ ...pattern, updated_at: null }] },
     ]) expect(appControlProjectionV1Schema.safeParse(view(data)).success).toBe(false);
   });
 
@@ -568,6 +581,11 @@ describe('welcome constellation fixture', () => {
     for (const projection of [fixture.summary_building, fixture.summary_done, fixture.interpretations_after_welcome, fixture.detail_node]) expect(appControlProjectionV1Schema.safeParse(projection).success).toBe(true);
     for (const action of fixture.actions) expect(appControlActionV1Schema.safeParse(action).success).toBe(true);
     expect(appControlResultV1Schema.safeParse(fixture.action_result).success).toBe(true);
+  });
+
+  it('carries the spot day and the pattern span from revision 28', async () => {
+    const fixture = (await import('./fixtures/welcome-constellation.v1.json')).default;
+    for (const projection of [fixture.interpretations_span_v28, fixture.claims_span_v28]) expect(appControlProjectionV1Schema.safeParse(projection).success).toBe(true);
   });
 
   it('carries the setup stage from revision 5 only as an added key; an unknown stage is refused', async () => {
