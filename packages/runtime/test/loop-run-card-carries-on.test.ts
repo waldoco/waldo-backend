@@ -102,3 +102,65 @@ describe('a run that raises a card', () => {
     expect(result.cards).toEqual([]);
   });
 });
+
+// The owner's decision resumes the run that raised the card: the next loop run starts from that run's own tool turns, the
+// card's call answered with what the owner decided and what it did, and finishes the work. Nothing the run already did runs
+// again. Synthetic owner, words and keys only.
+describe('a run whose card the owner decides', () => {
+  type Sent = { request: { tools?: { name: string }[]; tool_turns?: { call: { name: string; call_id: string }; output: string }[]; messages: { content: unknown }[] } };
+  const resumes = (name: string, decision: 'a' | 's', second: readonly Call[]) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+    claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+    state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+    state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+    const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+    await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
+    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, UNDOABLE_INWARD: '1' });
+    try {
+      await state.storage.deleteAlarm();
+      await skipBaselines(state);
+      model.script = [flag, ask, reminder, end({ outcome: 'ask_owner', reason: 'the review follow-up waits on its card', message: 'I set a reminder for 11:30. Tracking the review with Sam waits on your card.' })];
+      await owner.alarm();
+      const card = state.storage.sql.exec<{ id: string; origin_run_ref: string; origin_call: string }>("SELECT id, origin_run_ref, origin_call FROM ledger WHERE kind = 'tainted_action'").one();
+      const firstRequests = model.requests.length;
+      model.script = [...second];
+      const desk = (owner as unknown as { setup(channel: string): { desk: { decide(id: string, action: 'a' | 's', trace: string, via: { surface: string }): Promise<unknown> } } }).setup('app').desk;
+      await desk.decide(card.id, decision, 'app:approval', { surface: 'app' });
+      for (let pass = 0; pass < 4; pass += 1) { vi.setSystemTime(Date.now() + 5 * 60_000); await owner.alarm(); }
+      const runs = model.requests.slice(firstRequests).map(text => JSON.parse(text) as Sent).filter(sent => JSON.stringify(sent.request.messages).includes('This run:'));
+      return {
+        card, runs, left: model.script.length,
+        loops: state.storage.sql.exec<{ title: string }>('SELECT title FROM loops').toArray().map(row => row.title),
+        reminders: state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM reminder_notes').one().n,
+        kept: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM turn_tool_rounds WHERE entry_id LIKE 'loop_checkpoint:%'").one().n,
+        outcomes: state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop' ORDER BY rowid").toArray().map(row => row.note),
+      };
+    } finally { await state.storage.deleteAlarm(); }
+  });
+
+  it('approved: the next run carries on from the raising run\'s turns, with the card\'s call answered by what it did, and finishes', async () => {
+    const result = await resumes('card-resumes-approved', 'a', [end({ outcome: 'send', reason: 'the review chase is open', message: 'Done: I am tracking the review with Sam for 4pm, and your 11:30 reminder is set.' })]);
+    expect(result.left).toBe(0);
+    expect(result.loops).toEqual(['Chase the deck review with Sam']);
+    expect(result.reminders).toBe(1);
+    const resumed = result.runs.at(0)!.request;
+    const turns = resumed.tool_turns ?? [];
+    expect(turns.map(turn => turn.call.name)).toEqual(['flag_stranger_content', 'propose_action', 'set_reminder']);
+    const answered = turns.find(turn => turn.call.call_id === result.card.origin_call)!;
+    expect(answered.call.name).toBe('propose_action');
+    expect(answered.output).toMatch(/approved/i);
+    expect(JSON.stringify(resumed.messages)).toContain('You are carrying on an earlier run of yours');
+    // Carried on once: the checkpoint is gone, and no second run carried it on again.
+    expect(result.kept).toBe(0);
+    expect(result.runs.filter(sent => (sent.request.tool_turns ?? []).some(turn => turn.call.call_id === result.card.origin_call))).toHaveLength(1);
+    expect(result.outcomes.at(-1)).toBe('speak');
+  });
+
+  it('skipped: the next run carries on from the raising run\'s turns, told the owner said no, and nothing of the card runs', async () => {
+    const result = await resumes('card-resumes-skipped', 's', [end({ outcome: 'send', reason: 'the owner skipped it', message: 'Okay, I will leave the review with Sam alone. Your 11:30 reminder is set.' })]);
+    expect(result.left).toBe(0);
+    expect(result.loops).toEqual([]);
+    const turns = result.runs.at(0)!.request.tool_turns ?? [];
+    expect(turns.map(turn => turn.call.name)).toEqual(['flag_stranger_content', 'propose_action', 'set_reminder']);
+    expect(turns.find(turn => turn.call.call_id === result.card.origin_call)!.output).toMatch(/skipped|said no/i);
+  });
+});
