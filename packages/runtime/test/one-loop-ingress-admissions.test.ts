@@ -17,7 +17,7 @@ const withOwner = (name: string, run: (owner: InstanceType<typeof OwnerDO>, seen
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     claimStore(state.storage.sql); ensureSchema(state.storage);
     state.storage.kv.put('do_name', 'ingress-admit');
-    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
     const seen: Record<string, unknown[]> = { whatsapp: [], imessage: [], mail: [], health: [] };
     const hook = owner as unknown as Record<string, unknown>;
     hook.whatsappAdmit = async (request: Request, body: string) => { seen.whatsapp!.push({ subject: request.headers.get('x-waldo-whatsapp-subject'), zone: request.headers.get('x-waldo-timezone'), body: JSON.parse(body) }); return new Response('ok'); };
@@ -28,7 +28,7 @@ const withOwner = (name: string, run: (owner: InstanceType<typeof OwnerDO>, seen
   });
 const kinds = (state: DurableObjectState) => state.storage.sql.exec<{ kind: string }>('SELECT kind FROM inbox_facts ORDER BY seq').toArray().map(row => row.kind);
 
-describe('ONE_LOOP ingress: queue to admission to fact', () => {
+describe('loop ingress: queue to admission to fact', () => {
   it('WhatsApp: the part is admitted with its subject and zone, and a reaction in it becomes a reaction fact', async () => {
     await withOwner('ingress-whatsapp', async (owner, seen, state) => {
       const value = { messages: [{ id: 'wamid.1', type: 'text', text: { body: 'hi' } }, { id: 'wamid.2', type: 'reaction', reaction: { message_id: 'wamid.waldo', emoji: '👍' } }] };

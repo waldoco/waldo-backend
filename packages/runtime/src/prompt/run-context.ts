@@ -2,7 +2,7 @@ import type { InboxFact } from '../tasks/loop-ports';
 import type { ToldEntry } from '../tasks/loop-ports';
 import type { LoopJob } from '../tasks/loop-jobs';
 
-// ONE_LOOP: what every run sees, and nothing chosen for it. The fixed base (instructions, catalogue) is cached and never
+// What every run sees, and nothing chosen for it. The fixed base (instructions, catalogue) is cached and never
 // carries per-owner text; everything below is the run's own message, after the cache marker:
 //   standing files: goals, Waldo's notes and the life-model summary, the told-today record, the time and zone, facts such
 //   as night and the owner's quiet hours;

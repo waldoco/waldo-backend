@@ -1,5 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import { OwnerDO } from '../src/channels/owner-do';
 import { presenceAuthority } from './helpers/directory-presence';
 
@@ -93,7 +94,7 @@ const withOwner = async (medications: string | undefined, body: (deliver: (updat
     Date.now = () => now;
     const owner = new OwnerDO(state, { ...env, ...directory, WALDO_OWNER_TELEGRAM_ID: '7', WALDO_OWNER_TIMEZONE: 'UTC', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_EGRESS_ALLOWLIST: '*', WALDO_TOOL_OFFLOAD: '0', COMMON_OWNER_TASKS: '0', BROWSER: undefined,
       ...(medications === undefined ? {} : { MEDICATIONS: medications }) } as never);
-    state.storage.kv.put('do_name', name); state.storage.kv.put('telegram_subject', '7'); state.storage.kv.put('origin', 'https://owner.fixture.invalid');
+    state.storage.kv.put('do_name', name); setHealthModelUse(state.storage.kv, true); state.storage.kv.put('telegram_subject', '7'); state.storage.kv.put('origin', 'https://owner.fixture.invalid');
     const deliver = async (update: unknown) => {
       expect((await owner.fetch(new Request('https://owner.invalid/turn', { method: 'POST', body: JSON.stringify(update) }))).status).toBe(200);
       for (let i = 0; i < 3; i++) { now += 61_000; state.storage.kv.put('owner_alarm_last_v1', 0); await owner.alarm(); }
@@ -158,9 +159,8 @@ describe('medications through the owner object', () => {
       expect(sends()).toEqual(['Time for your Metformin 500 mg (13:00). Reply "taken" when you\'ve had it, or "skip".']);
       // No model was asked to word it: a model-worded reminder is a turn on its note.
       expect(proof.requests.slice(before).filter(request => request.includes('Reminder due now'))).toEqual([]);
-      const reminderLogs = logged.mock.calls.map(args => args.map(String).join(' ')).filter(line => line.includes('reminder:med:'));
-      expect(reminderLogs.length).toBeGreaterThan(0);
-      for (const line of reminderLogs) expect(line).not.toContain('Metformin');
+      // The console prints only failed hops and run ends now, so a clean fire may print nothing; whatever it prints names no medicine.
+      for (const line of logged.mock.calls.map(args => args.map(String).join(' '))) expect(line).not.toContain('Metformin');
 
       proof.outputs.push([call('taken', 'log_medication', { medication_id: id, status: 'taken' })], []);
       proof.replies.push('', 'Noted.');

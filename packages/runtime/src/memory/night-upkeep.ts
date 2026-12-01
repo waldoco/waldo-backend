@@ -18,7 +18,7 @@ type Kv = Pick<SyncKvStorage, 'get' | 'put'>;
 type UpkeepLog = (entry: Readonly<{ trace: string; hop: string; ms: number; ok: boolean; code?: string; detail?: string; error?: string }>) => void;
 const WEEK_MS = 7 * 86_400_000;
 
-// ONE_LOOP memory upkeep: the brain starts each worker and applies what it proposes once. The night reads in order: the day's
+// Memory upkeep: the brain starts each worker and applies what it proposes once. The night reads in order: the day's
 // turns (memory_pass), then mail and calendar facts (memory_sources, behind its switch), then the join (constellation_join);
 // each applier starts the next step once its backlog is read, so a long backlog drains a bounded chunk at a time. The loop's
 // life_review timers call review('night' | 'week'); the model may move or skip them.

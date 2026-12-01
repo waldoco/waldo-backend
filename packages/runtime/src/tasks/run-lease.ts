@@ -1,6 +1,6 @@
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 
-// ONE_LOOP: one brain run per owner. A run holds the lease while it works; every I/O it admits checks the lease first, so a
+// One brain run per owner. A run holds the lease while it works; every I/O it admits checks the lease first, so a
 // fenced run stops at its next safe point (the dispatcher admits before each tool's I/O). An owner's message fences a wake:
 // the owner run waits for the wake to let go, then runs. Mail and health facts never fence anything: they queue in the
 // inbox and the next run reads them from its cursor. A lease whose holder died expires, and the next run takes it.

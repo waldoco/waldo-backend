@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { toolOutputLedger } from '../src/conversation/tool-output-ledger';
 import { claimStore } from '../src/memory/claims';
@@ -61,7 +62,7 @@ it('the model sees the value in the asking turn; the ledger, the next turn and t
   const name = 'app-get-health-turn';
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     claimStore(state.storage.sql); ensureSchema(state.storage);
-    state.storage.kv.put('do_name', name);
+    state.storage.kv.put('do_name', name); setHealthModelUse(state.storage.kv, true);
     vi.setSystemTime('2026-10-13T06:30:00Z');
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
