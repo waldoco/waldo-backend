@@ -66,7 +66,7 @@ const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OW
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
-  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1', UNDOABLE_INWARD: '1' });
+  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, UNDOABLE_INWARD: '1' });
   try {
     await state.storage.deleteAlarm();
     await owner.alarm();
