@@ -123,6 +123,7 @@ Everything in this section must exist before the cutover.
 - [x] C10. Cost per owner tracked (d24); the admin spend view shows each owner against the $15 target and $50 ceiling.
 - [x] C11. A pause the owner can reach: GET/POST `/app/v1/pause`, capped at one week (HEY-390).
 - [~] C12. The undo-send hold (1 December ruling): every approved send waits `UNDO_SEND_HOLD_MS` (0 in both until the app reads approvals 10, then 10 s in staging), and undo stops it from the app (approvals revision 10, `sending` with `undo_until`), the chat Undo button, or `raise_approval` undo in the owner's words. Goes to [x] once the app reads revision 10, staging is set to 10000, and the owner-turn time is measured against it.
+- [~] C15. The owner picking up the phone (HEY-345): POST `/app/v1/device/unlock` (device revision 2) is one `unlocked` device fact, with how long the phone sat locked when known; unlocks within thirty minutes coalesce. App opens were already `app_open` facts. Open: the app sends unlocks.
 
 ### 1.5 Health and Form (B)
 
