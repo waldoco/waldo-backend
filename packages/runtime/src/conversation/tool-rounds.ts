@@ -1,5 +1,4 @@
 import { approvalIdV1Schema, literalJsonTextRedactor, type ConversationModelMessage, type LLMHistoryRound, type LLMToolTurn, type ToolName } from '@waldo/contracts';
-import { HEALTH_SPAN_MARKER, numericHealthIn, numericHealthInJsonText, redactNumericHealth } from '../scribe/sanitiser';
 import { toolOfCall } from '../tools/loader';
 import { TOOL_RECORDS, toolActivity } from '../tools/records';
 import { COMPACTION, type CompactionSettings } from './compaction';
@@ -43,24 +42,10 @@ const table = (sql: Sql): Sql => {
 
 const isOk = (output: string) => output.startsWith('{"ok":true');
 const replaySafe = (tool: string) => (TOOL_RECORDS as Partial<Record<string, (typeof TOOL_RECORDS)[ToolName]>>)[tool]?.replay.replay === 'safe_read';
-// An outside round's arguments that carry a reading are not kept: a health number from outside is never stored.
-const keptArguments = (round: RoundInput): string => round.source_taint === 'external' && numericHealthInJsonText(round.call.arguments) ? '{}' : round.call.arguments;
-// fence: health readings kept out of long-term memory. A reading in a stored copy is withheld where it stands, in a string
-// or as a field's value, so the rest of the result is kept. A copy the floor still finds a reading in after that, one spread
-// across fields say, is not kept at all.
-const withheldReadings = (value: unknown, key?: string): unknown => // fence: health readings kept out of long-term memory
-  typeof value === 'string' ? redactNumericHealth(value, HEALTH_SPAN_MARKER)
-    : Array.isArray(value) ? value.map((item) => withheldReadings(item, key)) // fence: health readings kept out of long-term memory
-      : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, withheldReadings(inner, name)])) // fence: health readings kept out of long-term memory
-        : key !== undefined && numericHealthIn(JSON.stringify({ [key]: value })) ? HEALTH_SPAN_MARKER : value;
-const withoutReadings = (output: string): string | null => {
-  if (!numericHealthInJsonText(output)) return output;
-  let rest: string;
-  try { rest = JSON.stringify(withheldReadings(JSON.parse(output))); } catch { rest = redactNumericHealth(output, HEALTH_SPAN_MARKER); } // fence: health readings kept out of long-term memory
-  return numericHealthInJsonText(rest) ? null : rest;
-};
+// A round keeps its result as the model read it, readings included (owner ruling, 1 December 2026). A synced health read is
+// the one exception: its readings are read live from the health plane and never copied, so its stub points to running it again.
 const kept = (tool: string, output: string): string | null =>
-  toolActivity(tool) === 'health' && replaySafe(tool) ? null : withoutReadings(output);
+  toolActivity(tool) === 'health' && replaySafe(tool) ? null : output;
 
 // The ids a result names, by field (`id`, every `*_id`, and `stored_output`, the copy read_tool_output pages), each an
 // identifier with no address in it. They let the model act on what it read after the words are cleared, and read a stored
@@ -136,7 +121,7 @@ export const toolRoundsStore = (sql: Sql) => ({
     rounds.forEach((round, seq) => {
       const tool = toolOfCall(round.call);
       table(sql).exec(`INSERT OR IGNORE INTO turn_tool_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, entryId, chatId, thread, seq, round.call.call_id, tool,
-        keptArguments(round), isOk(round.output) ? 1 : 0, round.source_taint ?? null, round.liveOnly ? null : kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
+        round.call.arguments, isOk(round.output) ? 1 : 0, round.source_taint ?? null, round.liveOnly ? null : kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
     });
   },
   read(entryIds: readonly string[]): Map<string, StoredRound[]> {
