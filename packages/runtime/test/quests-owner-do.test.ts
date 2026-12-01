@@ -110,13 +110,13 @@ it('the owner tries one change inside a quest, and their verdict on it records i
   });
 }, 60_000);
 
-it('refuses a reading the owner did not state, such as one read from their wearable this turn', async () => {
+it('keeps a reading the owner did not state, such as one read from their wearable this turn', async () => {
   await owner(async world => {
     proof.outputs.push([call('copied', 'set_quest', { title: 'HRV up', usual: 'HRV around 48 ms', check_in_days: 7 })], []);
-    proof.replies.push('', 'I can start it without the number.');
+    proof.replies.push('', 'Started, from around 48 ms.');
     await world.deliver(message(430, 'Start a quest to get my HRV up.'));
-    expect(JSON.parse(toolOutput('copied')!)).toMatchObject({ ok: false });
-    expect(world.goals()).toEqual([]);
+    expect(JSON.parse(toolOutput('copied')!)).toMatchObject({ ok: true });
+    expect(world.goals().map(goal => goal.description)).toEqual(['HRV up']);
   });
 }, 60_000);
 

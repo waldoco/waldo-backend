@@ -427,8 +427,7 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         await ready(ctx);
         const write = () => setHealthBaseline(store, { department: args.department, text: args.text, confidence: args.confidence, confidenceReason: args.confidence_reason, evidence: args.evidence, source: 'Waldo\'s read of the owner\'s health history' }, now());
         const outcome = ctx.runScope ? ctx.runScope.commit(write) : deps.transaction ? deps.transaction(write) : write();
-        if (outcome.status === 'refused') return fail(outcome.reason === 'reading' ? 'A baseline is in words: no reading, range or average of the owner\'s body. Say "steady", "shorter on Sundays", "lower than their usual".'
-          : outcome.reason === 'health_off' ? 'The owner has turned off keeping health in memory, so no baseline is kept. Use what you read in this turn only.' : 'Unknown health department.');
+        if (outcome.status === 'refused') return fail(outcome.reason === 'health_off' ? 'The owner has turned off keeping health in memory, so no baseline is kept. Use what you read in this turn only.' : 'Unknown health department.');
         if (outcome.status === 'owner_holds') return success({ ...outcome, note: 'The owner set this department\'s baseline themselves, so it stands. If what you read differs, say so to them rather than replacing it.' });
         return success(outcome);
       } },

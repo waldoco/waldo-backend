@@ -343,11 +343,11 @@ describe('checkpoint trimming', () => {
     expect(first!.output).toContain(`${FINISH_TASK} x1`);
   });
 
-  it('names an acted step whose arguments carry a health reading without them', () => {
+  it('names an acted step whose arguments carry a health reading with them, so the model knows what already ran', () => {
     const turns = [turn(0, 'browse_act', { url: 'https://example.com/form', task: 'Enter blood pressure 142/91 in the intake form.' }), ...Array.from({ length: 70 }, (_, i) => turn(i + 1, 'web_search'))];
     const [first] = checkpointTurns(turns);
-    expect(first!.output).toContain('browse_act (arguments not kept) (already run; do not run it again)');
-    expect(first!.output).not.toContain('142/91');
+    expect(first!.output).toContain('142/91');
+    expect(first!.output).toContain('(already run; do not run it again)');
   });
 
   it('an acted step whose arguments hold the note\'s end still yields one whole note, carried whole', () => {

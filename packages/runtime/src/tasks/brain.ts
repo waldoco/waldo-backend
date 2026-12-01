@@ -1,9 +1,8 @@
 import { buildSessionState, toolError, type LLMToolCall, type LLMToolTurn, type ToolName, type TaskResult, type TurnOutcome } from '@waldo/contracts';
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
-import { dispatchLoopTool, leadingNote, toolDefinitions, UNKEPT_EFFECT, type LoopToolResult } from '../conversation/tool-loop';
+import { dispatchLoopTool, toolDefinitions, UNKEPT_EFFECT, type LoopToolResult } from '../conversation/tool-loop';
 import { carriesTopic, hidesTopic, holdsIn } from '../memory/forget-guard';
-import { numericHealthInJsonText, numericHealthInValue } from '../scribe/sanitiser';
 import type { InMemoryCircuitBreaker } from '../llm/provider';
 import { argumentDigest, type DispatchToolOptions, type ToolDispatcherContext } from '../tools/dispatcher';
 import { eligibleHandlers } from '../tools/eligibility';
@@ -12,7 +11,7 @@ import { inMemoryToolOutputStore, type ToolOutputStore } from '../conversation/t
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import type { ReplayCardStatus } from '../channels/approvals';
 import { isMachine, jobCheckpoint, jobResult, replayBrief, retryBrief, taskBrief, type AskedStep, type JobBook, type JobRow, type ReplayBrief, type ReplayOutcome, type TaskTicket } from './jobs';
-import { BROWSER_TOOLS, FINISH_TASK, HEALTH_INTAKE_READER, jobTools, unreplayable } from './profiles';
+import { BROWSER_TOOLS, FINISH_TASK, jobTools, unreplayable } from './profiles';
 import { type ProviderOutcome, type TaskClaim, type TaskOutcome, type TaskSpend } from './worker-loop';
 import type { NudgeCode } from './watchdog';
 import { LOOP_TRACE_PREFIX } from './one-loop';
@@ -84,38 +83,7 @@ const traceOf = (ticket: TaskTicket) => `task:${ticket.jobId}:${ticket.attempt}`
 export const TURN_OUTCOME = { done: 'completed', partial: 'answered', blocked: 'blocked', failed: 'failed' } as const satisfies Record<TaskResult['status'], TurnOutcome>;
 const REPLAY_TURN_OUTCOME = { done: 'completed', rejected: 'blocked', failed: 'failed', uncertain: 'failed' } as const satisfies Record<ReplayOutcome['status'], TurnOutcome>;
 const failedResult = (code: string): TaskResult => ({ status: 'failed', summary: `The worker stopped with an error (${code}).`, findings: [], proposals: [], left: [] });
-// The worker is asked to put readings in words before it finishes; a result that still carries one (a plain closing reply)
-// is not stored.
-const storableResult = (result: TaskResult): TaskResult => numericHealthInValue(result)
-  ? { status: result.status === 'done' ? 'partial' : result.status, summary: 'The worker\'s result named health readings with their numbers, which a task never stores, so it was not kept.', findings: [], proposals: [], left: ['The findings themselves: the owner can ask again, and Waldo can read their mail or files directly.'] }
-  : result;
-
-// A checkpoint persists in the owner object's storage, where health readings are not stored. What an owner-connected MCP
-// server returns is not known to be free of them (a wearable's server, say), so its output is left out, and so is any other
-// call or output the shared health floor (numericHealthIn, over each string as written) finds a reading in. A reading that check does not recognise (many
-// lab values) stays in the checkpoint until the job settles or is cancelled. A resumed
-// attempt reads it again if it still needs it, which a read allows; a step that cannot be replayed is told it already ran.
-const UNKEPT_OUTPUT_TOOLS: ReadonlySet<string> = new Set(['read_mcp_tool', 'read_memory', ...HEALTH_INTAKE_READER]);
-// A round that read health in words or numbers the floor may not recognise (a stats object, a reasoning summary restating
-// one) keeps none of its provider items either. The items name every call of the round, so the round is found by those names.
-const roundReadHealth = (items: readonly unknown[]): boolean => { const text = JSON.stringify(items); return HEALTH_INTAKE_READER.some(name => text.includes(`"${name}"`)); };
-export const UNKEPT_OUTPUT = 'Not kept across a restart. Call the tool again if you still need this.';
 export { UNKEPT_EFFECT };
-// The note on dropped steps rides on the first kept turn's output, so it survives when that output is not kept.
-// The provider items opening a round (reasoning summaries, interim words, every call of the round with its arguments) are
-// emptied when any of them carries a reading: both adapters rebuild that round from its kept records, and an empty list
-// still marks where the round starts.
-const keptTurn = (turn: LLMToolTurn): LLMToolTurn => {
-  const readingInCall = numericHealthInJsonText(turn.call.arguments);
-  const readingInItems = turn.prior_items !== undefined && (roundReadHealth(turn.prior_items) || numericHealthInValue(turn.prior_items));
-  const unkeptOutput = UNKEPT_OUTPUT_TOOLS.has(turn.call.name) || readingInCall || numericHealthInJsonText(turn.output);
-  if (!unkeptOutput && !readingInItems) return turn;
-  return {
-    ...turn, call: readingInCall ? { ...turn.call, arguments: '{}' } : turn.call,
-    ...(readingInItems ? { prior_items: [] } : {}),
-    ...(unkeptOutput ? { output: `${leadingNote(turn.output)}${unreplayable(turn.call.name) ? UNKEPT_EFFECT : UNKEPT_OUTPUT}` } : {}),
-  };
-};
 
 // A step the taint gate holds for the owner's approval. A worker cannot raise a card (no profile holds propose_action) and
 // never approves, so the task stops at the step and hands it back as a proposal: the report's apply turn asks the owner. A
@@ -517,7 +485,7 @@ export const taskHost = (deps: TaskHostDeps) => {
     },
     async checkpoint(ticket: TaskTicket, seq: number, turns: readonly LLMToolTurn[], events: readonly TurnLogEntry[], spend: TaskSpend, outcomes: readonly ProviderOutcome[] = []): Promise<'ok' | 'stale' | 'fenced'> {
       logEvents(events);
-      const kept = turns.map(keptTurn);
+      const kept = turns;
       const topics = deps.heldTopics?.() ?? [];
       if (topics.length && holdsIn(topics)(JSON.stringify(kept))) {
         if (!deps.book.touch(ticket, null) || !deps.book.cancel(ticket.jobId, 'forgotten')) { fence(ticket.jobId); return 'fenced'; }
@@ -541,7 +509,7 @@ export const taskHost = (deps: TaskHostDeps) => {
       if (!row) return 'fenced';
       const written = outcome.kind === 'unavailable'
         ? deps.book.defer(ticket, deps.now() + deferDelay(row.deferrals), spend)
-        : deps.book.report(ticket, outcome.kind === 'result' ? storableResult(outcome.result) : failedResult(outcome.code), spend);
+        : deps.book.report(ticket, outcome.kind === 'result' ? outcome.result : failedResult(outcome.code), spend);
       if (written === 'fenced' || written === 'duplicate') { if (written === 'fenced') fence(ticket.jobId); return written; }
       if (written === 'steered') return steered(ticket, 'report', outcomes);
       replay(outcomes);
