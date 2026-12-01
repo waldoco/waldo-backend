@@ -229,7 +229,7 @@ describe('what an upload or send is refused', () => {
       expect(staged()).toEqual([]);
       const { upload_id } = await uploaded(await upload('photo', 'image/png', bytes(10, 1)));
       // A send that does not parse is refused as every app send always has been.
-      expect((await send('caption-client-001', { text: 'x'.repeat(1025), attachments: [{ upload_id }] })).status).toBe(403);
+      expect((await send('caption-client-001', { text: 'x'.repeat(65_537), attachments: [{ upload_id }] })).status).toBe(403);
       expect((await send('unknown-client-01', { text: '', attachments: [{ upload_id: `up_${'A'.repeat(22)}` }] })).status).toBe(409);
       expect((await send('empty-client-0001', { text: '' })).status).toBe(403);
     });

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { APP_CHAT_CAPTION_MAX_CHARS, APP_CHAT_UPLOAD_MAX_BYTES, appChatUploadResultV1Schema, appSendRequestV1Schema } from './core';
+import { APP_CHAT_UPLOAD_MAX_BYTES, APP_SEND_MAX_WIRE_BYTES, APP_SEND_TEXT_MAX_CHARS, appChatUploadResultV1Schema, appSendRequestV1Schema } from './core';
 import { appThreadSendV1Schema } from './threads';
 
 const upload_id = `up_${'A'.repeat(22)}`;
@@ -12,10 +12,18 @@ it('a send still needs text without an attachment, and every send an old build m
   expect(appSendRequestV1Schema.safeParse({ ...send, text: 'x'.repeat(4000) }).success).toBe(true);
 });
 
-it('one attachment may carry an empty caption or one up to the caption cap, never more, and only by an upload id', () => {
+it('takes as long a message as every other surface, and the wire carries the longest one written in any characters', () => {
+  expect(appSendRequestV1Schema.safeParse({ ...send, text: 'x'.repeat(APP_SEND_TEXT_MAX_CHARS) }).success).toBe(true);
+  expect(appSendRequestV1Schema.safeParse({ ...send, text: 'x'.repeat(APP_SEND_TEXT_MAX_CHARS + 1) }).success).toBe(false);
+  const widest = JSON.stringify({ ...send, text: '\u0001'.repeat(APP_SEND_TEXT_MAX_CHARS), attachments: [{ upload_id }] });
+  // Every character of it is ASCII once escaped, so its length is its byte count.
+  expect(widest.length).toBeLessThanOrEqual(APP_SEND_MAX_WIRE_BYTES);
+});
+
+it('one attachment may carry no words, or a message as long as one without, never more, and only by an upload id', () => {
   expect(appSendRequestV1Schema.safeParse({ ...send, text: '', attachments: [{ upload_id }] }).success).toBe(true);
-  expect(appSendRequestV1Schema.safeParse({ ...send, text: 'x'.repeat(APP_CHAT_CAPTION_MAX_CHARS), attachments: [{ upload_id }] }).success).toBe(true);
-  expect(appSendRequestV1Schema.safeParse({ ...send, text: 'x'.repeat(APP_CHAT_CAPTION_MAX_CHARS + 1), attachments: [{ upload_id }] }).success).toBe(false);
+  expect(appSendRequestV1Schema.safeParse({ ...send, text: 'x'.repeat(APP_SEND_TEXT_MAX_CHARS), attachments: [{ upload_id }] }).success).toBe(true);
+  expect(appSendRequestV1Schema.safeParse({ ...send, text: 'x'.repeat(APP_SEND_TEXT_MAX_CHARS + 1), attachments: [{ upload_id }] }).success).toBe(false);
   expect(appSendRequestV1Schema.safeParse({ ...send, text: '', attachments: [] }).success).toBe(false);
   expect(appSendRequestV1Schema.safeParse({ ...send, text: '', attachments: [{ upload_id }, { upload_id }] }).success).toBe(false);
   expect(appSendRequestV1Schema.safeParse({ ...send, text: '', attachments: [{ upload_id: 'https://elsewhere.invalid/a.png' }] }).success).toBe(false);
