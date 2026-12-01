@@ -9,7 +9,7 @@ const build = (orders: string, ownerSplit: boolean) => assembleTurnPrompt({
   facts: { clock: 'now' } as never,
 }).system;
 
-describe('ONE_LOOP cache marker', () => {
+describe('the loop cache marker', () => {
   it('puts the single system marker before the owner\'s own text, so two owners share the cached head', () => {
     const [a, b] = [build('Always cc Sam.', true), build('Never book before 10.', true)].map(text => systemPrompt(text, true, false) as { text: string; cache_control?: unknown }[]);
     expect(a![0]!.text).toBe(b![0]!.text);

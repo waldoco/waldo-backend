@@ -142,7 +142,7 @@ export async function runToolLoop(input: Readonly<{
   ctx: ToolDispatcherContext;
   maxSteps: number;
   offload?: ToolOutputStore;
-  // ONE_LOOP: a handler that throws shows the model what it threw (tools/dispatcher.ts showHandlerErrors).
+  // A handler that throws shows the model what it threw (tools/dispatcher.ts showHandlerErrors).
   showHandlerErrors?: boolean;
   onTool?: (event: ToolLoopEvent) => void;
   // Fired with a call's tool name just before it runs (not for a refused repeat or a withheld tool).

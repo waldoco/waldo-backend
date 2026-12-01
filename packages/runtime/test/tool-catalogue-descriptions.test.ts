@@ -16,7 +16,7 @@ const OWNER_ID = '7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 // Every switch that adds tools is on, so the catalogue is the widest an owner can have.
 const everyTool = { OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined,
-  ONE_LOOP: '1', WALDO_FILE_TOOLS: '1', BRAVE_SEARCH_API_KEY: 'synthetic-brave', OWNER_LOOKUP: '1', APP_AGREEMENTS: '1', WALDO_TOOL_LOADER: 'harness', WALDO_RECALL_CHAIN: '1' };
+  WALDO_FILE_TOOLS: '1', BRAVE_SEARCH_API_KEY: 'synthetic-brave', OWNER_LOOKUP: '1', APP_AGREEMENTS: '1', WALDO_TOOL_LOADER: 'harness', WALDO_RECALL_CHAIN: '1' };
 
 beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {

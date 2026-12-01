@@ -1,6 +1,6 @@
 import { claimConfidence, type Claim, type ClaimStore } from './claims';
 
-// ONE_LOOP: the life model is the owner's existing memory, read as one map: spots are the claims rows and the constellation is
+// The life model is the owner's existing memory, read as one map: spots are the claims rows and the constellation is
 // constellation_nodes and constellation_edges (owner ruling, 29 Nov). This module only reads it for a run; every write still
 // goes through the claim store's own writers, so "What Waldo knows", forget, deletion, the console and the memory graph keep
 // working. The loop reads it through LifeView, so the store behind it can change without touching the loop.

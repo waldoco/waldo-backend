@@ -13,7 +13,7 @@ import { readHealthBaselines, type HealthReadBook } from './health';
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 const localDay = (at: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
 
-// The inbox reads are registered only under ONE_LOOP, where the inbox is written. Mail and contact entries carry other people's words, so a result that may hold them is external.
+// The inbox reads. Mail and contact entries carry other people's words, so a result that may hold them is external.
 // people: the owner's People map (memory/people.ts peopleLookup); without it, person_view matches only the addresses and name given.
 // phoneBook: the owner's phone contacts (channels/phone-contacts.ts); the contacts that are the person join the view.
 export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, health: HealthReadBook, people?: (query: Readonly<{ person?: number; name?: string }>) => Readonly<{ names: readonly string[]; emails: readonly string[] }> | null,

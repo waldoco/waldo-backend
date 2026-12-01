@@ -173,6 +173,7 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   DEVICE_CALENDAR?: string;
   // "1" serves the device signals (power, app-open, sleep plan) and gives get_device_context the phones' sleep plans. Off unless "1".
   DEVICE_SIGNALS?: string;
+  UNDO_SEND_HOLD_MS?: string;
   // "1" gives the Brief, the update triage and the intervention look the coverage facts (connected calendars and when each was
   // read, whether the phone calendar is shared, events per weekday over two weeks) and the judgment of whether that is the
   // owner's whole day. Off unless "1".
@@ -190,8 +191,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   ARRIVAL_LOOK?: string;
   // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
-  // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
-  ONE_LOOP?: string;
   // MEMORY_FILES: runs see Waldo's memory files (memory/memory-files-context) in place of the pinned profile and facts blocks
   // and Waldo's notes page, and the brain gets memory_files; absent or anything but "1", as before. A migration switch.
   MEMORY_FILES?: string;

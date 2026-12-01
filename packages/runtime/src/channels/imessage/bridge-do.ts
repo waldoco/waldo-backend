@@ -505,7 +505,7 @@ export class IMessageBridgeDO extends DurableObject<IMessageEnv> {
         bridgeDoName: iMessageBridgeName(environment, binding.bridgeId, binding.accountId), ownerDoName: grant.doName, occurredAt: Date.parse(event.occurredAt),
         ...(media ? { media } : {}), ...(replyQuote !== null ? { replyQuote } : {}), ...(unreadable ? { unreadable: true as const } : {}),
       }));
-      // ONE_LOOP with the ingress queue: the same handoff through the queue, keyed on its own dedup key.
+      // With the ingress queue: the same handoff through the queue, keyed on its own dedup key.
       const admitted = await routeIMessageTurn(this.env, authority.doName, handoff, () => this.owner(authority.doName).admitIMessageTurn(handoff));
       if (admitted === 'queued') return 'handed';
       if (admitted === 'failed') return 'retry';
@@ -538,7 +538,7 @@ export class IMessageBridgeDO extends DurableObject<IMessageEnv> {
     if (!owner || !binding || binding.subject !== event.actorHandle || binding.chatGuid !== event.chatGuid) return 'reaction_ignored';
     const quoted = quoteSent(store, event.target.messageGuid!, owner.doName, event.chatGuid);
     if (quoted === null) return 'reaction_untracked';
-    // ONE_LOOP with the ingress queue: the tapback becomes a reaction fact (lane C's feedback).
+    // With the ingress queue: the tapback becomes a reaction fact (lane C's feedback).
     const tapback = { targetGuid: event.target.messageGuid!, type: String(event.reaction.type), action: event.action, occurredAt: event.occurredAt };
     const routed = await routeIMessageTapback(this.env, owner.doName, tapback, async () => null);
     if (routed === 'queued') return 'reaction_noted';

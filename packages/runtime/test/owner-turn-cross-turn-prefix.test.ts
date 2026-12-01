@@ -8,7 +8,7 @@ import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { CHAT_SAFETY_INSTRUCTION } from '../src/conversation/safety-flag';
 import { claimStore } from '../src/memory/claims';
-import { messagingSystemPrompt } from '../src/prompt/messaging-behavior';
+import { messagingSystemPrompt, OWNER_TEXT_LEAD } from '../src/prompt/messaging-behavior';
 import { ownerTyped } from './helpers/owner-typed';
 
 const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
@@ -120,7 +120,7 @@ it('a standing order the owner changes between turns moves the system prompt fro
   const behavior = `${messagingSystemPrompt(handlers.map((handler) => handler.name))}\n\n${CHAT_SAFETY_INSTRUCTION}`;
   const [before, after] = [sent[0]!.request.system!, sent[2]!.request.system!];
   expect(before).toBe(behavior);
-  expect(after.startsWith(`${behavior}\n\n${ORDERS}`)).toBe(true);
+  expect(after.startsWith(`${behavior}\n\n${OWNER_TEXT_LEAD}\n\n${ORDERS}`)).toBe(true);
   expect(changed(sent[0]!.sections, sent[2]!.sections)).toEqual(['orders']);
   expect(sent[4]!.request.system).toBe(after);
   expect(JSON.stringify(sent[2]!.request.tools)).toBe(JSON.stringify(sent[0]!.request.tools));

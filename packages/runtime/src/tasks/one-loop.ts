@@ -12,7 +12,7 @@ import type { RunLease } from './run-lease';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 
-// ONE_LOOP: one alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
+// One alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
 // lease), the owner's own quiet hours (a message held until they end, never dropped), and a loop breaker on timers.
 

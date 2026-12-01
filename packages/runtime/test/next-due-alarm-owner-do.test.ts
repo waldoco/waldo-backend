@@ -88,13 +88,14 @@ const armLater = (scheduler: Scheduler, at = Date.now() + 20 * 60_000) =>
   scheduler.schedule({ id: NIGHTLY_ID, kind: 'dreaming', payloadRefs: { id: NIGHTLY_ID }, occurrenceAt: at, dueAt: at, recurrence: null });
 
 describe('an owner wake with nothing due', () => {
-  it.each(['app', 'telegram'] as const)('asks no authority, makes no request and re-arms at the next due item (%s owner)', async surface => {
+  it.each(['app', 'telegram'] as const)('asks no authority, makes no request beyond its one heartbeat and re-arms at the next due item (%s owner)', async surface => {
     await withOwner(`next-due-empty-${surface}`, surface, '1', '2027-03-10T10:00:00Z', async ({ state, scheduler, alarm }) => {
       await armLater(scheduler);
       await state.storage.put(TASK_JOBS_DUE_KEY, Date.now() + 5 * 60_000);
       const armed = await alarm();
       expect(authorityCalls()).toEqual([]);
-      expect(wire.fetches).toBe(0);
+      expect(wire.asked).toEqual(['owner_heartbeat']);
+      expect(wire.fetches).toBe(1);
       expect(armed).toBe(Date.now() + 5 * 60_000);
       expect(runs(state, NIGHTLY_ID)).toEqual([]);
       // With the jobs wake spent, the next wake is the row's own due time.
@@ -104,7 +105,7 @@ describe('an owner wake with nothing due', () => {
     });
   });
 
-  it('reads Expo receipts for an app owner without building the runtime: no authority, and the wake stays where it was due', async () => {
+  it('reads Expo receipts for an app owner without building the runtime: no authority beyond the heartbeat, and the wake stays where it was due', async () => {
     await withOwner('next-due-receipts', 'app', '1', '2027-03-10T10:00:00Z', async ({ state, scheduler, alarm }) => {
       await armLater(scheduler);
       const jobsDue = Date.now() + 5 * 60_000;
@@ -113,7 +114,8 @@ describe('an owner wake with nothing due', () => {
       state.storage.kv.put('app_push_tickets_v1', [{ id: 'ticket-1', at: Date.now() - 20 * 60_000, installation_id: 'install-1', device_epoch: 1 }]);
       const armed = await alarm();
       await vi.waitFor(() => expect(state.storage.kv.get('app_push_tickets_v1')).toEqual([]));
-      expect(wire.urls).toEqual(['https://exp.host/--/api/v2/push/getReceipts']);
+      expect(wire.urls.filter(url => !url.endsWith('/rpc/owner_heartbeat'))).toEqual(['https://exp.host/--/api/v2/push/getReceipts']);
+      expect(wire.asked).toEqual(['owner_heartbeat']);
       expect(authorityCalls()).toEqual([]);
       expect(armed).toBe(jobsDue);
       expect(runs(state, NIGHTLY_ID)).toEqual([]);
