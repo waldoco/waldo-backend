@@ -54,7 +54,8 @@ describe('reply stream', () => {
     ['a canary token', CANARIES[1]!, 'canary'],
     ['an artifact link the turn did not receipt', 'https://waldo.example/f/art:123', 'artifact_link'],
     ['an OAuth link with its state', 'https://accounts.google.com/o/oauth2/v2/auth?state=abc123', 'secret_url'],
-    ['a secret the scribe denies', 'api_key=abcdefghijklmnop1234', 'scribe_denied'],
+    // The scribe withholds the secret's span from the final reply; the stream stops on the rewrite, before the span.
+    ['a secret the scribe withholds', 'api_key=abcdefghijklmnop1234', 'scribe_rewrite'],
     ['an armoured key block', '-----BEGIN PRIVATE KEY----- MIIEvQIBADANBg', 'armoured_block'],
   ])('stops before %s and never shows it', async (_name, offending, reason) => {
     const { shown, clock, draft } = surface();

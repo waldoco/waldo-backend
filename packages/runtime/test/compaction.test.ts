@@ -40,7 +40,7 @@ describe('compaction', () => {
     const tree = chain(4);
     tree.append(compactionRow(compactionPlan(tree, leafOf(4), null, { ...COMPACTION, budgetTokens: 120 })!, 'summary', 'owner', 99));
     const plain = windowModelMessages(tree.modelContext(leafOf(4)), COMPACTION.budgetTokens);
-    expect(compactedHistory(tree, leafOf(4))).toEqual({ messages: plain.messages, stats: { ...plain.stats, compacted: 0 } });
+    expect(compactedHistory(tree, leafOf(4))).toEqual({ messages: plain.messages, entryIds: ['u1', 'a1', 'u2', 'a2', 'u3', 'a3', 'u4', 'a4'].slice(-plain.stats.kept), stats: { ...plain.stats, compacted: 0 } });
   });
 
   it('with the switch on the summary is always kept and only the rows after its span are windowed', () => {

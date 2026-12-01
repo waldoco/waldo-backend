@@ -2,8 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { memoryFiles } from '../src/memory/memory-files';
-import { noteCarriedHealthReads, noteHealthRead } from '../src/memory/memory-file-fence';
-import { memoryFilesHandler, ownerStatedTexts } from '../src/memory/memory-file-tools';
+import { memoryFilesHandler } from '../src/memory/memory-file-tools';
 import { claimStore } from '../src/memory/claims';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 
@@ -16,8 +15,8 @@ const inStore = <T,>(work: (sql: SqlStorage) => T | Promise<T>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`mf-tools-${seq += 1}`)), async (_i, state) => work(state.storage.sql));
 const BUDGETS = { profile: 2000, notes: 2000, constellation: 2000, health: 2000, topic: 2000 };
 // The one memory_files tool, called the way the model calls it; read and rewrite name its view and write commands.
-const tools = (sql: SqlStorage, stated: readonly string[] = [], budgets = BUDGETS) => {
-  const handler = memoryFilesHandler({ files: memoryFiles(sql), budgets: () => budgets, now: () => AT, ownerStated: () => stated });
+const tools = (sql: SqlStorage, budgets = BUDGETS) => {
+  const handler = memoryFilesHandler({ files: memoryFiles(sql), budgets: () => budgets, now: () => AT });
   type Write = Readonly<{ name: string; read_revision: number; content: string; reason: string; owner_lines?: string[] }>;
   return {
     handler,
@@ -65,23 +64,14 @@ describe('memory file tools', () => {
     expect(memoryFiles(sql).read('profile').lines).toEqual([{ text: line, by: 'owner', outside: false }]);
   }));
 
-  it('health fence: a synced HRV value is refused with the reason; "3 meetings" is kept; an owner-stated dated weight is kept', () => inStore(async sql => {
-    const run = ctx();
-    noteHealthRead(run, 'get_health', { hrv_ms: 58, weight_kg: 74.5, meetings_today: 3 });
-    const { rewrite } = tools(sql, ['On 28 Nov the owner said they weighed 74.5 kg.']);
-    const refused = await rewrite.handle({ ...write('HRV sat at 58 this week.'), name: 'health' }, run);
-    expect(refused).toMatchObject({ ok: false, code: 'rejected' });
-    expect((refused as { error: string }).error).toMatch(/line 1 .*health plane/i);
-    // The refusal never repeats the reading: tool errors reach the ledger and traces.
-    expect((refused as { error: string }).error).not.toMatch(/58/);
-    expect(await rewrite.handle({ ...write('3 meetings on Tuesdays.'), name: 'notes' }, run)).toMatchObject({ ok: true });
-    expect(await rewrite.handle({ ...write('Weighed 74.5 kg on 28 Nov, in their words.'), name: 'health' }, run)).toMatchObject({ ok: true });
-  }));
-
-  it('a health number in a run over outside content is refused, as remember refuses one', () => inStore(async sql => {
-    const { rewrite } = tools(sql);
-    expect(await rewrite.handle(write('Their resting heart rate was 48 bpm.'), ctx({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: false, code: 'rejected' });
-    expect(await rewrite.handle(write('Their resting heart rate was 48 bpm.'), ctx())).toMatchObject({ ok: true });
+  // Health facts and Waldo's reads of them may be kept, numbers included (CLAUDE.md, owner rulings 1 Dec): a write is never
+  // refused for a health number, from the health plane or from a run over outside content, whose line is marked outside.
+  it('keeps a health number, read from the health plane or from outside content', () => inStore(async sql => {
+    const { handler } = tools(sql);
+    expect(await handler.handle({ command: 'write', path: 'health', read_revision: 0, content: 'Overnight HRV ran 48 ms this week, below the usual 55.', reason: 'pattern' }, { turnId: 't1' } as never)).toMatchObject({ ok: true });
+    const outside = await handler.handle({ command: 'write', path: 'notes', read_revision: 0, content: 'The clinic letter says resting HR 52.', reason: 'letter' }, { turnId: 't2', toolArgSourceTaint: 'external', taintOrigins: ['mail', 'run'] } as never);
+    expect(outside).toMatchObject({ ok: true });
+    expect(memoryFiles(sql).read('notes').lines).toEqual([{ text: 'The clinic letter says resting HR 52.', by: 'waldo', outside: true }]);
   }));
 
   it('store refusals read as next steps: stale, a dropped owner line, over budget', () => inStore(async sql => {
@@ -91,21 +81,6 @@ describe('memory file tools', () => {
     expect((await rewrite.handle(write('Something else.', { read_revision: 1 }), ctx()) as { error: string }).error).toMatch(/no meetings before 10\./);
     const long = Array.from({ length: 2000 }, (_, i) => `no meetings before 10. Line ${i} of a very long profile.`).join('\n');
     expect((await rewrite.handle(write(`no meetings before 10.\n${long}`, { read_revision: 1 }), ctx()) as { error: string }).error).toMatch(/condense/i);
-  }));
-
-  it('only the owner\'s stated health notes, and their own words this turn, vouch for a number; "58 employees" does not', () => inStore(async sql => {
-    const store = claimStore(sql);
-    store.add({ kind: 'fact', text: 'Runs a company of 58 employees', source: 'stated', evidence: '"58 employees"', origin: 'owner', source_ref: 'owner, m1' }, '2026-11-20T09:00:00Z');
-    store.add({ kind: 'health', text: 'On 28 Nov said they weighed 74.5 kg', source: 'stated', evidence: '"weighed 74.5 kg"', origin: 'owner', source_ref: 'owner, m2' }, '2026-11-28T09:00:00Z');
-    const stated = ownerStatedTexts(store.claims());
-    expect(stated).toEqual(['On 28 Nov said they weighed 74.5 kg']);
-    const run = ctx();
-    noteHealthRead(run, 'get_health', { hrv_ms: 58, weight_kg: 74.5 });
-    const { rewrite } = tools(sql, stated);
-    expect(await rewrite.handle({ ...write('HRV around 58 this week.'), name: 'health' }, run)).toMatchObject({ ok: false });
-    // The owner saying it in their own untainted message vouches for it in that turn.
-    const said = ctx({ ...run, ownerMessage: { messageRef: 'm3', receivedAt: AT, ownWordsOnly: true, words: 'My HRV was 58 on Monday, note it.' } });
-    expect(await rewrite.handle({ ...write('Said their HRV was 58 on Monday.'), name: 'health' }, said)).toMatchObject({ ok: true });
   }));
 
   it('a refusal to re-read carries the current file, so the model sees what changed without another call', () => inStore(async sql => {
@@ -131,7 +106,7 @@ describe('memory file tools', () => {
     const files = memoryFiles(sql);
     const long = Array.from({ length: 60 }, (_, i) => `Owner line ${i} about how they like their week planned.`).join('\n');
     files.insert({ name: 'notes', read_revision: 0, lines: long.split('\n').map(text => ({ text, by: 'owner' as const, outside: false })), written_by: 'owner', reason: 'owner edit', run_id: null, at: AT });
-    const { rewrite } = tools(sql, [], { profile: 100, notes: 100, constellation: 100, health: 100, topic: 100 });
+    const { rewrite } = tools(sql, { profile: 100, notes: 100, constellation: 100, health: 100, topic: 100 });
     expect(await rewrite.handle({ name: 'notes', read_revision: 1, content: long, reason: 'kept as is' }, ctx())).toMatchObject({ ok: true });
     expect(await rewrite.handle({ name: 'notes', read_revision: 2, content: `${long}\nOne more of Waldo's.`, reason: 'grew' }, ctx())).toMatchObject({ ok: false });
   }));
@@ -160,31 +135,11 @@ describe('memory file tools', () => {
     expect(await handler.handle({ command: 'write', path: 'people/sam-okafor.md', read_revision: 4, content: 'x', reason: 'r' } as never, ctx())).toMatchObject({ ok: false });
   }));
 
-  it('the health fence refuses a synced reading written into health/<thread>.md, in its lines or its summary', () => inStore(async sql => {
-    const { handler } = tools(sql);
-    const run = ctx();
-    noteHealthRead(run, 'get_health', { hrv_ms: 58 });
-    expect(await handler.handle({ command: 'create', path: 'health/sleep-before-travel.md', content: 'HRV sat at 58 before each flight.', summary: 'Sleep before travel', reason: 'pattern' } as never, run)).toMatchObject({ ok: false, code: 'rejected' });
-    expect(await handler.handle({ command: 'create', path: 'health/sleep-before-travel.md', content: 'Sleeps worse the night before a flight.', summary: 'HRV 58 before travel', reason: 'pattern' } as never, run)).toMatchObject({ ok: false, code: 'rejected' });
-    expect(await handler.handle({ command: 'create', path: 'health/sleep-before-travel.md', content: 'Sleeps worse the night before a flight.', summary: 'Sleep before travel', reason: 'pattern' } as never, run)).toMatchObject({ ok: true });
-  }));
-
-  it('a reading from an earlier turn, carried in the run\'s history, is refused when written now', () => inStore(async sql => {
-    const { rewrite } = tools(sql);
-    const run = ctx();
-    noteCarriedHealthReads(run, [
-      { call: { name: 'get_health', arguments: '{}' }, output: `${JSON.stringify({ ok: true, data: { hrv_ms: 61 } })}\n[a note the loop appends]` },
-      { call: { name: 'query_calendar', arguments: '{}' }, output: JSON.stringify({ ok: true, data: { attendees: 44 } }) },
-    ], call => call.name);
-    expect(await rewrite.handle({ ...write('HRV was 61 on Monday.'), name: 'health' }, run)).toMatchObject({ ok: false, code: 'rejected' });
-    expect(await rewrite.handle({ ...write('44 people at the offsite.'), name: 'notes' }, run)).toMatchObject({ ok: true });
-  }));
-
   it('a file written under a large window reads back whole under a small one; only writes are held to the budget', () => inStore(async sql => {
-    const large = tools(sql, [], { profile: 20_000, notes: 20_000, constellation: 20_000, health: 20_000, topic: 20_000 });
+    const large = tools(sql, { profile: 20_000, notes: 20_000, constellation: 20_000, health: 20_000, topic: 20_000 });
     const long = Array.from({ length: 80 }, (_, i) => `Line ${i} of what Waldo watches for the owner this month.`).join('\n');
     expect(await large.rewrite.handle({ ...write(long), name: 'notes' }, ctx())).toMatchObject({ ok: true });
-    const small = tools(sql, [], { profile: 100, notes: 100, constellation: 100, health: 100, topic: 100 });
+    const small = tools(sql, { profile: 100, notes: 100, constellation: 100, health: 100, topic: 100 });
     const read = await small.read.handle({ name: 'notes' }) as { ok: true; data: { lines: unknown[]; budget_tokens: number; tokens: number } };
     expect(read.data.lines).toHaveLength(80);
     expect(read.data.tokens).toBeGreaterThan(read.data.budget_tokens);

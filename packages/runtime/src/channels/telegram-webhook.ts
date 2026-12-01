@@ -36,15 +36,11 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   WALDO_CONTEXT_CAPS?: string;
   // '1' runs the compaction a drain makes due in a later alarm pass of its own, never in the pass that ran the owner's turns.
   WALDO_COMPACTION_WAKE?: string;
-  // '1' holds every chat's history to the conversation layer of the call budget and measures each call against its class's ceiling.
+  // '1' clears a turn's earlier tool results before they carry a call past the model's usable window, and measures each call against it.
   WALDO_CALL_CEILINGS?: string;
   // The context budget's sizes (conversation/context-budget.ts); each defaults to its value there.
   WALDO_HISTORY_BUDGET_TOKENS?: string;
-  WALDO_CHAT_CEILING_TOKENS?: string;
-  WALDO_JOB_CEILING_TOKENS?: string;
-  WALDO_HARD_CEILING_TOKENS?: string;
   WALDO_STEPPED_WINDOW_TARGET?: string;
-  WALDO_TOOL_RESULTS_CLEAR_AT_CHARS?: string;
   WALDO_TOOL_RESULTS_KEEP_LATEST?: string;
   WALDO_STANDING_ORDERS_CHARS?: string;
   WALDO_WHATS_NEW_CHARS?: string;

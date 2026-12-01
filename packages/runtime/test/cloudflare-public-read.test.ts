@@ -565,7 +565,7 @@ it('in the tool loop, a long page comes back as its first window with an outline
   expect(body.startsWith(page.text)).toBe(true);
   expect(page.total_chars).toBe(body.length);
   // Every outline offset is where its line starts in the stored copy, so a read from it lands on that section.
-  const stored = offload.read(page.stored_output, 0, page.total_chars)!.text;
+  const stored = (await offload.read(page.stored_output, 0, page.total_chars))!.text;
   const entries = (page.outline as string).split('\n').map((line) => /^at (\d+): (.*)$/.exec(line)!);
   expect(entries.length).toBeGreaterThan(10);
   for (const [, offset, line] of entries) expect(stored.startsWith(line!, Number(offset))).toBe(true);

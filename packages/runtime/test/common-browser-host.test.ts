@@ -1,6 +1,11 @@
 import { LLM_ATTACHMENTS_MAX } from '@waldo/contracts';
 import { ATTACHED_BYTES_PER_REQUEST } from '../src/channels/opened-files';
 import {it,expect} from 'vitest';
+import {buildSessionState,TOOL_SPILL_VIEW_MAX_CHARS} from '@waldo/contracts';
+import {inMemoryToolOutputStore} from '../src/conversation/tool-output-store';
+import {sanitise} from '../src/scribe/sanitiser';
+import {dispatchTool,type ToolDispatcherContext} from '../src/tools/dispatcher';
+import {readToolOutputHandler} from '../src/tools/read-tool-output';
 import {commonBrowserHost,maintainCommonBrowsers,revokeCommonBrowsers,type CommonBrowserGrant} from '../src/channels/common-browser-host';
 import {commonBrowserFixture,commonBrowserFixtureLoader} from './fixtures/common-browser-sdk';
 import { OWNER_CHAT_RUN } from './helpers/run-facts';
@@ -372,7 +377,13 @@ it('a GET form whose action leaves the granted origins is refused before dispatc
 it('a link-heavy long page is read and acted on: the checkpoint keeps only the shown refs, never the page text',async()=>{
  const f=fixture(),host=f.host();commonBrowserFixture.links=1500;commonBrowserFixture.text='Fictional encyclopedia paragraph. '.repeat(3000);
  const first=await host.handler.handle({url:'https://public-pages.fixture.invalid/a',instruction:'Read A.'},f.ctx) as any;
- expect(first).toMatchObject({ok:true});expect(first.data.elements).toHaveLength(64);expect(first.data.text).toHaveLength(8000);
+ expect(first).toMatchObject({ok:true});expect(first.data.elements).toHaveLength(64);expect(first.data.text.length).toBeGreaterThan(100_000);
+ // Past the dispatcher's inline size the whole page is stored; the model is shown every ref and the text's opening.
+ for(const shown of [host.handler.spill!(first.data),host.actionHandler.spill!(first.data)] as any[]){
+  expect(JSON.stringify(shown).length).toBeLessThanOrEqual(TOOL_SPILL_VIEW_MAX_CHARS);
+  expect(shown.elements.map((element:any)=>element.ref)).toEqual(first.data.elements.map((element:any)=>element.ref));
+  expect(shown.text_chars).toBe(first.data.text.length);expect(first.data.text.startsWith(shown.text_opening)).toBe(true);expect(shown).not.toHaveProperty('text');
+ }
  const stored=JSON.stringify(f.rows.get('common-browser:fixture-task'));
  expect(stored).not.toContain('Fictional encyclopedia paragraph');expect(stored).not.toContain('Fictional_article_63_');
  const filled=await host.actionHandler.handle({url:first.data.url,task:'Set the note',max_actions:1,command:{operation:'type',element_ref:first.data.elements[0].ref,value:'Owner note',intent:'read'}},f.ctx);
@@ -380,4 +391,15 @@ it('a link-heavy long page is read and acted on: the checkpoint keeps only the s
  const unshown=first.data.elements[63].ref.replace(/:63$/,':200');
  expect(await host.actionHandler.handle({url:first.data.url,task:'Open an unshown link',max_actions:1,command:{operation:'click',element_ref:unshown}},f.ctx)).toMatchObject({ok:false});
  expect(commonBrowserFixture.effects).toBe(1);await host.cancel();
+});
+it('through the dispatcher, a long page is stored whole: the model sees its refs and reads the last paragraph back',async()=>{
+ const f=fixture(),host=f.host();commonBrowserFixture.links=1500;commonBrowserFixture.text=`${'Fictional encyclopedia paragraph. '.repeat(1500)}Closing fictional line.`;
+ const store=inMemoryToolOutputStore(),ctx={...(f.ctx as ToolDispatcherContext),egressAllowlist:['public-pages.fixture.invalid'],trigger:'user_message',hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null,sanitise,
+  session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1_700_000_000_000})} as ToolDispatcherContext;
+ const result=await dispatchTool({id:'c1',name:'browse_page',args:{url:'https://public-pages.fixture.invalid/a',instruction:'Read A.'}},ctx,{handlers:[host.handler as never],offload:store}) as any;
+ expect(result).toMatchObject({ok:true,source_taint:'external',data:{read_with:'read_tool_output',truncated:false}});
+ expect(result.data.inline.elements).toHaveLength(64);expect(result.data.head).toBeUndefined();
+ const read=readToolOutputHandler(store);let whole='',offset:number|null=0;
+ while(offset!==null){const page=await read.handle({id:result.data.stored_output,offset}) as any;whole+=page.data.text;offset=page.data.next_offset;}
+ expect(whole).toContain('Closing fictional line.');await host.cancel();
 });

@@ -11,6 +11,9 @@ export type TurnInstructions = Readonly<{
   // The composer's fixed layers: owner identity, approach, tools, voice and safety.
   reasons?: string;
   procedure?: string;
+  // MEMORY_FILES: Waldo's memory files (memory/memory-files-context), after the shared behaviour and before the owner's own
+  // text, where the provider caches them on their own marker.
+  memoryFiles?: string;
 }>;
 
 // What is current for this message. It rides the owner's message as one turn context, so it never moves the cached
@@ -62,7 +65,8 @@ export function assembleTurnPrompt(input: Readonly<{
   const { instructions: i, facts: f } = input;
   const own = [i.skillCatalog, i.orders, i.reasons].filter(Boolean);
   const split = input.ownerSplit === true && own.length > 0;
-  const head = [i.behavior, ...(split ? [OWNER_TEXT_LEAD] : []), ...own].filter(Boolean).join('\n\n');
+  const shared = [i.behavior, i.memoryFiles].filter(Boolean).join('\n\n');
+  const head = [shared, ...(split ? [OWNER_TEXT_LEAD] : []), ...own].filter(Boolean).join('\n\n');
   const system = withOwnerSkillProcedures(head, i.procedure);
   const context = (memory = '', loops = '') => [TURN_CONTEXT_HEADER, f.clock, f.today, f.ownerProfile, memory, f.reasons, f.toolResultsNote, f.health, loops, f.connections, f.taskContext]
     .filter(Boolean).join('\n\n');
@@ -70,7 +74,7 @@ export function assembleTurnPrompt(input: Readonly<{
   const loops = input.loops?.(Math.max(0, input.room(`${system}\n\n${context(memory)}`))) ?? '';
   return {
     system,
-    ...(split && i.behavior ? { ownerFrom: i.behavior.length } : {}),
+    ...(split && shared ? { ownerFrom: shared.length } : {}),
     turnContext: context(memory, loops),
     sections: { ...sized({ behavior: i.behavior, skill_catalog: i.skillCatalog, orders: i.orders, reasons: i.reasons }), ...(i.procedure ? { skill_procedures: bytes(system) - bytes(head) } : {}) },
     contextSections: sized({

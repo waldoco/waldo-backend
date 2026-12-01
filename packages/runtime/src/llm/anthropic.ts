@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { validModelCredential } from './credential-shape';
-import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
+import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMHistoryRound, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
 import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
 import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD, MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
@@ -73,7 +73,9 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
     }
     const cached = input.step.cache === 'anthropic_native';
     const scheduled = input.request.cache_profile === 'scheduled';
-    const messages = cached && !(scheduled && !input.request.tool_turns?.length) ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3) : rendered;
+    const messages = cached && !(scheduled && !input.request.tool_turns?.length)
+      ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3, scheduled ? MINUTES : HOUR)
+      : rendered;
 
     input.runScope?.admit();
     const controller = new AbortController();
@@ -88,7 +90,7 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
       const body: Anthropic.MessageCreateParamsNonStreaming = {
         model: input.request.model,
         max_tokens: input.request.max_tokens,
-        ...(input.request.system ? { system: systemPrompt(input.request.system, cached, scheduled, input.request.system_owner_from) } : {}),
+        ...(input.request.system ? { system: systemPrompt(input.request.system, cached, input.request.system_owner_from) } : {}),
         messages,
         ...toolsParams(input.request),
         ...outputConfig(input.request),
@@ -252,50 +254,51 @@ const onlySearched = (response: Anthropic.Message): boolean => response.stop_rea
 // A skill loaded mid-turn appends its procedures after the stable head, so the breakpoint stays on the head: the tools and
 // the head remain a cached prefix on the next round, and the procedures are read through the rolling message breakpoints.
 // The two blocks join to the exact system text; anything that is not the head plus the procedures stays one block.
-// A scheduled run's head is kept an hour: the next run that shares it starts minutes to hours later, past a five-minute entry.
-// The API wants a longer-lived marker ahead of shorter ones, and the head comes before every message marker.
-// ownerFrom is where the request says the owner's own text starts; without it the owner lead is searched for.
-export function systemPrompt(system: string, cached: boolean, scheduled: boolean, ownerFrom?: number): Anthropic.MessageCreateParams['system'] {
+// The head is kept an hour: the next request that shares it, an owner's next message or the next scheduled run, often comes
+// past a five-minute entry. The API wants a longer-lived marker ahead of shorter ones, and the head comes before every
+// message marker. ownerFrom is where the request says the owner's own text starts; without it the owner lead is searched for.
+const HOUR: Anthropic.CacheControlEphemeral = { type: 'ephemeral', ttl: '1h' };
+const MINUTES: Anthropic.CacheControlEphemeral = { type: 'ephemeral' };
+export function systemPrompt(system: string, cached: boolean, ownerFrom?: number): Anthropic.MessageCreateParams['system'] {
   if (!cached) return system;
   const files = filesAt(system);
-  if (files > 0) return withMemoryFiles(system, files, scheduled);
+  if (files > 0) return withMemoryFiles(system, files);
   const ownerAt = ownerFrom === undefined ? system.indexOf(`\n\n${OWNER_TEXT_LEAD}`) : ownerFrom < system.length ? ownerFrom : -1;
-  // One system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is read
-  // through the rolling message breakpoints.
-  if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' } }, { type: 'text', text: system.slice(ownerAt) }];
-  const cache_control: Anthropic.CacheControlEphemeral = scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+  // One system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
+  // read through the rolling message breakpoints.
+  if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: HOUR }, { type: 'text', text: system.slice(ownerAt) }];
   const split = system.endsWith(OWNER_SKILL_SAFEGUARDS) ? system.indexOf(`\n\n${OWNER_SKILL_PROCEDURES_LEAD}`) : -1;
-  if (split <= 0) return [{ type: 'text', text: system, cache_control }];
-  return [{ type: 'text', text: system.slice(0, split), cache_control }, { type: 'text', text: system.slice(split) }];
+  if (split <= 0) return [{ type: 'text', text: system, cache_control: HOUR }];
+  return [{ type: 'text', text: system.slice(0, split), cache_control: HOUR }, { type: 'text', text: system.slice(split) }];
 }
 
 // MEMORY_FILES: the owner's memory files stand between the shared head and the owner's own text, each part joined back to the
-// exact system text. Head and files carry a marker each, so a run that changed no file reads both back from cache; the
-// rolling message markers drop to two to keep four in all.
+// exact system text. Head and files carry a marker each, an hour like the head alone, so a run that changed no file reads
+// both back from cache; the rolling message markers drop to two to keep four in all.
 const filesAt = (system: string | undefined): number => system?.indexOf(`\n\n${MEMORY_FILES_LEAD}`) ?? -1;
-function withMemoryFiles(system: string, files: number, scheduled: boolean): Anthropic.TextBlockParam[] {
-  const cache_control: Anthropic.CacheControlEphemeral = scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+function withMemoryFiles(system: string, files: number): Anthropic.TextBlockParam[] {
   const owner = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`, files);
   return [
-    { type: 'text', text: system.slice(0, files), cache_control },
-    { type: 'text', text: system.slice(files, owner > files ? owner : undefined), cache_control },
+    { type: 'text', text: system.slice(0, files), cache_control: HOUR },
+    { type: 'text', text: system.slice(files, owner > files ? owner : undefined), cache_control: HOUR },
     ...(owner > files ? [{ type: 'text' as const, text: system.slice(owner) }] : []),
   ];
 }
 
 // Rolling breakpoints beside the system one, four in all as the API allows. A round appends two messages, so the last
 // message the previous request marked is marked again and read back exactly, however many blocks the round added; a
-// turn's first round marks the end of the history, which the next turn's request still starts with. Thinking and server
-// tool blocks take no marker, so the last block of a type that does is marked. Blocks are copied: a replayed block is
-// the stored output item itself.
+// turn's first round marks the end of the history, which the next turn's request still starts with. A chat's markers last
+// an hour, as its head does, so the owner's next message reads that history back; a scheduled run's rounds are its own
+// and last five minutes. Thinking and server tool blocks take no marker, so the last block of a type that does is marked.
+// Blocks are copied: a replayed block is the stored output item itself.
 const MARKABLE: ReadonlySet<string> = new Set(['text', 'image', 'document', 'tool_use', 'tool_result']);
-function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], count: 2 | 3): Anthropic.MessageParam[] {
+function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], count: 2 | 3, cache_control: Anthropic.CacheControlEphemeral): Anthropic.MessageParam[] {
   return messages.map((message, index) => {
     if (index < messages.length - count || typeof message.content === 'string') return message;
     const content = [...message.content];
     for (let at = content.length - 1; at >= 0; at -= 1) {
       if (!MARKABLE.has(content[at]!.type)) continue;
-      content[at] = { ...content[at], cache_control: { type: 'ephemeral' } } as Anthropic.ContentBlockParam;
+      content[at] = { ...content[at], cache_control } as Anthropic.ContentBlockParam;
       return { ...message, content };
     }
     return message;
@@ -323,14 +326,18 @@ function attachmentBlock(file: LLMAttachment): Anthropic.ContentBlockParam | nul
 // Null when an attachment has no Messages API block; the caller refuses the request before any call.
 function messagesInput(request: LLMRequest, replayThinking: boolean): Anthropic.MessageParam[] | null {
   const history: Array<{ role: 'user' | 'assistant'; content: Anthropic.ContentBlockParam[] }> = [];
+  // Roles alternate on the wire: consecutive same-role entries join one message as separate blocks.
+  const add = (role: 'user' | 'assistant', block: Anthropic.ContentBlockParam) => {
+    const last = history[history.length - 1];
+    if (last && last.role === role) last.content.push(block);
+    else history.push({ role, content: [block] });
+  };
   for (const message of request.messages) {
+    // An earlier reply's own calls, each followed by its result, then its words.
+    for (const turn of message.prior_rounds ?? []) { add('assistant', toolUse(turn)); add('user', toolResult(turn)); }
     // The Messages API refuses an empty text block, so an empty entry is left out rather than sent (or cache-marked).
     if (message.content.trim().length === 0) continue;
-    const last = history[history.length - 1];
-    const block: Anthropic.TextBlockParam = { type: 'text', text: message.content };
-    // Roles alternate on the wire: consecutive same-role entries join one message as separate blocks.
-    if (last && last.role === message.role) last.content.push(block);
-    else history.push({ role: message.role, content: [block] });
+    add(message.role, { type: 'text', text: message.content });
   }
   const files: Anthropic.ContentBlockParam[] = [];
   for (const file of request.attachments ?? []) {
@@ -362,13 +369,17 @@ function messagesInput(request: LLMRequest, replayThinking: boolean): Anthropic.
       role: 'assistant',
       content: [
         ...replayed,
-        ...round.turns.filter((turn) => !covered.has(turn.call.call_id)).map((turn): Anthropic.ToolUseBlockParam => ({ type: 'tool_use', id: turn.call.call_id, name: turn.call.name, input: toolInput(turn.call.arguments) })),
+        ...round.turns.filter((turn) => !covered.has(turn.call.call_id)).map(toolUse),
       ],
     });
-    history.push({ role: 'user', content: round.turns.map((turn): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: turn.call.call_id, content: turn.output })) });
+    history.push({ role: 'user', content: round.turns.map(toolResult) });
   }
   return history;
 }
+
+const historyRounds = (request: LLMRequest): readonly LLMHistoryRound[] => request.messages.flatMap((message) => message.prior_rounds ?? []);
+const toolUse = (turn: LLMHistoryRound): Anthropic.ToolUseBlockParam => ({ type: 'tool_use', id: turn.call.call_id, name: turn.call.name, input: toolInput(turn.call.arguments) });
+const toolResult = (turn: LLMHistoryRound): Anthropic.ToolResultBlockParam => ({ type: 'tool_result', tool_use_id: turn.call.call_id, content: turn.output });
 
 // A turn carrying the model's output items opens a round; the parallel calls that follow it belong to that round. A turn
 // whose items were not kept carries an empty list, and still opens its round.
@@ -410,6 +421,7 @@ function calledWithoutLoading(request: LLMRequest): Set<string> {
       if (!replayed.has(turn.call.call_id)) rebuilt.add(turn.call.name);
     }
   }
+  for (const turn of historyRounds(request)) { called.add(turn.call.name); rebuilt.add(turn.call.name); }
   return new Set([...called].filter((name) => rebuilt.has(name) || !loaded.has(name)));
 }
 
@@ -430,7 +442,7 @@ function toolsParams(request: LLMRequest): Pick<Anthropic.MessageCreateParams, '
     // The installed SDK types the search tool and defer_loading only on the beta surface; the Messages API takes them.
     return { tools: [{ type: 'tool_search_tool_bm25_20251119', name: 'tool_search_tool_bm25' } as unknown as Anthropic.Tool, ...tools] };
   }
-  const replayed = [...new Set((request.tool_turns ?? []).map((turn) => turn.call.name))];
+  const replayed = [...new Set([...(request.tool_turns ?? []), ...historyRounds(request)].map((turn) => turn.call.name))];
   if (replayed.length === 0) return {};
   return {
     tools: replayed.map((name): Anthropic.Tool => ({ name, description: 'Not offered this round.', input_schema: { type: 'object' } })),

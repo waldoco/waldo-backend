@@ -37,7 +37,7 @@ export const autonomyHandlers = (grants: Pick<StandingGrants, 'enabled' | 'revok
       const proposal_id = await desk.proposeStandingGrant({
         scope: { class: args.class, account, window: args.window, weekdays: args.weekdays, min_lead_minutes: args.min_lead_minutes },
         limits: { max_per_day: args.max_per_day, timezone: deps.timezone() }, valid_from: now, expires_at: now + args.days * DAY_MS,
-      }, { why: callWhy(ctx), ...askedBy(ctx) });
+      }, { why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
       // With the owner's "Just do it" choice on, their own request makes the grant at once.
       const asked = desk.askedOutcome?.(proposal_id);
       if (asked) return { ok: true as const, data: { proposal_id, status: askedStatus(asked), granted: asked.state === 'done' }, source_taint: null };
