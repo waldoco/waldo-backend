@@ -391,8 +391,7 @@ export const weighMailArgsSchema = z.strictObject({
 });
 export type WeighMailArgs = z.infer<typeof weighMailArgsSchema>;
 
-// 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
-// with the update_task args.
+// 'all' is a read-filter sentinel, not a task state.
 export const taskStatusFilterSchema = z.enum(['todo', 'in_progress', 'done', 'all']);
 export type TaskStatusFilter = z.infer<typeof taskStatusFilterSchema>;
 

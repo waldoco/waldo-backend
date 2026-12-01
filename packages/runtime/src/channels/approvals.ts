@@ -469,14 +469,12 @@ const TAINTED_PLAIN: Readonly<Partial<Record<string, (args: Record<string, unkno
   start_task: (args) => `Start a background task: "${said(args, 'title')}"`,
   steer_task: (args) => `Change a background task: "${said(args, 'instruction')}"`,
   set_reminder: (args) => `Set a reminder${said(args, 'at') ? ` for ${said(args, 'at').replace('T', ' ')}` : ''}: "${said(args, 'note')}"`,
-  write_task: (args) => `Add a task: "${said(args, 'title')}"`,
   log_meal: (args) => `Log a meal: "${said(args, 'description')}"`,
   open_loop: (args) => `Keep track of: "${said(args, 'title')}"`,
   track_responsibility: (args) => `Track: "${said(args, 'title')}"`,
   set_standing_order: (args) => `Set a standing order: "${said(args, 'scope')}"`,
   create_artifact: (args) => `Create "${said(args, 'name')}" in your artifacts`,
   workspace_write: (args) => `Write ${said(args, 'path')} in your workspace`,
-  draft_document: (args) => `Draft a document: "${said(args, 'title')}"`,
 };
 // The one plain reason a background task is on a card at all: its worker would hold the owner's data and the web together.
 const COMBINED_TASK_WHY = 'It would read your mail and the web together, after reading outside content.';

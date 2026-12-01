@@ -1221,7 +1221,7 @@ describe('task profiles', () => {
   const names = Object.keys(TOOL_RECORDS) as ToolName[];
   const forbidden: Readonly<Record<string, readonly ToolName[]>> = {
     send: names.filter(name => name.startsWith('send_') || name === 'attach_file'),
-    approve: ['propose_action', 'raise_approval', 'execute_action', 'propose_calendar_change', 'propose_google_task_change', 'propose_schedule'],
+    approve: ['propose_action', 'raise_approval', 'execute_action', 'propose_calendar_change', 'propose_google_task_change'],
     // read_tool_output is placed with memory, but a worker's handler reads only what its own attempt stored (tasks/brain.ts).
     // read_memory is a private read a worker may hold (its claims brief points at it); every memory write stays the brain's.
     memory: [...names.filter(name => TOOL_RECORDS[name].brain === 'memory' && name !== 'read_tool_output'), 'remember'],
