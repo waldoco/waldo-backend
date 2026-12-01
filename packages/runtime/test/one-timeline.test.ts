@@ -9,7 +9,6 @@ import type { AppInboxRecord } from '../src/channels/app-inbox';
 import { traceBook } from '../src/channels/harness';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
-import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
 import { reminderBook } from '../src/channels/reminders';
 import { Scheduler } from '../src/scheduler/multiplexer';
@@ -265,7 +264,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
     });
   });
 
-  it('a reading the owner forwarded on WhatsApp is not carried, and a summary that repeats it keeps everything but the reading', async () => {
+  it('a reading the owner forwarded on WhatsApp is not carried, and a summary that repeats it is kept as written', async () => {
     const name = 'one-timeline-cutover-forwarded';
     await withOwner(name, {}, async (owner, state, restart) => {
       await saysOnWhatsApp(owner(), 'Your HRV this morning: 38 ms.', { context: { forwarded: true } });
@@ -278,9 +277,7 @@ describe('one owner timeline across the app and WhatsApp', { timeout: 30_000 }, 
       expect(model.compacted[0]).toContain('[on WhatsApp] My gym is at 7 every weekday.');
       expect(model.compacted[0]).not.toContain('38 ms');
       const [summary] = timeline(state).filter(row => row.role === 'compaction');
-      expect(summary?.modelPayload).toContain('trains at 7 on weekdays');
-      expect(summary?.modelPayload).toContain(HEALTH_SPAN_MARKER);
-      expect(summary?.modelPayload).not.toContain('38 ms');
+      expect(summary?.modelPayload).toBe('Earlier on WhatsApp: the owner trains at 7 on weekdays; their HRV was 38 ms.');
       expect(state.storage.kv.get(TIMELINE_CARRIED_KEY)).toBeDefined();
     });
   });

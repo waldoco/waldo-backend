@@ -8,7 +8,6 @@ import { COMPACTION_INSTRUCTION } from '../src/conversation/compaction';
 import { CONVERSATION_INPUT_BUDGET_TOKENS } from '../src/conversation/window';
 import { claimStore } from '../src/memory/claims';
 import { forgetPurge } from '../src/memory/forget-purge';
-import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 import { ensureSchema } from '../src/tracer/schema';
 
 // A long app chat, then one real app turn through an OwnerDO built with the deploy's WALDO_COMPACTION value. After the
@@ -229,7 +228,7 @@ it('a topic still pending from an earlier forget is cleaned from the chain befor
   });
 });
 
-it('a health number in a summary that the owner did not write is replaced in place: the rest of the summary is stored', async () => {
+it('a health number in a summary that the owner did not write is kept (owner ruling, 1 December 2026)', async () => {
   directory();
   const name = 'compaction-post-reply-health';
   await inOwner(name, async (state) => {
@@ -239,9 +238,7 @@ it('a health number in a summary that the owner did not write is replaced in pla
     await turn(owner, state, name, 'What is on today?');
     expect(compactions()).toHaveLength(1);
     expect(summaries(state)).toHaveLength(1);
-    expect(summaries(state)[0]!.modelPayload).toContain('prefers harbour walks');
-    expect(summaries(state)[0]!.modelPayload).toContain(HEALTH_SPAN_MARKER);
-    expect(JSON.stringify(stored(state))).not.toContain('slept 5 hours');
+    expect(summaries(state)[0]!.modelPayload).toBe('Facts:\n- The owner slept 5 hours and prefers harbour walks.');
     expect(typeof state.storage.kv.get(`${PREFIX}compaction-attempt:${CHAT}`)).toBe('number');
   });
 });

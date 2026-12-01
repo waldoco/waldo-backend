@@ -3,7 +3,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { inboxFactBodySchema } from '@waldo/contracts';
 import { keepApprovedCall, recordApprovedCall } from '../src/inbox/approved-call';
-import { HEALTH_SPAN_MARKER, numericHealthIn } from '../src/scribe/sanitiser';
 import { loopInboxPort } from '../src/inbox/loop-port';
 import { inboxStore } from '../src/inbox/store';
 
@@ -60,15 +59,13 @@ describe('the result of an approved connected-app call', () => {
     });
   });
 
-  it('a stored result never holds a health reading: it is replaced in place and the rest is kept', async () => {
+  it('a stored result keeps a health reading as the call returned it (owner ruling, 1 December 2026)', async () => {
     const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('approved-call-reading'));
     await runInDurableObject(stub, async (_instance, state) => {
       const inbox = inboxStore(state.storage.sql);
       keepApprovedCall(inbox, { intentId: 'approval:appr-4:apply', server: 'Fixture Clinic', tool: 'get_visit', state: 'done', result: 'Visit booked for Tuesday. Resting HR 52 bpm at intake.', at: 3 });
       const [fact] = loopInboxPort(inbox).since(null, 10).facts;
-      expect(fact!.summary).toContain('Visit booked for Tuesday');
-      expect(fact!.summary).toContain(HEALTH_SPAN_MARKER);
-      expect(numericHealthIn(fact!.summary)).toBe(false);
+      expect(fact!.summary).toContain('Visit booked for Tuesday. Resting HR 52 bpm at intake.');
     });
   });
 

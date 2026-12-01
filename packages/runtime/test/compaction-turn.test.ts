@@ -1,5 +1,4 @@
 import { ownerTyped } from './helpers/owner-typed';
-import { HEALTH_SPAN_MARKER, numericHealthIn } from '../src/scribe/sanitiser';
 import { holdTopic } from './helpers/pending-topic';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -96,7 +95,7 @@ it('after a turn that dropped rows, compactIfDue writes one summary row the next
   });
 });
 
-it('a summary keeps everything but a health number the owner never wrote, and counts as an attempt', async () => {
+it('a summary keeps a health number the owner never wrote (owner ruling, 1 December 2026), and counts as an attempt', async () => {
   Object.assign(COMPACTION, { enabled: true, budgetTokens: BUDGET, minOwnerRows: 2, minIntervalMs: 3_600_000 });
   fake.summary = 'The owner slept 5 hours and prefers tea.';
   const storage = memoryStorage();
@@ -109,9 +108,7 @@ it('a summary keeps everything but a health number the owner never wrote, and co
     expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: true, code: 'compacted' });
     const written = [...storage.data.values()].filter(value => (value as { role?: string })?.role === 'compaction') as Array<{ modelPayload: string }>;
     expect(written).toHaveLength(1);
-    expect(written[0]!.modelPayload).toContain('prefers tea');
-    expect(written[0]!.modelPayload).toContain(HEALTH_SPAN_MARKER);
-    expect(numericHealthIn(written[0]!.modelPayload)).toBe(false);
+    expect(written[0]!.modelPayload).toBe('The owner slept 5 hours and prefers tea.');
     expect(typeof storage.data.get(`${PREFIX}compaction-attempt:owner`)).toBe('number');
     // the attempt is rate limited: no second model call within the interval
     const calls = fake.bodies.length;
@@ -438,7 +435,7 @@ describe('the memory notice', () => {
 
 // Probe C3 on the summary: the owner typed a 6 and a 16 in the span about other things, and Waldo relayed a reading with
 // those numbers. Only numbers inside the owner's own readings count, so a summary carrying the relayed reading is refused.
-it('C3: a reading whose numbers are in the owner\'s words only outside any reading is replaced in the summary', async () => {
+it('C3: a reading Waldo relayed is kept in the summary as written (owner ruling, 1 December 2026)', async () => {
   Object.assign(COMPACTION, { enabled: true, budgetTokens: BUDGET, minOwnerRows: 2, minIntervalMs: 0 });
   fake.flushOps = JSON.stringify({ add: [], corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null });
   const storage = memoryStorage();
@@ -461,16 +458,14 @@ it('C3: a reading whose numbers are in the owner\'s words only outside any readi
     await responder.compactIfDue!('owner');
     expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: true, code: 'compacted' });
     const [row] = [...storage.data.values()].filter(value => (value as { role?: string })?.role === 'compaction') as Array<{ modelPayload: string }>;
-    expect(row!.modelPayload).toContain('laundry at 6');
-    expect(row!.modelPayload).not.toMatch(/HRV was 16/);
-    expect(numericHealthIn(row!.modelPayload)).toBe(false);
+    expect(row!.modelPayload).toBe('The owner does laundry at 6; they slept 6 hours and their HRV was 16.');
   });
 });
 
-// A summary the floor refuses leaves its span in the window, so the next compaction offers the span again. The flush keeps
+// A summary call that fails leaves its span in the window, so the next compaction offers the span again. The flush keeps
 // what the owner said there once: the second offer writes no second copy.
 describe('a span offered twice', () => {
-  it('is flushed once, and a summary keeps a reading only when the owner wrote its number in the span', async () => {
+  it('is flushed once, and the summary keeps every reading as written', async () => {
     Object.assign(COMPACTION, { enabled: true, budgetTokens: BUDGET, minOwnerRows: 2, minIntervalMs: 0 });
     fake.flushOps = JSON.stringify({ add: [{ kind: 'preference', text: 'Wants quiet mornings', source: 'stated', evidence: 'quiet mornings', touches_forgotten: false, aliases: [], aliases_touch_forgotten: false }],
       corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null });
@@ -499,14 +494,14 @@ describe('a span offered twice', () => {
       expect(compacted()).toBe(false);
       expect(flushes()).toBe(1);
       expect(memory.claims().map((claim) => claim.text)).toEqual(['Wants quiet mornings']);
-      // The owner's own reading is ordinary chat, kept as written; Waldo's relayed reading is replaced.
+      // The owner's own reading and Waldo's relayed one are both kept as written (owner ruling, 1 December 2026).
       fake.summary = 'The owner wants quiet mornings and slept 5 hours; their resting HR was 58.';
       await responder.compactIfDue!('owner');
       expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: true, code: 'compacted' });
       expect(compacted()).toBe(true);
       const row = [...storage.data.values()].find(value => (value as { role?: string })?.role === 'compaction') as { modelPayload: string };
       expect(row.modelPayload).toContain('slept 5 hours');
-      expect(row.modelPayload).not.toContain('58');
+      expect(row.modelPayload).toContain('resting HR was 58');
       expect(flushes()).toBe(1);
       expect(memory.claims().map((claim) => claim.text)).toEqual(['Wants quiet mornings']);
     });
