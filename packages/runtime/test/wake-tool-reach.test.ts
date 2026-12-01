@@ -8,7 +8,7 @@ import { DAY_CARD_TOOLS, LOOP_CHECK_BACK_TOOLS } from '../src/channels/check-bac
 import { SCHEDULED_MENU } from '../src/channels/scheduled-run';
 import { ownerJobAdmission } from '../src/identity/surface-owner-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
-import { autonomyGateCheckHook, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../src/hooks/registry';
+import { autonomyGateCheckHook, TAINT_REFUSED_REASON, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../src/hooks/registry';
 import { TOOL_RECORDS } from '../src/tools/records';
 import { FIND_TOOLS, USE_TOOL } from '../src/tools/loader';
 import { standingOrderFireTools } from '../src/channels/standing-orders';
@@ -115,7 +115,7 @@ describe('a Waldo-started run reaches the owner\'s whole catalogue', () => {
     expect(outputOf(requests, 'set_reminder')).toContain('propose_action');
   });
 
-  it('a run started from mail cancels reminders on the mail\'s word; once the mail is flagged, cancelling one runs and must say so, and cancelling all is carded', async () => {
+  it('a run started from mail cancels one reminder on the mail\'s word and cards cancelling all; once the mail is flagged, cancelling one runs and must say so', async () => {
     const cancel: Step[] = [
       { tool: FIND_TOOLS, args: { names: ['cancel_reminder'] } },
       { tool: USE_TOOL, args: { name: 'cancel_reminder', arguments: { id: 'r1' } } },
@@ -123,7 +123,7 @@ describe('a Waldo-started run reaches the owner\'s whole catalogue', () => {
     ];
     const open = await harness([...cancel]);
     await wake(open.owner, 'triage:3', DAY_CARD_TOOLS);
-    expect(open.calls).toEqual(['cancel_reminder', 'cancel_reminder']);
+    expect(open.calls).toEqual(['cancel_reminder']);
     const { owner, calls, requests } = await harness([FLAG, ...cancel], { flag: true });
     await wake(owner, 'triage:3b', DAY_CARD_TOOLS);
     expect(calls).toEqual(['cancel_reminder']);
@@ -240,11 +240,17 @@ describe('the per-call gate on every effect-claiming tool, tainted, with no owne
   });
 });
 
+// A medicine is the one record the outside mark refuses by itself: the dosing fence trusts a stored label as the owner's words.
+const MEDICINE: readonly ToolName[] = ['track_medication', 'log_medication', 'stop_medication'];
 describe('the per-call gate answers alike for a run that read outside content and one held as if it had', () => {
-  const effectTools = (Object.keys(TOOL_RECORDS) as ToolName[]).filter((tool) => TOOL_RECORDS[tool].claim !== null || PRIVILEGED_ACTION_TOOLS.includes(tool));
+  const effectTools = (Object.keys(TOOL_RECORDS) as ToolName[]).filter((tool) => (TOOL_RECORDS[tool].claim !== null || PRIVILEGED_ACTION_TOOLS.includes(tool)) && !MEDICINE.includes(tool));
   const gate = (tool: ToolName, mark: 'external' | null) => autonomyGateCheckHook.handle({ event: 'PreToolUse', tool, args: {} },
     { trigger: 'user_message', authenticatedUserId: OWNER, ownerInitiated: false, toolArgSourceTaint: mark, runOrigin: 'external', hasApproval: async () => false } as never);
   it.each(effectTools)('%s', async (tool) => {
     expect(await gate(tool, null)).toEqual(await gate(tool, 'external'));
+  });
+  it.each(MEDICINE)('%s is refused on the outside mark alone, and runs without it', async (tool) => {
+    expect(await gate(tool, null)).toEqual({ ok: true });
+    expect(await gate(tool, 'external')).toMatchObject({ ok: false, halt: true, reason: TAINT_REFUSED_REASON });
   });
 });
