@@ -73,8 +73,6 @@ const auth = (overrides: Partial<ConsoleAuth> = {}): ConsoleAuth => ({
   deleteOwner: vi.fn(async () => true),
   adminOverview: vi.fn(async () => null),
   adminCostSummary: vi.fn(async () => null),
-  invite: vi.fn(async () => false),
-  memberInvite: vi.fn(async () => false),
   memberInvites: vi.fn(async () => []),
   revokeInvite: vi.fn(async () => false),
   ownerCookie: vi.fn(async (doName: string) => `${doName}.session.sig`),
