@@ -202,7 +202,7 @@ export type DispatchToolOptions<Ctx extends ToolDispatcherContext> = {
   }>;
   // When the turn's tool time ends (epoch ms). A read still running then is given up; absent, only the read limit applies.
   toolDeadline?: number;
-  // ONE_LOOP: a handler that throws shows the model what it threw (guarded and cut), not only the generic cause, so the
+  // A handler that throws shows the model what it threw (guarded and cut), not only the generic cause, so the
   // model can choose another way instead of telling the owner the tool failed.
   showHandlerErrors?: boolean;
 };

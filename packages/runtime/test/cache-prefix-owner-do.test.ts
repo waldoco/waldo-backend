@@ -4,7 +4,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
-import { COMPACTION } from '../src/conversation/compaction';
 import { handleWhatsAppWebhook } from '../src/channels/whatsapp-webhook';
 import type { OwnerDirectory } from '../src/identity/owner-directory';
 import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
@@ -39,15 +38,24 @@ const deliver = async (instance: OwnerDO, id: string, text: string, doName = 'ca
 const ownerSaid = (body: Body, text: string) => Array.isArray(body.input) && JSON.stringify(body.input.at(-1)).includes(text);
 type ReplyShape = { history_moved?: boolean; system_tokens_est?: number; history_tokens_est?: number; current_tokens_est?: number };
 // The owner object's reply-call log lines, in turn order, read from the console sink.
-const replyShapes = (logs: { mock: { calls: unknown[][] } }): ReplyShape[] => logs.mock.calls.flatMap(([raw]) => {
-  try { const line = JSON.parse(String(raw)) as { hop?: string; shape?: { context?: ReplyShape } }; return line.hop === 'llm_reply' && line.shape?.context ? [line.shape.context] : []; } catch { return []; }
-});
+// A successful hop prints nothing to the console, so the reply call's context shape is read from the trace export.
+const CONTEXT_PREFIX = 'langfuse.observation.metadata.context_';
+const exported: string[] = [];
+const replyShapes = (): ReplyShape[] => exported.flatMap((body) => (JSON.parse(body) as { resourceSpans: { scopeSpans: { spans: { attributes: { key: string; value: { stringValue: string } }[] }[] }[] }[] })
+  .resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans)).flatMap(({ attributes }) => {
+    const at = new Map(attributes.map(({ key, value }) => [key, value.stringValue]));
+    if (at.get('langfuse.observation.metadata.hop') !== 'llm_reply') return [];
+    return [Object.fromEntries([...at].flatMap(([key, text]) => key.startsWith(CONTEXT_PREFIX) ? [[key.slice(CONTEXT_PREFIX.length), text === 'true' || text === 'false' ? text === 'true' : Number(text)]] : []))] as ReplyShape[];
+  }));
 
 it('each WhatsApp chat turn starts with the tools, system prompt and history the turn before it sent', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('cache-prefix')), async (_instance, state) => {
-    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ messages: [{ id: 'wamid.out' }] }));
-    const logs = vi.spyOn(console, 'log');
-    const instance = new OwnerDO(state, { ...env, OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
+    exported.length = 0;
+    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input instanceof Request ? input.url : input).startsWith('https://langfuse.test')) { exported.push(String(init?.body)); return Response.json({}); }
+      return Response.json({ messages: [{ id: 'wamid.out' }] });
+    });
+    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       await deliver(instance, 'wamid.prefix.0', 'My gym is at 7 on weekdays.');
       const said = ['Move my dentist to Friday afternoon.', 'What did I say about the gym?', 'Remind me to call Priya at 6.'];
@@ -64,7 +72,7 @@ it('each WhatsApp chat turn starts with the tools, system prompt and history the
         expect(after.input!.length).toBeGreaterThan(before.input!.length);
       }
       // Each reply call reports the size of each cache layer and that its history window did not move.
-      const shapes = replyShapes(logs);
+      const shapes = replyShapes();
       expect(shapes).toHaveLength(said.length + 1);
       for (const shape of shapes) {
         expect(shape.history_moved).toBe(false);
@@ -72,7 +80,7 @@ it('each WhatsApp chat turn starts with the tools, system prompt and history the
         expect(shape.current_tokens_est).toBeGreaterThan(0);
       }
       expect(shapes.slice(1).every((shape) => shape.history_tokens_est! > 0)).toBe(true);
-    } finally { logs.mockRestore(); net.mockRestore(); await state.storage.deleteAlarm(); }
+    } finally { net.mockRestore(); await state.storage.deleteAlarm(); }
   });
 }, 60_000);
 
@@ -82,9 +90,12 @@ it.each([['1', 2], [undefined, 9]] as const)('past its budget, a WhatsApp chat w
   const doName = `cache-prefix-long-${stepped ?? 'off'}`;
   calls.length = 0;
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_instance, state) => {
-    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ messages: [{ id: 'wamid.out' }] }));
-    const logs = vi.spyOn(console, 'log');
-    const instance = new OwnerDO(state, { ...env, ...(stepped ? { WALDO_STEPPED_WINDOW: stepped } : {}), WALDO_HISTORY_BUDGET_TOKENS: '4286', OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
+    exported.length = 0;
+    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input instanceof Request ? input.url : input).startsWith('https://langfuse.test')) { exported.push(String(init?.body)); return Response.json({}); }
+      return Response.json({ messages: [{ id: 'wamid.out' }] });
+    });
+    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', ...(stepped ? { WALDO_STEPPED_WINDOW: stepped } : {}), WALDO_HISTORY_BUDGET_TOKENS: '4286', OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       const said = Array.from({ length: 14 }, (_, index) => `Note ${index}: ${'the venue changed again and the caterer needs the final count by Thursday. '.repeat(20)}`);
       for (const [index, text] of said.entries()) await deliver(instance, `wamid.long.${index}`, text, doName);
@@ -100,7 +111,7 @@ it.each([['1', 2], [undefined, 9]] as const)('past its budget, a WhatsApp chat w
       if (stepped) expect(broken).toBeGreaterThan(0);
       else expect(broken).toBeGreaterThan(5);
       // The trace says which turns moved their history window: exactly the turns that broke the prefix.
-      expect(replyShapes(logs).slice(5).filter((shape) => shape.history_moved).length).toBe(broken);
-    } finally { logs.mockRestore(); net.mockRestore(); await state.storage.deleteAlarm(); }
+      expect(replyShapes().slice(5).filter((shape) => shape.history_moved).length).toBe(broken);
+    } finally { net.mockRestore(); await state.storage.deleteAlarm(); }
   });
 }, 120_000);

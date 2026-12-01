@@ -161,13 +161,12 @@ it('with WALDO_ASYNC_TOOLS on, the owner turn starts long work as a task and ans
   });
 }, 60_000);
 
-// Off, as before: the owner's turn holds the long tools and a worker's browser step takes the owner's chain. On, an errand's
-// step does too: an errand can act on a page, and a card or effect it raises is filed under the run on the chain.
-it.each([['0', 'reader'], ['1', 'errand']] as const)('with WALDO_ASYNC_TOOLS %s, a %s worker\'s browser step holds the next app message on the owner\'s chain', async (switched, profile) => {
+// An errand's browser step takes the owner's chain: an errand can act on a page, and a card or effect it raises is filed under
+// the run on the chain.
+it.each([['1', 'errand']] as const)('with WALDO_ASYNC_TOOLS %s, a %s worker\'s browser step holds the next app message on the owner\'s chain', async (switched, profile) => {
   await withOwner({ WALDO_ASYNC_TOOLS: switched }, async (owner, state, name) => {
     await send(owner, name, 'base-a-0001', 'What time is it?');
     await completed(owner, name, 'base-a-0001');
-    if (switched === '0') expect(seen.state.ownerTools[0]).toEqual(expect.arrayContaining(['start_task', 'delegate_task']));
     const book = jobBook(state.storage.sql, { now: Date.now, newId: () => 'heldjob00001', newToken: () => crypto.randomUUID() });
     const { job } = book.create({ kind: 'task', profile, idempotencyKey: 'turn-0:call-0', origin: 'turn-0', surface: 'app',
       brief: { title: 'Hotels near the venue', goal: 'Find three hotels.', context: '', done_when: 'Three hotels.', effort: 'standard', timezone: 'UTC', started_at: Date.now() }, dueAt: Date.now(), deadlineAt: Date.now() + 3_600_000 });
@@ -219,48 +218,6 @@ it('with WALDO_LIGHT_CHAT on, the owner\'s reply takes its light step on the lig
     expect(new Set(seen.state.models)).toEqual(new Set([STRONG_ROLE]));
   });
 }, 60_000);
-
-// Time to first reply: owner message admitted to its reply in the chat, on the real owner pipeline with scaled latencies (a
-// model call 60 ms, a page 150 ms: 1:100 of the 10 Oct medians, 6 s and about 15 s). The asks: four that need a page, four
-// that do not; then a second message sent while a page loads, once inside the owner's own turn (off: inline research with
-// delegate_task, whose call takes a page's time) and once on a task's worker (on).
-// Simulated, so the numbers are relative; staging p50 and p95 come from Langfuse once deployed.
-const percentile = (values: readonly number[], p: number) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)]!; };
-const timed = async (owner: Owner, name: string, client: string, text: string) => { const started = Date.now(); await send(owner, name, client, text); await completed(owner, name, client); return Date.now() - started; };
-it('time to first reply, simulated: long work as a task answers sooner, and a newer message no longer waits for a page', async () => {
-  const report: Record<string, Readonly<{ p50: number; p95: number; n: number }>> = {};
-  for (const mode of ['0', '1'] as const) {
-    await withOwner({ WALDO_ASYNC_TOOLS: mode }, async (owner, state, name) => {
-      seen.state.release(); seen.state.modelMs = 60; seen.state.browseMs = 150;
-      const asks: number[] = [];
-      for (let i = 0; i < 8; i += 1) asks.push(await timed(owner, name, `eval-${mode}-${i}-0001`, i % 2 === 0 ? `Check the page for hotels (${i})` : `What time is it? (${i})`));
-      report[`asks_async_${mode}`] = { p50: percentile(asks, 0.5), p95: percentile(asks, 0.95), n: asks.length };
-      const pageAsks = asks.filter((_, i) => i % 2 === 0);
-      report[`page_asks_async_${mode}`] = { p50: percentile(pageAsks, 0.5), p95: percentile(pageAsks, 0.95), n: pageAsks.length };
-      // A second message while a page loads: on the owner's turn itself (off), or on a task's worker (on).
-      const second: number[] = [];
-      for (let i = 0; i < 4; i += 1) {
-        seen.state.browseMs = 600;
-        const first = mode === '0' ? send(owner, name, `slow-${mode}-${i}-0001`, `Check the page for hotels (slow ${i})`) : (async () => {
-          const book = jobBook(state.storage.sql, { now: Date.now, newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12), newToken: () => crypto.randomUUID() });
-          const { job } = book.create({ kind: 'task', profile: 'reader', idempotencyKey: `eval:${i}`, origin: `eval:${i}`, surface: 'app',
-            brief: { title: 'Read the page', goal: 'Read the page.', context: '', done_when: 'What it says.', effort: 'standard', timezone: 'UTC', started_at: Date.now() }, dueAt: Date.now(), deadlineAt: Date.now() + 3_600_000 });
-          await worker(owner, book.startAttempt(job.id)!);
-        })();
-        await vi.waitFor(() => expect(seen.state.trace.filter(step => step === 'browse_open').length).toBeGreaterThan(seen.state.trace.filter(step => step === 'browse_done').length), { timeout: 15_000, interval: 5 });
-        second.push(await timed(owner, name, `next-${mode}-${i}-0001`, `What time is it? (next ${i})`));
-        await first;
-        if (mode === '0') await completed(owner, name, `slow-${mode}-${i}-0001`);
-        seen.state.browseMs = 150;
-      }
-      report[`second_message_async_${mode}`] = { p50: percentile(second, 0.5), p95: percentile(second, 0.95), n: second.length };
-    });
-  }
-  console.warn(JSON.stringify({ hop: 'ttfr_eval', scale: '1:100 (model 6 s -> 60 ms, page 15 s -> 150 ms; the held page 600 ms)', report }));
-  // The median of the asks that need a page: one stalled ask can't move it, while a page held inline costs a whole page's time.
-  expect(report.page_asks_async_1!.p50).toBeLessThan(report.page_asks_async_0!.p50);
-  expect(report.second_message_async_1!.p50).toBeLessThan(report.second_message_async_0!.p50);
-}, 120_000);
 
 // With a browser registration selected, every model call of the owner's turns goes through the browser host's gateway, which
 // checks the call's run against the one the host serves. A task's browser step on the browser lane is not the owner's run,
@@ -323,10 +280,10 @@ it('cancel_task in an owner turn while a reading task\'s page loads fences the t
   });
 }, 60_000);
 
-// With both switches off, as the owner's turns run today: a task title the model wrote with a quoted reading is refused, so
+// A task title the model wrote with a quoted reading is refused, so
 // it is neither stored with a job nor named in the reply's receipt line or the transcript.
 it('a start_task title quoting a health reading is refused: no job, and the reply and its receipt do not carry it', async () => {
-  await withOwner({ WALDO_ASYNC_TOOLS: '0', WALDO_LIGHT_CHAT: '0' }, async (owner, state, name) => {
+  await withOwner({ WALDO_ASYNC_TOOLS: '1', WALDO_LIGHT_CHAT: '0' }, async (owner, state, name) => {
     await send(owner, name, 'hrv-a-0001', 'Why did my HRV drop this week?');
     await completed(owner, name, 'hrv-a-0001');
     expect(jobs(state.storage.sql)).toEqual([]);

@@ -1,4 +1,4 @@
-// ONE_LOOP: the owner's own skills, loadable how-tos written in words (how this owner likes travel booked, how Waldo should
+// The owner's own skills, loadable how-tos written in words (how this owner likes travel booked, how Waldo should
 // read their training week). Beside the reviewed catalogue, never in place of it. Waldo writes a new version as it learns;
 // the owner can read and edit every one, and an owner's edit locks the skill against Waldo, whose later edits wait as a
 // proposal the owner accepts or drops. Every version is kept.

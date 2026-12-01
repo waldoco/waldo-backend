@@ -28,7 +28,7 @@ it('a paused job runs again when its pause ends, and the alarm then waits for it
   const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   const inObject = <T>(work: (state: DurableObjectState) => T | Promise<T>) => runInDurableObject(stub, async (_instance, state) => work(state));
   const row = () => inObject(state => state.storage.sql
-    .exec<{ status: string; attempts: number; until: number | null }>('SELECT status, attempts, quarantined_until AS until FROM schedule WHERE id = ?', id).one());
+    .exec<{ status: string; attempts: number; until: number | null; due: number }>('SELECT status, attempts, quarantined_until AS until, due_at AS due FROM schedule WHERE id = ?', id).one());
   // Moves the clock to the wake the runtime armed and runs that alarm.
   const pass = async () => {
     const due = await inObject(state => state.storage.getAlarm());
@@ -54,11 +54,15 @@ it('a paused job runs again when its pause ends, and the alarm then waits for it
   expect(sent).toEqual([]);
   await pass();
   expect(sent).toHaveLength(1);
-  expect(await inObject(state => state.storage.getAlarm())).toBe(paused.until);
+  // The loop's own baseline runs wake the object in between; the paused job is not tried again before the pause ends.
+  while (await inObject(state => state.storage.getAlarm()) !== paused.until) {
+    await pass();
+    expect(Date.now()).toBeLessThanOrEqual(paused.until!);
+    expect(await row()).toMatchObject({ status: 'quarantined', attempts: 3 });
+  }
   await pass();
   expect(Date.now()).toBe(paused.until);
-  // That pass re-armed the job and ran it; its failed run waits 30 s for the retry, with no wake before it.
-  expect(await row()).toMatchObject({ status: 'armed', attempts: 1 });
-  expect(await inObject(state => state.storage.getAlarm())).toBe(paused.until! + 30_000);
+  // That pass re-armed the job and ran it; its failed run waits 30 s for the retry, with no wake of the job before it.
+  expect(await row()).toMatchObject({ status: 'armed', attempts: 1, due: paused.until! + 30_000 });
   await inObject(state => state.storage.deleteAlarm());
 }, 30_000);

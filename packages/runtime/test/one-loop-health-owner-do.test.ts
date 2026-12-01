@@ -12,7 +12,7 @@ import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
-// Under the one loop a health change is a fact for the loop's next run, never a run of the health trigger: a zone change
+// A health change is a fact for the loop's next run, never a run of the health trigger: a zone change
 // arms no trigger row and lands as a health_changed fact while the owner lets Waldo use their health, and a trigger row an
 // older release left is drained when due.
 const { OwnerDO } = await import('../src/channels/owner-do');
@@ -37,33 +37,28 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const inOwner = <T>(name: string, oneLoop: boolean, work: (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, scheduler: Scheduler) => Promise<T>) =>
+const inOwner = <T>(name: string, work: (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, scheduler: Scheduler) => Promise<T>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
     state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
     state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
-    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...(oneLoop ? { ONE_LOOP: '1' } : {}) });
+    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
     try { return await work(owner, state, new Scheduler(state.storage.sql, state.storage, productionDeps())); } finally { await state.storage.deleteAlarm(); }
   });
 const runtime = (owner: InstanceType<typeof OwnerDO>) => (owner as unknown as { setup(channel: string): { ready: Promise<void>; healthChanged(day: string): Promise<void> } }).setup('app');
 
-describe('a health change under the one loop', () => {
-  it('arms no health-trigger run; without the switch the old path still arms it', async () => {
-    await inOwner('health-loop-on', true, async (owner, _state, scheduler) => {
+describe('a health change', () => {
+  it('arms no health-trigger run', async () => {
+    await inOwner('health-loop-on', async (owner, _state, scheduler) => {
       await runtime(owner).ready;
       await runtime(owner).healthChanged(DAY);
       expect(scheduler.lookup(HEALTH_TRIGGER_ID).state).toBe('absent');
-    });
-    await inOwner('health-loop-off', false, async (owner, _state, scheduler) => {
-      await runtime(owner).ready;
-      await runtime(owner).healthChanged(DAY);
-      expect(scheduler.lookup(HEALTH_TRIGGER_ID).state).not.toBe('absent');
     });
   });
 
   it('lands as one health_changed fact while health model use is on, and as nothing while it is off or never asked', async () => {
     const facts = (state: DurableObjectState) => state.storage.sql.exec<{ dedupe_key: string; body: string }>("SELECT dedupe_key, body FROM inbox_facts WHERE dedupe_key LIKE 'health_changed:%'").toArray();
-    await inOwner('health-fact-on', true, async (owner, state) => {
+    await inOwner('health-fact-on', async (owner, state) => {
       setHealthModelUse(state.storage.kv, true);
       await runtime(owner).ready;
       await runtime(owner).healthChanged(DAY);
@@ -71,7 +66,7 @@ describe('a health change under the one loop', () => {
       expect(facts(state)).toEqual([{ dedupe_key: inboxDedupeKey.healthChanged(DAY, ['zone_change']), body: JSON.stringify({ kind: 'health_changed', day: DAY, reasons: ['zone_change'] }) }]);
     });
     for (const [name, consent] of [['health-fact-off', false], ['health-fact-unasked', null]] as const) {
-      await inOwner(name, true, async (owner, state) => {
+      await inOwner(name, async (owner, state) => {
         if (consent !== null) setHealthModelUse(state.storage.kv, consent);
         await runtime(owner).ready;
         await runtime(owner).healthChanged(DAY);
@@ -81,7 +76,7 @@ describe('a health change under the one loop', () => {
   });
 
   it('drains a health-trigger row an older release left, when it comes due', async () => {
-    await inOwner('health-loop-drain', true, async (owner, state, scheduler) => {
+    await inOwner('health-loop-drain', async (owner, state, scheduler) => {
       await scheduler.schedule({ id: HEALTH_TRIGGER_ID, kind: 'patrol', occurrenceAt: NOW - 60_000, dueAt: NOW - 60_000, payloadRefs: { id: HEALTH_TRIGGER_ID } });
       await state.storage.deleteAlarm();
       await owner.alarm();

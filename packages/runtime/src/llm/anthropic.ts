@@ -264,7 +264,7 @@ export function systemPrompt(system: string, cached: boolean): Anthropic.Message
   const files = filesAt(system);
   if (files > 0) return withMemoryFiles(system, files);
   const ownerAt = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`);
-  // ONE_LOOP: one system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
+  // One system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
   // read through the rolling message breakpoints.
   if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: HOUR }, { type: 'text', text: system.slice(ownerAt) }];
   const split = system.endsWith(OWNER_SKILL_SAFEGUARDS) ? system.indexOf(`\n\n${OWNER_SKILL_PROCEDURES_LEAD}`) : -1;

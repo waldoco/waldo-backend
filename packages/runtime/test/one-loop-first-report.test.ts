@@ -18,7 +18,7 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T); 
 afterEach(() => { vi.useRealTimers(); });
 const world = (name: string, run: (w: { owner: { firstReportAfter(at: number): void }; state: DurableObjectState; report: () => readonly string[] | null }) => void) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_i, state) => {
-    const owner = new OwnerDO(state, { ...env, ONE_LOOP: '1' } as never) as unknown as { firstReportAfter(at: number): void };
+    const owner = new OwnerDO(state, { ...env } as never) as unknown as { firstReportAfter(at: number): void };
     const claims = claimStore(state.storage.sql);
     claims.add({ kind: 'fact', text: 'Works at Acme', source: 'inferred', evidence: 'signature' }, new Date(T).toISOString());
     run({ owner, state, report: () => firstReport(state.storage.sql).read(claims.claims(), T)?.entries.map(item => item.entry.claim) ?? null });

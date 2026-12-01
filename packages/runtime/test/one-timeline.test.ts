@@ -19,6 +19,10 @@ import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 import { TIMELINE_CARRIED_KEY } from '../src/conversation/one-timeline';
 import { TelegramOwnerInbox } from '../src/channels/telegram-owner-inbox';
 import { persistInboxWake } from '../src/scheduler/alarm-slot';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 const REPLY = 'Noted.';
 const REMINDED = 'Time to call Sam about the venue.';

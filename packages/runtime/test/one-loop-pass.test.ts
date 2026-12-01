@@ -505,14 +505,6 @@ describe('loop breaker', () => {
   });
 });
 
-describe('ONE_LOOP switches', () => {
-  it('brings the second-message, async-task and task-pickup switches on with it, and only with it', async () => {
-    const { withSwitches } = await import('../src/switches');
-    expect(withSwitches({ ONE_LOOP: '1', WALDO_ASYNC_TOOLS: '0' })).toMatchObject({ WALDO_SECOND_MESSAGE: '1', WALDO_ASYNC_TOOLS: '1', WALDO_TASK_PICKUP: '1' });
-    expect(withSwitches({ WALDO_SWITCHES: '{"ONE_LOOP":"1"}' })).toMatchObject({ WALDO_TASK_PICKUP: '1' });
-    expect(withSwitches({ WALDO_ASYNC_TOOLS: '0' })).toEqual({ WALDO_ASYNC_TOOLS: '0' });
-  });
-});
 
 describe('merge window', () => {
   it('a burst of facts makes one wake', async () => {

@@ -23,8 +23,10 @@ const OWNER_SAYS = 'Morning, Waldo.';
 const EMAIL = { to: ['sam@example.test'], subject: 'Weekly numbers', body_markdown: 'Hi Sam, the weekly numbers are attached below.' };
 // The owner asks in chat. The model's first send_email passes to as a bare string, which the argument check refuses; it then
 // passes a list, and replies with only what the card cannot say.
-const OWNER_ASKS = 'Email Sam the weekly numbers.';
-const OWNER_REPLY = 'I used Sam at sam@example.test, the only Sam in your contacts.';
+// The recipient is bound to the owner's own words: the address is in the ask, since a bare name the fixture's contacts cannot
+// resolve is refused back to the model with no card.
+const OWNER_ASKS = 'Email Sam at sam@example.test the weekly numbers.';
+const OWNER_REPLY = 'I used sam@example.test, the address you gave.';
 // The order's turn proposes the email, then reports; the owner's own turns answer 'Noted.'. Each tool result the order's turn
 // got back is kept, so a test can read what the proposing tool told the model.
 const model = vi.hoisted(() => ({ orders: 0, toolResults: [] as string[] }));
