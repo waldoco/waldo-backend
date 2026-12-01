@@ -7,7 +7,7 @@ import type { z } from 'zod';
 import type { RunEffectScope } from '../../channels/run-effect-scope';
 import { callWhy, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
 import { proposalStatus } from '../../channels/approval-status';
-import { actsOnOutside } from '../run-authority';
+import { actsOnOutside, APPROVED_REPLAY_RUN } from '../run-authority';
 import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused, waldoRunReachesOut } from '../../hooks/registry';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';
 import { TOOL_RECORDS } from '../records';
@@ -169,7 +169,7 @@ export const approvalReplayContext = (input: Readonly<{
   const canaryTokens = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
   return {
     authenticatedUserId: input.authenticatedUserId, trigger: 'user_message', canaryTokens, sourceTaint: null, toolArgSourceTaint: 'external',
-    hasApproval: input.hasApproval, sanitise: input.sanitise,
+    hasApproval: input.hasApproval, sanitise: input.sanitise, runTools: APPROVED_REPLAY_RUN,
     ...(input.egressAllowlist === undefined ? {} : { egressAllowlist: input.egressAllowlist }),
     session: buildSessionState({ trigger: 'user_message', canary_tokens: canaryTokens, started_at: Date.now() }),
   };

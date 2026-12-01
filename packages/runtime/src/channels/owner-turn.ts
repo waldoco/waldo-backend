@@ -46,7 +46,8 @@ import { modelCost, usageAnomalous } from '../llm/pricing';
 import { InMemoryCircuitBreaker, ModelUnavailableError, modelDownReason, observedBreaker, RuntimeLLMProvider, TurnSanitiseMemo, type LLMGatewayAdapter, type RouteSpendState } from '../llm/provider';
 import { messagingSystemPrompt, ownerClockLine, unconnectedLine, VOICE_VERSION } from '../prompt/messaging-behavior';
 import { assembleTurnPrompt, fenced, TURN_CONTEXT_HEADER, type TurnPrompt } from '../prompt/turn-prompt';
-import { brainTools, offeredPlacement, TOOL_RECORDS, toolActivity, toolsWhere } from '../tools/records';
+import { brainTools, offeredPlacement, TOOL_RECORDS, toolActivity } from '../tools/records';
+import { ownerRunFacts } from '../tools/run-authority';
 import { FIND_TOOLS, harnessToolLoader, META_TOOLS, toolOfCall } from '../tools/loader';
 import { eligibleHandlers } from '../tools/eligibility';
 import { fitPromptToBudget } from '../prompt/fit-prompt';
@@ -67,7 +68,7 @@ import type { DispatchToolOptions, ToolDispatcherContext } from '../tools/dispat
 import type { LLMAttachment } from '@waldo/contracts';
 import { STOPPED_REPLY, turnControl } from './turn-control';
 import type { SecondMessageRound } from './second-message';
-import { LIGHT_ESCALATE, LIGHT_ROLE_MAX_TOKENS, OWNER_TURN_LONG_TOOLS, type LightChatRoles } from './async-tools';
+import { LIGHT_ESCALATE, LIGHT_ROLE_MAX_TOKENS, type LightChatRoles } from './async-tools';
 import type { RunBook } from './background-runs';
 import { toolOutputLedger } from '../conversation/tool-output-ledger';
 import { replyGate, withReplyStream } from '../conversation/reply-gate';
@@ -108,8 +109,6 @@ const changesSomething = (tool: string): boolean => {
   return !ownCard && tool !== 'propose_action' && (record.claim !== null || (PRIVILEGED_ACTION_TOOLS as readonly string[]).includes(tool));
 };
 export const ownerToolApproval = ({ tool }: { tool: string }): boolean => !EXTERNAL_REACH_TOOLS.has(tool);
-export const OWNER_TURN_ONLY_TOOLS: ReadonlySet<string> = toolsWhere((record) => record.ownerTurnOnly);
-const WORKSPACE_TOOLS: ReadonlySet<string> = toolsWhere((record) => record.brain === 'workspace');
 
 // Session canaries are per-runtime tripwires: random 16-hex tokens derived when the owner
 // runtime (DO session) boots, checked by the scribe against every fragment bound for the
@@ -645,14 +644,16 @@ export const createOwnerResponder = (
       // tool would sit in the function list, so a run keeps its list; a lean run is offered the shared menu and may call all of it.
       const eligibilityStarted = Date.now();
       const ranTools: string[] = [];
-      const fullReach = harnessLoader && backgroundToolNames !== undefined && backgroundToolNames.length > 0;
-      const offered: readonly string[] | undefined = fullReach ? undefined : leanRun ? SCHEDULED_MENU : backgroundToolNames;
+      // One catalogue (ADR-0089): with the loader every run is offered every tool, and a job's names only shape its direct
+      // tools and lean view. The loader's off path is the rollback, and there a job keeps its list so the function list fits.
+      const offered: readonly string[] | undefined = harnessLoader ? undefined : leanRun ? SCHEDULED_MENU : backgroundToolNames;
       // A run that holds any tool can get a result too long to show, which points at read_tool_output, so it holds that too.
       const pointsBack = offered === undefined || offered.length > 0;
-      // The owner's workspace opens only inside a live owner run's scope (owner-do openWorkspace), so a run that holds every tool
-      // without one (the owner's reminder) is not offered workspace tools it could never run.
-      const workspaceShut = offered === undefined && !ownerTurnActive && activeOwnerTurn === undefined && privateRunScope === undefined;
-      const { handlers: admittedHandlers, report: eligibility } = await eligibleHandlers(handlers.filter(handler => (offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || (handler.name === 'read_tool_output' && pointsBack)) && (handler.name !== END_RUN_TOOL || !ownerTurnActive) && (!OWNER_TURN_ONLY_TOOLS.has(handler.name) || activeOwnerTurn !== undefined) && !(workspaceShut && WORKSPACE_TOOLS.has(handler.name)) && !(asyncTools() && OWNER_TURN_LONG_TOOLS.has(handler.name)) && (!['remember', 'forget_memory'].includes(handler.name) || (activeOwnerTurn ? activeOwnerTurn.memoryWrites !== false : handler.name === 'remember' && !ownerTurnActive && backgroundToolNames !== undefined) && !probeGuard?.suppressMemory)));
+      // What only some runs may do (the owner's word, the workspace, memory writes, end_run outside chat, long tools as tasks) is
+      // refused per call at dispatch from these facts (run-authority runToolRefusal), never by leaving a tool out.
+      const runTools = ownerRunFacts({ ownerTurn: activeOwnerTurn !== undefined, chat: ownerTurnActive, ownerMemoryWrites: activeOwnerTurn?.memoryWrites, jobRun: backgroundToolNames !== undefined,
+        runScope: privateRunScope !== undefined, asyncTools: asyncTools(), probeSuppressesMemory: probeGuard?.suppressMemory === true });
+      const { handlers: admittedHandlers, report: eligibility } = await eligibleHandlers(handlers.filter(handler => offered === undefined || offered.includes(handler.name) || handler.name === 'skills_load' || handler.name === END_RUN_TOOL || (handler.name === 'read_tool_output' && pointsBack)));
       await assertCurrent();
       const turnDirect: ReadonlySet<string> = new Set([...backgroundDirect, ...(privateOwner?.promotedTools?.() ?? [])]);
       if (eligibility.not_connected + eligibility.not_configured + eligibility.check_failed > 0) log({ trace, hop: 'tool_eligibility', ms: Date.now() - eligibilityStarted, ok: true, detail: `not_connected=${eligibility.not_connected} not_configured=${eligibility.not_configured} check_failed=${eligibility.check_failed}` });
@@ -754,7 +755,7 @@ export const createOwnerResponder = (
           budget: turnBudget,
           // The child starts with whatever outside text the parent has read by now, so its reads write nothing on that text's say,
           // and a child whose task was written after the owner's readings were shown fences its egress once it is tainted.
-          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), ...(turnLoopCtx?.healthShown ? { healthShown: true } : {}), runOrigin: runOrigin(), turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
+          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), ...(turnLoopCtx?.healthShown ? { healthShown: true } : {}), runOrigin: runOrigin(), turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), runTools: { ...runTools, chat: false, memoryWrites: false }, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
           controlRound: consumeRound,
           complete: async (content, tools, turns) => {
             await assertCurrent();
@@ -784,7 +785,7 @@ export const createOwnerResponder = (
       let turnSuffix: FrozenSuffix | undefined;
       // The turn's reads, kept only while a proposing tool can take steps behind its card.
       const turnReads: TrailRead[] | undefined = turnHandlers.some(handler => handler.takes_why) ? [] : undefined;
-      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
+      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), runTools, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
       turnLoopCtx = loopCtx;
       let contextHealthCheck: Readonly<{ key: string; holds: Promise<boolean> }> | undefined;
       // The dosing fence on the streamed and final reply (dosing-fence.ts): a first dosed reply goes back with the reason, a second
@@ -801,8 +802,6 @@ export const createOwnerResponder = (
         showHandlerErrors: true,
         // The menu leads the provider's cache prefix, so the owner's turn offers the same one every round, with or without tool search.
         stableMenu: true,
-        // A run no owner message started sends nothing out once it has read outside content (health-fence.ts).
-        ...(activeOwnerTurn === undefined ? { outsideEgressFence: true } : {}),
         ...(access.thinkingReplay ? { keepMenuToClose: true, onCloseCalls: (calls: number) => log({ trace, hop: 'close_calls_not_run', ms: 0, ok: false, detail: `calls=${calls}` }) } : {}),
         ...(harnessLoader ? { loader: (tools: readonly LLMTool[]) => harnessToolLoader(tools, turnDirect) } : {}),
         ...(access.contextCaps ? { clearToLatest: { atChars: access.contextCaps.clearAtChars, keep: access.contextCaps.keepLatest } } : {}),

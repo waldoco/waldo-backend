@@ -32,7 +32,7 @@ describe('show_health_chart', () => {
     const kept = book.take('turn-1');
     expect(kept).toEqual([STORED]);
     for (const night of NIGHTS) expect(JSON.stringify(kept)).not.toContain(String(night.value));
-    expect(TOOL_RECORDS.show_health_chart).toMatchObject({ claim: null, ownerTurnOnly: true });
+    expect(TOOL_RECORDS.show_health_chart).toMatchObject({ claim: null });
   });
 
   it('shares show_chart\'s limit per reply, and runs only in the owner\'s own chat turn', async () => {

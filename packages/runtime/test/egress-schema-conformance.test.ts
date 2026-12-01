@@ -4,6 +4,7 @@ import { buildSessionState, browseActArgsSchema, type BrowseActArgs, type ToolHa
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
 import { sanitise } from '../src/scribe/sanitiser';
 import { TOOL_ARG_SCHEMAS } from '../src/hooks/registry';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -114,7 +115,7 @@ describe('egress URL schema conformance', () => {
       authenticatedUserId: 'synthetic-owner', trigger: 'user_message',
       session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1700000000000 }),
       now: () => 1700000000000, rateLimitCheck: () => true, hasApproval: () => true,
-      sourceTaint: null, toolArgSourceTaint: null, sanitise, egressAllowlist: allowlist,
+      sourceTaint: null, toolArgSourceTaint: null, sanitise, egressAllowlist: allowlist, runTools: OWNER_CHAT_RUN,
     }, { handlers: [handler] });
     for (const url of ['http://127.0.0.1/', 'http://169.254.169.254/', 'https://offsite.example.net/form']) {
       expect(await invoke(url)).toMatchObject({ ok: false, code: 'forbidden' });

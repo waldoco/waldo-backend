@@ -11,7 +11,6 @@ import { forgetBarrier, resultOrigin } from '../src/context-composer/forget-barr
 import { approvalDesk, ledgerSummary } from '../src/channels/approvals';
 import { MAX_RUN_ROWS, runBook } from '../src/channels/background-runs';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
-import { OWNER_TURN_ONLY_TOOLS } from '../src/channels/owner-turn';
 import { archiveMode, historyArchive, SCHEDULE_RUNS_ARCHIVE_AFTER_MS, searchHistory, sweepScheduleRuns, type ArchiveMode } from '../src/history/archive';
 import { Scheduler, type ScheduleExecutors } from '../src/scheduler/multiplexer';
 import { sanitise } from '../src/scribe/sanitiser';
@@ -307,7 +306,6 @@ describe('search_history', () => {
   it('is a read every brain run is offered; the session ACL still refuses it outside a user_message session', async () => {
     const handler = searchHistoryHandler({ exec: () => { throw new Error('not reached'); } } as never, () => null);
     expect(handler.trigger_allowlist).toEqual(['user_message']);
-    expect(OWNER_TURN_ONLY_TOOLS.has('search_history')).toBe(false);
     const context = { authenticatedUserId: 'owner', trigger: 'brief' as const, turnId: 'turn-1', session: buildSessionState({ trigger: 'brief', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }), hasApproval: () => false, sourceTaint: null, toolArgSourceTaint: null, sanitise };
     const result = await dispatchTool({ id: 'c1', name: 'search_history', args: {} }, context as never, { handlers: [handler as never] });
     expect(result).toMatchObject({ ok: false, code: 'forbidden' });

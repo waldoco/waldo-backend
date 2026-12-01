@@ -13,6 +13,7 @@ import { numericHealthInJsonText, numericHealthInValue, sanitise } from '../scri
 import { TASK_LEASE_MS, type TaskBrief, type TaskTicket } from './jobs';
 import { FINISH_TASK, unreplayable } from './profiles';
 import { NUDGE_LINES, type NudgeCode } from './watchdog';
+import { TASK_STEP_RUN } from '../tools/run-authority';
 
 // One attempt of a task, as a worker runs it. The worker holds no handler, owner credential or memory, only the model
 // provider access its own calls need: the brain sends the tool definitions of the job's profile when the worker claims its
@@ -182,7 +183,7 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
   try {
     const text = await runToolLoop({
       handlers: [],
-      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
+      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
       maxSteps: rounds,
       budget: { remaining: rounds, deadline: claim.deadlineAt },
       // A resumed step whose effect cannot be told apart from a crash is never offered to run again.

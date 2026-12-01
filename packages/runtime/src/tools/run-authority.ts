@@ -16,6 +16,21 @@ export const actsOnOutside = (ctx: Readonly<{ toolArgSourceTaint?: unknown; runO
 // suppressMemory). workspaceOpen: a live owner run scope holds the workspace. longToTask: long tools run as background tasks
 // here. A capture probe's other confinement is not a fact here: its handler set stays stripped of PROBE_STRIPPED_TOOLS.
 export type RunToolFacts = Readonly<{ ownerTurn: boolean; chat: boolean; memoryWrites: boolean; workspaceOpen: boolean; longToTask: boolean }>;
+// The facts of a run that stated none: no owner, no chat, no memory writes, no workspace, long tools only as tasks.
+export const STRICTEST_RUN: RunToolFacts = Object.freeze({ ownerTurn: false, chat: false, memoryWrites: false, workspaceOpen: false, longToTask: true });
+// A task worker's step, run by the brain for the worker: no owner, no chat, no memory (workers hold none), inside its job's
+// run scope, and itself the background task.
+export const TASK_STEP_RUN: RunToolFacts = Object.freeze({ ownerTurn: false, chat: false, memoryWrites: false, workspaceOpen: true, longToTask: false });
+// An approved card's replay: the owner's tap on that exact call is their word, and it runs under the replay job's own scope.
+export const APPROVED_REPLAY_RUN: RunToolFacts = Object.freeze({ ownerTurn: true, chat: false, memoryWrites: true, workspaceOpen: true, longToTask: false });
+// What a run the owner's turn or Waldo started is, from what the responder knows of it.
+export const ownerRunFacts = (run: Readonly<{ ownerTurn: boolean; chat: boolean; ownerMemoryWrites?: boolean; jobRun: boolean; runScope: boolean; asyncTools: boolean; probeSuppressesMemory: boolean }>): RunToolFacts => ({
+  ownerTurn: run.ownerTurn,
+  chat: run.chat,
+  memoryWrites: !run.probeSuppressesMemory && (run.ownerTurn ? run.ownerMemoryWrites !== false : !run.chat && run.jobRun),
+  workspaceOpen: run.chat || run.ownerTurn || run.runScope,
+  longToTask: run.asyncTools,
+});
 const OWNER_WORD = toolsWhere((record) => record.ownerWord === true);
 const WORKSPACE = toolsWhere((record) => record.brain === 'workspace');
 const LONG = toolsWhere((record) => record.long);

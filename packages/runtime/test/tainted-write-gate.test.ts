@@ -12,6 +12,7 @@ import { sanitise } from '../src/scribe/sanitiser';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
 import { proposeActionHandler, replayHost, taintedActionReplay } from '../src/tools/live/propose-action';
 import { TOOL_RECORDS, type ToolRecord } from '../src/tools/records';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // The owner's ruling: in a turn that has read outside text, every tool that changes something sends its change to the
 // owner's card instead of running. "Changes something" is the tool record's claim, so the set is derived, never listed.
@@ -20,7 +21,7 @@ const allowlist = (tool: ToolName): TriggerType[] => (Object.keys(TOOL_PERMISSIO
 const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherContext => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null,
   sanitise, hasApproval: () => true, turnId: 'turn-1', toolCallId: 'call-1', egressAllowlist: ['example.com'],
-  session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }),
+  session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }), runTools: OWNER_CHAT_RUN,
   ...over,
 });
 const tainted = (over: Partial<ToolDispatcherContext> = {}) => context({ toolArgSourceTaint: 'external', ...over });
@@ -214,7 +215,7 @@ describe('a tainted turn sends every write to the owner card', () => {
   });
 
   it('a new write tool is carded by default: a record with a claim and no exemption needs the owner', async () => {
-    const write: ToolRecord = { brain: 'actions', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: 'thing_booked', replay: { replay: 'non_replayable_uncertain', basis: 'hypothetical' } };
+    const write: ToolRecord = { brain: 'actions', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'thing_booked', replay: { replay: 'non_replayable_uncertain', basis: 'hypothetical' } };
     expect(await recordNeedsOwnerCard('execute_action', write, {}, {})).toBe(true);
     expect(await recordNeedsOwnerCard('execute_action', { ...write, claim: null }, {}, {})).toBe(false);
     expect(await recordNeedsOwnerCard('execute_action', { ...write, tainted: { exempt: 'draft', reason: 'hypothetical' } }, {}, {})).toBe(false);

@@ -12,6 +12,7 @@ import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory
 import { claimHeldAs, appClaimActions } from '../src/channels/dashboard-memory-actions';
 import { TOOL_RECORDS } from '../src/tools/records';
 import { OPEN_PUBLIC } from '../src/hooks/egress-policy';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // Synthetic exports in each assistant's shape. The assistant's replies carry words the owner never said, an instruction and a
 // reading, so a test fails if any of them reaches the model or memory through the import.
@@ -61,7 +62,7 @@ const setup = async (storage: DurableObjectStorage) => {
   ];
   const runScope = { runId: `run-${sequence}`, attempt: 'a1', deadline: Date.now() + 60_000, signal: new AbortController().signal, admit: () => {}, commit: <T>(work: () => T) => storage.transactionSync(work) };
   const context = (ownerSaid: string): MemoryToolContext => ({
-    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope,
+    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope, runTools: OWNER_CHAT_RUN,
     session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
     memoryTurn: { ownerId: OWNER, conversationRef: 'app:main', current: { message_ref: 'm1', text: ownerSaid }, recent: [] },
   });
@@ -194,7 +195,6 @@ describe('importing memories from the export', () => {
 
   it('runs in a turn that read outside text without a card, because it never writes the owner\'s word', () => {
     expect(TOOL_RECORDS.import_memories.tainted).toMatchObject({ exempt: 'honest_origin' });
-    expect(TOOL_RECORDS.import_memories.ownerTurnOnly).toBe(true);
     expect(TOOL_RECORDS.read_import).toMatchObject({ claim: null, scope: 'deny' });
   });
 

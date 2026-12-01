@@ -5,7 +5,7 @@ import { runToolLoop, type ToolLoopEvent } from '../src/conversation/tool-loop';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { FIND_TOOLS, USE_TOOL, harnessToolLoader } from '../src/tools/loader';
-import { toolsWhere } from '../src/tools/records';
+import { TOOL_RECORDS, toolsWhere } from '../src/tools/records';
 import type { RunToolFacts } from '../src/tools/run-authority';
 
 // A run Waldo starts (a loop run, onboarding's first run) is shown the one catalogue. Every tool that only the owner's own
@@ -76,7 +76,7 @@ const parsed = (event: ToolLoopEvent) => JSON.parse(event.output.split('\n[')[0]
 describe('one catalogue: a run Waldo starts reaches what only the owner\'s turn held', () => {
   it('names the 23 formerly owner-only tools and the 10 taken only from the owner\'s word', () => {
     expect(FORMERLY_OWNER_TURN_ONLY).toHaveLength(23);
-    expect([...toolsWhere((record) => record.ownerTurnOnly)].sort()).toEqual(FORMERLY_OWNER_TURN_ONLY.filter((tool) => tool !== 'search_history'));
+    expect(Object.values(TOOL_RECORDS).filter((record) => 'ownerTurnOnly' in record)).toEqual([]);
     expect(OWNER_WORD).toEqual(['approve_shown', 'log_medication', 'propose_standing_grant', 'revoke_standing_grant', 'set_proactivity', 'set_schedule_preference', 'set_sleep_need',
       'set_standing_order', 'stop_medication', 'track_medication']);
     expect(Object.keys(ARGS).sort()).toEqual(FORMERLY_OWNER_TURN_ONLY);

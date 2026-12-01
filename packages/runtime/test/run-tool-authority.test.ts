@@ -7,11 +7,15 @@ import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { USE_TOOL, harnessToolLoader } from '../src/tools/loader';
 import { OWNER_TURN_LONG_TOOLS } from '../src/channels/async-tools';
 import { toolsWhere } from '../src/tools/records';
-import { runToolRefusal, type RunToolFacts } from '../src/tools/run-authority';
+import { STRICTEST_RUN, runToolRefusal, type RunToolFacts } from '../src/tools/run-authority';
 
 // Each row is a tool some runs may not use. Every run is shown the same catalogue, so the call itself is refused for what the
 // run is: by a direct call and through use_tool alike, before the tool runs.
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
+// The tools only the owner's own turn held before one catalogue.
+const FORMERLY_OWNER_TURN_ONLY: readonly ToolName[] = ['approve_shown', 'attach_file', 'connect_app', 'import_memories', 'list_medications', 'log_medication', 'owner_message_heard',
+  'pause_autonomy', 'propose_standing_grant', 'raise_approval', 'react_to_message', 'read_import', 'review_experiment', 'revoke_standing_grant',
+  'send_progress_note', 'set_experiment', 'set_quest', 'set_sleep_need', 'show_chart', 'show_health_chart', 'stop_medication', 'track_medication'];
 const OPEN: RunToolFacts = { ownerTurn: true, chat: false, memoryWrites: true, workspaceOpen: true, longToTask: false };
 const ARGS: Readonly<Partial<Record<ToolName, unknown>>> = {
   approve_shown: { approval_id: 'p1' },
@@ -87,12 +91,19 @@ describe('a tool every run is shown, refused per call by what the run is', () =>
     }
   });
 
-  it('changes nothing for a run whose host names no run facts', async () => {
-    for (const tool of new Set(ROWS.map((row) => row.tool))) {
-      const result = parsed(await once(tool, direct(tool)));
-      expect(ran, tool).toEqual([tool]);
-      expect(REFUSALS.has(String(result.error_code)), tool).toBe(false);
+  // A host that forgets to name its run's facts must not open every tool: it is checked as the strictest run.
+  it('checks a run whose host names no run facts as the strictest run, directly and through use_tool', async () => {
+    // end_run is refused only inside the owner's chat, and a run that names no facts is not one.
+    for (const tool of new Set(ROWS.map((row) => row.tool).filter((tool) => tool !== 'end_run'))) {
+      const expected = runToolRefusal(tool, STRICTEST_RUN);
+      expect(expected, tool).not.toBeNull();
+      for (const call of [direct(tool), routed(tool)]) {
+        const result = parsed(await once(tool, call));
+        expect(ran, `${tool} ${call.name}`).toEqual([]);
+        expect(result, `${tool} ${call.name}`).toMatchObject({ ok: false, error_code: expected!.code });
+      }
     }
+    expect(runToolRefusal('read_notes', STRICTEST_RUN)).toBeNull();
   });
 });
 
@@ -127,7 +138,7 @@ describe('runToolRefusal', () => {
   // Every tool a run with no owner message could not reach before; all but the owner's-word tools are now its to call.
   it('refuses a Waldo run only the owner-word tools among those that were owner-turn only', () => {
     const waldo: RunToolFacts = { ...OPEN, ownerTurn: false };
-    const refused = [...toolsWhere((record) => record.ownerTurnOnly)].filter((tool) => runToolRefusal(tool, waldo) !== null).sort();
+    const refused = FORMERLY_OWNER_TURN_ONLY.filter((tool) => runToolRefusal(tool, waldo) !== null).sort();
     expect(refused).toEqual(['approve_shown', 'log_medication', 'propose_standing_grant', 'revoke_standing_grant', 'set_sleep_need', 'stop_medication', 'track_medication']);
     for (const tool of ['read_import', 'import_memories', 'search_history', 'set_quest', 'list_medications', 'raise_approval'] as const) expect(runToolRefusal(tool, waldo), tool).toBeNull();
   });
