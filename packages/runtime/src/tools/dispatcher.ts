@@ -1104,7 +1104,7 @@ const readTimedOut = (limitMs: number): ToolError => toolError(
   'transient',
   `The tool did not answer within ${Math.max(1, Math.round(limitMs / 1_000))} s, so this turn stopped waiting. It only reads, so nothing changed.`,
   undefined,
-  'Get the answer another way (another tool, a narrower request, what you already know); call it again only when no other route exists. Tell the owner what you could not read only when no route is left.',
+  'Call it again with a narrower request, or get the answer another way (another tool, what you already know). Tell the owner what you could not read when nothing worked.',
 );
 
 function failDispatch(
