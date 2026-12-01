@@ -35,6 +35,8 @@ export const ALARM_RETRY_DUE_KEY = 'owner_alarm_retry_due_v1';
 export const ALARM_FAILED_LANE_KEY = 'owner_alarm_failed_lane_v1';
 // When the next granted change of unknown outcome is due to be read back again (approvals.ts); the schedule lane settles it.
 export const GRANT_SETTLE_DUE_KEY = 'grant_settle_due_v1';
+// When the earliest held send is due to go (send-hold.ts); the schedule lane releases it.
+export const SEND_HOLD_DUE_KEY = 'send_hold_due_v1';
 
 // Every wake the owner object keeps, one persisted due key per lane. The arbiter arms the earliest of them, so a lane that
 // arms a wake writes its key first and no re-arm can drop it. guard-wake-due-keys fails on a due key written in the
@@ -43,7 +45,7 @@ export const WAKE_DUE_KEYS = [
   'imessage_owner_inbox_due_v1', 'imessage_final_outbox_due_v1', APP_INBOX_DUE_KEY, APP_UPLOADS_DUE_KEY,
   'telegram_final_outbox_due_v1', 'telegram_owner_inbox_due_v1', 'telegram_link_due_v1',
   'browser_owner_task_due_v1', 'common_browser_due_v1', 'common_browser_lease_due_v1', WHATSAPP_PENDING_DUE_KEY, WHATSAPP_INBOX_DUE_KEY,
-  'mac_results_due_v1', 'agent_mail_due_v1', 'agent_mail_rule_due_v1', TASK_JOBS_DUE_KEY, COMPACTION_DUE_KEY, ALARM_RETRY_DUE_KEY, GRANT_SETTLE_DUE_KEY,
+  'mac_results_due_v1', 'agent_mail_due_v1', 'agent_mail_rule_due_v1', TASK_JOBS_DUE_KEY, COMPACTION_DUE_KEY, ALARM_RETRY_DUE_KEY, GRANT_SETTLE_DUE_KEY, SEND_HOLD_DUE_KEY,
 ] as const;
 
 // The lanes of an owner alarm pass, each with the wakes of the work it runs; 'schedule' owns the schedule's next entry.
@@ -52,7 +54,7 @@ export const WAKE_DUE_KEYS = [
 export const ALARM_LANES = {
   inbox: ['telegram_owner_inbox_due_v1', 'telegram_link_due_v1'],
   transport: ['telegram_final_outbox_due_v1'],
-  schedule: [GRANT_SETTLE_DUE_KEY],
+  schedule: [GRANT_SETTLE_DUE_KEY, SEND_HOLD_DUE_KEY],
   browser: ['browser_owner_task_due_v1', 'common_browser_due_v1', 'common_browser_lease_due_v1'],
   app: [APP_INBOX_DUE_KEY, APP_UPLOADS_DUE_KEY],
   imessage: ['imessage_owner_inbox_due_v1', 'imessage_final_outbox_due_v1'],
@@ -122,6 +124,15 @@ export async function armTaskJobsWake(storage: DurableObjectStorage, due: number
 export async function armGrantSettleWake(storage: DurableObjectStorage, due: number): Promise<void> {
   const held = await storage.get<number | null>(GRANT_SETTLE_DUE_KEY);
   await storage.put(GRANT_SETTLE_DUE_KEY, held === undefined || held === null ? due : Math.min(held, due));
+  const existing = await storage.getAlarm();
+  await armAlarm(storage, Math.max(Date.now() + 250, existing === null ? due : Math.min(existing, due)));
+}
+
+// A held send's wake: the key moves earlier only, written before the first await so it commits with the held row; then
+// the alarm slot moves earlier only.
+export async function armSendHoldWake(storage: DurableObjectStorage, due: number): Promise<void> {
+  const held = storage.kv.get<number | null>(SEND_HOLD_DUE_KEY);
+  storage.kv.put(SEND_HOLD_DUE_KEY, typeof held === 'number' ? Math.min(held, due) : due);
   const existing = await storage.getAlarm();
   await armAlarm(storage, Math.max(Date.now() + 250, existing === null ? due : Math.min(existing, due)));
 }

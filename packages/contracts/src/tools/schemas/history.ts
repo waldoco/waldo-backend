@@ -9,7 +9,7 @@ export type HistoryKind = z.infer<typeof historyKindSchema>;
 export const SEARCH_HISTORY_LIMIT_MAX = 20;
 
 const searchHistoryFields = {
-  query: z.string().min(1).max(200).optional().describe('Words that must all appear in the summary, kind or status; omit to list everything.'),
+  query: z.string().min(1).max(200).optional().describe('Words to look for in the summary, kind or status. Any one matches; entries with more of them rank first, newest first among equals. Omit to list everything, newest first.'),
   kinds: z.array(historyKindSchema).min(1).max(HISTORY_KINDS.length).optional()
     .refine(kinds => kinds === undefined || new Set(kinds).size === kinds.length, { error: 'kinds repeat' })
     .describe('Only these kinds; omit for all four.'),
