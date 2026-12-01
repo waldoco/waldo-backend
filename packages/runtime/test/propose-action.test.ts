@@ -27,6 +27,7 @@ import { importRef } from '../src/memory/import-ref';
 import { jobBook, taskBrief } from '../src/tasks/jobs';
 import { taskToolHandlers } from '../src/tasks/tools';
 import { loopBook, loopHandlers } from '../src/channels/loops';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const allowlist = (tool: ToolName): TriggerType[] => (Object.keys(TOOL_PERMISSIONS) as TriggerType[]).filter((trigger) => TOOL_PERMISSIONS[trigger].includes(tool));
@@ -34,7 +35,7 @@ const tainted = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherConte
 const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherContext => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null,
   sanitise, hasApproval: () => true, turnId: 'turn-1',
-  session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }),
+  session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }), runTools: OWNER_CHAT_RUN,
   ...over,
 });
 // The owner's mail, read: an external-origin result that taints the rest of the turn.

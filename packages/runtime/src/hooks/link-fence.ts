@@ -14,6 +14,8 @@ export type LinkFenceContext = Readonly<{
   // A task worker's reach was settled when its job started, so the fence does not apply to its calls.
   taskWorker?: boolean;
   runOrigin?: unknown;
+  // WALDO_LINK_FENCE "0": the fence is off and every call goes on as the rest of the gate allows.
+  linkFenceOff?: boolean;
 }>;
 
 export const REACHES_OUT: ReadonlySet<ToolName> = new Set(['browse_page', 'browse_act', 'start_task', 'delegate_task']);
@@ -27,14 +29,14 @@ const linksOf = (tool: ToolName, args: unknown): readonly unknown[] => {
   return record.command.operation === 'goto' ? [record.command.url] : [];
 };
 export const unseenLink = (tool: ToolName, args: unknown, ctx: LinkFenceContext): boolean =>
-  ctx.taskWorker !== true && linksOf(tool, args).some((link) => !(typeof link === 'string' && ctx.inContext?.(link) === true));
+  ctx.linkFenceOff !== true && ctx.taskWorker !== true && linksOf(tool, args).some((link) => !(typeof link === 'string' && ctx.inContext?.(link) === true));
 export const webTask = (tool: ToolName, args: unknown): boolean => {
   if (tool !== 'start_task') return false;
   const profile = taskProfileSchema.safeParse(typeof args === 'object' && args !== null ? (args as { profile?: unknown }).profile : undefined);
   return !profile.success || holdsEgress(TASK_PROFILE_SPECS[profile.data].tools);
 };
 const reachesOut = (tool: ToolName, args: unknown, ctx: LinkFenceContext): boolean =>
-  ctx.taskWorker !== true && (tool === 'delegate_task' || webTask(tool, args) || unseenLink(tool, args, ctx));
+  ctx.linkFenceOff !== true && ctx.taskWorker !== true && (tool === 'delegate_task' || webTask(tool, args) || unseenLink(tool, args, ctx));
 
 // A call the fence stops in a run the taint gate already holds as over outside content. Where the host says no stranger's
 // words are in the run, it opens what it likes.

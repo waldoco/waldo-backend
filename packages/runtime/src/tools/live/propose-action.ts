@@ -8,7 +8,8 @@ import type { RunEffectScope } from '../../channels/run-effect-scope';
 import { callWhy, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
 import { proposalStatus } from '../../channels/approval-status';
 import { actsOnOutside, APPROVED_REPLAY_RUN } from '../run-authority';
-import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused, waldoRunReachesOut } from '../../hooks/registry';
+import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../../hooks/registry';
+import { strangerRunReachesOut } from '../../hooks/link-fence';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';
 import { TOOL_RECORDS } from '../records';
 
@@ -55,7 +56,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     // The card is the route for arguments that came from outside; a turn that read nothing from outside calls the tool.
     const tool = toolNameSchema.safeParse(args.tool);
     if (!tool.success) return { ok: false, error: `No tool is named ${args.tool}; propose one of the tools you were offered.`, code: 'invalid_args' };
-    if (!actsOnOutside(ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown }) && !waldoRunReachesOut(tool.data, args.args, ctx)) return { ok: false, error: 'Nothing in this turn came from an email, web page or other outside source, so no approval card is needed; call the tool directly.', code: 'rejected' };
+    if (!actsOnOutside(ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown }) && !strangerRunReachesOut(tool.data, args.args, ctx)) return { ok: false, error: 'Nothing in this turn came from an email, web page or other outside source, so no approval card is needed; call the tool directly.', code: 'rejected' };
     if (taintedCallRefused(tool.data, 'external')) return { ok: false, error: `${tool.data} is never put on a card. ${TAINT_REFUSED_CAUSE}`, code: 'rejected' };
     // The same law and loop read as the autonomy gate, so "call it directly" holds exactly when the direct call is admitted. A
     // call that only narrows runs directly where the turn holds its tool; a turn that does not (a job on outside text) may

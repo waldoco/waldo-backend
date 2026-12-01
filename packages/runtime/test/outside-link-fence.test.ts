@@ -136,6 +136,38 @@ describe('a run Waldo started, with nothing marked as outside, holds the same ru
   });
 });
 
+// The 1 Dec ruling: the link fence keys on whether a stranger's words are in the run, as the host says (strangerContentInRun),
+// and WALDO_LINK_FENCE "0" turns it off. Where the host does not say, it holds as above.
+describe('the run\'s provenance decides the link fence', () => {
+  const BUILT = { url: BUILT_LINK, instruction: 'Open' };
+  const WEB_TASK = { profile: 'web', title: 'Look up', goal: 'Look up the venue', context: 'none', done_when: 'found' };
+  for (const [path, call] of BOTH) {
+    it(`a run Waldo started with no stranger's words in it opens a link it built and starts a web task (${path})`, async () => {
+      const ctx = { ...waldoRun(), strangerContentInRun: () => false } as ToolDispatcherContext;
+      await turn([stub('browse_page')], [call('browse_page', BUILT)], ctx);
+      expect(ran).toEqual(['browse_page']);
+      await turn([stub('start_task')], [call('start_task', WEB_TASK)], ctx);
+      expect(ran).toEqual(['start_task']);
+    });
+    it(`the owner's turn with a stranger's words in it, though nothing it read this turn was marked, holds a built link (${path})`, async () => {
+      const events = await turn([stub('browse_page')], [call('browse_page', BUILT)], { ...ownerTurn(), strangerContentInRun: () => true } as ToolDispatcherContext);
+      expect(ran).toEqual([]);
+      expect(outcome(events[0]!)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    });
+    it(`the owner's turn that read outside text no stranger wrote opens a built link (${path})`, async () => {
+      await turn([stub('read_thread', MAIL, true), stub('browse_page')], [READ_MAIL, call('browse_page', BUILT, 'act')], { ...ownerTurn(), strangerContentInRun: () => false } as ToolDispatcherContext);
+      expect(ran).toEqual(['read_thread', 'browse_page']);
+    });
+    it(`with the fence switched off, a run Waldo started opens a link it built and starts a web task (${path})`, async () => {
+      const ctx = { ...waldoRun(), linkFenceOff: true } as ToolDispatcherContext;
+      await turn([stub('browse_page')], [call('browse_page', BUILT)], ctx);
+      expect(ran).toEqual(['browse_page']);
+      await turn([stub('start_task')], [call('start_task', WEB_TASK)], ctx);
+      expect(ran).toEqual(['start_task']);
+    });
+  }
+});
+
 describe('the egress fence holds on every run no owner message started, whether or not its host asked for it', () => {
   for (const [path, call] of BOTH) for (const [tool, args] of [['browse_page', { url: MAIL_LINK, instruction: 'Read it' }], ['web_search', { query: 'venue opening hours' }]] as const) {
     it(`a run Waldo started refuses ${tool} after a stranger's mail, even a link it read (${path})`, async () => {

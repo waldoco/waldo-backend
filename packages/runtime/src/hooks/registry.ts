@@ -19,7 +19,6 @@ import type {
 } from '@waldo/contracts';
 import {
   DEFAULT_HOOK_TIMEOUT_MS,
-  taskProfileSchema,
   toolError,
   POST_TOOL_USE_PRIORITIES,
   PRE_TOOL_USE_PRIORITIES,
@@ -158,8 +157,8 @@ import {
 } from '@waldo/contracts';
 import { EGRESS_TARGET_PATHS, OPEN_PUBLIC, OPEN_PUBLIC_TOOLS, evaluateDeclaredEgress } from './egress-policy';
 import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
-import { holdsEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { actsOnOutside } from '../tools/run-authority';
+import { linkFenced, REACHES_OUT, strangerRunReachesOut, TAINT_OUTSIDE_LINK_CAUSE, TAINT_OUTSIDE_LINK_REASON, TAINT_WEB_TASK_CAUSE, TAINT_WEB_TASK_REASON, unseenLink, webTask } from './link-fence';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
 
 export type HookRegistry<Ctx> = readonly HookHandler<Ctx>[];
@@ -219,6 +218,10 @@ export type HookRuntimeContext = {
   // Set by the tool loop: whether a text stands word for word in what the run has read or in the owner's message. Unwired,
   // nothing does, so every link counts as one Waldo put together.
   inContext?: (text: string) => boolean;
+  // Set by the host: whether a stranger's words are anywhere in this run (hooks/link-fence). Read only by the link fence.
+  strangerContentInRun?: () => boolean;
+  // WALDO_LINK_FENCE "0": the link fence is off (hooks/link-fence).
+  linkFenceOff?: boolean;
   // Set by the task brain on a worker's call. A worker's reach was settled when its job started (its profile, and the owner's
   // card on a brief written after outside content), so the outside-link rule does not apply to its calls.
   taskWorker?: boolean;
@@ -590,43 +593,10 @@ const ownerStatedFigure = (args: unknown, ctx: Pick<HookRuntimeContext, 'ownerIn
 // owner's card instead of running. A tool changes something when its receipt can back a claim, so the set is read from the
 // tool's record, and a record without an exemption is carded. Privileged actions are carded by their own law first.
 export const taintedCallNeedsOwnerApproval = async (
-  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom' | 'inContext' | 'taskWorker'>,
+  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom' | 'inContext' | 'taskWorker' | 'strangerContentInRun' | 'linkFenceOff'>,
 ): Promise<boolean> => taintGateBlocksDirectExecution(tool, taint)
-  || (isExternalSourceTaint(taint) && (reachesOut(tool, args, ctx) || await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx)));
+  || (isExternalSourceTaint(taint) && (linkFenced(tool, args, ctx) || await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx)));
 
-// The owner's ruling for a turn that has read outside content: a page opens only from a link that stands word for word in what
-// the turn has read or in the owner's message (the link in the mail, a search result, a link the owner sent), because a link
-// Waldo put together can carry the owner's data to wherever that content pointed. Search queries still run. Work handed on with
-// a brief the model wrote and a way to the web (a child, a task whose worker reaches the web) goes on the owner's card. A steer
-// needs no card: its handler takes the web from the task. A run Waldo started meets the stricter fence in the tool loop first
-// (conversation/health-fence OUTSIDE_EGRESS_ERROR).
-const REACHES_OUT: ReadonlySet<ToolName> = new Set(['browse_page', 'browse_act', 'start_task', 'delegate_task']);
-// Every link a browser call goes to: a page's url, a typed browser step's goto, and an untyped step's url. A typed step's own
-// url must be the task's current page (tools/live/browser-task), so it carries nothing new.
-const linksOf = (tool: ToolName, args: unknown): readonly unknown[] => {
-  const record = typeof args === 'object' && args !== null ? args as { url?: unknown; command?: { operation?: unknown; url?: unknown } } : {};
-  if (tool === 'browse_page') return [record.url];
-  if (tool !== 'browse_act') return [];
-  if (record.command === undefined) return [record.url];
-  return record.command.operation === 'goto' ? [record.command.url] : [];
-};
-const unseenLink = (tool: ToolName, args: unknown, ctx: Pick<HookRuntimeContext, 'inContext' | 'taskWorker'>): boolean =>
-  ctx.taskWorker !== true && linksOf(tool, args).some((link) => !(typeof link === 'string' && ctx.inContext?.(link) === true));
-const webTask = (tool: ToolName, args: unknown): boolean => {
-  if (tool !== 'start_task') return false;
-  const profile = taskProfileSchema.safeParse(typeof args === 'object' && args !== null ? (args as { profile?: unknown }).profile : undefined);
-  return !profile.success || holdsEgress(TASK_PROFILE_SPECS[profile.data].tools);
-};
-const reachesOut = (tool: ToolName, args: unknown, ctx: Pick<HookRuntimeContext, 'inContext' | 'taskWorker'>): boolean =>
-  ctx.taskWorker !== true && (tool === 'delegate_task' || webTask(tool, args) || unseenLink(tool, args, ctx));
-// A run Waldo started holds the same rule whatever it has read: no owner is in it to have asked, and a line it was steered by
-// (a stored note, an event) may be a stranger's even when nothing marked it.
-export const waldoRunReachesOut = (tool: ToolName, args: unknown, ctx: Pick<HookRuntimeContext, 'inContext' | 'taskWorker'> & { runOrigin?: unknown }): boolean =>
-  ctx.runOrigin === 'waldo' && reachesOut(tool, args, ctx);
-export const TAINT_OUTSIDE_LINK_REASON = 'external-tainted call opens a link not seen word for word';
-export const TAINT_OUTSIDE_LINK_CAUSE = 'This turn read outside content, and this link is not word for word in what it read or in the owner\'s message, so it was not opened. Open a link exactly as it appears there; for a link you put together, call propose_action with this exact call and the owner gets a card.';
-export const TAINT_WEB_TASK_REASON = 'external-tainted background task can reach the web';
-export const TAINT_WEB_TASK_CAUSE = 'This turn read outside content, so a task whose worker can reach the web needs the owner\'s card: you wrote its brief, and a worker could carry the owner\'s data to wherever that content pointed. A task with profile private (the owner\'s mail, calendar and files, no web) starts at once; otherwise call propose_action with this exact call and the owner gets a card.';
 
 // UNDOABLE_INWARD's hard limits on a call that skips the card: a reminder that repeats spends a model run and a message each time
 // it fires, so only a one-time reminder is undoable here; and a health number in what outside content asked for is never written
@@ -728,7 +698,7 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
     }
 
     // A run held as if it had read outside content meets the gate as one that has, whatever its mark says so far.
-    const gateTaint = actsOnOutside(ctx) || waldoRunReachesOut(tool.data, payload.args, ctx) ? 'external' as const : sourceTaint.data;
+    const gateTaint = actsOnOutside(ctx) || strangerRunReachesOut(tool.data, payload.args, ctx) ? 'external' as const : sourceTaint.data;
     if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only
