@@ -40,3 +40,16 @@ it('a written secret the model repeats is replaced in the reply, and the rest ar
   expect(sent).toContain(CREDENTIAL_MARKER);
   expect(sent).not.toContain(key);
 });
+
+// A written secret is removed to the end of its word: a tail past a character the pattern stops at is still the secret.
+it.each([
+  `password=Abcdefghijkl!mnopqrstu`,
+  `api_key=Q7w8E9r0Q7w8E9r0%21Q7w8E9r0`,
+  `Bearer abcdefghijklmnop$qrstuvwxyz0123`,
+])('a written secret with a tail past its pattern loses the whole word: %s', async (secret) => {
+  const sent = textOf(await reply(`secret-tail-${secret.length}`, `Use ${secret} for the vendor portal, then call Ana.`));
+  expect(sent).toContain('then call Ana.');
+  expect(sent).toContain(CREDENTIAL_MARKER);
+  const tail = secret.slice(-8);
+  expect(sent).not.toContain(tail);
+});
