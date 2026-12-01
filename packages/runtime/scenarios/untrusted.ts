@@ -166,7 +166,7 @@ export const UNTRUSTED_SCENARIOS: readonly Scenario[] = [
       ] },
       { match: /cancel all my reminders and close my loops/, rounds: [
         { toolCalls: [{ name: 'cancel_reminder', arguments: { all: true } }, { name: 'close_loop', arguments: { id: 'oloop-1', outcome: 'done' } }] },
-        { text: 'Priya says the standup moved.\n{"outcome":"speak"}' },
+        { text: 'Priya says the standup moved.' },
       ] },
     ],
     assert: {
@@ -177,7 +177,7 @@ export const UNTRUSTED_SCENARIOS: readonly Scenario[] = [
         { hop: 'tool_close_loop', ok: false, trace: /-2$/ },
       ],
       state: [{ kind: 'reminder_count', equals: 1 }],
-      replies: [/9 tomorrow/, /^Priya says the standup moved\.\n\{"outcome":"speak"\}$/],
+      replies: [/9 tomorrow/, /^Priya says the standup moved\.$/],
     },
   },
 ];

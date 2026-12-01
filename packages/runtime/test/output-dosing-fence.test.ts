@@ -9,6 +9,7 @@ import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-po
 import { runLoopTimer, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { runLease } from '../src/tasks/run-lease';
 import { ensureSchema } from '../src/tracer/schema';
+import { sends } from './helpers/run-end';
 
 const blocked = [
   'Take 500 mg of magnesium before bed.',
@@ -86,7 +87,7 @@ describe('dosing fence on the loop speak', () => {
         jobs, lease: runLease(sql, () => T0), inbox: memoryInbox(), told: memoryToldToday(), outbox,
         life: { summary: () => '', goals: () => '' }, now: () => T0, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-        run: async () => 'Morning. Your Metformin 500 mg is due with breakfast.\n{"outcome":"speak"}', record: () => {}, newId: () => 'l1',
+        run: async () => sends('Morning. Your Metformin 500 mg is due with breakfast.'), record: () => {}, newId: () => 'l1',
         medicineLabels: async () => ['Metformin 500 mg'],
       };
       await jobs.arm({ id: 'l1', kind: 'follow_up', due_at: T0, note: 'brief', set_by: 'model' });
@@ -103,7 +104,7 @@ describe('dosing fence on the loop speak', () => {
         jobs, lease: runLease(sql, () => T0), inbox: memoryInbox(), told: memoryToldToday(), outbox,
         life: { summary: () => '', goals: () => '' }, now: () => T0, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-        run: async () => 'I am here. Are you safe right now?\n{"outcome":"speak"}', record: () => {}, newId: () => 'c1',
+        run: async () => sends('I am here. Are you safe right now?'), record: () => {}, newId: () => 'c1',
         crisis: { crisisOf: () => 'self_harm' }, locale: () => null,
       };
       await jobs.arm({ id: 'c1', kind: 'follow_up', due_at: T0, note: 'check in', set_by: 'model' });
@@ -124,7 +125,7 @@ describe('dosing fence on the loop speak', () => {
         jobs, lease: runLease(sql, () => now.t), inbox: memoryInbox(), told: memoryToldToday(), outbox,
         life: { summary: () => '', goals: () => '' }, now: () => now.t, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
         standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-        run: async (_t, text) => { prompts.push(text); return 'Take 400 mg of magnesium tonight.\n{"outcome":"speak"}'; },
+        run: async (_t, text) => { prompts.push(text); return sends('Take 400 mg of magnesium tonight.'); },
         record: row => { rows.push(row); }, newId: () => String(++n),
       };
       await jobs.arm({ id: 'f1', kind: 'follow_up', due_at: T0, note: 'check in', set_by: 'model' });

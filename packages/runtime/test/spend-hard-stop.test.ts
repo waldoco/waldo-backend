@@ -12,6 +12,7 @@ import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-po
 import { runLoopTimer, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { runLease } from '../src/tasks/run-lease';
 import { ensureSchema } from '../src/tracer/schema';
+import { sends } from './helpers/run-end';
 
 // The monthly hard stop (owner ruling, 28 November): at 50 USD this UTC month, work Waldo starts on its own does not start;
 // the owner's own asks run on. Amounts are synthetic.
@@ -124,7 +125,7 @@ describe('the hard stop on a loop run', () => {
       jobs, lease: runLease(sql, () => T), inbox: memoryInbox(), told: memoryToldToday(), outbox,
       life: { summary: () => '', goals: () => '' }, now: () => T, zone: () => ZONE, localNow: () => '2026-11-20T09:00', notes: () => '',
       standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-      run: async trace => { asked.push(trace); return 'Your 11:00 moved to 12:00.\n{"outcome":"speak"}'; }, record: row => { rows.push(row); }, newId: () => 's1',
+      run: async trace => { asked.push(trace); return sends('Your 11:00 moved to 12:00.'); }, record: row => { rows.push(row); }, newId: () => 's1',
       spendStop: () => stopped,
     };
     await jobs.arm({ id: 'f1', kind: 'follow_up', due_at: T, note: 'check the 11:00', set_by: 'model' });

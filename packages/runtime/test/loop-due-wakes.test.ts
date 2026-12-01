@@ -9,6 +9,7 @@ import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-po
 import { runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../src/tasks/one-loop';
 import { runLease } from '../src/tasks/run-lease';
 import { ensureSchema } from '../src/tracer/schema';
+import { nothingToSend } from './helpers/run-end';
 
 // An open loop's due time is a fact: the loop book's due moment wakes one run that reads it, and the model judges what to do.
 const ZONE = 'Asia/Kolkata';
@@ -26,7 +27,7 @@ const harness = (state: DurableObjectState, now: { t: number }) => {
     jobs, lease: runLease(sql, () => now.t), inbox: memoryInbox(), told: memoryToldToday(), outbox: memoryOutbox(),
     life: { summary: () => '', goals: () => '' }, now: () => now.t, zone: () => ZONE, localNow: () => '2026-11-30T14:00', notes: () => '',
     standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-    run: async (_trace, text) => { prompts.push(text); return '{"outcome":"silent"}'; }, record: () => {}, newId: () => `r${(seq += 1)}`,
+    run: async (_trace, text) => { prompts.push(text); return nothingToSend(); }, record: () => {}, newId: () => `r${(seq += 1)}`,
     openLoops: () => book.list(),
   };
   const dueRows = () => sql.exec<{ id: string; due_at: number }>("SELECT id, due_at FROM schedule WHERE kind = 'loop_run' AND id LIKE 'loop_due:%' ORDER BY id").toArray();

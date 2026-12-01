@@ -6,6 +6,7 @@ import { loopRunTools } from '../src/tasks/loop-run';
 import { CHAT_SAFETY_INSTRUCTION } from '../src/conversation/safety-flag';
 import { NIGHTLY_SCENARIOS } from '../evals/nightly/catalogue';
 import { liveRunPlan, workflowPlan } from '../evals/nightly/live-plan';
+import { nothingToSend, sends } from './helpers/run-end';
 
 // evals-live.yml runs the tree's nightly planner, `eval:nightly` and report.ts. A subset made only of one-loop pack ids is
 // handed to the one-loop runner at each of those three points, so the pack runs on the repository's eval keys with no
@@ -35,11 +36,12 @@ describe('one-loop ids through the nightly entry points', () => {
 
   it('runs the pack, writes a card per id, and the gate fails the job on any failed id', async () => {
     const reply = (text: string) => new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }));
+    const ended = (input: unknown) => new Response(JSON.stringify({ stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'end_run', input }], usage: { input_tokens: 1, output_tokens: 1 } }));
     const fetcher = (async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as { model: string; messages: { content: string }[] };
       if (body.model === 'judge-model') return reply(JSON.stringify({ results: [{ criterion: 'c', pass: true, why: 'fine' }] }));
       // The light day is silent; the hello speaks.
-      return reply(body.messages[0]!.content.includes('Hello') ? 'Your staging deploy failed on the migration.\n{"outcome":"speak"}' : '{"outcome":"silent","reason":"nothing needs them"}');
+      return ended(body.messages[0]!.content.includes('Hello') ? sends('Your staging deploy failed on the migration.') : nothingToSend('nothing needs them'));
     }) as typeof fetch;
     const card = await runOneLoopPack(oneLoopSubset(ids.join(','))!, { apiKey: 'synthetic', model: 'candidate-model', judgeModel: 'judge-model', maxCalls: 10, fetcher }, ids.join(','));
     expect(card).toMatchObject({ kind: 'one_loop', subset: ids.join(','), passed: 2, total: 2 });
@@ -55,7 +57,7 @@ describe('one-loop ids through the nightly entry points', () => {
     const picked = oneLoopSubset(ids[0])!;
     await expect(runOneLoopPack(picked, { apiKey: 'synthetic', model: 'same', judgeModel: 'same', maxCalls: 10, fetcher: (async () => new Response('{}')) as typeof fetch }, ids[0]!)).rejects.toThrow();
     const card = await runOneLoopPack(picked, { apiKey: 'synthetic', model: 'candidate-model', judgeModel: 'judge-model', maxCalls: 1,
-      fetcher: (async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'Hi.\n{"outcome":"speak"}' }], usage: {} }))) as typeof fetch }, ids[0]!);
+      fetcher: (async () => new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'end_run', input: sends('Hi.') }], usage: {} }))) as typeof fetch }, ids[0]!);
     expect(card.usage.candidate_calls + card.usage.judge_calls).toBeLessThanOrEqual(1);
     expect(oneLoopGate(card).ok).toBe(false);
   });
