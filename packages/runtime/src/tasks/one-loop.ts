@@ -41,8 +41,9 @@ export type OneLoopDeps = Readonly<{
   files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
-  // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
-  // end, or null when it is not quiet now). Both are read before the run and again before anything it decided goes out.
+  // The owner's own settings, fences in code on when Waldo speaks: follow-ups on (their no to unasked messages), read before
+  // anything a run decided goes out, and their quiet hours (the epoch ms they end, or null when it is not quiet now), read
+  // before the run and again before anything goes out. Follow-ups off holds the message, never the run.
   consent: () => boolean;
   quietUntil: () => number | null;
   // The owner's daily_brief switch: off, the day's Brief is skipped with their reason. Check-in and Close still run.
@@ -71,7 +72,7 @@ export type OneLoopDeps = Readonly<{
   // (memory/review-timers.ts); absent, none is armed.
   lifeReview?: (which: MemoryReview) => Promise<void>;
 }>;
-export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'consent' | 'quiet' | null }>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'quiet' | null }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
@@ -110,13 +111,11 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const trace = `${LOOP_TRACE_PREFIX}${deps.newId()}`;
   const at = deps.now(), zone = deps.zone();
   const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
-  const spent = deps.spendStop?.('loop_run') === true, consent = spent || deps.consent(), quietBefore = spent || !consent ? null : deps.quietUntil();
+  const spent = deps.spendStop?.('loop_run') === true, quietBefore = spent ? null : deps.quietUntil();
   deps.started?.({ event: 'loop_run_start', trace, trigger: job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
-    held: spent ? 'spend' : !consent ? 'consent' : quietBefore !== null ? 'quiet' : null });
+    held: spent ? 'spend' : quietBefore !== null ? 'quiet' : null });
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
-  // The owner's off switch: nothing Waldo starts on its own runs while follow-ups are off.
-  if (!consent) { deps.jobs.complete(job.id, 'follow-ups off'); deps.record(early('held_consent', 'follow-ups off')); return 'held_consent'; }
   // Quiet hours hold the run itself until they end: no model run is spent on a message that could not go.
   if (quietBefore !== null) { await deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
   const got = deps.lease.acquire('wake', trace);

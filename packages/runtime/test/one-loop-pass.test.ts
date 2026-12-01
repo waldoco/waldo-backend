@@ -314,12 +314,13 @@ describe('one loop pass', () => {
       expect(h.deps.jobs.get('defer:baseline:brief:2026-11-30')).toMatchObject({ due_at: quietEnd });
     });
   });
-  it('follow-ups off: nothing Waldo starts runs, and speech decided while they turned off stays unsent', async () => {
+  it('follow-ups off: the run still happens and only its message is held, including speech decided while they turned off', async () => {
     await inObject('pass-3c', async (sql, storage) => {
       const off = harness(sql, storage, () => sends('x'), { consent: () => false });
       off.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await off.pass();
-      expect(off.prompts).toHaveLength(0);
+      expect(off.prompts).toHaveLength(1);
+      expect(off.outbox.sent).toHaveLength(0);
       expect(off.rows[0]!.outcome).toBe('held_consent');
     });
     await inObject('pass-3d', async (sql, storage) => {
@@ -348,9 +349,10 @@ describe('one loop pass', () => {
       starts.length = 0;
       const held = async (id: string) => { await h.deps.jobs.arm({ id, kind: 'follow_up', due_at: at, note: 'n', set_by: 'model' }); await runLoopTimer(h.deps, id); };
       quiet = h.clock.now + 60_000; await held('follow_up:q:0');
-      consent = false; await held('follow_up:c:0');
+      // Follow-ups off holds only what a run would say, so the run starts unheld.
+      quiet = null; consent = false; await held('follow_up:c:0');
       spent = true; await held('follow_up:s:0');
-      expect(starts).toEqual(['quiet', 'consent', 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
+      expect(starts).toEqual(['quiet', null, 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
     });
   });
   it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {
