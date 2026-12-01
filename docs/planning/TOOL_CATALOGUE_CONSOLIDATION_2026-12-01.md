@@ -22,6 +22,8 @@ Anthropic's engineering guidance on writing tools for agents, cited from working
 - Descriptions that say what the tool does and returns, not orders about behaviour.
 - Errors the model can act on.
 
+"Token-efficient" here never means cutting. By the owner's ruling of 1 December, nothing is hidden from the model: tool descriptions and results are never cut for length. Efficiency comes from fewer overlapping tools, pagination and ids, never from dropping text.
+
 Two of these bite hardest here:
 - **Descriptions carry behaviour orders.** For example, "Use it whenever the owner asks when they are free… never work out free time from query_calendar events", or "Log and nudge, never diagnose".
 - **Descriptions carry stale authority claims.** `send_email`, `send_agent_mail` and `send_message` all say "nothing sends until they approve". That is false for an owner-asked send under ADR-0090 D2. Until HEY-385 it was also false in the other direction for `propose_calendar_change`. The model believes these sentences. The 1 December Brief's "Nothing goes on your calendar until you approve it" came straight from that text. A description should say what the tool does and that the result says what happened. It should never predict the card.
