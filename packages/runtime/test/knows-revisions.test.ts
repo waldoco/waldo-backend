@@ -78,7 +78,7 @@ describe('the app\'s history route', () => {
     const { third } = threeVersions(claims);
     claims.add({ kind: 'fact', text: 'Lives in Pune', source: 'stated', evidence: 'owner said so', origin: 'owner' }, AT);
     const out = ownerOutput({ ctx: state, now: () => Date.parse(LATEST), wakeLoop: () => undefined, schedulePush: async () => undefined, announce: async () => undefined,
-      push: { accessToken: undefined, send: fetch, today: () => '2026-12-01', targets: async () => [], retire: async () => undefined, log: () => undefined },
+      push: { accessToken: undefined, send: fetch, targets: async () => [], retire: async () => undefined, log: () => undefined },
       screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => claims.claims(), revisions: id => revisionsOf(claims, id), skills: () => ownerSkills(state.storage.sql, Date.now),
         form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => ({ access: 'granted', read_at: LATEST, sources: [] }) }), healthHistory: async () => null, onboarding: () => [] } });
     const get = (path: string) => new Request(`https://owner${path}`);

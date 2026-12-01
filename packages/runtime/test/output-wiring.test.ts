@@ -16,7 +16,7 @@ const RID = '6f1c8a4e-1b2d-4c3e-9f80-0a1b2c3d4e5f';
 const inDo = (name: string, work: (state: DurableObjectState) => Promise<void>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_i, state) => work(state));
 const host = (state: DurableObjectState, wakeLoop = vi.fn()) => ownerOutput({ ctx: state, now: () => T, wakeLoop,
-  push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
+  push: { accessToken: undefined, send: fetch, targets: async () => [], retire: async () => undefined, log: () => undefined },
   schedulePush: async () => undefined, announce: async () => undefined, screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => [], skills: () => ownerSkills(state.storage.sql, () => T), onboarding: () => [], healthHistory: async () => null, form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => null }) } });
 const post = (path: string, body: unknown) => new Request(`https://owner${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
 

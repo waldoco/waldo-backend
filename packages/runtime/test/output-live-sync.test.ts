@@ -74,7 +74,7 @@ describe('silent push through Expo', () => {
   const device = (n: number) => ({ installation_id: `0000000${n}-0000-4000-8000-000000000000`, device_epoch: 1, token: `ExponentPushToken[${n}]` });
   const deps = (tickets: unknown[], devices = [device(1), device(2)]) => {
     const send = vi.fn(async (..._args: Parameters<typeof fetch>) => new Response(JSON.stringify({ data: tickets })));
-    return { accessToken: 'synthetic', kv: memoryKv(), targets: async () => devices, retire: vi.fn(async () => undefined), send: send as unknown as typeof fetch, sendMock: send, today: () => '2026-11-29', log: vi.fn() };
+    return { accessToken: 'synthetic', kv: memoryKv(), targets: async () => devices, retire: vi.fn(async () => undefined), send: send as unknown as typeof fetch, sendMock: send, log: vi.fn() };
   };
   it('sends content-available data with no text, and retires a dead token', async () => {
     const d = deps([{ status: 'ok', id: 'a' }, { status: 'error', details: { error: 'DeviceNotRegistered' } }]);

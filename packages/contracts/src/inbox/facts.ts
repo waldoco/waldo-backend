@@ -6,7 +6,7 @@ import { appFindingCategoryV1Schema } from '../app/onboarding';
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding', 'approval'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
@@ -86,7 +86,7 @@ const appOpen = z.object({ kind: z.literal('app_open'), device_id: id, screen: t
 
 // From the phone's address book or Google contacts; seeds the People map as evidence the brain weighs, never authority.
 const contact = z.object({
-  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200),
+  kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200), label: text(100).optional(),
   emails: z.array(z.string().max(320)).max(10).optional(), phones: z.array(z.string().max(32)).max(10).optional(), organisation: text(200).optional(),
 }).strict();
 
@@ -130,11 +130,18 @@ const announcement = z.object({ kind: z.literal('announcement'), announcement_id
 const approvedCall = z.object({ kind: z.literal('approved_call'), approval_id: id, server: text(200), tool: text(200), state: z.enum(['done', 'failed']),
   result: text(1_000_000) }).strict();
 
+// An approval card changed state: what the owner decided (approved, skipped, asked for an edit), that it expired, or how its
+// approved effect ended. One fact per state. run_ref names the run that raised the card, so that run's successor knows the
+// card is its own. The summary is the card's own line; external marks a card built from outside words.
+export const APPROVAL_FACT_STATES = ['approved', 'edit_requested', 'skipped', 'expired', 'done', 'not_done', 'outcome_unknown', 'undone'] as const;
+const approval = z.object({ kind: z.literal('approval'), approval_id: id, card: text(64), state: z.enum(APPROVAL_FACT_STATES), summary: text(200),
+  run_ref: id.optional(), external: z.literal(true).optional() }).strict();
+
 // The owner's look-up recorded a finding about them from the public web: which one and its category, never its words or page,
 // so nothing here outlives the finding. The run reads it with list_owner_findings, whose answer is outside content.
 const finding = z.object({ kind: z.literal('finding'), finding_id: id, category: appFindingCategoryV1Schema }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -163,4 +170,5 @@ export const inboxDedupeKey = {
   task: (jobId: string, state: string) => `task:${jobId}:${state}`,
   approvedCall: (approvalId: string) => `approved_call:${approvalId}`,
   finding: (findingId: string) => `finding:${findingId}`,
+  approval: (approvalId: string, state: string) => `approval:${approvalId}:${state}`,
 } as const;

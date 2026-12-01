@@ -371,13 +371,15 @@ export const appOnboardingWayOutResultV1Schema = z.strictObject({ request_id: re
 // Onboarding revision 7 (`onboarding=7`): the owner's memory or notes file. The app stages the file first on the chat upload
 // route (kind file), then names its upload_id here while the upload waits. A .md or .txt file (or a text/plain or
 // text/markdown upload) is kept in the owner's workspace as their own upload, up to a workspace file's size, and Waldo reads
-// it page by page, never cut. source says what it is: the owner's own notes (the default), or ChatGPT's or Claude's exported
-// memory. Errors: not_found (no such upload waiting for this owner), unsupported_type (not a text file), too_large (larger
+// it page by page, never cut. source says what it is: the owner's own notes (the default), or the memory ChatGPT, Claude,
+// Gemini or Grok exported. This is the one import path, at setup and in Settings alike. Text the owner pastes (a summary
+// another assistant wrote, or notes typed in place) goes the same way: the app writes it as a .md file, stages it on the
+// chat upload route with content-type text/markdown, and names it here with the source it came from. Errors: not_found (no such upload waiting for this owner), unsupported_type (not a text file), too_large (larger
 // than a workspace file), workspace_full, agreements_required. This is a new path: a build that does not call it is unchanged.
 export const APP_ONBOARDING_MEMORY_FILES_REVISION_V1 = 7;
 // The chat upload id and the import sources, restated so this module imports only zod; a test holds them to their owners.
 export const appOnboardingUploadIdV1Schema = z.string().regex(/^up_[A-Za-z0-9_-]{22}$/);
-export const appOnboardingMemorySourceV1Schema = z.enum(['chatgpt', 'claude', 'notes']);
+export const appOnboardingMemorySourceV1Schema = z.enum(['chatgpt', 'claude', 'notes', 'gemini', 'grok']);
 export const appOnboardingMemoryFileRequestV1Schema = z.strictObject({ request_id: requestId, upload_id: appOnboardingUploadIdV1Schema, source: appOnboardingMemorySourceV1Schema.optional() });
 export const appOnboardingMemoryFileResultV1Schema = z.strictObject({ request_id: requestId, file_id: z.string().min(1).max(100), revision: z.int().positive(), replayed: z.boolean() });
 
