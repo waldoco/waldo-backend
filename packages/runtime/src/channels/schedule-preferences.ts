@@ -5,11 +5,10 @@ import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { TOOL_PERMISSIONS, triggerTypeSchema } from '@waldo/contracts';
 import { DAY_CARDS } from '../prompt/day-cards';
 import { type DayPlanBook } from './day-cards';
-import { armNightly, NIGHTLY_CATCH_UP_ID, NIGHTLY_ID } from './episodes';
+import { armNightly } from './episodes';
 import type { LoopBook } from './loops';
 import type { MachineJob } from '../tasks/jobs';
 import { HEALTH_TRIGGER_ID, type HealthTriggerSetting } from '../health/trigger';
-import { MEMORY_DAYTIME_ID } from '../scheduler/retired-kinds';
 
 export type ScheduleKind = (typeof SCHEDULE_KINDS)[number];
 export type SchedulePreferences = Readonly<Record<ScheduleKind, boolean>>;
@@ -19,7 +18,7 @@ export const SCHEDULE_LABELS: Readonly<Record<ScheduleKind, string>> = {
   daily_brief: 'the morning Brief (the Check-in and Close still come)',
   followups: 'mail and calendar follow-ups',
   event_briefs: 'retired, no effect',
-  nightly: 'overnight memory consolidation',
+  nightly: 'retired, no effect: the overnight memory pass always runs',
   heartbeat: 'retired, no effect',
   health_proposals: 'one proposed plan change when a health zone change meets a coming decision',
 };
@@ -58,7 +57,7 @@ export const schedulePreferences = (sql: Sql, loops: LoopBook) => {
 };
 export type SchedulePreferenceBook = ReturnType<typeof schedulePreferences>;
 
-// heartbeat and event_briefs are retired: an old stored value is kept and ignored, and the owner is not offered them.
+// heartbeat, event_briefs and nightly are retired: an old stored value is kept and ignored, and the owner is not offered them.
 export const LIVE_KINDS: readonly ScheduleKind[] = LIVE_SCHEDULE_KINDS;
 export const schedulePreferencesLine = (prefs: SchedulePreferences, healthMode: HealthTriggerSetting = 'auto'): string =>
   `Scheduled behaviors (owner can change any with set_schedule_preference): ${LIVE_KINDS.map((kind) => `${kind} (${SCHEDULE_LABELS[kind]}) ${prefs[kind] ? (kind === 'health_proposals' ? `on, ${healthMode}` : 'on') : 'off'}`).join('; ')}`;
@@ -71,7 +70,8 @@ export type ScheduleApplyContext = Readonly<{ scheduler: Scheduler; plans: DayPl
 export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: ScheduleApplyContext, only?: ScheduleKind): Promise<void> => {
   const { scheduler, timezone, now } = ctx;
   const want = (kind: ScheduleKind) => (only === undefined || only === kind) && (!prefs[kind] || (ctx.armable?.(kind) ?? true));
-  if (want('nightly')) { if (prefs.nightly) await armNightly(scheduler, timezone, now); else for (const id of [NIGHTLY_ID, NIGHTLY_CATCH_UP_ID, MEMORY_DAYTIME_ID]) await scheduler.cancelReadable(id); }
+  // The overnight memory pass is Waldo's own thinking, so no preference holds it: it is armed wherever proactive work is.
+  if (only === undefined && (ctx.armable?.('nightly') ?? true)) await armNightly(scheduler, timezone, now);
   // Health proposals are armed by a zone change, never by the clock, so on arms nothing.
   if (want('health_proposals') && !prefs.health_proposals) await scheduler.cancelReadable(HEALTH_TRIGGER_ID);
   // The Brief, Check-in and Close are the loop's baseline (tasks/loop-jobs.ts): on arms nothing here, and off clears any card row
@@ -85,15 +85,12 @@ export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: 
 export const reconcileSchedulePreferences = async (prefs: SchedulePreferences, ctx: ScheduleApplyContext): Promise<void> => {
   const { scheduler } = ctx;
   const cancelIf = (id: string) => scheduler.cancelReadable(id);
-  if (!prefs.nightly) for (const id of [NIGHTLY_ID, NIGHTLY_CATCH_UP_ID, MEMORY_DAYTIME_ID]) await cancelIf(id);
   if (!prefs.health_proposals) await cancelIf(HEALTH_TRIGGER_ID);
   if (!prefs.daily_brief) for (const card of DAY_CARDS) await cancelIf(card.id);
 };
 
 // The kind an out-of-the-box schedule entry belongs to, or null for owner-created and internal entries.
 const scheduleKindOf = (entry: ScheduleEntry): ScheduleKind | null => {
-  // The daytime memory pass is part of the memory pass the owner can turn off.
-  if (entry.kind === 'dreaming' && (entry.id === NIGHTLY_ID || entry.id === NIGHTLY_CATCH_UP_ID || entry.id === MEMORY_DAYTIME_ID)) return 'nightly';
   if (entry.kind === 'patrol' && entry.id === HEALTH_TRIGGER_ID) return 'health_proposals';
   if (entry.kind === 'brief' && DAY_CARDS.some((card) => card.id === entry.id)) return 'daily_brief';
   return null;

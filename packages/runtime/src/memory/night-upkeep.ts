@@ -25,7 +25,7 @@ const WEEK_MS = 7 * 86_400_000;
 // life_review timers call review('night' | 'week'); the model may move or skip them.
 export type NightUpkeepDeps = Readonly<{
   book(): JobBook; kv: Kv; transaction<T>(work: () => T): T; memory: ClaimStore; episodes: EpisodeIndex; inbox: InboxPort;
-  now(): number; zone(): string; nightly(): boolean; health(): boolean; setup(): string | undefined; told(since: number): readonly ToldRow[];
+  now(): number; zone(): string; health(): boolean; setup(): string | undefined; told(since: number): readonly ToldRow[];
   wake(due: number): Promise<void>; log: UpkeepLog;
   flags: Readonly<{ validity: boolean; sources: boolean; people: boolean }>;
   // Onboarding's follow-up worker reads its own brief (onboarding/follow-ups.ts).
@@ -51,7 +51,6 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
     if (made.code === 'quiet' || made.code === 'skipped') await startJoin(); else await woke(made);
   };
   const startNight = async () => {
-    if (!deps.nightly()) return;
     const made = deps.transaction(() => startMemoryPass({ book: deps.book(), kv: deps.kv, episodes: deps.episodes, now: deps.now(), night: localDay(deps.now(), deps.zone()),
       surface: 'app', held: held(), validity: deps.flags.validity }));
     deps.log({ trace: 'memory:night', hop: 'nightly_memory', ms: 0, ok: true, code: made.code, ...('turns' in made ? { detail: `skipped ${made.turns} turns` } : {}) });
