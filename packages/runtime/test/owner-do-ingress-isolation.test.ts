@@ -3,6 +3,7 @@
 import { env } from 'cloudflare:workers';
 import { WALDO_CHAT_MODEL } from '@waldo/contracts';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
+import { skipBaselines } from './helpers/baseline-clock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INTERRUPTED_NOTICES } from '../src/prompt/fixed-lines';
 import type { OwnerDirectory, OwnerRoute } from '../src/identity/owner-directory';
@@ -381,6 +382,8 @@ it('actual eviction with a committed final reconciles delivery without a competi
     // after eviction is a replay.
     const owned = preferences(state.storage.sql);
     for (const kind of ['nightly', 'heartbeat', 'event_briefs', 'daily_brief'] as const) owned.set(kind, false);
+    // So is a Brief, Check-in or Close slot that passed within the hour on the real clock: it would run beside delivery.
+    await skipBaselines(state, state.storage.kv.get<string>('timezone') ?? 'UTC');
     const { TelegramOwnerInbox } = await import('../src/channels/telegram-owner-inbox');
     const { persistInboxWake, armAlarm } = await import('../src/scheduler/alarm-slot');
     const inbox = new TelegramOwnerInbox(state.storage, persistInboxWake);
