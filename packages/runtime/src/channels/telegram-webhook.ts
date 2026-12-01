@@ -46,9 +46,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // The provider that runs the owner path: 'openai' or 'anthropic' (the default). The other provider is every route's
   // fallback when its key is deployed; a chosen provider without a deployed key yields to the one that has it.
   WALDO_MODEL_PROVIDER?: string;
-  // 'on' loads the brain's core tools up front and the rest through the provider's tool search, with strict OpenAI
-  // schemas; anything else (the default, and every environment until a staging smoke passes) sends every tool up front.
-  WALDO_TOOL_SEARCH?: string;
   WALDO_TOOL_LOADER?: string;
   // 'on' shows owner replies while they are written (Telegram drafts, the app's receipt draft). Off when unset.
   WALDO_STREAM_REPLIES?: string;
@@ -260,19 +257,11 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   UNDOABLE_INWARD?: string;
   // "1": the owner's WhatsApp turns read and write the owner's own chain, the one their app chat uses (conversation/one-timeline.ts).
   WALDO_ONE_TIMELINE?: string;
-  // "1": the owner's own reply takes a light step that answers quick chat or hands the turn to the strong role, and every task
-  // worker runs on the chat model (async-tools.ts).
-  WALDO_LIGHT_CHAT?: string;
   // "1": Claude's thinking is replayed through a turn's tool loop, and the loop keeps one tool list to its close (llm/anthropic.ts).
   WALDO_THINKING_REPLAY?: string;
   // "1": the runs that decide something or write the owner's memory, and the reader worker, run on the chat model; planning
   // runs ask for PLANNING_EFFORT (owner-turn.ts).
   WALDO_STRONG_ROLES?: string;
-  // The light chat roles' models (roster ids) and the light step's output cap; unset, each is its default (async-tools.ts lightChatRoles).
-  WALDO_LIGHT_ROLE_MODEL?: string;
-  WALDO_STRONG_ROLE_MODEL?: string;
-  WALDO_STRONG_ROLE_FALLBACK_MODEL?: string;
-  WALDO_LIGHT_ROLE_MAX_TOKENS?: string;
   // "1": a WhatsApp message admitted while other work holds the owner's chain gets one line saying it is next (owner-first.ts).
   // The approved re-engagement template (WhatsApp Manager) sent when the 24-hour window is closed; unset holds without knocking.
   WHATSAPP_REENGAGE_TEMPLATE?: string;
@@ -325,8 +314,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1": Waldo knocks on a closed WhatsApp window at most once in 24 hours while something waits, and looks again each day
   // instead of once per closed window. Off unless "1".
   WHATSAPP_DAILY_KNOCK?: string;
-  // "1": Waldo's own sends follow the owner's choice among their other surfaces even while Telegram is linked.
-  PROACTIVE_OVER_TELEGRAM?: string;
   // '1': with no proactive template approved, Waldo's own work outside WhatsApp's window knocks with the re-engage template;
   // and, whichever template knocks, a copy the window keeps raises one app push per closed window.
   REENGAGE_PROACTIVE?: string;

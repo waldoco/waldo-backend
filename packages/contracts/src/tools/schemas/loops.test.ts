@@ -8,7 +8,7 @@ describe('set_schedule_preference arguments', () => {
   });
 
   it('refuses a behavior it does not know and any extra field', () => {
-    expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'off', kind: 'health_alerts' }).success).toBe(false);
+    for (const kind of ['health_alerts', 'event_briefs', 'heartbeat']) expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'off', kind }).success, kind).toBe(false);
     expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'off', kind: 'health_proposals', until: 'tomorrow' }).success).toBe(false);
   });
 });
