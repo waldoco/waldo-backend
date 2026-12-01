@@ -237,7 +237,7 @@ describe('sanitiseFailureReason', () => {
 });
 
 describe('redaction', () => {
-  it('is exactly the eight redaction kinds, in order', () => {
+  it('is exactly the nine redaction kinds, in order', () => {
     expect(redactionKindSchema.options).toEqual([
       'email',
       'phone',
@@ -247,6 +247,7 @@ describe('redaction', () => {
       'instruction_pattern',
       'health_value',
       'deep_encoding',
+      'credential',
     ]);
   });
 

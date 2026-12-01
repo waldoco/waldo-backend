@@ -1,4 +1,4 @@
-import { numericHealthIn } from '../scribe/sanitiser';
+import { CREDENTIAL_MARKER, numericHealthIn } from '../scribe/sanitiser';
 import type {
   BrowserTaskCommand,
   CanaryTokens,
@@ -784,9 +784,28 @@ export const canaryLeakCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('canary tokens unavailable', 'transient');
     }
 
-    const text = collectText(payload.response).join('\n').toLowerCase();
-    const leaked = canaryTokens.data.some((token) => text.includes(token.toLowerCase()));
-    return leaked ? halt('canary token leaked', 'forbidden') : ok();
+    // A canary in a tool call refuses the response: an argument is executed as written and never rewritten. One in the text
+    // is a tripwire hit, logged by code only, and its span is replaced here, so the owner reads the rest of the reply; the
+    // scribe's own canary check after this still refuses anything left (a canary only a decoded view shows).
+    const response = payload.response;
+    const record = response !== null && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
+    const tokens = canaryTokens.data.map((token) => token.toLowerCase());
+    const leakedIn = (value: unknown) => {
+      const text = collectText(value).join('\n').toLowerCase();
+      return tokens.some((token) => text.includes(token));
+    };
+    if (record?.tool_calls !== undefined && leakedIn(record.tool_calls)) return halt('canary token leaked', 'forbidden');
+    if (!leakedIn(response)) return ok();
+    console.log(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: 'span_replaced' }));
+    const scrubbed = (value: unknown): unknown => {
+      if (typeof value === 'string') return tokens.reduce((text, token) => text.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), CREDENTIAL_MARKER), value);
+      if (Array.isArray(value)) return value.map(scrubbed);
+      if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item)]));
+      return value;
+    };
+    const { tool_calls: calls, ...text } = record ?? {};
+    const cleared = record === undefined ? scrubbed(response) : { ...(scrubbed(text) as Record<string, unknown>), ...(calls === undefined ? {} : { tool_calls: calls }) };
+    return { ok: true, payload: { ...payload, response: cleared as typeof payload.response } };
   },
 };
 

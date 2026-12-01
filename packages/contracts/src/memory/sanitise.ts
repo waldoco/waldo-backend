@@ -222,6 +222,8 @@ export const redactionKindSchema = z.enum([
   'health_value',
   // External content still decodable past the scribe's decode limit, withheld in place on reads into the model.
   'deep_encoding',
+  // A canary or a written secret in model text headed to the owner, replaced in place.
+  'credential',
 ]);
 export type RedactionKind = z.infer<typeof redactionKindSchema>;
 

@@ -967,7 +967,7 @@ function failParse(error: string, repaired: boolean): ParseToolCallsResult & { o
 
 
 type OffloadedResult =
-  | { ok: true; data: { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean; head?: string; inline?: unknown; read_with: 'read_tool_output'; withheld?: { count: number; note: string }; readings_withheld?: { count: number; note: string } } }
+  | { ok: true; data: { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean; head?: string; inline?: unknown; read_with: 'read_tool_output'; withheld?: { count: number; note: string }; readings_not_stored?: { count: number; note: string } } }
   | { ok: false; result: DispatchToolResult };
 
 // Raw external output is never stored: the offload guard runs the full sanitise pipeline minus
@@ -1042,7 +1042,7 @@ const offloadResult = (
       stored_output: stored.id, total_chars: stored.original_chars, stored_chars: stored.stored_chars, truncated: stored.truncated, ...(inline === undefined ? { head: headOf(text) } : { inline }), read_with: 'read_tool_output',
       ...(stored.truncated ? { next: `Only the first ${stored.stored_chars} characters were kept, so read_tool_output cannot reach the rest. Make the same call asking for less (a smaller limit, a narrower range, or one item) to see what was cut.` } : {}),
       ...(withheld === undefined ? {} : { withheld: { count: withheld, note: `${withheld === 1 ? 'One value was' : `${withheld} values were`} withheld in place as ${DEEP_ENCODING_MARKER}, because the content was encoded too deeply to check. Nothing else in the result was withheld for this.` } }),
-      ...(readings === undefined ? {} : { readings_withheld: { count: readings, note: `${readings === 1 ? 'One health reading was' : `${readings} health readings were`} withheld in place as ${HEALTH_SPAN_MARKER}, because a stored copy never keeps a reading. Everything else in the result is here.` } }),
+      ...(readings === undefined ? {} : { readings_not_stored: { count: readings, note: `${readings === 1 ? 'One health reading was' : `${readings} health readings were`} replaced in place by ${HEALTH_SPAN_MARKER}, because a stored copy never keeps a reading. Everything else in the result is here.` } }),
     },
   };
 };

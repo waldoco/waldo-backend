@@ -338,7 +338,7 @@ describe('the offload guard still refuses hidden content in a stored page', () =
 
   it('a large page with one reading reaches the model through its pointer, says what was withheld, and stores no reading', async () => {
     const { result, store } = await dispatch(getTasks(tasksFetcher('resting hr 52 bpm this morning, call Ana')), { limit: 100 });
-    expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output', readings_withheld: { count: 1 } } });
+    expect(result).toMatchObject({ ok: true, data: { read_with: 'read_tool_output', readings_not_stored: { count: 1 } } });
     if (!result.ok) return;
     const read = (await store.read((result.data as { stored_output: string }).stored_output, 0, 1_000_000))!;
     expect(read.text).toContain('call Ana');

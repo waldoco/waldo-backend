@@ -1,6 +1,6 @@
 import { healthReadSignalSchema, type HealthReadSignal, type SanitiseDestination } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import { numericHealthIn, redactNumericHealth, sanitise } from '../src/scribe/sanitiser';
+import { HEALTH_SPAN_MARKER, numericHealthIn, readingBeyondOwner, redactNumericHealth, sanitise, withoutReadingsBeyondOwner } from '../src/scribe/sanitiser';
 
 // The one floor that keeps measurements from outside content out of memory, and out of stored summaries. A match drops the
 // write, so precision wins over recall: it must not fire on ordinary life that puts a number near a word a metric also
@@ -444,5 +444,32 @@ describe('Waldo\'s score names with a number', () => {
     const text = 'Recovery at 42 today, so keep the run easy.';
     const result = sanitise({ payload: { body: text }, destination: 'owner_reply', canary_tokens: [...CANARIES], source_taint: null });
     expect(result.ok && JSON.stringify(result.payload)).toContain(text);
+  });
+});
+
+// A stored summary keeps what the owner said about their own health and loses only the readings their words do not vouch for.
+describe('a summary with a reading beyond the owner\'s words', () => {
+  const owner = 'I slept 6h last night and I feel flat.';
+
+  it('withholds the reading that came from elsewhere and keeps the rest, the owner\'s own reading included', () => {
+    const summary = 'The owner slept 6h last night. Waldo relayed resting heart rate 52 bpm from the watch. They agreed to move the 3pm review to Thursday.';
+    const kept = withoutReadingsBeyondOwner(summary, owner, HEALTH_SPAN_MARKER);
+    expect(kept).not.toBeNull();
+    expect(kept).toContain('slept 6h');
+    expect(kept).toContain('move the 3pm review to Thursday');
+    expect(kept).toContain(HEALTH_SPAN_MARKER);
+    expect(kept).not.toContain('52');
+    expect(readingBeyondOwner(kept!, owner)).toBe(false);
+  });
+
+  it('returns the text as it was when every reading is the owner\'s own', () => {
+    const summary = 'The owner slept 6h last night and felt flat.';
+    expect(withoutReadingsBeyondOwner(summary, owner, HEALTH_SPAN_MARKER)).toBe(summary);
+  });
+
+  it('with no owner words, withholds every reading', () => {
+    const kept = withoutReadingsBeyondOwner('HRV 41 ms this morning; lunch with Ana at 1.', undefined, HEALTH_SPAN_MARKER);
+    expect(kept).toContain('lunch with Ana');
+    expect(readingBeyondOwner(kept ?? '', undefined)).toBe(false);
   });
 });

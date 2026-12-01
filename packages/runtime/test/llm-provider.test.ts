@@ -36,7 +36,7 @@ import { createUnavailableSkillBudget } from '../src/skills/budget';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import type { CountResult, ResolvedSkillBudget, SkillBudgetFactory } from '../src/skills/budget';
 import type { HookRegistry, HookRuntimeContext } from '../src/hooks/registry';
-import { DEEP_ENCODING_MARKER, sanitise } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, DEEP_ENCODING_MARKER, sanitise } from '../src/scribe/sanitiser';
 import { withCallDeadline } from '../src/llm/time-budget';
 import type { RunEffectScope } from '../src/channels/run-effect-scope';
 
@@ -964,7 +964,8 @@ describe('RuntimeLLMProvider', () => {
     });
 
     it('are kept when a reply is halted by the post-call hook, so a billed halt is not free', async () => {
-      const gateway = new ScriptedGateway((request) => ({ ok: true, data: { ...response(request.request.model, `leaked ${canaryTokens[0]}`), input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 20 } }));
+      // A canary only a decoded view shows cannot be cut out of the text, so the reply is refused.
+      const gateway = new ScriptedGateway((request) => ({ ok: true, data: { ...response(request.request.model, `leaked ${btoa(canaryTokens[0]!)}`), input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 20 } }));
       const result = await new RuntimeLLMProvider({ gateway }).complete(terraThenSonnet, ownerCtx());
       expect(result.ok).toBe(false);
       const halted = result.attempts.filter((attempt) => attempt.outcome === 'failure');
@@ -1473,10 +1474,25 @@ describe('RuntimeLLMProvider', () => {
     expect(result.tool_call_source).toEqual({ text: 'email user@example.com' });
   });
 
+  it('withholds a plainly leaked canary from the model text and returns the rest', async () => {
+    const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model, `Your 3pm moved. leaked ${canaryTokens[0]}`) }));
+    const result = await new RuntimeLLMProvider({ gateway }).complete(briefRequest(), runtimeCtx());
+    expect(result).toMatchObject({ ok: true, response: { text: `Your 3pm moved. leaked ${CREDENTIAL_MARKER}` } });
+    expect(JSON.stringify(result)).not.toContain(canaryTokens[0]);
+  });
+
+  it('withholds a written secret from the model text and returns the rest', async () => {
+    const key = `sk-proj-${'A1b2C3d4'.repeat(4)}`;
+    const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model, `The key in that mail is ${key}; rotate it today.`) }));
+    const result = await new RuntimeLLMProvider({ gateway }).complete(briefRequest(), runtimeCtx());
+    expect(result).toMatchObject({ ok: true, response: { text: `The key in that mail is ${CREDENTIAL_MARKER}; rotate it today.` } });
+    expect(JSON.stringify(result)).not.toContain(key);
+  });
+
   it('halts through PostLLMCall hooks before returning unsafe model text', async () => {
     const gateway = new ScriptedGateway((request) => ({
       ok: true,
-      data: response(request.request.model, `leaked ${canaryTokens[0]}`),
+      data: response(request.request.model, `leaked ${btoa(canaryTokens[0]!)}`),
     }));
     const provider = new RuntimeLLMProvider({ gateway });
 
@@ -1542,8 +1558,13 @@ describe('RuntimeLLMProvider', () => {
       expect(result.response.output_items).toEqual(data.output_items);
     });
 
-    it('still halts forbidden on a canary token in the response text', async () => {
-      await expect(completeWith(withItems(`leaked ${canaryTokens[0]}`, 'plan'))).resolves.toMatchObject({
+    it('withholds a canary token in the response text and keeps the reply', async () => {
+      const result = await completeWith(withItems(`leaked ${canaryTokens[0]}`, 'plan'));
+      expect(result).toMatchObject({ ok: true, response: { text: `leaked ${CREDENTIAL_MARKER}` } });
+    });
+
+    it('still halts forbidden on a canary token only a decoded view of the text shows', async () => {
+      await expect(completeWith(withItems(`leaked ${btoa(canaryTokens[0]!)}`, 'plan'))).resolves.toMatchObject({
         ok: false,
         code: 'forbidden',
         reason: 'hook_halt',

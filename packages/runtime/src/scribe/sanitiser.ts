@@ -396,6 +396,16 @@ export const readingBeyondOwner = (text: string, owner: string | undefined): boo
   return numericHealthReadings(text).some((reading) => (reading.match(NUMBER) ?? []).some((number) => !said.has(number)));
 };
 
+// fence: health readings kept out of long-term memory. Text with every reading the owner's words do not vouch for withheld
+// as `marker`, the owner's own readings kept; null when the floor still finds one after that, so the caller keeps nothing.
+export const withoutReadingsBeyondOwner = (text: string, owner: string | undefined, marker: string): string | null => {
+  if (!readingBeyondOwner(text, owner)) return text;
+  const said = new Set(owner === undefined ? [] : asciiDigits(owner).match(NUMBER) ?? []);
+  const vouched = (reading: string) => (reading.match(NUMBER) ?? []).every((number) => said.has(number));
+  const kept = redactNumericHealth(text, marker, vouched, true);
+  return readingBeyondOwner(kept, owner) ? null : kept;
+};
+
 // The readings in the owner's words, as text: what vouches for a summary, which quotes no evidence of its own.
 export const ownerReadings = (owner: string | undefined): string | undefined => owner === undefined ? undefined : numericHealthReadings(owner).join('\n');
 
@@ -404,19 +414,22 @@ export const ownerReadings = (owner: string | undefined): string | undefined => 
 const ENDS_IN_HOURS = new RegExp(String.raw`\d\s*h(?:rs?|ours?)?$`, 'i');
 const STARTS_IN_MINUTES = new RegExp(String.raw`^${STAGE_MINUTES}`, 'i');
 const HOURS_BEFORE = new RegExp(String.raw`${STAGE_HOURS}$`, 'i');
-// Text with a reading is returned in ASCII digits; text with none is returned as it was.
-export const redactNumericHealth = (written: string, marker: string): string => {
+// Text with a reading is returned in ASCII digits; text with none is returned as it was. `keep`, when given, leaves a reading
+// it returns true for in place; `scores` also replaces the score readings the floor matches.
+export const redactNumericHealth = (written: string, marker: string, keep?: (reading: string) => boolean, scores = false): string => {
   const text = asciiDigits(written);
   const spans: Array<[number, number]> = [];
   const minutesAfter = new RegExp(String.raw`\s*${STAGE_MINUTES}`, 'iy');
   const tail = (end: number): number => { minutesAfter.lastIndex = end; return minutesAfter.exec(text)?.[0].length ?? 0; };
   const head = (start: number): number => HOURS_BEFORE.exec(text.slice(Math.max(0, start - 16), start))?.[0].length ?? 0;
   const span = ({ index, text: matched }: Found) => {
+    if (keep?.(matched)) return;
     const end = index + matched.length;
     spans.push([index - (STARTS_IN_MINUTES.test(matched) ? head(index) : 0), end + (ENDS_IN_HOURS.test(matched) ? tail(end) : 0)]);
   };
   proseReadings(text).forEach(span);
   for (const pattern of RAW_SENSOR_PATTERNS) found(pattern, text).filter((field) => SERIALIZED_FIELD.test(field.text)).forEach(span);
+  if (scores) for (const pattern of SCORE_READINGS) found(pattern, text).forEach(span);
   if (spans.length === 0) return written;
   spans.sort((a, b) => a[0] - b[0]);
   let out = '', at = 0;
@@ -1748,7 +1761,7 @@ function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseRes
 
   // fence: health readings kept out of stored copies. A reading is withheld in place and the rest is kept; the copy is
   // refused only when the floor still finds one after that (structured readings, or a span the rewrite cannot reach).
-  const kept = withoutHealthSpans(input, withheld);
+  const kept = withoutHealthSpans(input, withheld); // fence: health readings kept out of long-term memory
   if ('ok' in kept) return kept;
 
   // The offload store persists, so it never gets the model/owner readable seam: redact as memory_block.
@@ -1764,6 +1777,23 @@ function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseRes
     source_taint: input.source_taint,
     redactions: instructions.redactions,
   };
+}
+
+export const CREDENTIAL_MARKER = '[credential removed]';
+const escapedPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Each canary and each written secret replaced by the marker, in every string and key; a value under a secret-named field
+// is replaced whole, as the structured check reads it.
+function withoutCredentialSpans(payload: JsonValue, canaryTokens: readonly string[]): { invalid: boolean; payload: JsonValue; count: number } {
+  let count = 0;
+  const patterns = [
+    ...canaryTokens.filter((token) => token.length > 0).map((token) => new RegExp(escapedPattern(token), 'gi')),
+    ...SECRET_PATTERNS.map((pattern) => new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)),
+  ];
+  const transformed = transformJsonStrings(payload, (text, key) => {
+    if (key !== undefined && text.trim().length >= 12 && SECRET_FIELD_KEY.test(key.trim())) { count += 1; return CREDENTIAL_MARKER; }
+    return patterns.reduce((out, pattern) => out.replace(pattern, () => { count += 1; return CREDENTIAL_MARKER; }), text);
+  });
+  return transformed.invalid ? { invalid: true, payload, count: 0 } : { invalid: false, payload: transformed.payload, count };
 }
 
 function withoutHealthSpans(input: PreparedInput, redactions: Redaction[]): SanitiseResult | { payload: JsonValue; redactions: Redaction[] } {
@@ -1819,7 +1849,13 @@ export function sanitise(raw: SanitiseInput): SanitiseResult {
   return withDeepEncodingWithheld(input, sanitisePrepared);
 }
 
-function sanitisePrepared(input: PreparedInput, deep: Redaction[]): SanitiseResult {
+function sanitisePrepared(raw: PreparedInput, deep: Redaction[]): SanitiseResult {
+  // fence: credentials and canaries never reach the owner. Model text headed to the owner loses the matched span, not the
+  // whole reply; a match the rewrite cannot reach (one only a decoded view shows) still refuses it below.
+  const cleared = raw.destination === 'owner_reply' ? withoutCredentialSpans(raw.payload, raw.canary_tokens) : undefined;
+  if (cleared?.invalid) return denyInvalid({ stage: 'policy' });
+  const input = cleared === undefined || cleared.count === 0 ? raw : { ...raw, payload: cleared.payload };
+  if (cleared !== undefined && cleared.count > 0) deep = [...deep, { kind: 'credential', count: cleared.count }];
   const secret = containsCanaryOrSecret(input.payload, input);
   if (secret !== undefined) return secret;
 
