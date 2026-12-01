@@ -352,7 +352,7 @@
           "IMESSAGE_STOP": "1",
           "LANGFUSE_RETENTION_SWEEP": "dry",
           "IMESSAGE_VOICE": "1",
-          "WALDO_IMESSAGE_PROGRESS": "0",
+          "WALDO_IMESSAGE_PROGRESS": "1",
           "WHATSAPP_REPLY_BUTTONS": "1",
           "WHATSAPP_LIST_CARDS": "1",
           "WHATSAPP_REPLY_MERGE": "1",

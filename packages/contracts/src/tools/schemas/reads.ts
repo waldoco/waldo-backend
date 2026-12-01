@@ -485,6 +485,13 @@ export const readMemoryClaimSchema = z.strictObject({
   // read with their tools; never a reading).
   confidence: z.strictObject({ level: z.enum(['high', 'medium', 'low']), reason: z.string().min(1) }).optional(),
   learned_from: z.array(z.strictObject({ kind: z.string().min(1), ref: z.string().min(1), label: z.string().min(1) })).optional(),
+  // On a query read, how the claim was found: its rank in the words search, its rank in the meaning search and its similarity
+  // there (cosine, -1 to 1). A weak match is shown as weak, never dropped; the reader judges it.
+  match: z.strictObject({
+    words_rank: z.int().positive().optional(),
+    meaning_rank: z.int().positive().optional(),
+    similarity: z.number().min(-1).max(1).optional(),
+  }).optional(),
 });
 export const readMemoryResultSchema = z.strictObject({
   claims: z.array(readMemoryClaimSchema),
