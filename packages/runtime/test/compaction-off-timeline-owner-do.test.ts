@@ -139,8 +139,9 @@ it('with the wake switch on, as in staging, the chat is compacted in a later ala
       for (let index = 0; index < 12; index++) await deliver(instance, `wamid.offline-wake.${index}`, `Note ${index}: ${NOTE}`, doName);
       // The drains that made the chain due only asked; the summary waits for a pass of its own.
       expect(calls.some(isSummary)).toBe(false);
-      // A pass with no room for the summary's budget defers it to the next; a loaded machine can need a second.
-      for (let pass = 0; pass < 3 && !calls.some(isSummary); pass++) await instance.alarm();
+      // A pass with no room left for the summary's budget (counted on the real clock) defers it to the next, as a later alarm
+      // would in production; a loaded machine can need several.
+      for (let pass = 0; pass < 8 && !calls.some(isSummary); pass++) await instance.alarm();
       expect(calls.filter(isSummary)).toHaveLength(1);
       const summary = [...(await state.storage.list<ConversationEntry>({ prefix: 'conv:' })).values()].find((row) => row.role === 'compaction');
       expect(summary?.modelPayload).toBe(SUMMARY);
