@@ -106,6 +106,15 @@ describe('a run Waldo started ends with end_run', () => {
     expect(result.kept).not.toContain('\\"safety\\"');
   });
 
+  it('a flag the model writes only as a bare line in its message, with no safety field, still brings the country line', async () => {
+    const line = withChatSafety('x\n{"safety":"medical_emergency"}', 'UTC', null).slice(1).trim();
+    const result = await run('run-end-crisis-bare', [end({ outcome: 'send', reason: 'they described chest pain', message: 'Please call for help now.\n{"safety":"medical_emergency"}' })]);
+    expect(result.outcomes).toEqual(['speak']);
+    expect(result.kept).toContain('Please call for help now.');
+    expect(result.kept).toContain(JSON.stringify(line).slice(1, 40));
+    expect(result.kept).not.toContain('\\"safety\\"');
+  });
+
   it('a follow_up with a time runs again then with its reason as the note; one without is an act', async () => {
     const deferred = await run('run-end-defer', [end({ outcome: 'follow_up', reason: 'see if the deck went out', until: `${DAY}T15:00` })]);
     expect(deferred.outcomes).toEqual(['defer']);
