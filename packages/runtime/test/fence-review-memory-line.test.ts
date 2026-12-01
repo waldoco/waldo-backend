@@ -47,7 +47,7 @@ describe('a stranger\'s line in memory, acted on by a later run that it does not
     ran.length = 0;
     const events: ToolLoopEvent[] = [];
     let round = 0;
-    await runToolLoop({ handlers: [...handlers], ctx: ctx(), maxSteps: 2, stableMenu: true, loader: harnessToolLoader, outsideEgressFence: true, onTool: (event) => events.push(event),
+    await runToolLoop({ handlers: [...handlers], ctx: ctx(), maxSteps: 2, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
       step: async () => (round++ === 0 ? { text: LINE, tool_calls: [call] } : { text: 'done' }) });
     return { event: events[0]!, result: JSON.parse(events[0]!.output.split('\n[')[0]!) as { ok: boolean; error_code?: string } };
   };
