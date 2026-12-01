@@ -6079,18 +6079,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     });
     const nightly = (entry: ScheduleEntry) => entry.id === MEMORY_DAYTIME_ID ? retiredScheduleKind({ cancel: id => scheduler.cancel(id), log })(entry) : nightlyPass(entry);
     const calendarGate = new DeliveryGateStore(storage.sql);
-    // A health change marks the day in the trigger's book, which keeps a repeated wake from adding a fact twice, and is a fact
-    // for the loop's next run, only while the owner lets Waldo use their health.
+    // A day whose health changed is a fact for the loop's next run, one per change, while the owner lets Waldo use their health.
+    // The trigger's book names a reason on it only the first time that day has it.
     const healthBook = healthTriggerBook(storage.sql);
-    const healthFact = (day: string, reasons: readonly HealthWakeReason[]) => { if (reasons.length && healthModelUse(storage.kv, Date.now()).readable) this.loopInbox().append({ dedupe_key: inboxDedupeKey.healthChanged(day, reasons), occurred_at: Date.now(), body: { kind: 'health_changed', day, reasons: [...reasons] } }); };
-    const healthChanged = async (day: string) => {
-      healthBook.mark(day, Date.now()); healthFact(day, ['zone_change']);
-    };
-    // A wake the recompute found in the stored rows: noted once per reason per day, and a fact only when one is new.
-    const healthWoken = async (day: string, reasons: readonly HealthWakeReason[]) => {
+    const healthFact = (day: string, reasons: readonly HealthWakeReason[], at: number) => { if (healthModelUse(storage.kv, Date.now()).readable) this.loopInbox().append({ dedupe_key: inboxDedupeKey.healthChanged(day, reasons, at), occurred_at: Date.now(), body: { kind: 'health_changed', day, reasons: [...reasons] } }); };
+    const healthChanged = async (day: string) => { const at = Date.now(); healthBook.mark(day, at); healthFact(day, ['zone_change'], at); };
+    const healthWoken = async (day: string, reasons: readonly HealthWakeReason[], at: number) => {
       if (reasons.includes('workout_ended')) storage.kv.delete(WORKOUT_NOTED_KEY);
-      const fresh = reasons.filter(reason => healthBook.markOnce(day, Date.now(), reason));
-      healthFact(day, fresh);
+      healthFact(day, reasons.filter(reason => healthBook.markOnce(day, Date.now(), reason)), at);
     };
     const healthRpc = (operation: string, payload: string) => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', operation, payload);
     // The newest derived row under model-use consent: with that consent withdrawn it returns nothing.
@@ -6099,9 +6095,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       readSeries: range => healthRpc('series_read', JSON.stringify(range)), writeContext: payload => healthRpc('context_write', payload),
       readScores: day => healthRpc('scores_read', JSON.stringify({ day })), readHistory: days => healthRpc('scores_history', JSON.stringify({ days })),
       compute: dailyScoresFor(this.env.HEALTH_PROVISIONAL_SCORES, this.env.HEALTH_FORM_V11), trainingLoad: this.env.HEALTH_TRAINING_LOAD === '1', scoreParts: this.env.HEALTH_SCORE_PARTS === '1', usual: this.env.HEALTH_USUAL === '1', dayLoad: this.env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(this.env.HEALTH_PASSIVE_LOAD), stressCurve: this.env.HEALTH_STRESS_CURVE === '1', formCurve: this.env.HEALTH_FORM_CURVE === '1', readCurves: () => healthRpc('form_curves_read', '{}'),
-      ...(this.env.HEALTH_COACHING === '1' ? { readSettings: () => healthRpc('settings_read', '{}') } : {}), readDemand: range => this.setup('app').calendarDemand(range), onZoneChange: healthChanged, readFeel: day => feelBook((operation, payload) => healthRpc(operation, payload)).read(day),
+      ...(this.env.HEALTH_COACHING === '1' ? { readSettings: () => healthRpc('settings_read', '{}') } : {}), readDemand: range => this.setup('app').calendarDemand(range), readFeel: day => feelBook((operation, payload) => healthRpc(operation, payload)).read(day),
     }, forgetDemand: day => forgetDemandDay(storage.sql, day, Date.now()),
-      wakes: { enabled: () => schedPrefs.enabled('health_proposals'), woken: healthWoken,
+      wakes: { woken: healthWoken,
         readContext: readModelHealth, noted: startedAt => (this.env.WORKOUT_WAKE === '1' && workoutStillFresh(storage.kv.get(WORKOUT_NOTED_KEY), startedAt) ? ['workout_ended'] : []) } });
     const calendarFactsLanded: OwnerRuntime['calendarFactsLanded'] = async facts => {
       const now = Date.now();

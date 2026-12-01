@@ -56,14 +56,15 @@ describe('a health change', () => {
     });
   });
 
-  it('lands as one health_changed fact while health model use is on, and as nothing while it is off or never asked', async () => {
+  it('lands as a health_changed fact for each change while health model use is on, and as nothing while it is off or never asked', async () => {
     const facts = (state: DurableObjectState) => state.storage.sql.exec<{ dedupe_key: string; body: string }>("SELECT dedupe_key, body FROM inbox_facts WHERE dedupe_key LIKE 'health_changed:%'").toArray();
     await inOwner('health-fact-on', async (owner, state) => {
       setHealthModelUse(state.storage.kv, true);
       await runtime(owner).ready;
       await runtime(owner).healthChanged(DAY);
+      vi.setSystemTime(NOW + 60_000);
       await runtime(owner).healthChanged(DAY);
-      expect(facts(state)).toEqual([{ dedupe_key: inboxDedupeKey.healthChanged(DAY, ['zone_change']), body: JSON.stringify({ kind: 'health_changed', day: DAY, reasons: ['zone_change'] }) }]);
+      expect(facts(state)).toEqual([NOW, NOW + 60_000].map(at => ({ dedupe_key: inboxDedupeKey.healthChanged(DAY, ['zone_change'], at), body: JSON.stringify({ kind: 'health_changed', day: DAY, reasons: ['zone_change'] }) })));
     });
     for (const [name, consent] of [['health-fact-off', false], ['health-fact-unasked', null]] as const) {
       await inOwner(name, async (owner, state) => {
@@ -89,14 +90,15 @@ describe('a health change', () => {
 });
 
 describe('the health_changed fact', () => {
-  it('carries a local day and reason names only, each reason once', () => {
+  it('carries a local day and reason names only, each reason once, and may name none', () => {
     expect(inboxFactBodySchema.safeParse({ kind: 'health_changed', day: '2026-12-01', reasons: ['zone_change', 'load_jump'] }).success).toBe(true);
     expect(inboxFactBodySchema.safeParse({ kind: 'health_changed', day: '2026-12-01', reasons: ['zone_change', 'zone_change'] }).success).toBe(false);
     expect(inboxFactBodySchema.safeParse({ kind: 'health_changed', day: '2026-12-01', reasons: ['resting_hr_52'] }).success).toBe(false);
-    expect(inboxFactBodySchema.safeParse({ kind: 'health_changed', day: '2026-12-01', reasons: [] }).success).toBe(false);
+    expect(inboxFactBodySchema.safeParse({ kind: 'health_changed', day: '2026-12-01', reasons: [] }).success).toBe(true);
     expect(inboxFactBodySchema.safeParse({ kind: 'health_changed', day: '2026-12-01', reasons: ['zone_change'], value: 52 }).success).toBe(false);
   });
-  it('dedupes on the day and the set of reasons, in any order', () => {
-    expect(inboxDedupeKey.healthChanged('2026-12-01', ['load_jump', 'zone_change'])).toBe(inboxDedupeKey.healthChanged('2026-12-01', ['zone_change', 'load_jump']));
+  it('dedupes on the day, the set of reasons in any order, and the run that saw the change', () => {
+    expect(inboxDedupeKey.healthChanged('2026-12-01', ['load_jump', 'zone_change'], 1)).toBe(inboxDedupeKey.healthChanged('2026-12-01', ['zone_change', 'load_jump'], 1));
+    expect(inboxDedupeKey.healthChanged('2026-12-01', [], 1)).not.toBe(inboxDedupeKey.healthChanged('2026-12-01', [], 2));
   });
 });
