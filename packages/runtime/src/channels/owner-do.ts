@@ -801,7 +801,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private readonly inbox = new TelegramOwnerInbox(this.ctx.storage, persistInboxWake);
   private readonly liveAttempts = new Set<string>();
   private activeInbox: InboxRecord | null = null;
-  private activeScope: RunEffectScope | undefined;
+  private activeScope: RunEffectScope | undefined; private loopRunRef: string | undefined; // the loop run in progress, whose cards carry its id
   // "Why this changed": the steps gathered from the cards a day card's turn raises, while it is written.
   private readonly whyHolder: WhyHolder = {};
   // The WhatsApp turn running now: the owner's message it answers (its wamid), whether that message was itself a swipe-reply,
@@ -5229,7 +5229,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const source = browserSources.guard(payload); await source();
       return this.browserTasks.resolve(this.browserTasks.principal, source);
     } });
-    const currentRunRef = () => this.activeApp?.id ?? this.activeScope?.runId;
+    const currentRunRef = () => this.activeApp?.id ?? this.activeScope?.runId ?? this.loopRunRef;
     const effects = ownerEffectLedger(storage, () => deps.now(), currentRunRef);
     const ownerRef = () => identity.get<string>('owner_principal_ref') ?? String(owner);
     const ownerRefAliases = () => [...new Set([identity.get<string>('telegram_subject'), identity.get<string>('whatsapp_subject'), identity.get<string>('app_subject'), String(owner)])].filter((ref): ref is string => !!ref && ref !== '0');
@@ -6288,14 +6288,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // The lease scope is the run's currentness check: the responder checks it before every model call and tool step, so an
       // owner's message fences the wake at its next safe point (ClosedRunError) and the wake is placed again after it.
       run: async (trace, text, scope) => {
-        scope.admit();
+        scope.admit(); this.loopRunRef = scope.runId;
         wakeEnds.set(trace, null); wakeMade.set(trace, []);
         try {
           await this.asOwnerJob('heartbeat', trace, async () => responder.prompt(trace, owner, text, async (_hop, work) => work(), [...loopRunTools(this.env.UNDOABLE_INWARD === '1'), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'], async () => { scope.admit(); }, undefined,
             await healthLogLines(), 'external', loopRunRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true));
           scope.admit();
           return wakeEnds.get(trace)?.chosen ?? null;
-        } finally { wakeEnds.delete(trace); }
+        } finally { wakeEnds.delete(trace); if (this.loopRunRef === scope.runId) this.loopRunRef = undefined; }
       },
       record: row => {
         log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });

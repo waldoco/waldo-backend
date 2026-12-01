@@ -13,7 +13,7 @@ import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispat
 import { TOOL_RECORDS } from '../records';
 
 export type TaintedActionDesk = Readonly<{
-  proposeTaintedAction(proposal: TaintedActionProposal, options?: Pick<ProposeOptions, 'why'>): Promise<string>;
+  proposeTaintedAction(proposal: TaintedActionProposal, options?: Pick<ProposeOptions, 'why' | 'call'>): Promise<string>;
   placement?(id: string): CardPlacement;
   waitingTaintedActions?(tool: string): readonly Readonly<{ approval_id: string; args: Readonly<Record<string, unknown>> }>[];
 }>;
@@ -120,7 +120,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     const proposal_id = await desk.proposeTaintedAction({
       operation_ref: await ownerEffectOperationRef(ctx), tool: tool.data, args: frozen, args_digest: digest, reasoning: args.reasoning, source: 'external',
       ...(preview ? { preview } : {}), ...(ctx.askedIn ? { asked_in: ctx.askedIn } : {}),
-    }, { why: callWhy(ctx) });
+    }, { why: callWhy(ctx), call: ctx?.toolCallId });
     return {
       ok: true,
       data: { proposal_id, tool: tool.data, status: proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Not now buttons', 'Nothing ran.'), executed: false },

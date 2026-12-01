@@ -43,7 +43,7 @@ type Undo = ({ op: 'cancel'; id: string } | { op: 'restore'; id: string } | { op
 // Waldo withdrew a card, and the newer card that closed it when one did. chat_approval_json: the owner's message that
 // approved the card in words, where it did.
 type LedgerRow = { id: string; kind: string; status: string; summary: string; payload_json: string; undo_json: string | null; created_at: number; decided_at: number | null; proposal_digest?: string | null; origin_run_ref?: string | null; deferred_at?: number | null; card_waits_on?: string | null;
-  replaces?: string | null; withdrawn_reason?: string | null; replaced_by?: string | null; raised_outside?: number | null; withdrawn_outside?: number | null; grant_json?: string | null; settle_after?: number | null; settle_tries?: number | null; why_json?: string | null; chat_approval_json?: string | null };
+  replaces?: string | null; withdrawn_reason?: string | null; replaced_by?: string | null; raised_outside?: number | null; withdrawn_outside?: number | null; grant_json?: string | null; settle_after?: number | null; settle_tries?: number | null; why_json?: string | null; chat_approval_json?: string | null; origin_call?: string | null };
 // running: approved, and its frozen call waits for or runs on the jobs lane. withdrawn: Waldo closed its own card while it
 // still waited on the owner; nothing ever moves a withdrawn card.
 type DeskStatus = 'card_unconfirmed' | 'open' | 'review_only' | 'changing' | 'skipped' | 'expired' | 'running' | 'done' | 'rejected' | 'failed' | 'stale' | 'uncertain' | 'unverified' | 'undone' | 'withdrawn';
@@ -219,9 +219,9 @@ export type Replacement = Readonly<{ approval_id: string; replaced: boolean; sta
 // ownerTurn: the owner started this turn with their own message, whatever it read since (ownerStartedTurn). With the owner's
 // "Just do it" choice on and AUTONOMY_OWNER_TURNS, such a request runs with no card too, unless it reaches a party named only in
 // outside text (the recipient guard in runAsked).
-export type ProposeOptions = Readonly<{ replaces?: string; outside?: boolean; origin?: RunOrigin; why?: readonly TrailStep[]; asked?: boolean; ownerTurn?: OwnerTurn }>;
+export type ProposeOptions = Readonly<{ call?: string; replaces?: string; outside?: boolean; origin?: RunOrigin; why?: readonly TrailStep[]; asked?: boolean; ownerTurn?: OwnerTurn }>;
 // What a call's provenance lets it do without a card, as askedBy reads it off the turn.
-export type AskedOptions = Pick<ProposeOptions, 'asked' | 'ownerTurn'>;
+export type AskedOptions = Pick<ProposeOptions, 'asked' | 'ownerTurn' | 'call'>;
 // What the MCP handler knows of the tool a call names, from the owner's connection and the server's definition: a catalogue
 // app (one the console offers, whose writes that speak as the owner are named), a tool its server marks destructive, and a
 // write that speaks as the owner to other people, whose recipients code cannot list.
@@ -274,7 +274,7 @@ export type ApprovalDesk = Readonly<{
   proposeAgentMailSend(payload: AgentMailSendProposal, options?: ProposeOptions): Promise<string>;
   proposeMcpCall(payload: McpCallProposal, options?: AskedOptions & Readonly<{ reach?: McpReach }>): Promise<string>;
   // runRef: the run the card belongs to when it is not the turn running now (a task worker's step: task:<job id>).
-  proposeTaintedAction(payload: TaintedActionProposal, options?: Pick<ProposeOptions, 'why'> & Readonly<{ runRef?: string }>): Promise<string>;
+  proposeTaintedAction(payload: TaintedActionProposal, options?: Pick<ProposeOptions, 'why' | 'call'> & Readonly<{ runRef?: string }>): Promise<string>;
   // A card asking the owner to let Waldo do one class of thing without asking; approving it is the only way the chat creates
   // a grant. Raised only on the owner's own turn, by the caller's check.
   proposeStandingGrant(terms: AppAutonomyGrantTermsV1, options?: Pick<ProposeOptions, 'why'> & AskedOptions): Promise<string>;
@@ -822,7 +822,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   sql.exec(`CREATE TABLE IF NOT EXISTS ledger (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT NOT NULL,
     undo_json TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`);
-  for (const column of ['proposal_digest', 'origin_run_ref', 'card_waits_on', 'replaces', 'withdrawn_reason', 'replaced_by', 'grant_json', 'why_json', 'chat_approval_json']) {
+  for (const column of ['proposal_digest', 'origin_run_ref', 'card_waits_on', 'replaces', 'withdrawn_reason', 'replaced_by', 'grant_json', 'why_json', 'chat_approval_json', 'origin_call']) {
     if (!sql.exec<{ name: string }>('PRAGMA table_info(ledger)').toArray().some(existing => existing.name === column)) sql.exec(`ALTER TABLE ledger ADD COLUMN ${column} TEXT`);
   }
   for (const column of ['deferred_at', 'raised_outside', 'withdrawn_outside', 'settle_after', 'settle_tries']) {
@@ -849,10 +849,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // Every surface but the app gets the desk's cards and receipts as messages; the app renders them from the ledger.
   const messages = surface !== 'app';
   const commit = deps.commit ?? (<T>(work: () => T) => work());
-  const bindOrigin = (id: string, origin: string | undefined) => {
+  const bindOrigin = (id: string, origin: string | undefined, call?: string) => { // call: the proposing tool call, which with the run names what a decision answers
     if (origin === undefined) return;
     if (!origin || origin.length > 256 || /[\u0000-\u001f]/.test(origin)) throw new Error('invalid approval origin');
-    sql.exec('UPDATE ledger SET origin_run_ref = ? WHERE id = ? AND origin_run_ref IS NULL', origin, id);
+    sql.exec('UPDATE ledger SET origin_run_ref = ?, origin_call = ? WHERE id = ? AND origin_run_ref IS NULL', origin, call && call.length <= 256 && !/[\u0000-\u001f]/.test(call) ? call : null, id);
   };
   const bindWhy = (id: string, steps: readonly TrailStep[] | undefined) => {
     const json = whyJson(steps);
@@ -2094,7 +2094,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       if (ctx?.assertTaskSourceCurrent) await ctx.assertTaskSourceCurrent();
       const summary = describeGoogleTaskChange(proposal);
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at, proposal_digest) VALUES (?, 'google_task_change', 'card_unconfirmed', ?, ?, NULL, ?, NULL, ?)", id, summary, JSON.stringify(proposal), deps.now(), digest);
-      bindOrigin(id, originRunRef);
+      bindOrigin(id, originRunRef, ctx?.toolCallId);
       bindWhy(id, callWhy(ctx));
       bindOptions(id, { outside: turnReadOutside(ctx) });
       if (await runAsked(id, askedBy(ctx))) return id;
@@ -2133,7 +2133,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const id = `p${deps.newId()}`;
       const summary = describeEmail(payload);
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at) VALUES (?, 'email_send', 'card_unconfirmed', ?, ?, NULL, ?, NULL)", id, summary, JSON.stringify(payload), deps.now());
-      bindOrigin(id, originRunRef);
+      bindOrigin(id, originRunRef, options.call);
       bindWhy(id, options.why);
       bindOptions(id, options);
       if (await runAsked(id, options)) return id;
@@ -2151,7 +2151,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const id = `p${deps.newId()}`;
       const summary = describeMessage(payload);
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at) VALUES (?, 'message_send', 'card_unconfirmed', ?, ?, NULL, ?, NULL)", id, summary, JSON.stringify(payload), deps.now());
-      bindOrigin(id, originRunRef);
+      bindOrigin(id, originRunRef, options.call);
       bindWhy(id, options.why);
       bindOptions(id, { outside: options.outside === true });
       if (await runAsked(id, options)) return id;
@@ -2172,7 +2172,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const originRunRef = deps.currentRunRef?.();
       const id = `p${deps.newId()}`;
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at, proposal_digest) VALUES (?, 'agent_mail_send', 'card_unconfirmed', ?, ?, NULL, ?, NULL, ?)", id, describeAgentMail(payload), JSON.stringify(payload), deps.now(), payload.parts_digest);
-      bindOrigin(id, originRunRef);
+      bindOrigin(id, originRunRef, options.call);
       bindWhy(id, options.why);
       bindOptions(id, options);
       if (await runAsked(id, options)) return id;
@@ -2185,7 +2185,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const id = `p${deps.newId()}`;
       const summary = describeMcp(payload);
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at, proposal_digest) VALUES (?, 'mcp_call', 'card_unconfirmed', ?, ?, NULL, ?, NULL, ?)", id, summary, JSON.stringify(payload), deps.now(), await mcpDigest(payload));
-      bindOrigin(id, originRunRef);
+      bindOrigin(id, originRunRef, options.call);
       if (await runAsked(id, options, options.reach)) return id;
       await present(id);
       return id;
@@ -2196,7 +2196,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const originRunRef = options?.runRef ?? deps.currentRunRef?.();
       const id = `p${deps.newId()}`;
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at, proposal_digest) VALUES (?, 'tainted_action', 'card_unconfirmed', ?, ?, NULL, ?, NULL, ?)", id, describeTaintedAction(payload), JSON.stringify(payload), deps.now(), payload.args_digest);
-      bindOrigin(id, originRunRef);
+      bindOrigin(id, originRunRef, options.call);
       bindWhy(id, options.why);
       await present(id);
       return id;
@@ -2208,7 +2208,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const id = `p${deps.newId()}`;
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at, proposal_digest) VALUES (?, 'standing_grant', 'card_unconfirmed', ?, ?, NULL, ?, NULL, ?)",
         id, describeStandingGrant(parsed), JSON.stringify({ terms: parsed }), deps.now(), await sha256Hex(stableJson(parsed)));
-      bindOrigin(id, originRunRef);
+      bindOrigin(id, originRunRef, options.call);
       bindWhy(id, options.why);
       if (await runAsked(id, options)) return id;
       await present(id);
@@ -2249,7 +2249,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
         const stored: Stored = { ...bound, ...(seen ? { seen_etag: seen } : {}), ...seenTime, ...seenTarget, ...(before?.attendees ? { seen_guests: before.attendees } : {}), ...(operationRef ? { operation_ref: operationRef } : {}), time_zone: deps.timezone };
         const summary = `${describe(stored)}. ${bound.reason}`;
         sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at) VALUES (?, 'calendar_change', 'card_unconfirmed', ?, ?, NULL, ?, NULL)", id, summary, JSON.stringify(stored), deps.now());
-        bindOrigin(id, originRunRef);
+        bindOrigin(id, originRunRef, options.call);
         bindWhy(id, options.why);
         bindOptions(id, options);
         if (await runAsked(id, options)) return id;
@@ -2269,7 +2269,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       assertReplaceable(options.replaces);
       const id = `p${deps.newId()}`;
       sql.exec("INSERT INTO ledger (id, kind, status, summary, payload_json, undo_json, created_at, decided_at) VALUES (?, 'calendar_plan', 'card_unconfirmed', ?, ?, NULL, ?, NULL)", id, planReview(plan), JSON.stringify(plan), deps.now());
-      bindOrigin(id, deps.currentRunRef?.());
+      bindOrigin(id, deps.currentRunRef?.(), options.call);
       bindWhy(id, options.why);
       bindOptions(id, options);
       if (await runAsked(id, options)) return id;
