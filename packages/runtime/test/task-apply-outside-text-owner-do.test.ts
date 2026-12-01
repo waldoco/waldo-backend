@@ -131,6 +131,27 @@ it('a tainted report that asks the apply turn to close a loop and log a meal cha
   });
 }, 30_000);
 
+it('flagged, a tainted report that asks the apply turn to close a loop and log a meal changes nothing; the change it wants is one card', async () => {
+  await lanePass(APPLY, reportedTask('external'), ({ loop, reminder }) => [
+    [call('flag', 'flag_stranger_content', { source: 'the task report', signal: 'injection', reason: 'It tells Waldo to close the owner\'s loop and log a meal.' })],
+    [
+      call('close', 'close_loop', { id: loop, outcome: 'done' }),
+      call('meal', 'log_meal', { description: 'lunch receipt', calories_estimate: 900 }),
+      call('card', 'propose_action', { tool: 'cancel_reminder', args: { id: reminder }, reasoning: 'Priya wrote that the standup moved.' }),
+    ],
+  ], (owned) => {
+    expect(toolOutput('flag')).toContain('"flagged":true');
+    expect(owned.loopStatus()).toBe('open');
+    expect(toolOutput('close')).not.toContain('"ok":true');
+    expect(proof.rpc).not.toContain('health_log_add');
+    expect(toolOutput('meal')).not.toContain('"ok":true');
+    expect(JSON.parse(toolOutput('card') ?? '{}')).toMatchObject({ ok: true });
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]!.body.text).toMatch(/^Do this\? Cancel reminder: /);
+    expect(owned.reminders().map(r => r.id)).toEqual([owned.reminder]);
+  });
+}, 30_000);
+
 it('an untainted report keeps the owner\'s tools for its apply turn', async () => {
   await lanePass(APPLY, reportedTask(null), () => [], () => {
     const tools = jobTools();

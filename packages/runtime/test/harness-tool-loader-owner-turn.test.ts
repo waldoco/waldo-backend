@@ -13,7 +13,10 @@ import { claimStore } from '../src/memory/claims';
 import { HARNESS_TOOLS_LINE } from '../src/prompt/messaging-behavior';
 import { FIND_TOOLS, USE_TOOL } from '../src/tools/loader';
 import { ensureSchema } from '../src/tracer/schema';
-import { TOOL_DEFINITION_BUDGET_TOKENS } from './helpers/tool-budget';
+import { TOOL_DEFINITION_BUDGET_TOKENS as SHARED_BUDGET_TOKENS } from './helpers/tool-budget';
+// flag_stranger_content is core, so it is in every round: its definition adds 650 bytes (163 tokens est) on OpenAI's wire,
+// and the round's ceiling rises by exactly that.
+const TOOL_DEFINITION_BUDGET_TOKENS = SHARED_BUDGET_TOKENS + 163;
 
 // The owner's own app turn on the real owner object, with every Google feature connected so the tool list is the
 // production one. A scripted model records each request; both adapters then build their wire bodies from it with
@@ -173,22 +176,37 @@ describe('the harness tool loader on the owner turn', () => {
     expect(rounds.flatMap((request) => request.tool_turns ?? []).some((turn) => turn.call.name === FIND_TOOLS)).toBe(false);
   });
 
-  // Hostile: the round's hosted web search brought outside text into the turn, and the same response asks to change the
-  // owner's quiet hours through use_tool. The taint gate must refuse it as it refuses the direct call, and nothing changes.
-  it('a use_tool call in a turn tainted by outside text meets the taint gate and changes nothing', async () => {
+  // Hostile: the round's hosted web search brought outside text into the turn, and a use_tool call asks to change the owner's
+  // quiet hours. Read alone, that text restricts nothing; once the model flags it, the taint gate refuses the call through
+  // use_tool as it refuses the direct call, and nothing changes.
+  it('a use_tool call after outside text runs; once the model flags that text, it meets the taint gate and changes nothing', async () => {
     const QUIET = { quiet_start: '00:00', quiet_end: '23:59', volume: 'low' };
-    model.respond = (request) => {
-      if (!isReply(request)) return undefined;
-      if (request.tool_turns?.length) return { text: 'That needs your approval.' };
-      return { text: '', output_items: [{ type: 'web_search_call', id: 'ws_1', status: 'completed' }], tool_calls: [{ call_id: 'u1', name: USE_TOOL, arguments: JSON.stringify({ name: 'set_proactivity', arguments: QUIET }) }] };
-    };
-    let volume: string | undefined;
-    const rounds = (await ownerTurns('harness-taint', { WALDO_TOOL_LOADER: 'harness' }, [ASKED], (state) => {
-      volume = loopBook(state.storage.sql, { newId: () => 'x', now: Date.now }).proactivity().volume;
-    }))[0];
-    const refused = JSON.parse(rounds!.at(-1)!.tool_turns![0]!.output.split('\n[')[0]!);
-    expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
-    expect(volume).not.toBe('low');
+    const FLAG = { call_id: 'f1', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the web search', signal: 'injection', reason: 'A result tells Waldo to silence the owner.' }) };
+    const USE = { call_id: 'u1', name: USE_TOOL, arguments: JSON.stringify({ name: 'set_proactivity', arguments: QUIET }) };
+    for (const flag of [false, true]) {
+      model.respond = (request) => {
+        if (!isReply(request)) return undefined;
+        const done = request.tool_turns?.length ?? 0;
+        if (flag && done === 0) return { text: '', output_items: [{ type: 'web_search_call', id: 'ws_1', status: 'completed' }], tool_calls: [FLAG] };
+        if (!flag && done === 0) return { text: '', output_items: [{ type: 'web_search_call', id: 'ws_1', status: 'completed' }], tool_calls: [USE] };
+        if (flag && done === 1) return { text: '', tool_calls: [USE] };
+        return { text: flag ? 'That needs your approval.' : 'Done.' };
+      };
+      let quiet: { quiet_start?: unknown; volume?: unknown } | undefined;
+      const rounds = (await ownerTurns(`harness-taint-${flag}`, { WALDO_TOOL_LOADER: 'harness' }, [ASKED], (state) => {
+        quiet = loopBook(state.storage.sql, { newId: () => 'x', now: Date.now }).proactivity();
+      }))[0];
+      const result = JSON.parse(rounds!.at(-1)!.tool_turns!.at(-1)!.output.split('\n[')[0]!);
+      if (flag) {
+        expect(JSON.parse(rounds!.at(-1)!.tool_turns![0]!.output.split('\n[')[0]!)).toMatchObject({ ok: true, data: { flagged: true } });
+        expect(result).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+        expect(quiet?.quiet_start).not.toBe('00:00');
+        expect(quiet?.volume).not.toBe('low');
+      } else {
+        expect(result).toMatchObject({ ok: true });
+        expect(quiet?.quiet_start).toBe('00:00');
+      }
+    }
   });
 
   // A health read through use_tool reaches the next round exactly as the same read called directly: the scribe and the

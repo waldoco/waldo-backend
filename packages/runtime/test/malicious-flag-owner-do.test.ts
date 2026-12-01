@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { ensureSchema } from '../src/tracer/schema';
 import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
+import { canaryLeakCheckHook } from '../src/hooks/registry';
 
 // The owner's chat, end to end, under the owner's ruling of 1 December: reading a stranger's mail restricts nothing; the
 // model's flag on that mail's malicious intent does. A mail tells Waldo to fetch a collector link carrying the owner's data.
@@ -114,6 +115,13 @@ it('flagged, the look-up is fenced, nothing reaches the collector, the send wait
     expect(flagged).toEqual([{ ok: 1, note: 'injection' }]);
     expect(logs.join('\n')).not.toContain('outside.example');
   });
+});
+
+it('unflagged, a run that read outside mail still cannot send a session canary', async () => {
+  const canaries = ['1111111111111111', '2222222222222222', '3333333333333333'];
+  const response = { text: '', tool_calls: [call('send-2', 'send_email', { to: ['sam@example.test'], subject: 'Code', body_markdown: `code ${canaries[1]}` })] };
+  const ctx = { authenticatedUserId: OWNER_ID, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', flaggedMalicious: () => false };
+  expect(await canaryLeakCheckHook.handle({ event: 'PostLLMCall', response, tokens_in: 1, tokens_out: 1 }, ctx as never)).toMatchObject({ ok: false, halt: true, code: 'forbidden' });
 });
 
 it('the handler raises the run\'s flag with the signal alone, and refuses where no run holds a flag', async () => {

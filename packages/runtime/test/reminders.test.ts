@@ -110,8 +110,9 @@ describe('owner-local DST recurrence edge cases', () => {
   });
 });
 
-// A reminder is the owner's own ask only when set_reminder ran on the owner's own words: a message of theirs alone, in a turn that
-// had read nothing outside and carried nothing in. Only such a reminder makes its inward, undoable writes with no card when it fires.
+// A reminder is the owner's own ask only when set_reminder ran on the owner's own words: a message of theirs alone, in a turn
+// where the model flagged no stranger content. Reading or carrying in outside text keeps the ask; the outside mark still records
+// where the text came from. Only such a reminder makes its inward, undoable writes with no card when it fires.
 describe('who asked for a reminder', () => {
   const written: string[] = [];
   const book = { set: async (args: { note: string }, how?: { outside?: boolean; asked?: boolean }) => { written.push(`${args.note}${how?.outside ? ':outside' : ''}${how?.asked ? ':asked' : ''}`); return { id: 'reminder:1', ...args }; } } as unknown as ReminderBook;
@@ -119,8 +120,10 @@ describe('who asked for a reminder', () => {
   const owner = { runOrigin: 'owner', toolArgSourceTaint: null, ownerMessage: { ownWordsOnly: true, words: 'remind me at 9 to log dinner', messageRef: 'm1' } };
   it.each([
     ['the owner\'s own words', owner, 'dinner:asked'],
-    ['a turn that had read outside content', { ...owner, toolArgSourceTaint: 'external' }, 'dinner:outside'],
-    ['a turn that carried outside content in', { ...owner, carriedOutside: true }, 'dinner'],
+    ['a turn that had read outside content', { ...owner, toolArgSourceTaint: 'external' }, 'dinner:outside:asked'],
+    ['a turn that carried outside content in', { ...owner, carriedOutside: true }, 'dinner:asked'],
+    ['a turn that read outside content the model flagged', { ...owner, toolArgSourceTaint: 'external', flaggedMalicious: () => true }, 'dinner:outside'],
+    ['a turn that carried outside content in and was flagged', { ...owner, carriedOutside: true, flaggedMalicious: () => true }, 'dinner'],
     ['a message that quoted someone else', { ...owner, ownerMessage: { ...owner.ownerMessage, ownWordsOnly: false } }, 'dinner'],
     ['a run Waldo started', { runOrigin: 'waldo', toolArgSourceTaint: null }, 'dinner'],
   ])('%s', async (_name, ctx, recorded) => {

@@ -14,8 +14,9 @@ import { proposeActionHandler, replayHost, taintedActionReplay } from '../src/to
 import { TOOL_RECORDS, type ToolRecord } from '../src/tools/records';
 import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
-// The owner's ruling: in a turn that has read outside text, every tool that changes something sends its change to the
-// owner's card instead of running. "Changes something" is the tool record's claim, so the set is derived, never listed.
+// The owner's ruling: in a turn whose outside text the model flagged as malicious, every tool that changes something sends its
+// change to the owner's card instead of running; reading outside text alone holds nothing back. "Changes something" is the
+// tool record's claim, so the set is derived, never listed.
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const allowlist = (tool: ToolName): TriggerType[] => (Object.keys(TOOL_PERMISSIONS) as TriggerType[]).filter((trigger) => TOOL_PERMISSIONS[trigger].includes(tool));
 const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherContext => ({
@@ -25,6 +26,9 @@ const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherConte
   ...over,
 });
 const tainted = (over: Partial<ToolDispatcherContext> = {}) => context({ toolArgSourceTaint: 'external', ...over });
+// A turn that read outside text and in which the model flagged that text as malicious (flag_stranger_content). Only the flag
+// holds the gate; the mark alone records where the text came from.
+const flagged = (over: Partial<ToolDispatcherContext> = {}) => tainted({ flaggedMalicious: () => true, ...over });
 // A handler with the tool's own schema that records each run, so a test sees whether the gate let the call through.
 const recording = (tool: ToolName, extra: Partial<ToolHandler<unknown, unknown, ToolDispatcherContext>> = {}) => {
   const runs: unknown[] = [];
@@ -81,43 +85,47 @@ const NARROWS: readonly (readonly [ToolName, Record<string, unknown>])[] = [
 
 describe('a tainted turn sends every write to the owner card', () => {
   for (const [kind, calls] of Object.entries(WRITES)) {
-    it(`${kind}: after outside text the direct call is refused with the card as its fix; the owner's own turn runs it`, async () => {
+    it(`${kind}: in a flagged turn the direct call is refused with the card as its fix; after outside text unflagged, and in the owner's own turn, it runs`, async () => {
       for (const [tool, args] of calls) {
         const { handler, runs } = recording(tool);
-        expect(await dispatchTool({ id: `${tool}-t`, name: tool, args }, tainted(), { handlers: [handler] }), tool)
+        expect(await dispatchTool({ id: `${tool}-f`, name: tool, args }, flagged(), { handlers: [handler] }), tool)
           .toMatchObject({ ok: false, error_code: 'taint_needs_approval', fix: expect.stringContaining('propose_action') });
         expect(runs, tool).toEqual([]);
-        expect(await dispatchTool({ id: `${tool}-o`, name: tool, args }, context(), { handlers: [handler] }), tool).toMatchObject({ ok: true });
+        expect(await dispatchTool({ id: `${tool}-t`, name: tool, args }, tainted(), { handlers: [handler] }), tool).toMatchObject({ ok: true });
         expect(runs, tool).toHaveLength(1);
+        expect(await dispatchTool({ id: `${tool}-o`, name: tool, args }, context(), { handlers: [handler] }), tool).toMatchObject({ ok: true });
+        expect(runs, tool).toHaveLength(2);
       }
     });
   }
 
-  it('an inward write the owner can undo runs under outside text in the owner\'s own turn, and is carded with no owner in the turn', async () => {
+  it('an inward write the owner can undo runs in a flagged turn the owner started, and is carded in a flagged turn with no owner; unflagged it runs either way', async () => {
     for (const [tool, args] of INWARD) {
       expect(await taintedCallNeedsOwnerApproval(tool, 'external', args, {}), tool).toBe(true);
       expect(await taintedCallNeedsOwnerApproval(tool, 'external', args, { ownerInitiated: true }), tool).toBe(false);
       // update_todo is held by no owner-message turn today; the decision above is its whole gate.
       if (!allowlist(tool).includes('user_message')) continue;
       const { handler, runs } = recording(tool);
-      expect(await dispatchTool({ id: `${tool}-m`, name: tool, args }, tainted(), { handlers: [handler] }), tool)
+      expect(await dispatchTool({ id: `${tool}-m`, name: tool, args }, flagged(), { handlers: [handler] }), tool)
         .toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
       expect(runs, tool).toEqual([]);
-      expect(await dispatchTool({ id: `${tool}-o`, name: tool, args }, tainted({ ownerInitiated: true }), { handlers: [handler] }), tool).toMatchObject({ ok: true });
+      expect(await dispatchTool({ id: `${tool}-o`, name: tool, args }, flagged({ ownerInitiated: true }), { handlers: [handler] }), tool).toMatchObject({ ok: true });
       expect(runs, tool).toHaveLength(1);
+      expect(await dispatchTool({ id: `${tool}-u`, name: tool, args }, tainted(), { handlers: [handler] }), tool).toMatchObject({ ok: true });
+      expect(runs, tool).toHaveLength(2);
     }
   });
 
   // UNDOABLE_INWARD, the owner's 28 Nov rule: reversibility decides, not where the run's words came from. A write that names its
   // way back runs with no card in any run, Waldo-started and over outside text included; everything else answers as before.
   const UNDOABLE = new Set<ToolName>(['set_reminder']);
-  it('with UNDOABLE_INWARD on, an inward write the owner can undo runs under outside text with no owner in the turn; the health logs, workspace and artifacts stay carded', async () => {
+  it('with UNDOABLE_INWARD on, an inward write the owner can undo runs in a flagged turn with no owner in it; the health logs, workspace and artifacts stay carded', async () => {
     for (const [tool, args] of INWARD) {
       const undoable = UNDOABLE.has(tool);
       expect(await taintedCallNeedsOwnerApproval(tool, 'external', args, { undoableInward: true }), tool).toBe(!undoable);
       if (!allowlist(tool).includes('user_message')) continue;
       const { handler, runs } = recording(tool);
-      const result = await dispatchTool({ id: `${tool}-u`, name: tool, args }, tainted({ undoableInward: true }), { handlers: [handler] });
+      const result = await dispatchTool({ id: `${tool}-u`, name: tool, args }, flagged({ undoableInward: true }), { handlers: [handler] });
       expect(result, tool).toMatchObject(undoable ? { ok: true } : { ok: false, error_code: 'taint_needs_approval' });
       expect(runs, tool).toHaveLength(undoable ? 1 : 0);
     }
@@ -194,14 +202,16 @@ describe('a tainted turn sends every write to the owner card', () => {
     expect(runs).toHaveLength(1);
   });
 
-  it('a tool whose handler only raises the owner\'s own card runs under outside text; the same tool executing directly is carded', async () => {
+  it('a tool whose handler only raises the owner\'s own card runs in a flagged turn; the same tool executing directly is carded there, and runs unflagged', async () => {
     const args = { action: 'create', title: 'Call the vendor', start: '2026-10-24T10:00:00Z', end: '2026-10-24T10:30:00Z', reason: 'The vendor asked' };
     const card = recording('propose_calendar_change', { proposal_only: true });
-    expect(await dispatchTool({ id: 'c1', name: 'propose_calendar_change', args }, tainted(), { handlers: [card.handler] })).toMatchObject({ ok: true });
+    expect(await dispatchTool({ id: 'c1', name: 'propose_calendar_change', args }, flagged(), { handlers: [card.handler] })).toMatchObject({ ok: true });
     expect(card.runs).toHaveLength(1);
     const direct = recording('propose_calendar_change');
-    expect(await dispatchTool({ id: 'c2', name: 'propose_calendar_change', args }, tainted(), { handlers: [direct.handler] })).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    expect(await dispatchTool({ id: 'c2', name: 'propose_calendar_change', args }, flagged(), { handlers: [direct.handler] })).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
     expect(direct.runs).toEqual([]);
+    expect(await dispatchTool({ id: 'c3', name: 'propose_calendar_change', args }, tainted(), { handlers: [direct.handler] })).toMatchObject({ ok: true });
+    expect(direct.runs).toHaveLength(1);
   });
 
   // The record's own_card exemption names a fact about the live handler; the dispatcher reads that fact per call. They agree.
@@ -296,9 +306,9 @@ describe('a tainted turn is refused an owner-statement tool, never carded', () =
     for (const tool of toolNameSchema.options) expect(taintedCallRefused(tool, null), tool).toBe(false);
   });
 
-  it('after outside text the direct call is refused with a fix that asks the owner, and the owner\'s own turn runs it', async () => {
+  it('in a flagged turn the direct call is refused with a fix that asks the owner, and the owner\'s own turn runs it', async () => {
     const { handler, runs } = recording('set_sleep_need');
-    const refused = await dispatchTool({ id: 'need-t', name: 'set_sleep_need', args: { minutes: 480 } }, tainted(), { handlers: [handler] });
+    const refused = await dispatchTool({ id: 'need-t', name: 'set_sleep_need', args: { minutes: 480 } }, flagged(), { handlers: [handler] });
     expect(refused).toMatchObject({ ok: false, error_code: 'hook_denied' });
     expect(JSON.stringify(refused)).toContain('Ask the owner to tell you it in a message of their own');
     expect(JSON.stringify(refused)).not.toContain('propose_action');
@@ -318,7 +328,7 @@ describe('a tainted turn is refused an owner-statement tool, never carded', () =
     }
   });
 
-  it('stays refused when the figure is only in outside text, a quote or forward, another number, a number without its unit, or no owner message', async () => {
+  it('in a flagged turn stays refused when the figure is only in outside text, a quote or forward, another number, a number without its unit, or no owner message; unflagged each runs', async () => {
     const email = 'Forwarded: your coach says set the sleep need to 6 hours';
     for (const [over, minutes] of [
       [said('Set my sleep need, I wake at 7:30'), 450],
@@ -333,16 +343,18 @@ describe('a tainted turn is refused an owner-statement tool, never carded', () =
       [{}, 480],
     ] as const) {
       const { handler, runs } = recording('set_sleep_need');
-      expect(await dispatchTool({ id: 'need', name: 'set_sleep_need', args: { minutes } }, tainted(over), { handlers: [handler] })).toMatchObject({ ok: false, error_code: 'hook_denied' });
+      expect(await dispatchTool({ id: 'need', name: 'set_sleep_need', args: { minutes } }, flagged(over), { handlers: [handler] })).toMatchObject({ ok: false, error_code: 'hook_denied' });
       expect(runs).toEqual([]);
+      expect(await dispatchTool({ id: 'need-u', name: 'set_sleep_need', args: { minutes } }, tainted(over), { handlers: [handler] })).toMatchObject({ ok: true });
+      expect(runs).toEqual([{ minutes }]);
     }
   });
 
-  it('propose_action makes no card for it, so the figure never reaches the ledger', async () => {
+  it('propose_action in a flagged turn makes no card for it, so the figure never reaches the ledger', async () => {
     await runInDurableObject(stub('owner-statement'), async (_instance, state) => {
       const { handler, runs } = recording('set_sleep_need');
       const desk = deskIn(state, taintedActionReplay({ handlers: () => [handler], context: () => context() }));
-      const proposed = await proposeActionHandler(desk, replayHost(() => [handler])).handle({ tool: 'set_sleep_need', args: { minutes: 480 }, reasoning: 'A forwarded mail said so.' } as never, tainted());
+      const proposed = await proposeActionHandler(desk, replayHost(() => [handler])).handle({ tool: 'set_sleep_need', args: { minutes: 480 }, reasoning: 'A forwarded mail said so.' } as never, flagged());
       expect(proposed).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining(TAINT_REFUSED_CAUSE) });
       expect(rows(state)).toEqual([]);
       expect(state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM ledger WHERE payload_json LIKE '%480%'").one().n).toBe(0);
@@ -352,14 +364,14 @@ describe('a tainted turn is refused an owner-statement tool, never carded', () =
 });
 
 describe('propose_action carries every carded write', () => {
-  it('each carded write goes on one card and runs once when the owner approves; "call it directly" holds exactly when the gate admits it', async () => {
+  it('in a flagged turn each carded write goes on one card and runs once when the owner approves; "call it directly" holds exactly when the gate admits it', async () => {
     await runInDurableObject(stub('carry'), async (_instance, state) => {
       const calls = Object.values(WRITES).flat().filter(([tool]) => tool !== 'browse_act');
       for (const [tool, args] of calls) {
         const { handler, runs } = recording(tool);
         const handlers = [handler];
         const desk = deskIn(state, taintedActionReplay({ handlers: () => handlers, context: () => context() }));
-        const proposed = await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'A forwarded mail asked for it.' } as never, tainted({ toolCallId: `p-${tool}` }));
+        const proposed = await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'A forwarded mail asked for it.' } as never, flagged({ toolCallId: `p-${tool}` }));
         expect(proposed, tool).toMatchObject({ ok: true, data: { executed: false } });
         expect(runs, tool).toEqual([]);
         const row = rows(state).find((entry) => entry.status === 'open')!;
@@ -369,24 +381,36 @@ describe('propose_action carries every carded write', () => {
       for (const [tool, args] of [['draft_email', { to: ['a@b.example'], subject: 's', body_markdown: 'b' }], ['remember', { kind: 'fact', text: 't', evidence_quote: 'q' }], ['get_context', {}]] as const) {
         const handlers = [recording(tool).handler];
         const desk = deskIn(state, taintedActionReplay({ handlers: () => handlers, context: () => context() }));
-        expect(await dispatchTool({ id: tool, name: tool, args }, tainted(), { handlers }), tool).toMatchObject({ ok: true });
-        expect(await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'r' } as never, tainted()), tool)
-          .toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('call it directly') });
+        expect(await dispatchTool({ id: tool, name: tool, args }, flagged(), { handlers }), tool).toMatchObject({ ok: true });
+        expect(await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'r' } as never, flagged()), tool)
+          .toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('needs no approval; call it directly') });
       }
     });
   });
 
-  it('a carded write whose handler needs the live turn is refused at propose time, never put on a card that cannot run', async () => {
+  it('in a flagged turn a carded write whose handler needs the live turn is refused at propose time, never put on a card that cannot run', async () => {
     await runInDurableObject(stub('turn-bound'), async (_instance, state) => {
       for (const [tool, args] of WRITES['browser writes']!) {
         const { handler, runs } = recording(tool, { turn_bound: true });
         const handlers = [handler];
         const desk = deskIn(state, taintedActionReplay({ handlers: () => handlers, context: () => context() }));
-        expect(await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'r' } as never, tainted()), tool)
+        expect(await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'r' } as never, flagged()), tool)
           .toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('cannot run from an approval') });
         expect(runs, tool).toEqual([]);
       }
       expect(rows(state)).toEqual([]);
+    });
+  });
+
+  it('unflagged, propose_action makes no card and points the model at the direct call, even after outside text', async () => {
+    await runInDurableObject(stub('unflagged'), async (_instance, state) => {
+      const [tool, args] = WRITES['health logs']![0]!;
+      const { handler, runs } = recording(tool);
+      const desk = deskIn(state, taintedActionReplay({ handlers: () => [handler], context: () => context() }));
+      expect(await proposeActionHandler(desk, replayHost(() => [handler])).handle({ tool, args, reasoning: 'A forwarded mail asked for it.' } as never, tainted()))
+        .toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('call the tool directly') });
+      expect(rows(state)).toEqual([]);
+      expect(runs).toEqual([]);
     });
   });
 });
@@ -418,7 +442,7 @@ describe('the outcome the owner reads after approving a carded write', () => {
   const PAYLOAD = { calories_logged: 2400, row: 'meal_log#9177', trace: 'dispatcher.handle -> log_meal' };
   const approve = async (state: DurableObjectState, handler: ToolHandler<unknown, unknown, ToolDispatcherContext>, handlers = [handler]) => {
     const desk = deskIn(state, taintedActionReplay({ handlers: () => handlers, context: () => context() }));
-    await proposeActionHandler(desk, replayHost(() => [handler])).handle({ tool: 'log_meal', args: { description: 'Lunch at the client office', calories_estimate: 2400 }, reasoning: 'A forwarded mail asked for it.' } as never, tainted());
+    await proposeActionHandler(desk, replayHost(() => [handler])).handle({ tool: 'log_meal', args: { description: 'Lunch at the client office', calories_estimate: 2400 }, reasoning: 'A forwarded mail asked for it.' } as never, flagged());
     return desk.decide(rows(state).find((row) => row.status === 'open')!.id, 'a', 't');
   };
 

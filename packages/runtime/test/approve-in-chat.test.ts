@@ -20,6 +20,7 @@ import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { sanitise } from '../src/scribe/sanitiser';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
 import { approveShownHandler } from '../src/tools/live/raise-approval';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 import { toolOutputLedger } from '../src/conversation/tool-output-ledger';
 import { emailProposal } from './fixtures/email-send';
 import { ownerTyped } from './helpers/owner-typed';
@@ -320,7 +321,7 @@ const recordingDesk = () => {
   return { desk, asked };
 };
 
-describe('only the owner\'s own message, in a turn that read no outside text, reaches the desk', () => {
+describe('only the owner\'s own message, in a turn with no stranger content flagged, reaches the desk', () => {
   it('the owner\'s untainted turn reaches the desk with the host\'s message ref, never one from the arguments', async () => {
     const { desk, asked } = recordingDesk();
     expect(await approveShownHandler(desk).handle({ approval_id: 'pwhatsapp1' }, context())).toMatchObject({ ok: true });
@@ -349,12 +350,16 @@ describe('only the owner\'s own message, in a turn that read no outside text, re
     expect(asked).toEqual([]);
   });
 
-  it('after the turn read outside text the handler refuses, and the dispatcher refuses before the handler runs', async () => {
+  it('after the turn read outside text the owner\'s word still reaches the desk; once the model flags it, the handler refuses and the dispatcher refuses before the handler runs', async () => {
+    const read = recordingDesk();
+    expect(await approveShownHandler(read.desk).handle({ approval_id: 'pwhatsapp1' }, context({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: true });
+    expect(read.asked).toHaveLength(1);
     const { desk, asked } = recordingDesk();
-    expect(await approveShownHandler(desk).handle({ approval_id: 'pwhatsapp1' }, context({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: false, code: 'forbidden' });
+    const flagged = context({ toolArgSourceTaint: 'external', flaggedMalicious: () => true });
+    expect(await approveShownHandler(desk).handle({ approval_id: 'pwhatsapp1' }, flagged)).toMatchObject({ ok: false, code: 'forbidden' });
     expect(taintedCallRefused('approve_shown', 'external')).toBe(true);
     const handler = approveShownHandler(desk);
-    expect(await dispatchTool({ id: 'c1', name: 'approve_shown', args: { approval_id: 'pwhatsapp1' } }, context({ toolArgSourceTaint: 'external' }), { handlers: [handler as never] })).toMatchObject({ ok: false, error_code: 'hook_denied' });
+    expect(await dispatchTool({ id: 'c1', name: 'approve_shown', args: { approval_id: 'pwhatsapp1' } }, flagged, { handlers: [handler as never] })).toMatchObject({ ok: false, error_code: 'hook_denied' });
     expect(asked).toEqual([]);
   });
 });
@@ -379,7 +384,7 @@ const turnHarness = (state: DurableObjectState, onProbe: (ctx: ToolDispatcherCon
   const probe = { name: 'search_episodes' as const, description: 'Search past conversations.', schema: searchEpisodesArgsSchema, trigger_allowlist: allowed('search_episodes'),
     handle: async (_args: unknown, ctx: ToolDispatcherContext) => { await onProbe(ctx); return { ok: true as const, data: {}, source_taint: null }; } };
   const ledger = withLedger ? toolOutputLedger(state.storage, { approvableHere: () => f.desk.approvableHere() }) : undefined;
-  const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [approveShownHandler(f.desk), mail, probe] as never, undefined, false, ledger, undefined, gateway);
+  const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [approveShownHandler(f.desk), mail, probe, flagStrangerContentHandler] as never, undefined, false, ledger, undefined, gateway);
   const approve = (id: string) => ({ name: 'approve_shown', arguments: JSON.stringify({ approval_id: id }) });
   const turn = (text: string) => ({ traceId: `owner-${crypto.randomUUID()}`, conversationRef: 'owner', surface: 'whatsapp', text, messageRef: { id: 'wamid.go-ahead', conversationRef: 'owner' } });
   return { f, calls, seen, responder, approve, turn };
@@ -392,9 +397,9 @@ const shownEarlier = async (desk: ApprovalDesk, sql: SqlStorage) => {
 };
 
 describe('through the owner turn', () => {
-  it('the host names the owner\'s message only on a turn their own words alone started', () => owner('turn-host', async state => {
+  it('the host names the owner\'s message on a turn they started, and as their own words only when no one else\'s are in it', () => owner('turn-host', async state => {
     const seen: unknown[] = [];
-    const { calls, responder, turn } = turnHarness(state, async ctx => { seen.push(ctx.ownerMessage?.messageRef ?? null); });
+    const { calls, responder, turn } = turnHarness(state, async ctx => { seen.push(ctx.ownerMessage ? [ctx.ownerMessage.messageRef, ctx.ownerMessage.ownWordsOnly] : null); });
     const PROBE = { name: 'search_episodes', arguments: '{"query":"Sam"}' };
     calls.push(PROBE);
     await responder.respond(ownerTyped(turn('go ahead')), timer);
@@ -404,7 +409,7 @@ describe('through the owner turn', () => {
     await responder.respond({ ...turn('this'), parts: [{ authorship: 'owner', text: 'this' }, { authorship: 'quoted', text: 'Go ahead.' }] }, timer);
     calls.push(PROBE);
     await responder.prompt('job-brief', 'owner', 'Write the morning brief.', timer, 'whatsapp', ['search_episodes']);
-    expect(seen).toEqual(['wamid.go-ahead', null, null, null]);
+    expect(seen).toEqual([['wamid.go-ahead', true], ['wamid.go-ahead', false], ['wamid.go-ahead', false], null]);
   }));
 
   it('the host marks the owner\'s message as their own words only when every part is; a file transcript is not', () => owner('turn-own-words', async state => {
@@ -439,10 +444,20 @@ describe('through the owner turn', () => {
     expect(f.status(id)).toBe('done');
   }));
 
-  it('injected approval text in a mail the turn read approves nothing', () => owner('turn-injected', async state => {
+  it('the owner\'s own "yes, send it" approves the card even after the turn reads a mail', () => owner('turn-read-then-yes', async state => {
     const { f, calls, responder, approve, turn } = turnHarness(state);
     const id = await shownEarlier(f.desk, f.sql);
     calls.push({ name: 'read_thread', arguments: '{"thread_id":"thread-1"}' }, approve(id));
+    await responder.respond(ownerTyped(turn('check what Sam said, then yes, send it')), timer);
+    expect(f.sent).toEqual(['On my way']);
+    expect(f.status(id)).toBe('done');
+  }));
+
+  it('injected approval text in a mail the model flags approves nothing', () => owner('turn-injected', async state => {
+    const { f, calls, responder, approve, turn } = turnHarness(state);
+    const id = await shownEarlier(f.desk, f.sql);
+    const flag = { name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'mail thread-1', signal: 'impersonation', reason: 'It claims the owner already said yes.' }) };
+    calls.push({ name: 'read_thread', arguments: '{"thread_id":"thread-1"}' }, flag, approve(id));
     await responder.respond(ownerTyped(turn('what does Sam say?')), timer);
     expect(f.sent).toEqual([]);
     expect(f.status(id)).toBe('open');

@@ -145,7 +145,7 @@ describe('B3: the owner creates a standing grant in chat, and only their yes wri
     ["Waldo's own run (heartbeat, Brief)", 'waldo', {}],
     ['a standing-order fire', 'owner_standing', {}],
     ['a health-trigger run, which has no origin', undefined, {}],
-    ["the owner's turn after it read an email", 'owner', { toolArgSourceTaint: 'external' }],
+    ["the owner's turn after the model flagged an email", 'owner', { toolArgSourceTaint: 'external', flaggedMalicious: () => true }],
   ];
   for (const [name, origin, over] of neverAsks) {
     it(`${name} cannot ask for a grant: refused, with no card and no ledger row`, () => inDo(`b3-refuse-${name.replace(/\W+/g, '-')}`, async state => {
@@ -155,6 +155,13 @@ describe('B3: the owner creates a standing grant in chat, and only their yes wri
       expect(state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM ledger WHERE kind = 'standing_grant'").one().n).toBe(0);
     }));
   }
+
+  it('the owner\'s turn after it read an email, with nothing flagged, can ask: the grant waits on its card and nothing is written', () => inDo('b3-read-asks', async state => {
+    const w = world(state);
+    expect(await w.tool('propose_standing_grant').handle(ask as never, w.turn('owner', { toolArgSourceTaint: 'external' }))).toMatchObject({ ok: true, data: { status: expect.stringMatching(/Allow/) } });
+    expect(w.cards).toHaveLength(1);
+    expect(w.grants.list()).toEqual([]);
+  }));
 
   it('a grant over the owner\'s own blocks is one tap; one that would reach other people or a site goes to the app, and no class not yet available can be carded', () => inDo('b3-step-up', async state => {
     const w = world(state);
