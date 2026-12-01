@@ -29,9 +29,11 @@ const cardFree = async (ctx: Parameters<typeof taintedCallNeedsOwnerApproval>[3]
 // owner's word, and each refuses a health reading. import_memories and the two narrowing settings are owner-turn only.
 // skills_load changes instructions, never tools. cancel_* one at a time quote what went. weigh_mail keeps Waldo's minutes
 // estimate for one mail, marked Waldo's unless the owner's words this turn carry the figure; it feeds the Weight score only.
+// join_life_model only starts the life-model join; its worker marks each note's origin and the brain applies what it proposes
+// as Waldo's read, never the owner's word.
 // memory_files writes Waldo's own memory files: a line written after outside content is marked outside, an unchanged line keeps
 // its mark, owner lines cannot be changed, a health reading from outside is refused, and a retire keeps history.
-const WALDO_RUN_CARD_FREE: readonly ToolName[] = ['cancel_standing_order', 'cancel_task', 'draft_email', 'import_memories', 'memory_files', 'pause_autonomy', 'record_owner_finding',
+const WALDO_RUN_CARD_FREE: readonly ToolName[] = ['cancel_standing_order', 'cancel_task', 'draft_email', 'import_memories', 'join_life_model', 'memory_files', 'pause_autonomy', 'record_owner_finding',
   'remember', 'revoke_standing_grant', 'rewrite_notes', 'skills_load', 'weigh_mail', 'write_home_card'];
 // On the owner's own turn the owner_inward writes into their own space also run, except a task that could hold mail and web.
 const OWNER_TURN_CARD_FREE: readonly ToolName[] = [...WALDO_RUN_CARD_FREE, ...(['create_artifact', 'log_meal', 'log_workout', 'restore_artifact', 'revise_artifact',
