@@ -1009,7 +1009,7 @@ export const createOwnerResponder = (
         // had nothing to say.
         onInward: (line) => { privateOwner?.inwardMade?.(trace, line); },
         onRunEnd: (end) => {
-          log({ trace, hop: 'run_end', ms: 0, ok: end.reason !== 'no_reply', code: end.reason, ...(end.why ? { detail: end.why } : {}) });
+          log({ trace, hop: 'run_end', ms: 0, ok: end.reason !== 'no_reply', code: end.reason, ...(end.why ? { detail: end.why } : {}), ...(context ? { principal: ownerId } : {}) });
           const spent = runSpend.get(trace);
           runSpend.delete(trace);
           privateOwner?.runEnded?.(trace, { reason: end.reason, ...(end.why ? { why: end.why } : {}), tools: [...ranTools], ...(spent ? { spend: spent } : {}), ...(end.inward?.length ? { inward: end.inward } : {}), ...(end.chosen ? { chosen: end.chosen } : {}) });

@@ -34,6 +34,8 @@ const { runLease } = await import('../src/tasks/run-lease');
 
 const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
 const mailRoute = { doName: '' };
+// What the owner object sent to Langfuse, when a test gives it Langfuse keys.
+const traced: string[] = [];
 const SPEAK = JSON.stringify(sends('Morning. The deck is due at noon.'));
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 // A fixed day years ahead: the scheduler's alarm runs on the real clock, so every time it arms is still to come, and the day
@@ -47,6 +49,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
+    if (url.startsWith('https://langfuse.fixture.invalid/')) { traced.push(String(init?.body)); return new Response(null, { status: 200 }); }
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
     if (fn === 'owner_runtime_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string }; return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' }); }
     if (fn === 'assert_channel_presence') return Response.json(true);
@@ -60,7 +63,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const drive = (name: string, fenceMidRun = false, google = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const LANGFUSE = { LANGFUSE_PUBLIC_KEY: 'pk-fixture', LANGFUSE_SECRET_KEY: 'sk-fixture', LANGFUSE_BASE_URL: 'https://langfuse.fixture.invalid' };
+const drive = (name: string, fenceMidRun = false, google = false, traces = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   if (fenceMidRun) model.toolFirst = true;
   if (fenceMidRun) model.onCall = sent => { if (sent.includes('This run:')) runLease(state.storage.sql, Date.now).fenceForOwner(); };
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -72,7 +76,7 @@ const drive = (name: string, fenceMidRun = false, google = false) => runInDurabl
   await scheduler.schedule({ id: 'brief-seed', kind: 'brief', payloadRefs: { id: 'brief-seed' }, occurrenceAt: NOW - 60 * 60_000, dueAt: NOW - 60 * 60_000 });
   const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
   await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
-  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
+  const owner = new OwnerDO(state, { ...env, ...directory, ...(traces ? LANGFUSE : {}), OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
   try {
     await state.storage.deleteAlarm();
     await owner.alarm();
@@ -136,8 +140,20 @@ describe('loop console lines', () => {
     expect(lines.filter(line => line.event === 'loop_run_start')).toEqual([expect.objectContaining({ trace: run[0]!.trace, held: null })]);
     expect(lines.filter(line => line.event === 'model_served').length).toBeGreaterThan(0);
     expect(Object.keys(run[0]!.composer_phase as object).length).toBeGreaterThan(0);
+    // The model's reason is the run's record, not a log line.
+    expect(run[0]).toMatchObject({ code: 'send' });
+    expect(run[0]).not.toHaveProperty('detail');
+    expect(JSON.stringify(lines)).not.toContain('worth telling the owner now');
     expect(lines.filter(line => line.ok === true && line.hop !== 'run_end' && line.hop !== undefined && 'trace' in line && line.hop !== 'alarm')).toEqual([]);
     expect(lines.some(line => line.hop === 'alarm' && line.code === 'nothing_due')).toBe(false);
+  });
+  it('a loop run reaches Langfuse as one trace closed on its one_loop line, filed under the owner, not the app subject', async () => {
+    traced.length = 0;
+    await drive('one-loop-traced', false, false, true);
+    await vi.waitFor(() => expect(traced.some(body => body.includes('"app.loop"'))).toBe(true), { timeout: 5_000, interval: 20 });
+    const users = new Set([...traced.join('\n').matchAll(/"langfuse\.user\.id","value":\{"stringValue":"([^"]+)"/g)].map(match => match[1]));
+    expect(users.size).toBe(1);
+    expect([...users][0]).not.toMatch(/^app:/);
   });
   it('a failing hop prints with its error', async () => {
     const lines = await printed('one-loop-console-failed', true);
