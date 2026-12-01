@@ -252,7 +252,7 @@ import { APP_DEVICE_CALENDAR_PATH, deviceCalendarBook, deviceCalendarRequest, ty
 import { phoneCalendarReader, queryPhoneCalendarHandler } from '../tools/live/phone-calendar';
 import { weatherTools } from '../tools/live/weather';
 import { cacheApiWeatherCache } from '../connectors/weatherkit';
-import { NUMBERED_REPLY, appApprovalPartFor, appApprovalParts, approvalDesk, endCardWaits, forgetWaitingCards, forgetTrails, ledgerState, ledgerSummary, taskAskRef, withdrawRunCards, type ApprovalDesk, type CallbackQuery } from './approvals';
+import { NUMBERED_REPLY, appApprovalPartFor, appApprovalParts, approvalDesk, endCardWaits, forgetWaitingCards, forgetTrails, ledgerSummary, taskAskRef, withdrawRunCards, type ApprovalDesk, type CallbackQuery } from './approvals';
 import { googleTaskApprovals } from './google-task-approvals';
 import { googleTaskHandlers } from '../tools/live/tasks';
 import { approvalHandlers, approveShownHandler } from '../tools/live/raise-approval';
@@ -346,8 +346,7 @@ import { applyOwnerKnowsEdit, type OwnerEditOutcome, type OwnerKnowsEdit } from 
 import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
-import { keepApprovedCall } from '../inbox/approved-call';
-import { toolRoundsStore } from '../conversation/tool-rounds';
+import { keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
 import { onboardingArrived } from '../onboarding/core-set';
 import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop';
@@ -810,8 +809,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private activeAbort: AbortController | undefined;
   // The chain compaction running in the serial queue, if any; an owner's new app message stops it so its turn starts now.
   private compactionAbort: AbortController | undefined;
-  // The chat whose own chain (off the one timeline) the compaction in flight is summarising; a message on it ends that one.
-  private compactingChat: TimelineChat | undefined;
+  private compactingChat: TimelineChat | undefined; // the chat whose own chain (off the one timeline) is being summarised
 
   // Background task jobs (task_jobs): this object writes every row and is their only retry owner. The book is built per
   // use, so an owner storage erase leaves no handle to a dropped table.
@@ -2661,12 +2659,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // The chat's chain after the owner's turns on it: the owner's own chain while the chat is on the timeline, else the chat's
   // own. An app, WhatsApp or Telegram message admitted meanwhile stops it, as it stops the app's own compaction.
   private async compactTimeline(chat: TimelineChat, alarmEnd?: number, inline = !this.compactionWake()): Promise<'no_time' | undefined> {
-    if (!compactionSettings(this.env).enabled) return;
-    if (!inline) { await this.askCompaction({ chat }); return; }
+    if (!compactionSettings(this.env).enabled) return; if (!inline) { await this.askCompaction({ chat }); return; }
     const abort = new AbortController();
     this.compactionAbort = abort;
-    const joined = oneTimelineEnabled(this.env) && consoleAuth(this.env) !== null && this.chatsOnTimeline();
-    this.compactingChat = joined ? undefined : chat;
+    const joined = oneTimelineEnabled(this.env) && consoleAuth(this.env) !== null && this.chatsOnTimeline(); this.compactingChat = joined ? undefined : chat;
     try { return await compactChatTimeline(this.chatTimelineHost(), chat, this.setup(chat), abort, alarmEnd, joined); }
     finally { if (this.compactionAbort === abort) { this.compactionAbort = undefined; this.compactingChat = undefined; } }
   }

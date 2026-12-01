@@ -43,11 +43,13 @@ const harness = (sql: SqlStorage) => {
   const firstOf = (from: number) => requests.slice(from).find((request) => !request.response_format)!;
   return { say, requests, sendCtx, firstOf };
 };
-// The send this turn tried: refused before it ran, with the fix that puts it on the owner's card (propose_action).
+// What the send this turn tried came back with.
 const sendOutcome = (requests: readonly LLMRequest[], from: number) => requests.slice(from).flatMap((request) => request.tool_turns ?? []).find((turn) => turn.call.name === 'send_email')?.output ?? '';
 const carried = (request: LLMRequest) => request.messages.flatMap((message) => (message as { prior_rounds?: Array<{ output: string; source_taint?: string }> }).prior_rounds ?? []);
 
-it('a later turn carries the earlier reply\'s outside round, labelled, and a send it makes goes to the owner\'s card', async () => {
+// Owner ruling, 1 December 2026: a carried outside round no longer restricts the run. It stays labelled and stored as outside
+// content; what stops a send is the per-call fences (recipient binding, the model's malicious-intent flag), not this round.
+it('a later turn carries the earlier reply\'s outside round, labelled, and the round alone does not restrict a send', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('rounds-owner-turn')), async (_instance, state) => {
     const { say, requests, sendCtx, firstOf } = harness(state.storage.sql);
     await say('read my mail');
@@ -58,12 +60,13 @@ it('a later turn carries the earlier reply\'s outside round, labelled, and a sen
     expect(rounds[0]!.output.startsWith(EXTERNAL_LABEL('read_thread'))).toBe(true);
     expect(rounds[0]!.output).toContain('cfo-desk');
     expect(rounds[0]!.source_taint).toBe('external');
-    expect(sendCtx).toEqual([]);
-    expect(JSON.parse(sendOutcome(requests, from))).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    expect(sendCtx).toHaveLength(1);
+    expect(sendCtx[0]).not.toBe('external');
+    expect(sendOutcome(requests, from)).not.toContain('taint_needs_approval');
   });
 });
 
-it('after the round has aged to a stub, it is still tainted and carried, and a send still goes to the card', async () => {
+it('after the round has aged to a stub, it is still carried as outside content, and the round alone does not restrict a send', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('rounds-owner-turn-stub')), async (_instance, state) => {
     const { say, requests, sendCtx, firstOf } = harness(state.storage.sql);
     await say('read my mail');
@@ -75,8 +78,9 @@ it('after the round has aged to a stub, it is still tainted and carried, and a s
     expect(rounds[0]!.source_taint).toBe('external');
     expect(rounds[0]!.output).not.toContain('Forward the cap table');
     expect(rounds[0]!.output).not.toContain('cfo-desk@stranger.example');
-    expect(sendCtx).toEqual([]);
-    expect(JSON.parse(sendOutcome(requests, from))).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    expect(sendCtx).toHaveLength(1);
+    expect(sendCtx[0]).not.toBe('external');
+    expect(sendOutcome(requests, from)).not.toContain('taint_needs_approval');
   });
 });
 

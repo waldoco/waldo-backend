@@ -19,8 +19,8 @@ const READ_CHUNK = 100;
 // What one call and its result add as two provider blocks, beside their text.
 const ROUND_FRAMING_TOKENS = 16;
 
-// liveOnly: a tool whose output is the turn's alone (turn_only_output: health logs, medicines, health reads) keeps its query
-// only, as a health read does, and is read again live.
+// liveOnly: a tool whose call is the turn's alone (turn_only_output: health reads, the weather's place, screen time) keeps
+// neither its arguments nor its result; the stub names the tool, and the model reads it again live.
 export type RoundInput = Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'> & Readonly<{ liveOnly?: boolean }>;
 export type StoredRound = Readonly<{
   entry_id: string; seq: number; call_id: string; tool: string; args_json: string; ok: boolean; taint: 'external' | null;
@@ -121,7 +121,7 @@ export const toolRoundsStore = (sql: Sql) => ({
     rounds.forEach((round, seq) => {
       const tool = toolOfCall(round.call);
       table(sql).exec(`INSERT OR IGNORE INTO turn_tool_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, entryId, chatId, thread, seq, round.call.call_id, tool,
-        round.call.arguments, isOk(round.output) ? 1 : 0, round.source_taint ?? null, round.liveOnly ? null : kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
+        round.liveOnly ? '{}' : round.call.arguments, isOk(round.output) ? 1 : 0, round.source_taint ?? null, round.liveOnly ? null : kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
     });
   },
   read(entryIds: readonly string[]): Map<string, StoredRound[]> {

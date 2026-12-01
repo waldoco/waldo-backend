@@ -39,7 +39,7 @@ import type { HealthRead } from '../context-composer/types';
 import { BYTES_PER_TOKEN_EST, estimatedTokens } from '../conversation/window';
 import { CONTEXT_BUDGET } from '../conversation/context-budget';
 import { JoinedConversationPath, type WindowedHistory } from '../conversation/joined-path';
-import { deskStatesFor, historyWithRounds, type RoundInput, type toolRoundsStore } from '../conversation/tool-rounds';
+import { turnRounds, type OwnerToolRounds } from '../conversation/turn-rounds';
 import { COMPACTION, COMPACTION_INSTRUCTION, chainCarriesOutside, compactedHistory, compactionDue, compactionId, compactionPlan, compactionRow, liveCompaction, seedBasePlan, ownerExchangeHistory, ownerRowsSince, planWithout, supersededCompaction, type CompactedStats, type CompactionFlush, type SpanMemory } from '../conversation/compaction';
 import { sanitise } from '../scribe/sanitiser';
 import { lightRoutePolicy, MODEL_UNREACHABLE_REPLY, ownerModelAccess, ownerModelGateway, ownerModels, ownerRoutePolicy, strongRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
@@ -193,9 +193,6 @@ type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCa
 // field is listed, so a new one needs a decision here. Its own context and skills each scope prepares itself; the job host
 // reaches none, since asOwnerJob reads its absence as "this is already the owner's job".
 type ScopedKind = 'chat' | 'job' | 'compaction';
-// B12: the tool rounds each reply ran, kept beside it so later turns carry what the tools read (conversation/tool-rounds.ts).
-// desk reads an approval's current state, so a carried proposal shows where it stands now.
-export type OwnerToolRounds = Readonly<{ store: ReturnType<typeof toolRoundsStore>; desk?: (id: string) => Promise<Readonly<{ kind: string; state: string }> | null> }>;
 const SCOPED_FIELDS = {
   skillHost: ['chat'], skills: [], contextHost: ['chat'], context: [], history: ['chat', 'compaction'], jobHost: [],
   ownerProfile: ['chat'], watchStatus: ['chat'], connectors: ['chat'], dayCards: ['chat', 'job'], nowFrame: ['chat'],
@@ -357,11 +354,6 @@ export const createOwnerResponder = (
   };
   // Tool outputs from the current turn; flushed to the ledger when the turn's entries persist.
   const pendingToolOutputs: Array<{ tool: string; ok: boolean; at: number; taint: 'external' | null; origin: 'owner' | 'machine'; summary: string; thread?: string }> = [];
-  // The same turn's rounds as the model ran them, written beside its reply when the reply is saved (B12).
-  const pendingRounds: RoundInput[] = [];
-  // Every text a forget call in this turn named, whatever it found: the forget pass redacts the chain of it at once, and the
-  // turn's own rounds, written after that pass, keep none of it either.
-  const forgetNamed = new Set<string>();
   const access = ownerModelAccess(modelAccess);
   const contextBudget = access.contextBudget ?? CONTEXT_BUDGET;
   const harnessLoader = access.toolLoader === 'harness';
@@ -582,23 +574,9 @@ export const createOwnerResponder = (
   // costs the provider's cache everything after the system prompt. The plain window moves whenever it drops a row.
   let turnWindow: WindowStart | null = null;
   let historyMoved: boolean | undefined;
-  // B12: each earlier reply carries the tool rounds it ran, cleared by age (conversation/tool-rounds.ts). A round that shows a
-  // topic the owner is forgetting is left out. While any outside round is in view the run is tainted from its first call, so a
-  // send it makes goes to the owner's card (roundsTaint, read where the run's context is built).
-  let roundsTaint: 'external' | null = null;
-  const withRounds = async (history: WindowedHistory) => {
-    roundsTaint = null;
-    const rounds = privateOwner?.toolRounds;
-    if (!rounds) return history;
-    const held = barrier();
-    const replies = history.entryIds.filter((_id, index) => history.messages[index]?.role === 'assistant');
-    const stored = new Map([...rounds.store.read(replies)].map(([id, list]) => [id, list.filter((round) => !held.shows(`${round.args_json}\n${round.output ?? ''}`))] as const));
-    const desk = rounds.desk ? await deskStatesFor(stored, rounds.desk) : undefined;
-    const view = historyWithRounds(history, stored, compaction, desk);
-    roundsTaint = view.taint;
-    return { messages: view.messages, stats: { ...history.stats, estimated_tokens: view.stats.estimated_tokens } };
-  };
-  const pathObservers = { rounds: withRounds, onWindow: (stats: CompactedStats) => { lastWindow.set(windowingRef, stats); historyMoved = compaction.steppedWindow && turnWindow ? stats.head !== turnWindow.head : stats.dropped > 0; if (stats.dropped > 0) log({ trace: traceId, hop: 'context_window', ms: 0, ok: true, detail: `kept ${stats.kept} dropped ${stats.dropped} ~${stats.estimated_tokens}/${stats.budget_tokens} tokens` }); } };
+  // B12 (conversation/turn-rounds.ts). A carried outside round does not restrict the run (owner ruling, 1 December 2026).
+  const carriedRounds = turnRounds(privateOwner?.toolRounds, () => compaction);
+  const pathObservers = { rounds: (history: WindowedHistory) => { const held = barrier(); return carriedRounds.view(history, (text) => held.shows(text)); }, onWindow: (stats: CompactedStats) => { lastWindow.set(windowingRef, stats); historyMoved = compaction.steppedWindow && turnWindow ? stats.head !== turnWindow.head : stats.dropped > 0; if (stats.dropped > 0) log({ trace: traceId, hop: 'context_window', ms: 0, ok: true, detail: `kept ${stats.kept} dropped ${stats.dropped} ~${stats.estimated_tokens}/${stats.budget_tokens} tokens` }); } };
   // A held topic withholds only the rows that carry it (same guard the forget proof uses); other recall stays available.
   const removedTopics = new Set<string>();
   const heldTopics = () => [...removedTopics, ...(forgettingState ? heldTopicsOf(forgettingState) : [])];
@@ -707,7 +685,7 @@ export const createOwnerResponder = (
           const removal = handler.name === 'forget_memory' && args && typeof args === 'object' ? args as { topic?: string; claim_ids?: number[] } : undefined;
           const removalTexts = removal ? [removal.topic, ...(forgettingState?.allClaims().filter(claim => removal.claim_ids?.includes(claim.id)).flatMap(claim => [claim.text, claim.evidence]) ?? [])].filter((text): text is string => typeof text === 'string' && text.length > 0) : [];
           let result = await handler.handle(args, { ...ctx, ...memoryContext() }) as Awaited<ReturnType<typeof handler.handle>>; await assertCurrent();
-          for (const text of removalTexts) forgetNamed.add(text);
+          carriedRounds.forgetting(removalTexts);
           if (removal && result.ok) {
             for (const text of removalTexts) removedTopics.add(text);
             offloadStore?.clear();
@@ -811,7 +789,7 @@ export const createOwnerResponder = (
       let turnSuffix: FrozenSuffix | undefined;
       // The turn's reads, kept only while a proposing tool can take steps behind its card.
       const turnReads: TrailRead[] | undefined = turnHandlers.some(handler => handler.takes_why) ? [] : undefined;
-      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() || roundsTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), ...(roundsTaint === 'external' ? { taintOrigins: ['*'] } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
+      const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
       turnLoopCtx = loopCtx;
       let contextHealthCheck: Readonly<{ key: string; holds: Promise<boolean> }> | undefined;
       // The dosing fence on the streamed and final reply (dosing-fence.ts): a first dosed reply goes back with the reason, a second
@@ -1035,7 +1013,7 @@ export const createOwnerResponder = (
           privateRunScope?.admit();
           if (event.call.name === 'read_memory' && event.ok) for (const claim of readClaimIds(event.output)) usedClaims.add(claim);
           if (!loaded) pendingToolOutputs.push({ tool: event.call.name, ok: event.ok, at: Date.now(), taint: event.taint, origin: ownerTurnActive && !probeGuard?.stripLiveTools ? 'owner' : 'machine', summary: turnOnlyOutput.has(event.call.name) ? TURN_ONLY_OUTPUT : event.output, ...(thread ? { thread } : {}) });
-          if (!loaded && event.call.name !== END_RUN_TOOL) pendingRounds.push({ call: event.call, output: event.output, ...(event.taint ? { source_taint: event.taint } : {}), ...(turnOnlyOutput.has(toolOfCall(event.call)) ? { liveOnly: true } : {}) });
+          if (!loaded && event.call.name !== END_RUN_TOOL) carriedRounds.ran({ call: event.call, output: event.output, ...(event.taint ? { source_taint: event.taint } : {}), ...(turnOnlyOutput.has(toolOfCall(event.call)) ? { liveOnly: true } : {}) });
         },
         // How the run closed, on every return: the root hop's outcome alone cannot tell a run that chose silence from one that
         // had nothing to say.
@@ -1231,12 +1209,7 @@ export const createOwnerResponder = (
       const jobStub = !fromOwner && privateOwner?.jobOutcomeRows ? jobPromptStub(tree.get(id)!, await jobPromptKey(said)) : null;
       const savedEntries = [...(inputStored ? [] : [jobStub ?? tree.get(id)!]), { ...told, ...(context ? { appPayload: out, ...(receipt ? { receipt } : {}), ...(charts.length ? { charts } : {}) } : {}), ...(readOutside ? { readOutside: true as const } : {}) }].map(entry => redactConversationEntry(entry, redact));
       await conversationStore?.save(savedEntries, publication.leafId, privateRunScope);
-      const redactRound = literalTextRedactor([...removedTopics, ...forgetNamed], FORGOTTEN);
-      const ranRounds = pendingRounds.splice(0).map((round) => ({ ...round, output: redactRound(round.output), call: { ...round.call, arguments: redactRound(round.call.arguments) } }));
-      if (ranRounds.length && privateOwner?.toolRounds) {
-        const write = () => privateOwner.toolRounds!.store.write(publication.leafId, answered.chatId, thread ?? null, ranRounds, Date.now());
-        if (privateRunScope) privateRunScope.commit(write); else write();
-      }
+      carriedRounds.save({ leafId: publication.leafId, chatId: answered.chatId, thread: thread ?? null }, removedTopics, FORGOTTEN, (work) => { if (privateRunScope) privateRunScope.commit(work); else work(); });
       const view = compaction.steppedWindow ? lastWindow.get(conversationRef) : undefined;
       if (view?.head && (view.head !== turnWindow?.head || view.from !== windowFrom)) await conversationStore?.noteWindowStart?.(conversationRef, { head: view.head, ...(view.from ? { from: view.from } : {}) }, privateRunScope);
       // The chain in memory carries the same outside mark as the stored row, so the next turn reads it without a reload.
@@ -1258,7 +1231,7 @@ export const createOwnerResponder = (
       try { for (const entry of pendingToolOutputs.splice(0)) { privateRunScope?.admit(); await toolLedger?.record({ ...entry, summary: redact(entry.summary) }, privateRunScope); } }
       catch (flush) { if (!(flush instanceof ClosedRunError)) throw flush; }
       throw error;
-    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; turnDosing = undefined; pendingRounds.length = 0; forgetNamed.clear(); }
+    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; turnDosing = undefined; carriedRounds.reset(); }
   };
   // What the owner said in conversation about to leave the window, kept as memory first: the same admission gate as the
   // nightly pass, in this turn's scope, never forgetting or pinning. Returns the claims it wrote.
@@ -1322,12 +1295,10 @@ export const createOwnerResponder = (
       }
       const started = Date.now();
       const response = await complete(traceId, 'compaction', COMPACTION_INSTRUCTION, input, undefined, undefined, undefined, undefined, auxiliaryModel);
-      const written = response.text.trim();
-      if (response.truncated || written.length > compaction.maxOutputTokens * BUDGET_CHARS_PER_TOKEN) { hop(false, 'truncated'); return; }
-      if (!written) { hop(false, 'empty'); return; }
-      // The summary keeps what the model wrote, health readings included (owner ruling, 1 December 2026): it is chat context in
-      // the owner object, standing for rows that already hold them.
-      const summary = written;
+      // Kept as the model wrote it, health readings included (owner ruling, 1 December 2026): the rows it stands for hold them.
+      const summary = response.text.trim();
+      if (response.truncated || summary.length > compaction.maxOutputTokens * BUDGET_CHARS_PER_TOKEN) { hop(false, 'truncated'); return; }
+      if (!summary) { hop(false, 'empty'); return; }
       const row = compactionRow(plan, summary, ownerId, Date.now());
       privateRunScope?.admit();
       // A forget can land while the summary is being written, so the commit that writes it reads the topics held then: the
@@ -1352,13 +1323,11 @@ export const createOwnerResponder = (
     compactIfDue,
     async compactChain(trace, chain, scope) {
       const jobContext = typeof chain === 'string' ? undefined : chain;
-      if (privateRunScope !== scope) {
-        if (jobContext && !privateOwner?.history) return;
+      if (privateRunScope !== scope) { if (jobContext && !privateOwner?.history) return;
         const job = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, scope, privateSystemSkills, scopedOwner('compaction', privateOwner, jobContext ? { context: jobContext } : {}));
         return job.compactChain!(trace, chain, scope);
       }
-      traceId = trace;
-      await compactIfDue(typeof chain === 'string' ? chain : chain.conversationRef);
+      traceId = trace; await compactIfDue(typeof chain === 'string' ? chain : chain.conversationRef);
     },
     async respond(turn, time) {
       const memoryWrites = turn.memoryWrites !== false;

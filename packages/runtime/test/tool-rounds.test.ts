@@ -120,6 +120,16 @@ describe('tool rounds', () => {
     });
   });
 
+  it('keeps neither the arguments nor the result of a round whose call is the turn\'s alone', async () => {
+    await inStore('rounds-live-only', (store) => {
+      const weather: RoundInput = { call: { call_id: 'w1', name: 'get_weather', arguments: '{"place":"Fictional Street 12"}' }, output: '{"ok":true,"data":{"forecast":"rain"}}', liveOnly: true };
+      store.write('reply-1', 'main', null, [weather], 1_000);
+      const [kept] = store.read(['reply-1']).get('reply-1')!;
+      expect(kept!.args_json).toBe('{}');
+      expect(kept!.output).toBeNull();
+    });
+  });
+
   it('reads the rounds of a long history in one call', async () => {
     await inStore('rounds-many', (store) => {
       const ids = Array.from({ length: 450 }, (_, index) => `reply-${index}`);

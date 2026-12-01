@@ -1,4 +1,6 @@
 import type { RunEffectScope } from '../channels/run-effect-scope';
+import { checkedRounds, withoutCarried } from './carried-rounds';
+import { softScribe } from './scribe-halt';
 import {
   ESCALATION_RULES,
   FALLBACK_LADDER,
@@ -28,7 +30,6 @@ import {
   EXTERNAL_ORIGIN_TOOLS,
   type GatewayConstantHeaders,
   type GatewayStep,
-  type LLMHistoryRound,
   type LLMRequest,
   type LLMResponse,
   type LLMToolTurn,
@@ -1616,11 +1617,6 @@ export class TurnSanitiseMemo {
   }
 }
 
-const SCRIBE_HARD_REASONS: ReadonlySet<string> = new Set([
-  'canary_leak',
-  'secret_leak',
-  'health_value_leak',
-]);
 // An outside tool result the health filter denies is replaced by this, so the model knows the page was read and why
 // it cannot see it.
 const HEALTH_WITHHELD_OUTPUT = JSON.stringify({ ok: false, code: 'withheld', error: "This page's text was withheld by the health-data filter. Try another source or a different page." });
@@ -1703,14 +1699,6 @@ async function sanitiseRequest(
     }
   };
 
-  // Hard scribe denies (canary/secret/health/injection) fail closed. Structural denies
-  // (invalid_payload, oversize) degrade instead: the turn continues on a reduced, fully
-  // re-sanitised request rather than dying on a shape false positive the model never sees.
-  const softScribe = (error: HookHaltError): boolean =>
-    error.hook === 'scribe_sanitise' &&
-    error.reason.startsWith('scribe:') &&
-    !SCRIBE_HARD_REASONS.has(error.reason.slice('scribe:'.length));
-
   let system =
     request.system === undefined
       ? undefined
@@ -1735,11 +1723,7 @@ async function sanitiseRequest(
     used += JSON.stringify(request.messages[index]).length;
     if (used > historyChars && index < request.messages.length - 1) { first = index + 1; break; }
   }
-  const sent = first === 0 ? request.messages : request.messages.slice(first);
-  // B12: an earlier reply's carried tool rounds are read apart from the conversation, each at its own taint as a live tool
-  // turn is (below): an outside round's health spans are withheld and it keeps its external label.
-  const carried = sent.map((message) => message.prior_rounds);
-  const history = carried.some((rounds) => rounds?.length) ? sent.map(({ prior_rounds: _rounds, ...message }) => message) : sent;
+  const { carried, any: anyCarried, history } = withoutCarried(first === 0 ? request.messages : request.messages.slice(first));
   let messages = await sanitiseValue(history, 'internal_context');
   // Oldest-first trim: find the smallest cut that passes, so recent context survives ("that one" and "yes" keep their
   // referent). A shorter suffix never fails where a longer one passes, so the cut is found by bisection, not one
@@ -1769,26 +1753,7 @@ async function sanitiseRequest(
       error: new HookHaltError('llm_provider', 'sanitised messages invalid', 'transient'),
     };
   }
-  // A round the scribe refuses is shown as withheld with no arguments, never sent and never failing the turn: it was read
-  // and checked when it ran, and one stored result must not stop every later turn of the chat.
-  if (carried.some((rounds) => rounds?.length)) {
-    const offset = history.length - messages.payload.length;
-    const checked: unknown[] = [];
-    for (const [index, message] of (messages.payload as Record<string, unknown>[]).entries()) {
-      const rounds = carried[index + offset];
-      if (!rounds?.length) { checked.push(message); continue; }
-      const kept: LLMHistoryRound[] = [];
-      for (const round of rounds) {
-        const taint = round.source_taint === 'external' ? 'external' : sourceTaint.data;
-        const read = await sanitiseValue([{ call: round.call, output: round.output }], 'internal_context', taint);
-        const value = read.ok && Array.isArray(read.payload) ? read.payload[0] as Pick<LLMHistoryRound, 'call' | 'output'> | undefined : undefined;
-        kept.push(value ? { ...round, call: value.call, output: value.output }
-          : { ...round, call: { ...round.call, arguments: '{}' }, output: `[${round.call.name}: this earlier result is withheld by the scribe; run the call again if it is still needed]` });
-      }
-      checked.push({ ...message, prior_rounds: kept });
-    }
-    messages = { ok: true, payload: checked };
-  }
+  if (anyCarried) messages = { ok: true, payload: await checkedRounds(messages.payload as Record<string, unknown>[], history.length, carried, (value, taint) => sanitiseValue(value, 'internal_context', taint), sourceTaint.data) };
   // Per-item before per-batch, then an aggregate pass over the final batch (owner review
   // reconciliation of #204/#208/#209): the batch sanitise caps the whole tool_turns array at
   // the internal_context policy, so one populated Google read day overflowed the batch and the
