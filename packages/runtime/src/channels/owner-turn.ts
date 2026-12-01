@@ -1,5 +1,5 @@
 import { createOwnerTurnContext, ownerChainRef, type OwnerContextCapability } from '../context-composer/owner-turn';
-import { jobPromptKey, jobPromptStub, sameJobPrompt } from '../conversation/job-outcome';
+import { jobPromptKey, jobPromptStub, sameJobPrompt } from '../conversation/job-outcome'; import { LOOP_TRACE_PREFIX } from '../tasks/one-loop';
 import type { TimelineSeed } from '../conversation/one-timeline';
 import type { OwnerMessageAdmission } from '../identity/owner-message-admission';
 import { OwnerHeldError } from '../identity/open-owner-hold';
@@ -1191,7 +1191,7 @@ export const createOwnerResponder = (
       const out = [reply, notice?.line, receipt?.line].filter(Boolean).join('\n\n');
       const redact = literalTextRedactor([...removedTopics], FORGOTTEN);
       const answered = tree.get(publication.leafId)!;
-      const reaction = turnAnswer.reaction, reacted = reaction !== undefined && answered.modelPayload.startsWith(reaction) ? { ...answered, modelPayload: `${reactedNote(reaction)}${answered.modelPayload.slice(reaction.length)}` } : answered;; const told = notice ? { ...reacted, modelPayload: `${reacted.modelPayload}\n\n${notice.modelLine}` } : reacted;
+      const reaction = turnAnswer.reaction, reacted = reaction !== undefined && answered.modelPayload.startsWith(reaction) ? { ...answered, modelPayload: `${reactedNote(reaction)}${answered.modelPayload.slice(reaction.length)}` } : !fromOwner && id.startsWith(LOOP_TRACE_PREFIX) ? { ...answered, modelProjection: { mode: 'omit' as const } } : answered; const told = notice ? { ...reacted, modelPayload: `${reacted.modelPayload}\n\n${notice.modelLine}` } : reacted; // A loop run's reply is a draft until delivery: what reached the owner enters history as the delivery's own row and the told-today record.
       const readOutside = readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external';
       // The charts this turn drew go with its reply, so the app reads them back with it.
       const charts = fromOwner && context ? privateOwner?.turnCharts?.(id) ?? [] : [];

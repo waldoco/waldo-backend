@@ -12,8 +12,9 @@ import { loopJobs } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
-// A message a run Waldo started never delivered is not something Waldo said: held for the owner's quiet hours, it does not
-// enter the conversation a later run reads. Through the real owner object; synthetic owner and words only.
+// A message a loop run wrote is not something Waldo said until it reaches the owner: one the dosing fence dropped never enters
+// the conversation a later run reads, and one delivered enters as the delivery's own row and the told-today record, never as
+// the run's draft. Through the real owner object; synthetic owner and words only.
 type Call = Readonly<{ name: string; arguments: string }>;
 const model = vi.hoisted(() => ({ script: [] as { name: string; arguments: string }[], requests: [] as string[] }));
 vi.mock('../src/channels/telegram-turn', async load => {
@@ -55,9 +56,9 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-// Two loop runs in one owner object: the first decides to speak during quiet hours and is held; the second, once quiet hours
-// are over, reads the owner's conversation. Returns each run's outcome and the second run's model requests.
-const twoRuns = (name: string) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+// Two loop runs in one owner object: the first decides to send `words`, its outbox gets a pass, and the second reads the
+// owner's conversation. Returns the first run's outcome, the second run's model requests and the owner chain's stored rows.
+const twoRuns = (name: string, words = WORDS) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
   state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
@@ -67,24 +68,42 @@ const twoRuns = (name: string) => runInDurableObject(env.OWNER_DO!.get(env.OWNER
   const outcomes = () => state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop'").toArray().map(row => row.note);
   try {
     await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:first:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check on the deck review.', set_by: 'model' });
-    model.script = [end({ outcome: 'send', reason: 'the review is soon', message: WORDS })];
+    model.script = [end({ outcome: 'send', reason: 'the review is soon', message: words })];
     await state.storage.deleteAlarm(); await owner.alarm();
     const first = outcomes();
-    await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:second:0', kind: 'follow_up', due_at: NOW - 500, note: 'Look at what is new.', set_by: 'model' });
+    vi.setSystemTime(NOW + 1_000); await state.storage.deleteAlarm(); await owner.alarm();
+    await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:second:0', kind: 'follow_up', due_at: NOW + 500, note: 'Look at what is new.', set_by: 'model' });
     model.requests = []; model.script = [end({ outcome: 'silent', reason: 'nothing new' })];
     await state.storage.deleteAlarm(); await owner.alarm();
-    return { first, second: outcomes().slice(first.length), requests: [...model.requests], kept: JSON.stringify(state.storage.kv.get(FINAL_OUTBOX_KEY) ?? []) };
+    const rows = [...(await state.storage.list<{ modelPayload?: string; modelProjection?: { mode: string } }>({ prefix: 'canonical-owner-v1:' })).values()];
+    return { first, requests: [...model.requests], kept: JSON.stringify(state.storage.kv.get(FINAL_OUTBOX_KEY) ?? []), shown: rows.filter(row => row.modelProjection?.mode === 'include').map(row => row.modelPayload) };
   } finally { await state.storage.deleteAlarm(); }
 });
 
+const SENT = 'The deck review moved to three.';
+const asWaldo = (words: string) => new RegExp(`"role":"assistant"[^}]*${words.replaceAll('.', '\\.')}`);
 describe('a message a run never delivered', () => {
   it('dropped by the dosing fence, it is neither sent nor read back by a later run as something Waldo said', async () => {
-    const result = await twoRuns('undelivered-held-quiet');
+    const result = await twoRuns('undelivered-fenced');
     expect(result.first).toEqual(['fenced']);
     expect(result.kept).not.toContain(WORDS);
     const read = result.requests.filter(request => request.includes('This run:'));
     expect(read.length).toBeGreaterThan(0);
-    // The held words may reach a later run only through the defer job's own note, never as a message Waldo sent.
-    for (const request of read) expect(request).not.toMatch(new RegExp(`"role":"assistant"[^}]*${WORDS.replaceAll('.', '\\.')}`));
+    // The words reach the next run only inside the fact that they were not sent.
+    for (const request of read) {
+      expect(request).toContain('Your message was not sent.');
+      expect(request.replace(/Your message was not sent\..*?You had written: [^\\]*/g, '')).not.toContain(WORDS);
+    }
+    expect(result.shown).not.toContain(WORDS);
+  });
+
+  it("delivered, it is in the owner chain and the told-today record, never the run's own draft", async () => {
+    const result = await twoRuns('undelivered-sent', SENT);
+    expect(result.first).toEqual(['speak']);
+    expect(result.kept).toContain('"status":"delivered"');
+    expect(result.shown).toContain(SENT);
+    const read = result.requests.filter(request => request.includes('This run:'));
+    expect(read.length).toBeGreaterThan(0);
+    for (const request of read) { expect(request).toContain(`said on app: ${SENT}`); expect(request).not.toMatch(asWaldo(SENT)); }
   });
 });
