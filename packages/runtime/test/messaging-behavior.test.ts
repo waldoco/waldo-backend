@@ -294,7 +294,7 @@ it('keeps named dates and relative days like tomorrow exact when widening a bare
 
 // A turn with no web search on offer (Claude with no search key deployed) is not pointed at one.
 describe('the tool ladder', () => {
-  const ladder = (prompt: string) => prompt.split('\n').find((line) => line.startsWith('- Use the cheapest way')) ?? '';
+  const ladder = (prompt: string) => prompt.split('\n').find((line) => line.startsWith('- Reach for whatever does the job best')) ?? '';
   it('names web_search only when the turn offers it', () => {
     for (const shown of SURFACES) {
       expect(ladder(messagingSystemPrompt(['get_context', 'web_search', 'browse_page'], shown)), shown.surface).toContain('web_search');
