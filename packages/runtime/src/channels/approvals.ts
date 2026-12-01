@@ -25,6 +25,7 @@ import { APP_CHAT_FREE_WINDOW_REVISION } from '../../../contracts/src/app/core';
 import { replyFreeWindowPartV1Schema } from '../../../contracts/src/app/parts';
 import { APP_APPROVALS_CONTRACT_REVISION, appApprovalExactV1Schema, appApprovalHealthV1Schema, appApprovalKindShownAt, appApprovalMessageV1Schema, appApprovalV1Schema, type AppApprovalStateV1, type AppApprovalV1 } from '../../../contracts/src/app/approvals';
 import { addPlan, planOnCalendar, planReview, planSummary, undoPlan, type PlanUndo, type StoredPlan } from './calendar-plan';
+import { calendarUndoUntil, ownCalendarOnly, GRANT_UNDO_MAX_MS, UNDO_WINDOW_MS } from './own-calendar';
 import { appApprovalStepUp } from './approval-step-up';
 import { appWhy, storedWhy, whyJson, type TrailStep } from '../tools/why-trail';
 import type { ApprovalActionV1 } from '../../../contracts/src/app/parts';
@@ -74,17 +75,8 @@ export class ApprovalReplaceError extends Error {
 }
 
 
-export const UNDO_WINDOW_MS = 10 * 60_000;
+export { UNDO_WINDOW_MS, GRANT_UNDO_MAX_MS };
 export const PROPOSAL_TTL_MS = 12 * 60 * 60_000;
-// A standing grant's own block stays undoable until it would have started, and at most this long.
-export const GRANT_UNDO_MAX_MS = 24 * 60 * 60_000;
-// A calendar change that ran with no card (the owner's own change that reaches no one, or one they asked for) keeps its undo
-// until the event would start, at most a day, and never less than the desk's window: the owner often reads the receipt of a
-// change Waldo made on its own hours later.
-export const noCardUndoUntil = (startsAt: string | undefined, now: number): number => {
-  const start = startsAt === undefined ? Number.NaN : Date.parse(startsAt);
-  return Math.max(now + UNDO_WINDOW_MS, Number.isFinite(start) ? Math.min(start, now + GRANT_UNDO_MAX_MS) : 0);
-};
 // The first wait before a granted change still unknown is read back again, and the longest; each wait doubles the last.
 const SETTLE_RETRY_FIRST_MS = 5 * 60_000, SETTLE_RETRY_MAX_MS = 6 * 60 * 60_000;
 
@@ -178,7 +170,7 @@ export type DeskAction = 'a' | 's' | 'e' | 'u' | 'd';
 // a request the owner asked for runs with no card (AUTONOMOUS_BY_DEFAULT).
 export type ApprovalSurface = 'telegram' | 'whatsapp' | 'imessage' | 'app' | 'console' | 'asked';
 // Where a decision came from. messageRef names the tapped card when the surface reports one.
-export type ApprovalVia = Readonly<{ surface: ApprovalSurface; messageRef?: string }>;
+export type ApprovalVia = Readonly<{ surface: ApprovalSurface; messageRef?: string; noCard?: true }>;
 export type ApprovalReview =
   | Readonly<{ kind: 'email_send'; account?: string; to: readonly string[]; cc: readonly string[]; bcc: readonly string[]; subject: string; body: string; earlier_unknown_at?: string }>
   | Readonly<{ kind: 'message_send'; channel: string; content: string }>
@@ -1305,8 +1297,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
         const name = proposal.title ? `"${proposal.title}"` : 'its old name';
         out = { toast: 'Not renamed', message: `Not renamed: the calendar kept the name ${name}, so ${moved ? `it only moved to ${span(proposal.start!, proposal.end!)}. Undo is available for 10 minutes.` : 'nothing changed.'}` };
       } else {
-        const until = grant && undo ? Math.min(Date.parse(proposal.seen_start ?? proposal.start!), deps.now() + GRANT_UNDO_MAX_MS)
-          : noCard && undo ? noCardUndoUntil(proposal.seen_start ?? proposal.start, deps.now()) : undefined;
+        const until = undo ? calendarUndoUntil({ grant: !!grant, noCard }, proposal.seen_start ?? proposal.start, deps.now()) : undefined;
         setStatus(id, 'done', undo && until !== undefined ? { ...undo, until } : undo);
         // A settle can land after the block has started, when the time to undo it has already passed.
         const undoable = !!undo && (until === undefined || deps.now() < until);
@@ -1399,7 +1390,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     const outcome = await addPlan({ client, effect, operationRef, plan, made: deps.grants?.enabled() === true });
     deps.log({ trace, hop: 'calendar_plan', ms: deps.now() - started, ok: outcome.state === 'done', code: outcome.state });
     if (outcome.state === 'done') {
-      const until = noCard ? noCardUndoUntil(plan.blocks[0]?.start, deps.now()) : undefined;
+      const until = calendarUndoUntil({ grant: false, noCard }, plan.blocks[0]?.start, deps.now());
       setStatus(id, 'done', until === undefined ? outcome.undo : { ...outcome.undo, until });
       return { toast: 'Done', message: `Done: added all ${plan.blocks.length} blocks to your calendar. Undo is available ${until === undefined ? 'for 10 minutes' : `until ${when(new Date(until).toISOString())}`}.` };
     }
@@ -1724,13 +1715,13 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
           }
         }
       } else if (entry.kind === 'calendar_plan') {
-        out = await decidePlan(id, entry, action, operationRef, recovering, trace, via.surface === 'asked');
+        out = await decidePlan(id, entry, action, operationRef, recovering, trace, via.noCard === true);
       } else {
         const client = await deps.google({id:`approval:${id}:${action==='u'?'undo':'apply'}`,requireRoute:action==='u'||proposal.action!=='create'},'calendar',proposal.account);
         if (client === null || (proposal.account && client.account?.email?.toLowerCase() !== proposal.account.toLowerCase())) {
           out = { toast: 'Google is not connected', message: 'I could not do that because Google is not connected.' };
         } else if (action === 'a') {
-          out = await applyCalendar(id, proposal, operationRef, client, trace, recovering, undefined, via.surface === 'asked');
+          out = await applyCalendar(id, proposal, operationRef, client, trace, recovering, undefined, via.noCard === true);
         } else if (entry.undo_json && entry.decided_at !== null && (recovering || deps.now() <= undoUntil(entry)!)) {
           const undo = JSON.parse(entry.undo_json) as Undo;
           const marker = await sha256Hex(`${operationRef}:undo`);
@@ -1859,7 +1850,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   const WIDE_KINDS: readonly string[] = ['mcp_call', 'standing_grant'];
   const askedRule = async (entry: LedgerRow, how: AskedOptions, reach?: McpReach): Promise<'asked' | 'owner' | 'inward' | null> => {
     if (!autonomous()) return null;
-    if (ownCalendarOnly(entry)) return 'inward';
+    if (ownCalendarOnly(entry.kind, entry.payload_json)) return 'inward';
     const wide = deps.ownerTurns?.() === true;
     if (WIDE_KINDS.includes(entry.kind) ? !wide : !ASKED_RUN_KINDS.includes(entry.kind)) return null;
     if (entry.kind === 'mcp_call' && reach?.destructive !== false) return null;
@@ -1867,20 +1858,8 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (wide && how.ownerTurn && entry.kind !== 'standing_grant' && await partiesKnown(entry, how.ownerTurn, reach)) return 'owner';
     return null;
   };
-  // A change only to the owner's own primary calendar that reaches no one else: a day plan's blocks, a new event with no guests,
-  // or a move or cancel of an event read before the change and found with none. It is the owner's own thing and can be put
-  // back, so it runs in any run, whoever started it and whatever it read (ADR-0090 D1); a cancel also needs an undo, below.
-  const ownCalendarOnly = (entry: LedgerRow): boolean => {
-    if (entry.kind === 'calendar_plan') return true;
-    if (entry.kind !== 'calendar_change') return false;
-    const p = JSON.parse(entry.payload_json) as Stored;
-    if (p.calendar_id !== undefined && p.calendar_id !== 'primary') return false;
-    return p.action === 'create' ? !p.attendees?.length : p.seen_etag !== undefined && !p.seen_guests;
-  };
-  // The recipients an owner-asked send or invite is bound to: every party is an address in the owner's own words, one Waldo
-  // reached on the owner's say before, or one in their contacts. Any other is refused, whatever the turn read since and however
-  // the draft was edited; a proactive one (no owner turn) keeps its card, where the owner sees who it reaches. An invite's
-  // parties are the guests a new event names; a move or cancel of an event names none, so it reaches only the guests it had.
+  // An owner-asked send or invite (a new event's guests) is bound to addresses in the owner's own words, reached on their say
+  // before, or in their contacts; any other is refused, however the draft was edited. A proactive one keeps its card.
   const BOUND_KINDS: readonly string[] = ['email_send', 'agent_mail_send', 'calendar_change'];
   const refuseUnnamed = async (entry: LedgerRow, how: AskedOptions): Promise<void> => {
     if (deps.bindRecipients?.() !== true || !BOUND_KINDS.includes(entry.kind) || !(how.asked || how.ownerTurn)) return;
@@ -1921,7 +1900,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (!opened) return false;
     if (opened.replaced) await afterWithdrawn(entry.replaces!, opened.replaced);
     deps.log({ trace: id, hop: 'approval_asked_run', ms: 0, ok: true, code: entry.kind, detail: rule });
-    const decision = await decideOnce(id, 'a', `asked:${id}`, { surface: 'asked' });
+    const decision = await decideOnce(id, 'a', `asked:${id}`, { surface: 'asked', noCard: true });
     // A run that ended before it acted (an account not connected, a channel not set up) leaves no card behind: the owner never
     // saw one, so it is settled as not done here rather than left open for another surface to approve.
     commit(() => {
