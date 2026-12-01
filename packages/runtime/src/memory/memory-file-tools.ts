@@ -118,7 +118,7 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
 
   return {
     name: 'memory_files',
-    description: 'Your memory files: view the index or a file (any revision), write a whole file with the revision read, create, rename or retire a topic file such as people/<name>.md. Keep owner lines exactly. Health facts and your reads of them belong here, numbers included; synced series are read live with get_health, not copied in.',
+    description: 'Your memory files: view the index or a file (any revision), write a whole file with the revision read, create, rename or retire a topic file such as people/<name>.md. Keep owner lines exactly. Synced health series stay in get_health.',
     schema: memoryFilesArgsSchema,
     trigger_allowlist: allowlist('memory_files'),
     autonomy_gated: false,
