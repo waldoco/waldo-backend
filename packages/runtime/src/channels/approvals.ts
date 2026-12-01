@@ -288,7 +288,7 @@ export type ApprovalDesk = Readonly<{
   pending(now: number): readonly ApprovalItem[];
   approvals(now: number, filter?: Readonly<{ state?: AppApprovalStateV1; id?: string }>): Promise<readonly AppApprovalV1[]>;
   // Settles the due granted changes of unknown outcome, as a list read does; answers when the next one still ahead is read back.
-  settleUnknownGrants(): Promise<number | null>; releaseHeld(): Promise<number | null>;
+  settleUnknownGrants(): Promise<number | null>; releaseHeld(): Promise<number | null>; held(id: string): boolean;
   // Waldo's unexpired cards the owner has not settled, oldest first, with the ones they put off marked.
   waiting(): readonly WaitingApproval[];
   // The conversations where a card the owner can approve in words waits on this surface, as each card was shown (null where the
@@ -1915,9 +1915,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   };
   const raising = new Set<string>();
   const waitingRow = (entry: LedgerRow) => PROPOSAL_KINDS.includes(entry.kind) && entry.id.startsWith('p') && (entry.status === 'open' || entry.status === 'review_only');
-  // A done change that can be undone gets the same Undo as a tapped one; iMessage shows no buttons.
+  // A done change that can be undone, or a held send, gets the same Undo as a tapped one; iMessage shows no buttons.
   const undoButton = (id: string, out: ApprovalDecision): [string, string][] | undefined =>
-    !NUMBERED.has(surface) && (out.toast === 'Done' && out.message.includes('Undo is available') || out.toast === 'Sending' && surface !== 'telegram') ? [['Undo', `u:${id}`]] : undefined;
+    !NUMBERED.has(surface) && (out.toast === 'Done' && out.message.includes('Undo is available') || out.toast === 'Sending') ? [['Undo', `u:${id}`]] : undefined;
   return {
     decide: (id, action, trace, via) => decideOnce(id, action, trace, via),
     async approveShown(id, said, trace) {
@@ -2359,7 +2359,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const chatApprovable = !!entry && shownInFullHere(entry).length > 0;
       return { here: on(surface), hereApprovable: on(surface, true), app: on('app'), appApprovable: on('app', true), ...(waitsHere ? { waitsHere } : {}), ...(handsToApp ? { handsToApp } : {}), ...(numbered ? { numbered } : {}), ...(hereInFull ? { hereInFull } : {}), ...(chatApprovable ? { chatApprovable } : {}) };
     },
-    settleUnknownGrants, async releaseHeld() { for (const id of holds.due(surface)) { const out = await decide(id, 'a', `hold:${id}`, { surface }, undefined, true).catch(error => (deps.log({ trace: id, hop: 'send_hold_release', ms: 0, ok: false, error: String(error) }), null)); if (holds.close(id)) announce(id); if (out && messages) await Promise.resolve(say(out.message)).catch(() => {}); } return holds.next(); },
+    settleUnknownGrants, held: id => row(id)?.status === 'held', async releaseHeld() { for (const id of holds.due(surface)) { const out = await decide(id, 'a', `hold:${id}`, { surface }, undefined, true).catch(error => (deps.log({ trace: id, hop: 'send_hold_release', ms: 0, ok: false, error: String(error) }), null)); if (holds.close(id)) announce(id); if (out && messages) await Promise.resolve(say(out.message)).catch(() => {}); } return holds.next(); },
     async approvals(now, filter = {}) {
       expireDue();
       const statuses = filter.state ? (Object.keys(APP_APPROVAL_STATE) as DeskStatus[]).filter(status => APP_APPROVAL_STATE[status] === filter.state) : null;

@@ -2,7 +2,12 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { agentMailIntact, type AgentMailDeskDep } from '../src/channels/agent-mail/send';
+import { appApprovalListV1Schema } from '../../contracts/src/app/approvals';
+import { APP_CONTRACT_HEADER } from '../../contracts/src/app/core';
+import { appApprovalsRequest } from '../src/channels/app-approvals';
 import { approvalDesk, PROPOSAL_TTL_MS } from '../src/channels/approvals';
+import { approvalHandlers } from '../src/tools/live/raise-approval';
+import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
 import { appApprovalLink, appCaller } from '../src/channels/surfaces/app';
 import { loopInboxPort } from '../src/inbox/loop-port';
@@ -14,18 +19,19 @@ import { agentMailProposal } from './fixtures/agent-mail-send';
 const NOW = Date.UTC(2026, 9, 10, 9, 0, 0);
 const HOLD = 10_000;
 
-const deskIn = (state: DurableObjectState, options: Readonly<{ hold?: number; agentMail?: AgentMailDeskDep; connected?: () => boolean }> = {}) => {
+const deskIn = (state: DurableObjectState, options: Readonly<{ hold?: number; agentMail?: AgentMailDeskDep; connected?: () => boolean; surface?: 'app' | 'telegram' }> = {}) => {
   let now = NOW, n = 0;
-  const sends: string[] = [], wakes: number[] = [];
+  const sends: string[] = [], wakes: number[] = [], chat: { method: string; body: Record<string, unknown> }[] = [];
   const store = inboxStore(state.storage.sql, () => now);
-  const desk = approvalDesk(state.storage.sql, { owner: 7_000_000_000_001, surface: 'app', call: appCaller(), appLink: appApprovalLink, newId: () => `hold${++n}`, now: () => now,
+  const desk = approvalDesk(state.storage.sql, { owner: options.surface === 'telegram' ? 42 : 7_000_000_000_001, surface: options.surface ?? 'app',
+    call: options.surface === 'telegram' ? async (method, body) => { chat.push({ method, body: body as Record<string, unknown> }); return method === 'sendMessage' ? { message_id: chat.length, chat: { id: 42 } } : true; } : appCaller(), appLink: appApprovalLink, newId: () => `hold${++n}`, now: () => now,
     timezone: 'UTC', log: () => {}, google: async () => null, effects: ownerEffectLedger(state.storage, () => now), commit: work => state.storage.transactionSync(work),
     inbox: () => store, holdMs: () => options.hold ?? HOLD, holdBy: at => { wakes.push(at); },
     sendMessage: async proposal => { sends.push(proposal.content); return { provider_id: `wamid.${sends.length}` }; },
     ...(options.connected ? { canSendMessage: () => options.connected!() } : {}), ...(options.agentMail ? { agentMail: options.agentMail } : {}) });
   const status = (id: string) => state.storage.sql.exec<{ status: string }>('SELECT status FROM ledger WHERE id = ?', id).one().status;
   const facts = () => loopInboxPort(store).since(null, 50).facts.map(fact => fact.summary);
-  return { desk, sends, wakes, status, facts, at: (ms: number) => { now = ms; } };
+  return { desk, sends, wakes, chat, status, facts, at: (ms: number) => { now = ms; } };
 };
 const message = (key: string, content = 'Running late.') => ({ channel: 'whatsapp' as const, content, idempotency_key: key.repeat(64) });
 const owner = (name: string, work: (state: DurableObjectState) => Promise<void>) =>
@@ -156,6 +162,68 @@ describe('the undo-send hold', () => {
       h.at(NOW + HOLD);
       expect(await h.desk.releaseHeld()).toBeNull();
       expect([h.sends, h.status(id)]).toEqual([[], 'failed']);
+    });
+  });
+
+  it('the owner asking in their own words stops a held send, even where undo in words is otherwise off', async () => {
+    await owner('hold-undo-words', async state => {
+      const h = deskIn(state);
+      const id = await h.desk.proposeSendMessage(message('h'));
+      await h.desk.decide(id, 'a', 'test');
+      const tool = approvalHandlers(h.desk).find(handler => handler.name === 'raise_approval')!;
+      const ownWords = { userId: 'owner', trigger: 'user_message', turnId: 'turn-undo', runOrigin: 'owner', ownerMessage: { messageRef: 'm1', receivedAt: NOW, ownWordsOnly: true } } as unknown as ToolDispatcherContext;
+      expect(await tool.handle({ operation: 'undo', approval_id: id } as never, ownWords)).toMatchObject({ ok: true, data: { outcome: 'Undone' } });
+      // Once it is no longer held, undo in words stays off here.
+      expect(await tool.handle({ operation: 'undo', approval_id: id } as never, ownWords)).toMatchObject({ ok: false });
+      h.at(NOW + HOLD);
+      await h.desk.releaseHeld();
+      expect([h.sends, h.status(id)]).toEqual([[], 'undone']);
+    });
+  });
+
+  it('on a chat surface the tap answers with an Undo button, the button stops it, and the wake tells the owner how it went', async () => {
+    await owner('hold-chat', async state => {
+      const h = deskIn(state, { surface: 'telegram' });
+      const kept = await h.desk.proposeSendMessage(message('i', 'Kept.'));
+      const undone = await h.desk.proposeSendMessage(message('j', 'Taken back.'));
+      for (const id of [kept, undone]) await h.desk.callback({ id: `tap-${id}`, from: { id: 42 }, data: `a:${id}`, message: { message_id: 1, chat: { id: 42 } } }, `tap-${id}`);
+      const sending = h.chat.filter(call => call.method === 'sendMessage' && String(call.body.text).startsWith('Sending in'));
+      expect(sending.map(call => JSON.stringify(call.body.reply_markup))).toEqual([kept, undone].map(id => expect.stringContaining(`"u:${id}"`)));
+      await h.desk.callback({ id: 'tap-undo', from: { id: 42 }, data: `u:${undone}`, message: { message_id: 2, chat: { id: 42 } } }, 'tap-undo');
+      h.at(NOW + HOLD);
+      await h.desk.releaseHeld();
+      expect([h.sends, h.status(kept), h.status(undone)]).toEqual([['Kept.'], 'done', 'undone']);
+      expect(h.chat.filter(call => call.method === 'sendMessage').map(call => String(call.body.text))).toEqual(expect.arrayContaining([expect.stringMatching(/^Undone: nothing was sent/), expect.stringMatching(/^Sent: /)]));
+    });
+  });
+
+  it('an app build before approvals revision 10 reads a held send as outcome unknown, with nothing to decide', async () => {
+    await owner('hold-old-app', async state => {
+      const h = deskIn(state);
+      const id = await h.desk.proposeSendMessage(message('k'));
+      await h.desk.decide(id, 'a', 'test');
+      const host = { csrf: 'c'.repeat(64), expires: NOW + 3_600_000, storage: state.storage, assertCurrent: async () => {}, sessions: async () => [{ csrf: 'c'.repeat(64), expires: NOW + 3_600_000 }], desk: h.desk };
+      const list = async (revision: number) => appApprovalListV1Schema.parse(await (await appApprovalsRequest(new Request('https://telegram-owner/app/v1/approvals', { headers: { [APP_CONTRACT_HEADER]: `approvals=${revision}` } }), host)).json()).approvals.find(item => item.approval_id === id)!;
+      expect(await list(9)).toMatchObject({ state: 'outcome_unknown', actions: [] });
+      expect((await list(9)).undo_until).toBeUndefined();
+      expect(await list(10)).toMatchObject({ state: 'sending', actions: ['undo'], undo_until: NOW + HOLD });
+    });
+  });
+
+  it('approving in the app is recorded while the send is held; a build before revision 10 is answered outcome unknown', async () => {
+    await owner('hold-app-decision', async state => {
+      const h = deskIn(state);
+      const host = { csrf: 'd'.repeat(64), expires: NOW + 3_600_000, storage: state.storage, assertCurrent: async () => {}, sessions: async () => [{ csrf: 'd'.repeat(64), expires: NOW + 3_600_000 }], desk: h.desk };
+      const decide = async (revision: number, key: string) => {
+        const id = await h.desk.proposeSendMessage(message(key));
+        const [item] = await h.desk.approvals(NOW, { id });
+        const response = await appApprovalsRequest(new Request('https://telegram-owner/app/v1/approvals/decisions', { method: 'POST', headers: { [APP_CONTRACT_HEADER]: `approvals=${revision}` },
+          body: JSON.stringify({ approval_id: id, action: 'approve', expected_digest: item!.payload_digest, request_id: `req-${key}-0001` }) }), host);
+        return { status: response.status, body: await response.json() as { approval_state: string; receipt: { state: string } } };
+      };
+      expect(await decide(10, 'l')).toMatchObject({ status: 200, body: { approval_state: 'sending', receipt: { state: 'recorded' } } });
+      expect(await decide(9, 'm')).toMatchObject({ status: 200, body: { approval_state: 'outcome_unknown', receipt: { state: 'recorded' } } });
+      expect(h.sends).toEqual([]);
     });
   });
 });

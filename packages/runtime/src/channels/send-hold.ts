@@ -50,3 +50,12 @@ export const sendHold = (sql: SqlStorage, deps: Readonly<{ now(): number; holdMs
 // The surfaces whose desks have held sends due now, for the owner object's wake to release each through its own desk.
 export const heldSurfaces = (sql: SqlStorage, now: number): readonly string[] =>
   sql.exec<{ held_on: string }>("SELECT DISTINCT held_on FROM ledger WHERE status = 'held' AND hold_until <= ? AND held_on IS NOT NULL", now).toArray().map(row => row.held_on);
+
+// The wake's release: each surface's due sends through that surface's desk, so a receipt goes where the owner approved; then the
+// due key follows the earliest send still held, or goes.
+export const releaseHeldSends = async (storage: DurableObjectStorage, deskFor: (surface: string) => Readonly<{ releaseHeld(): Promise<number | null> }>,
+  failed: (surface: string) => void, dueKey: string): Promise<void> => {
+  for (const surface of heldSurfaces(storage.sql, Date.now())) await deskFor(surface).releaseHeld().catch(() => failed(surface));
+  const next = storage.sql.exec<{ at: number | null }>("SELECT MIN(hold_until) AS at FROM ledger WHERE status = 'held'").one().at;
+  if (next === null) storage.kv.delete(dueKey); else storage.kv.put(dueKey, next);
+};

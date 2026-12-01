@@ -9,7 +9,7 @@ export const approvalRefSchema = z.string().regex(/^p[A-Za-z0-9-]{1,63}$/);
 // unexpired, and withdraws only one still waiting. Nothing here approves. undo reverts a change already made (one the owner asked
 // for that ran with no card, or a card they approved) while its undo window is open, on the owner's own word only.
 export const raiseApprovalArgsSchema = z.strictObject({
-  operation: z.enum(['list', 'raise', 'withdraw', 'undo']).describe('list: your cards waiting on the owner, with what each one shows. raise: show one they put off to them again. withdraw: close one of yours that is stale. undo: put back a change already made, when the owner asks you to.'),
+  operation: z.enum(['list', 'raise', 'withdraw', 'undo']).describe('list: your cards waiting on the owner, with what each one shows. raise: show one they put off to them again. withdraw: close one of yours that is stale. undo: put back a change already made, or stop an approved send still being held before it goes, when the owner asks you to.'),
   approval_id: approvalRefSchema.optional().describe('The approval, from list or from the tool that made the change. With raise, withdraw and undo only.'),
   reason: z.string().min(1).max(200).regex(/^[^\r\n]*$/).optional().describe('withdraw only: why, in a few words the owner reads on the closed card.'),
 }).refine(args => (args.operation === 'list') === (args.approval_id === undefined), { error: 'raise, withdraw and undo need approval_id; list takes none', path: ['approval_id'] })

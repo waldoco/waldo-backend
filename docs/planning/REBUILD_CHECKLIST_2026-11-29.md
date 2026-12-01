@@ -122,6 +122,7 @@ Everything in this section must exist before the cutover.
 - [~] C9. Backend for the summary, the tour and the first constellation screens (FC 5). The first-report route and store exist (`output/first-report.ts`); `dd221f7ab` makes `takeFirstReport` the only snapshot trigger and sends the one-time constellation-first notice through the outbox. Goes to [x] with B27 once B's trigger lands.
 - [x] C10. Cost per owner tracked (d24); the admin spend view shows each owner against the $15 target and $50 ceiling.
 - [x] C11. A pause the owner can reach: GET/POST `/app/v1/pause`, capped at one week (HEY-390).
+- [~] C12. The undo-send hold (1 December ruling): every approved send waits `UNDO_SEND_HOLD_MS` (10 s staging, 0 production), and undo stops it from the app (approvals revision 10, `sending` with `undo_until`), the chat Undo button, or `raise_approval` undo in the owner's words. Goes to [x] once the owner-turn time is measured against the 10 s hold and the app reads revision 10.
 
 ### 1.5 Health and Form (B)
 
