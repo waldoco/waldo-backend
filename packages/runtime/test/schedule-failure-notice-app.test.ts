@@ -78,7 +78,14 @@ it.each([
   await pass();
   expect(await mainChat()).toEqual([]);
   expect(sent).toEqual([]);
-  await pass(Date.parse('2030-11-02T11:00:30Z')); // Sat 07:00 in New York
+  const quietEnd = Date.parse('2030-11-02T11:00:30Z'); // Sat 07:00 in New York
+  await pass(quietEnd);
+  // A pass serves one lane and re-arms a moment on, so the late alarm runs again for each wake that follows it within seconds.
+  for (let n = 0; n < 6; n++) {
+    const next = await inObject(state => state.storage.getAlarm());
+    if (next === null || next > quietEnd + 5_000) break;
+    await pass(Math.max(next, Date.now()));
+  }
   expect(await mainChat()).toEqual([expect.objectContaining({ chatId: `owner:${PRINCIPAL}`, role: 'assistant' })]);
   // Telegram, when bound, gets its plain copy.
   expect(sent.map(message => [message.chat_id, message.text])).toEqual(telegram ? [[Number(telegram), LINE]] : []);

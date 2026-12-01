@@ -262,9 +262,11 @@ it('a one-tap approval proposed on an iMessage turn goes out on iMessage ahead o
     expect(proof.moved).toEqual([]);
     expect(proof.turns).toHaveLength(modelCalls);
 
-    // "1" decides the card without a model turn, and the decision is the reply.
+    // "1" decides the card without a model turn for the message itself, and the decision is the reply. The decision comes back to
+    // the brain as an approval fact, which starts exactly one loop run (the one model call added here).
     await replyFor(w, '1');
-    expect(proof.turns).toHaveLength(modelCalls);
+    expect(proof.turns).toHaveLength(modelCalls + 1);
+    expect(proof.turns.at(-1)).toContain('approval');
     expect(proof.moved).toEqual(['ev-3pm']);
     const decided = (await w.host.pull()).delivery!;
     expect(JSON.parse(decided.body).text).toMatch(/^Done: Move "Design review"/);
@@ -273,7 +275,7 @@ it('a one-tap approval proposed on an iMessage turn goes out on iMessage ahead o
 
     // Another "1" has no waiting card: it is an ordinary turn, and the event is not moved again.
     await replyFor(w, '1');
-    expect(proof.turns).toHaveLength(modelCalls + 1);
+    expect(proof.turns).toHaveLength(modelCalls + 2);
     expect(proof.moved).toEqual(['ev-3pm']);
     expect(forbiddenEgress).toEqual([]);
   } finally { vi.useRealTimers(); }
@@ -319,7 +321,9 @@ it('a "1" sent as a reply to the card while it is Waldo\'s latest message moves 
     const card = await cardTurn(w, t0);
     const modelCalls = proof.turns.length;
     await replyToCard(w, card, '1');
-    expect(proof.turns).toHaveLength(modelCalls);
+    // The message itself takes no turn; the decision's approval fact starts one loop run.
+    expect(proof.turns).toHaveLength(modelCalls + 1);
+    expect(proof.turns.at(-1)).toContain('approval');
     expect(proof.moved).toEqual(['ev-3pm']);
     expect(JSON.parse((await w.host.pull()).delivery!.body).text).toMatch(/^Done: Move "Design review"/);
   } finally { vi.useRealTimers(); }

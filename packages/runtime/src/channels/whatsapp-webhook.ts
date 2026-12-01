@@ -243,7 +243,7 @@ export const handleWhatsAppWebhook = async (
     if (route) {
       const headers: Record<string, string> = { 'x-waldo-origin': origin, 'x-waldo-whatsapp-subject': route.subject, 'x-waldo-do-name': route.doName };
       if (route.timezone) headers['x-waldo-timezone'] = route.timezone;
-      // ONE_LOOP with the ingress queue: the same admission, one hop later, through the queue (dedupe key: the message ids).
+      // With the ingress queue: the same admission, one hop later, through the queue (dedupe key: the message ids).
       if (queuedEdge(env)) {
         const ids = (Array.isArray((value as { messages?: unknown }).messages) ? (value as { messages: { id?: unknown }[] }).messages : []).map(m => String(m?.id ?? '')).join(',');
         try {

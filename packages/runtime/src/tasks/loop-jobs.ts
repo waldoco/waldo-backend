@@ -1,6 +1,6 @@
 import type { Scheduler } from '../scheduler/multiplexer';
 
-// ONE_LOOP: the brain's timed runs live in the owner object's one job table, `schedule`, as `loop_run` rows: the Scheduler
+// The brain's timed runs live in the owner object's one job table, `schedule`, as `loop_run` rows: the Scheduler
 // owns when they are due, retries a run that throws, quarantines one that keeps failing, and re-arms the shared alarm. Brief,
 // Check-in and Close are a baseline seeded each day; the model may move, skip or add to it, and every follow-up, defer and
 // burst of new facts is a row too. Each row's id is its idempotency key.

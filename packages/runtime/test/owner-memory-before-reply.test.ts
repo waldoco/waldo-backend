@@ -83,8 +83,8 @@ it('a throwing remember tool yields a failed receipt, not the removed partial-wr
   expect(calls.order).toEqual(['reply', 'remember', 'reply']);
   expect(writes).toEqual([]);
   const output = JSON.parse(JSON.parse(calls.replyInputs[1]!).input.find((item: { type: string }) => item.type === 'function_call_output').output);
-  expect(output).toEqual({ ok: false, error: TOOL_ERRORS.handler_failed.cause, error_code: 'handler_failed', fix: TOOL_ERRORS.handler_failed.fix, retryable: false, code: 'transient', reason: 'handler_failed' });
-  expect(calls.replyInputs[1]).not.toContain('memory storage unavailable');
+  // The model sees what the handler threw, after the generic cause, so it can tell the owner what failed.
+  expect(output).toEqual({ ok: false, error: `${TOOL_ERRORS.handler_failed.cause.replace(/\.$/, '')}: memory storage unavailable`, error_code: 'handler_failed', fix: TOOL_ERRORS.handler_failed.fix, retryable: false, code: 'transient', reason: 'handler_failed' });
   for (const input of calls.replyInputs) expect(input).not.toContain('only partly stored');
 });
 

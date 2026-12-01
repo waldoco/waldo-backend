@@ -66,7 +66,8 @@ describe('an event notification to a directory-backed owner', () => {
     directory.presences.add(presence('do-linked', '7'));
     const outcome = await driveEvent({ do_name: 'do-linked', telegram_subject: '7' });
     expect(outcome).toMatchObject({ status: 200, runs: ['completed'], admission: ['completed'] });
-    expect(outcome.hops.map(hop => [hop.hop, hop.ok])).toEqual([['event_ingress', true]]);
+    // A successful hop prints nothing (it lives in the trace table); only failed hops reach the console.
+    expect(outcome.hops).toEqual([]);
     expect(wire.sends).toEqual(['sendMessage']);
     expect(directory.asked).toBe(1);
   });

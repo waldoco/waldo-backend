@@ -3,6 +3,7 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import type { WorkspaceState } from '@waldo/workspace';
+import { md5Hex } from '../src/channels/md5';
 import { OwnerDO } from '../src/channels/owner-do';
 import { routerSignature } from '../src/identity/owner-directory';
 import * as dispatcher from '../src/tools/dispatcher';
@@ -119,6 +120,7 @@ async function proof(work: (h: {
           expect([args.p_provider, args.p_subject, args.p_do_name]).toEqual(['telegram', '81101', name]);
           expect(args.p_locator).toBe(JSON.stringify(['telegram', '81101', name]));
           message = `common.owner.${args.p_locator}`; break;
+        case 'owner_heartbeat': expect([args.p_do_name, args.p_payload]).toEqual([name, '{}']); message = `owner.heartbeat.${name}.${md5Hex('{}')}`; break;
         case 'health_context_read': expect(args.p_do_name).toBe(name); message = `healthctx.read.${name}`; break;
         case 'health_log_recent': expect(args.p_do_name).toBe(name); message = `health.recent.${name}.${args.p_limit}`; break;
         default: unexpected.push(url); throw new Error(`local fixture denies unexpected signed RPC: ${fn}`);

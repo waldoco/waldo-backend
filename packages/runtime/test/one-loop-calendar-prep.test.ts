@@ -14,7 +14,7 @@ import { runLease } from '../src/tasks/run-lease';
 import { ensureSchema } from '../src/tracer/schema';
 import { sends, nothingToSend } from './helpers/run-end';
 
-// Meeting prep has no path of its own under ONE_LOOP: a calendar fact reaches a run, the model sets a timer before the
+// Meeting prep has no path of its own: a calendar fact reaches a run, the model sets a timer before the
 // meeting, and that timer's run prepares. The model's replies are scripted; what is checked is that each step reaches it.
 const ZONE = 'Asia/Kolkata';
 const meeting = (change: 'created' | 'updated', at: number): InboxFactInput => ({
@@ -65,7 +65,7 @@ describe('meeting prep through the one loop', () => {
     const { OwnerDO } = await import('../src/channels/owner-do');
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('calendar-prep-2')), async (_i, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
-      const owner = new OwnerDO(state, { ...env, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const owner = new OwnerDO(state, { ...env, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
       expect(await owner.appendFacts([meeting('updated', Date.now())])).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(state.storage.sql.exec("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed'").toArray()).toHaveLength(1);
