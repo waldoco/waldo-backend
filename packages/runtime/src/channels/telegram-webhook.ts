@@ -185,7 +185,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // to look after them (offer to move one a meeting lands on, offer to cancel one no longer needed, leave one the owner
   // changed alone), lets the Close sometimes ask how a block went, and feeds the blocks' and offers' outcomes to the nightly
   // capacity note. Off unless "1".
-  BLOCK_LIFECYCLE?: string;
   // "1" with DEVICE_PLACE "1": a place upload that says the phone just arrived home or at the gym (places the owner named on the
   // phone) brings Waldo's next look forward, as a move to another city does. Off unless "1".
   ARRIVAL_LOOK?: string;

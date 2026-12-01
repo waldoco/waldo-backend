@@ -10,17 +10,22 @@ import { loopJobs } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
 import { presenceAuthority } from './helpers/directory-presence';
+import { sends } from './helpers/run-end';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
-const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', reply: 'Morning. The deck is due at noon.\n{"outcome":"speak"}' }));
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '' }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     const sent = JSON.stringify(request);
     model.requests.push(sent);
     model.onCall?.(sent);
-    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : model.reply, ...(model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1 ? { tool_calls: [{ call_id: 'c1', name: model.toolName, arguments: model.toolArgs }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    // A loop run's first call takes the scripted tool when there is one; its next ends the run with the scripted end_run call.
+    const first = model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1;
+    const ends = !first && sent.includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
+    const call = first ? { call_id: 'c1', name: model.toolName, arguments: model.toolArgs } : ends ? { call_id: 'end', name: 'end_run', arguments: model.end } : null;
+    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : call ? '' : 'Done.', ...(call ? { tool_calls: [call] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -29,7 +34,7 @@ const { runLease } = await import('../src/tasks/run-lease');
 
 const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
 const mailRoute = { doName: '' };
-const SPEAK = 'Morning. The deck is due at noon.\n{"outcome":"speak"}';
+const SPEAK = JSON.stringify(sends('Morning. The deck is due at noon.'));
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 // A fixed day years ahead: the scheduler's alarm runs on the real clock, so every time it arms is still to come, and the day
 // does not depend on whatever clock another test file left behind when this module loaded.
@@ -37,7 +42,7 @@ const DAY = '2031-03-12';
 const NOW = Date.parse(`${DAY}T05:00:00Z`);
 
 beforeEach(() => {
-  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.reply = SPEAK;
+  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -312,7 +317,7 @@ describe('ONE_LOOP mail to the Waldo address', () => {
   it('one mail: no mail turn, one pointer fact, one loop run that reads it whole, and one reply', () => mailToWaldo('one-loop-agent-mail'));
   // The owner writing to Waldo in distress: the loop's answer to that mail carries the country line, never the flag line.
   it('a flagged answer to the owner\'s own mail reaches them with the country line', () => {
-    model.reply = 'I read your mail. I am here with you.\n{"outcome":"speak","safety":"self_harm"}';
+    model.end = JSON.stringify(sends('I read your mail. I am here with you.', { safety: 'self_harm' }));
     const line = withChatSafety('x\n{"safety":"self_harm"}', 'UTC', null).slice(1).trim();
     return mailToWaldo('one-loop-agent-mail-crisis', state => {
       const kept = JSON.stringify([...state.storage.kv.list()].filter(([key]) => !key.startsWith('trace')));

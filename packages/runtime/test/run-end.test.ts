@@ -50,22 +50,27 @@ describe('a run the model ends with end_run', () => {
     const result = await run([[{ name: 'get_context', arguments: '{}' }], [end({ outcome: 'nothing_to_send', reason: 'meeting already moved' })]]);
     expect(sendsNothing(result.reply)).toBe(true);
     expect(result.rounds).toBe(2);
-    expect(result.ends).toEqual([{ reason: 'nothing_to_send', why: 'meeting already moved' }]);
+    expect(result.ends).toEqual([{ reason: 'nothing_to_send', why: 'meeting already moved', chosen: { outcome: 'nothing_to_send', reason: 'meeting already moved' } }]);
   });
 
   it('sends the chosen words for send and ask_owner, and records which', async () => {
     const sent = await run([[end({ outcome: 'send', reason: 'moved', message: 'Your 3pm moved to 4.' })]]);
     expect(sent.reply).toBe('Your 3pm moved to 4.');
-    expect(sent.ends).toEqual([{ reason: 'send', why: 'moved' }]);
+    expect(sent.ends).toEqual([{ reason: 'send', why: 'moved', chosen: { outcome: 'send', reason: 'moved', message: 'Your 3pm moved to 4.' } }]);
     const asked = await run([[end({ outcome: 'ask_owner', reason: 'two slots fit', message: 'Gym at 6 or 7?' })]]);
     expect(asked.reply).toBe('Gym at 6 or 7?');
-    expect(asked.ends).toEqual([{ reason: 'ask_owner', why: 'two slots fit' }]);
+    expect(asked.ends).toEqual([{ reason: 'ask_owner', why: 'two slots fit', chosen: { outcome: 'ask_owner', reason: 'two slots fit', message: 'Gym at 6 or 7?' } }]);
+  });
+
+  it('a flagged message ends with the chat\'s flag line, for the reply\'s safety pass to turn into the country line', async () => {
+    const flagged = await run([[end({ outcome: 'send', reason: 'they are in danger', message: 'I am here with you.', safety: 'self_harm' })]]);
+    expect(flagged.reply).toBe('I am here with you.\n{"safety":"self_harm"}');
   });
 
   it('records a follow-up as an end that sends nothing now', async () => {
     const result = await run([[end({ outcome: 'follow_up', reason: 'reply not in; reminder at 5pm' })]]);
     expect(sendsNothing(result.reply)).toBe(true);
-    expect(result.ends).toEqual([{ reason: 'follow_up', why: 'reply not in; reminder at 5pm' }]);
+    expect(result.ends).toEqual([{ reason: 'follow_up', why: 'reply not in; reminder at 5pm', chosen: { outcome: 'follow_up', reason: 'reply not in; reminder at 5pm' } }]);
   });
 
   it('does not end on a malformed end: the model hears the schema error and the run goes on', async () => {
