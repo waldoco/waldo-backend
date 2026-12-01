@@ -1,7 +1,6 @@
 import { readNotesArgsSchema, rewriteNotesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ReadNotesArgs, type RewriteNotesArgs, type ToolHandler, type ToolName, type WaldoNotes } from '@waldo/contracts';
 import { quoted } from '../prompt/turn-prompt';
 import { holdsIn } from '../memory/forget-guard';
-import { numericHealthIn } from '../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 
 // Waldo's own notes: one page per owner, in a lazy owner-object table with one row. Every general wake reads it first and
@@ -16,7 +15,7 @@ const ensure = (sql: Sql) => sql.exec(`CREATE TABLE IF NOT EXISTS waldo_notes (i
 const exists = (sql: Sql) => sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'waldo_notes'").one().n > 0;
 
 export type NotesWrite = Readonly<{ text: string; revision: number; by: WaldoNotes['written_by']; outside: boolean; at: string }>;
-export type NotesWritten = Readonly<{ ok: true; notes: WaldoNotes }> | Readonly<{ ok: false; reason: 'stale' | 'reading'; notes: WaldoNotes }>;
+export type NotesWritten = Readonly<{ ok: true; notes: WaldoNotes }> | Readonly<{ ok: false; reason: 'stale'; notes: WaldoNotes }>;
 
 export const waldoNotesBook = (sql: Sql) => {
   const read = (): WaldoNotes => {
@@ -24,11 +23,9 @@ export const waldoNotesBook = (sql: Sql) => {
     const row = sql.exec<Row>('SELECT text, revision, written_by, written_at, outside FROM waldo_notes WHERE id = 1').toArray()[0];
     return row ? { text: row.text, revision: row.revision, written_by: row.written_by, written_at: row.written_at, outside: row.outside === 1 } : EMPTY;
   };
-  // A page holding a health reading is refused (health readings never go to memory or notes). A write that names a revision
-  // other than the current one is refused, so a page written since the run read it is never overwritten unseen.
+  // A write that names a revision other than the current one is refused, so a page written since the run read it is never overwritten unseen.
   const write = (input: NotesWrite): NotesWritten => {
     const current = read();
-    if (numericHealthIn(input.text)) return { ok: false, reason: 'reading', notes: current };
     if (input.revision !== current.revision) return { ok: false, reason: 'stale', notes: current };
     ensure(sql);
     const notes: WaldoNotes = { text: input.text, revision: current.revision + 1, written_by: input.by, written_at: input.at, outside: input.outside };
@@ -91,9 +88,7 @@ export const waldoNotesHandlers = (book: ReturnType<typeof waldoNotesBook>, now:
       const outside = outsideIn(ctx);
       const written = book.write({ text, revision, by: ctx?.ownerMessage && !outside ? 'owner' : 'waldo', outside, at: now() });
       if (written.ok) return { ok: true, data: { revision: written.notes.revision, written: true }, source_taint: null };
-      return written.reason === 'reading'
-        ? { ok: false, code: 'rejected', error: 'The page holds a reading or a number about the body, so it was not kept. Say it in words, without the number, and rewrite it.' }
-        : { ok: false, code: 'rejected', error: written.notes.written_by === 'forget'
+      return { ok: false, code: 'rejected', error: written.notes.written_by === 'forget'
           ? `The owner asked to forget something on the page since you read it, so it was cleared (now revision ${written.notes.revision}). Do not write back anything from the page you read; read it again with read_notes and start from what is there.`
           : `The page changed since you read it (now revision ${written.notes.revision}${written.notes.written_by === 'owner' ? ', rewritten at the owner\'s request' : ''}). Read it again with read_notes and rewrite it on top of that, keeping any correction.` };
     },

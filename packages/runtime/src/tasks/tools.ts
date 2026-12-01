@@ -3,7 +3,6 @@ import {
   type CancelTaskArgs, type CheckTaskArgs, type StartTaskArgs, type SteerTaskArgs, type ToolHandler, type ToolName,
 } from '@waldo/contracts';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
-import { numericHealthIn } from '../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { isMachine, jobCheckpoint, jobResult, replayBrief, TASK_DEADLINE_MS, TASK_STARTS_PER_HOUR, TASK_STEERS_PER_HOUR, taskBrief, type JobBook, type JobRow, type TaskBrief } from './jobs';
 import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from './profile-tools';
@@ -58,9 +57,6 @@ export const taskToolHandlers = (deps: TaskToolDeps) => [
         ...(tainted ? { outside_text: true as const } : {}), ...(tainted && ctx.approvedTaintedAction?.tool === 'start_task' ? { owner_approved: true as const } : {}),
         ...(conversationRef ? { conversation_ref: conversationRef } : {}), ...(ctx.askedIn ? { asked_in: ctx.askedIn } : {}),
       };
-      // A brief persists with the job, and the owner's health values are never stored: say it in zone words instead. Each
-      // field is read as the model wrote it; in the brief's JSON a quote or a tab before a number is an escape the check misses.
-      if ([args.title, args.goal, args.context, args.done_when].some(numericHealthIn)) return refusal('The brief contains health values, which a task never stores. Describe them in words (for example "a low-recovery morning") and call start_task again.', 'invalid_args');
       // The job is keyed by the turn and its tool call, so a replayed turn's same call returns the job it already made.
       if (!ctx.turnId || !ctx.toolCallId) return refusal('Task invocation identity is unavailable.');
       const key = `${ctx.turnId}:${ctx.toolCallId}`;
@@ -141,8 +137,6 @@ export const taskToolHandlers = (deps: TaskToolDeps) => [
       const row = deps.book.get(job_id);
       if (row?.kind === 'approval_replay') return refusal(`${titleOf(row)} runs as the owner approved it and cannot change. Stop it with cancel_task and propose the new action instead.`);
       if (!(row?.kind === 'task' && !isMachine(row))) return refusal('No task has that id.', 'not_found');
-      // A change persists with the job, as a brief does, and the owner's health values are never stored.
-      if (numericHealthIn(instruction)) return refusal('The change contains health values, which a task never stores. Describe them in words (for example "a low-recovery morning") and call steer_task again.', 'invalid_args');
       if (!ctx.turnId || !ctx.toolCallId) return refusal('Task invocation identity is unavailable.');
       const title = titleOf(row), now = deps.now();
       const outside = ctx.toolArgSourceTaint === 'external';
