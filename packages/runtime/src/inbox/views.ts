@@ -8,7 +8,8 @@ type Fact = InboxFact | UnreadableFact;
 const PAGE = 200;
 
 // Everything new since a cursor, across every source, optionally narrowed to some kinds. next is null at the end.
-export const whatsNewSince = (inbox: InboxPort, cursor: number, kinds?: readonly string[], limit = 100): Readonly<{ facts: readonly Fact[]; next: number | null; unreadable: number }> => {
+// through is the last fact scanned, shown or not (skipped by kind or unreadable included): everything after cursor up to it was read.
+export const whatsNewSince = (inbox: InboxPort, cursor: number, kinds?: readonly string[], limit = 100): Readonly<{ facts: readonly Fact[]; next: number | null; unreadable: number; through: number }> => {
   const facts: Fact[] = [];
   let at = cursor, unreadable = 0;
   for (;;) {
@@ -18,9 +19,9 @@ export const whatsNewSince = (inbox: InboxPort, cursor: number, kinds?: readonly
       if (fact.body === null) { unreadable += 1; continue; }
       if (kinds && !kinds.includes(fact.body.kind)) continue;
       facts.push(fact);
-      if (facts.length >= limit) return { facts, next: page.next === null && fact === page.facts.at(-1) ? null : at, unreadable };
+      if (facts.length >= limit) return { facts, next: page.next === null && fact === page.facts.at(-1) ? null : at, unreadable, through: at };
     }
-    if (page.next === null) return { facts, next: null, unreadable };
+    if (page.next === null) return { facts, next: null, unreadable, through: at };
   }
 };
 
