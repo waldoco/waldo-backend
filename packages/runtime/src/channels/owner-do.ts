@@ -465,7 +465,7 @@ type OwnerRuntime = Readonly<{
   ready: Promise<void>;
   log(entry: TurnLogEntry): void;
   titleThread(trace: string, exchange: string, scope: RunEffectScope): Promise<string>;
-  compactChain(trace: string, context: OwnerContextCapability, scope: RunEffectScope): Promise<void>;
+  compactChain(trace: string, chain: OwnerContextCapability | string, scope: RunEffectScope): Promise<void>;
   // The owner-turn tool set and the dispatch context a background task's tool calls run under.
   toolHandlers(): DispatchToolOptions<ToolDispatcherContext>['handlers'];
   // The owner look-up worker's set: the same, except its web search sends no location, so all that leaves is the name and address.
@@ -1258,8 +1258,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       }
     }
     // A message already waiting runs first; the compaction after the last of them catches up.
-    if (ran && oneTimelineEnabled(this.env) && compactionSettings(this.env).enabled && consoleAuth(this.env) !== null && this.chatsOnTimeline()
-      && !(await this.inbox.records()).some(record => record.state === 'admitted')) {
+    if (ran && !(await this.inbox.records()).some(record => record.state === 'admitted')) {
       await this.compactTimeline('telegram', alarmEnd);
     }
   }
@@ -2657,13 +2656,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     }catch(error){runtime.log({trace,hop:'compaction',ms:Date.now()-started,ok:false,code:error instanceof ClosedRunError?'closed':'unavailable'});}
     finally{clearTimeout(timer);abort.abort();if(this.compactionAbort===abort)this.compactionAbort=undefined;}
   }
-  // The owner's chain after their turns on a chat surface on the timeline. An app, WhatsApp or Telegram message admitted
-  // meanwhile stops it, as it stops the app's own compaction.
+  // The chat's chain after the owner's turns on it: the owner's own chain while the chat is on the timeline, else the chat's
+  // own. An app, WhatsApp or Telegram message admitted meanwhile stops it, as it stops the app's own compaction.
   private async compactTimeline(chat: TimelineChat, alarmEnd?: number, inline = !this.compactionWake()): Promise<'no_time' | undefined> {
+    if (!compactionSettings(this.env).enabled) return;
     if (!inline) { await this.askCompaction({ chat }); return; }
     const abort = new AbortController();
     this.compactionAbort = abort;
-    try { return await compactChatTimeline(this.chatTimelineHost(), chat, this.setup(chat), abort, alarmEnd); }
+    const joined = oneTimelineEnabled(this.env) && consoleAuth(this.env) !== null && this.chatsOnTimeline();
+    try { return await compactChatTimeline(this.chatTimelineHost(), chat, this.setup(chat), abort, alarmEnd, joined); }
     finally { if (this.compactionAbort === abort) this.compactionAbort = undefined; }
   }
   // WALDO_COMPACTION_WAKE: a drain that makes chains due leaves their compaction to a later alarm pass of its own, so the pass
@@ -2785,7 +2786,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (!overtaken && inbox.settle(record, completed)) await this.whatsappNotice(record);
       ran ||= completed;
     }
-    if (ran && oneTimelineEnabled(this.env) && compactionSettings(this.env).enabled && consoleAuth(this.env) !== null && this.chatsOnTimeline()) {
+    if (ran) {
       await this.compactTimeline('whatsapp', alarmEnd);
     }
   }
@@ -5304,9 +5305,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       },
     });
     const episodes = episodeIndex(storage.sql);
-    // Chats that do not compact still read under the deploy's window settings: the stepped window and the history budget.
-    const uncompacted = { ...compactionSettings(this.env), enabled: false };
-    const kv = durableConversationStore(storage, uncompacted);
+    // The chats' own chains read under the deploy's window and compaction settings, as the owner's chain does.
+    const kv = durableConversationStore(storage, compactionSettings(this.env));
     const budget = contextBudget(this.env), ignored = ignoredSettings(this.env);
     if (ignored.length) console.log(JSON.stringify({ hop: 'context_budget', ok: false, code: 'setting_ignored', detail: ignored.join(',') }));
     const plans = dayPlanBook(storage.sql);
@@ -5771,7 +5771,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const record=this.activeIMessage;
         if(!record||record.id!==scope.runId||record.attempt!==scope.attempt||turn.text!==iMessageTurnText(record))throw new ClosedRunError();
         return iMessageOwnerContext(this.imessageHost,record,scope,{ownerProfile:google.nameLine});
-      }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,uncompacted),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
+      }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,{...compactionSettings(this.env),enabled:false}),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
       // Scheduled jobs for an owner whose only surface is iMessage run as the owner the pass admitted.
       jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
     );
@@ -6710,7 +6710,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         }
       },
       titleThread: (trace, exchange, scope) => responder.threadTitle(trace, exchange, scope),
-      compactChain: async (trace, context, scope) => { await responder.compactChain?.(trace, context, scope); },
+      compactChain: async (trace, chain, scope) => { await responder.compactChain?.(trace, chain, scope); },
       progressNote: (trace, input, scope) => responder.progressNote(trace, input, scope),
       get timezone() { return clock.timezone; }, ready };
     this.runtimes[channel] = runtime; this.runtimeOwners[channel] = owner;

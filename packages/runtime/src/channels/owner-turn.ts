@@ -1356,14 +1356,15 @@ export const createOwnerResponder = (
   };
   return {
     compactIfDue,
-    async compactChain(trace, jobContext, scope) {
+    async compactChain(trace, chain, scope) {
+      const jobContext = typeof chain === 'string' ? undefined : chain;
       if (privateRunScope !== scope) {
-        if (!privateOwner?.history) return;
-        const job = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, scope, privateSystemSkills, scopedOwner('compaction', privateOwner, { context: jobContext }));
-        return job.compactChain!(trace, jobContext, scope);
+        if (jobContext && !privateOwner?.history) return;
+        const job = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, scope, privateSystemSkills, scopedOwner('compaction', privateOwner, jobContext ? { context: jobContext } : {}));
+        return job.compactChain!(trace, chain, scope);
       }
       traceId = trace;
-      await compactIfDue(jobContext.conversationRef);
+      await compactIfDue(typeof chain === 'string' ? chain : chain.conversationRef);
     },
     async respond(turn, time) {
       const memoryWrites = turn.memoryWrites !== false;
