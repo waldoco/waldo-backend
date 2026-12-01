@@ -69,7 +69,8 @@ describe('runSpecDigest', () => {
 describe('fitRunInput', () => {
   it('fits a job\'s text to half the model\'s message budget, as the responder did', () => {
     const chars = deriveContextBudgetChars(SMALL, SANITISE_DESTINATION_POLICIES.internal_context.max_chars);
-    const long = Array.from({ length: 40_000 }, (_, index) => `line ${index} of the ledger`).join('\n');
+    // Sized from the budget, so the text is longer than the half it is fitted to whatever the model's window.
+    const long = Array.from({ length: Math.ceil(chars / 10) }, (_, index) => `line ${index} of the ledger`).join('\n');
     const fitted = fitRunInput(runSpec(fields({ input: { said: long } })), SMALL);
     expect(fitted.messageChars).toBe(chars);
     expect(fitted.said).toBe(fitPromptToBudget(long, Math.floor(chars / 2)));
