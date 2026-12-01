@@ -23,9 +23,10 @@ describe('mail attachments with WALDO_FILE_TOOLS on', () => {
     expect(mail.text).toContain('"saved_to_workspace":["plan.pdf: mail/f/plan.pdf (file_id id-1, revision 1)","bundle.zip: mail/f/bundle.zip (file_id id-2, revision 1)"]');
   });
 
+  // A plain canary loses its span in place (owner ruling, 1 December 2026); one only a decoded view shows still withholds the mail.
   it('a mail the scribe withholds keeps nothing', async () => {
     const keep = vi.fn();
-    const withheld = new TextDecoder().decode(raw()).replace('Subject: Files', `Subject: ${CANARIES[0]}`);
+    const withheld = new TextDecoder().decode(raw()).replace('Subject: Files', `Subject: ${btoa(CANARIES[0]!)}`);
     const mail = await mailForModel(new TextEncoder().encode(withheld), { id: 'row-2', basis: 'owner_from' }, 'owner@agent.fixture.invalid', CANARIES, keep);
     expect(mail.text).toMatch(/^\[This mail was withheld/);
     expect(keep).not.toHaveBeenCalled();

@@ -39,7 +39,7 @@ Everything in this section must exist before the cutover.
 - [x] A4. A slow mail safety sweep under `ONE_LOOP`, at most once every 6 hours; the old sweep stands down (`f685a5fcb`, `65f11902c`).
 - [x] A5. A calendar watch failure logs Google's reason, and a failed renewal keeps the live channel record (d12, `9bb5b9f51`).
 - [x] A6. Inbound email through Email Workers. WhatsApp, iMessage and app health notices go through the queue.
-- [x] A7. A health fact, with no numbers, when data lands (d6).
+- [x] A7. A health fact, with no numbers, when data lands (d6). Every day a recompute changes is a `health_changed` fact; the six reasons are tags, and `health_proposals` no longer gates it (#2328).
 - [x] A8. Backfill Workflow: mail 30 days, calendar 15 days back and 365 ahead, on the cheap-model role (FC 3, d24).
 - [~] A9. Long health history: the migration is written (36 months with consent, 90 without). **Not applied; needs the owner's go.** Update `HEALTH_PLANE_AMENDMENT.md` before the longer retention ships (d6).
 - [x] A10. Contacts and location storage and endpoints, behind `PHONE_CONTEXT` (off). People seeded from contacts.

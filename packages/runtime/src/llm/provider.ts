@@ -1,4 +1,6 @@
 import type { RunEffectScope } from '../channels/run-effect-scope';
+import { checkedRounds, withoutCarried } from './carried-rounds';
+import { softScribe } from './scribe-halt';
 import {
   ESCALATION_RULES,
   FALLBACK_LADDER,
@@ -1615,14 +1617,6 @@ export class TurnSanitiseMemo {
   }
 }
 
-const SCRIBE_HARD_REASONS: ReadonlySet<string> = new Set([
-  'canary_leak',
-  'secret_leak',
-  'health_value_leak',
-]);
-// An outside tool result the health filter denies is replaced by this, so the model knows the page was read and why
-// it cannot see it.
-const HEALTH_WITHHELD_OUTPUT = JSON.stringify({ ok: false, code: 'withheld', error: "This page's text was withheld by the health-data filter. Try another source or a different page." });
 
 async function sanitiseRequest(
   request: LLMRequest,
@@ -1702,14 +1696,6 @@ async function sanitiseRequest(
     }
   };
 
-  // Hard scribe denies (canary/secret/health/injection) fail closed. Structural denies
-  // (invalid_payload, oversize) degrade instead: the turn continues on a reduced, fully
-  // re-sanitised request rather than dying on a shape false positive the model never sees.
-  const softScribe = (error: HookHaltError): boolean =>
-    error.hook === 'scribe_sanitise' &&
-    error.reason.startsWith('scribe:') &&
-    !SCRIBE_HARD_REASONS.has(error.reason.slice('scribe:'.length));
-
   let system =
     request.system === undefined
       ? undefined
@@ -1734,7 +1720,7 @@ async function sanitiseRequest(
     used += JSON.stringify(request.messages[index]).length;
     if (used > historyChars && index < request.messages.length - 1) { first = index + 1; break; }
   }
-  const history = first === 0 ? request.messages : request.messages.slice(first);
+  const { carried, any: anyCarried, history } = withoutCarried(first === 0 ? request.messages : request.messages.slice(first));
   let messages = await sanitiseValue(history, 'internal_context');
   // Oldest-first trim: find the smallest cut that passes, so recent context survives ("that one" and "yes" keep their
   // referent). A shorter suffix never fails where a longer one passes, so the cut is found by bisection, not one
@@ -1764,6 +1750,7 @@ async function sanitiseRequest(
       error: new HookHaltError('llm_provider', 'sanitised messages invalid', 'transient'),
     };
   }
+  if (anyCarried) messages = { ok: true, payload: await checkedRounds(messages.payload as Record<string, unknown>[], history.length, carried, (value, taint) => sanitiseValue(value, 'internal_context', taint), sourceTaint.data) };
   // Per-item before per-batch, then an aggregate pass over the final batch (owner review
   // reconciliation of #204/#208/#209): the batch sanitise caps the whole tool_turns array at
   // the internal_context policy, so one populated Google read day overflowed the batch and the
@@ -1856,17 +1843,6 @@ async function sanitiseRequest(
         kept.push(single.payload[0] as LLMToolTurn);
         continue;
       }
-      // An outside result the health filter still denies after its spans are withheld is replaced whole, call arguments
-      // included, by a typed withheld result; none of its content reaches the model, and the turn goes on.
-      if (!single.ok && single.error.hook === 'scribe_sanitise' && single.error.reason === 'scribe:health_value_leak' && taintAt(index) === 'external') {
-        const withheld = await sanitiseValue([{ call: { ...turn.call, arguments: strippedArguments(index, turn) }, output: HEALTH_WITHHELD_OUTPUT }], 'internal_context', 'external');
-        if (!withheld.ok || !Array.isArray(withheld.payload) || withheld.payload.length !== 1) {
-          return { ok: false, error: withheld.ok ? new HookHaltError('llm_provider', 'withheld turn invalid', 'transient') : withheld.error, scribeDestination: 'internal_context' };
-        }
-        receipts.add(withheld.payload[0] as LLMToolTurn);
-        kept.push(withheld.payload[0] as LLMToolTurn);
-        continue;
-      }
       if (!single.ok && !softScribe(single.error)) {
         return { ...single, scribeDestination: 'internal_context' };
       }
@@ -1899,22 +1875,8 @@ async function sanitiseRequest(
     const batchTaint: SourceTaint = kept.some((_turn, index) => taintAt(index) === 'external')
       ? 'external'
       : sourceTaint.data;
-    // The owner's own readings stay in view beside outside content; the tool loop fences every call that could carry one out
-    // (conversation/health-fence). The batch pass reads them at their own taint: the outside-taint pass covers every other
-    // turn, and a second pass at the run's taint covers the whole batch, size included.
-    const ownerHealth = new Set<number>();
-    if (batchTaint === 'external') {
-      for (let i = 0; i < kept.length; i += 1) {
-        if (taintAt(i) === 'external' || receipts.has(kept[i]!)) continue;
-        const outside = await sanitiseValue([kept[i]!], 'internal_context', 'external');
-        if (!outside.ok && outside.error.reason === 'scribe:health_value_leak') ownerHealth.add(i);
-      }
-    }
-    const batchPass = async () => {
-      if (ownerHealth.size === 0) return sanitiseValue(kept, 'internal_context', batchTaint);
-      const outside = await sanitiseValue(kept.filter((_turn, i) => !ownerHealth.has(i)), 'internal_context', batchTaint);
-      return outside.ok ? sanitiseValue(kept, 'internal_context', sourceTaint.data) : outside;
-    };
+    // Readings stay in view beside outside content (owner rulings, 1 December 2026).
+    const batchPass = () => sanitiseValue(kept, 'internal_context', batchTaint);
     const COMPACT_HEAD = 4_000;
     const omittedTurns = new Set<number>();
     let batch = await batchPass();

@@ -52,7 +52,7 @@ describe('confirming the notes under a pattern one by one', () => {
     await withStore((store) => {
       const { supports } = mailNode(store);
       expect(store.ownerGround(supports[0]!, AT, 'owner, console')).toBe(true);
-      expect(block(store)).not.toContain('Investor mornings');
+      expect(block(store)).toMatch(/\[outside\] "[^"\n]*Investor\ mornings/);
     });
   });
 
@@ -104,7 +104,7 @@ describe('confirming the pattern itself', () => {
       const first = statements(store)[0]!.id;
       store.saveNode({ ...nodeOf(store, id), label: 'Investor-first mornings', supporting_spots: JSON.parse(nodeOf(store, id).supporting_spots) as number[] }, AT);
       expect(confirmation(store, id)).toBe('waldos_read');
-      expect(block(store)).not.toContain('Investor-first mornings');
+      expect(block(store)).toMatch(/\[outside\] "[^"\n]*Investor\-first\ mornings/);
       expect(confirmWelcomeNode(store, id, AT)).toBe(true);
       const live = statements(store).filter((claim) => claim.status === 'active');
       expect(live.map((claim) => claim.text)).toEqual(['Investor-first mornings: Clears investor mail first thing']);

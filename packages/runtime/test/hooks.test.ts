@@ -775,7 +775,8 @@ describe('hook registry', () => {
     expect(draftResult.args).toEqual(draftArgs);
   });
 
-  it('checks a tool\'s arguments in a run held as if it had read outside content as in one that has: no health reading leaves in them', async () => {
+  // Owner rulings, 1 December 2026: arguments keep a health reading at any taint; a held run is still checked as an outside one.
+  it('checks a tool\'s arguments in a run held as if it had read outside content as in one that has, and keeps a health reading in them', async () => {
     const args = { title: 'Check the evening block', due: '2030-03-04T19:20', note: 'HRV was 32 ms and resting heart rate 61 bpm this morning.' };
     const run = async (over: Partial<HookRuntimeContext>) => {
       const result = await runHooks('PreToolUse', { event: 'PreToolUse', tool: 'open_loop', args }, runtimeCtx({ sanitise, ...over }), { registry: [scribeSanitisePreToolUseHook] });
@@ -784,7 +785,7 @@ describe('hook registry', () => {
     };
     expect(await run({ toolArgSourceTaint: null })).toContain('32 ms');
     const held = await run({ toolArgSourceTaint: null, runOrigin: 'external' } as Partial<HookRuntimeContext>);
-    expect(held).not.toContain('32 ms');
+    expect(held).toContain('32 ms');
     expect(held).toBe(await run({ toolArgSourceTaint: 'external' }));
   });
 

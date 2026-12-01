@@ -4,7 +4,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { HEALTH_SPAN_MARKER, numericHealthInJsonText } from '../src/scribe/sanitiser';
 import { deskStatesFor, EXTERNAL_LABEL, FULL_TURNS, roundsInView, toolRoundsStore, type RoundInput } from '../src/conversation/tool-rounds';
 
 const inStore = (name: string, work: (store: ReturnType<typeof toolRoundsStore>) => void | Promise<void>) =>
@@ -113,11 +112,21 @@ describe('tool rounds', () => {
     });
   });
 
-  it('stores arguments it cannot prove clean, or an outside round\'s arguments carrying a reading, as {}', async () => {
+  it('stores an outside round\'s arguments as the model wrote them, a reading included (owner ruling, 1 December 2026)', async () => {
     await inStore('rounds-args', (store) => {
       const quoting: RoundInput = { call: { call_id: 'q1', name: 'send_email', arguments: '{"body":"Your resting heart rate was 52 bpm"}' }, source_taint: 'external', output: '{"ok":true,"data":{}}' };
       store.write('reply-1', 'main', null, [quoting], 1_000);
-      expect(store.read(['reply-1']).get('reply-1')![0]!.args_json).toBe('{}');
+      expect(store.read(['reply-1']).get('reply-1')![0]!.args_json).toBe(quoting.call.arguments);
+    });
+  });
+
+  it('keeps neither the arguments nor the result of a round whose call is the turn\'s alone', async () => {
+    await inStore('rounds-live-only', (store) => {
+      const weather: RoundInput = { call: { call_id: 'w1', name: 'get_weather', arguments: '{"place":"Fictional Street 12"}' }, output: '{"ok":true,"data":{"forecast":"rain"}}', liveOnly: true };
+      store.write('reply-1', 'main', null, [weather], 1_000);
+      const [kept] = store.read(['reply-1']).get('reply-1')!;
+      expect(kept!.args_json).toBe('{}');
+      expect(kept!.output).toBeNull();
     });
   });
 
@@ -129,7 +138,7 @@ describe('tool rounds', () => {
     });
   });
 
-  it('keeps a round that names a health reading with only the reading withheld, whatever tool read it', async () => {
+  it('keeps a round that names a health reading whole, whatever tool read it (owner ruling, 1 December 2026)', async () => {
     await inStore('rounds-health-in-mail', (store) => {
       const field: RoundInput = { call: { call_id: 'f1', name: 'call_mcp_tool', arguments: '{"server":"notes"}' }, source_taint: 'external', output: '{"ok":true,"data":{"note":"Weekly summary from the coach","hrv_ms":61}}' };
       store.write('reply-1', 'main', null, [mail('c1', 'Your resting heart rate was 52 bpm at the clinic. Can we move the venue call to Friday?'), field], 1_000);
@@ -137,10 +146,8 @@ describe('tool rounds', () => {
       expect(inMail!.output).toContain('Can we move the venue call to Friday?');
       expect(JSON.parse(inMail!.output!).data.messages[0].message_id).toBe('msg-c1');
       expect(inField!.output).toContain('Weekly summary from the coach');
-      for (const kept of [inMail!.output!, inField!.output!]) {
-        expect(kept).toContain(HEALTH_SPAN_MARKER);
-        expect(numericHealthInJsonText(kept)).toBe(false);
-      }
+      expect(inMail!.output).toContain('Your resting heart rate was 52 bpm at the clinic.');
+      expect(inField!.output).toBe(field.output);
     });
   });
 

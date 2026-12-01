@@ -103,8 +103,6 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   // "Why this changed": the turn's successful reads, which the tool loop records while the trail is on, and the steps a
   // proposing call claimed (its `why`, taken off its arguments).
   turnReads?: TrailRead[];
-  // Set by the tool loop once a request has shown the model the owner's health readings (conversation/health-fence).
-  healthShown?: boolean;
   // Set by a local tool loop, through the dispatch options: a call that is the turn's whole answer (a reaction standing in for the reply) closes the turn
   // with this as its reply once its round's calls have run, without another model call.
   closeTurn?: (reply: string) => void;

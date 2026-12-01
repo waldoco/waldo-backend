@@ -16,7 +16,10 @@ vi.mock('openai', () => ({ default: class {
   responses = { create: async (body: RequestBody) => {
     model.requests.push(structuredClone(body));
     const format = body.text?.format?.name;
-    const results = Array.isArray(body.input) ? body.input.filter(item => item.type === 'function_call_output') : [];
+    // This turn's results only: rounds carried from earlier turns sit before the owner's latest message.
+    const input = Array.isArray(body.input) ? body.input : [];
+    const lastOwner = input.map(item => (item as { role?: string }).role).lastIndexOf('user');
+    const results = input.slice(lastOwner + 1).filter(item => item.type === 'function_call_output');
     const reacted = results.some(item => item.call_id === 'react');
     const offered = body.tools?.some(tool => tool.name === 'react_to_message');
     const planned = !format && offered ? model.plan[results.length] : undefined;

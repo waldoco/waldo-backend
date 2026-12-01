@@ -12,12 +12,12 @@ import { WORKERS_AI_GEMMA_4_26B_MODEL } from '@waldo/contracts';
 // A small window's budget, whose history, and so whose clear-at size, a dozen long reads reach.
 const SMALL = contextBudget({}, WORKERS_AI_GEMMA_4_26B_MODEL);
 
-// An owner turn that reads one long thread after another, through the real responder: with WALDO_CONTEXT_CAPS the first
-// clearing leaves only the latest three results; without it the turn halves its results as before.
+// An owner turn that reads one long thread after another, through the real responder: the first clearing leaves only the
+// latest three results.
 const allowed = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 const ROUNDS = 12;
 
-const clearingIn = (contextCaps: ContextBudget | undefined) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`context-caps-results-${contextCaps ? `${contextCaps.clearAtChars}-${contextCaps.keepLatest}` : 'off'}`)), async () => {
+const clearingIn = (budget: ContextBudget) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`context-caps-results-${budget.clearAtChars}-${budget.keepLatest}`)), async () => {
   const sent: (readonly LLMToolTurn[])[] = [];
   let step = 0;
   const gateway: LLMGatewayAdapter = { async complete(request) {
@@ -29,18 +29,16 @@ const clearingIn = (contextCaps: ContextBudget | undefined) => runInDurableObjec
   } };
   const mail = { name: 'read_thread' as const, description: 'Read a mail thread.', schema: readThreadArgsSchema, trigger_allowlist: allowed('read_thread'),
     handle: async () => ({ ok: true as const, data: { body: 'y'.repeat(TOOL_OUTPUT_LIMIT - 300) }, source_taint: 'external' as const }) };
-  const responder = createOwnerResponder({ openaiApiKey: 'fixture', ...(contextCaps ? { contextCaps } : {}) }, undefined, undefined, undefined, undefined, [mail] as never, undefined, false, undefined, undefined, gateway);
-  await responder.respond(ownerTyped({ traceId: `tg-results-${contextCaps?.keepLatest}`, conversationRef: 'owner', surface: 'telegram', text: 'Read every planning thread.' }), async (_hop, work) => work());
+  const responder = createOwnerResponder({ openaiApiKey: 'fixture', contextBudget: budget }, undefined, undefined, undefined, undefined, [mail] as never, undefined, false, undefined, undefined, gateway);
+  await responder.respond(ownerTyped({ traceId: `tg-results-${budget.keepLatest}`, conversationRef: 'owner', surface: 'telegram', text: 'Read every planning thread.' }), async (_hop, work) => work());
   const kept = (turns: readonly LLMToolTurn[]) => turns.filter(turn => !turn.output.includes('[cleared: ')).length;
   const firstCleared = sent.find(turns => kept(turns) < turns.length);
   return { firstCleared: firstCleared && kept(firstCleared), at: firstCleared?.length };
 });
 
-it('with WALDO_CONTEXT_CAPS an owner turn clears its tool results down to the latest three; without it, it halves them', async () => {
+it('an owner turn clears its tool results down to the latest three past the budget\'s size', async () => {
   const capped = await clearingIn(SMALL);
-  const plain = await clearingIn(undefined);
-  expect(capped.firstCleared).toBe(3);
-  expect(plain.firstCleared).toBeGreaterThan(3);
+  expect(capped.firstCleared).toBe(SMALL.keepLatest);
   // Both sizes are settings: clearing sooner, down to the latest one.
   const tuned = await clearingIn({ ...SMALL, clearAtChars: SMALL.clearAtChars / 2, keepLatest: 1 });
   expect(tuned.firstCleared).toBe(1);

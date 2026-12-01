@@ -74,13 +74,14 @@ const healthLanded = z.object({
   signals: z.array(z.string().regex(/^[a-z_]{1,40}$/)).min(1).max(64),
 }).strict();
 
-// What the health recompute saw change in the stored rows for a day: reason names only, no value and no free text; the run
-// reads what it means with get_health. day is the owner's local day, as health_landed's is.
+// A day whose stored health row the recompute wrote anew or changed. reasons name what moved, when it is one of these, and may
+// be empty: they describe the change and never decide whether there is one. No value and no free text; the run reads what it
+// means with get_health. day is the owner's local day, as health_landed's is.
 export const HEALTH_CHANGE_REASONS = ['zone_change', 'sleep_debt_building', 'driver_appeared', 'driver_far', 'load_jump', 'workout_ended'] as const;
 const healthChanged = z.object({
   kind: z.literal('health_changed'),
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  reasons: z.array(z.enum(HEALTH_CHANGE_REASONS)).min(1).max(HEALTH_CHANGE_REASONS.length).refine(reasons => new Set(reasons).size === reasons.length, 'each reason once'),
+  reasons: z.array(z.enum(HEALTH_CHANGE_REASONS)).max(HEALTH_CHANGE_REASONS.length).refine(reasons => new Set(reasons).size === reasons.length, 'each reason once'),
 }).strict();
 
 const device = z.object({
@@ -171,7 +172,8 @@ export const inboxDedupeKey = {
   mail: (account: string, messageId: string) => `mail:${account.toLowerCase()}:${messageId}`,
   calendar: (account: string, calendarId: string, eventId: string, etag: string) => `calendar:${account.toLowerCase()}:${calendarId}:${eventId}:${etag}`,
   health: (source: string, day: string, batchId: string) => `health:${source}:${day}:${batchId}`,
-  healthChanged: (day: string, reasons: readonly string[]) => `health_changed:${day}:${[...reasons].sort().join(',')}`,
+  // One fact per recompute that changed the day: `at` is when that recompute started.
+  healthChanged: (day: string, reasons: readonly string[], at: number) => `health_changed:${day}:${[...reasons].sort().join(',')}:${at}`,
   contact: (origin: string, contactRef: string, version: string) => `contact:${origin}:${contactRef}:${version}`,
   app: (deviceId: string, eventId: string) => `app:${deviceId}:${eventId}`,
   weather: (place: string, forHour: string) => `weather:${place.toLowerCase()}:${forHour}`,
