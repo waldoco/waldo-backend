@@ -3,7 +3,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { TaskResult } from '@waldo/contracts';
 import { episodeIndex, NIGHTLY_THROUGH_KEY, OWNER_SAID } from '../src/channels/episodes';
-import { claimStore } from '../src/memory/claims';
+import { claimStore, HEALTH_NOTES_OFF } from '../src/memory/claims';
 import { MEMORY_PASS_CHUNK_ATTEMPTS, MEMORY_PASS_PROPOSAL, memoryPassApplier, startMemoryPass } from '../src/memory/memory-pass';
 import { memoryBriefFor } from '../src/memory/worker-brief';
 import { jobBook } from '../src/tasks/jobs';
@@ -20,7 +20,7 @@ const added = (text: string, evidence: string, source: 'stated' | 'inferred' = '
 const done = (args: unknown): TaskResult => ({ status: 'done', summary: 'Read the day.', findings: [], proposals: [{ tool: MEMORY_PASS_PROPOSAL, args }], left: [] }) as unknown as TaskResult;
 const io = { trace: 't', current: async () => undefined, settle: () => undefined };
 
-const setup = (state: DurableObjectState, heldWords: string[] = []) => {
+const setup = (state: DurableObjectState, heldWords: string[] = [], healthNotes = true) => {
   const sql = state.storage.sql, kv = state.storage.kv;
   const claims = claimStore(sql, work => state.storage.transactionSync(work));
   const episodes = episodeIndex(sql);
@@ -29,10 +29,10 @@ const setup = (state: DurableObjectState, heldWords: string[] = []) => {
   const held = () => (text: string) => heldWords.some(word => text.includes(word));
   const logs: { detail: string; refused: readonly number[] }[] = [];
   const after: boolean[] = [];
-  const applier = memoryPassApplier({ claims, kv, episodes, held, now: () => NOW, transaction: work => state.storage.transactionSync(work), health: () => true, validity: false,
+  const applier = memoryPassApplier({ claims, kv, episodes, held, now: () => NOW, transaction: work => state.storage.transactionSync(work), health: () => healthNotes, validity: false,
     after: more => { after.push(more); }, log: (detail, refused) => { logs.push({ detail, refused }); } });
   const start = (night = '2026-11-30') => startMemoryPass({ book, kv, episodes, now: NOW, night, surface: 'app', held: [], validity: false });
-  const view = { episodes, held, timezone: 'UTC', visible: () => claims, health: true };
+  const view = { episodes, held, timezone: 'UTC', visible: () => claims, health: healthNotes };
   return { claims, episodes, book, kv, applier, start, view, logs, after };
 };
 
@@ -128,4 +128,90 @@ describe('the nightly memory pass is a worker\'s job', () => {
     });
   });
 
+});
+
+// One pass over the turns given: the worker proposes these ops and the brain applies them.
+const pass = async (state: DurableObjectState, turns: readonly (readonly [string, string, string])[], proposed: Record<string, unknown>, heldWords: string[] = [], healthNotes = true) => {
+  const run = setup(state, heldWords, healthNotes);
+  turns.forEach(([id, speaker, text], i) => run.episodes.add(id, speaker as typeof OWNER_SAID, text, NOW - 5 * HOUR + i));
+  const made = run.start();
+  if (made.code !== 'enqueued') throw new Error(made.code);
+  const row = run.book.get(made.job.id)!;
+  const brief = memoryBriefFor({ claims: () => run.claims.claims(), visible: () => run.claims, memoryPass: run.view }, '', row);
+  await run.applier.apply(row, done(ops(proposed)), io);
+  const claim = (text: string) => run.claims.claims().find(each => each.text === text);
+  return { ...run, brief, claim };
+};
+const health = (text: string, evidence: string) => ({ ...added(text, evidence), kind: 'health' });
+
+describe('what the worker pass keeps as the owner\'s words', () => {
+  const OWN = 'my sister is called Mira. Look what Sam wrote:', QUOTE = 'I swim every Friday before work';
+  const both = { add: [added('Has a sister called Mira', 'my sister is called Mira'), added('Swims every Friday before work', QUOTE)] };
+
+  it('a fact inside a quote the owner pasted never becomes owner-grounded; the owner\'s own words beside it do', async () => {
+    await inDo(async state => {
+      const { claim } = await pass(state, [['tg-1', OWNER_SAID, OWN], ['tg-1', 'quoted', QUOTE]], both);
+      expect(claim('Has a sister called Mira')).toMatchObject({ origin: 'owner', verification_status: 'owner-grounded' });
+      expect(claim('Swims every Friday before work')?.origin ?? null).not.toBe('owner');
+      expect(claim('Swims every Friday before work')?.verification_status ?? null).not.toBe('owner-grounded');
+    });
+  });
+
+  it('a whole message indexed before the split grounds nothing as the owner\'s words', async () => {
+    await inDo(async state => {
+      const { claim } = await pass(state, [['tg-old', 'owner', `${OWN}\n${QUOTE}`]], both);
+      for (const text of ['Has a sister called Mira', 'Swims every Friday before work']) expect(claim(text)?.origin ?? null).not.toBe('owner');
+    });
+  });
+
+  it('a turn a forget held is read once the forget finishes, and learned then', async () => {
+    await inDo(async state => {
+      const heldWords = ['Juniper'];
+      const run = setup(state, heldWords);
+      run.episodes.add('app-1', OWNER_SAID, 'Juniper is my cat', NOW - 4 * HOUR);
+      const first = run.start();
+      if (first.code !== 'enqueued') throw new Error(first.code);
+      expect(memoryBriefFor({ claims: () => run.claims.claims(), visible: () => run.claims, memoryPass: run.view }, '', run.book.get(first.job.id)!)).not.toContain('Juniper');
+      await run.applier.apply(run.book.get(first.job.id)!, done(ops({ add: [added('Has a cat called Juniper', 'Juniper is my cat')] })), io);
+      expect(run.claims.claims()).toEqual([]);
+      run.book.cancel(first.job.id, 'owner');
+      heldWords.length = 0;
+      const second = run.start('2026-12-01');
+      if (second.code !== 'enqueued') throw new Error(second.code);
+      expect(memoryBriefFor({ claims: () => run.claims.claims(), visible: () => run.claims, memoryPass: run.view }, '', run.book.get(second.job.id)!)).toContain('Juniper is my cat');
+      await run.applier.apply(run.book.get(second.job.id)!, done(ops({ add: [added('Has a cat called Juniper', 'Juniper is my cat')] })), io);
+      expect(run.claims.claims().map(each => each.text)).toEqual(['Has a cat called Juniper']);
+    });
+  });
+});
+
+describe('health in the worker pass', () => {
+  const SAID = 'I sleep badly after late coffee. Please keep my evenings calm.';
+  const proposed = { add: [health('Sleeps badly after late coffee', 'I sleep badly after late coffee'), { ...added('Wants calm evenings', 'Please keep my evenings calm'), kind: 'preference' }] };
+
+  it.each([[false, ['preference']], [true, ['health', 'preference']]] as const)('with health notes on=%s, the pass keeps %j, and the worker is told when they are off', async (on, kinds) => {
+    await inDo(async state => {
+      const { claims, brief } = await pass(state, [['app-1', OWNER_SAID, SAID]], proposed, [], on);
+      expect(claims.claims().map(claim => claim.kind).sort()).toEqual([...kinds]);
+      expect(brief.includes(HEALTH_NOTES_OFF)).toBe(!on);
+    });
+  });
+
+  it('holds a reading that only forwarded text carries, whatever the evidence quotes', async () => {
+    await inDo(async state => {
+      const { claims } = await pass(state, [['tg-1', 'owner', 'Lab report. Resting HR 58 bpm'], ['tg-2', OWNER_SAID, 'Keep this for me please']],
+        { add: [health('Resting HR 58 bpm', 'Keep this for me please')] });
+      expect(claims.claims()).toEqual([]);
+      expect(claims.holds().map(hold => [hold.kind, hold.reason])).toEqual([['health', 'numeric-health']]);
+    });
+  });
+
+  it('holds a relayed reading whose numbers the owner typed only about other things', async () => {
+    await inDo(async state => {
+      const { claims } = await pass(state, [['app-1', OWNER_SAID, 'Laundry at 6, then the 16 bus home.'], ['app-2', OWNER_SAID, 'How did I sleep?'], ['app-2-reply', 'waldo', 'You slept 6 hours and your HRV was 16.']],
+        { add: [health('On 13 Oct slept 6 hours, HRV 16', 'How did I sleep?')] });
+      expect(claims.claims()).toEqual([]);
+      expect(claims.holds().map(hold => [hold.kind, hold.reason])).toEqual([['health', 'numeric-health']]);
+    });
+  });
 });

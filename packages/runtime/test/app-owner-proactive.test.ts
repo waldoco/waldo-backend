@@ -60,7 +60,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 type Runtime = Readonly<{ ready: Promise<unknown>; timezone: string; view(session: { token: string; csrf: string; expires: number }, notice: null): Promise<{ timezoneConfirmed: boolean }>; act(action: { action: string; id?: string; value?: string }): Promise<boolean | string> }>;
 type Owner = Readonly<{ setup(channel: string): Runtime; fetch(request: Request): Promise<Response>; alarm(): Promise<void> }>;
-type Stored = Readonly<{ zone?: string; confirmed?: boolean; capture?: boolean; oneLoop?: boolean }>;
+type Stored = Readonly<{ zone?: string; confirmed?: boolean; capture?: boolean }>;
 
 const withAppOwner = async <T>(name: string, stored: Stored, run: (owner: Owner, state: DurableObjectState) => Promise<T>): Promise<T> => {
   const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
@@ -73,7 +73,7 @@ const withAppOwner = async <T>(name: string, stored: Stored, run: (owner: Owner,
     if (stored.zone) state.storage.kv.put('timezone', stored.zone);
     if (stored.confirmed) state.storage.kv.put('timezone_confirmed', true);
     await state.storage.put('google:accounts', MAIL_ONLY_GOOGLE);
-    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: FALLBACK, WALDO_OWNER_TELEGRAM_ID: undefined, ...(stored.capture ? { LANGFUSE_CAPTURE_TEXT: 'true', WALDO_ENVIRONMENT: 'staging' } : {}), ...(stored.oneLoop ? { ONE_LOOP: '1' } : {}) }) as unknown as Owner;
+    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: FALLBACK, WALDO_OWNER_TELEGRAM_ID: undefined, ...(stored.capture ? { LANGFUSE_CAPTURE_TEXT: 'true', WALDO_ENVIRONMENT: 'staging' } : {}) }) as unknown as Owner;
     try { return await run(owner, state); } finally { await state.storage.deleteAlarm(); poolAlarm.mockRestore(); }
   });
 };
@@ -182,7 +182,7 @@ describe('proactive work for an owner who only uses the app', () => {
 
   // A run Waldo starts is a machine turn: it raises an action through propose_action, never the owner's own raise_approval.
   it('a loop run is a machine turn: it is never offered raise_approval', async () => {
-    await withAppOwner('proactive-no-raise', { zone: 'UTC', confirmed: true, oneLoop: true }, async (owner, state) => {
+    await withAppOwner('proactive-no-raise', { zone: 'UTC', confirmed: true }, async (owner, state) => {
       await owner.setup('app').ready;
       await loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now)
         .arm({ id: 'follow_up:raise:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check in on the owner\'s day.', set_by: 'model' });
@@ -201,7 +201,7 @@ describe('proactive work for an owner who only uses the app', () => {
       { id: 1, kind: 'meal', logged_at: at, payload: { description: 'oat bowl', calories_estimate: 640 } },
       { id: 2, kind: 'workout', logged_at: at, payload: { type: 'run', duration_minutes: 37 } },
     ];
-    await withAppOwner(name, { zone: 'UTC', confirmed: true, oneLoop: true }, async (owner, state) => {
+    await withAppOwner(name, { zone: 'UTC', confirmed: true }, async (owner, state) => {
       await owner.setup('app').ready;
       await loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now)
         .arm({ id: 'follow_up:health:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check in on the owner\'s day.', set_by: 'model' });

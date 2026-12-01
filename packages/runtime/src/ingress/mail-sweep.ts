@@ -1,6 +1,6 @@
 import { newTraceId, type IngressMessage } from './queue';
 
-// The slow mail safety sweep under ONE_LOOP. Gmail pushes are the fast path; a push Google never sends (a lapsed watch, a
+// The slow mail safety sweep. Gmail pushes are the fast path; a push Google never sends (a lapsed watch, a
 // dropped Pub/Sub delivery) would otherwise leave mail unread until the next one. Every MAIL_SWEEP_EVERY_MS this hands each
 // connected account to the same gmail converter a push reaches. The read starts at the account's own cursor, so a sweep
 // that finds nothing new appends nothing, and one that overlaps a push is absorbed by the inbox dedupe keys.

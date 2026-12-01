@@ -1,3 +1,4 @@
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +62,8 @@ const ownerTurns = async (name: string, flags: Flags, said: readonly string[], i
     claimStore(state.storage.sql);
     ensureSchema(state.storage);
     state.storage.kv.put('do_name', name);
+    // The owner has said yes to health for Waldo: every health read checks that consent on each call.
+    setHealthModelUse(state.storage.kv, true);
     state.storage.kv.put('app_subject', String(appSubjectFor(name)));
     await state.storage.put('origin', 'https://fixture.invalid');
     await state.storage.put('google:accounts', [{ id: 'conn-1', email: 'owner@example.test', scopes: [...GOOGLE_CONSENT_SCOPES] }]);
@@ -146,7 +149,10 @@ describe('the harness tool loader on the owner turn', () => {
     // The loaded definitions crossed the scribe unchanged, health tools among them, and only as tool-result text.
     const loaded = JSON.parse(rounds![1]!.tool_turns![0]!.output.split('\n[')[0]!) as { ok: boolean; data: { tools: { name: string; description: string }[] } };
     expect(loaded.ok).toBe(true);
-    expect(loaded.data.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['log_meal', 'list_health_logs', 'start_task']));
+    expect(loaded.data.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['log_meal', 'start_task']));
+    // The health reads are in the round's own tool list, so the search does not return them.
+    expect(loaded.data.tools.map((tool) => tool.name)).not.toContain('list_health_logs');
+    expect(rounds![0]!.tools!.map((tool) => tool.name)).toContain('list_health_logs');
     expect(rounds![1]!.tools!.map((tool) => tool.name)).not.toContain('log_meal');
     // The call ran as list_health_logs; the history the provider sees keeps the use_tool call it made.
     const used = rounds![2]!.tool_turns![1]!;
@@ -257,7 +263,8 @@ describe('the harness tool loader on the owner turn', () => {
     expect(functions.map((tool) => tool.name)).toEqual(expect.arrayContaining([FIND_TOOLS, USE_TOOL, 'search_communication', 'query_calendar']));
     expect(report.openai_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
     expect(report.anthropic_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.system_added_tokens_est).toBeLessThan(1_000);
+    // The deep reads and the phone sync are always on, so the catalogue also carries the inbox group (227 bytes, 81 tokens est).
+    expect(report.system_added_tokens_est).toBeLessThan(1_100);
     expect(report.before_tokens_est).toBeGreaterThan((report.openai_tokens_est + report.system_added_tokens_est) * 2);
   });
 });

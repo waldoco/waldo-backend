@@ -149,8 +149,10 @@ it('a proxy connect keeps the name and phone as a provider fact, the next app tu
 it('a local connect keeps the profile too, and a Telegram turn without the composer carries the name once in its own section', async () => {
   const real = globalThis.fetch;
   const outbound: string[] = [];
+  const exported: string[] = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
+    if (url.startsWith('https://langfuse.test')) { exported.push(String(init?.body)); return Response.json({}); }
     outbound.push(`${url} ${init?.body ? String(init.body) : ''}`);
     if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'at-fixture', refresh_token: 'rt-fixture', id_token: idToken({ email: EMAIL, ...NAMES }), scope: ['openid', 'https://www.googleapis.com/auth/userinfo.profile', ...MAIL, CALENDAR, PHONE_SCOPE].join(' ') });
     if (url.startsWith('https://people.googleapis.com/v1/people/me')) return Response.json({ phoneNumbers: [{ value: '555 0100 777', canonicalForm: PHONE, metadata: { primary: true } }] });
@@ -160,7 +162,7 @@ it('a local connect keeps the profile too, and a Telegram turn without the compo
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     const originalNow = Date.now;
     let now = Date.now();
-    const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: undefined, SUPABASE_PUBLISHABLE_KEY: undefined, WALDO_ROUTER_HMAC_SECRET: undefined, WALDO_OWNER_TELEGRAM_ID: '7', WALDO_OWNER_TIMEZONE: 'UTC', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret' });
+    const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: undefined, SUPABASE_PUBLISHABLE_KEY: undefined, WALDO_ROUTER_HMAC_SECRET: undefined, WALDO_OWNER_TELEGRAM_ID: '7', WALDO_OWNER_TIMEZONE: 'UTC', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret', LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test' });
     state.storage.kv.put('do_name', name); state.storage.kv.put('telegram_subject', '7');
     await state.storage.put('origin', 'https://fixture.invalid');
     const logs = vi.spyOn(console, 'log');
@@ -173,8 +175,11 @@ it('a local connect keeps the profile too, and a Telegram turn without the compo
       for (let i = 0; i < 3; i++) { now += 61_000; state.storage.kv.put('owner_alarm_last_v1', 0); await owner.alarm(); }
       expect(model.sent.some(text => text.includes('Noted.'))).toBe(true);
       expectNameOnce();
-      const replies = logs.mock.calls.flatMap(([raw]) => { try { const json = JSON.parse(String(raw)) as { hop?: string; shape?: { context?: { context_sections?: Record<string, number> } } }; return json.hop === 'llm_reply' ? [json] : []; } catch { return []; } });
-      expect.soft(replies.some(entry => (entry.shape?.context?.context_sections?.owner_profile ?? 0) > 0), 'the turn-context line is measured in its own section').toBe(true);
+      // A successful hop prints nothing to the console, so the reply call's sections are read from the trace export.
+      const sectioned = exported.flatMap((body) => (JSON.parse(body) as { resourceSpans: { scopeSpans: { spans: { attributes: { key: string; value: { stringValue: string } }[] }[] }[] }[] })
+        .resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans))).filter(({ attributes }) => attributes.some(({ key, value }) => key === 'langfuse.observation.metadata.hop' && value.stringValue === 'llm_reply'))
+        .map(({ attributes }) => Number(attributes.find(({ key }) => key === 'langfuse.observation.metadata.context_turn_owner_profile_bytes')?.value.stringValue ?? 0));
+      expect.soft(sectioned.some((bytes) => bytes > 0), 'the turn-context line is measured in its own section').toBe(true);
       expectNoPhoneWrite(outbound);
       expect(JSON.stringify(logs.mock.calls), 'no log carries the phone').not.toContain(PHONE);
     } finally { Date.now = originalNow; logs.mockRestore(); await state.storage.deleteAlarm(); }

@@ -136,35 +136,22 @@ const wakes = (state: DurableObjectState) => state.storage.sql.exec<{ day: strin
 const triggerEntry = (state: DurableObjectState) => state.storage.sql.exec('SELECT kind FROM schedule WHERE id = ?', HEALTH_TRIGGER_ID).toArray();
 
 describe('a wake beyond a zone change, on the owner object', () => {
-  it('turns sleep debt building into one evaluation and one approval card, in words with no figure', async () => {
+  it('notes sleep debt building as one wake for the day, with no figure kept', async () => {
     building(183.5, 91.5, 41.5, 63.5);
-    await withOwner(async ({ state, pass, recompute }) => {
+    await withOwner(async ({ state, recompute }) => {
       await recompute();
       expect(wakes(state)).toEqual([{ day: TODAY, reason: 'sleep_debt_building', taken: 0 }]);
-      expect(triggerEntry(state)).toHaveLength(1);
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      const sent = JSON.stringify(evaluations()[0]!.request);
-      expect(sent).toContain(SENTENCE);
-      expect(sent).toContain('Quarterly board review');
-      expect(runs(state)).toMatchObject([{ local_day: TODAY, outcome: 'proposed' }]);
-      expect(runs(state)[0]!.approval_id).toBeTruthy();
-      for (const leak of LEAKS) for (const [where, text] of [['the model request', sent], ['tables and storage', dump(state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
+      for (const leak of LEAKS) for (const [where, text] of [['tables and storage', dump(state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
     });
   });
 
-  it('wakes once for a day however many uploads find the same debt', async () => {
+  it('notes one wake for a day however many uploads find the same debt', async () => {
     building(183.5, 91.5, 41.5, 63.5);
-    await withOwner(async ({ state, pass, recompute }) => {
-      await recompute();
-      await pass();
-      expect(evaluations()).toHaveLength(1);
+    await withOwner(async ({ state, recompute }) => {
       await recompute();
       await recompute();
-      expect(triggerEntry(state)).toEqual([]);
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      expect(wakes(state)).toEqual([{ day: TODAY, reason: 'sleep_debt_building', taken: 1 }]);
+      await recompute();
+      expect(wakes(state)).toEqual([{ day: TODAY, reason: 'sleep_debt_building', taken: 0 }]);
     });
   });
 
@@ -187,14 +174,12 @@ describe('a wake beyond a zone change, on the owner object', () => {
     });
   });
 
-  it('wakes on a driver that appeared since the last row, and shows the model the signals in words', async () => {
+  it('notes a wake on a driver that appeared since the last row', async () => {
     plane.rows.set(addDays(TODAY, -1), { recovery: pillar, form: pillar, weight: { reason: 'calendar_demand_unavailable' } });
     plane.drivers.set(TODAY, ['wrist temperature above usual']);
-    await withOwner(async ({ state, pass, recompute }) => {
+    await withOwner(async ({ state, recompute }) => {
       await recompute();
       expect(wakes(state)).toEqual([{ day: TODAY, reason: 'driver_appeared', taken: 0 }]);
-      await pass();
-      expect(JSON.stringify(evaluations()[0]!.request)).toContain('Signals outside the owner\'s usual range now: wrist temperature above usual.');
     });
   });
 
@@ -215,28 +200,20 @@ describe('a wake beyond a zone change, on the owner object', () => {
 describe('a finished workout on the owner object (WORKOUT_WAKE)', () => {
   const ON = { ...CONFIG, WORKOUT_WAKE: '1' };
   const WORDS = 'The owner just finished a workout.';
-  it('wakes the health trigger once that day; the model sees the workout in words and the day ahead, and decides', async () => {
+  it('notes one workout wake that day, handed on once', async () => {
     await withOwner(async ({ state, pass, finished }) => {
       await finished();
       // Nothing wakes until the recompute this upload asked for has written today's row.
-      expect([wakes(state), triggerEntry(state)]).toEqual([[], []]);
+      expect(wakes(state)).toEqual([]);
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
       await pass();
       expect(wakes(state)).toEqual([{ day: TODAY, reason: 'workout_ended', taken: 0 }]);
-      // Handed to the trigger once, so no later recompute today hands it again.
       expect(state.storage.kv.get('health_workout_noted_v1')).toBeUndefined();
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      const sent = JSON.stringify(evaluations()[0]!.request);
-      expect(sent).toContain(WORDS);
-      expect(sent).toContain('Quarterly board review');
-      expect(runs(state)).toMatchObject([{ local_day: TODAY, outcome: 'proposed' }]);
-      // A second workout the same day finds the day's wake already taken.
+      // A second workout the same day finds the day's wake already noted.
       await finished();
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
       await pass();
-      expect(triggerEntry(state)).toEqual([]);
-      expect(evaluations()).toHaveLength(1);
+      expect(wakes(state)).toEqual([{ day: TODAY, reason: 'workout_ended', taken: 0 }]);
       for (const leak of LEAKS) expect(dump(state), leak).not.toContain(leak);
     }, ON);
   });
@@ -254,18 +231,6 @@ describe('a finished workout on the owner object (WORKOUT_WAKE)', () => {
       expect(wakes(state).filter(wake => wake.reason === 'workout_ended')).toEqual([]);
       await pass();
       for (const request of evaluations()) expect(JSON.stringify(request.request)).not.toContain(WORDS);
-    }, ON);
-  });
-
-  it('stays silent when the model finds nothing to change', async () => {
-    plane.decision = JSON.stringify({ kind: 'no_op', action: null, item: null, start: null, end: null, title: null, block: null, notify_guests: null, reason: '' });
-    await withOwner(async ({ state, pass, finished }) => {
-      await finished();
-      vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
-      await pass();
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      expect(runs(state)).toMatchObject([{ local_day: TODAY, outcome: 'no_op' }]);
     }, ON);
   });
 

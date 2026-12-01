@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { deliveryFences, oneLoopOn, type FenceInput } from '../src/delivery-gate/fences';
+import { deliveryFences, type FenceInput } from '../src/delivery-gate/fences';
 import { computeAdmission } from '../src/delivery-gate/gate';
 import { proactiveGate } from '../src/channels/proactive-gate';
 
 const NOW = Date.UTC(2026, 10, 29, 12, 0, 0);
 const open: FenceInput = { now: NOW, recipientVerified: true, egressAfterOutsideContent: false, ownerOptedOut: false, quietUntil: null, ownerAsked: false, loopBreaker: null };
 
-describe('ONE_LOOP delivery fences', () => {
+describe('the loop delivery fences', () => {
   it('sends when no fence holds, however many messages went today', () => {
     expect(deliveryFences(open)).toEqual({ verdict: 'send' });
   });
@@ -28,14 +28,9 @@ describe('ONE_LOOP delivery fences', () => {
     expect(deliveryFences({ ...open, loopBreaker: { until: NOW + 60_000 }, ownerAsked: true })).toEqual({ verdict: 'send' });
     expect(deliveryFences({ ...open, loopBreaker: { until: NOW } })).toEqual({ verdict: 'send' });
   });
-  it('reads the switch as on only when it is "1"', () => {
-    expect(oneLoopOn({ ONE_LOOP: '1' })).toBe(true);
-    expect(oneLoopOn({ ONE_LOOP: '0' })).toBe(false);
-    expect(oneLoopOn({})).toBe(false);
-  });
 });
 
-describe('legacy gates under ONE_LOOP', () => {
+describe('legacy gates under the one loop', () => {
   it('computeAdmission no longer caps or cools down a class, but still drops an expired candidate', () => {
     const candidate = { event_id: 'e', trigger: 'pre_activity_spot', push_class: 'pre_activity_spot', expires_at: NOW + 1 } as never;
     const exhausted = { pre_activity_spot: { count: 99, last_sent_at: NOW - 1 } } as never;
@@ -43,18 +38,18 @@ describe('legacy gates under ONE_LOOP', () => {
     expect(computeAdmission({ candidate: { ...(candidate as object), expires_at: NOW } as never, classState: exhausted, now: NOW }).verdict).toBe('drop');
   });
   it('proactiveGate drops the volume setting but keeps quiet hours', () => {
-    const base = { kind: 'mail_followup' as const, flag: '1', ownerEnabled: true, googleConnected: true, now: NOW, timezone: 'UTC', oneLoop: true };
+    const base = { kind: 'mail_followup' as const, flag: '1', ownerEnabled: true, googleConnected: true, now: NOW, timezone: 'UTC' };
     expect(proactiveGate({ ...base, proactivity: { quiet_start: null, quiet_end: null, volume: 'low' } })).toEqual({ open: true });
     expect(proactiveGate({ ...base, proactivity: { quiet_start: '11:00', quiet_end: '13:00', volume: 'normal' } })).toEqual({ open: false, reason: 'quiet_hours' });
   });
 });
 
-describe('once-ever classes under ONE_LOOP', () => {
+describe('once-ever classes under the one loop', () => {
   it('a lifetime class already sent stays dropped: dedupe, not volume', () => {
     const candidate = { event_id: 'e', trigger: 'constellation_first', push_class: 'constellation_first' } as never;
-    expect(computeAdmission({ candidate, classState: { constellation_first: { count: 1, last_sent_at: NOW - 1 } } as never, countedSends: 0, now: NOW, oneLoop: true }))
+    expect(computeAdmission({ candidate, classState: { constellation_first: { count: 1, last_sent_at: NOW - 1 } } as never, countedSends: 0, now: NOW }))
       .toMatchObject({ verdict: 'drop', reason: 'once_ever_already_sent' });
-    expect(computeAdmission({ candidate, classState: {} as never, countedSends: 0, now: NOW, oneLoop: true }).verdict).toBe('send');
+    expect(computeAdmission({ candidate, classState: {} as never, countedSends: 0, now: NOW }).verdict).toBe('send');
   });
 });
 
