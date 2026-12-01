@@ -1,5 +1,5 @@
 import { createOwnerTurnContext, ownerChainRef, type OwnerContextCapability } from '../context-composer/owner-turn';
-import { jobPromptKey, jobPromptStub, sameJobPrompt } from '../conversation/job-outcome';
+import { jobPromptKey, jobPromptStub, sameJobPrompt } from '../conversation/job-outcome'; import { LOOP_TRACE_PREFIX } from '../tasks/one-loop';
 import type { TimelineSeed } from '../conversation/one-timeline';
 import type { OwnerMessageAdmission } from '../identity/owner-message-admission';
 import { OwnerHeldError } from '../identity/open-owner-hold';
@@ -15,11 +15,11 @@ import {
   deriveContextBudgetChars, EXTERNAL_ORIGIN_TOOLS, literalTextRedactor, redactConversationEntry, sanitiseResultSchema, SANITISE_DESTINATION_POLICIES, acceptTrustedInvocation, buildSessionState, ConversationTree, MODEL_REASONING,
   PRIVILEGED_ACTION_TOOLS, TOOL_ERRORS, toolError, type ConnectIntent, type ToolName, type ConversationChart, type ConversationEntry, type LLMTool, type LLMToolTurn, type ModelName, type ToolError,
   type ConversationModelMessage, type EndRunArgs, type RunOrigin, BUDGET_CHARS_PER_TOKEN, MODEL_CONTEXT_MAX_CHARS, PLANNING_EFFORT, type LLMAttachment,
-} from '@waldo/contracts';
+} from '@waldo/contracts'; import type { ConversationFile } from '@waldo/contracts';
 import { PROBE_STRIPPED_TOOLS } from './probe-turn';
 import { runToolLoop, type ToolLoopEvent } from '../conversation/tool-loop';
 import { END_RUN_TOOL } from '../conversation/run-end';
-import { proposalApplied, turnReceipt } from '../hooks/receipt-line';
+import { proposalApplied, turnReceipt } from '../hooks/receipt-line'; import { exportedFile } from './artifact-exports';
 import { THREAD_TITLE_FORMAT, THREAD_TITLE_INSTRUCTION, threadOfChain } from './app-threads';
 import { PROGRESS_NOTE_FORMAT, PROGRESS_NOTE_INSTRUCTION } from './progress-pacer';
 import type { LoopEventLike } from '../hooks/claim-hook';
@@ -810,7 +810,7 @@ export const createOwnerResponder = (
         resultRoomBytes: () => replyBaseTokens === undefined ? undefined : Math.max(0, contextBudget.ceilingTokens - replyBaseTokens) * BYTES_PER_TOKEN_EST,
         budget: turnBudget,
         ...(offloadStore === undefined ? {} : { offload: offloadStore }),
-        maxSteps: turnRounds,
+        maxSteps: turnRounds, ...(leanRun ? { cacheProfile: 'scheduled' as const } : {}),
         ...(machine ? { yieldNow: machine.yieldNow } : {}),
         // The owner's own turn shows what kind of work a starting tool is on, where its reply streams.
         onToolStart: (tool) => { if (ownerTurnActive) activeOwnerTurn?.replyStream?.activity(toolActivity(tool)); }, onClose: (reply) => { turnAnswer.reaction = reply; },
@@ -993,7 +993,7 @@ export const createOwnerResponder = (
           // Typed receipt input for the owner reply's last line (receiptLine reads no wording).
           const receipt = event.call.name === 'remember' && event.ok ? JSON.parse(event.output) as { data?: { status?: string } } : undefined;
           // Loaded definitions are the turn's own catalogue: no receipt, and nothing a later turn should read back as a result.
-          const loaded = event.call.name === FIND_TOOLS;
+          const loaded = event.call.name === FIND_TOOLS, file = event.call.name === 'export_artifact' && event.ok ? exportedFile(event.data) : null; if (file && !turnFiles.some(kept => kept.ref === file.ref)) turnFiles.push(file);
           if (event.ok && !loaded && event.call.name !== END_RUN_TOOL) ranTools.push(toolOfCall(event.call));
           if (event.ok && privateOwner?.noteLoaded) noteToolsLoaded(event.call.name, event.output, privateOwner.noteLoaded);
           if (receipt?.data?.status !== 'duplicate' && !loaded) turnToolEvents.push({ seq: turnToolEvents.length + 1, call: { name: event.call.name, args: parseToolArgs(event.call.arguments, event.call.name) }, ok: event.ok, at: Date.now(), ...(event.code ? { code: event.code } : {}), ...(event.reason ? { reason: event.reason } : {}), ...(event.ok && proposalApplied(event.call.name, event.output) ? { applied: true as const } : {}) });
@@ -1025,7 +1025,7 @@ export const createOwnerResponder = (
   let lightFirst = false;
   // Room left in the system prompt for owner memory: the sanitiser drops a system prompt over its limit whole.
   const systemRoom = (others: string) => SANITISE_DESTINATION_POLICIES.system_prompt.max_chars - others.length - 2_048;
-  let turnToolEvents: LoopEventLike[] = []; let turnAnswer: { reaction?: string } = {}; // turnAnswer: the reaction that stood for this turn's reply, which later turns read as one
+  let turnToolEvents: LoopEventLike[] = []; let turnFiles: ConversationFile[] = []; let turnAnswer: { reaction?: string } = {}; // turnAnswer: the reaction that stood for this turn's reply, which later turns read as one
   // The claims this turn's recall showed in full and its read_memory calls returned (MEMORY_USED_SHOWN).
   const usedClaims = new Set<number>();
   const readClaimIds = (output: string): number[] => {
@@ -1149,7 +1149,7 @@ export const createOwnerResponder = (
     turnSanitise = { forgets: '', memo: new TurnSanitiseMemo() };
     replyBaseTokens = undefined;
     lightFirst = fromOwner && privateOwner?.lightChat === true && turnOwnWordsOnly;
-    turnToolEvents = []; turnAnswer = {};
+    turnToolEvents = []; turnFiles = []; turnAnswer = {};
     usedClaims.clear();
     control.begin(fromOwner);
     try {
@@ -1191,12 +1191,12 @@ export const createOwnerResponder = (
       const out = [reply, notice?.line, receipt?.line].filter(Boolean).join('\n\n');
       const redact = literalTextRedactor([...removedTopics], FORGOTTEN);
       const answered = tree.get(publication.leafId)!;
-      const reaction = turnAnswer.reaction, reacted = reaction !== undefined && answered.modelPayload.startsWith(reaction) ? { ...answered, modelPayload: `${reactedNote(reaction)}${answered.modelPayload.slice(reaction.length)}` } : answered;; const told = notice ? { ...reacted, modelPayload: `${reacted.modelPayload}\n\n${notice.modelLine}` } : reacted;
+      const reaction = turnAnswer.reaction, reacted = reaction !== undefined && answered.modelPayload.startsWith(reaction) ? { ...answered, modelPayload: `${reactedNote(reaction)}${answered.modelPayload.slice(reaction.length)}` } : !fromOwner && id.startsWith(LOOP_TRACE_PREFIX) ? { ...answered, modelProjection: { mode: 'omit' as const } } : answered; const told = notice ? { ...reacted, modelPayload: `${reacted.modelPayload}\n\n${notice.modelLine}` } : reacted; // A loop run's reply is a draft until delivery: what reached the owner enters history as the delivery's own row and the told-today record.
       const readOutside = readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external';
       // The charts this turn drew go with its reply, so the app reads them back with it.
       const charts = fromOwner && context ? privateOwner?.turnCharts?.(id) ?? [] : [];
       const jobStub = !fromOwner && privateOwner?.jobOutcomeRows ? jobPromptStub(tree.get(id)!, await jobPromptKey(said)) : null;
-      const savedEntries = [...(inputStored ? [] : [jobStub ?? tree.get(id)!]), { ...told, ...(context ? { appPayload: out, ...(receipt ? { receipt } : {}), ...(charts.length ? { charts } : {}) } : {}), ...(readOutside ? { readOutside: true as const } : {}) }].map(entry => redactConversationEntry(entry, redact));
+      const savedEntries = [...(inputStored ? [] : [jobStub ?? tree.get(id)!]), { ...told, ...(context ? { appPayload: out, ...(receipt ? { receipt } : {}), ...(charts.length ? { charts } : {}), ...(fromOwner && turnFiles.length ? { files: turnFiles } : {}) } : {}), ...(readOutside ? { readOutside: true as const } : {}) }].map(entry => redactConversationEntry(entry, redact));
       await conversationStore?.save(savedEntries, publication.leafId, privateRunScope);
       carriedRounds.save({ leafId: publication.leafId, chatId: answered.chatId, thread: thread ?? null }, removedTopics, FORGOTTEN, (work) => { if (privateRunScope) privateRunScope.commit(work); else work(); });
       const view = compaction.steppedWindow ? lastWindow.get(conversationRef) : undefined;

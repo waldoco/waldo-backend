@@ -9,6 +9,7 @@ import { traceBook } from '../src/channels/harness';
 import { releaseHeldSends } from '../src/channels/send-hold';
 import { appCaller } from '../src/channels/surfaces/app';
 import { armSendHoldWake, SEND_HOLD_DUE_KEY, WAKE_DUE_KEYS, ALARM_LANES } from '../src/scheduler/alarm-slot';
+import { skipBaselines } from './helpers/baseline-clock';
 
 // The held send's wake survives the object going away: its due key is written with the held row, before anything awaits, and
 // the schedule lane's release sends what is due and moves the key to the next held send, or clears it. Synthetic cards only.
@@ -93,7 +94,7 @@ describe('the held send wake', () => {
         expect(due).toBeGreaterThan(Date.now());
         // The hold runs out: the row and its wake key both fall due, as they do 10 s later.
         state.storage.sql.exec('UPDATE ledger SET hold_until = ? WHERE id = ?', Date.now() - 1, id); state.storage.kv.put(SEND_HOLD_DUE_KEY, Date.now() - 1);
-        await owner.alarm();
+        await skipBaselines(state); await owner.alarm();
         expect(state.storage.sql.exec<{ status: string }>('SELECT status FROM ledger WHERE id = ?', id).one().status).toBe('done');
         expect(telegramSends.filter(text => text === 'On my way.')).toHaveLength(1);
         expect(state.storage.kv.get(SEND_HOLD_DUE_KEY)).toBeUndefined();
