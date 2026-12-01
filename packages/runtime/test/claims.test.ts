@@ -1098,7 +1098,7 @@ it('the nightly pass keeps what the owner said, dated, and holds a reading from 
     const responder = createOwnerResponder('fixture', undefined, store, (entry) => logs.push(entry), undefined, [], undefined, false, undefined, undefined, gateway);
     await responder.consolidate('night-health', day, { owner, shared, waldo: '', ownerMessages: [{ ref: 'app-1', text: owner }] }, { health: true });
     // The date is the model's to write, from its instruction.
-    expect(asked.at(-1)).toContain('write it with the day they said it');
+    expect(asked.at(-1)).toContain('date it in the claim');
     expect(store.claims().map((claim) => claim.text).sort()).toEqual([...ordinary, 'Aims for 7 hours of sleep', 'On 24 Sep said resting HR was 52'].sort());
     expect(store.claims().find((claim) => claim.kind === 'health')).toMatchObject({ origin: 'owner', source: 'stated', source_ref: 'owner, app-1' });
     expect(store.holds().map((hold) => [hold.kind, hold.reason])).toEqual([['health', 'numeric-health']]);

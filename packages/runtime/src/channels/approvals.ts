@@ -3,8 +3,8 @@ import { ownerAsked, turnReadOutside } from './owner-asked';
 export { ownerAsked, turnReadOutside };
 import { EffectNotAppliedError, EffectQuotaError, EffectRefusedError, EffectUnknownError, type OwnerEffectLedger, type EffectReceipt, type EffectReadback } from './owner-effect-ledger';
 import { AVAILABLE_CLASSES, GrantLimitError, type GrantUse, type StandingGrants } from './standing-grants';
-import type { ProxyIntent } from '../connectors/proxy-intent';
-import { ProxyIntentError } from '../connectors/proxy-intent';
+import { ProxyIntentError, type ProxyIntent } from '../connectors/proxy-intent';
+import { approvalArmsNow, approvalFactState, recordApproval, type ApprovalInbox } from '../inbox/approval';
 import { McpRefusal, McpToolFailed } from '../connectors/mcp-connections';
 import { googleTaskProposalSchema, proposeGoogleTaskChangeArgsSchema, type BrowserTaskContinuation, type ProposeCalendarChangeArgs, type ProposeGoogleTaskChangeArgs, type RunOrigin } from '@waldo/contracts';
 import { GoogleError, b64url, buildMime, sendRefused, sentCheck, sha256Hex, type CalendarItem, type GoogleClient, type SentEvidence } from '../connectors/google';
@@ -793,7 +793,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // Whether the owner has the app, so this desk's cards also show there. An app desk always does.
   appIdentity?: () => boolean;
   appLink?: (approvalId: string) => string;
-  commit?: <T>(work: () => T) => T;
+  commit?: <T>(work: () => T) => T; inbox?: (windowMs?: number) => ApprovalInbox; // the loop inbox a card's states go to, armed by window
   settleBy?: (at: number) => void; // when a granted change of unknown outcome is next read back, so the object wakes by then
   // Posts the desk's own fixed message to the owner's main chat under a key, once; best effort.
   notice?: (key: string, text: string) => Promise<void>;
@@ -912,12 +912,12 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (p.action === 'move') return `Move ${name}${p.seen_start && p.seen_end ? ` from ${span(p.seen_start, p.seen_end)}` : ''} to ${span(p.start!, p.end!)}${renamed}${where}${tail}`;
     return `Cancel ${name}${where}${tail}`;
   };
-  const row = (id: string) => sql.exec<LedgerRow>('SELECT * FROM ledger WHERE id = ?', id).toArray()[0];
+  const row = (id: string) => sql.exec<LedgerRow>('SELECT * FROM ledger WHERE id = ?', id).toArray()[0]; const announce = (id: string, as?: DeskStatus) => { const entry = deps.inbox && row(id), status = as ?? entry?.status; if (entry && status && approvalFactState(status)) recordApproval(deps.inbox!(approvalArmsNow(status) ? 0 : undefined), { ...entry, status, origin_run_ref: entry.origin_run_ref ?? null, outside: raisedOutside(entry) || OUTSIDE_TEXT_KINDS.includes(entry.kind) }, deps.now()); };
   // A card that waits for the owner's next message is as pending as an open one, so a repeat of its proposal finds it.
   const cardWaits = (entry: LedgerRow) => entry.status === 'card_unconfirmed' && entry.card_waits_on != null;
   // A withdrawn card stays withdrawn: a decision that awaited past its checks while Waldo withdrew it records nothing over it.
   const setStatus = (id: string, status: DeskStatus, undo: Undo | PlanUndo | null = null) =>
-    sql.exec("UPDATE ledger SET status = ?, undo_json = ?, decided_at = ? WHERE id = ? AND status != 'withdrawn'", status, undo ? JSON.stringify(undo) : null, deps.now(), id);
+    { if (sql.exec("UPDATE ledger SET status = ?, undo_json = ?, decided_at = ? WHERE id = ? AND status != 'withdrawn'", status, undo ? JSON.stringify(undo) : null, deps.now(), id).rowsWritten) announce(id); };
   // Closes a withdrawable card and its cards in one write, so no surface can decide it after; answers the messaging cards
   // whose buttons are cleared once the write has landed. Synchronous, for the commit it runs in.
   const closeWithdrawn = (id: string, reason: string, outside: boolean, replacedBy?: string): readonly Readonly<{ surface: string; message_ref: string }>[] | null => {
@@ -1198,7 +1198,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       let closes: boolean;
       try { closes = pastExpiry(entry, now) && !applyOnRecord(entry); }
       catch { deps.log({ trace: entry.id, hop: 'approval_expiry', ms: 0, ok: false, code: 'unreadable' }); continue; }
-      if (closes && sql.exec("UPDATE ledger SET status = 'expired', decided_at = ? WHERE id = ? AND status = ?", now, entry.id, entry.status).rowsWritten > 0) closed += 1;
+      if (closes && sql.exec("UPDATE ledger SET status = 'expired', decided_at = ? WHERE id = ? AND status = ?", now, entry.id, entry.status).rowsWritten > 0) { closed += 1; announce(entry.id); }
     }
     if (closed) deps.log({ trace: 'approvals', hop: 'approvals_sweep', ms: 0, ok: true, code: 'approvals_expired', detail: String(closed) });
   };
@@ -1399,7 +1399,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const undone = await undoPlan({ client, effect, operationRef, undo: JSON.parse(entry.undo_json!) as PlanUndo });
       deps.log({ trace, hop: 'calendar_plan_undo', ms: deps.now() - started, ok: !undone.unknown.length, code: undone.unknown.length ? 'unknown' : undone.kept.length ? 'partial' : 'undone' });
       if (undone.unknown.length) {
-        sql.exec("UPDATE ledger SET status = 'uncertain' WHERE id = ?", id);
+        sql.exec("UPDATE ledger SET status = 'uncertain' WHERE id = ?", id); announce(id);
         return { toast: 'Outcome unknown', message: `I could not confirm the plan was removed: ${blocksNamed(undone.unknown)} may still be on your calendar. Check your calendar and remove any you don't want.` };
       }
       if (!undone.kept.length) { setStatus(id, 'undone'); return { toast: 'Undone', message: `Undone: removed all ${undone.removed.length} blocks of the plan.` }; }
@@ -1495,7 +1495,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       return changedSend(entry);
     }
     if (said !== undefined && action === 'a') sql.exec('UPDATE ledger SET chat_approval_json = ? WHERE id = ?', JSON.stringify({ surface: via.surface, message_ref: said.messageRef, at: deps.now() }), id);
-    const proposal = JSON.parse(entry.payload_json) as Stored;
+    const proposal = JSON.parse(entry.payload_json) as Stored; if (action === 'a' && entry.kind !== 'task_sources' && (applyOnRecord(entry) || !pastExpiry(entry, deps.now()))) announce(id, 'running');
     try {
       let out: ApprovalDecision;
       if (!applyOnRecord(entry) && action !== 'u' && action !== 's' && pastExpiry(entry, deps.now())) {
@@ -2132,7 +2132,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     // A run that ended before it acted (an account not connected, a channel not set up) leaves no card behind: the owner never
     // saw one, so it is settled as not done here rather than left open for another surface to approve.
     commit(() => {
-      sql.exec("UPDATE ledger SET status = 'failed', decided_at = ? WHERE id = ? AND status = 'open'", deps.now(), id);
+      sql.exec("UPDATE ledger SET status = 'failed', decided_at = ? WHERE id = ? AND status = 'open'", deps.now(), id); announce(id);
       sql.exec("UPDATE approval_presentations SET retired_at = ? WHERE approval_id = ? AND surface = 'asked' AND retired_at IS NULL", deps.now(), id);
     });
     askedOutcomes.set(id, decision);
@@ -2184,7 +2184,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       return tp.args_digest === argsDigest && await sha256Hex(stableJson(tp.args)) === argsDigest;
     },
     settleReplay(id, status) {
-      return sql.exec("UPDATE ledger SET status = ?, decided_at = ? WHERE id = ? AND status = 'running'", status, deps.now(), id).rowsWritten > 0;
+      const moved = sql.exec("UPDATE ledger SET status = ?, decided_at = ? WHERE id = ? AND status = 'running'", status, deps.now(), id).rowsWritten > 0; if (moved) announce(id); return moved;
     },
     wordsAwaited() {
       expireDue();
