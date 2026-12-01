@@ -122,8 +122,8 @@ describe('who asked for a reminder', () => {
     ['the owner\'s own words', owner, 'dinner:asked'],
     ['a turn that had read outside content', { ...owner, toolArgSourceTaint: 'external' }, 'dinner:outside:asked'],
     ['a turn that carried outside content in', { ...owner, carriedOutside: true }, 'dinner:asked'],
-    ['a turn that read outside content the model flagged', { ...owner, toolArgSourceTaint: 'external', flaggedMalicious: () => true }, 'dinner:outside'],
-    ['a turn that carried outside content in and was flagged', { ...owner, carriedOutside: true, flaggedMalicious: () => true }, 'dinner'],
+    ['a turn that read outside content the model flagged', { ...owner, toolArgSourceTaint: 'external', flaggedMalicious: (): boolean => true }, 'dinner:outside'],
+    ['a turn that carried outside content in and was flagged', { ...owner, carriedOutside: true, flaggedMalicious: (): boolean => true }, 'dinner'],
     ['a message that quoted someone else', { ...owner, ownerMessage: { ...owner.ownerMessage, ownWordsOnly: false } }, 'dinner'],
     ['a run Waldo started', { runOrigin: 'waldo', toolArgSourceTaint: null }, 'dinner'],
   ])('%s', async (_name, ctx, recorded) => {

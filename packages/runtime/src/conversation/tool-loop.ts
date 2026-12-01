@@ -331,8 +331,8 @@ export async function runToolLoop(input: Readonly<{
     const roundsAvailable = round < input.maxSteps && (input.budget === undefined || input.budget.remaining > 0);
     // A tool round starts only while one full model call is left for the final answer.
     const timeAvailable = timeLeft >= FINAL_ANSWER_RESERVE_MS && !(round > 0 && input.yieldNow?.() === true);
-    // propose_action is the route for a privileged call whose arguments came from external content, so it is on the
-    // menu exactly while the turn is tainted; the browse tools leave it once browsing is withheld.
+    // propose_action is the route for a call that needs the owner's card in a run the model flagged, so it is on the menu
+    // exactly while the run is flagged; the browse tools leave it once browsing is withheld.
     const tainted = actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean });
     const roundTools = input.stableMenu ? tools : tools.filter((tool) => (tool.name !== 'propose_action' || tainted) && !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const offer = roundTools.length > 0 && roundsAvailable && timeAvailable;
@@ -446,8 +446,8 @@ export async function runToolLoop(input: Readonly<{
         dispatched += 1;
         readRuns.set(key, { dispatched, at: Date.now() });
         if (result.ok && !META_TOOLS.has(call.name)) done.push(call.name);
-        // A write runs one at a time, so the turn's taint here is the taint it was dispatched under.
-        if (result.ok && actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean })) {
+        // A change made after reading outside text is listed for the owner, flagged or not: no card, so the list is how they hear of it.
+        if (result.ok && ((input.ctx as { toolArgSourceTaint?: unknown }).toolArgSourceTaint === 'external' || actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean }))) {
           const line = inwardReceipt(call.name, call.arguments, result.data);
           if (line !== null) { inward.push(line); input.onInward?.(line); }
         }

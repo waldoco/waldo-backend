@@ -49,6 +49,8 @@ const withWorld = <T,>(work: (world: World) => Promise<T>): Promise<T> =>
     ] as unknown as ReturnType<TaskHostDeps['handlers']>;
     let queue: Promise<unknown> = Promise.resolve();
     const host = taskHost({
+      // Production's task context (owner-do taskContext) carries no flag yet, so a worker cannot raise one; this injects it to
+      // exercise the mid-task ask the flag leads to.
       book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'], flaggedMalicious: () => flag.on }),
       serialBrowser: (_scope: RunEffectScope, run) => { const next = queue.then(run); queue = next.catch(() => undefined); return next; },
       releaseBrowser: () => undefined, log: entry => { log.push(entry); }, wake: async () => undefined, withdrawCards: runRef => { withdrawn.push(runRef); }, endAsks: jobId => { withdrawn.push(`ask:${jobId}`); },

@@ -21,7 +21,7 @@ const context = (trigger: 'user_message' | 'handoff_explore' = 'user_message', w
 // A turn that has read outside text writes only through the owner's card: the approved replay carries the token for exactly
 // these arguments, and the write's argument checks run on that replay as on any call.
 const approved = async (args: unknown) => ({ ...context(), toolArgSourceTaint: 'external' as const, approvedTaintedAction: { tool: 'workspace_write' as const, args_digest: (await argumentDigest(args))! } });
-const setup = async () => { const w = await fresh(); const handlers = workspaceToolHandlers(async () => w.store); return { ...w, call: (name: string, args: unknown, callId: string, ctx = context()) => dispatchTool({ id: callId, name: name as never, args }, ctx as never, { handlers }) }; };
+const setup = async () => { const w = await fresh(); const handlers = workspaceToolHandlers(async () => w.store); return { ...w, call: (name: string, args: unknown, callId: string, ctx: object = context()) => dispatchTool({ id: callId, name: name as never, args }, ctx as never, { handlers }) }; };
 
 describe('workspace tools through the real dispatcher', () => {
   it('write then list then read, with the right taint stamps', async () => {

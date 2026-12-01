@@ -138,7 +138,7 @@ import { LOOKUP_RECORD_PREFIX, lookupApplier, openLookup, startLookup } from '..
 import { ownerAccountEmail } from '../identity/owner-account-email';
 import { isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine } from './loops';
 import { INTERVENTION_REVIEW_ID, MEMORY_DAYTIME_ID, RETIRED_MACHINE_JOB, retiredScheduleKind } from '../scheduler/retired-kinds';
-import { checkBackReply, OUTSIDE_TEXT_JOB_TOOLS, outsideReminderCheckBackText, reminderFloorText } from './check-back';
+import { checkBackReply, outsideReminderCheckBackText, reminderFloorText } from './check-back';
 import { dueFailureNotices, failurePauseHolds, markFailureNoticed, pausedJobs } from '../scheduler/failure-notice';
 import { lastRunFailure, recordingFailures } from './run-failure';
 import { backupAndCopySpots, markCoreFilesMigrated, pendingCoreFiles } from '../memory/migration';
@@ -5853,7 +5853,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           return;
         }
         const said = medication?.state === 'text' ? undefined : book.outside(entry.id)
-          ? responder.prompt(trace, owner, outsideReminderCheckBackText(note, timing), time, OUTSIDE_TEXT_JOB_TOOLS, undefined, undefined, undefined, 'external')
+          ? responder.prompt(trace, owner, outsideReminderCheckBackText(note, timing), time, undefined, undefined, undefined, undefined, 'external')
           : responder.remind(trace, owner, note, time, timing, book.asked(entry.id));
         const text = said === undefined ? medication!.text : await said.then(checkBackReply, (error: unknown) => {
           if (!(error instanceof ModelUnavailableError)) throw error;

@@ -613,6 +613,7 @@ export const recordNeedsOwnerCard = async (
 };
 
 const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task']);
+const MEDICINE_TOOLS: ReadonlySet<ToolName> = new Set(['track_medication', 'log_medication', 'stop_medication']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
 // brief may carry instructions to read the inbox and fetch a URL with it, so only the owner's card starts it.
@@ -690,8 +691,11 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('tool argument taint invalid', 'invalid_args');
     }
 
-    // The gate holds only in a run the model flagged for stranger content's malicious intent; the mark alone carries no restriction.
-    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) ? 'external' as const : null;
+    // The gate holds in a run the model flagged for stranger content's malicious intent. The mark alone holds it only for two
+    // fences on the closed list: a medicine (the dosing fence trusts stored labels as the owner's words) and a removal of
+    // everything of a kind (a deletion no receipt can name).
+    const fenceByMark = isExternalSourceTaint(sourceTaint.data) && (MEDICINE_TOOLS.has(tool.data) || clearsEverything(tool.data, payload.args));
+    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) || fenceByMark ? 'external' as const : null;
     if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only

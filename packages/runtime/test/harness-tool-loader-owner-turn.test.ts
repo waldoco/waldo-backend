@@ -13,10 +13,7 @@ import { claimStore } from '../src/memory/claims';
 import { HARNESS_TOOLS_LINE } from '../src/prompt/messaging-behavior';
 import { FIND_TOOLS, USE_TOOL } from '../src/tools/loader';
 import { ensureSchema } from '../src/tracer/schema';
-import { TOOL_DEFINITION_BUDGET_TOKENS as SHARED_BUDGET_TOKENS } from './helpers/tool-budget';
-// flag_stranger_content is core, so it is in every round: its definition adds 650 bytes (163 tokens est) on OpenAI's wire,
-// and the round's ceiling rises by exactly that.
-const TOOL_DEFINITION_BUDGET_TOKENS = SHARED_BUDGET_TOKENS + 163;
+import { TOOL_DEFINITION_BUDGET_TOKENS } from './helpers/tool-budget';
 
 // The owner's own app turn on the real owner object, with every Google feature connected so the tool list is the
 // production one. A scripted model records each request; both adapters then build their wire bodies from it with

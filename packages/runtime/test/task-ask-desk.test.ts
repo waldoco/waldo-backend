@@ -71,6 +71,8 @@ const withDesk = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
       },
     });
     const host = taskHost({
+      // Production's task context (owner-do taskContext) carries no flag yet, so a worker cannot raise one; this injects it to
+      // exercise the mid-task ask the flag leads to.
       book, now: () => T0, handlers: () => [browseAct] as never, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['tables.example.com'], flaggedMalicious: () => flag.on }),
       serialBrowser: (scope, run) => serial(async () => {
         const previous = active;
