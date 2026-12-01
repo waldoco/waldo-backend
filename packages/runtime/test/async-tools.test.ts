@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { asyncToolsEnabled, lightChatEnabled, OWNER_TURN_LONG_TOOLS } from '../src/channels/async-tools';
+import { asyncToolsEnabled, OWNER_TURN_LONG_TOOLS } from '../src/channels/async-tools';
 import { messagingSystemPrompt } from '../src/prompt/messaging-behavior';
 import { TASK_PROFILE_SPECS } from '../src/tasks/profiles';
 
@@ -13,13 +13,9 @@ it('the long tools are the browser, Drive reads and the research subagent, each 
   for (const tool of OWNER_TURN_LONG_TOOLS) if (tool !== 'delegate_task') expect(workerTools.has(tool as never), tool).toBe(true);
 });
 
-it('the switches are on only for "1"', () => {
-  for (const value of [undefined, '', '0', 'on', 'true']) {
-    expect(asyncToolsEnabled({ WALDO_ASYNC_TOOLS: value })).toBe(false);
-    expect(lightChatEnabled({ WALDO_LIGHT_CHAT: value })).toBe(false);
-  }
+it('the switch is on only for "1"', () => {
+  for (const value of [undefined, '', '0', 'on', 'true']) expect(asyncToolsEnabled({ WALDO_ASYNC_TOOLS: value })).toBe(false);
   expect(asyncToolsEnabled({ WALDO_ASYNC_TOOLS: '1' })).toBe(true);
-  expect(lightChatEnabled({ WALDO_LIGHT_CHAT: '1' })).toBe(true);
 });
 
 const ROUTER = ['get_context', 'web_search', 'search_communication', 'start_task', 'cancel_task'];

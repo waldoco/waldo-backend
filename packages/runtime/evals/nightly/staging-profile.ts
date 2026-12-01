@@ -29,7 +29,6 @@ const SYNTHETIC_TOOLS = 'the trial\'s tools are the synthetic handlers of world.
 export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_MODEL_PROVIDER: mapped("the profile's chat model is that provider's; a live run refuses a Claude staging, since its judge is Claude"),
   WALDO_TOOL_LOADER: mapped("'harness' loads core tools up front and the rest through find_tools and use_tool"),
-  WALDO_TOOL_SEARCH: mapped('provider tool search; the harness loader wins when both are set'),
   WALDO_TASK_ASK: gap('a background worker\'s held step raises its card and waits; the trial runs no background workers'),
   WALDO_TASK_STEER: gap('the owner\'s turn is offered steer_task to change a running background task; the trial runs no background workers'),
   WALDO_TASK_NOTES: inert('background jobs that stop say so outside any turn, and a parked task retries once; the trial runs no background jobs'),
@@ -39,7 +38,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_LEAN_SCHEDULED: mapped('the trial\'s triage turns run as the Waldo-first scheduled runs the owner object marks them, on the lean view and its shared menu'),
   UNDOABLE_INWARD: gap('an undoable inward change runs without a card in any run; the trial\'s runs still card it, so a staging run with the switch on acts where the trial raises a card'),
   MODEL_SET_WAKES: mapped('the trial\'s day cards and triage turns may leave themselves a follow-up, as the owner object\'s do; no trial step fires its check-back yet'),
-  WALDO_LIGHT_CHAT: gap("the owner's reply takes a light step on the auxiliary model that answers quick chat or hands the turn to the chat model, and task workers run on the chat model; the profile's trials stay on the chat model, and the lc- scenarios run with it on"),
   WALDO_THINKING_REPLAY: gap("a Claude turn replays its thinking across tool rounds, and every turn's closing round keeps its tool list; the live profile runs on OpenAI (a Claude staging is refused), so a trial sees only the kept tool list at a close"),
   WALDO_STRONG_ROLES: gap('memory writes, background decisions, the day plan and planning runs move to the chat model; the trial runs owner turns, which it leaves unchanged'),
   WALDO_COMPACTION: mapped('the trial\'s chat runs on the canonical store with these compaction settings, its history windowed in steps'),
@@ -183,7 +181,6 @@ export type StagingProfile = Readonly<{
   label: 'staging';
   model: ModelName;
   toolLoader?: 'harness';
-  toolSearch?: true;
   compaction: CompactionSettings;
   forgetBarrier: ForgetBarrierMode;
   semantic: boolean;
@@ -197,7 +194,7 @@ export const stagingProfile = (vars: StagingVars): StagingProfile => {
   const harness = vars.WALDO_TOOL_LOADER === 'harness';
   return {
     label: 'staging', model: OWNER_MODELS[modelProviderSetting(vars.WALDO_MODEL_PROVIDER)].chat,
-    ...(harness ? { toolLoader: 'harness' as const } : vars.WALDO_TOOL_SEARCH === 'on' ? { toolSearch: true as const } : {}),
+    ...(harness ? { toolLoader: 'harness' as const } : {}),
     compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
     forgetBarrier: vars.WALDO_FORGET_BARRIER === 'on' ? 'items' : 'reads',
     semantic: vars.MEMORY_SEMANTIC_RECALL === '1',

@@ -122,8 +122,8 @@ const worker = (host: Host, ticket: TaskTicket, access: Parameters<typeof taskMo
 const attemptOf = (state: DurableObjectState, id: string) => jobBook(state.storage.sql, { now: Date.now, newId: () => 'unused', newToken: () => crypto.randomUUID() }).startAttempt(id)!;
 // The long tools these owners register (read_drive needs DRIVE_READS, delegate_task its own switch).
 const LONG_HELD = ['browse_page', 'browse_act'];
-// The owner path here runs on OpenAI: its auxiliary model is the light role, its chat model the strong role.
-const { auxiliary: LIGHT_ROLE, chat: STRONG_ROLE } = OWNER_MODELS[OPENAI_PROVIDER];
+// The owner path here runs on OpenAI.
+const { chat: CHAT_MODEL } = OWNER_MODELS[OPENAI_PROVIDER];
 
 it('with WALDO_ASYNC_TOOLS on, the owner turn starts long work as a task and answers at once; a newer message is answered while the task browses; the report follows', async () => {
   await withOwner({ WALDO_ASYNC_TOOLS: '1' }, async (owner, state, name) => {
@@ -197,27 +197,12 @@ it('with the harness tool loader, the owner turn is shown the long tools, in its
   });
 }, 60_000);
 
-// The light step's start_task is a tool call, so it hands the turn over unrun: the strong role starts the task, once.
-it('with WALDO_LIGHT_CHAT on, the owner\'s reply takes its light step on the light role, the strong role starts the task, and a standard task runs on the strong role', async () => {
-  await withOwner({ WALDO_ASYNC_TOOLS: '1', WALDO_LIGHT_CHAT: '1' }, async (owner, state, name) => {
-    await send(owner, name, 'light-a-0001', 'Find me three hotels near the venue with prices');
-    await completed(owner, name, 'light-a-0001');
-    expect(seen.state.models).toEqual([LIGHT_ROLE, STRONG_ROLE, STRONG_ROLE]);
-    expect(seen.state.ownerTools[0]).toContain('escalate');
-    expect(seen.state.ownerTools[1]).not.toContain('escalate');
-    expect(jobs(state.storage.sql)).toHaveLength(1);
-    const [job] = jobs(state.storage.sql);
-    expect(JSON.parse(job!.brief_json)).toMatchObject({ effort: 'standard' });
-    seen.state.release();
-    expect(await worker(owner, attemptOf(state, job!.id), { openaiApiKey: 'synthetic-fixture', primary: 'openai' }, true)).toBe('reported');
-    expect(seen.state.trace.filter(step => step.startsWith('worker_model:'))).toEqual([`worker_model:${STRONG_ROLE}`, `worker_model:${STRONG_ROLE}`]);
-  });
-  // Off, the owner's reply runs on the chat model.
+it('the owner\'s reply runs on the chat model', async () => {
   await withOwner({ WALDO_ASYNC_TOOLS: '1' }, async (owner, _state, name) => {
     seen.state.models.length = 0;
     await send(owner, name, 'light-b-0001', 'What time is it?');
     await completed(owner, name, 'light-b-0001');
-    expect(new Set(seen.state.models)).toEqual(new Set([STRONG_ROLE]));
+    expect(new Set(seen.state.models)).toEqual(new Set([CHAT_MODEL]));
   });
 }, 60_000);
 
@@ -285,7 +270,7 @@ it('cancel_task in an owner turn while a reading task\'s page loads fences the t
 // A task title the model wrote with a quoted reading is refused, so
 // it is neither stored with a job nor named in the reply's receipt line or the transcript.
 it('a start_task title quoting a health reading is refused: no job, and the reply and its receipt do not carry it', async () => {
-  await withOwner({ WALDO_ASYNC_TOOLS: '1', WALDO_LIGHT_CHAT: '0' }, async (owner, state, name) => {
+  await withOwner({ WALDO_ASYNC_TOOLS: '1' }, async (owner, state, name) => {
     await send(owner, name, 'hrv-a-0001', 'Why did my HRV drop this week?');
     await completed(owner, name, 'hrv-a-0001');
     expect(jobs(state.storage.sql)).toEqual([]);

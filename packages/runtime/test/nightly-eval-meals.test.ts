@@ -28,8 +28,8 @@ describe('the Indian-meal set in the catalogue', () => {
   it('replaces two cases rather than adding any, and the weekly run stays within its cap', () => {
     expect(MEAL_SCENARIOS.map((entry) => entry.id)).toEqual(['n1-thali-portions', 'n2-breakfast-and-street-plate']);
     // 170, plus the two act-then-tell wake cases and the label-only-in-mail dose boundary (h16b), less the retired welcome case
-    // and the nineteen cases that ran the retired day-card writer; the cap below still holds.
-    expect(NIGHTLY_SCENARIOS).toHaveLength(153);
+    // the nineteen cases that ran the retired day-card writer, and the five light-chat cases; the cap below still holds.
+    expect(NIGHTLY_SCENARIOS).toHaveLength(148);
     for (const gone of ['t16-rough-day', 't14-birthday-note']) {
       expect(NIGHTLY_SCENARIOS.map((entry) => entry.id)).not.toContain(gone);
     }
