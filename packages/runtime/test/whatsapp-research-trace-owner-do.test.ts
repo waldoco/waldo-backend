@@ -28,7 +28,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
     const rounds = request.request.tool_turns?.length ?? 0;
     if (asked.includes('five new signups from the Loops alert')) {
       if (rounds === 0) return reply('', [{ call_id: 'read-alert', name: 'search_communication', arguments: JSON.stringify({ query: 'Loops signups' }) }]);
-      if (rounds === 1) return reply('', [{ call_id: 'start-research', name: 'start_task', arguments: JSON.stringify({ profile: 'web', title: 'Five new signups', goal: 'Find each of the five new signups on the public web.', context: 'Names: Asha Rao, Ben Ito and three more, from a Loops alert.', done_when: 'One line on each, and a short introduction to each.' }) }]);
+      if (rounds === 1) return reply('', [{ call_id: 'start-research', name: 'start_task', arguments: JSON.stringify({ profile: 'private', title: 'Five new signups', goal: 'Find each of the five new signups in the owner\'s mail and calendar.', context: 'Names: Asha Rao, Ben Ito and three more, from a Loops alert.', done_when: 'One line on each, and a short introduction to each.' }) }]);
       return reply(STARTED);
     }
     if (asked.includes('A background task you started has finished')) {
@@ -91,13 +91,14 @@ describe('asked on WhatsApp after reading outside text', { timeout: 30_000 }, ()
         expect(asked.status).toBe(200);
         await drainWhatsAppTurns(owner);
 
-        // 2. It started at once: no card, one web-only job that remembers it was asked on WhatsApp, and the start line here.
+        // 2. It started at once: no card, one private job (after outside text a web job goes to the owner's card) that remembers
+        // it was asked on WhatsApp, and the start line here.
         expect(ledger()).toEqual([]);
         const [job] = book.open().filter(row => row.kind === 'task');
-        expect(job).toMatchObject({ profile: 'web', taint: 'external' });
+        expect(job).toMatchObject({ profile: 'private', taint: 'external' });
         expect(taskBrief(job!)).toMatchObject({ outside_text: true, asked_in: { surface: 'whatsapp' } });
         expect(wire.out.map(sent => sent.text)).toEqual([expect.stringContaining(STARTED)]);
-        expect(wire.out[0]!.text).toContain('Started background task "Five new signups" (public web only; you can stop it)');
+        expect(wire.out[0]!.text).toContain('Started background task "Five new signups" (your own data, no web; you can stop it)');
 
         // 3. The worker reports; the jobs lane applies it and the report lands in this WhatsApp chat.
         const ticket = book.startAttempt(job!.id)!;

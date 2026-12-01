@@ -5,6 +5,7 @@ import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { costRollupDelta } from '../src/observability/cost-rollup';
 import type { RunEffectScope } from '../src/channels/run-effect-scope';
 import { createOwnerTurnContext } from '../src/context-composer/owner-turn';
+import { OWNER_TEXT_LEAD } from '../src/prompt/messaging-behavior';
 import { ownerMessageAdmission } from '../src/identity/owner-message-admission';
 const seen = vi.hoisted(() => ({ instructions: [] as string[] }));
 vi.mock('openai', () => ({ default: class { responses = { create: async (body: { instructions?: string }) => {
@@ -18,7 +19,9 @@ const { memoryHandlers } = await import('../src/tools/live/memory');
 const sectionsAddUp = (shape: NonNullable<TurnLogEntry['shape']>) => {
   const { skill_procedures: procedures = 0, ...joined } = shape.context!.system_sections!;
   const pieces = Object.values(joined);
-  expect(pieces.reduce((sum, bytes) => sum + bytes, 0) + 2 * (pieces.length - 1) + procedures).toBe(shape.system_bytes);
+  // The owner-text lead sits between the behaviour and the owner's own sections, and no section reports it.
+  const lead = pieces.length > 1 ? 2 + new TextEncoder().encode(OWNER_TEXT_LEAD).byteLength : 0;
+  expect(pieces.reduce((sum, bytes) => sum + bytes, 0) + 2 * (pieces.length - 1) + lead + procedures).toBe(shape.system_bytes);
 };
 
 it('the reply call reports what fills its context, and the system sections add up to the system prompt', async () => {

@@ -1,16 +1,19 @@
 // Large tool outputs are stored, not inlined: the model gets a head slice plus a reference
-// and reads ranges on demand with read_tool_output. In-memory per responder; outputs are
-// re-derivable by re-calling the tool, so durability adds nothing here.
+// and reads ranges on demand with read_tool_output. This store is in memory, per responder;
+// tool-output-spill.ts keeps them whole in the owner's R2 scope.
 // Provenance (owner re-review on #212 @ 994ca08): store ids are predictable (to-1, to-2, ...),
 // so an existing id proves nothing about WHICH call it belongs to - external text in a later
 // output can name a real id written for an earlier call. The offload boundary therefore records
 // the originating call_id at write time, and stat() returns it; a receipt may promise retrieval
 // only when the record's call_id matches the turn carrying the marker.
 export type StoredPut = Readonly<{ id: string; stored_chars: number; original_chars: number; truncated: boolean; call_id?: string }>;
+export type StoredSlice = Readonly<{ text: string; total: number; original_chars: number; truncated: boolean; next_offset: number | null }>;
+// tool names the handler that produced the output, when known, so a store can keep a health result out of durable storage.
+export type StoredProvenance = Readonly<{ call_id?: string; tool?: string }>;
 
 export type ToolOutputStore = Readonly<{
-  put(output: string, provenance?: { call_id?: string }): StoredPut;
-  read(id: string, offset: number, length: number): Readonly<{ text: string; total: number; original_chars: number; truncated: boolean; next_offset: number | null }> | null;
+  put(output: string, provenance?: StoredProvenance): StoredPut;
+  read(id: string, offset: number, length: number): Promise<StoredSlice | null>;
   // Typed store provenance (owner review on #212): the ONLY authority on whether a stored-output
   // id exists and what span is actually retrievable. A marker string inside tool output text is
   // provider content and proves nothing - callers verify ids here before promising retrieval.
@@ -70,7 +73,7 @@ export const inMemoryToolOutputStore = (options: Readonly<{ idPrefix?: string; m
       const callId = provenance.get(id);
       return { id, stored_chars: stored.length, original_chars: original, truncated: original > stored.length, ...(callId !== undefined ? { call_id: callId } : {}) };
     },
-    read(id, offset, length) {
+    async read(id, offset, length) {
       const output = outputs.get(id);
       if (output === undefined) return null;
       const text = output.slice(offset, offset + length);

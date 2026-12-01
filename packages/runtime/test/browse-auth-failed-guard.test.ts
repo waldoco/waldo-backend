@@ -6,13 +6,14 @@ import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import { getContextHandler } from '../src/tools/live/get-context';
 import { browseActHandler, browsePageHandler } from '../src/tools/live/browser';
 import { webSearchHandler } from '../src/tools/live/web-search';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const ctx = {
   authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES,
-  sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC],
-  sanitise: adapters.safety.sanitise,
+  sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, egressAllowlist: [OPEN_PUBLIC],
+  sanitise: adapters.safety.sanitise, runTools: OWNER_CHAT_RUN,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 0 }),
 };
 const clock = getContextHandler({ timezone: 'Asia/Kolkata', now: () => new Date('2026-09-23T08:20:00Z') });
@@ -93,7 +94,9 @@ describe('a browse auth_failed ends browsing for the rest of the turn', () => {
   it('keys on the typed code, not the words: another browse failure leaves browsing offered', async () => {
     const { handler, reads } = unboundBrowser({ code: 'rejected', error: 'The selected Cloudflare browser provider is unavailable.' });
     const offered: Array<readonly string[] | undefined> = [];
-    await runToolLoop({ handlers: [clock, handler], ctx: { ...ctx }, maxSteps: 25, step: s5Model(offered) });
+    // A failed read is still outside content, so the next pages open only as links the owner gave word for word.
+    const owner = { ownerMessage: { messageRef: 'm1', receivedAt: 0, words: [1, 2, 3].map((n) => `https://example.com/page-${n}`).join(' ') } };
+    await runToolLoop({ handlers: [clock, handler], ctx: { ...ctx, ...owner }, maxSteps: 25, step: s5Model(offered) });
     expect(reads).toHaveLength(3);
     expect(offered.slice(0, 4).every((tools) => tools?.includes('browse_page'))).toBe(true);
   });

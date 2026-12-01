@@ -12,6 +12,7 @@ import { OPEN_PUBLIC } from '../src/hooks/egress-policy';
 import type { MemoryToolContext } from '../src/tools/live/memory';
 import { inboxStore } from '../src/inbox/store';
 import { loopInboxPort } from '../src/inbox/loop-port';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 let sequence = 0;
 const OWNER = 'owner-lookup';
@@ -42,7 +43,7 @@ const turn = (storage: DurableObjectStorage, ownerSaid: string, options: Readonl
   ];
   const runScope = { runId: options.runId ?? `run-${sequence}`, attempt: 'a1', deadline: Date.now() + 60_000, signal: new AbortController().signal, admit: () => {}, commit: <T>(work: () => T) => storage.transactionSync(work) };
   const context: MemoryToolContext = {
-    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope,
+    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope, runTools: OWNER_CHAT_RUN,
     session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
     memoryTurn: { ownerId: OWNER, conversationRef: 'app:main', current: { message_ref: 'm1', text: ownerSaid }, recent: [] },
   };

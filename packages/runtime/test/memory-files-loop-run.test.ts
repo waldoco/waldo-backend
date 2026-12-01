@@ -59,7 +59,7 @@ describe('the memory files in a loop run', () => {
     expect(loopRunTools(false)).toContain('memory_files');
     expect(TOOL_PERMISSIONS.user_message).toContain('memory_files');
     const files = memoryFiles(sql);
-    const handler = memoryFilesHandler({ files, budgets: () => BUDGETS, now: () => T0, ownerStated: () => [] });
+    const handler = memoryFilesHandler({ files, budgets: () => BUDGETS, now: () => T0 });
     const canaries = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
     const ctx: ToolDispatcherContext = { authenticatedUserId: 'owner-1', trigger: 'user_message' as TriggerType, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null,
       sanitise, hasApproval: () => true, turnId: 'loop_1', egressAllowlist: [], session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: T0 }) };

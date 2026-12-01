@@ -54,12 +54,13 @@ export const whatsappTimelineContext = (host: ChatTimelineHost, active: () => Re
   history, timelineSeed,
 });
 
-// After the owner's turns on a chat surface on the timeline, so an owner there who only writes on that chat still gets the
-// summary that carries their chats from before. It runs in its own budget, never inside a turn, and says when the alarm pass
-// has no room for that budget.
+// After the owner's turns on a chat surface, so an owner who only writes on that chat still gets a summary in place of the
+// history that left the window. On the timeline it compacts the owner's own chain (which carries their chats from before),
+// admitted as the owner; off it, the chat's own chain, under the same authority as the turns that wrote it. It runs in its
+// own budget, never inside a turn, and says when the alarm pass has no room for that budget.
 export const compactChatTimeline = async (host: ChatTimelineHost, chat: TimelineChat,
-  runtime: Readonly<{ compactChain(trace: string, context: OwnerContextCapability, scope: RunEffectScope): Promise<void>; log(entry: TurnLogEntry): void }>,
-  abort: AbortController, alarmEnd?: number): Promise<'no_time' | undefined> => {
+  runtime: Readonly<{ compactChain(trace: string, chain: OwnerContextCapability | string, scope: RunEffectScope): Promise<void>; log(entry: TurnLogEntry): void }>,
+  abort: AbortController, alarmEnd?: number, joined = true): Promise<'no_time' | undefined> => {
   const started = Date.now(), deadline = started + COMPACTION_BUDGET_MS;
   if (alarmEnd !== undefined && alarmEnd < deadline) return 'no_time';
   const owner = bound(host, chat);
@@ -71,7 +72,7 @@ export const compactChatTimeline = async (host: ChatTimelineHost, chat: Timeline
       || host.kv.get<string>('do_name') !== owner.doName) throw new ClosedRunError();
   };
   const scope: RunEffectScope = { runId: trace, attempt: trace, deadline, signal: abort.signal, admit: within, commit: work => host.commit(() => { within(); return work(); }) };
-  try { await runtime.compactChain(trace, createOwnerTurnContext(await admit(host, scope, chat, owner, started, 'Compact this conversation.')), scope); }
+  try { await runtime.compactChain(trace, joined ? createOwnerTurnContext(await admit(host, scope, chat, owner, started, 'Compact this conversation.')) : surfaceChatRef(chat, owner.subject), scope); }
   catch (error) { runtime.log({ trace, hop: 'compaction', ms: Date.now() - started, ok: false, code: error instanceof ClosedRunError ? 'closed' : 'unavailable' }); }
   finally { clearTimeout(timer); abort.abort(); }
 };

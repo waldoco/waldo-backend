@@ -98,7 +98,8 @@ beforeEach(() => {
     if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'app_push_targets') return Response.json([{ installation_id: '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e', device_epoch: 1, token: 'ExponentPushToken[synthetic-window]' }]);
     if (url === 'https://exp.host/--/api/v2/push/send') {
-      for (const message of JSON.parse(String(init?.body)) as { data: { trigger: string } }[]) wire.pushes.push(message.data.trigger);
+      // The always-on silent sync nudge carries no trigger and no text; only the visible, triggered pushes are counted.
+      for (const message of JSON.parse(String(init?.body)) as { data: { trigger?: string } }[]) if (message.data.trigger !== undefined) wire.pushes.push(message.data.trigger);
       if (wire.expo === 'fails') return new Response('unavailable', { status: 503 });
       return Response.json({ data: [wire.expo === 'no_device' ? { status: 'error', message: 'synthetic', details: { error: 'MessageRateExceeded' } } : { status: 'ok', id: 'ticket-1' }] });
     }
@@ -162,7 +163,7 @@ const dueReminder = (state: DurableObjectState) => reminderBook(state.storage.sq
 // A daily order set an hour ago for half an hour ago, so its first run is due now.
 const dueOrder = (state: DurableObjectState) => standingOrderBook(state.storage.sql, scheduler(state), { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'ord1')
   .set({ scope: 'check the forecast', trigger: 'daily', at: new Date(Date.now() - 30 * 60_000).toISOString().slice(11, 16), gate: 'act_and_report', escalation: 'log_only' });
-// ONE_LOOP: a follow-up the loop set, due now. Its run speaks, and what it says is queued as `loop:<job>` (lookDeliver).
+// A follow-up the loop set, due now. Its run speaks, and what it says is queued as `loop:<job>` (lookDeliver).
 const dueLoopRun = (state: DurableObjectState) => loopJobs(state.storage.sql, scheduler(state), Date.now)
   .arm({ id: 'follow_up:invoice:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check whether the invoice went out.', set_by: 'model' });
 const loopMessage = (state: DurableObjectState) => outbox(state).find(record => record.id === 'loop:follow_up:invoice:0');
@@ -321,7 +322,7 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
       for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
       expect(wire.whatsapp).toEqual([`text:${LOOP_TEXT}`]);
       expect(copies(state)).toHaveLength(1);
-    }, { surface: 'both', env: { ONE_LOOP: '1' } });
+    }, { surface: 'both', env: {} });
   });
 
   it('a loop run\'s message the app could not write gets no WhatsApp copy', async () => {
@@ -334,7 +335,7 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
       expect(outbox(state).find(record => record.id === message.id)).toMatchObject({ status: 'quarantined', reason: 'send_unknown', settled: true });
       expect(copies(state)).toEqual([]);
       expect(wire.whatsapp).toEqual([]);
-    }, { surface: 'both', env: { ONE_LOOP: '1' } });
+    }, { surface: 'both', env: {} });
   });
 
   it('a loop run\'s message queued for the app before the owner chose WhatsApp still reaches the app, and only there', async () => {
@@ -347,7 +348,7 @@ describe('the app and WhatsApp', { timeout: 20_000 }, () => {
       expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: LOOP_TEXT }]);
       expect(outbox(state).map(record => record.status)).toEqual(['delivered']);
       expect(wire.whatsapp).toEqual([]);
-    }, { env: { ONE_LOOP: '1' } });
+    }, { env: {} });
   });
 
   it('the look-up\'s end card, once delivered to the app, gets one WhatsApp copy under its own id, as the other owner records do', async () => {
@@ -433,7 +434,7 @@ describe('the template a closed window is knocked with', { timeout: 20_000 }, ()
       await outboxPass(owner, state, ctx);
       expect(loopMessage(state)).toBeDefined();
       expect(wire.whatsapp).toEqual(['template:waldo_proactive_update']);
-    }, { app: false, surface: 'whatsapp', window: 'closed', env: { ONE_LOOP: '1' } });
+    }, { app: false, surface: 'whatsapp', window: 'closed', env: {} });
   });
 
   it('a loop run\'s message held for WhatsApp\'s closed window goes to the app once the owner switches there', async () => {
@@ -446,7 +447,7 @@ describe('the template a closed window is knocked with', { timeout: 20_000 }, ()
       for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
       expect(await said(owner, ctx)).toEqual([{ role: 'assistant', text: LOOP_TEXT }]);
       expect(outbox(state).map(record => record.status)).toEqual(['delivered']);
-    }, { surface: 'whatsapp', window: 'closed', env: { ONE_LOOP: '1' } });
+    }, { surface: 'whatsapp', window: 'closed', env: {} });
   });
 });
 

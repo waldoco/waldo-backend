@@ -1,6 +1,6 @@
 import { guardArtifactLinks, receiptUrl } from './artifact-link-guard';
 import { inwardReceipt, withInwardReceipts } from './inward-receipts';
-import { carriesOut, fencedCall, HEALTH_FENCE_ERROR, OUTSIDE_EGRESS_ERROR, ownerHealthTurn } from './health-fence';
+import { carriesOut, OUTSIDE_EGRESS_ERROR } from './outside-fence';
 import { LLM_TOOL_TURNS_MAX, PROVIDER_OF, toolError, toolNameSchema, toolParameters, type ConnectIntent, type LLMTool, type LLMToolCall, type LLMToolTurn, type ModelName, type Provider, type RungBlockedOutcome, type ToolError, type ToolName } from '@waldo/contracts';
 import { dispatchTool, guardLabel, type DispatchToolOptions, type ToolDispatcherContext } from '../tools/dispatcher';
 import { toolsWhere } from '../tools/records';
@@ -32,14 +32,12 @@ export const capToolOutput = (output: string, offload?: ToolOutputStore, callId?
 };
 
 // model: the model that answered, when one did; its provider's cache lifetime decides when old results may be cleared.
-// view: whether the turns already showed the owner's health readings, and whether the turn has read outside content. A step
-// whose own context (system prompt, conversation) holds a reading says so in healthInContext; it checks only when it would
-// offer a provider-hosted search, which it leaves out once either shows a reading, or when the turn is tainted.
+// view: whether the turn has read outside content.
 export type ToolLoopStep = (
   tools: readonly LLMTool[] | undefined,
   turns: readonly LLMToolTurn[],
-  view: Readonly<{ healthShown: boolean; tainted: boolean }>,
-) => Promise<Readonly<{ text: string; tool_calls?: readonly LLMToolCall[]; output_items?: readonly Record<string, unknown>[]; model?: ModelName; healthInContext?: boolean }>>;
+  view: Readonly<{ tainted: boolean }>,
+) => Promise<Readonly<{ text: string; tool_calls?: readonly LLMToolCall[]; output_items?: readonly Record<string, unknown>[]; model?: ModelName }>>;
 
 // taint is the turn's once this result landed: external when this result, an earlier one, or the turn's own context was.
 // parallel_batches is 1 on the first call of a dispatch batch and 0 on the calls that ran beside it, so summing it over a
@@ -142,7 +140,7 @@ export async function runToolLoop(input: Readonly<{
   ctx: ToolDispatcherContext;
   maxSteps: number;
   offload?: ToolOutputStore;
-  // ONE_LOOP: a handler that throws shows the model what it threw (tools/dispatcher.ts showHandlerErrors).
+  // A handler that throws shows the model what it threw (tools/dispatcher.ts showHandlerErrors).
   showHandlerErrors?: boolean;
   onTool?: (event: ToolLoopEvent) => void;
   // Fired with a call's tool name just before it runs (not for a refused repeat or a withheld tool).
@@ -203,9 +201,6 @@ export async function runToolLoop(input: Readonly<{
   keepMenuToClose?: boolean;
   // Told how many calls a closing round made that were not run, with the menu kept.
   onCloseCalls?: (calls: number) => void;
-  // A run no owner message started: once a round's request showed outside content, its calls that carry text out of the
-  // owner's accounts are refused for the rest of the run (health-fence.ts OUTSIDE_EGRESS_ERROR).
-  outsideEgressFence?: boolean;
 }>): Promise<string> {
   const loader = input.loader && !input.remote ? input.loader(toolDefinitions(input.handlers)) : undefined;
   const tools = input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers);
@@ -306,13 +301,12 @@ export async function runToolLoop(input: Readonly<{
     return lifetime !== undefined && now - at >= lifetime;
   });
   let browsingWithheld = false;
-  // Set once a request has shown the model the owner's health readings, and the fence once it has also read outside content;
-  // both hold to the turn's end. The loop records the first on its context, so a child it spawns starts with it: the child's
-  // task was written after the readings.
-  let healthShown = input.ctx.healthShown === true;
-  let healthFenced = false;
   let outsideFenced = false;
-  const healthTurns = new Map<LLMToolTurn, Promise<boolean>>();
+  // The outside-egress fence: once it holds, calls that carry text out of the owner's accounts are refused for the rest of the
+  // run (outside-fence.ts OUTSIDE_EGRESS_ERROR). It holds only once the model has flagged stranger content in this run as
+  // malicious (flaggedMalicious, owner ruling of 1 Dec): no run is fenced for where its words came from. A task worker's remote
+  // loop is never fenced here: its reach is its profile's, decided when its job started.
+  const flaggedMalicious = input.remote ? undefined : (input.ctx as { flaggedMalicious?: () => boolean }).flaggedMalicious;
   let exit: LoopExit = 'completed';
   let replyFenced = false;
   // Taint the turn started with came from somewhere this loop did not see.
@@ -350,12 +344,8 @@ export async function runToolLoop(input: Readonly<{
     if (newest && !newest.output.endsWith(TIME_UP_NOTE) && !newest.output.endsWith(BUDGET_UP_NOTE)) turns[turns.length - 1] = { ...newest, output: newest.output + CLOSE_NOTE };
     let response: Awaited<ReturnType<ToolLoopStep>>;
     const shown = shownTurns();
-    for (const turn of healthShown ? [] : shown) {
-      if (!healthTurns.has(turn)) healthTurns.set(turn, ownerHealthTurn(turn, input.ctx));
-      if (await healthTurns.get(turn)) { healthShown = true; input.ctx.healthShown = true; break; }
-    }
     try {
-      response = await withCallDeadline(runScope, deadline, () => input.step(offer || closeOnMenu ? roundTools : undefined, shown, { healthShown, tainted }));
+      response = await withCallDeadline(runScope, deadline, () => input.step(offer || closeOnMenu ? roundTools : undefined, shown, { tainted }));
     } catch (error) {
       // A model step that fails once the turn's time is gone ends the turn plainly; a closed or stopped run never does.
       if (error instanceof ClosedRunError || runScope?.signal?.aborted || Date.now() < deadline) throw error;
@@ -382,11 +372,8 @@ export async function runToolLoop(input: Readonly<{
       if (fenced) return close(exit, unchosenEnd(input.fencedReply ?? '', exhausted), input.fencedReply ?? '');
       return close(exit, unchosenEnd(words, exhausted), guardArtifactLinks(words, receiptUrls));
     }
-    // This round's calls were written from the request just answered, so they are fenced when it showed both.
-    if (response.healthInContext === true) { healthShown = true; input.ctx.healthShown = true; }
-    const onOutside = actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown });
-    healthFenced ||= healthShown && onOutside;
-    outsideFenced ||= input.outsideEgressFence === true && onOutside;
+    // This round's calls were written from the request just answered, so they are fenced once the model has flagged the run.
+    outsideFenced ||= flaggedMalicious?.() === true;
     let firstCall = true;
     roundStarts.push(turns.length);
     // The model's calls as it made them, which its history replays, and the calls the loop runs for them.
@@ -400,7 +387,6 @@ export async function runToolLoop(input: Readonly<{
     // A task worker's calls run on the brain over RPC; every other loop runs its handlers here.
     const run = (index: number) => {
       const { call, answer } = routed[index]!;
-      if (healthFenced && (fencedCall(call) || fencedCall(calls[index]!))) return Promise.resolve(refusal(HEALTH_FENCE_ERROR, 'forbidden', 'health_fence'));
       if (outsideFenced && (carriesOut(call) || carriesOut(calls[index]!))) return Promise.resolve(refusal(OUTSIDE_EGRESS_ERROR, 'forbidden', 'outside_egress_fence'));
       return answer ? Promise.resolve(answer) : input.remote ? input.remote.dispatch(call) : dispatchLoopTool(call, { ...input, toolDeadline: deadline - FINAL_ANSWER_RESERVE_MS });
     };

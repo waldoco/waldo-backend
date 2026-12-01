@@ -20,7 +20,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
   const gateway: LLMGatewayAdapter = { async complete(request) {
     const sent = JSON.stringify(request.request);
     const reply = (data: object) => ({ ok: true as const, data: { model: request.request.model, text: '', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0, ...data } });
-    if (!sent.includes(OUTSIDE_REMINDER)) return reply({ text: 'SKIP' });
+    // Only the reminder's check-back run is scripted; the loop run its card wakes afterwards is not this test's.
+    if (!sent.includes(OUTSIDE_REMINDER) || sent.includes('This run:')) return reply({ text: 'SKIP' });
     fixture.requests.push(sent);
     fixture.round += 1;
     // read_thread fails here (no Google account): a call that failed stands behind no step, though its arguments name the thread.

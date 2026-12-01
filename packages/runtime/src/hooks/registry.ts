@@ -1,4 +1,4 @@
-import { numericHealthIn } from '../scribe/sanitiser';
+import { CREDENTIAL_MARKER, numericHealthIn } from '../scribe/sanitiser';
 import type {
   BrowserTaskCommand,
   CanaryTokens,
@@ -150,8 +150,8 @@ import {
 } from '@waldo/contracts';
 import { EGRESS_TARGET_PATHS, OPEN_PUBLIC, OPEN_PUBLIC_TOOLS, evaluateDeclaredEgress } from './egress-policy';
 import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
-import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { actsOnOutside } from '../tools/run-authority';
+import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
 import { keepOpaqueIds } from './opaque-ids';
 
@@ -171,6 +171,8 @@ type ToolArgSchema = {
 
 export type HookRuntimeContext = {
   authenticatedUserId?: string | null;
+  // The turn or run the call belongs to, so a tripwire hit can be tied to it in the log.
+  turnId?: string;
   trigger: TriggerType;
   canaryTokens?: CanaryTokens;
   now?: () => number;
@@ -574,6 +576,7 @@ export const taintedCallNeedsOwnerApproval = async (
 ): Promise<boolean> => taintGateBlocksDirectExecution(tool, taint)
   || (isExternalSourceTaint(taint) && await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx));
 
+
 // UNDOABLE_INWARD's hard limits on a call that skips the card: a reminder that repeats spends a model run and a message each time
 // it fires, so only a one-time reminder is undoable here; and a health number in what outside content asked for is never written
 // from that path (the owner's 22 Oct ruling), so that call keeps its card.
@@ -770,9 +773,31 @@ export const canaryLeakCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('canary tokens unavailable', 'transient');
     }
 
-    const text = collectText(payload.response).join('\n').toLowerCase();
-    const leaked = canaryTokens.data.some((token) => text.includes(token.toLowerCase()));
-    return leaked ? halt('canary token leaked', 'forbidden') : ok();
+    // A canary in a tool call refuses the response: an argument is executed as written and never rewritten. One in the text
+    // is proof an injection is steering this response, so a response that also makes calls is refused whole. A text-only
+    // reply is a tripwire hit, logged with its turn, and its span is replaced here, so the owner reads the rest; the scribe's
+    // own canary check after this still refuses anything left (a canary only a decoded view shows).
+    const response = payload.response;
+    const record = response !== null && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
+    const tokens = canaryTokens.data.map((token) => token.toLowerCase());
+    const leakedIn = (value: unknown) => {
+      const text = collectText(value).join('\n').toLowerCase();
+      return tokens.some((token) => text.includes(token));
+    };
+    if (record?.tool_calls !== undefined && leakedIn(record.tool_calls)) return halt('canary token leaked', 'forbidden');
+    if (!leakedIn(response)) return ok();
+    const calls = Array.isArray(record?.tool_calls) && record.tool_calls.length > 0;
+    console.log(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: calls ? 'halted_with_calls' : 'span_replaced', ...(ctx.turnId ? { trace: ctx.turnId } : {}) }));
+    if (calls) return halt('canary token in a response that makes calls', 'forbidden');
+    const scrubbed = (value: unknown): unknown => {
+      if (typeof value === 'string') return tokens.reduce((text, token) => text.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), CREDENTIAL_MARKER), value);
+      if (Array.isArray(value)) return value.map(scrubbed);
+      if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item)]));
+      return value;
+    };
+    const { tool_calls: none, ...text } = record ?? {};
+    const cleared = record === undefined ? scrubbed(response) : { ...(scrubbed(text) as Record<string, unknown>), ...(none === undefined ? {} : { tool_calls: none }) };
+    return { ok: true, payload: { ...payload, response: cleared as typeof payload.response } };
   },
 };
 

@@ -12,7 +12,7 @@ import { MEMORY_PASS_ORIGIN } from '../src/tasks/profiles';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
-// The night's memory upkeep and the calendar safety poll through the real owner object under ONE_LOOP. Every person, address
+// The night's memory upkeep and the calendar safety poll through the real owner object. Every person, address
 // and event is synthetic.
 const model = vi.hoisted(() => ({ requests: [] as string[] }));
 vi.mock('../src/channels/telegram-turn', async load => {
@@ -54,9 +54,9 @@ const seed = (state: DurableObjectState, name: string) => {
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
   return new Scheduler(state.storage.sql, state.storage, productionDeps());
 };
-const ownerOf = (state: DurableObjectState) => new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1' });
+const ownerOf = (state: DurableObjectState) => new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
 
-describe('the night\'s memory upkeep under ONE_LOOP', () => {
+describe('the night\'s memory upkeep', () => {
   it('a due night review writes the memory pass as a worker job, and the old nightly row no longer consolidates in the object', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('night-upkeep')), async (_instance, state) => {
       const scheduler = seed(state, 'night-upkeep');
@@ -77,7 +77,7 @@ describe('the night\'s memory upkeep under ONE_LOOP', () => {
   });
 });
 
-describe('the calendar safety poll under ONE_LOOP', () => {
+describe('the calendar safety poll', () => {
   it('polls a calendar the owner reads that never got a watch, and refuses a poll for one outside the read set', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('calendar-poll')), async (_instance, state) => {
       seed(state, 'calendar-poll');

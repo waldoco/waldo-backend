@@ -53,13 +53,13 @@ it('a failed remember call is disclosed by its tool result and failed receipt, n
   expect(saved.map(row => row.modelPayload + row.appPayload).join('\n')).not.toContain('nothing was stored');
 });
 
-it('host-disabled memory writes remove remember even if the model attempts to call it', async () => {
+it('host-disabled memory writes refuse remember, which every run is shown, when the model calls it', async () => {
   const { run, writes } = setup({ memoryWrites: false });
   calls.outputs.push(tool('remember', { kind: 'routine', text: 'Gym in mornings', evidence_quote: 'gym to mornings' }), []);
   const reply = await run('I moved gym to mornings');
   expect(calls.order).toEqual(['reply', 'reply']);
   expect(writes).toEqual([]);
-  expect(JSON.parse(calls.replyInputs[0]!).tools.some((t: { name: string }) => t.name === 'remember')).toBe(false);
+  expect(JSON.parse(calls.replyInputs[0]!).tools.some((t: { name: string }) => t.name === 'remember')).toBe(true);
   expect(reply).not.toContain('memory stored (accepted)');
   expect(calls.replyInputs[0]).not.toContain('nothing was stored');
 });
@@ -83,8 +83,8 @@ it('a throwing remember tool yields a failed receipt, not the removed partial-wr
   expect(calls.order).toEqual(['reply', 'remember', 'reply']);
   expect(writes).toEqual([]);
   const output = JSON.parse(JSON.parse(calls.replyInputs[1]!).input.find((item: { type: string }) => item.type === 'function_call_output').output);
-  expect(output).toEqual({ ok: false, error: TOOL_ERRORS.handler_failed.cause, error_code: 'handler_failed', fix: TOOL_ERRORS.handler_failed.fix, retryable: false, code: 'transient', reason: 'handler_failed' });
-  expect(calls.replyInputs[1]).not.toContain('memory storage unavailable');
+  // The model sees what the handler threw, after the generic cause, so it can tell the owner what failed.
+  expect(output).toEqual({ ok: false, error: `${TOOL_ERRORS.handler_failed.cause.replace(/\.$/, '')}: memory storage unavailable`, error_code: 'handler_failed', fix: TOOL_ERRORS.handler_failed.fix, retryable: false, code: 'transient', reason: 'handler_failed' });
   for (const input of calls.replyInputs) expect(input).not.toContain('only partly stored');
 });
 

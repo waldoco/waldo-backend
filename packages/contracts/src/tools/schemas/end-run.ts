@@ -9,12 +9,13 @@ import { z } from 'zod';
 export const RUN_END_OUTCOMES = ['send', 'ask_owner', 'nothing_to_send', 'follow_up'] as const;
 export const runEndOutcomeSchema = z.enum(RUN_END_OUTCOMES);
 export type RunEndOutcome = z.infer<typeof runEndOutcomeSchema>;
-export const END_RUN_REASON_MAX_CHARS = 200;
+// Room for any reason or note a run writes; a reason over the cap costs the run a model round to retry.
+export const END_RUN_REASON_MAX_CHARS = 2_000;
 export const END_RUN_MESSAGE_MAX_CHARS = 8_000;
 export const END_RUN_TIMERS_MAX = 10;
 
 const localTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
-const note = z.string().trim().min(1).max(500);
+const note = z.string().trim().min(1).max(END_RUN_REASON_MAX_CHARS);
 export const runTimerSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('add'), at: localTime, note }),
   z.strictObject({ op: z.literal('move'), id: z.string().min(1).max(200), at: localTime }),

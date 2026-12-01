@@ -33,13 +33,17 @@ it.each(['missing-name', 'foreign-name', 'missing-subject', 'unlinked', 'invalid
     const retainedFinal = [{ id: 'retained-final', status: 'pending', payload: { chat_id: 7, text: 'synthetic retained reply' } }];
     await state.storage.put({ telegram_owner_inbox_v1: retainedInbox, telegram_final_outbox_v1: retainedFinal });
     const before = state.storage.sql.exec('SELECT * FROM schedule').toArray();
-    const fetcher = vi.fn(async () => { throw new Error('unexpected provider request'); });
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => { throw new Error('unexpected provider request'); });
     vi.stubGlobal('fetch', fetcher);
     try {
       // Missing model/bot configuration deliberately proves the alarm does not construct setup.
       const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: undefined, TELEGRAM_BOT_TOKEN: undefined });
       await owner.alarm();
-      expect(fetcher).not.toHaveBeenCalled();
+      // An alarm reports one throttled heartbeat for its stored name. An object with no stored name, or one that is not its own,
+      // sends nothing: that call would keep another owner's heartbeat fresh.
+      const asked = fetcher.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
+      if (mode === 'foreign-name' || mode === 'missing-name') expect(fetcher).not.toHaveBeenCalled();
+      else expect(asked).toEqual(['https://directory.invalid/rest/v1/rpc/owner_heartbeat']);
       expect(state.storage.sql.exec('SELECT * FROM schedule').toArray()).toEqual(before);
       expect(await state.storage.get('retained_fixture')).toBe('keep');
       expect(await state.storage.get('telegram_owner_inbox_v1')).toEqual(retainedInbox);

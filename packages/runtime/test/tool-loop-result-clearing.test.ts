@@ -6,6 +6,7 @@ import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { readToolOutputHandler } from '../src/tools/read-tool-output';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // A long turn resends every earlier result each round. Old results are cleared first, before anything else gives way:
 // the newest round always reaches the model whole, the calls stay visible, what was cleared stays cleared, and a cleared
@@ -14,7 +15,7 @@ import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const ctx = () => ({
-  authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null,
+  authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, runTools: OWNER_CHAT_RUN,
   sanitise: adapters.safety.sanitise, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 0 }),
 });
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => (TOOL_PERMISSIONS[trigger] as readonly ToolName[]).includes(name));
@@ -100,7 +101,9 @@ it('a cleared browse result is read back in one call through the stored handle i
   const sent: (readonly LLMToolTurn[])[] = [];
   let step = 0, handle = '';
   await runToolLoop({
-    handlers: [bigBrowse, readToolOutputHandler(store)] as never, ctx: { ...ctx(), egressAllowlist: ['example.com'] }, maxSteps: 30, offload: store,
+    // Every page after the first is opened after outside content, so the owner gives the links word for word.
+    handlers: [bigBrowse, readToolOutputHandler(store)] as never, maxSteps: 30, offload: store,
+    ctx: { ...ctx(), egressAllowlist: ['example.com'], ownerMessage: { messageRef: 'm1', receivedAt: 0, words: Array.from({ length: 24 }, (_value, index) => `https://example.com/p${index + 1}`).join(' ') } },
     step: async (_tools, turns) => {
       sent.push(turns.map((turn) => ({ ...turn })));
       step += 1;
@@ -226,7 +229,8 @@ it('a cleared read that can repeat dispatches again when called again', async ()
 
 it('with context caps, results past the clear-at size are cleared down to the latest three in one step, then held until the next', async () => {
   const sent: (readonly LLMToolTurn[])[] = [];
-  const rounds = 24;
+  // Enough long reads to pass the clear-at size about twice.
+  const rounds = Math.ceil(2.5 * CONTEXT_BUDGET.clearAtChars / TOOL_OUTPUT_LIMIT);
   let step = 0;
   await runToolLoop({
     handlers: [bigRead] as never, ctx: ctx(), maxSteps: rounds + 1, clearToLatest: { atChars: CONTEXT_BUDGET.clearAtChars, keep: CONTEXT_BUDGET.keepLatest },

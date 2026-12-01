@@ -23,7 +23,7 @@ const PART = { type: 'chart_series', title: QUERY.title, unit: 'ms', series: [{ 
 const dataOf = (result: ToolResult<unknown>): unknown => (result.ok ? result.data : result);
 
 describe('show_health_chart', () => {
-  const ownerTurn = { trigger: 'user_message', ownerInitiated: true, turnId: 'turn-1', healthShown: true } as ToolDispatcherContext;
+  const ownerTurn = { trigger: 'user_message', ownerInitiated: true, turnId: 'turn-1' } as unknown as ToolDispatcherContext;
   it('keeps the query for the reply, never the readings, and reads only to know there is something to draw', async () => {
     const asked: GetHealthArgs[] = [];
     const book = turnChartBook(), tool = showHealthChartHandler(book, async args => { asked.push(args); return available(); });
@@ -32,12 +32,12 @@ describe('show_health_chart', () => {
     const kept = book.take('turn-1');
     expect(kept).toEqual([STORED]);
     for (const night of NIGHTS) expect(JSON.stringify(kept)).not.toContain(String(night.value));
-    expect(TOOL_RECORDS.show_health_chart).toMatchObject({ claim: null, ownerTurnOnly: true });
+    expect(TOOL_RECORDS.show_health_chart).toMatchObject({ claim: null });
   });
 
   it('shares show_chart\'s limit per reply, and runs only in the owner\'s own chat turn', async () => {
     const book = turnChartBook(), tool = showHealthChartHandler(book, async () => available());
-    await showChartHandler(book).handle({ title: 'Runs', unit: 'km', alt_text: 'Runs.', series: [{ label: 'Run', points: [{ t: 1, v: 5 }] }] }, { ...ownerTurn, healthShown: false } as ToolDispatcherContext);
+    await showChartHandler(book).handle({ title: 'Runs', unit: 'km', alt_text: 'Runs.', series: [{ label: 'Run', points: [{ t: 1, v: 5 }] }] }, ownerTurn);
     expect(dataOf(await tool.handle(QUERY, ownerTurn))).toEqual({ shown: true, charts_left: 0 });
     expect(dataOf(await tool.handle(QUERY, ownerTurn))).toEqual({ shown: false, reason: 'limit_reached' });
     for (const ctx of [{ ...ownerTurn, ownerInitiated: false }, { ...ownerTurn, trigger: 'patrol' }, { ...ownerTurn, turnId: undefined }]) expect(dataOf(await tool.handle(QUERY, ctx as ToolDispatcherContext))).toEqual({ shown: false, reason: 'not_owner_turn' });

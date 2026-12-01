@@ -35,6 +35,11 @@ describe('deep read args', () => {
     const aggregate = { view: 'aggregate', metric: 'steps_window', from: '2020-01-01', to: '2026-11-29', grain: 'week', stats: ['mean', 'trend'] };
     const daily = { view: 'daily', from: '2026-01-01', to: '2026-11-29', signals: ['sleep_duration'] };
     expect(queryHealthArgsSchema.safeParse(aggregate).success).toBe(true);
+    // form reads one day, and takes nothing else.
+    expect(queryHealthArgsSchema.safeParse({ view: 'form', from: '2026-11-29', to: '2026-11-29' }).success).toBe(true);
+    expect(queryHealthArgsSchema.safeParse({ view: 'form', from: '2026-11-28', to: '2026-11-29' }).success).toBe(false);
+    expect(queryHealthArgsSchema.safeParse({ view: 'form', from: '2026-11-29', to: '2026-11-29', metric: 'sleep_duration' }).success).toBe(false);
+    expect(queryHealthArgsSchema.safeParse({ view: 'form', from: '2026-11-29', to: '2026-11-29', signals: ['spo2'] }).success).toBe(false);
     expect(queryHealthArgsSchema.safeParse({ ...aggregate, metric: 'overnight_hrv', method: 'rmssd', grain: 'dow', compare_metric: 'resting_heart_rate', lag_days: 1 }).success).toBe(true);
     expect(queryHealthArgsSchema.safeParse(daily).success).toBe(true);
     for (const bad of [

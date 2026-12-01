@@ -16,6 +16,7 @@ import { BROWSER_TOOLS, FINISH_TASK, HEALTH_INTAKE_READER, jobTools, unreplayabl
 import { type ProviderOutcome, type TaskClaim, type TaskOutcome, type TaskSpend } from './worker-loop';
 import type { NudgeCode } from './watchdog';
 import { LOOP_TRACE_PREFIX } from './one-loop';
+import { TASK_STEP_RUN } from '../tools/run-authority';
 
 // The brain's side of the job protocol. Workers call in through four methods (claim, tool, checkpoint, report); each one
 // checks the attempt's ticket against the job book first, so a fenced attempt can neither read nor write. The jobs lane,
@@ -228,7 +229,7 @@ export const taskHost = (deps: TaskHostDeps) => {
     } else {
       const handlers = await profileHandlers(row, outputs);
       const ctx: ToolDispatcherContext = {
-        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: [...canaries], sourceTaint: null, toolArgSourceTaint: 'external',
+        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: [...canaries], sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN,
         hasApproval: () => false, runScope: scope, turnId: traceOf(ticket), toolCallId: call.call_id,
         session: buildSessionState({ trigger: 'user_message', canary_tokens: [...canaries], started_at: started }),
       };
@@ -307,7 +308,7 @@ export const taskHost = (deps: TaskHostDeps) => {
       const digest = await argumentDigest(JSON.parse(asked.call.arguments || '{}')) ?? '';
       const canaries = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
       const ctx: ToolDispatcherContext = {
-        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', hasApproval: () => false,
+        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', hasApproval: () => false, runTools: TASK_STEP_RUN,
         approvedTaintedAction: { tool: asked.call.name as ToolName, args_digest: digest },
         runScope: scope, turnId: traceOf(ticket), toolCallId: asked.call.call_id, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: deps.now() }),
       };

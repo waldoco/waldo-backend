@@ -222,99 +222,29 @@ describe('the owner object backfills from one read of the stored days', () => {
 });
 
 describe('Weight follows the day', () => {
-  it('turns a meeting added to today into one recompute, a Weight band change, one evaluation and at most one approval card', async () => {
+  it('turns a meeting added to today into one recompute and a Weight band change', async () => {
     await withOwner(async o => {
       await morning(o);
       const weightBefore = (world.rows.get(TODAY)!.weight as Record<string, unknown>).zone;
       offsiteAdded();
       await o.facts();
-      expect(calendarLogs()).toEqual([{ ok: true, code: 'asked' }]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toEqual({ due_at: Date.now() + HEALTH_RECOMPUTE_WINDOW_MS });
       // A second change inside the window is the same recompute.
       vi.setSystemTime(Date.now() + 20_000);
       world.changed = [{ ...OFFSITE, end: '2026-10-21T19:30:00+05:30', status: 'confirmed', created: new Date(NOW - 86_400_000).toISOString() }];
       await o.facts();
-      expect(calendarLogs()).toEqual([{ ok: true, code: 'asked' }, { ok: true, code: 'asked' }]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toEqual({ due_at: NOW + 10 * 60_000 + HEALTH_RECOMPUTE_WINDOW_MS });
       vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
       await o.pass();
-      expect(entry(o.state, HEALTH_TRIGGER_ID)).not.toBeNull();
-      await o.pass();
       expect((world.rows.get(TODAY)!.weight as Record<string, unknown>).zone).not.toBe(weightBefore);
       // The trace: one recompute (one read of the readings and one of the vitals, one fresh read of today's busy minutes beside it), Weight the
-      // only pillar that moved, then one evaluation of that change.
+      // only pillar that moved.
       const count = (step: string) => world.trace.filter(seen => seen === step).length;
-      expect([count('series_read'), count('vitals_read'), count('free_busy'), count('health_evaluation')]).toEqual([1, 1, 1, 1]);
+      expect([count('series_read'), count('vitals_read'), count('free_busy')]).toEqual([1, 1, 1]);
       expect(world.trace.filter(step => step.startsWith('context_write'))).toEqual([`context_write:${addDays(TODAY, -1)}:none`, `context_write:${TODAY}:weight`]);
-      expect(world.trace.indexOf(`context_write:${TODAY}:weight`)).toBeLessThan(world.trace.indexOf('health_evaluation'));
-      expect(runs(o.state)).toEqual([{ mode: 'live', outcome: 'proposed' }]);
-      expect(cards(o.state)).toHaveLength(1);
-      const sent = JSON.stringify(world.requests.find(r => r.request.response_format?.name === 'health_proposal')!.request);
-      expect(sent).toContain('Partner offsite');
-      for (const leak of LEAKS) for (const [where, text] of [['the model request', sent], ['tables and storage', dump(o.state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
+      for (const leak of LEAKS) for (const [where, text] of [['tables and storage', dump(o.state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
     });
   });
-
-  // Two evaluations on one day: the offsite added at 10:10 gives the first card, its cancellation at 10:40 moves Weight
-  // back, and the second evaluation runs at the hourly floor's re-check (the delivery gate no longer holds a card for a
-  // cooldown). The model takes five seconds, so each card is booked after its run started. `second` is what the model answers the second time.
-  const twoEvaluations = async (o: { state: DurableObjectState; facts(): Promise<void>; pass(): Promise<void>; upload(): Promise<void> }, second: string) => {
-    const REVIEW: CalendarItem = { id: 'gcal-review-2', title: 'Quarterly board review', start: '2026-10-21T16:00:00+05:30', end: '2026-10-21T16:30:00+05:30', all_day: false, attendees: 6, etag: 'r2' };
-    await morning(o);
-    offsiteAdded();
-    world.events = [OFFSITE, REVIEW];
-    await o.facts();
-    vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
-    await o.pass();
-    const firstRun = Date.now();
-    await o.pass();
-    expect(cards(o.state)).toHaveLength(1);
-    // Google returns the cancellation without times.
-    vi.setSystemTime(NOW + 40 * 60_000);
-    world.events = [REVIEW];
-    world.busy = world.busy.filter(b => b.start !== block(TODAY, 13, 6).start);
-    world.changed = [{ id: OFFSITE.id, title: '(no title)', start: '', end: '', all_day: true, status: 'cancelled', created: '' }];
-    world.decision = second;
-    await o.facts();
-    expect(calendarLogs().at(-1)).toEqual({ ok: true, code: 'asked' });
-    vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
-    await o.pass();
-    expect(world.trace.filter(step => step.startsWith(`context_write:${TODAY}`)).at(-1)).toBe(`context_write:${TODAY}:weight`);
-    expect(entry(o.state, HEALTH_TRIGGER_ID)).toEqual({ due_at: firstRun + 60 * 60_000 });
-    // No gate cooldown holds the second card: the second evaluation runs at the hourly floor's re-check.
-    vi.setSystemTime(firstRun + 60 * 60_000);
-    await o.pass();
-    return world.requests.filter(r => r.request.response_format?.name === 'health_proposal').map(r => JSON.stringify(r.request));
-  };
-  const sameDay = (run: () => Promise<void>) => async () => {
-    // Today still holds an hour of meetings before the offsite: half an hour at 10:00 and the review.
-    world.busy[0] = block(TODAY, 10, 0.5);
-    world.busy.push(block(TODAY, 16, 0.5));
-    world.latencyMs = 5_000;
-    await run();
-  };
-
-  it('puts up a second card the same day at the next re-check, showing the model the first and that it is still waiting', sameDay(async () => {
-    await withOwner(async o => {
-      const evaluations = await twoEvaluations(o, JSON.stringify({ kind: 'propose', action: 'create', item: null, start: '2026-10-21T15:00', end: '2026-10-21T15:30', title: 'Buffer', notify_guests: null, reason: 'The afternoon opened up; a short buffer before the review keeps it steady.' }));
-      expect(runs(o.state)).toEqual([{ mode: 'live', outcome: 'proposed' }, { mode: 'live', outcome: 'proposed' }]);
-      expect(cards(o.state)).toHaveLength(2);
-      expect(evaluations).toHaveLength(2);
-      expect(evaluations[0]).toContain('Nothing proposed earlier on 2026-10-21.');
-      expect(evaluations[1]).toContain('Earlier on 2026-10-21 you proposed:');
-      expect(evaluations[1]).toContain('\\"title\\":\\"Focus block\\",\\"start\\":\\"2026-10-21T11:30\\",\\"end\\":\\"2026-10-21T12:30\\",\\"answer\\":\\"waiting for the owner\\"');
-      for (const leak of LEAKS) for (const [where, text] of [['the model requests', evaluations.join('\n')], ['tables and storage', dump(o.state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
-    });
-  }));
-
-  it('puts no second card up for the same change the owner is still deciding on, whatever the model says this time', sameDay(async () => {
-    await withOwner(async o => {
-      const again = JSON.stringify({ ...JSON.parse(world.decision), reason: 'Still a heavy afternoon; an hour clear before it keeps the day steady.' });
-      expect(await twoEvaluations(o, again)).toHaveLength(2);
-      expect(runs(o.state)).toEqual([{ mode: 'live', outcome: 'proposed' }, { mode: 'live', outcome: 'duplicate' }]);
-      expect(cards(o.state)).toHaveLength(1);
-    });
-  }));
 
   it('asks nothing when the owner has not shared health, or withdrew it: no recompute and no read of their readings', async () => {
     await withOwner(async o => {
@@ -322,12 +252,10 @@ describe('Weight follows the day', () => {
       world.scoresAccess = false;
       offsiteAdded();
       await o.facts();
-      expect(calendarLogs()).toEqual([{ ok: true, code: 'no_row' }]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toBeNull();
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
       await o.pass();
       expect(world.trace.filter(step => step === 'series_read' || step === 'vitals_read' || step === 'free_busy' || step.startsWith('context_write'))).toEqual([]);
-      expect(world.requests.filter(r => r.request.response_format?.name === 'health_proposal')).toEqual([]);
     });
   });
 
@@ -336,7 +264,6 @@ describe('Weight follows the day', () => {
       await o.facts();
       offsiteAdded();
       await o.facts();
-      expect(calendarLogs()).toEqual([{ ok: true, code: 'no_row' }]);
       expect(entry(o.state, HEALTH_RECOMPUTE_ID)).toBeNull();
       expect(world.rows.size).toBe(0);
     });
@@ -351,7 +278,6 @@ describe('Weight follows the day', () => {
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
       await o.pass();
       expect(world.trace.filter(step => step.startsWith('context_write'))).toEqual([]);
-      expect(entry(o.state, HEALTH_TRIGGER_ID)).toBeNull();
     });
   });
 
@@ -386,21 +312,18 @@ describe('Weight follows the day', () => {
     expect((await desk.decide(id, 'a', 'approve-block', { surface: 'app' })).toast).toBe('Done');
     expect(world.created).toEqual([kind]);
     await o.facts();
-    expect(calendarLogs()).toEqual([{ ok: true, code: 'asked' }]);
     vi.setSystemTime(entry(o.state, HEALTH_RECOMPUTE_ID)!.due_at);
     await o.pass();
-    await o.pass();
     const writes = world.trace.filter(step => step.startsWith(`context_write:${TODAY}`));
-    const evaluations = world.trace.filter(step => step === 'health_evaluation').length;
     if (kind === 'rest') {
-      expect([writes, weight(), evaluations, entry(o.state, HEALTH_TRIGGER_ID)]).toEqual([[`context_write:${TODAY}:none`], before, 0, null]);
+      expect([writes, weight()]).toEqual([[`context_write:${TODAY}:none`], before]);
     } else {
-      expect([writes, evaluations]).toEqual([[`context_write:${TODAY}:weight`], 1]);
+      expect(writes).toEqual([`context_write:${TODAY}:weight`]);
       expect(weight()).not.toBe(before);
     }
     for (const leak of LEAKS) for (const [where, text] of [['tables and storage', dump(o.state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
   });
 
-  it('leaves Weight where it was for an approved rest block, so nothing is evaluated again', () => approvedBlock('rest'));
-  it('raises Weight for an approved deep-work block and evaluates that change once', () => approvedBlock('deep_work'));
+  it('leaves Weight where it was for an approved rest block', () => approvedBlock('rest'));
+  it('raises Weight for an approved deep-work block', () => approvedBlock('deep_work'));
 });

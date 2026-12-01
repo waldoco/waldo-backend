@@ -4,7 +4,9 @@ import {
   MODEL_CONTEXT_SPECS,
   deriveContextBudgetChars,
   modelContextSpecSchema,
+  usableContextTokens,
 } from './context-budget';
+import { MODEL_CONTEXT_MAX_CHARS } from '../memory/sanitise';
 import {
   ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL,
   ANTHROPIC_CLAUDE_OPUS_5_5_MODEL,
@@ -28,6 +30,21 @@ describe('MODEL_CONTEXT_SPECS', () => {
         parsed.context_window_tokens,
       );
     }
+  });
+});
+
+describe('usableContextTokens', () => {
+  it('is the window less the output reserve and the safety margin, per model', () => {
+    expect(usableContextTokens(WORKERS_AI_GEMMA_4_26B_MODEL)).toBe(131_072 - 8_192 - 8_192);
+    expect(usableContextTokens(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL)).toBe(1_000_000 - 128_000 - 16_384);
+    expect(usableContextTokens(OPENAI_GPT_6_1_TERRA_MODEL)).toBe(1_050_000 - 128_000 - 8_192);
+  });
+
+  it('bounds the model context wire ceiling by the largest window on the roster, not a fixed number', () => {
+    const largest = Math.max(...modelNameSchema.options.map(usableContextTokens));
+    expect(MODEL_CONTEXT_MAX_CHARS).toBe(largest * BUDGET_CHARS_PER_TOKEN);
+    expect(deriveContextBudgetChars(OPENAI_GPT_6_1_TERRA_MODEL, MODEL_CONTEXT_MAX_CHARS)).toBe(usableContextTokens(OPENAI_GPT_6_1_TERRA_MODEL) * BUDGET_CHARS_PER_TOKEN);
+    expect(deriveContextBudgetChars(WORKERS_AI_GEMMA_4_26B_MODEL, MODEL_CONTEXT_MAX_CHARS)).toBe(usableContextTokens(WORKERS_AI_GEMMA_4_26B_MODEL) * BUDGET_CHARS_PER_TOKEN);
   });
 });
 

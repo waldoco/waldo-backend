@@ -14,6 +14,7 @@ import {
 import { AnthropicMessagesAdapter } from './anthropic';
 import { validModelCredential } from './credential-shape';
 import { OpenAIResponsesAdapter, type OpenAIResponseMetadata } from './openai';
+import { withCallCeiling } from './call-ceiling';
 import { routedGateway, type CircuitBreaker, type LLMAttempt, type LLMGatewayAdapter } from './provider';
 import type { ContextBudget } from '../conversation/context-budget';
 
@@ -39,11 +40,10 @@ export type FloorPromise = Readonly<{ promise(turn: FloorTurn): string }>;
 export type OwnerModelAccess = Readonly<{ openaiApiKey: string; anthropicApiKey?: string; primary?: ModelProvider; floorReply?: boolean | FloorPromise; health?: CircuitBreaker; toolSearch?: boolean; toolLoader?: 'harness';
   // The owner's own medicine labels as they stored them, which a reply may repeat as said (delivery-gate/dosing-fence.ts).
   ownerSources?: () => Promise<readonly string[]>;
-  // WALDO_CONTEXT_CAPS: an owner turn clears its tool results down to the latest few once they pass a size.
-  contextCaps?: Pick<ContextBudget, 'clearAtChars' | 'keepLatest'>;
-  // WALDO_CALL_CEILINGS: each call is measured against its class's ceiling, and an owner turn clears earlier tool results
-  // once they would carry the call past the hard ceiling.
-  callCeilings?: Pick<ContextBudget, 'chatCeilingTokens' | 'jobCeilingTokens' | 'hardCeilingTokens'>;
+  // The deploy's context budget; absent, the default one (CONTEXT_BUDGET). Each call is measured against its ceiling, and an
+  // owner turn clears its tool results down to the latest few past a size, and every one but the newest round's once they
+  // would carry the call past the ceiling.
+  contextBudget?: Pick<ContextBudget, 'ceilingTokens' | 'clearAtChars' | 'keepLatest'>;
   // WALDO_THINKING_REPLAY: Claude's thinking is replayed through a turn's tool loop, which keeps one tool list to its close.
   thinkingReplay?: boolean;
   // WALDO_STRONG_ROLES: the runs that decide something or write memory run on the chat model, planning runs at
@@ -131,15 +131,16 @@ export const strongRoutePolicy = (strong: ModelName, fallback: ModelName | undef
   });
 };
 
-// One gateway for the owner path: each attempt goes to its step's provider. A provider whose key is not deployed fails
-// its step as auth_failed without a network call, so the route reaches the floor as fast as it did with one provider.
+// One gateway for the owner path: each attempt is held to its model's window, then goes to its step's provider. A provider
+// whose key is not deployed fails its step as auth_failed without a network call, so the route reaches the floor as fast
+// as it did with one provider.
 export const ownerModelGateway = (access: OwnerModelAccess, options: Readonly<{
   timeoutMs?: number;
   onOpenAIMetadata?: (metadata: OpenAIResponseMetadata) => void;
 }> = {}): LLMGatewayAdapter => {
   const timeout = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
-  return routedGateway({
+  return withCallCeiling(routedGateway({
     [OPENAI_PROVIDER]: new OpenAIResponsesAdapter({ apiKey: access.openaiApiKey, ...timeout, ...(options.onOpenAIMetadata ? { onResponseMetadata: options.onOpenAIMetadata } : {}) }),
     [ANTHROPIC_PROVIDER]: new AnthropicMessagesAdapter({ ...(access.anthropicApiKey === undefined ? {} : { apiKey: access.anthropicApiKey }), ...timeout, ...(access.thinkingReplay ? { replayThinking: true } : {}) }),
-  });
+  }));
 };
