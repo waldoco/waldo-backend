@@ -1,9 +1,7 @@
-// Under ONE_LOOP the model decides whether and when Waldo speaks; code keeps only these fences on a send Waldo starts. Each is a
+// The model decides whether and when Waldo speaks; code keeps only these fences on a send Waldo starts. Each is a
 // hard line, not a judgment: who may receive it (auth), what may leave after outside content (egress), the owner's own quiet
 // hours and opt-outs, the provider's rules (WhatsApp's 24-hour window) and a loop breaker against a runaway run. No daily cap,
 // no per-class cooldown. The first fence that holds is reported.
-export const ONE_LOOP_SWITCH = 'ONE_LOOP' as const;
-export const oneLoopOn = (env: Readonly<Record<string, unknown>>): boolean => env[ONE_LOOP_SWITCH] === '1';
 
 // The loop breaker is the loop's (its run lease counts runs per owner per hour and pages on a trip); delivery only reads it.
 export type LoopBreakerPort = Readonly<{ tripped(now: number): Readonly<{ until: number }> | null }>;

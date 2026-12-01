@@ -1,5 +1,4 @@
 import type { RunEffectScope } from '../channels/run-effect-scope';
-import { noteHealthRead } from '../memory/memory-file-fence';
 import { peelWhy, type TrailRead, type TrailStep } from './why-trail';
 import type { RunOrigin } from '@waldo/contracts';
 import {
@@ -53,6 +52,7 @@ import { sha256Hex, stableJson } from '../context-composer/canonical';
 import type { StoredPut, ToolOutputStore } from '../conversation/tool-output-store';
 import type { OpenFile } from '../channels/opened-files';
 import { TOOL_RECORDS } from './records';
+import { runToolRefusal, STRICTEST_RUN, type RunToolFacts } from './run-authority';
 import { READ_TOOL_TIMEOUT_MS } from '../llm/time-budget';
 
 export type RuntimeToolCall = {
@@ -97,6 +97,9 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   session: SessionState;
   // A host hold on one tool for now (the owner's spend ceiling): the call is refused before anything runs.
   heldTool?: (tool: ToolName) => ToolError | null;
+  // What this run is, for tools only some runs may use (run-authority runToolRefusal). Every entry point states it; a context
+  // without it is checked as the strictest run (STRICTEST_RUN), never as no check.
+  runTools?: RunToolFacts;
   // Set by the dispatcher for a call that has the turn's output store: keeps a long text whole behind the offload guard, so
   // the handler can show a part of it and read_tool_output pages the rest from the guarded text it returns. Null when the
   // guard refuses the text.
@@ -104,10 +107,9 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   // "Why this changed": the turn's successful reads, which the tool loop records while the trail is on, and the steps a
   // proposing call claimed (its `why`, taken off its arguments).
   turnReads?: TrailRead[];
-  // Set by the tool loop once a request has shown the model the owner's health readings (conversation/health-fence).
-  healthShown?: boolean;
-  // The numbers this run's health-plane reads returned, which no memory file write may carry (memory/memory-file-fence).
-  healthReadNumbers?: Set<string>;
+  // Set by a local tool loop, through the dispatch options: a call that is the turn's whole answer (a reaction standing in for the reply) closes the turn
+  // with this as its reply once its round's calls have run, without another model call.
+  closeTurn?: (reply: string) => void;
   claimedWhy?: unknown;
   whySteps?: readonly TrailStep[];
   // Where the owner asked: the surface and conversation of the owner's own turn, or of the turn whose card an approved replay
@@ -166,6 +168,7 @@ export type ToolDispatchErrorReason =
   | 'effect_receipt_unavailable'
   | 'handler_acl_drift'
   | 'acl_denied'
+  | 'run_refused'
   | 'held'
   | 'invalid_args'
   | 'approval_denied'
@@ -197,12 +200,14 @@ export type DispatchToolOptions<Ctx extends ToolDispatcherContext> = {
   extraHooks?: HookRegistry<Ctx>;
   maxResultJsonChars?: number;
   offload?: ToolOutputStore;
+  // Handed to the handler as ctx.closeTurn, leaving the caller's ctx (and what hooks write back to it) as it is.
+  closeTurn?: (reply: string) => void;
   trustedEffect?: Readonly<{
     prepare(input: Readonly<{ tool: ToolName; args: unknown }>): Promise<TrustedToolEffect>;
   }>;
   // When the turn's tool time ends (epoch ms). A read still running then is given up; absent, only the read limit applies.
   toolDeadline?: number;
-  // ONE_LOOP: a handler that throws shows the model what it threw (guarded and cut), not only the generic cause, so the
+  // A handler that throws shows the model what it threw (guarded and cut), not only the generic cause, so the
   // model can choose another way instead of telling the owner the tool failed.
   showHandlerErrors?: boolean;
 };
@@ -281,6 +286,9 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
       'acl_denied',
     );
   }
+
+  const refused = runToolRefusal(tool.data, ctx.runTools ?? STRICTEST_RUN);
+  if (refused) return failDispatch(call.id, tool.data, refused, 'forbidden', 'run_refused');
 
   const handler = options.handlers.find((candidate) => candidate.name === tool.data);
   if (handler === undefined) {
@@ -398,7 +406,7 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
       ctx.runScope?.admit();
       const store = options.offload;
       const limit = readLimitMs(tool.data, options.toolDeadline);
-      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, text, ctx, store) } : {}) }), limit);
+      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, tool.data, text, ctx, store) } : {}), ...(options.closeTurn ? { closeTurn: options.closeTurn } : {}) }), limit);
       if (settled === GIVEN_UP) return failDispatch(call.id, tool.data, readTimedOut(limit!), 'transient', 'timed_out');
       handlerResult = settled;
     }
@@ -435,7 +443,6 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
       'invalid_handler_result',
     ), settledTrustedEffect);
   }
-  if (parsedHandlerResult.ok) noteHealthRead(ctx, tool.data, parsedHandlerResult.data);
 
   // Bound before sanitise: the PostToolUse sanitiser denies oversized payloads outright, which
   // killed large legitimate reads before the offload store could shrink them. Offload the full
@@ -1028,7 +1035,7 @@ const offloadResult = (
     };
   }
   const text = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
-  const stored = store.put(text, { call_id: callId });
+  const stored = store.put(text, { call_id: callId, tool });
   // A cut store still shows the view: it is built from the whole result, so it keeps every item's flags, and next says
   // what read_tool_output cannot reach.
   const inline = view === undefined ? undefined : guardedView(view, ctx);
@@ -1045,11 +1052,11 @@ const offloadResult = (
   };
 };
 
-const keepGuarded = (callId: string, text: string, ctx: ToolDispatcherContext, store: ToolOutputStore): Readonly<{ stored: StoredPut; text: string }> | null => {
+const keepGuarded = (callId: string, tool: ToolName, text: string, ctx: ToolDispatcherContext, store: ToolOutputStore): Readonly<{ stored: StoredPut; text: string }> | null => {
   const guarded = guardForOffload({ payload: text, destination: 'internal_context', canary_tokens: ctx.session?.canary_tokens ?? [], source_taint: 'external' });
   if (!guarded.ok) return null;
   const kept = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
-  return { stored: store.put(kept, { call_id: callId }), text: kept };
+  return { stored: store.put(kept, { call_id: callId, tool }), text: kept };
 };
 
 // null when the stored form is refused by the offload guard: then no part of the error is shown.

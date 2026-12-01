@@ -5,12 +5,12 @@ import type {
 } from '@waldo/contracts';
 import { MODEL_CONTEXT_MAX_CHARS, ROSTER } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import { carriesSecretOrCanary, guardForOffload, sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, carriesSecretOrCanary, guardForOffload, sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
 
 const CANARIES = ['1111111111111111', '2222222222222222', '3333333333333333'] as const;
 
-// Default destination keeps the health denial. The owner-bound destinations (system prompt, internal
-// context, owner reply) allow the owner's own readings and are exercised with an explicit destination.
+// Default destination keeps the health denial. What the model reads and what the owner is told (internal context, owner
+// reply) carry readings at any taint, the system prompt only the owner's own; each is exercised with an explicit destination.
 function inspect(payload: SanitiseInput['payload'], destination: SanitiseDestination = 'send_message') {
   return sanitise({
     payload,
@@ -43,7 +43,7 @@ const VIEW: DerivedHealthDestinationView = {
   destination_eligibility: ['volatile_run'],
 };
 
-// Structured members stay denied at every taint and destination (correlation scan unchanged).
+// Structured members stay denied at every taint beyond the model's and the owner's destinations (correlation scan unchanged).
 const CATEGORICAL_AND_RAW_SERIES_HEALTH: SanitiseInput['payload'][] = [
   { motion: 'active' },
   { circadian: 'aligned' },
@@ -55,9 +55,8 @@ const CATEGORICAL_AND_RAW_SERIES_HEALTH: SanitiseInput['payload'][] = [
   { samples: [{ timestamp: '2026-07-11T00:00:00.000Z', value: 12_345, unit: 'steps' }] },
 ];
 
-// Free-text members: owner/model conversation at null taint may persist these at the
-// conversation destinations (owner decision 2026-09-28, direction A); external-tainted
-// payloads and every egress/storage destination still deny them.
+// Free-text members: what the model reads and what the owner is told may carry these at any taint
+// (owner ruling, 1 December 2026); every egress and storage destination still denies them.
 const CATEGORICAL_FREE_TEXT_HEALTH: string[] = [
   'sleep stage: awake',
   encodeURIComponent('motion: active'),
@@ -75,7 +74,7 @@ const CATEGORICAL_FREE_TEXT_HEALTH: string[] = [
   'motion=not_wearing',
 ];
 
-// The 14 raw/derived free-text forms: conversation at null taint, payloads when external.
+// The 14 raw/derived free-text forms, as the owner's words or as outside content.
 const HEALTH_FREE_TEXT_FORMS: string[] = [
   'HRV: 42 ms',
   'heart rate was 88 bpm',
@@ -113,11 +112,13 @@ const INCOMPLETE_DERIVED_HEALTH_VIEWS: SanitiseInput['payload'][] = [
 ];
 
 describe('Scribe sanitiser', () => {
-  it('denies a structured raw health measurement at egress and for external content, and allows it for the owner at model destinations', () => {
+  it('denies a structured raw health measurement at egress, and passes it whole to the model at any taint (owner ruling, 1 December 2026)', () => {
     const payload = { metric: 'hrv', measurement: 58, unit: 'ms' };
     expect(inspect(payload, 'send_message')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-    expect(inspectExternal(payload, 'internal_context')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-    expect(inspect(payload, 'internal_context')).toMatchObject({ ok: true, source_taint: null });
+    expect(inspectExternal(payload, 'send_message')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    expect(inspectExternal(payload, 'memory_block')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    expect(inspectExternal(payload, 'internal_context')).toEqual({ ok: true, payload, source_taint: 'external', redactions: [] });
+    expect(inspect(payload, 'internal_context')).toMatchObject({ ok: true, payload, source_taint: null });
   });
 
   it.each([
@@ -296,7 +297,7 @@ describe('Scribe sanitiser', () => {
 
   it('rejects only the actual session canaries across taints, destinations, keys and decoded views', () => {
     const benign = '19c8a1b2f3d4e5f6';
-    for (const destination of ['internal_context', 'send_message', 'system_prompt'] as const) {
+    for (const destination of ['send_message', 'system_prompt'] as const) {
       for (const taint of [null, 'external'] as const) {
         const check = (payload: SanitiseInput['payload']) => sanitise({ payload, destination, canary_tokens: [...CANARIES], source_taint: taint });
         expect(check(`mail id ${benign}`), `${destination}/${taint}`).not.toMatchObject({ reason: 'canary_leak' });
@@ -306,6 +307,25 @@ describe('Scribe sanitiser', () => {
     }
     expect(inspect(`mail body ${btoa(`value ${CANARIES[2]}`)}`)).toMatchObject({ ok: false, reason: 'canary_leak' });
     expect(inspect('tracking f00dfacef00dface')).not.toMatchObject({ reason: 'canary_leak' });
+  });
+
+  // Owner ruling, 1 December 2026: what the model reads and what the owner is told lose the canary span, not the whole text.
+  it('replaces only the actual session canaries in place where the model and the owner read, and refuses one only a decoded view shows', () => {
+    const benign = '19c8a1b2f3d4e5f6';
+    for (const destination of ['internal_context', 'owner_reply'] as const) {
+      for (const taint of [null, 'external'] as const) {
+        const check = (payload: SanitiseInput['payload']) => sanitise({ payload, destination, canary_tokens: [...CANARIES], source_taint: taint });
+        expect(check({ note: `mail id ${benign}` }), `${destination}/${taint}`).toEqual({ ok: true, payload: { note: `mail id ${benign}` }, source_taint: taint, redactions: [] });
+        expect(check({ note: `mail id ${benign} and ${CANARIES[0]!.toUpperCase()}` }), `${destination}/${taint}`).toEqual({
+          ok: true,
+          payload: { note: `mail id ${benign} and ${CREDENTIAL_MARKER}` },
+          source_taint: taint,
+          redactions: [{ kind: 'credential', count: 1 }],
+        });
+        expect(check({ [CANARIES[1]!]: 'value' })).toEqual({ ok: true, payload: { [CREDENTIAL_MARKER]: 'value' }, source_taint: taint, redactions: [{ kind: 'credential', count: 1 }] });
+        expect(check({ note: `mail body ${btoa(`value ${CANARIES[2]}`)}` }), `${destination}/${taint}`).toEqual({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      }
+    }
   });
 
   it('returns content-free failures and preserves taint only on allowed content', () => {
@@ -492,31 +512,32 @@ describe('Scribe sanitiser', () => {
     });
   });
 
-  // A-7: external content headed to the model is redacted, not denied (see scribe-health-redact.test.ts).
-  it.each(HEALTH_FREE_TEXT_FORMS)('withholds provider-payload health free-text at internal_context: %s', (payload) => {
-    const result = inspectExternal({ note: payload });
-    expect(result).toMatchObject({ ok: true });
-    if (result.ok) {
-      expect(JSON.stringify(result.payload)).toContain('[health value withheld]');
-      expect(result.redactions.some((r) => r.kind === 'health_value')).toBe(true);
-    }
+  // Owner ruling, 1 December 2026 ("we should have nothing to hide from model"): outside content reaches the model whole,
+  // readings included; the egress fence, not the model's view, keeps a reading from leaving.
+  it.each(HEALTH_FREE_TEXT_FORMS)('passes provider-payload health free-text to internal_context unchanged: %s', (payload) => {
+    expect(inspectExternal({ note: payload })).toEqual({
+      ok: true,
+      payload: { note: payload },
+      source_taint: 'external',
+      redactions: [],
+    });
   });
 
-  // Direction A completion (owner ruling 2026-09-28, confirmed on his own channel): the owner's
-  // own channel reply may carry the null-taint health values he told Waldo; every other
-  // destination keeps the full scan (pinned below), and external-tainted health is denied
-  // everywhere including owner_reply.
+  // The owner's own channel reply carries health values at any taint; every other destination keeps the full scan (pinned below).
   it.each(HEALTH_FREE_TEXT_FORMS)('allows owner health free-text on his own channel reply: %s', (payload) => {
     expect(inspect(payload, 'owner_reply')).toMatchObject({ ok: true, source_taint: null });
   });
 
-  it.each(HEALTH_FREE_TEXT_FORMS)('still denies external-tainted health free-text on the owner channel: %s', (payload) => {
-    expect(inspectExternal(payload, 'owner_reply')).toMatchObject({ ok: false, check: 'health_value' });
+  it.each(HEALTH_FREE_TEXT_FORMS)('passes external-tainted health free-text on the owner channel unchanged (owner ruling, 1 December 2026): %s', (payload) => {
+    expect(inspectExternal(payload, 'owner_reply')).toEqual({ ok: true, payload, source_taint: 'external', redactions: [] });
   });
 
-  it('allows structured health at a model destination for the owner and denies it for external content', () => {
+  it('allows structured health at a model destination for the owner and for external content (owner ruling, 1 December 2026)', () => {
+    const reading = { metric: 'hrv', measurement: 58, unit: 'ms' };
     expect(inspect({ ...VIEW }, 'internal_context')).toMatchObject({ ok: true });
-    expect(inspectExternal({ metric: 'hrv', measurement: 58, unit: 'ms' }, 'internal_context')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspectExternal(reading, 'internal_context')).toEqual({ ok: true, payload: reading, source_taint: 'external', redactions: [] });
+    expect(inspectExternal(reading, 'owner_reply')).toEqual({ ok: true, payload: reading, source_taint: 'external', redactions: [] });
+    expect(inspectExternal(reading, 'send_message')).toMatchObject({ ok: false, check: 'health_value' });
   });
 
   it.each(HEALTH_FREE_TEXT_FORMS)('still denies owner health free-text at egress: %s', (payload) => {
@@ -552,9 +573,15 @@ describe('Scribe sanitiser', () => {
     });
   });
 
-  it.each(ENCODED_HEALTH_FREE_TEXT)('still denies encoded provider-payload health text: %s', (payload) => {
-    expect(inspectExternal(payload)).toMatchObject({ ok: false, check: 'health_value' });
-    expect(inspectExternal({ note: payload })).toMatchObject({ ok: false, check: 'health_value' });
+  it.each(ENCODED_HEALTH_FREE_TEXT)('still denies encoded provider-payload health text at egress: %s', (payload) => {
+    expect(inspectExternal(payload, 'send_message')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspectExternal({ note: payload }, 'send_message')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspectExternal({ note: payload }, 'memory_block')).toMatchObject({ ok: false, check: 'health_value' });
+  });
+
+  it.each(ENCODED_HEALTH_FREE_TEXT)('passes encoded provider-payload health text to the model and the owner unchanged (owner ruling, 1 December 2026): %s', (payload) => {
+    expect(inspectExternal({ note: payload })).toEqual({ ok: true, payload: { note: payload }, source_taint: 'external', redactions: [] });
+    expect(inspectExternal(payload, 'owner_reply')).toEqual({ ok: true, payload, source_taint: 'external', redactions: [] });
   });
 
   it.each(ENCODED_HEALTH_FREE_TEXT)('still denies encoded owner health text at egress: %s', (payload) => {
@@ -1522,17 +1549,36 @@ describe('structured tool identifier integrity', () => {
     const result = inspectTrusted([{ call: { arguments: JSON.stringify({ file_id: id }) }, output: JSON.stringify(receipt) }]);
     expect(result).toMatchObject({ ok: true, payload: [{ call: { arguments: JSON.stringify({ file_id: id }) }, output: JSON.stringify({ ...receipt, body: 'card [REDACTED_CREDIT_CARD]' }) }] });
   });
+  // The refusal came from the health scan's nesting guard, which the model's and the owner's destinations no longer run
+  // (owner ruling, 1 December 2026); there the card is still redacted as text.
   it('does not recurse into an encoded object beyond the existing payload depth guard', () => {
     const output = '['.repeat(150) + '"4111 1111 1111 1114"' + ']'.repeat(150);
-    expect(inspectTrusted([{ output }])).toMatchObject({ ok: false, check: 'size_cap', reason: 'invalid_payload' });
+    expect(inspectTrusted([{ output }], 'memory_block')).toEqual({ ok: false, check: 'size_cap', reason: 'invalid_payload', diagnostic: { stage: 'health' } });
+    for (const destination of ['internal_context', 'owner_reply'] as const) {
+      expect(inspectTrusted([{ output }], destination), destination).toMatchObject({ ok: true, payload: [{ output: output.replace('4111 1111 1111 1114', '[REDACTED_CREDIT_CARD]') }] });
+      expect(JSON.stringify(inspectTrusted([{ output }], destination)), destination).not.toContain('4111');
+    }
   });
   it('does not exempt a field name without a valid identifier value', () => {
     expect(inspectTrusted({ id: '4111 1111 1111 1114', file_id: '4111 1111 1111 1114', url: '4111 1111 1111 1114' })).toMatchObject({ ok: true, payload: { id: '[REDACTED_CREDIT_CARD]', file_id: '[REDACTED_CREDIT_CARD]', url: '[REDACTED_CREDIT_CARD]' } });
   });
-  it('keeps persistence redaction and deny-level checks on identifier fields', () => {
+  // Owner ruling, 1 December 2026: the model's view loses the credential span; memory still refuses the whole payload.
+  it('keeps persistence redaction and deny-level checks on identifier fields, and removes a credential in place for the model', () => {
     expect(inspectTrusted({ file_id: id, body: 'card 4111 1111 1111 1114' }, 'memory_block')).toMatchObject({ ok: true, payload: { file_id: id, body: 'card [REDACTED_CREDIT_CARD]' } });
-    expect(inspectTrusted({ url: 'https://local.invalid/?token=1111111111111111' })).toMatchObject({ ok: false, check: 'canary_token' });
-    expect(inspectTrusted({ file_id: 'sk-proj-abcdefghijklmnopqrstuvwx' })).toMatchObject({ ok: false, check: 'canary_token' });
+    expect(inspectTrusted({ url: 'https://local.invalid/?token=1111111111111111' }, 'memory_block')).toMatchObject({ ok: false, check: 'canary_token' });
+    expect(inspectTrusted({ file_id: 'sk-proj-abcdefghijklmnopqrstuvwx' }, 'memory_block')).toMatchObject({ ok: false, check: 'canary_token' });
+    expect(inspectTrusted({ url: 'https://local.invalid/?token=1111111111111111' })).toEqual({
+      ok: true,
+      payload: { url: `https://local.invalid/?token=${CREDENTIAL_MARKER}` },
+      source_taint: null,
+      redactions: [{ kind: 'credential', count: 1 }],
+    });
+    expect(inspectTrusted({ file_id: 'sk-proj-abcdefghijklmnopqrstuvwx' })).toEqual({
+      ok: true,
+      payload: { file_id: CREDENTIAL_MARKER },
+      source_taint: null,
+      redactions: [{ kind: 'credential', count: 1 }],
+    });
   });
   it.each([
     'x:4111 1111 1111 1114',

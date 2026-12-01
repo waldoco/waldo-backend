@@ -24,14 +24,15 @@ const inBook = <T>(work: (book: PhoneContactsBook, sql: SqlStorage) => T | Promi
     work(phoneContactsBook(state.storage.sql, { now: () => NOW, barred: () => false, inbox: inboxStore(state.storage.sql, () => NOW) }), state.storage.sql));
 
 type Search = ToolHandler<SearchContactsArgs, unknown, ToolDispatcherContext>;
-const googleSearch = () => {
+const NOT_GRANTED = { ok: false, error: 'Google (contacts) is not authorized for this account yet.', code: 'auth_failed', connect: { service: 'contacts', reason: 'scope_missing' } } as const;
+const googleSearch = (refuses = false) => {
   const calls: SearchContactsArgs[] = [];
   const handler: Search = { name: 'search_contacts', description: 'google', schema: null as never, trigger_allowlist: [], autonomy_gated: false, requires_connector: true,
-    async handle(args) { calls.push(args); return { ok: true, data: { query: args.query, contacts: [{ name: 'Priya Google', emails: ['priya@example.test'], source: 'contacts' }], coverage: { matching: 'prefix' } }, source_taint: 'external' } as ToolResult<unknown>; } };
+    async handle(args) { calls.push(args); if (refuses) return NOT_GRANTED as never; return { ok: true, data: { query: args.query, contacts: [{ name: 'Priya Google', emails: ['priya@example.test'], source: 'contacts' }], coverage: { matching: 'prefix' } }, source_taint: 'external' } as ToolResult<unknown>; } };
   return { handler, calls };
 };
-const search = async (book: PhoneContactsBook, args: Partial<SearchContactsArgs>) => {
-  const google = googleSearch();
+const search = async (book: PhoneContactsBook, args: Partial<SearchContactsArgs>, refuses = false) => {
+  const google = googleSearch(refuses);
   const [tool] = withPhoneBook([google.handler], () => book) as Search[];
   const result = await tool!.handle({ limit: 5, ...args } as SearchContactsArgs, undefined as never);
   return { result: result as Extract<ToolResult<unknown>, { ok: true }> & { data: Record<string, unknown> }, calls: google.calls, tool: tool! };
@@ -71,6 +72,25 @@ describe('search_contacts over the phone book', () => {
       expect(found.result.data.phone_book).toEqual({ off: "The owner has not let Waldo read their phone contacts." });
       expect(JSON.stringify(found.result.data)).not.toContain('Ana Fixture');
       expect(found.calls).toHaveLength(1);
+    });
+  });
+});
+
+describe('search_contacts when Google is not granted', () => {
+  it('shows the phone book\'s matches with Google\'s refusal beside them', async () => {
+    await inBook(async book => {
+      grant(book, 'storage_compute'); grant(book, 'model_processing');
+      book.upload(upload([ana]), 'a');
+      const found = await search(book, { query: 'ana' }, true);
+      expect(found.result).toMatchObject({ ok: true, data: { phone_book: { contacts: [{ name: 'Ana Fixture' }] }, contacts: [], google: NOT_GRANTED.error } });
+    });
+  });
+
+  it('is Google\'s refusal, with its connect offer, when the phone book has no match', async () => {
+    await inBook(async book => {
+      grant(book, 'storage_compute'); grant(book, 'model_processing');
+      book.upload(upload([ana]), 'a');
+      expect((await search(book, { query: 'meera' }, true)).result).toEqual(NOT_GRANTED);
     });
   });
 });

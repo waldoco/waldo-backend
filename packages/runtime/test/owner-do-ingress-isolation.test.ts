@@ -236,14 +236,17 @@ it.each(['2026-10-04T12:00:00.000Z', '2026-10-04T18:29:00.000Z', '2026-10-04T18:
     expect(outbox.filter(item => item.method === 'sendMessage' && String(item.body.text).includes(INTERRUPTED_NOTICES.uncertain))).toHaveLength(1);
     expect(state.storage.kv.get<number>('interruption-fixture-effect-count')).toBe(1);
     expect(state.storage.sql.exec("SELECT trace, ok, note FROM trace_log WHERE hop = 'turn_aborted'").toArray()).toHaveLength(1);
-    // With scheduled behaviors off nothing else calls the model, so any call after the crash cut is a replay.
-    expect(modelInputs.slice(callsBefore).map(describeCall), worldNote(state)).toEqual([]);
+    // The only model calls after the crash cut are Waldo-started loop runs (the baseline close, at 23:59 local in one case); a call
+    // that is not one would be the owner's interrupted turn run again.
+    expect(modelInputs.slice(callsBefore).filter(body => !JSON.stringify((body as { input?: unknown }).input ?? '').includes('This run:')).map(describeCall), worldNote(state)).toEqual([]);
     expect(await new TelegramOwnerInbox(state.storage, persistInboxWake).claim(`hermetic-test-bot-token:telegram:${updateId}`, 'retry', 'retry-run', Date.now() + 150_000)).toBeNull();
     await state.storage.deleteAlarm();
   });
   } finally { vi.useRealTimers(); }
   // Back on the real clock, nothing armed at the pinned instant may be due, or a stray alarm runs it during a later test.
+  // The one loop plans its baseline runs for the pinned day, which the real clock has long passed; they are dropped with the world.
   await runInDurableObject(stub, async (_instance, state) => {
+    state.storage.sql.exec("DELETE FROM schedule WHERE kind = 'loop_run' AND due_at <= ?", Date.now());
     expect(state.storage.sql.exec('SELECT id, due_at FROM schedule WHERE due_at <= ?', Date.now()).toArray()).toEqual([]);
   });
 });
@@ -451,7 +454,9 @@ describe('real owner-DO ingress in a sealed test world', () => {
       // workerd fires alarms on the real clock. A wake already due on it fires at once, and a pass that
       // re-arms the same overdue wake fires again with no pacing, during this test and after it.
       // Read it before the world clock is released, so no real-clock pass can retire it first.
+      // A fact a run wrote arms a loop run at once, and this world's schedule never serves one, so it is dropped with the world.
       for (const subject of [81101, 81102]) await vi.waitFor(() => runInDurableObject(doStub(subject), async (_instance, state) => {
+        state.storage.sql.exec("DELETE FROM schedule WHERE kind = 'loop_run' AND due_at <= ?", Date.now());
         const wakes = [...state.storage.kv.list<number | null>()].filter(([key]) => key.endsWith('_due_v1'));
         const schedule = state.storage.sql.exec<{ bound: number | null }>("SELECT MIN(CASE WHEN status = 'armed' THEN due_at ELSE quarantined_until END) AS bound FROM schedule").one().bound;
         const overdue = [...wakes, ['schedule', schedule] as const].filter(([, at]) => typeof at === 'number' && at <= Date.now());
@@ -971,7 +976,7 @@ it('an owner command typed as a reply to a forward still runs: the text is the o
     const sam = { id: 4242, is_bot: false, first_name: 'Sam' };
     const forwardedNote = { message_id: updateId - 1, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: 'Synthetic forwarded note.', forward_origin: { type: 'user', date: 1_700_000_000, sender_user: sam }, forward_from: sam, forward_date: 1_700_000_000 };
     const before = outbox.length;
-    const response = await instance.fetch(new Request('https://telegram-owner/enqueue', { method: 'POST', headers: { 'x-waldo-inbox-secret': 'hermetic-test-webhook-secret', 'x-waldo-telegram-subject': String(subject), 'x-waldo-do-name': route(subject).doName }, body: JSON.stringify({ update_id: updateId, message: { message_id: updateId, date: 1_700_000_100, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: '/fire nightly', reply_to_message: forwardedNote } }) }));
+    const response = await instance.fetch(new Request('https://telegram-owner/enqueue', { method: 'POST', headers: { 'x-waldo-inbox-secret': 'hermetic-test-webhook-secret', 'x-waldo-telegram-subject': String(subject), 'x-waldo-do-name': route(subject).doName }, body: JSON.stringify({ update_id: updateId, message: { message_id: updateId, date: 1_700_000_100, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: '/usage', reply_to_message: forwardedNote } }) }));
     expect(response.status).toBe(200);
     await internal.drainInbox();
     await vi.waitFor(async () => {
@@ -1228,8 +1233,7 @@ it('real webhook/inbox/turn path emits each verified owner email in Worker logs 
     });
     for (const [id, identity] of [[994901, a], [994902, b], [994903, { ...a, owner_email: 'trace-new@test.invalid' }]] as const) {
       const hops = rows.filter(row => row.trace === `tg-${id}`);
-      expect(hops.some(row => row.hop === 'turn')).toBe(true);
-      expect(hops.length).toBeGreaterThan(1);
+      expect(hops.some(row => row.hop === 'run_end')).toBe(true);
       for (const hop of hops) expect(hop).toMatchObject({ ...identity, owner_identity: 'verified' });
       expect(JSON.stringify(hops)).not.toMatch(/hermetic-test-(bot-token|webhook-secret|model-key)|hermetic-google-secret/);
     }

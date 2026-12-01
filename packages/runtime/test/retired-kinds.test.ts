@@ -13,6 +13,7 @@ import { ensureSchema } from '../src/tracer/schema';
 import { FINAL_OUTBOX_DUE_KEY, FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
 import { appSubjectFor } from '../src/channels/app-api';
 import type { TestStorageDO } from './support/worker-entry';
+import { skipBaselines } from './helpers/baseline-clock';
 
 const { OwnerDO } = await import('../src/channels/owner-do');
 
@@ -114,6 +115,7 @@ describe('an owner object an older release left a heartbeat in', () => {
       state.storage.kv.put('app_subject', String(appSubjectFor(name)));
       state.storage.kv.put('timezone', 'UTC');
       state.storage.kv.put('timezone_confirmed', true);
+      await skipBaselines(state);
       const now = Date.now();
       await new Scheduler(state.storage.sql, state.storage, deps(now)).schedule({ id: 'event-brief-sweep', kind: 'pre_activity_spot', payloadRefs: { id: 'event-brief-sweep' }, occurrenceAt: now - 1, dueAt: now - 1, recurrence: { type: 'interval', every_ms: 10 * 60_000, phase_ms: 0 } });
       let n = 0;

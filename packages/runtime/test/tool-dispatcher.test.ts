@@ -711,7 +711,8 @@ describe('ToolDispatcher', () => {
             ...payload,
             result: {
               ok: true,
-              data: { metric: 'hrv', sample: 41, unit: 'ms' },
+              // A canary only a decoded view shows: still refused where the model reads (health no longer is, owner ruling 1 December 2026).
+              data: { summary: btoa(canaryTokens[0]!) },
               source_taint: 'external',
             },
           },

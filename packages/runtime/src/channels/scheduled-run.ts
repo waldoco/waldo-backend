@@ -1,27 +1,23 @@
 import { conversationModelMessages, type ConversationEntry, type ConversationModelMessage, type ConversationTree, type ToolName } from '@waldo/contracts';
 import { LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS } from './check-back';
-import { toolsWhere } from '../tools/records';
 import { windowModelMessages } from '../conversation/window';
 import type { FinalRecord } from './telegram-final-outbox';
 
 // A Waldo-first scheduled run (a day card, a loop check-back, an update sweep, an intervention) offers this one menu whatever
 // its kind, so the tools and the system text built from them are the same bytes for every scheduled run of an owner and the
 // provider reads them from its cache. It is the union of what those kinds hold: reads that send nothing out, and tools that
-// raise a card. Each run may still call only its own list (the dispatcher refuses the rest), so seeing the menu grants nothing.
-// Tools only the owner's own turn holds are never offered to a machine turn, so they are not part of it.
-const OWNER_TURN_ONLY = toolsWhere((record) => record.ownerTurnOnly);
+// raise a card. What a run may do is checked per call at dispatch, so seeing the menu grants nothing.
 // Every run Waldo starts is offered these in its function list when it holds them, not one find_tools hop away: the owner's
 // past conversation, which its lean view leaves out, and closing a loop whose time has passed.
 export const LOOK_BACK_DIRECT: readonly ToolName[] = ['search_episodes', 'close_loop'];
 export const SCHEDULED_DIRECT: readonly ToolName[] = ['offer_replies', 'propose_action', 'propose_calendar_change', 'propose_calendar_plan', ...LOOK_BACK_DIRECT];
 // Triage's tools beyond the outside-text reads.
 const SWEEP_TOOLS: readonly ToolName[] = ['get_context', 'read_memory', 'search_episodes', 'open_loop', 'send_email', 'propose_calendar_change', 'propose_action'];
-export const SCHEDULED_MENU: readonly ToolName[] = [...new Set<ToolName>([...LOOP_CHECK_BACK_TOOLS, ...OUTSIDE_TEXT_JOB_TOOLS, ...SWEEP_TOOLS, ...SCHEDULED_DIRECT])]
-  .filter((name) => !OWNER_TURN_ONLY.has(name)).sort();
+export const SCHEDULED_MENU: readonly ToolName[] = [...new Set<ToolName>([...LOOP_CHECK_BACK_TOOLS, ...OUTSIDE_TEXT_JOB_TOOLS, ...SWEEP_TOOLS, ...SCHEDULED_DIRECT])].sort();
 
 // A run is lean only when what it could be offered sits inside the menu; one that holds more keeps the full chat view.
 export const fitsScheduledMenu = (tools: readonly string[] | undefined): tools is readonly ToolName[] =>
-  tools !== undefined && tools.every((name) => OWNER_TURN_ONLY.has(name as ToolName) || (SCHEDULED_MENU as readonly string[]).includes(name));
+  tools !== undefined && tools.every((name) => (SCHEDULED_MENU as readonly string[]).includes(name));
 
 // What a run Waldo started is told about the rest of the owner's history, which it reads with its own tools when the work
 // needs it: whether to look, and for what, is the model's call.

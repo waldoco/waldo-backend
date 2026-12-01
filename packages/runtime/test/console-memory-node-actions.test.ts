@@ -51,7 +51,7 @@ describe('console pattern confirm and correct', () => {
   it('confirm brings a read from mail into the next turn\'s memory block, and shows where it came from', async () => {
     const o = await owner('console-node-confirm');
     const id = await o.seedRead(), target = await o.scoped(id);
-    expect(await o.turnBlock()).not.toContain('Investor mornings');
+    expect(await o.turnBlock()).toMatch(/\[outside\] "[^"\n]*Investor\ mornings/);
     const before = await (await o.read(target)).json() as Read;
     expect(before.data.actions).toEqual(['node.confirm', 'node.correct', 'node.forget']);
     expect(before.data.review).toMatchObject({ sources: ['gmail'], confirmation: 'waldos_read' });
@@ -120,7 +120,7 @@ describe('console pattern confirm and correct', () => {
   it('confirming each note under a read from mail one by one confirms the notes, never the pattern, which then shows as Waldo\'s read', async () => {
     const o = await owner('console-node-per-note');
     const id = await o.seedRead(), target = await o.scoped(id);
-    expect(await o.turnBlock()).not.toContain('Investor mornings');
+    expect(await o.turnBlock()).toMatch(/\[outside\] "[^"\n]*Investor\ mornings/);
     for (const support of await o.supportsOf(id)) expect((await o.act(await o.claimRef(support), 'spot.confirm')).status).toBe(200);
     expect(await o.turnBlock()).toMatch(/· waldo's read\] Investor mornings/);
     const read = await (await o.read(target)).json() as Read;
@@ -163,7 +163,7 @@ describe('console pattern confirm and correct', () => {
     const crossed = await b.stub.fetch(root + CONTROL_ACTION_PATH, { method: 'POST', headers: { cookie: `waldo_console=${a.token}`, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ csrf: 'x'.repeat(64), revision: 'a'.repeat(64), view: 'memory', action: 'node.confirm', id: target, request_id: 'cross-owner-confirm' }) });
     expect(crossed.status).toBe(401);
-    expect(await a.turnBlock()).not.toContain('Investor mornings');
+    expect(await a.turnBlock()).toMatch(/\[outside\] "[^"\n]*Investor\ mornings/);
     expect(await runInDurableObject(a.stub, (_instance, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM claims WHERE kind = 'node_statement'").one().n)).toBe(0);
   });
 });

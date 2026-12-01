@@ -471,7 +471,7 @@ export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pic
     const result = await withGoogle(google, 'calendar', ctx, async client => {
       try {
         const proposal_id = await desk.proposeCalendarPlan({ day: args.day, time_zone: timezone, blocks, reason: args.reason, ...(client.account?.email ? { account: client.account.email } : {}), operation_ref: await ownerEffectOperationRef(ctx) },
-          { ...(args.replaces ? { replaces: args.replaces } : {}), outside: turnReadOutside(ctx), why: callWhy(ctx), ...askedBy(ctx) });
+          { ...(args.replaces ? { replaces: args.replaces } : {}), outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
         const asked = desk.askedOutcome?.(proposal_id);
         if (asked) return { proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: asked.state === 'done' };
         return { proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Modify / Not now buttons', 'Nothing has been added.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: false };
@@ -709,7 +709,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
       const { replaces, ...change } = args;
       const result = await withGoogle(google, 'calendar', ctx, async client => {
         try {
-          const proposal_id = await desk.propose({...change, ...(client.account?.email ? {account:client.account.email} : {})}, ctx?.turnId, await ownerEffectOperationRef(ctx), { replaces, outside: turnReadOutside(ctx), ...(ctx?.runOrigin ? { origin: ctx.runOrigin } : {}), why: callWhy(ctx), ...askedBy(ctx) });
+          const proposal_id = await desk.propose({...change, ...(client.account?.email ? {account:client.account.email} : {})}, ctx?.turnId, await ownerEffectOperationRef(ctx), { replaces, outside: turnReadOutside(ctx), ...(ctx?.runOrigin ? { origin: ctx.runOrigin } : {}), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
           // A change the owner asked for, or one their standing grant covers, ran without a card; the reply tells them what was done.
           const asked = desk.askedOutcome?.(proposal_id);
           if (asked) return { proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: asked.state === 'done' };
@@ -759,7 +759,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<DraftEmailArgs, unknown, ToolDispatcherContext>,
   {
     name: 'send_email',
-    description: "Send an email from the owner's Gmail. The owner gets a review card with the exact recipients, subject and body; nothing sends until they approve. to, cc and bcc are lists. Write the body up to your closing word (\"Thanks,\"): Waldo's signature is added below it and shown on the card, so never sign it. A draft to send once they approve is this tool; use draft_email only for a Gmail draft they will edit themselves. A send of unknown outcome does not block a new one the owner asks for: the card says if an identical email may have gone out. To email the owner, read their address with connect_service. To reply to all, address reply_to (else the sender) and copy to and cc, leaving out the owner's own address (account.email in read_thread); a plain reply goes to reply_to or the sender only.",
+    description: "Send an email from the owner's Gmail. The result says whether it went out or waits on the owner's review card with the exact recipients, subject and body. to, cc and bcc are lists. Write the body up to your closing word (\"Thanks,\"): Waldo's signature is added below it, so never sign it. An email to send is this tool; use draft_email only for a Gmail draft they will edit themselves. A send of unknown outcome does not block a new one the owner asks for: the card says if an identical email may have gone out. To email the owner, read their address with connect_service. To reply to all, address reply_to (else the sender) and copy to and cc, leaving out the owner's own address (account.email in read_thread); a plain reply goes to reply_to or the sender only.",
     schema: sendEmailArgsSchema,
     trigger_allowlist: allowlist('send_email'),
     autonomy_gated: false,
@@ -796,7 +796,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
           ...(gate.data.account.email ? {account:gate.data.account.email} : {}),
           ...(args.reply_to_thread_id ? { thread_id: args.reply_to_thread_id } : {}),
           ...gate.data.reply, message_id, raw, digest: await sha256Hex(raw), signature, ...(dedupe_key ? { dedupe_key } : {}),
-        }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), ...askedBy(ctx) });
+        }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
         const asked = desk.askedOutcome?.(proposal_id);
         if (asked) return { ok: true, data: { account: gate.data.account, proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, sent: asked.state === 'done' }, source_taint: null };
         return { ok: true, data: { account: gate.data.account, proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'review card requested in chat; nothing was sent', 'Nothing was sent.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, sent: false }, source_taint: null };

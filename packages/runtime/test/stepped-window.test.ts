@@ -25,10 +25,9 @@ const afterCut = stepped.budgetTokens / 2 + 170;
 const turn = (tree: ConversationTree, leaf: string, from?: string, settings = stepped) => compactedHistory(tree, leaf, undefined, settings, from);
 
 describe('the stepped window', () => {
-  it('is off unless WALDO_STEPPED_WINDOW is exactly "1"', () => {
-    expect(compactionSettings({}).steppedWindow).toBe(false);
-    expect(compactionSettings({ WALDO_STEPPED_WINDOW: 'on' }).steppedWindow).toBe(false);
-    expect(compactionSettings({ WALDO_STEPPED_WINDOW: '1' }).steppedWindow).toBe(true);
+  it('is on for every deploy', () => {
+    expect(compactionSettings({}).steppedWindow).toBe(true);
+    expect(compactionSettings({ WALDO_COMPACTION: 'on' }).steppedWindow).toBe(true);
   });
 
   it('a cut keeps the share of the budget the stepped target sets', () => {
@@ -135,6 +134,7 @@ describe('the stepped window', () => {
     const tree = grow(new ConversationTree(), 1, 12);
     const off = { ...stepped, steppedWindow: false };
     const plain = windowModelMessages(tree.modelContext('a12'), off.budgetTokens);
-    expect(turn(tree, 'a12', 'u6', off)).toEqual({ messages: plain.messages, stats: { ...plain.stats, compacted: 0 } });
+    const ids = Array.from({ length: 12 }, (_, index) => [`u${index + 1}`, `a${index + 1}`]).flat();
+    expect(turn(tree, 'a12', 'u6', off)).toEqual({ messages: plain.messages, entryIds: ids.slice(-plain.stats.kept), stats: { ...plain.stats, compacted: 0 } });
   });
 });

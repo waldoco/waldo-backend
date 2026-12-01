@@ -192,7 +192,7 @@ describe('send_progress_note: offered on the owner\'s own turn only', () => {
     expect(delivered).toEqual([NOTE]);
   });
 
-  it('a job prompt and a reminder are not offered the tool, though the host passed it', async () => {
+  it('a job prompt, a reminder and the owner\'s turn are all offered the tool the host passed: one catalogue', async () => {
     const { requests, gateway, offered } = scripted(() => ({ text: 'Noted.' }));
     const responder = await responderWith(gateway, [progressNoteHandler({ deliver: async () => true }) as never]);
     await responder.prompt('job-brief', 'owner', 'Write the morning brief.', timer);
@@ -200,9 +200,7 @@ describe('send_progress_note: offered on the owner\'s own turn only', () => {
     await responder.respond(ownerTyped({ traceId: 'tg-83', conversationRef: 'owner', surface: 'telegram', text: 'and now?' }), timer);
     const offers = requests.map(offered);
     expect(offers).toHaveLength(3);
-    expect(offers[0]).not.toContain('send_progress_note');
-    expect(offers[1]).not.toContain('send_progress_note');
-    expect(offers[2]).toContain('send_progress_note');
+    for (const offer of offers) expect(offer).toContain('send_progress_note');
   });
 
   it('a delegated child is not offered the tool', async () => {

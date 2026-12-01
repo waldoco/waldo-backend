@@ -144,6 +144,7 @@ const expectedMigrations = [
   '20261201020000_health_inventory_history.sql',
   '20261201030000_health_feel_tap.sql',
   '20261201040000_health_app_consent.sql',
+  '20261201050000_waldo_admin_check.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);

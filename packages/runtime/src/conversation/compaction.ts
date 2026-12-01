@@ -1,7 +1,7 @@
-import { compactionMessage, conversationModelMessages, type ConversationCovers, type ConversationEntry, type ConversationModelMessage, type ConversationTree } from '@waldo/contracts';
+import { compactionMessage, conversationModelMessages, WALDO_CHAT_MODEL, type ConversationCovers, type ConversationEntry, type ConversationModelMessage, type ConversationTree } from '@waldo/contracts';
 import type { ClaimGrounding } from '../memory/claims';
 import { CONTEXT_BUDGET, contextBudget } from './context-budget';
-import { CONVERSATION_INPUT_BUDGET_TOKENS, estimateMessageTokens, steppedWindowStart, windowModelMessages, type ConversationWindowStats } from './window';
+import { CONVERSATION_INPUT_BUDGET_TOKENS, conversationInputBudgetTokens, estimateMessageTokens, steppedWindowStart, windowModelMessages, type ConversationWindowStats } from './window';
 
 // A compaction row summarises the oldest part of a chain so the model's view becomes [summary] + [a verbatim tail]; the
 // transcript the owner sees keeps every row. These are the defaults, off: a deploy turns compaction on with
@@ -9,17 +9,20 @@ import { CONVERSATION_INPUT_BUDGET_TOKENS, estimateMessageTokens, steppedWindowS
 export const COMPACTION = {
   enabled: false,
   budgetTokens: CONVERSATION_INPUT_BUDGET_TOKENS,
-  // What a summary reads. It stays apart from the window's budget, so a smaller window compacts sooner without summarising less.
-  summaryInputTokens: CONVERSATION_INPUT_BUDGET_TOKENS,
+  // What a summary reads: half the model's usable window, apart from the history's cost choice, so a smaller window compacts
+  // sooner without summarising less. A summary runs once per span, not every turn, and a row it skips is lost to it.
+  summaryInputTokens: conversationInputBudgetTokens(WALDO_CHAT_MODEL, Number.POSITIVE_INFINITY),
   triggerFraction: 0.7,
   tailFraction: 0.5,
   minOwnerRows: 10,
   minIntervalMs: 3_600_000,
-  maxOutputTokens: 2_000,
+  // Room for a summary of about 8,000 tokens: each re-compaction carries every section forward, so a small one thins out.
+  maxOutputTokens: 10_000,
   // On the one timeline, a row written on a chat surface other than the app is named with it in the model's view.
   surfaceLabels: false,
-  // WALDO_STEPPED_WINDOW: the window cuts in steps and holds its start between them (steppedWindowStart), instead of
-  // dropping the oldest row every turn once the chain outgrows the budget; a cut keeps `steppedTarget` of the budget.
+  // The window cuts in steps and holds its start between them (steppedWindowStart), instead of dropping the oldest row
+  // every turn once the chain outgrows the budget; a cut keeps `steppedTarget` of the budget. Off here so the plain window
+  // stays testable on its own; a deploy's settings (compactionSettings) always step.
   steppedWindow: false,
   steppedTarget: CONTEXT_BUDGET.steppedTarget,
 };
@@ -35,12 +38,11 @@ const labelled = (settings: CompactionSettings) => (entry: ConversationEntry): C
   return entry.modelProjection.mode === 'replace' ? { ...entry, modelProjection: { mode: 'replace', payload: label + entry.modelProjection.payload } }
     : { ...entry, modelPayload: label + entry.modelPayload };
 };
-// Only the exact values "on" and "1" turn these on, so an unset or mistyped deploy var keeps the plain window. Under
-// WALDO_CALL_CEILINGS a chat's history is held to the history budget, the conversation layer of a chat call.
-export const compactionSettings = (env: Readonly<{ WALDO_COMPACTION?: string; WALDO_STEPPED_WINDOW?: string; WALDO_CALL_CEILINGS?: string; WALDO_HISTORY_BUDGET_TOKENS?: string; WALDO_STEPPED_WINDOW_TARGET?: string }>): CompactionSettings => {
+// Only the exact value "on" turns compaction on, so an unset or mistyped deploy var keeps it off. A chat's history is held
+// to the history budget, in steps, either way.
+export const compactionSettings = (env: Readonly<{ WALDO_COMPACTION?: string; WALDO_HISTORY_BUDGET_TOKENS?: string; WALDO_STEPPED_WINDOW_TARGET?: string }>): CompactionSettings => {
   const budget = contextBudget(env);
-  return { ...COMPACTION, enabled: env.WALDO_COMPACTION === 'on', steppedWindow: env.WALDO_STEPPED_WINDOW === '1', steppedTarget: budget.steppedTarget,
-    ...(env.WALDO_CALL_CEILINGS === '1' ? { budgetTokens: budget.historyTokens } : {}) };
+  return { ...COMPACTION, enabled: env.WALDO_COMPACTION === 'on', steppedWindow: true, steppedTarget: budget.steppedTarget, budgetTokens: budget.historyTokens };
 };
 
 export const COMPACTION_SUPERSEDED_MARKER = '[superseded summary]';
@@ -55,8 +57,9 @@ export const COMPACTION_INSTRUCTION = [
   'Decisions: what the owner decided or approved.',
   'Open items: what is still to do, and every promise Waldo made that is not yet kept.',
   'Facts: facts the owner stated that Waldo should still know, each marked as stated by the owner.',
-  'Leave out: tool mechanics, greetings, and anything already superseded. Health: only the owner\'s own qualitative statements, never a number, score or measurement.',
+  'Leave out: tool mechanics, greetings, and anything already superseded. Health: keep what the owner said and what was read about their health as written, numbers included.',
   'Never number steps or items. If a summary of earlier messages is already present, carry every section of it forward with what still matters.',
+  'You have room for a long summary, up to about 8,000 tokens: keep every instruction, decision, open item and fact that still matters rather than compress them.',
 ].join('\n');
 
 // A span about to leave the model's window, handed to the memory flush before its summary replaces it. The flush may
@@ -111,18 +114,24 @@ export const surfaceLabelled = labelled({ ...COMPACTION, surfaceLabels: true });
 // The model's view of a chain. Without a live compaction row, or with the switch off, this is the plain window. With one,
 // the summary is always kept and the rows after the span are windowed against what the summary leaves of the budget.
 // windowFrom is the start the chain's last turn kept, read by the stepped window only.
-export const compactedHistory = (tree: ConversationTree, leafId: string, startRef?: string, settings: CompactionSettings = COMPACTION, windowFrom?: string): Readonly<{ messages: readonly ConversationModelMessage[]; stats: CompactedStats }> => {
+// entryIds names the row behind each message, the live summary's row first when there is one.
+export const compactedHistory = (tree: ConversationTree, leafId: string, startRef?: string, settings: CompactionSettings = COMPACTION, windowFrom?: string): Readonly<{ messages: readonly ConversationModelMessage[]; entryIds: readonly string[]; stats: CompactedStats }> => {
   const entries = chainFrom(tree, leafId, startRef).map(labelled(settings));
   const live = settings.enabled ? liveCompaction(tree, leafId, startRef) : null;
   const window = (rows: readonly ConversationEntry[], budgetTokens: number) => settings.steppedWindow ? steppedWindow(rows, budgetTokens, settings.steppedTarget, windowFrom) : windowModelMessages(conversationModelMessages(rows), budgetTokens);
+  // Both windows keep the newest rows, so the kept messages are the last of the rows that render one.
+  const keptIds = (rows: readonly ConversationEntry[], kept: number) => {
+    const ids = rows.filter((row) => conversationModelMessages([row]).length > 0).map((row) => row.id);
+    return ids.slice(ids.length - kept);
+  };
   if (!live) {
     const plain = window(entries, settings.budgetTokens);
-    return { messages: plain.messages, stats: { ...plain.stats, compacted: 0 } };
+    return { messages: plain.messages, entryIds: keptIds(entries, plain.stats.kept), stats: { ...plain.stats, compacted: 0 } };
   }
   const summary = compactionMessage(live, summaryText(live));
   const after = entries.slice(entries.findIndex((entry) => entry.id === live.covers!.to_id) + 1);
   const tail = window(after, Math.max(settings.budgetTokens - estimateMessageTokens(summary), 0));
-  return { messages: [summary, ...tail.messages], stats: { ...tail.stats, estimated_tokens: tail.stats.estimated_tokens + estimateMessageTokens(summary), compacted: 1, ...(settings.steppedWindow ? { head: live.id } : {}) } };
+  return { messages: [summary, ...tail.messages], entryIds: [live.id, ...keptIds(after, tail.stats.kept)], stats: { ...tail.stats, estimated_tokens: tail.stats.estimated_tokens + estimateMessageTokens(summary), compacted: 1, ...(settings.steppedWindow ? { head: live.id } : {}) } };
 };
 
 // The owner's own exchange on a chain: inputs entirely in the owner's own words, and Waldo's reply to each (the row the

@@ -1,6 +1,6 @@
 {
-  "packages/runtime/src/channels/owner-do.ts": 6751,
-  "packages/runtime/src/channels/owner-turn.ts": 1517,
+  "packages/runtime/src/channels/owner-do.ts": 6676,
+  "packages/runtime/src/channels/owner-turn.ts": 1511,
   "packages/runtime/src/channels/approvals.ts": 2478,
   "packages/runtime/src/llm/provider.ts": 1981
 }

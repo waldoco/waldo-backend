@@ -7,18 +7,21 @@ import { AGENT_MAIL_DIRECTORY_RETRY_MS, mailForModel } from './turn';
 
 export const INBOUND_THREAD_PREFIX = 'inbound:';
 
-// Under the one loop, mail to the Waldo address runs no turn of its own: each admitted row, one admitted before this
-// release included, becomes one pointer fact and is handed over (its bytes kept for the read below). A handle released
-// since closes its mail unread, as the turn did. routesHere throws when the directory cannot say; the rest waits.
-export const handToLoop = async (deps: Readonly<{ inbox: AgentMailInbox; routesHere(handle: string): Promise<boolean>; append(fact: InboxFactInput): void }>): Promise<void> => {
+// Mail to the Waldo address runs no turn of its own: each admitted row, one admitted before this release included, becomes
+// one pointer fact and is handed over (its bytes kept for the read below). A handle released since closes its mail unread,
+// as the turn did. routesHere throws when the directory cannot say; the rest waits. With nothing pending, rows left mid
+// hand-off by an evicted object (not in attempts) are recovered instead. Returns whether there was mail to hand over.
+export const handToLoop = async (deps: Readonly<{ inbox: AgentMailInbox; attempts: ReadonlySet<string>; routesHere(handle: string): Promise<boolean>; append(fact: InboxFactInput): void }>): Promise<boolean> => {
+  if (!deps.inbox.pending().length) { deps.inbox.recover(deps.attempts); return false; }
   for (const row of deps.inbox.pending()) {
     let routed: boolean;
-    try { routed = await deps.routesHere(row.handle); } catch { deps.inbox.retryLater(AGENT_MAIL_DIRECTORY_RETRY_MS); return; }
+    try { routed = await deps.routesHere(row.handle); } catch { deps.inbox.retryLater(AGENT_MAIL_DIRECTORY_RETRY_MS); return true; }
     if (!routed) { deps.inbox.end(row, 'closed'); continue; }
     const head = await PostalMime.parse(deps.inbox.raw(row.id)).catch(() => null);
     deps.append(inboundEmailFact({ handle: row.handle, rowId: row.id, from: head?.from?.address ?? '', admittedAt: row.admitted_at }));
     deps.inbox.handOff(row);
   }
+  return true;
 };
 
 type Deps = Readonly<{ inbox: () => AgentMailInbox; address(handle: string): string; canaries(): readonly string[] }>;

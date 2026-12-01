@@ -104,7 +104,7 @@ describe('prompt cache prefix', () => {
     }
     expect(bodies).toHaveLength(5);
     // A marker is not content, so prefixes compare without them.
-    const unmarked = (value: unknown) => JSON.stringify(value).replaceAll(',"cache_control":{"type":"ephemeral"}', '');
+    const unmarked = (value: unknown) => JSON.stringify(value).replaceAll(',"cache_control":{"type":"ephemeral","ttl":"1h"}', '');
     const marks = (body: (typeof bodies)[number]) => body.messages.flatMap((message, at) => message.content.some((block) => block.cache_control) ? [at] : []);
     const shared = (a: (typeof bodies)[number], b: (typeof bodies)[number]) => {
       let length = 0;
@@ -113,7 +113,7 @@ describe('prompt cache prefix', () => {
     };
     const reads: number[] = [];
     for (const [index, body] of bodies.entries()) {
-      expect(body.system).toEqual([expect.objectContaining({ cache_control: { type: 'ephemeral' } })]);
+      expect(body.system).toEqual([expect.objectContaining({ cache_control: { type: 'ephemeral', ttl: '1h' } })]);
       expect(marks(body)).toEqual(body.messages.map((_message, at) => at).slice(-3));
       // The longest run of leading messages this call shares with an earlier one must end at a block an earlier call
       // marked (a cache entry exists there), within the 20-block lookback of this call's first marker.

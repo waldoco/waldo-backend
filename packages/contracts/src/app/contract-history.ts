@@ -59,7 +59,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
   chat: {
     2: 'A running message carries its draft so far.',
     3: 'A running message carries what kind of work its tools are on.',
-    4: null, 5: null,
+    4: 'A reply carries a file part for each file its turn produced (an exported PDF), opened at GET /app/v1/files/<file_ref>.', 5: null,
     6: 'A rated reply carries its rating.',
     7: 'A reply carries the notes Waldo had in front of it (memory_used).',
     8: 'A reply Waldo drew a chart in carries it as a chart_series part.',

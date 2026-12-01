@@ -30,25 +30,13 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   SPEND_UNLIMITED_OWNERS?: string;
   // 'on' turns conversation compaction on for the app chat; anything else keeps the plain window.
   WALDO_COMPACTION?: string;
-  // '1' cuts chat history in steps and holds the start between cuts, so the provider's cache keeps the leading history.
-  WALDO_STEPPED_WINDOW?: string;
-  // '1' caps standing orders and quests in the prompt and clears a turn's tool results down to the latest few past a size.
-  WALDO_CONTEXT_CAPS?: string;
   // '1' runs the compaction a drain makes due in a later alarm pass of its own, never in the pass that ran the owner's turns.
   WALDO_COMPACTION_WAKE?: string;
-  // '1' holds every chat's history to the conversation layer of the call budget and measures each call against its class's ceiling.
-  WALDO_CALL_CEILINGS?: string;
   // The context budget's sizes (conversation/context-budget.ts); each defaults to its value there.
   WALDO_HISTORY_BUDGET_TOKENS?: string;
-  WALDO_CHAT_CEILING_TOKENS?: string;
-  WALDO_JOB_CEILING_TOKENS?: string;
-  WALDO_HARD_CEILING_TOKENS?: string;
   WALDO_STEPPED_WINDOW_TARGET?: string;
-  WALDO_TOOL_RESULTS_CLEAR_AT_CHARS?: string;
   WALDO_TOOL_RESULTS_KEEP_LATEST?: string;
-  WALDO_STANDING_ORDERS_CHARS?: string;
   WALDO_WHATS_NEW_CHARS?: string;
-  WALDO_QUESTS_CHARS?: string;
   WALDO_TIMEZONE_ASK?: string;
   WALDO_ENVIRONMENT?: string;
   WALDO_OWNER_DO_NAMESPACE?: string;
@@ -171,6 +159,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" serves /app/v1/device/calendar (the owner's phone-calendar consent and each phone's latest snapshot), hands the
   // changes between snapshots to the update judge, and offers query_phone_calendar. Off unless "1".
   DEVICE_CALENDAR?: string;
+  // "1" serves the owner's phone contacts (consent and uploads, /app/v1/phone-context/) and search_contacts reads them. Off unless "1".
+  PHONE_CONTEXT?: string;
   // "1" serves the device signals (power, app-open, sleep plan) and gives get_device_context the phones' sleep plans. Off unless "1".
   DEVICE_SIGNALS?: string;
   UNDO_SEND_HOLD_MS?: string;
@@ -191,8 +181,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   ARRIVAL_LOOK?: string;
   // "1": night (the phone's sleep focus, POST /app/v1/device/focus, else the owner's usual sleep from the health plane) takes the
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
-  // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
-  ONE_LOOP?: string;
   // MEMORY_FILES: runs see Waldo's memory files (memory/memory-files-context) in place of the pinned profile and facts blocks
   // and Waldo's notes page, and the brain gets memory_files; absent or anything but "1", as before. A migration switch.
   MEMORY_FILES?: string;
