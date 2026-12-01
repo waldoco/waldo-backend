@@ -397,7 +397,7 @@
           "PHONE_CONTEXT": "0",
           "DEVICE_SIGNALS": "1",
           "UNDO_SEND_HOLD_MS": "0",
-          "MEMORY_FILES": "0",
+          "MEMORY_FILES": "1",
           "HEALTH_CHARTS": "1",
           "PEOPLE_MAP": "1",
           "DEVICE_PLACE": "1",

@@ -1,10 +1,8 @@
-import { memoryFilesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type MemoryFilesArgs, type MemoryFileView, type MemoryIndexView, type ToolHandler, type ToolName, type ToolResult } from '@waldo/contracts';
-import { numericHealthIn } from '../scribe/sanitiser';
+import { MODEL_CONTEXT_SPECS, memoryFilesArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ModelName, type WaldoNotes, type MemoryFilesArgs, type MemoryFileView, type MemoryIndexView, type ToolHandler, type ToolName, type ToolResult } from '@waldo/contracts';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
-import { ground, statedReading, type Claim } from './claims';
-import { healthLinesRefused } from './memory-file-fence';
-import { memoryFileText } from './memory-files-context';
-import { budgetOf, isCoreFile, linesOf, MEMORY_FILE_NAMES, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles } from './memory-files';
+import { ground, type ClaimStore } from './claims';
+import { memoryFilesSection, memoryFileText, seedMemoryFiles } from './memory-files-context';
+import { budgetOf, isCoreFile, linesOf, MEMORY_FILE_NAMES, memoryFileBudgets, memoryFiles, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles } from './memory-files';
 
 // The brain's one tool over Waldo's memory files, modelled on Anthropic's memory tool: view (the index, or a file at any
 // revision), write, create, rename and retire, each with its own checks. Task workers are not given it: a worker proposes a
@@ -13,14 +11,7 @@ export type MemoryFileDeps = Readonly<{
   files: MemoryFiles;
   budgets: () => MemoryFileBudgets;
   now: () => number;
-  // The texts of the owner's own stated health notes (ownerStatedTexts), whose dated numbers stay the owner's to keep.
-  ownerStated: () => readonly string[];
 }>;
-
-// Only a health note the owner stated vouches for a number: one they typed about anything else ("58 employees") vouches for
-// nothing a health read returned.
-export const ownerStatedTexts = (claims: readonly Claim[]): string[] =>
-  claims.filter(claim => (claim.origin === 'owner' || claim.source === 'stated') && (claim.kind === 'health' || statedReading(claim))).map(claim => claim.text);
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => (TOOL_PERMISSIONS[trigger] as readonly string[]).includes(name));
 // As remember marks a run's note (tools/live/memory.ts ranByWaldo): a run whose prompt was the owner's own text reads as outside
@@ -35,7 +26,7 @@ const rejected = (error: string) => ({ ok: false as const, code: 'rejected' as c
 const rejectedWith = (error: string, file: MemoryFile, budget: number) => ({
   ...rejected(`${error}\n${memoryFileText(file, budget)}`), ...(file.lines.some(line => line.outside) ? { source_taint: 'external' as const } : {}),
 });
-// The owner's own message words, in a turn that is theirs alone: what they say there vouches for its numbers.
+// The owner's own message words, in a turn that is theirs alone: only they vouch for an owner line.
 const ownWords = (ctx: ToolDispatcherContext | undefined): string[] =>
   ctx?.ownerMessage?.ownWordsOnly && ctx.ownerMessage.words && !outsideIn(ctx) ? [ctx.ownerMessage.words] : [];
 
@@ -86,11 +77,7 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
     const path = args.path!, content = args.content!, reason = args.reason!;
     const ownerRefusal = ownerLinesRefusal(args.owner_lines ?? [], ctx);
     if (ownerRefusal) return rejected(ownerRefusal);
-    const text = [...linesOf(content), ...(args.summary ? [args.summary] : [])];
-    const read = healthLinesRefused(text, ctx?.healthReadNumbers, [...deps.ownerStated(), ...ownWords(ctx)]);
-    if (read.length) return rejected(`Line ${read.join(', ')} of the file${args.summary ? ' (the summary counts as the last line)' : ''} carries a value this run read from the health plane. Readings stay on the health plane and are read live; say what they mean in words, without the number, and write it again.`);
     const outside = outsideIn(ctx);
-    if (outside && text.some(numericHealthIn)) return rejected('This run read someone else\'s words, and the file carries a health reading, which is never kept from outside content. Say it in words, without the number, and write it again.');
     const written = writeAsWaldo(deps.files, { name: path, read_revision: args.read_revision ?? 0, content, reason, run_id: ctx?.turnId ?? null, at: deps.now(), budgetTokens: budget(path), outside,
       ...(args.summary ? { summary: args.summary } : {}), ...(create ? { create: true } : {}), ...(args.owner_lines?.length ? { ownerLines: args.owner_lines } : {}) });
     if (written.ok) return changed(written.file);
@@ -131,7 +118,7 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
 
   return {
     name: 'memory_files',
-    description: 'Your memory files: view the index or a file (any revision), write a whole file with the revision read, create, rename or retire a topic file such as people/<name>.md. Keep owner lines exactly.',
+    description: 'Your memory files: view the index or a file (any revision), write a whole file with the revision read, create, rename or retire a topic file such as people/<name>.md. Keep owner lines exactly. Health facts and your reads of them belong here, numbers included; synced series are read live with get_health, not copied in.',
     schema: memoryFilesArgsSchema,
     trigger_allowlist: allowlist('memory_files'),
     autonomy_gated: false,
@@ -146,4 +133,17 @@ export const memoryFilesHandler = (deps: MemoryFileDeps) => {
       }
     },
   } satisfies ToolHandler<MemoryFilesArgs, unknown, ToolDispatcherContext>;
+};
+
+// One owner's memory files as the owner object wires them: the section every turn and run sees (seeded once from the pinned
+// blocks and the notes page, then Waldo's own), and the one memory_files handler, which the compaction flush also uses.
+export const ownerMemoryFiles = (sql: SqlStorage, store: ClaimStore, notes: () => WaldoNotes, chatModel: () => ModelName) => {
+  const files = memoryFiles(sql);
+  return {
+    section: (model: ModelName): string => {
+      seedMemoryFiles(files, store, notes(), Date.now());
+      return memoryFilesSection(files, memoryFileBudgets(MODEL_CONTEXT_SPECS[model]));
+    },
+    handler: memoryFilesHandler({ files, budgets: () => memoryFileBudgets(MODEL_CONTEXT_SPECS[chatModel()]), now: Date.now }),
+  };
 };
