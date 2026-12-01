@@ -153,6 +153,7 @@ import {
 import { EGRESS_TARGET_PATHS, OPEN_PUBLIC, OPEN_PUBLIC_TOOLS, evaluateDeclaredEgress } from './egress-policy';
 import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
 import { actsOnOutside } from '../tools/run-authority';
+import { ownerAsked } from '../channels/owner-asked';
 import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
 import { keepOpaqueIds } from './opaque-ids';
@@ -613,6 +614,11 @@ export const recordNeedsOwnerCard = async (
 };
 
 const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task']);
+// A deletion that cannot be undone: a forget purges for good, and removing everything of a kind leaves a receipt that cannot
+// name what went. Unless the owner asked for it in their own words, it goes on their card, flagged or not (orchestrator rulings
+// of 1 Dec on the 8 and 13 Nov rulings). A single cancel is undone within its window, so it goes with a receipt.
+export const deletionNeedsCard = (tool: ToolName, args: unknown, ctx: Parameters<typeof ownerAsked>[0]): boolean =>
+  (tool === 'forget_memory' || clearsEverything(tool, args)) && !ownerAsked(ctx);
 const MEDICINE_TOOLS: ReadonlySet<ToolName> = new Set(['track_medication', 'log_medication', 'stop_medication']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
@@ -691,11 +697,11 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('tool argument taint invalid', 'invalid_args');
     }
 
-    // The gate holds in a run the model flagged for stranger content's malicious intent. The mark alone holds it only for two
-    // fences on the closed list: a medicine (the dosing fence trusts stored labels as the owner's words) and a removal of
-    // everything of a kind (a deletion no receipt can name).
-    const fenceByMark = isExternalSourceTaint(sourceTaint.data) && (MEDICINE_TOOLS.has(tool.data) || clearsEverything(tool.data, payload.args));
-    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) || fenceByMark ? 'external' as const : null;
+    // The gate holds in a run the model flagged for stranger content's malicious intent. Two fences on the closed list hold it
+    // too: a medicine on the outside mark alone (the dosing fence trusts stored labels as the owner's words), and a deletion
+    // that cannot be undone the owner did not ask for in their own words (deletionNeedsCard).
+    const fenceByMark = isExternalSourceTaint(sourceTaint.data) && MEDICINE_TOOLS.has(tool.data);
+    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) || fenceByMark || deletionNeedsCard(tool.data, payload.args, ctx as Parameters<typeof ownerAsked>[0]) ? 'external' as const : null;
     if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only
