@@ -1,7 +1,5 @@
 import { z } from 'zod';
 import { channelNameSchema } from '../../adapters/channel';
-import { docProviderSchema } from '../../adapters/doc';
-import { iso8601Schema } from '../../core/error';
 import { idempotencyKeySchema } from '../../runtime/outbox';
 import { replacesApprovalSchema } from './approvals';
 
@@ -28,42 +26,8 @@ export const sendMessageArgsSchema = z.strictObject({
 });
 export type SendMessageArgs = z.infer<typeof sendMessageArgsSchema>;
 
-export const taskPrioritySchema = z.enum(['low', 'medium', 'high']);
-export type TaskPriority = z.infer<typeof taskPrioritySchema>;
-
-// `title` only — task descriptions never cross the privacy wall (ADR-0021). `reasoning` is
-// the mandatory audit surface every task mutation carries.
-export const writeTaskArgsSchema = z.strictObject({
-  title: z.string().min(1).max(200),
-  due: iso8601Schema.optional(),
-  priority: taskPrioritySchema.optional(),
-  tags: z.array(z.string().min(1)).max(10).optional(),
-  parent_task_id: z.string().min(1).optional(),
-  reasoning: z.string().min(1).max(500),
-});
-export type WriteTaskArgs = z.infer<typeof writeTaskArgsSchema>;
-
-export const taskStatusSchema = z.enum(['todo', 'in_progress', 'done', 'cancelled']);
-export type TaskStatus = z.infer<typeof taskStatusSchema>;
-
-// status 'done' is connector_write under ADR-0018 — third-party-observable, so even L3
-// confirms; the autonomy gate reads the transition from these args.
-export const updateTaskArgsSchema = z.strictObject({
-  task_id: z.string().min(1),
-  changes: z.strictObject({
-    title: z.string().min(1).max(200).optional(),
-    due: iso8601Schema.optional(),
-    priority: taskPrioritySchema.optional(),
-    status: taskStatusSchema.optional(),
-    tags_add: z.array(z.string().min(1)).optional(),
-    tags_remove: z.array(z.string().min(1)).optional(),
-  }),
-  reasoning: z.string().min(1).max(500),
-});
-export type UpdateTaskArgs = z.infer<typeof updateTaskArgsSchema>;
-
-// Google Tasks is an explicitly selected provider surface. Local Hall task tools keep
-// their original meaning. Due dates are calendar dates: this API discards time of day.
+// Google Tasks is an explicitly selected provider surface. Due dates are calendar dates:
+// this API discards time of day.
 export const googleTaskChangesSchema = z.strictObject({
   title: z.string().trim().min(1).max(1024).optional(),
   notes: z.string().max(8192).nullable().optional(),
@@ -108,17 +72,6 @@ export const googleTaskProposalSchema = z.strictObject({
 });
 export type GoogleTaskProposal = z.infer<typeof googleTaskProposalSchema>;
 
-// destination reuses the DocProvider vocabulary (ADR-0025): 'r2_scratch' is the one
-// representation of the R2 scratch space, so a bare 'scratch' is a parse failure.
-export const draftDocumentArgsSchema = z.strictObject({
-  title: z.string().min(1).max(200),
-  body_markdown: z.string().min(1).max(50_000),
-  destination: docProviderSchema,
-  parent_folder_id: z.string().min(1).optional(),
-  shareable: z.boolean().default(false),
-});
-export type DraftDocumentArgs = z.infer<typeof draftDocumentArgsSchema>;
-
 // Drafts carry no approval rail; sends do. Tool args carry bare addresses: display-name
 // forms are the adapter's inbound draft shape, never the model's outbound one.
 export const draftEmailArgsSchema = z.strictObject({
@@ -153,38 +106,6 @@ export const sendAgentMailArgsSchema = z.strictObject({
   replaces: replacesApprovalSchema,
 }).refine(args => args.to.length + (args.cc?.length ?? 0) <= AGENT_MAIL_SEND_RECIPIENTS_MAX, { error: 'at most 50 recipients in all', path: ['cc'] });
 export type SendAgentMailArgs = z.infer<typeof sendAgentMailArgsSchema>;
-
-// 'energized'/'steady' mirror the form-zone vocabulary (health/crs); 'avoid_trough' is a
-// scheduling-only preference. 'peak' is deliberately absent — it names a load zone, not a
-// form zone.
-export const formZonePreferenceSchema = z.enum(['energized', 'steady', 'avoid_trough']);
-export type FormZonePreference = z.infer<typeof formZonePreferenceSchema>;
-
-// Sending invites is connector_write (ADR-0018) — proposals always confirm, even at L3.
-export const proposeScheduleArgsSchema = z.strictObject({
-  account: z.email().optional(),
-  attendees: z.array(z.email()).min(1).max(50),
-  duration_min: z.int().min(15).max(480),
-  title: z.string().min(1).max(200),
-  description_markdown: z.string().max(2_000).optional(),
-  earliest: iso8601Schema.optional(),
-  latest: iso8601Schema.optional(),
-  prefer_user_form_zone: formZonePreferenceSchema.optional(),
-});
-export type ProposeScheduleArgs = z.infer<typeof proposeScheduleArgsSchema>;
-
-export const sheetWriteModeSchema = z.enum(['overwrite', 'append']);
-export type SheetWriteMode = z.infer<typeof sheetWriteModeSchema>;
-
-export const writeSheetCellArgsSchema = z.strictObject({
-  account: z.email().optional(),
-  sheet_id: z.string().min(1),
-  // A1 notation, e.g. "Sheet1!A5"; single-cell-ness is provider-checked (ADR-0026).
-  range: z.string().min(1).max(100),
-  value: z.union([z.string(), z.number()]),
-  mode: sheetWriteModeSchema.default('overwrite'),
-});
-export type WriteSheetCellArgs = z.infer<typeof writeSheetCellArgsSchema>;
 
 // Typed even though 'execute_code' sits in zero current ACLs (ADR-0050):
 // re-enabling is an ACL change, not a breaking type change. The 30_000 ms hard cap and the

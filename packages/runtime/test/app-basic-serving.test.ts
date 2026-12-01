@@ -9,6 +9,7 @@ import { handleApp } from '../src/channels/app-api';
 import { routerSignature, linkCodeHash } from '../src/identity/owner-directory';
 import { APP_SESSION_FENCE_PATH, appSessionFenceSignature } from '../src/identity/app-session-fence';
 import { INTERRUPTED_NOTICES } from '../src/prompt/fixed-lines';
+import { skipBaselines } from './helpers/baseline-clock';
 
 const proof=vi.hoisted(()=>({inputs:[] as any[],outputs:[] as any[][],telegram:0,hold:null as null|(()=>Promise<void>)}));
 vi.mock('openai',()=>({default:class {responses={create:async(input:any)=>{
@@ -21,6 +22,7 @@ it('signed no-Telegram app signin, chat history, lost ACK restart readback, isol
   proof.inputs=[];proof.outputs=[];proof.telegram=0;
   const name=`basic-app-owner-${crypto.randomUUID()}`,stub=env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   await runInDurableObject(stub,async(_unused,state)=>{
+    await skipBaselines(state);
     const SECRET='fictional-basic-app-router-secret-000000000000',DIRECTORY='https://basic-app.fixture.invalid',OWNER='10000000-0000-0000-0000-000000000001',AUTH='20000000-0000-0000-0000-000000000001',EMAIL='owner@example.test';
     const calls:string[]=[];let hash:string|undefined,live=false,directoryUnavailable=false,settingsWrites=0;let savedZone='UTC',healthReads=0;const created=new Date().toISOString(),expires=Date.now()+3600000;
     const fetcher=vi.spyOn(globalThis,'fetch').mockImplementation(async(input,init)=>{
@@ -111,9 +113,12 @@ it('signed no-Telegram app signin, chat history, lost ACK restart readback, isol
       await vi.waitFor(()=>expect(state.storage.kv.get<any>(`app:inbox-record:${duringReady.message_id}`)?.state).toBe('interrupted'));
       expect(proof.inputs.length).toBe(beforeRevokedReady);live=true;
       expect(((await (await app('/chat/main',undefined,credential)).json()) as any).messages.some((message:any)=>message.id===duringReady.message_id)).toBe(false);
-      const longClient='max-text-client-0001',long=await (await app('/chat/main/messages',{client_message_id:longClient,text:'x'.repeat(4000)},credential)).json() as any;
+      const longText=`${'The plan, line by line. '.repeat(416)}The last thing: book the venue for Friday.`,longClient='max-text-client-0001',long=await (await app('/chat/main/messages',{client_message_id:longClient,text:longText},credential)).json() as any;
       await vi.waitFor(()=>expect(state.storage.kv.get<any>(`app:inbox-record:${long.message_id}`)?.state).toBe('completed'));
-      expect((await app('/chat/main/messages',{client_message_id:'too-long-client-0001',text:'x'.repeat(4001)},credential)).status).toBe(403);
+      expect(longText.length).toBeGreaterThan(10_000);
+      // The whole message reaches the model, its last line included.
+      expect(proof.inputs.some(input=>!input.text?.format&&JSON.stringify(input).includes('The last thing: book the venue for Friday.'))).toBe(true);
+      expect((await app('/chat/main/messages',{client_message_id:'too-long-client-0001',text:'x'.repeat(65_537)},credential)).status).toBe(403);
       const ordinaryBefore=proof.inputs.filter(i=>!i.text?.format).length;
       let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});proof.hold=()=>held;
       const blockedId='blocked-running-client',blocked=await (await app('/chat/main/messages',{client_message_id:blockedId,text:'Interrupted in-flight turn'},credential)).json() as any;

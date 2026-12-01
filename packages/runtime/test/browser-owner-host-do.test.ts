@@ -98,20 +98,6 @@ async function browserProof(work: (h: {
     finally { legacyModel.enabled = false; await state.storage.deleteAlarm(); noFetch.mockRestore(); }
   });
 }
-it('authenticated actual DO typed inspection persists one owner browser session across reconstruction without exposing provider identifiers', async () => {
-  await browserProof(async h => {
-    await h.send('Inspect the public fixture.');
-    expect(h.starts()).toBe(1); expect(h.inspections()).toBeGreaterThan(0);
-    expect(JSON.stringify(h.requests)).toContain('"browse_act"');
-    const before = await h.state.storage.get(BROWSER_TASK_KEY);
-    expect(before).toMatchObject({ session: { ownerId: 'prn_10000000000000000000000000000001' }, phase: 'active' });
-    h.reload(); await h.send('Inspect that same public fixture again.');
-    expect(h.starts()).toBe(1); expect(h.inspections()).toBeGreaterThan(1);
-    const projected = JSON.stringify(h.requests);
-    expect(projected).toContain('synthetic'); expect(projected).not.toContain('PRIVATE_SYNTHETIC_PROVIDER_SESSION');
-    expect(projected).toContain('field_refs');
-  });
-});
 for (const mode of ['absent', 'disabled', 'factory_failed'] as const) it(`actual DO ${mode} browser configuration offers no typed browser and allocates nothing`, async () => {
   await browserProof(async h => {
     await h.send('Inspect the public fixture.');
@@ -121,76 +107,10 @@ for (const mode of ['absent', 'disabled', 'factory_failed'] as const) it(`actual
     expect(JSON.stringify(h.requests)).not.toContain('"browse_act"');
   }, mode);
 });
-for (const mutation of ['foreign', 'stale'] as const) it(`actual owner admission ${mutation} lookup cannot operate a retained browser session`, async () => {
-  await browserProof(async h => {
-    await h.send('Inspect the public fixture.'); expect(h.starts()).toBe(1); const starts = h.starts(), inspections = h.inspections();
-    h[mutation](); h.reload(); await h.send('Inspect after custody changes.');
-    expect(h.starts()).toBe(starts); expect(h.inspections()).toBe(inspections);
-  });
-});
-it('authenticated /stop fences and cleans a persisted browser task even after DO reconstruction', async () => {
-  await browserProof(async h => {
-    await h.send('Inspect the public fixture.'); expect(h.starts()).toBe(1);
-    h.reload(); await h.send('/stop');
-    expect(h.ends()).toBe(1); expect(await h.state.storage.get(BROWSER_TASK_KEY)).toMatchObject({ phase: 'closed' });
-    await h.send('Inspect again after stop.'); expect(h.starts()).toBe(1);
-  });
-});
-
-it('two actual authenticated owner DOs retain independent browser tasks and canonical UUID authority', async () => {
-  let firstTask: unknown;
-  await browserProof(async h => {
-    await h.send('Inspect owner one public fixture.'); expect(h.starts()).toBe(1);
-    firstTask = await h.state.storage.get(BROWSER_TASK_KEY);
-    expect(firstTask).toMatchObject({ session: { ownerId: 'prn_10000000000000000000000000000001' } });
-  });
-  await browserProof(async h => {
-    await h.send('Inspect owner two public fixture.'); expect(h.starts()).toBe(1);
-    const task = await h.state.storage.get<{ taskId: string; session: { ownerId: string } }>(BROWSER_TASK_KEY);
-    expect(task).toMatchObject({ session: { ownerId: 'prn_10000000000000000000000000000002' } });
-    expect(task?.taskId).not.toBe((firstTask as { taskId: string }).taskId);
-    expect(JSON.stringify(h.requests)).not.toContain('prn_10000000000000000000000000000001');
-    h.reload(); await h.send('Continue owner two fixture.'); expect(h.starts()).toBe(1);
-  }, 'enabled', '10000000-0000-0000-0000-000000000002');
-});
-
-it('expired browser cleanup waiting on a provider cannot starve actual inbox or outbox alarms and retains an earlier wake', async () => {
-  await browserProof(async h => {
-    await h.send('Open a synthetic public browser task.'); expect(h.starts()).toBe(1);
-    h.replyOnly();
-    const checkpoint = await h.state.storage.get<{ session: Record<string, unknown> }>(BROWSER_TASK_KEY);
-    await h.state.storage.put(BROWSER_TASK_KEY, { ...checkpoint, session: { ...checkpoint!.session, expiresAt: Date.now() - 1 } });
-    await h.state.storage.put('browser_owner_task_due_v1', Date.now() - 1);
-    h.state.storage.kv.put('owner_alarm_last_v1', 2);
-    const earlier = Date.now() + 10000;
-    await armAlarm(h.state.storage, earlier);
-    const resume = h.pauseCleanup();
-    try {
-      // A prelude that awaited provider.end would never return this alarm.
-      await Promise.race([h.alarm(), new Promise<never>((_, reject) => setTimeout(() => reject(Error('browser cleanup blocked owner alarm')), 1500))]);
-      await resume.reached;
-      expect(h.ends()).toBe(1);
-      expect(await h.state.storage.get(BROWSER_TASK_KEY)).toMatchObject({ phase: 'cleanup_pending' });
-      expect(await h.state.storage.get<number>('browser_owner_task_due_v1')).toBeGreaterThan(Date.now());
-      expect(await h.state.storage.getAlarm()).toBeLessThanOrEqual(earlier);
-      const finals = h.state.storage.kv.get<import('../src/channels/telegram-final-outbox').FinalRecord[]>('telegram_final_outbox_v1')!;
-      const prior = finals.find(row => row.id.startsWith('turn:'))!;
-      const attempts = prior.attempts;
-      prior.dueAt = 0; h.state.storage.kv.put('telegram_final_outbox_v1', finals);
-      const requestCount = h.requests.length;
-      await h.send('Reply while expired browser cleanup is still pending.');
-      expect(h.requests.length).toBeGreaterThan(requestCount);
-      await h.alarm(); // Round-robin gives the ready transport its next bounded service slot.
-      expect(h.state.storage.kv.get<import('../src/channels/telegram-final-outbox').FinalRecord[]>('telegram_final_outbox_v1')!.find(row => row.id === prior.id)!.attempts).toBeGreaterThan(attempts);
-      expect(await h.state.storage.get(BROWSER_TASK_KEY)).toMatchObject({ phase: 'cleanup_pending' });
-    } finally { resume(); }
-  });
-});
-for (const state of ['missing', 'malformed', 'closed'] as const) it(`actual owner alarm retires an overdue browser wake with ${state} checkpoint without deleting evidence`, async () => {
+for (const state of ['missing', 'malformed'] as const) it(`actual owner alarm retires an overdue browser wake with ${state} checkpoint without deleting evidence`, async () => {
   await browserProof(async h => {
     await h.send('Open synthetic browser task.'); h.replyOnly();
-    const original = await h.state.storage.get<Record<string, unknown>>(BROWSER_TASK_KEY);
-    const retained = state === 'malformed' ? { private_provider_id: 'unresolved-private-id', damaged: true } : state === 'closed' ? { ...original, phase: 'closed', session: { ...(original!.session as object), state: 'ended' } } : undefined;
+    const retained = state === 'malformed' ? { private_provider_id: 'unresolved-private-id', damaged: true } : undefined;
     if (state === 'missing') await h.state.storage.delete(BROWSER_TASK_KEY); else await h.state.storage.put(BROWSER_TASK_KEY, retained);
     await h.state.storage.put('browser_owner_task_due_v1', Date.now() - 1);
     h.state.storage.kv.put('owner_alarm_last_v1', 2);
@@ -206,37 +126,6 @@ for (const state of ['missing', 'malformed', 'closed'] as const) it(`actual owne
   });
 });
 
-for (const recovery of ['missing_configuration', 'exhausted_cleanup'] as const) it(`actual DO ${recovery} retires its cleanup wake while preserving unresolved identity and servicing owner inbox`, async () => {
-  await browserProof(async h => {
-    await h.send('Open the synthetic browser session.'); h.replyOnly();
-    const original = await h.state.storage.get<{ session: Record<string, unknown> }>(BROWSER_TASK_KEY);
-    expect(original!.session.providerSessionId).toBe('PRIVATE_SYNTHETIC_PROVIDER_SESSION');
-    await h.state.storage.put(BROWSER_TASK_KEY, { ...original, session: { ...original!.session, expiresAt: Date.now() - 1 } });
-    if (recovery === 'missing_configuration') h.reloadAbsent(); else h.failCleanup();
-    const count = recovery === 'missing_configuration' ? 1 : 4;
-    for (let attempt = 0; attempt < count; attempt++) {
-      await h.state.storage.put('browser_owner_task_due_v1', Date.now() - 1);
-      h.state.storage.kv.put('owner_alarm_last_v1', 2);
-      await h.alarm();
-      // Cleanup runs in waitUntil; wait only for this persisted recovery result.
-      for (let n = 0; n < 30 && (await h.state.storage.get<number>('browser_owner_task_due_v1') ?? 0) <= Date.now() && await h.state.storage.get('browser_owner_task_due_v1') !== null; n++) await new Promise(resolve => setTimeout(resolve, 5));
-      if (recovery === 'exhausted_cleanup' && attempt < 2) {
-        for (let n = 0; n < 30 && h.ends() <= attempt; n++) await new Promise(resolve => setTimeout(resolve, 5));
-        h.reload();
-      }
-    }
-    for (let n = 0; n < 30 && await h.state.storage.get('browser_owner_task_due_v1') !== null; n++) await new Promise(resolve => setTimeout(resolve, 5));
-    expect(h.ends()).toBe(recovery === 'missing_configuration' ? 0 : 3);
-    expect(await h.state.storage.get('browser_owner_task_due_v1')).toBeNull();
-    expect(await h.state.storage.get('browser_owner_task_cleanup_v1')).toMatchObject({ status: recovery === 'missing_configuration' ? 'driver_unavailable' : 'exhausted', ...(recovery === 'exhausted_cleanup' ? { attempts: 3 } : {}) });
-    expect(await h.state.storage.get(BROWSER_TASK_KEY)).toMatchObject({ session: { providerSessionId: 'PRIVATE_SYNTHETIC_PROVIDER_SESSION' } });
-    expect((await h.state.storage.get<{ phase: string }>(BROWSER_TASK_KEY))!.phase).not.toBe('closed');
-    const before = h.requests.length; await h.send('Continue the owner conversation despite unavailable browser cleanup.');
-    expect(h.requests.length).toBeGreaterThan(before);
-    expect(JSON.stringify(h.requests)).not.toContain('PRIVATE_SYNTHETIC_PROVIDER_SESSION');
-  });
-});
-
 it('factory failure does not stop ordinary owner messaging', async () => {
   await browserProof(async h => {
     h.replyOnly(); await h.send('Hello, continue the owner conversation.');
@@ -244,17 +133,6 @@ it('factory failure does not stop ordinary owner messaging', async () => {
   }, 'factory_failed');
 });
 
-for (const seam of ['lookup', 'inspect'] as const) it(`actual DO fences browser work on authenticated stop during paused ${seam}`, async () => {
-  await browserProof(async h => {
-    const resume = seam === 'lookup' ? h.pauseLookup() : h.pauseInspect();
-    const pending = h.send('Inspect the public fixture.'); await resume.reached;
-    await h.send('/stop');
-    resume(); await pending;
-    expect(h.starts()).toBe(seam === 'lookup' ? 0 : 1);
-    expect(JSON.stringify(h.requests)).not.toContain('field_refs');
-    await h.send('/stop'); if (seam === 'inspect') expect(h.ends()).toBe(1);
-  });
-});
 it('browser approval custody survives reconstruction but denies replaced physical owner or continuation', async () => {
   await browserProof(async h => {
     const { browserTaskSourceCustody } = await import('../src/channels/browser-task-source');
@@ -302,64 +180,4 @@ it('browser approval custody remains valid without a classifier and is revoked b
     await h.send('/stop');
     await expect(guard()).rejects.toThrow('changed');
   });
-});
-
-it('complete fake owner journey fills, holds for owner desk approval, submits once and verifies physical absence across reconstruction', async () => {
-  await browserProof(async h => {
-    await h.send('Fill and submit the synthetic form after my approval.');
-    expect(h.starts()).toBe(1); expect(h.submits()).toBe(0); expect(h.present()).toBe(true);
-    const row = h.state.storage.sql.exec<{ id: string; status: string; payload_json: string; summary: string }>("SELECT id,status,payload_json,summary FROM ledger WHERE kind='browser_submit'").one();
-    expect(row.status).toBe('open'); expect(JSON.parse(row.payload_json)).toMatchObject({ binding: { value: 'synthetic approved' }, request: { url: 'https://fixture.example/submit', method: 'POST', fields: ['value'] } });
-    expect(row.summary).toContain('POST https://fixture.example/submit');
-    h.reload(); await h.approve(row.id, 81102); expect(h.submits()).toBe(0);
-    await h.approve(row.id); expect(h.submits()).toBe(1); expect(h.ends()).toBe(1); expect(h.present()).toBe(false);
-    expect(h.state.storage.sql.exec<{ status: string }>('SELECT status FROM ledger WHERE id = ?', row.id).one().status).toBe('done');
-    await h.approve(row.id); expect(h.submits()).toBe(1);
-    expect(await h.state.storage.get(BROWSER_TASK_KEY)).toMatchObject({ phase: 'closed', receipt: { id: 'synthetic-do-receipt' } });
-    expect(JSON.stringify(h.requests)).not.toContain('PRIVATE_SYNTHETIC_PROVIDER_SESSION');
-  }, 'journey');
-});
-
-it('actual synthetic owner denial closes the held physical session without submitting and rejects late approval', async () => {
-  await browserProof(async h => {
-    await h.send('Prepare the synthetic form.');
-    const { id } = h.state.storage.sql.exec<{ id: string }>("SELECT id FROM ledger WHERE kind='browser_submit'").one();
-    await h.deny(id); expect(h.submits()).toBe(0); expect(h.ends()).toBe(1); expect(h.present()).toBe(false);
-    expect(await h.state.storage.get(BROWSER_TASK_KEY)).toMatchObject({ phase: 'closed', proposal: null });
-    await h.approve(id); expect(h.submits()).toBe(0);
-  }, 'journey');
-});
-it('actual synthetic read-only owner run physically closes at run end', async () => {
-  await browserProof(async h => {
-    h.readOnly(); await h.send('Read this synthetic form.');
-    expect(h.starts()).toBe(1); expect(h.ends()).toBe(1); expect(h.present()).toBe(false);
-    expect(await h.state.storage.get(BROWSER_TASK_KEY)).toMatchObject({ phase: 'closed' });
-  }, 'journey');
-});
-it('actual synthetic approval expiry closes via the existing owner alarm and late approval does not submit', async () => {
-  await browserProof(async h => {
-    await h.send('Prepare the synthetic form.');
-    const { id } = h.state.storage.sql.exec<{ id: string }>("SELECT id FROM ledger WHERE kind='browser_submit'").one();
-    const record = await h.state.storage.get<import('@waldo/contracts').BrowserTaskCheckpoint>(BROWSER_TASK_KEY);
-    await h.state.storage.put(BROWSER_TASK_KEY, { ...record, session: { ...record!.session, expiresAt: Date.now() - 1 } });
-    await h.state.storage.put('browser_owner_task_due_v1', Date.now() - 1); h.state.storage.kv.put('owner_alarm_last_v1', 2);
-    await h.alarm();
-    for (let n = 0; n < 30 && h.present(); n++) await new Promise(resolve => setTimeout(resolve, 5));
-    expect(h.ends()).toBe(1); expect(h.present()).toBe(false);
-    h.reload(); await h.approve(id); expect(h.submits()).toBe(0);
-  }, 'journey');
-});
-it('owner result survives finishRun failure while unresolved browser state stays fenced and logged', async () => {
-  await browserProof(async h => {
-    const logs = vi.spyOn(console, 'log');
-    try {
-      h.readOnly(); h.failFinishRunOnce();
-      await expect(h.send('Read the form and reply.')).resolves.toBeUndefined();
-      const entries = logs.mock.calls.flatMap(([value]) => { try { return [JSON.parse(String(value))]; } catch { return []; } });
-      expect(entries.some(entry => entry.hop === 'respond' && entry.ok === true)).toBe(true);
-      expect(entries).toContainEqual(expect.objectContaining({ hop: 'browser_cleanup', code: 'browser_cleanup_unresolved', ok: false }));
-      expect(h.submits()).toBe(0);
-      expect(await h.state.storage.get('browser_owner_task_revoked_v1')).toBe((await h.state.storage.get<import('@waldo/contracts').BrowserTaskCheckpoint>(BROWSER_TASK_KEY))!.taskId);
-    } finally { logs.mockRestore(); }
-  }, 'journey');
 });

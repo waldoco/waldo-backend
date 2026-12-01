@@ -118,11 +118,14 @@ type World = Readonly<{
   // One alarm pass at the wake the runtime armed; the wake it ran at, or null when nothing was armed.
   pass(): Promise<number | null>;
   watches(op: 'gmail_watch' | 'calendar_watch'): unknown[];
+  // What the console printed: a failed hop as it happened. A successful hop prints nothing.
   lines(hop: string): Line[];
+  // Every hop the owner object traced, successful or not, in order: whether it succeeded and its detail text.
+  traced(hop: string): readonly Readonly<{ ok: boolean; note: string }>[];
   row(id: string): Readonly<{ status: string; due_at: number; attempts: number }> | null;
   outbox(): readonly unknown[];
 }>;
-type Setup = Readonly<{ surface?: 'telegram' | 'app'; accounts?: readonly unknown[]; off?: readonly string[]; pushProject?: string; realtime?: boolean; oneLoop?: boolean }>;
+type Setup = Readonly<{ surface?: 'telegram' | 'app'; accounts?: readonly unknown[]; off?: readonly string[]; pushProject?: string; realtime?: boolean }>;
 
 const world = async (name: string, setup: Setup, run: (world: World) => Promise<void>) => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
@@ -134,7 +137,7 @@ const world = async (name: string, setup: Setup, run: (world: World) => Promise<
     if (setup.accounts) await state.storage.put('google:accounts', setup.accounts);
     state.storage.sql.exec('CREATE TABLE IF NOT EXISTS schedule_preferences (kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
     for (const kind of setup.off ?? []) state.storage.sql.exec('INSERT INTO schedule_preferences (kind, enabled) VALUES (?, 0)', kind);
-    const owner = new OwnerDO(state, { ...env, ...CONFIG, WALDO_OWNER_TELEGRAM_ID: setup.surface === 'app' ? undefined : '7', ...(setup.pushProject === undefined ? {} : { GMAIL_PUSH_PROJECT: setup.pushProject }), ...(setup.realtime ? { WALDO_DAY_STATE: '1' } : {}), ...(setup.oneLoop ? { ONE_LOOP: '1' } : {}) }) as unknown as Owner;
+    const owner = new OwnerDO(state, { ...env, ...CONFIG, WALDO_OWNER_TELEGRAM_ID: setup.surface === 'app' ? undefined : '7', ...(setup.pushProject === undefined ? {} : { GMAIL_PUSH_PROJECT: setup.pushProject }), ...(setup.realtime ? { WALDO_DAY_STATE: '1' } : {}) }) as unknown as Owner;
     const logs: MockInstance = vi.spyOn(console, 'log');
     const connect = async (id: string, scopes: readonly string[], email = EMAIL) => {
       edge.exchange = { id, scopes: [...scopes], email };
@@ -155,12 +158,18 @@ const world = async (name: string, setup: Setup, run: (world: World) => Promise<
       if (typeof raw !== 'string' || !raw.startsWith('{')) return [];
       try { const json = JSON.parse(raw) as Record<string, unknown>; return json.hop === hop ? [{ raw, json }] : []; } catch { return []; }
     });
+    const traced = (hop: string) => state.storage.sql.exec<{ ok: number; note: string | null }>('SELECT ok, note FROM trace_log WHERE hop = ? ORDER BY id', hop).toArray().map(row => ({ ok: row.ok === 1, note: row.note ?? '' }));
     const watches = (op: 'gmail_watch' | 'calendar_watch') => edge.ops.filter(body => body.op === op && body.do_name === name).map(body => body.connection);
     const row = (id: string) => state.storage.sql.exec<{ status: string; due_at: number; attempts: number }>('SELECT status, due_at, attempts FROM schedule WHERE id = ?', id).toArray()[0] ?? null;
     const outbox = () => kv.get<readonly unknown[]>(FINAL_OUTBOX_KEY) ?? [];
-    try { await run({ state, owner, connect, pass, watches, lines, row, outbox }); } finally { logs.mockRestore(); await state.storage.deleteAlarm(); }
+    try { await run({ state, owner, connect, pass, watches, lines, traced, row, outbox }); } finally { logs.mockRestore(); await state.storage.deleteAlarm(); }
   });
 };
+// Alarm passes until the condition holds. The loop's own runs share the alarm with the upkeep, so the upkeep is not always the next pass.
+const passUntil = async (w: World, done: () => boolean, most = 12) => { for (let n = 0; n < most && !done(); n++) if (await w.pass() === null) break; };
+// The trace table keeps only its newest rows, so "nothing was logged since" is read by row id, not by a count.
+const watchTraceMark = (w: World) => w.state.storage.sql.exec<{ id: number | null }>('SELECT MAX(id) AS id FROM trace_log').one().id ?? 0;
+const watchTracedSince = (w: World, mark: number) => w.state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM trace_log WHERE id > ? AND hop IN ('gmail_watch', 'calendar_watch')", mark).one().n;
 const codes = (world: World, hop: string) => world.lines(hop).map(({ json }) => json.code);
 const primaryOnly = () => [{ id: EMAIL, title: EMAIL, access_role: 'owner', primary: true, selected: true, hidden: false }];
 
@@ -175,10 +184,11 @@ describe('Gmail and Calendar watch upkeep', () => {
       expect(w.watches('gmail_watch')).toEqual(['conn-1']);
       expect(edge.ops.find(body => body.op === 'gmail_watch'), 'into the push topic').toMatchObject({ topic: 'projects/waldo-dev/topics/waldo-gmail-push' });
       expect(w.watches('calendar_watch')).toEqual(['conn-1']);
-      expect(codes(w, 'gmail_watch')).toEqual(['gmail_watches:accounts=1:started=1:failed=0:skipped=0']);
-      expect(codes(w, 'calendar_watch')).toEqual(['calendar_watches:accounts=1:started=1:failed=0:stopped=0']);
+      expect(w.traced('gmail_watch').map(line => line.ok)).toEqual([true]);
+      expect(w.traced('calendar_watch').map(line => line.ok)).toEqual([true]);
       // Logs carry the hop, outcome, code and time only.
       for (const { raw } of [...w.lines('gmail_watch'), ...w.lines('calendar_watch')]) expect(raw).not.toMatch(/@|conn-|example|history/);
+      for (const { note } of [...w.traced('gmail_watch'), ...w.traced('calendar_watch')]) expect(note).not.toMatch(/@|conn-|example|history/);
       expect(w.row(OLD_BRIEF_SWEEP_ID), 'no event-brief sweep').toBeNull();
       expect(w.row(WATCH_UPKEEP_ID)).toMatchObject({ status: 'armed', due_at: expect.any(Number) });
       expect(w.row(WATCH_UPKEEP_ID)!.due_at, 'the next check is an hour on').toBeGreaterThanOrEqual(connected + HOUR);
@@ -277,9 +287,11 @@ describe('Gmail and Calendar watch upkeep', () => {
       expect(w.watches('gmail_watch'), 'nothing is retried inside the backoff').toEqual(['conn-1']);
       await w.pass();
       expect(w.watches('gmail_watch')).toEqual(['conn-1', 'conn-1']);
-      expect(summaries()).toEqual(['gmail_watches:accounts=1:started=0:failed=1:skipped=0', 'gmail_watches:accounts=1:started=1:failed=0:skipped=0']);
+      // The console prints the failed summary only; the trace table holds the success that followed it.
+      expect(summaries()).toEqual(['gmail_watches:accounts=1:started=0:failed=1:skipped=0']);
+      expect(w.traced('gmail_watch').map(line => line.ok).filter((_ok, index, all) => index === 0 || index === all.length - 1)).toEqual([false, true]);
       expect(w.watches('calendar_watch'), 'a mail-only grant is never watched for calendar').toEqual([]);
-      expect(w.lines('calendar_watch')).toEqual([]);
+      expect(w.traced('calendar_watch')).toEqual([]);
     });
   });
 
@@ -293,9 +305,9 @@ describe('Gmail and Calendar watch upkeep', () => {
         expect(w.watches(other)).toEqual(['conn-1']);
         expect(codes(w, `${throwing}_watch`)).toEqual([`${throwing}_watch_failed`]);
         // Each account keeps its own backoff and the throw recorded none, so the next hourly check starts it.
-        await w.pass();
+        await passUntil(w, () => w.watches(`${throwing}_watch`).length > 0);
         expect(w.watches(`${throwing}_watch`)).toEqual(['conn-1']);
-        expect(codes(w, `${throwing}_watch`).at(-1)).toMatch(new RegExp(`^${throwing}_watches:accounts=1:started=1:failed=0`));
+        expect(w.traced(`${throwing}_watch`).map(line => line.ok)).toEqual([false, true]);
       });
     });
   }
@@ -307,10 +319,10 @@ describe('Gmail and Calendar watch upkeep', () => {
       expect(w.watches('gmail_watch')).toEqual(['conn-1']);
       expect(await w.owner.setup('telegram').act({ action: 'google.disconnect', id: 'conn-1' })).toBe(true);
       expect(w.row(WATCH_UPKEEP_ID)).toBeNull();
-      const [ops, logged] = [edge.ops.length, w.lines('gmail_watch').length + w.lines('calendar_watch').length];
+      const [ops, mark] = [edge.ops.length, watchTraceMark(w)];
       for (let n = 0; n < 30; n++) if (await w.pass() === null) break;
       expect(edge.ops.slice(ops).filter(body => String(body.op).endsWith('watch'))).toEqual([]);
-      expect(w.lines('gmail_watch').length + w.lines('calendar_watch').length).toBe(logged);
+      expect(watchTracedSince(w, mark)).toBe(0);
     });
   });
 
@@ -320,11 +332,12 @@ describe('Gmail and Calendar watch upkeep', () => {
       await w.pass();
       // An older Worker's disconnect removed the account and left the upkeep row.
       await w.state.storage.put('google:accounts', []);
-      const [ops, logged] = [edge.ops.length, w.lines('gmail_watch').length + w.lines('calendar_watch').length];
-      expect(await w.pass(), 'the next hourly check runs').not.toBeNull();
+      const [ops, mark] = [edge.ops.length, watchTraceMark(w)];
+      expect(await w.pass(), 'the next check runs').not.toBeNull();
+      await passUntil(w, () => w.row(WATCH_UPKEEP_ID) === null);
       expect(w.row(WATCH_UPKEEP_ID)).toBeNull();
       expect(edge.ops.length).toBe(ops);
-      expect(w.lines('gmail_watch').length + w.lines('calendar_watch').length).toBe(logged);
+      expect(watchTracedSince(w, mark)).toBe(0);
     });
   });
 
@@ -354,14 +367,15 @@ describe('every calendar the owner reads, on every account', () => {
       expect(w.watches('calendar_watch'), 'the primary calendar').toEqual(['conn-1']);
       const team = edge.ops.filter(body => body.op === 'events_watch');
       expect(team.map(body => body.calendar_id)).toEqual(['team@group.example.test']);
-      expect(codes(w, 'calendar_watch')).toEqual(['calendar_watches:accounts=1:started=2:failed=0:stopped=0']);
+      expect(w.traced('calendar_watch').map(line => line.ok)).toEqual([true]);
       for (const { raw } of w.lines('calendar_watch')) expect(raw).not.toMatch(/@|conn-|example/);
+      for (const { note } of w.traced('calendar_watch')) expect(note).not.toMatch(/@|conn-|example/);
     });
   });
 
-  it('ONE_LOOP with the triage switch off still keeps every account\'s Gmail and calendar watches', async () => {
+  it('with the triage switch off, the loop still keeps every account\'s Gmail and calendar watches', async () => {
     edge.calendars = [listed(EMAIL, true)];
-    await world('upkeep-one-loop', { off: ['event_briefs'], oneLoop: true }, async w => {
+    await world('upkeep-one-loop', { off: ['event_briefs'] }, async w => {
       await w.connect('conn-1', [...MAIL, CALENDAR]);
       await w.connect('conn-2', [...MAIL, CALENDAR], 'second@example.test');
       for (let n = 0; n < 2 && w.watches('gmail_watch').length < 2; n++) await w.pass();
@@ -378,8 +392,9 @@ describe('every calendar the owner reads, on every account', () => {
       for (let n = 0; n < 2 && w.watches('gmail_watch').length < 2; n++) await w.pass();
       expect(w.watches('calendar_watch')).toEqual(['conn-1', 'conn-2']);
       expect(w.watches('gmail_watch')).toEqual(['conn-1', 'conn-2']);
-      expect(codes(w, 'gmail_watch').at(-1)).toBe('gmail_watches:accounts=2:started=2:failed=0:skipped=0');
+      expect(w.traced('gmail_watch').at(-1)?.ok).toBe(true);
       for (const { raw } of [...w.lines('gmail_watch'), ...w.lines('calendar_watch')]) expect(raw).not.toMatch(/@|conn-|example/);
+      for (const { note } of [...w.traced('gmail_watch'), ...w.traced('calendar_watch')]) expect(note).not.toMatch(/@|conn-|example/);
       const sql = w.state.storage.sql;
       sql.exec("INSERT INTO watch_state (key, value) VALUES ('cursor:mail:conn-1', '5'), ('cursor:cal:conn-1:primary', 's1'), ('cursor:mail:conn-2', '9')");
       const first = edge.ops.find(body => body.op === 'calendar_watch' && body.connection === 'conn-1')!;

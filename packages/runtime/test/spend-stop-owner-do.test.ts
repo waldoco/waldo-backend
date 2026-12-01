@@ -57,7 +57,7 @@ const seed = (state: DurableObjectState, name: string) => {
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
   return new Scheduler(state.storage.sql, state.storage, productionDeps());
 };
-const ownerOf = (state: DurableObjectState, unlimited?: string) => new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1',
+const ownerOf = (state: DurableObjectState, unlimited?: string) => new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined,
   ...(unlimited === undefined ? {} : { SPEND_UNLIMITED_OWNERS: unlimited }) });
 const PRINCIPAL = `prn_${OWNER_ID.replaceAll('-', '')}`;
 const ownWork = async (name: string, usd: number, unlimited?: string) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {

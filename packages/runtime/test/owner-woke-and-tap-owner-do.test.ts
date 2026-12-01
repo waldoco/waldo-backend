@@ -34,7 +34,7 @@ const withOwner = (name: string, work: (owner: InstanceType<typeof OwnerDO>, sta
     claimStore(state.storage.sql); ensureSchema(state.storage);
     state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
     state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
-    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1' } as never);
+    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined } as never);
     try { await work(owner, state); } finally { await state.storage.deleteAlarm(); }
   });
 type Runtime = { setup(channel: string): { healthSamples(cause?: string, woke?: boolean): Promise<void> } };

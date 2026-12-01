@@ -259,7 +259,7 @@ export function systemPrompt(system: string, cached: boolean, scheduled: boolean
   const files = filesAt(system);
   if (files > 0) return withMemoryFiles(system, files, scheduled);
   const ownerAt = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`);
-  // ONE_LOOP: one system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
+  // One system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
   // read through the rolling message breakpoints.
   if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' } }, { type: 'text', text: system.slice(ownerAt) }];
   const cache_control: Anthropic.CacheControlEphemeral = scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };

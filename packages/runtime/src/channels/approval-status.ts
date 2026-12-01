@@ -38,5 +38,9 @@ export const replacementStatus = (replacement: Replacement | null): string => {
 // A proposal refused because the card it would replace cannot be closed. Nothing was proposed.
 export const replaceRefusal = (replaces: string, error: ApprovalReplaceError): string =>
   `${error.state === 'not_found' ? `${replaces} is not one of your cards` : `${replaces} is no longer waiting on the owner (it is ${error.state})`}, so nothing was proposed. Check raise_approval list, and propose again without replaces if the owner still wants it.`;
-export const recipientRefusal = (error: RecipientNotNamedError): string =>
-  `Not sent: ${error.parties.join(', ')} ${error.parties.length === 1 ? 'is' : 'are'} not who the owner asked you to write to (not in their own words, not reached before, not in their contacts). Ask the owner whether to send to ${error.parties.length === 1 ? 'that address' : 'those addresses'}, then propose again.`;
+export const recipientRefusal = (error: RecipientNotNamedError, act: 'send' | 'invite' = 'send'): string => {
+  const one = error.parties.length === 1;
+  return act === 'invite'
+    ? `Not added: ${error.parties.join(', ')} ${one ? 'is' : 'are'} not who the owner asked you to invite (not in their own words, not reached before, not in their contacts). Ask the owner whether to invite ${one ? 'that address' : 'those addresses'}, then propose again.`
+    : `Not sent: ${error.parties.join(', ')} ${one ? 'is' : 'are'} not who the owner asked you to write to (not in their own words, not reached before, not in their contacts). Ask the owner whether to send to ${one ? 'that address' : 'those addresses'}, then propose again.`;
+};
