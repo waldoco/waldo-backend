@@ -57,7 +57,7 @@ export const COMPACTION_INSTRUCTION = [
   'Decisions: what the owner decided or approved.',
   'Open items: what is still to do, and every promise Waldo made that is not yet kept.',
   'Facts: facts the owner stated that Waldo should still know, each marked as stated by the owner.',
-  'Leave out: tool mechanics, greetings, and anything already superseded. Health: only the owner\'s own qualitative statements, never a number, score or measurement.',
+  'Leave out: tool mechanics, greetings, and anything already superseded. Health: keep what the owner said and what was read about their health as written, numbers included.',
   'Never number steps or items. If a summary of earlier messages is already present, carry every section of it forward with what still matters.',
   'You have room for a long summary, up to about 8,000 tokens: keep every instruction, decision, open item and fact that still matters rather than compress them.',
 ].join('\n');
