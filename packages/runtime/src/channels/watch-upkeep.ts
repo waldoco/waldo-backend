@@ -83,8 +83,8 @@ export const watchUpkeep = async (deps: WatchUpkeepDeps): Promise<void> => {
     const watch = await ensureCalendarWatches({ ...calendars, now, log: calendars.log ?? ((_account, error) => deps.log({ hop: 'calendar_watch', ok: false, code: failureCode('calendar_watch', error), ms: 0 })) });
     const expiring = calendars.book.expiring(now, EXPIRY_ALERT_MS);
     if (expiring.length) { deps.log({ hop: 'calendar_watch', ok: false, code: `calendar_watch_expiring:channels=${expiring.length}`, ms: 0 }); deps.count?.('watch_expiring', 'gcal', expiring.length); }
-    return watch === 'skipped' || (!watch.started && !watch.failed && !watch.stopped) ? null
-      : { ok: watch.failed === 0, code: `calendar_watches:accounts=${calendars.accounts.length}:started=${watch.started}:failed=${watch.failed}:stopped=${watch.stopped}` };
+    return watch === 'skipped' || (!watch.started && !watch.failed && !watch.unsupported && !watch.stopped) ? null
+      : { ok: watch.failed === 0, code: `calendar_watches:accounts=${calendars.accounts.length}:started=${watch.started}:failed=${watch.failed}:unsupported=${watch.unsupported}:stopped=${watch.stopped}` };
   });
   const gmails = deps.gmails;
   await step('gmail_watch', grants.mail, { fail: () => undefined }, async now => {

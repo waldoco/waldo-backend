@@ -35,7 +35,8 @@ export const healthReadSignalSchema = z.enum([
   'body_mass', 'body_fat', 'lean_body_mass', 'stand_hours',
   // Food the owner's own app logged to the phone's health store: energy and the three macros, each a day's sum.
   'food_energy', 'protein', 'carbs', 'fat',
-  // Heart rate variability through the waking day: the day's mean of the hourly readings, apart from the overnight one.
+  // Heart rate variability through the waking day: the day's mean of the hourly readings taken while the owner was
+  // awake by any source's time asleep. The overnight reading is `hrv`.
   'daytime_hrv',
   // The highest heart rate of each hour, a day's being its highest hour; and, hourly only, the seconds in each 5 bpm band.
   'heart_rate_peak', 'heart_rate_bins',
