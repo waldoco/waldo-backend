@@ -27,6 +27,8 @@ export type HealthReadBook = Readonly<{
   daily?(range: SeriesRange): Promise<unknown>;
   // Aggregates over any window of history (waldo.health_aggregate), for the query tool: buckets, trend and lagged comparison.
   aggregate?(query: HealthAggregateQuery): Promise<HealthAggregateAnswer | Readonly<{ error: 'invalid_request' | 'not_linked' | 'read_failed' }>>;
+  // One local day's stored scores row (waldo.health_scores_read), whose form_curve is the day's Form curve.
+  scores?(day: string): Promise<unknown>;
 }>;
 
 const REQUIRED_PURPOSES = ['storage_compute', 'model_processing'] as const;
@@ -90,6 +92,11 @@ export const healthReadBook = (call: SignedCall | null, doName: string | null): 
     if (error === 'invalid_request' || error === 'not_linked') return { error };
     const answer = healthAggregateAnswerSchema.safeParse(raw);
     return answer.success ? answer.data : { error: 'read_failed' };
+  },
+  async scores(day) {
+    if (!call || !doName) return null;
+    const payload = JSON.stringify({ day });
+    return call('health_scores_read', `health.scores_read.${doName}.${md5Hex(payload)}`, { p_do_name: doName, p_payload: payload });
   },
   async daily(range) {
     if (!call || !doName) return null;
