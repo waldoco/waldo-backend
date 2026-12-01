@@ -78,6 +78,13 @@ export const UNDO_WINDOW_MS = 10 * 60_000;
 export const PROPOSAL_TTL_MS = 12 * 60 * 60_000;
 // A standing grant's own block stays undoable until it would have started, and at most this long.
 export const GRANT_UNDO_MAX_MS = 24 * 60 * 60_000;
+// A calendar change that ran with no card (the owner's own change that reaches no one, or one they asked for) keeps its undo
+// until the event would start, at most a day, and never less than the desk's window: the owner often reads the receipt of a
+// change Waldo made on its own hours later.
+export const noCardUndoUntil = (startsAt: string | undefined, now: number): number => {
+  const start = startsAt === undefined ? Number.NaN : Date.parse(startsAt);
+  return Math.max(now + UNDO_WINDOW_MS, Number.isFinite(start) ? Math.min(start, now + GRANT_UNDO_MAX_MS) : 0);
+};
 // The first wait before a granted change still unknown is read back again, and the longest; each wait doubles the last.
 const SETTLE_RETRY_FIRST_MS = 5 * 60_000, SETTLE_RETRY_MAX_MS = 6 * 60 * 60_000;
 
@@ -1261,7 +1268,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // Applies an approved calendar change, or one a standing grant covers, through the effect ledger. A granted change reaches
   // here unclaimed and is claimed in its reserve; an owner's approval claims nothing and keeps the row open. The client is
   // null only for a settle whose effect is already decided, which reaches neither the dispatch nor the readback.
-  const applyCalendar = async (id: string, proposal: Stored, operationRef: string, client: GoogleClient | null, trace: string, recovering: boolean, grant?: GrantUse): Promise<ApprovalDecision> => {
+  const applyCalendar = async (id: string, proposal: Stored, operationRef: string, client: GoogleClient | null, trace: string, recovering: boolean, grant?: GrantUse, noCard = false): Promise<ApprovalDecision> => {
     let out: ApprovalDecision;
       const eventId = proposal.action === 'create' ? await sha256Hex(`${operationRef}:apply`) : proposal.event_id!;
       const marker = await sha256Hex(`${operationRef}:apply`);
@@ -1300,7 +1307,8 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
         const name = proposal.title ? `"${proposal.title}"` : 'its old name';
         out = { toast: 'Not renamed', message: `Not renamed: the calendar kept the name ${name}, so ${moved ? `it only moved to ${span(proposal.start!, proposal.end!)}. Undo is available for 10 minutes.` : 'nothing changed.'}` };
       } else {
-        const until = grant && undo ? Math.min(Date.parse(proposal.seen_start ?? proposal.start!), deps.now() + GRANT_UNDO_MAX_MS) : undefined;
+        const until = grant && undo ? Math.min(Date.parse(proposal.seen_start ?? proposal.start!), deps.now() + GRANT_UNDO_MAX_MS)
+          : noCard && undo ? noCardUndoUntil(proposal.seen_start ?? proposal.start, deps.now()) : undefined;
         setStatus(id, 'done', undo && until !== undefined ? { ...undo, until } : undo);
         // A settle can land after the block has started, when the time to undo it has already passed.
         const undoable = !!undo && (until === undefined || deps.now() < until);
@@ -1364,11 +1372,11 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (!present.length) { setStatus(id, 'failed'); return { toast: 'Not done', message: 'Nothing from the plan is on your calendar.' }; }
     return { toast: 'Outcome unknown', message: `${all ? `All ${present.length} blocks of the plan are on your calendar, though adding it failed partway` : `The plan was not added whole: ${still(present)}`}. Remove any you don't want; approving again won't add or remove anything.` };
   };
-  const decidePlan = async (id: string, entry: LedgerRow, action: DeskAction, operationRef: string, recovering: boolean, trace: string): Promise<ApprovalDecision> => {
+  const decidePlan = async (id: string, entry: LedgerRow, action: DeskAction, operationRef: string, recovering: boolean, trace: string, noCard = false): Promise<ApprovalDecision> => {
     const plan = JSON.parse(entry.payload_json) as StoredPlan;
     if (!deps.effects) return { toast: 'Not available', message: 'A day plan cannot be added here. Nothing was changed.' };
     if (action === 'u' && !(entry.undo_json && entry.decided_at !== null && (recovering || deps.now() <= undoUntil(entry)!)))
-      return entry.undo_json ? { toast: 'Too late to undo', message: 'The 10-minute undo window has passed, so I left the plan on your calendar.' } : { toast: "Can't be undone", message: 'This plan cannot be undone from here. Nothing was removed.' };
+      return entry.undo_json ? { toast: 'Too late to undo', message: 'The time to undo it has passed, so I left the plan on your calendar.' } : { toast: "Can't be undone", message: 'This plan cannot be undone from here. Nothing was removed.' };
     const client = await deps.google({ id: `approval:${id}:${action === 'u' ? 'undo' : 'apply'}`, requireRoute: action === 'u' }, 'calendar', plan.account);
     if (client === null || (plan.account && client.account?.email?.toLowerCase() !== plan.account.toLowerCase())) return { toast: 'Google is not connected', message: 'I could not do that because Google is not connected.' };
     if (action === 'a' && !recovering) {
@@ -1393,8 +1401,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     const outcome = await addPlan({ client, effect, operationRef, plan, made: deps.grants?.enabled() === true });
     deps.log({ trace, hop: 'calendar_plan', ms: deps.now() - started, ok: outcome.state === 'done', code: outcome.state });
     if (outcome.state === 'done') {
-      setStatus(id, 'done', outcome.undo);
-      return { toast: 'Done', message: `Done: added all ${plan.blocks.length} blocks to your calendar. Undo is available for 10 minutes.` };
+      const until = noCard ? noCardUndoUntil(plan.blocks[0]?.start, deps.now()) : undefined;
+      setStatus(id, 'done', until === undefined ? outcome.undo : { ...outcome.undo, until });
+      return { toast: 'Done', message: `Done: added all ${plan.blocks.length} blocks to your calendar. Undo is available ${until === undefined ? 'for 10 minutes' : `until ${when(new Date(until).toISOString())}`}.` };
     }
     if (outcome.state === 'not_done') {
       setStatus(id, 'failed');
@@ -1717,13 +1726,13 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
           }
         }
       } else if (entry.kind === 'calendar_plan') {
-        out = await decidePlan(id, entry, action, operationRef, recovering, trace);
+        out = await decidePlan(id, entry, action, operationRef, recovering, trace, via.surface === 'asked');
       } else {
         const client = await deps.google({id:`approval:${id}:${action==='u'?'undo':'apply'}`,requireRoute:action==='u'||proposal.action!=='create'},'calendar',proposal.account);
         if (client === null || (proposal.account && client.account?.email?.toLowerCase() !== proposal.account.toLowerCase())) {
           out = { toast: 'Google is not connected', message: 'I could not do that because Google is not connected.' };
         } else if (action === 'a') {
-          out = await applyCalendar(id, proposal, operationRef, client, trace, recovering);
+          out = await applyCalendar(id, proposal, operationRef, client, trace, recovering, undefined, via.surface === 'asked');
         } else if (entry.undo_json && entry.decided_at !== null && (recovering || deps.now() <= undoUntil(entry)!)) {
           const undo = JSON.parse(entry.undo_json) as Undo;
           const marker = await sha256Hex(`${operationRef}:undo`);

@@ -276,6 +276,42 @@ describe('a change to the owner\'s own calendar that touches no one else runs wi
     });
   });
 
+  // The owner reads the receipt of a change Waldo made on its own hours later, so its undo lasts until the event would start,
+  // at most a day, and never less than the desk's ten minutes.
+  it('a block Waldo adds stays undoable for hours, until it would start, and not after', async () => {
+    await owner('inward-lasting-undo', async state => {
+      let at = NOW;
+      const f = harness(state, 'whatsapp', { now: () => at });
+      const soon = { ...HOLD, start: '2026-11-08T13:00:00Z' as never, end: '2026-11-08T14:00:00Z' as never };
+      const id = await f.desk.propose(soon, 'turn-1', 'op-1', {});
+      expect(f.desk.askedOutcome(id)?.message).toMatch(/Undo is available until Sun 8 Nov, 13:00/);
+      const later = await f.desk.propose(HOLD, 'turn-2', 'op-2', {});
+      const [handler] = approvalHandlers(f.desk);
+      at = NOW + 2 * 60 * 60_000;
+      expect((await handler!.handle({ operation: 'undo', approval_id: later } as never, ownTurn())).ok).toBe(true);
+      expect(f.status(later)).toBe('undone');
+      at = Date.parse('2026-11-08T13:01:00Z');
+      await handler!.handle({ operation: 'undo', approval_id: id } as never, ownTurn());
+      expect(f.status(id)).toBe('done');
+      expect(f.cancelled).toEqual(['ev2']);
+    });
+  });
+
+  it('a day plan Waldo adds on its own stays undoable until its first block, not ten minutes', async () => {
+    await owner('inward-plan-undo', async state => {
+      let at = NOW;
+      const f = harness(state, 'whatsapp', { now: () => at });
+      const plan = { day: '2026-11-08', time_zone: 'UTC', reason: 'a heavy day', blocks: [{ title: 'Deep work', start: '2026-11-08T14:00:00+00:00', end: '2026-11-08T15:00:00+00:00' }] };
+      const id = await f.desk.proposeCalendarPlan(plan as never, {});
+      expect(f.created).toHaveLength(1);
+      expect(f.desk.askedOutcome(id)?.message).toMatch(/Undo is available until Sun 8 Nov, 14:00/);
+      at = NOW + 3 * 60 * 60_000;
+      const [handler] = approvalHandlers(f.desk);
+      expect((await handler!.handle({ operation: 'undo', approval_id: id } as never, ownTurn())).ok).toBe(true);
+      expect(f.status(id)).toBe('undone');
+    });
+  });
+
   it('an event with guests keeps its card when Waldo started the change, and a new event that invites someone does too', async () => {
     await owner('inward-guests', async state => {
       const f = harness(state, 'whatsapp', { guests: 2 });
