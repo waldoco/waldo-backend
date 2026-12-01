@@ -9,6 +9,10 @@ import { claimStore } from '../src/memory/claims';
 import { APP_INBOX_DUE_KEY, TASK_JOBS_DUE_KEY, WHATSAPP_INBOX_DUE_KEY } from '../src/scheduler/alarm-slot';
 import { jobBook } from '../src/tasks/jobs';
 import { ensureSchema } from '../src/tracer/schema';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 // Owner-first: an owner message that arrives while the alarm pass applies a task report runs before the pass's next apply
 // turn. The model is the only fake; the trace is the order of the model turns the owner object ran.
