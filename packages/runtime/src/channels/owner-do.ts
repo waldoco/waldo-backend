@@ -351,7 +351,7 @@ import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
 import { forgetApprovedCalls, keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
-import { onboardingArrived } from '../onboarding/core-set';
+import { onboardingArrived } from '../onboarding/core-set'; import { seedKnowTheOwner } from '../onboarding/know-the-owner';
 import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop';
 import { runLease } from '../tasks/run-lease';
@@ -2218,7 +2218,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:(finished=false)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
+            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime).catch(()=>undefined));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -4241,9 +4241,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private continueWelcome(runtime: OwnerRuntime): void {
     this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
   }
-  private async onboardingRun(runtime: OwnerRuntime, finished = false): Promise<void> {
-    const memory = claimStore(this.ctx.storage.sql), book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
-    await onboardingArrived(book, [...memory.claims(), ...memory.claims('promoted')], runtime.onboardingGoal(), Date.now(), finished);
+  private async onboardingRun(runtime: OwnerRuntime): Promise<void> {
+    seedKnowTheOwner(this.ctx.storage.sql, Date.now()); const book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
+    await onboardingArrived(book, Date.now());
   }
   // A fixed one-minute window per owner DO: 90 console reads, 20 console actions.
   private consoleRateLimited(kind: 'read' | 'action'): Response | null {
@@ -6667,7 +6667,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       get timezone() { return clock.timezone; }, ready };
     this.runtimes[channel] = runtime; this.runtimeOwners[channel] = owner;
     // A welcome build an earlier release left building is finished once, by whichever runtime starts first, and the loop's onboarding run carries the owner on.
-    if (welcomeBuild(storage.sql).settle(Date.now())) this.ctx.waitUntil(this.onboardingRun(runtime, true).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
+    if (welcomeBuild(storage.sql).settle(Date.now())) this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
     return runtime;
   }
 }
