@@ -40,7 +40,7 @@ import { BYTES_PER_TOKEN_EST, estimatedTokens } from '../conversation/window';
 import { CONTEXT_BUDGET } from '../conversation/context-budget';
 import { JoinedConversationPath } from '../conversation/joined-path';
 import { COMPACTION, COMPACTION_INSTRUCTION, chainCarriesOutside, compactedHistory, compactionDue, compactionId, compactionPlan, compactionRow, liveCompaction, seedBasePlan, ownerExchangeHistory, ownerRowsSince, planWithout, supersededCompaction, type CompactedStats, type CompactionFlush, type SpanMemory } from '../conversation/compaction';
-import { ownerReadings, readingBeyondOwner, sanitise } from '../scribe/sanitiser';
+import { HEALTH_SPAN_MARKER, ownerReadings, sanitise, withoutReadingsBeyondOwner } from '../scribe/sanitiser';
 import { lightRoutePolicy, MODEL_UNREACHABLE_REPLY, ownerModelAccess, ownerModelGateway, ownerModels, ownerRoutePolicy, strongRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
 import { MODEL_CALL_TIMEOUT_MS, OWNER_TURN_CALL_TIMEOUT_MS, toolRoundsFor, turnDeadlineFor, withCallDeadline } from '../llm/time-budget';
 import { modelCost, usageAnomalous } from '../llm/pricing';
@@ -1288,15 +1288,17 @@ export const createOwnerResponder = (
       }
       const started = Date.now();
       const response = await complete(traceId, 'compaction', COMPACTION_INSTRUCTION, input, undefined, undefined, undefined, undefined, auxiliaryModel);
-      const summary = response.text.trim();
-      if (response.truncated || summary.length > compaction.maxOutputTokens * BUDGET_CHARS_PER_TOKEN) { hop(false, 'truncated'); return; }
-      if (!summary) { hop(false, 'empty'); return; }
+      const written = response.text.trim();
+      if (response.truncated || written.length > compaction.maxOutputTokens * BUDGET_CHARS_PER_TOKEN) { hop(false, 'truncated'); return; }
+      if (!written) { hop(false, 'empty'); return; }
       // The free-text health scan is off for null-taint text at internal_context, so the numeric floor is applied here, by
       // source: a reading the owner wrote in the span is ordinary chat, while one whose number came from Waldo's reply (a
       // relayed device reading), shared content, an owner number about something else or nowhere is refused. Without the
       // owner's words, every reading is refused.
       // The carried rows are the owner's own words, so a reading the owner wrote there passes the floor like one in the span.
-      if (readingBeyondOwner(summary, ownerReadings(seed ? [ownerWords, ...earlier.map((message) => message.content)].filter(Boolean).join('\n') : ownerWords))) { hop(false, 'numeric_health'); return; }
+      // A reading beyond the owner's words is replaced in place and the summary kept; one the floor still finds refuses it.
+      const summary = withoutReadingsBeyondOwner(written, ownerReadings(seed ? [ownerWords, ...earlier.map((message) => message.content)].filter(Boolean).join('\n') : ownerWords), HEALTH_SPAN_MARKER);
+      if (summary === null) { hop(false, 'numeric_health'); return; }
       const row = compactionRow(plan, summary, ownerId, Date.now());
       privateRunScope?.admit();
       // A forget can land while the summary is being written, so the commit that writes it reads the topics held then: the

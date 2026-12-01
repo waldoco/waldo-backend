@@ -1,4 +1,5 @@
 import { ownerTyped } from './helpers/owner-typed';
+import { HEALTH_SPAN_MARKER, numericHealthIn } from '../src/scribe/sanitiser';
 import { holdTopic } from './helpers/pending-topic';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,7 +96,7 @@ it('after a turn that dropped rows, compactIfDue writes one summary row the next
   });
 });
 
-it('a summary that carries a health number is never written, and counts as an attempt', async () => {
+it('a summary keeps everything but a health number the owner never wrote, and counts as an attempt', async () => {
   Object.assign(COMPACTION, { enabled: true, budgetTokens: BUDGET, minOwnerRows: 2, minIntervalMs: 3_600_000 });
   fake.summary = 'The owner slept 5 hours and prefers tea.';
   const storage = memoryStorage();
@@ -105,8 +106,12 @@ it('a summary that carries a health number is never written, and counts as an at
     const responder = createOwnerResponder('fixture', store, undefined, entry => logs.push(entry));
     for (let n = 1; n <= 6; n += 1) await responder.respond(ownerTyped({ traceId: `app-${n}`, conversationRef: 'owner', surface: 'app', text: question(n) }), (_name, work) => work());
     await responder.compactIfDue!('owner');
-    expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: false, code: 'numeric_health' });
-    expect([...storage.data.values()].some(value => (value as { role?: string })?.role === 'compaction')).toBe(false);
+    expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: true, code: 'compacted' });
+    const written = [...storage.data.values()].filter(value => (value as { role?: string })?.role === 'compaction') as Array<{ modelPayload: string }>;
+    expect(written).toHaveLength(1);
+    expect(written[0]!.modelPayload).toContain('prefers tea');
+    expect(written[0]!.modelPayload).toContain(HEALTH_SPAN_MARKER);
+    expect(numericHealthIn(written[0]!.modelPayload)).toBe(false);
     expect(typeof storage.data.get(`${PREFIX}compaction-attempt:owner`)).toBe('number');
     // the attempt is rate limited: no second model call within the interval
     const calls = fake.bodies.length;
@@ -433,7 +438,7 @@ describe('the memory notice', () => {
 
 // Probe C3 on the summary: the owner typed a 6 and a 16 in the span about other things, and Waldo relayed a reading with
 // those numbers. Only numbers inside the owner's own readings count, so a summary carrying the relayed reading is refused.
-it('C3: a summary is refused when a reading\'s numbers are in the owner\'s words only outside any reading', async () => {
+it('C3: a reading whose numbers are in the owner\'s words only outside any reading is replaced in the summary', async () => {
   Object.assign(COMPACTION, { enabled: true, budgetTokens: BUDGET, minOwnerRows: 2, minIntervalMs: 0 });
   fake.flushOps = JSON.stringify({ add: [], corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null });
   const storage = memoryStorage();
@@ -454,8 +459,11 @@ it('C3: a summary is refused when a reading\'s numbers are in the owner\'s words
     }
     fake.summary = 'The owner does laundry at 6; they slept 6 hours and their HRV was 16.';
     await responder.compactIfDue!('owner');
-    expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: false, code: 'numeric_health' });
-    expect([...storage.data.values()].some(value => (value as { role?: string })?.role === 'compaction')).toBe(false);
+    expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: true, code: 'compacted' });
+    const [row] = [...storage.data.values()].filter(value => (value as { role?: string })?.role === 'compaction') as Array<{ modelPayload: string }>;
+    expect(row!.modelPayload).toContain('laundry at 6');
+    expect(row!.modelPayload).not.toMatch(/HRV was 16/);
+    expect(numericHealthIn(row!.modelPayload)).toBe(false);
   });
 });
 
@@ -484,19 +492,21 @@ describe('a span offered twice', () => {
       }
       const flushes = () => fake.bodies.filter((body) => body.instructions === FLUSH_INSTRUCTION).length;
       const compacted = () => [...storage.data.values()].some(value => (value as { role?: string })?.role === 'compaction');
-      // Waldo's relayed reading is not the owner's: refused, and the span stays.
-      fake.summary = 'The owner wants quiet mornings; their resting HR was 58.';
+      // A summary call that brings nothing back writes nothing, and leaves its span in the window.
+      fake.summary = '';
       await responder.compactIfDue!('owner');
-      expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: false, code: 'numeric_health' });
+      expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: false });
       expect(compacted()).toBe(false);
-      await responder.compactIfDue!('owner');
       expect(flushes()).toBe(1);
       expect(memory.claims().map((claim) => claim.text)).toEqual(['Wants quiet mornings']);
-      // The owner's own reading is ordinary chat: that summary is written.
-      fake.summary = 'The owner wants quiet mornings and slept 5 hours.';
+      // The owner's own reading is ordinary chat, kept as written; Waldo's relayed reading is replaced.
+      fake.summary = 'The owner wants quiet mornings and slept 5 hours; their resting HR was 58.';
       await responder.compactIfDue!('owner');
       expect(logs.filter(entry => entry.hop === 'compaction').at(-1)).toMatchObject({ ok: true, code: 'compacted' });
       expect(compacted()).toBe(true);
+      const row = [...storage.data.values()].find(value => (value as { role?: string })?.role === 'compaction') as { modelPayload: string };
+      expect(row.modelPayload).toContain('slept 5 hours');
+      expect(row.modelPayload).not.toContain('58');
       expect(flushes()).toBe(1);
       expect(memory.claims().map((claim) => claim.text)).toEqual(['Wants quiet mornings']);
     });
