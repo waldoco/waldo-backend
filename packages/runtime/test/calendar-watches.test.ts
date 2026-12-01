@@ -5,7 +5,7 @@ import { calendarChannelsBook, ensureCalendarWatches } from '../src/channels/cal
 import { verifyCalendarChannel, type CalendarWatch } from '../src/connectors/google-push';
 import type { CalendarListItem } from '../src/connectors/google';
 
-// GOOGLE_REALTIME_TRIAGE: one push channel per calendar the owner reads, each renewed on its own. Every id is synthetic.
+// One push channel per calendar the owner reads, each renewed on its own. Every id is synthetic.
 const kv = () => { const map = new Map<string, unknown>(); return { get: <T>(key: string) => map.get(key) as T | undefined, put: (key: string, value: unknown) => { map.set(key, value); }, delete: (key: string) => map.delete(key), map }; };
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const SECRET = 'router-secret-fixture-0000000000';
@@ -104,10 +104,10 @@ describe('every calendar the owner reads', () => {
 
   it('takes over the live primary channel the older watch started, for the account it was started on', async () => {
     const w = world({ a1: { list: LIST }, b2: { list: LIST_B } });
-    w.legacy.record({ channelId: 'legacy-1', resourceId: 'legacy-res', expiration: w.now() + 5 * DAY }, 'b2');
+    w.store.put('calendar_push', { ...{ channelId: 'legacy-1', resourceId: 'legacy-res', expiration: w.now() + 5 * DAY }, connection: 'b2', highest: 0 });
     expect(await w.run()).toMatchObject({ started: 4 });
     expect(w.started.filter(start => start.account === 'b2').map(start => start.calendarId)).toEqual(['club@group.example.test']);
-    expect(w.legacy.state()).toBeNull();
+    expect(w.store.get('calendar_push')).toBeUndefined();
     expect(w.book.admit('legacy-1', 'exists', 4)).toEqual({ account: 'b2', calendarId: 'primary' });
   });
 });
@@ -115,14 +115,14 @@ describe('every calendar the owner reads', () => {
 describe('the older channel with no account named', () => {
   it('moves to the one account held the older way, and to none when two are', async () => {
     const one = world({ a1: { list: LIST, local: true }, b2: { list: LIST_B } });
-    one.legacy.record({ channelId: 'legacy-1', resourceId: 'legacy-res', expiration: one.now() + 5 * DAY }, null);
+    one.store.put('calendar_push', { ...{ channelId: 'legacy-1', resourceId: 'legacy-res', expiration: one.now() + 5 * DAY }, connection: null, highest: 0 });
     await one.run();
     expect(one.book.admit('legacy-1', 'exists', 1)).toEqual({ account: 'a1', calendarId: 'primary' });
     const two = world({ a1: { list: LIST, local: true }, b2: { list: LIST_B, local: true } });
-    two.legacy.record({ channelId: 'legacy-2', resourceId: 'legacy-res', expiration: two.now() + 5 * DAY }, null);
+    two.store.put('calendar_push', { ...{ channelId: 'legacy-2', resourceId: 'legacy-res', expiration: two.now() + 5 * DAY }, connection: null, highest: 0 });
     expect(await two.run()).toMatchObject({ started: 5 });
     expect(two.book.admit('legacy-2', 'exists', 1)).toBeNull();
-    expect(two.legacy.state()).toBeNull();
+    expect(two.store.get('calendar_push')).toBeUndefined();
   });
 });
 

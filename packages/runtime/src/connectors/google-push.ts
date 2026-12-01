@@ -14,9 +14,26 @@ export type CalendarWatch = Readonly<{ channelId: string; resourceId: string; ex
 export type CalendarWatchState = CalendarWatch | Readonly<{ failedAt: number }>;
 export type CalendarPush = Readonly<{ channelId: string; token: string; state: 'sync' | 'exists' | 'not_exists'; messageNumber: number }>;
 
+// Google's own account of a refusal, from its JSON error body: status ("PERMISSION_DENIED"), reasons ("pushNotSupportedForRequestedResource")
+// and the message. Safe to log: Google's error body names the failure, never the bearer or mail content.
+export type GoogleErrorDetail = Readonly<{ status: string | null; reasons: readonly string[]; message: string | null }>;
 export class GooglePushError extends Error {
-  constructor(readonly status: number, readonly code: 'invalid_request' | 'auth' | 'refused' | 'transient' | 'malformed') { super(`google_push_${code}`); this.name = 'GooglePushError'; }
+  constructor(readonly status: number, readonly code: 'invalid_request' | 'auth' | 'refused' | 'transient' | 'malformed', readonly detail: GoogleErrorDetail | null = null) { super(`google_push_${code}`); this.name = 'GooglePushError'; }
 }
+
+const ERROR_BODY_MAX = 4096;
+const clip = (value: unknown, max: number): string | null => typeof value === 'string' && value ? value.slice(0, max) : null;
+export const googleErrorDetail = (text: string): GoogleErrorDetail | null => {
+  let body: { error?: { status?: unknown; message?: unknown; errors?: unknown } };
+  try { body = JSON.parse(text.slice(0, ERROR_BODY_MAX)) as typeof body; } catch { return null; }
+  const error = body && typeof body === 'object' ? body.error : undefined;
+  if (!error || typeof error !== 'object') return null;
+  const reasons = Array.isArray(error.errors) ? error.errors.flatMap(entry => entry && typeof entry === 'object' && typeof (entry as { reason?: unknown }).reason === 'string' ? [String((entry as { reason: string }).reason).slice(0, 80)] : []).slice(0, 5) : [];
+  return { status: clip(error.status, 80), reasons, message: clip(error.message, 300) };
+};
+// One structured line per failed start or renewal: the HTTP status, our code and Google's reason. No token, no address.
+export const describePushFailure = (error: unknown): Readonly<{ status: number | null; code: string; google: GoogleErrorDetail | null }> =>
+  error instanceof GooglePushError ? { status: error.status, code: error.code, google: error.detail } : { status: null, code: 'unknown', google: null };
 
 const encoder = new TextEncoder();
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -57,8 +74,8 @@ export const parseCalendarPush = (headers: Headers): CalendarPush | null => {
   return { channelId, token, state, messageNumber: Number(number) };
 };
 
-const failure = (status: number): GooglePushError =>
-  new GooglePushError(status, status === 401 ? 'auth' : status === 429 || status >= 500 ? 'transient' : 'refused');
+const failure = (status: number, detail: GoogleErrorDetail | null = null): GooglePushError =>
+  new GooglePushError(status, status === 401 ? 'auth' : status === 429 || status >= 500 ? 'transient' : 'refused', detail);
 
 const post = async (fetcher: typeof fetch, bearer: string, url: string, body: unknown): Promise<Response> => {
   let response: Response;
@@ -67,7 +84,10 @@ const post = async (fetcher: typeof fetch, bearer: string, url: string, body: un
   } catch {
     throw new GooglePushError(502, 'transient');
   }
-  if (!response.ok) { void response.body?.cancel(); throw failure(response.status); }
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw failure(response.status, googleErrorDetail(text));
+  }
   return response;
 };
 

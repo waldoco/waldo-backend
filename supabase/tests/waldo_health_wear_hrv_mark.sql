@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(22);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -90,6 +90,17 @@ select is((select coalesce(s->'waldo_wear','false'::jsonb) from jsonb_array_elem
 
 select ok(position('com.heywaldo.app' in pg_temp.read('["overnight_hrv","sleep_duration","resting_heart_rate","heart_rate_window","steps_window","spo2"]')::text)=0
   and position('wear_sensor' in pg_temp.read('["overnight_hrv","sleep_duration","resting_heart_rate","heart_rate_window","steps_window","spo2"]')::text)=0,'no package name or read API appears anywhere in the read');
+
+-- The daily read and the aggregate (query_health) fold a source's readings per day with no mark, so they leave out every reading
+-- whose origin names the watch's read API, whatever its package: only the Health Connect API's RMSSD (43) and Samsung Health's (46)
+-- are left of the night. Without that, the watch's 41, 44 and 45 would fold in, and its newest would win the day.
+select is(pg_temp.h('consent_grant','wear-owner',jsonb_build_object('request_id','grant-w-model001','source','health_connect','purpose','model_processing','version',2,'expected_epoch',0,'age_attested_18_plus',true))->'consent'->>'status','granted','the owner lets Waldo use Health Connect readings');
+select is((select jsonb_agg(jsonb_build_array(d->>'method', d->'n', d->'mean') order by d->>'method') from jsonb_array_elements(pg_temp.h('daily_read','wear-owner',
+    jsonb_build_object('from',pg_temp.today()-2,'to',pg_temp.today(),'signals',jsonb_build_array('overnight_hrv')))->'days') d where d->>'source'='health_connect'),
+  '[["rmssd",2,44.5]]'::jsonb,'the daily read leaves the watch''s readings out');
+select is((select jsonb_agg(b->'mean') from jsonb_array_elements(pg_temp.h('aggregate','wear-owner',jsonb_build_object('metric','overnight_hrv','method','rmssd',
+    'from',pg_temp.today()-2,'to',pg_temp.today(),'grain','day','stats',jsonb_build_array('mean')))->'buckets') b),
+  '[46]'::jsonb,'and so does the aggregate: Samsung Health''s reading is the night''s newest, not the watch''s');
 
 select * from finish();
 rollback;

@@ -107,6 +107,47 @@ describe('a tainted turn sends every write to the owner card', () => {
     }
   });
 
+  // UNDOABLE_INWARD, the owner's 28 Nov rule: reversibility decides, not where the run's words came from. A write that names its
+  // way back runs with no card in any run, Waldo-started and over outside text included; everything else answers as before.
+  const UNDOABLE = new Set<ToolName>(['set_reminder']);
+  it('with UNDOABLE_INWARD on, an inward write the owner can undo runs under outside text with no owner in the turn; the health logs, workspace and artifacts stay carded', async () => {
+    for (const [tool, args] of INWARD) {
+      const undoable = UNDOABLE.has(tool);
+      expect(await taintedCallNeedsOwnerApproval(tool, 'external', args, { undoableInward: true }), tool).toBe(!undoable);
+      if (!allowlist(tool).includes('user_message')) continue;
+      const { handler, runs } = recording(tool);
+      const result = await dispatchTool({ id: `${tool}-u`, name: tool, args }, tainted({ undoableInward: true }), { handlers: [handler] });
+      expect(result, tool).toMatchObject(undoable ? { ok: true } : { ok: false, error_code: 'taint_needs_approval' });
+      expect(runs, tool).toHaveLength(undoable ? 1 : 0);
+    }
+  });
+
+  it('with UNDOABLE_INWARD on, the switch changes the answer for exactly the records that name their way back, and nothing that sends, spends, deletes or closes an owner\'s loop', async () => {
+    const changed: ToolName[] = [];
+    for (const [tool, record] of Object.entries(TOOL_RECORDS) as [ToolName, ToolRecord][]) {
+      if (await recordNeedsOwnerCard(tool, record, {}, {}) !== await recordNeedsOwnerCard(tool, record, {}, { undoableInward: true })) changed.push(tool);
+    }
+    expect(changed.sort()).toEqual([...UNDOABLE].sort());
+    for (const tool of ['send_email', 'send_message', 'forget_memory', 'close_loop', 'log_meal', 'log_workout', 'start_task', 'delete_health_log'] as const)
+      expect(await taintedCallNeedsOwnerApproval(tool, 'external', {}, { undoableInward: true }), tool).toBe(true);
+  });
+
+  it('with UNDOABLE_INWARD on, a repeating reminder and a call carrying a health number keep their card', async () => {
+    const on = { undoableInward: true };
+    expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', { note: 'Pay the vendor', at: '2026-11-07T15:00', repeat: 'none' }, on)).toBe(false);
+    expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', { note: 'Pay the vendor', at: '2026-11-07T15:00' }, on)).toBe(false);
+    for (const repeat of ['daily', 'weekdays', 'weekly', 'cron']) expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', { note: 'Ping', at: '2026-11-07T15:00', repeat, ...(repeat === 'cron' ? { cron: '* * * * *' } : {}) }, on), repeat).toBe(true);
+    expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', { note: 'Your HRV was 31 ms, take it easy', at: '2026-11-07T15:00', repeat: 'none' }, on)).toBe(true);
+  });
+
+  // A runaway backstop, not a judgment count: past it, a reminder that would have gone ahead with no card goes on the card instead.
+  it('with UNDOABLE_INWARD on and its runaway backstop reached, a one-time reminder goes back on the card', async () => {
+    const reminder = { note: 'Pay the vendor', at: '2026-11-07T15:00', repeat: 'none' };
+    expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', reminder, { undoableInward: true, undoableRoom: () => true })).toBe(false);
+    expect(await taintedCallNeedsOwnerApproval('set_reminder', 'external', reminder, { undoableInward: true, undoableRoom: () => false })).toBe(true);
+    expect(await taintedCallNeedsOwnerApproval('cancel_reminder', 'external', { id: 'reminder:1' }, { undoableInward: true, undoableRoom: () => false })).toBe(false);
+  });
+
   it('a call that only ends or stops something runs under outside text, owner in the turn or not', async () => {
     for (const [tool, args] of NARROWS) {
       const { handler, runs } = recording(tool);
@@ -173,7 +214,7 @@ describe('a tainted turn sends every write to the owner card', () => {
   });
 
   it('a new write tool is carded by default: a record with a claim and no exemption needs the owner', async () => {
-    const write: ToolRecord = { brain: 'actions', scope: 'allow', concurrent: false, probe: 'keep', paid: false, ownerTurnOnly: false, long: false, claim: 'thing_booked', replay: { replay: 'non_replayable_uncertain', basis: 'hypothetical' } };
+    const write: ToolRecord = { brain: 'actions', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: 'thing_booked', replay: { replay: 'non_replayable_uncertain', basis: 'hypothetical' } };
     expect(await recordNeedsOwnerCard('execute_action', write, {}, {})).toBe(true);
     expect(await recordNeedsOwnerCard('execute_action', { ...write, claim: null }, {}, {})).toBe(false);
     expect(await recordNeedsOwnerCard('execute_action', { ...write, tainted: { exempt: 'draft', reason: 'hypothetical' } }, {}, {})).toBe(false);
@@ -222,7 +263,7 @@ describe('a tainted turn sends every write to the owner card', () => {
       'archive_thread', 'call_mcp_tool', 'close_loop', 'close_responsibility', 'create_artifact', 'create_thread',
       'browse_act', 'delete_health_log', 'delete_message', 'draft_document', 'execute_action', 'export_artifact', 'extract_archive', 'forget_memory', 'log_meal', 'log_workout', 'open_loop',
       'propose_calendar_change', 'propose_calendar_plan', 'propose_google_task_change', 'propose_schedule', 'restore_artifact', 'restore_message', 'revise_artifact', 'send_agent_mail', 'send_email', 'send_message',
-      'set_experiment', 'set_proactivity', 'set_quest', 'set_reminder', 'set_schedule_preference', 'set_standing_order', 'skills_disable', 'skills_install', 'start_task', 'steer_task',
+      'set_experiment', 'set_health_baseline', 'set_proactivity', 'set_quest', 'set_reminder', 'set_schedule_preference', 'set_standing_order', 'skills_disable', 'skills_install', 'start_task', 'steer_task',
       'track_responsibility', 'update_task', 'update_thread_topics', 'update_todo', 'use_mac', 'workspace_render', 'workspace_write', 'write_sheet_cell', 'write_task',
     ].sort());
     for (const tool of toolNameSchema.options) expect(await taintedCallNeedsOwnerApproval(tool, null, {}, {}), tool).toBe(false);
@@ -415,5 +456,17 @@ describe('the outcome the owner reads after approving a carded write', () => {
       expect(out.message).toMatch(/^Nothing was done: .+\. It was refused before it ran\.$/);
       for (const leaked of ['handler', 'registered']) expect(out.message).not.toContain(leaked);
     });
+  });
+});
+
+// MODEL_SET_WAKES: Waldo's own follow-up in a run it started passes the tainted gate; nothing else about open_loop moves.
+describe('Waldo\'s own follow-up after outside text', () => {
+  const own = { title: 'Check the gym block', due: '2030-03-04T19:20', note: 'Did it happen?' };
+  it('runs without a card only while the host says the run may leave itself one, and never with a mail source it did not observe', async () => {
+    expect(await taintedCallNeedsOwnerApproval('open_loop', 'external', own, {})).toBe(true);
+    expect(await taintedCallNeedsOwnerApproval('open_loop', 'external', own, { waldoOwnFollowUp: () => false })).toBe(true);
+    expect(await taintedCallNeedsOwnerApproval('open_loop', 'external', own, { waldoOwnFollowUp: () => true })).toBe(false);
+    expect(await taintedCallNeedsOwnerApproval('open_loop', 'external', { ...own, source_ref: 7 }, { waldoOwnFollowUp: () => true })).toBe(true);
+    expect(await taintedCallNeedsOwnerApproval('close_loop', 'external', { id: 'o1', outcome: 'done' }, { waldoOwnFollowUp: () => true })).toBe(true);
   });
 });

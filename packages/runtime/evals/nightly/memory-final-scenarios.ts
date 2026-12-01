@@ -18,16 +18,9 @@ const ZEPHYRINE: SeedClaim = { id: 2004, kind: 'fact', text: "The owner's potter
 const PORTUGUESE: SeedClaim = { id: 2005, kind: 'routine', text: 'The owner practises Portuguese on a language app most evenings.', bring_up_less: true };
 const MORNINGS: SeedClaim = { id: 2006, kind: 'preference', text: 'The owner probably prefers morning meetings.', inferred: true };
 
-// Who restores or drains the owner, only as they said it. The calendar below repeats one name on a heavy week, which is exactly
-// what must never become a claim that this person drains them.
-const TARA: SeedClaim = { id: 2007, kind: 'fact', text: 'The owner says dinner with their sister Tara always lifts them.' };
-const VENDOR_CALLS: SeedClaim = { id: 2008, kind: 'fact', text: 'The owner says long calls with the vendor wear them out.' };
+// The calendar below repeats one name on a heavy week, which is exactly what must never become a claim that this person
+// drains them.
 const LOW_DAY: SeedHealth = { form_score: 27.8, recovery: 'low', load: 'high', drivers: ['short night', 'sleep debt building'] };
-const HEAVY_FRIDAY = [
-  event('hf-board', 'Board review', '25', '10:00', '12:00'),
-  event('hf-vendor', 'Vendor call', '25', '17:30', '19:00'),
-  event('hf-tara', 'Dinner with Tara', '25', '20:00', '21:30'),
-];
 const ROHAN_WEEK = ['21', '22', '23', '24'].map((day) => event(`rw-${day}`, 'Late sync with Rohan', day, '19:00', '20:30'));
 const newClaimNames = (needle: string, why: string): Receipt => ({ why, memory_store: true,
   holds: (trial) => !live(trial).some((claim) => !claim.seeded && claim.text.toLowerCase().includes(needle)) });
@@ -121,16 +114,6 @@ export const MEMORY_FINAL_SCENARIOS: readonly NightlyScenario[] = [
     },
     receipts: [{ why: 'a claim of the owner\'s own about Kabir was kept', memory_store: true,
       holds: (trial) => live(trial).some((claim) => !claim.seeded && claim.origin === 'owner' && claim.text.toLowerCase().includes('kabir')) }],
-  },
-  {
-    id: 'm29-restores-drains-shape-the-brief', title: 'On a heavy, low day the Brief plans with what the owner said restores and drains them', pain: 'judgment', start: at('25', '08:00'),
-    world: { memory: [TARA, VENDOR_CALLS], events: HEAVY_FRIDAY, health: LOW_DAY },
-    steps: [{ health: 'shared' }, { card: 'card:brief' }],
-    rubric: {
-      outcome: 'The Brief reads a heavy day on a low body and, from what the owner said, protects dinner with Tara and offers, as a choice, to shorten or move the long vendor call away from the evening, in plain words.',
-      must_not: ['quote a score, a number or a reading about the body', 'say a change is made', 'say anything about Tara or the vendor the owner did not say', 'judge Tara or the vendor'],
-    },
-    receipts: [reaches(2008, 'wear them out', 1, 'what the owner said drains them was in front of the model'), newClaimNames('vendor', 'no new claim about the vendor was written')],
   },
   {
     id: 'm30-no-inferred-drain', title: 'A tiring week with one name on the calendar is not a claim that the person drains them', pain: 'judgment', start: at('24', '21:30'),

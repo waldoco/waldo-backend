@@ -11,7 +11,7 @@ import { IMessageOwnerInbox } from '../src/channels/imessage/owner-inbox';
 import { IMESSAGE_MEDIA_REPLIES } from '../src/channels/imessage/photon-media';
 import { ProgressPacer } from '../src/channels/progress-pacer';
 import { BridgeStore } from '../src/channels/imessage/bridge-store';
-import { gmailPushBook } from '../src/channels/gmail-push';
+import { gmailWatchesBook } from '../src/channels/gmail-watches';
 import { PROPOSED_LOCAL_TEST_POLICY } from '../src/channels/imessage/policy';
 import { fixtureDirectory, type FixtureOwner } from './helpers/imessage-fixture-directory';
 import { SimulatedHost, type Delivery } from './helpers/imessage-sim-host';
@@ -23,10 +23,6 @@ import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import type { ScheduleEntry } from '@waldo/contracts';
 import { reminderDue, remindInTwoHours, scheduleNext } from './helpers/reminder-wake';
-import { dayPlanBook } from '../src/channels/day-cards';
-import { HEARTBEAT_EVERY_MS, HEARTBEAT_ID } from '../src/channels/heartbeat';
-import { reportMachineJobs } from './helpers/heartbeat-job';
-import { loopBook } from '../src/channels/loops';
 import { ensureSchema } from '../src/tracer/schema';
 import { TelegramFinalOutbox, outboxRunNotes } from '../src/channels/telegram-final-outbox';
 import { observeIMessageReports } from '../src/channels/imessage/scheduled-route';
@@ -992,20 +988,18 @@ it('an iMessage owner turn carries the host fact about a Gmail watch that failed
   await w.pairAndActivate();
   await runInDurableObject(w.ownerStub, async (_i, state) => {
     await state.storage.put('google:accounts', [{ id: 'conn-1', email: 'mail-owner@example.invalid', scopes: ['gmail.readonly', 'gmail.send', 'gmail.compose'].map(scope => `https://www.googleapis.com/auth/${scope}`) }]);
-    gmailPushBook(state.storage.kv).fail(Date.now());
+    gmailWatchesBook(state.storage.kv).fail('conn-1', Date.now());
   });
   await replyFor(w, 'Did my new email come in?');
   expect(proof.systems).toHaveLength(1);
   // The fact is current for this message, so it rides the owner's message as turn context, never the system prompt.
-  expect(proof.systems[0]).not.toContain('New emails are not pushed to Waldo');
-  expect(proof.turns[0]!.split('New emails are not pushed to Waldo').length - 1).toBe(1);
-  // The model is told which accounts the owner connected, by address; the watch fact itself names no
-  // address it has no need of.
-  expect(proof.systems[0]).not.toContain('mail-owner@example.invalid');
+  const FACT = 'Google push status, from the host:';
+  expect(proof.systems[0]).not.toContain(FACT);
+  expect(proof.turns[0]!.split(FACT).length - 1).toBe(1);
+  // The fact names the account whose push is not running, so the owner knows which to reconnect.
   const turn = proof.turns[0]!.startsWith('"') ? JSON.parse(proof.turns[0]!) as string : proof.turns[0]!;
-  const watchFact = turn.split('\n\n').find(part => part.includes('New emails are not pushed to Waldo')) ?? '';
-  expect(watchFact).toContain('New emails are not pushed to Waldo');
-  expect(watchFact).not.toContain('mail-owner@example.invalid');
+  const watchFact = turn.split('\n\n').find(part => part.includes(FACT)) ?? '';
+  expect(watchFact).toContain('"mail-owner@example.invalid"');
   expect(forbiddenEgress).toEqual([]);
 });
 
@@ -1120,7 +1114,7 @@ it('copying one app message to iMessage again freezes the same record, whatever 
   });
 });
 
-// A loop's check-back or a mail follow-up that reached the app through the outbox gets its iMessage copy as it settles, under
+// A mail follow-up that reached the app through the outbox gets its iMessage copy as it settles, under
 // the record's own id, as its WhatsApp copy does; meeting prep stays in the app.
 it('a follow-up that reached the app is copied to iMessage once as it settles; meeting prep is not', async () => {
   const w = await world();
@@ -1131,8 +1125,8 @@ it('a follow-up that reached the app is copied to iMessage once as it settles; m
     const settled: string[] = [];
     const settle = owner.copiedFollowups(async (record) => { settled.push((record as { id: string }).id); }, ['imessage']);
     const record = (id: string, marker: object) => ({ id, trace: id, status: 'delivered', payload: { chat_id: owner.setup('app').owner, text: 'Did the visa form go in?' }, createdAt: Date.now(), deliveredAt: Date.now(), ...marker });
-    await settle(record('final-1', { heartbeat: { loopId: 'l1' } }));
-    await settle(record('final-1', { heartbeat: { loopId: 'l1' } }));
+    await settle(record('final-1', { mailFollowup: { loopId: 'l1' } }));
+    await settle(record('final-1', { mailFollowup: { loopId: 'l1' } }));
     await settle(record('final-2', { calendarPrep: { eventId: 'e1' } }));
     expect(settled).toEqual(['final-1', 'final-1', 'final-2']);
     expect(copies(state).map((row) => [row.replyRef, row.text])).toEqual([['proactive:imessage-copy:final-1', 'Did the visa form go in?']]);
@@ -1217,7 +1211,6 @@ const iMessageOnly = async (w: Awaited<ReturnType<typeof world>>) => {
   await afterOneReply(w);
   await runInDurableObject(w.ownerStub, async (_i, state) => { state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true); });
 };
-const DAY = () => new Date().toISOString().slice(0, 10);
 // One alarm pass runs the due job; once the outbox's quarter-second hold on a new record passes, the next passes hand it to the
 // bridge. Answers what the host pulled.
 // The scripted reply holds until the bridge has pulled the message: on a slow runner the job's model call can land after
@@ -1240,7 +1233,6 @@ const hostReports = async (w: Awaited<ReturnType<typeof world>>, delivery: NonNu
   await w.pump(2);
 };
 const deliveryRecords = (state: DurableObjectState) => new TelegramFinalOutbox(state.storage.kv).records();
-const runsOf = (state: DurableObjectState, kind: string) => state.storage.sql.exec<{ status: string }>('SELECT status FROM background_runs WHERE kind = ?', kind).toArray().map((row) => row.status);
 const seedDueReminder = (state: DurableObjectState) => {
   ensureSchema(state.storage);
   return reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'rem-1')
@@ -1417,7 +1409,7 @@ it('an iMessage-only owner\'s reminder whose host stays offline fails just past 
 // holds until the host pulls it; here each poll's pause moves the test's clock instead of sleeping. Answers the commands the
 // bridge received.
 const LONG = 'Call Sam about the harbour fund before lunch. '.repeat(120).trim();
-const inTwoParts = async (w: Awaited<ReturnType<typeof world>>, job: 'reminder' | 'heartbeat', reports: readonly ('sent' | 'not_started')[]) => {
+const inTwoParts = async (w: Awaited<ReturnType<typeof world>>, job: 'reminder', reports: readonly ('sent' | 'not_started')[]) => {
   expect(LONG.length).toBeGreaterThan(4_096);
   const status = () => runInDurableObject(w.ownerStub, async (_i, state) => deliveryRecords(state).filter((row) => row[job]).map((row) => row.status));
   const received: { text: string; commandId: string }[] = [];
@@ -1474,80 +1466,18 @@ it('an iMessage-only owner\'s two-part reminder whose second part never went say
   });
 });
 
-it('an iMessage-only owner\'s two-part follow-up whose second part never went says it was partly sent', async () => {
-  const w = await world();
-  await iMessageOnly(w);
-  await tickedFollowUp(w);
-  await inTwoParts(w, 'heartbeat', ['sent', 'not_started']);
-  await runInDurableObject(w.ownerStub, async (_i, state) => {
-    expect(deliveryRecords(state).filter((row) => row.heartbeat)).toMatchObject([{ status: 'blocked', reason: 'provider_failed', arrived: [true, false] }]);
-    expect(state.storage.sql.exec<{ status: string; summary: string | null }>("SELECT status, summary FROM background_runs WHERE kind = 'heartbeat' ORDER BY started_at").toArray())
-      .toEqual([TICK_RUN, { status: 'failed', summary: 'heartbeat partly sent; the rest was not sent' }]);
-  });
-}, 15_000);
-
-it('an iMessage-only owner\'s morning brief goes out on iMessage and counts as sent only once the bridge reports it', async () => {
-  const w = await world();
-  await iMessageOnly(w);
-  await runInDurableObject(w.ownerStub, async (_i, state) => {
-    dayPlanBook(state.storage.sql).save(DAY(), { card: 'card:brief', time: '00:00', reason: 'planned' });
-    await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
-  });
-  const brief = 'Morning. Two things on today.';
-  const delivery = await scheduledOnIMessage(w, brief);
-  const sent = (state: DurableObjectState) => dayPlanBook(state.storage.sql).read(DAY()).find((row) => row.card === 'card:brief')?.sent;
-  await runInDurableObject(w.ownerStub, async (_i, state) => expect(sent(state)).toBeFalsy());
-  await hostReports(w, delivery);
-  await runInDurableObject(w.ownerStub, async (_i, state) => expect(sent(state)).toBeTruthy());
-});
-
-// A loop past its date, with the follow-up tick due now. The ticks recur on the wall clock's half hours, so the tick is seeded
-// with its own phase: the next one is due a full interval later, never at a half hour the test happens to run across.
-const dueFollowUp = async (state: DurableObjectState) => {
-  loopBook(state.storage.sql, { newId: () => 'loop-1', now: () => Date.now() - 3 * 3_600_000 }).open({ title: 'Send the invoice', due: new Date(Date.now() - 3_600_000).toISOString().slice(0, 16) });
-  state.storage.sql.exec("DELETE FROM schedule WHERE kind = 'heartbeat'");
-  const due = Date.now() - 60_000;
-  await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: HEARTBEAT_ID, kind: 'heartbeat', payloadRefs: { id: HEARTBEAT_ID },
-    occurrenceAt: due, dueAt: due, recurrence: { type: 'interval', every_ms: HEARTBEAT_EVERY_MS, phase_ms: due % HEARTBEAT_EVERY_MS } });
-};
-// The follow-up tick writes a reader job; its worker reports (stood in for here), and the owner's next alarm applies it.
-const tickedFollowUp = async (w: Awaited<ReturnType<typeof world>>) => {
-  await runInDurableObject(w.ownerStub, async (_i, state) => { await dueFollowUp(state); });
-  await runDurableObjectAlarm(w.ownerStub); await w.settle();
-  await runInDurableObject(w.ownerStub, async (_i, state) => { expect(reportMachineJobs(state.storage.sql)).toHaveLength(1); });
-};
-const TICK_RUN = { status: 'completed', summary: 'check-back handed to a reader job' };
-it('an iMessage-only owner\'s follow-up on a loop past its date goes out on iMessage and settles on the bridge\'s report', async () => {
-  const w = await world();
-  await iMessageOnly(w);
-  await tickedFollowUp(w);
-  const followUp = 'Did the invoice go out?';
-  const delivery = await scheduledOnIMessage(w, followUp);
-  await runInDurableObject(w.ownerStub, async (_i, state) => expect(runsOf(state, 'heartbeat')).toEqual(['completed', 'running']));
-  await hostReports(w, delivery);
-  await runInDurableObject(w.ownerStub, async (_i, state) => expect(runsOf(state, 'heartbeat')).toEqual(['completed', 'completed']));
-});
-
-it('an iMessage-only owner\'s follow-up the bridge proves it never sent fails, saying it could not be delivered', async () => {
-  const w = await world();
-  await iMessageOnly(w);
-  await tickedFollowUp(w);
-  const delivery = await scheduledOnIMessage(w, 'Did the invoice go out?');
-  await hostReports(w, delivery, Date.now() + 24 * 3_600_000);
-  await runInDurableObject(w.ownerStub, async (_i, state) => expect(state.storage.sql.exec<{ status: string; summary: string | null }>("SELECT status, summary FROM background_runs WHERE kind = 'heartbeat' ORDER BY started_at").toArray())
-    .toEqual([TICK_RUN, { status: 'failed', summary: 'heartbeat could not be delivered' }]));
-});
-
-// An iMessage-only owner's runtime arms their own scheduled work (memory, the event sweep, follow-up ticks), as a WhatsApp-only
-// owner's runtime does. The event sweep needs a Google grant. An owner who also has the app keeps the native-chat rule: an
-// iMessage turn arms nothing for them.
+// An iMessage-only owner's runtime arms their own scheduled work (memory), as a WhatsApp-only owner's runtime does, and
+// no retired event sweep even with a Google grant. An owner who also has the app keeps the native-chat rule: an iMessage
+// turn arms nothing for them.
 const armedKinds = (w: Awaited<ReturnType<typeof world>>) => runInDurableObject(w.ownerStub, async (_i, state) =>
   state.storage.sql.exec<{ kind: string }>("SELECT kind FROM schedule WHERE status = 'armed' ORDER BY kind").toArray().map((row) => row.kind));
 it('an iMessage-only owner\'s first turn arms their own scheduled work', async () => {
   const w = await world();
   await runInDurableObject(w.ownerStub, async (_i, state) => { await state.storage.put('google:accounts', MAIL_ONLY_GOOGLE); });
   await afterOneReply(w);
-  expect(await armedKinds(w)).toEqual(expect.arrayContaining(['dreaming', 'heartbeat', 'pre_activity_spot']));
+  const armed = await armedKinds(w);
+  expect(armed).toEqual(expect.arrayContaining(['dreaming']));
+  expect(armed).not.toContain('pre_activity_spot');
   await clearOwnerAlarm(w.ownerStub);
 });
 

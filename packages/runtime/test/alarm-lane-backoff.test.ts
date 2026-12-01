@@ -1,8 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
-import { alarmPass, alarmRetryDelay, armAlarm, persistInboxWake, persistTransportWake, rearmSharedAlarm, WAKE_DUE_KEYS } from '../src/scheduler/alarm-slot';
-import { HEARTBEAT_EVERY_MS } from '../src/channels/heartbeat';
+import { ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, persistInboxWake, persistTransportWake, rearmSharedAlarm, WAKE_DUE_KEYS } from '../src/scheduler/alarm-slot';
 import { TelegramFinalOutbox } from '../src/channels/telegram-final-outbox';
 import { TelegramOwnerInbox } from '../src/channels/telegram-owner-inbox';
 import { LINK_MODE, TelegramLinkInbox } from '../src/channels/telegram-link-inbox';
@@ -195,7 +194,7 @@ it('a link reply goes out inside its five-minute life during an inbound-lane str
   try {
     let retryDue = 0;
     await watch(name, async state => {
-      retryDue = Date.now() + alarmRetryDelay(9, state.id.toString(), HEARTBEAT_EVERY_MS);
+      retryDue = Date.now() + alarmRetryDelay(9, state.id.toString(), ALARM_RETRY_CAP_MS);
       expect(retryDue - Date.now()).toBeGreaterThan(5 * 60_000);
       await state.storage.put(LINK_MODE, { bot: BOT, subject, name });
       await new TelegramFinalOutbox(state.storage.kv, () => Date.now() - 1_000).enqueue({ ...reply(name, 'link reply', subject), expiresAt: Date.now() + 5 * 60_000 });
@@ -312,7 +311,7 @@ it('the schedule\'s next entry, due before the retry, is armed by the failed pas
     await watch(name, async state => {
       ownedBy(state, name, subject); ensureSchema(state.storage);
       entryDue = Date.now() + 1_500;
-      await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: 'lane-catch-entry', kind: 'heartbeat', payloadRefs: { id: 'lane-catch-entry' }, occurrenceAt: entryDue, dueAt: entryDue, recurrence: null });
+      await new Scheduler(state.storage.sql, state.storage, productionDeps()).schedule({ id: 'lane-catch-entry', kind: 'reminder', payloadRefs: { id: 'lane-catch-entry' }, occurrenceAt: entryDue, dueAt: entryDue, recurrence: null });
     }, async (stub, at, _retries, after) => {
       await until(() => after.length > 0, 1_000);
       await sleep(150);

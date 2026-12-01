@@ -197,6 +197,15 @@ describe('the surface is unlinked or its number replaced', () => {
   });
 });
 
+describe('owner forget on a loop run\'s message still waiting', () => {
+  it('reaches it, as it reaches a day card or a reminder\'s message', async () => {
+    const kv = store();
+    await new TelegramFinalOutbox(kv, () => 1_000).enqueue({ ...base, id: 'loop:follow_up:invoice:0' });
+    expect(redactJobReportEntries(kv, ['harbour fund'], '[forgotten]')).toMatchObject({ rewritten: 1 });
+    expect(JSON.stringify(new TelegramFinalOutbox(kv).records())).not.toContain('harbour fund');
+  });
+});
+
 describe('an unlink with a record already ended and not yet settled', () => {
   it('hands it back to be settled as it ended, since no pass for the surface runs again', async () => {
     const kv = store(), clock = { now: 1_000 };

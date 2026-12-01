@@ -12,28 +12,10 @@ describe('dashboard admin existing handlers', () => {
     expect(response.status).toBe(404); expect(await response.text()).not.toContain('csrf');
     expect(response.headers.get('cache-control')).toContain('no-store');
   });
-  it('reuses signed create with hashed code, returns code once only after success', async () => {
-    const fetcher=vi.fn(async(_input: RequestInfo | URL, _init?: RequestInit)=>json(true));
-    const response=await adminAction(request('invite.create'), 'csrf', consoleAuth(env,fetcher as typeof fetch,()=>1790000000000)!, 'owner');
-    expect(response.status).toBe(200);
-    const receipt=await response.json() as {code:string;message:string;link:string};
-    expect(receipt.code).toMatch(/^[A-Z2-9]+$/);
-    const link = new URL(receipt.link);
-    expect(link.pathname).toBe('/console/signup');
-    expect(link.search).toBe('');
-    expect(new URLSearchParams(link.hash.slice(1)).get('invite')).toBe(receipt.code);
-    expect(new URLSearchParams(link.hash.slice(1)).get('email')).toBe('new@test.invalid');
-    expect(receipt.message).toContain('Copy it now and send it yourself. Waldo did not email anyone.');
-    const args=JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
-    expect(args.p_code_hash).toMatch(/^[a-f0-9]{64}$/); expect(args.p_code_hash).not.toBe(receipt.code);
-    expect(args.p_sig).toBe(await routerSignature('router',1790000000,`invite.owner.new@test.invalid.${args.p_code_hash}`));
-  });
   it('rejects invalid csrf without invoking RPC and keeps refused/stale actions failed', async () => {
     const fetcher=vi.fn(async()=>json(false)); const auth=consoleAuth(env,fetcher as typeof fetch)!;
-    expect((await adminAction(request('invite.create','wrong'),'csrf',auth,'owner')).status).toBe(403);
+    expect((await adminAction(request('invite.revoke','wrong'),'csrf',auth,'owner')).status).toBe(403);
     expect(fetcher).not.toHaveBeenCalled();
-    const failed=await adminAction(request('invite.create'),'csrf',auth,'owner');
-    expect(failed.status).toBe(409); expect(await failed.text()).not.toContain('"code"');
     const stale=await adminAction(request('invite.revoke'),'csrf',auth,'owner');
     expect(stale.status).toBe(409);
   });
@@ -97,11 +79,10 @@ describe('actual owner DO admin route',()=>{
     expect(read.status).toBe(200);expect((await read.json() as {csrf:string}).csrf).toBe(session!.csrf);
     // The overview, then the spend summary, both for this DO's owner.
     expect(calls.map(call=>JSON.parse(String(call.body)).p_do_name)).toEqual(['admin-json-test','admin-json-test']);
-    const post=(csrf:string)=>host.fetch(new Request('https://w.test/console/action',{method:'POST',headers:{cookie,accept:'application/json'},body:new URLSearchParams({action:'invite.create',csrf,value:'real-handler@test.invalid'})}));
+    const post=(csrf:string)=>host.fetch(new Request('https://w.test/console/action',{method:'POST',headers:{cookie,accept:'application/json'},body:new URLSearchParams({action:'invite.revoke',csrf,id:'hash-id'})}));
     expect((await post('wrong')).status).toBe(403);expect(calls).toHaveLength(2);
-    const created=await post(session!.csrf);expect(created.status).toBe(200);expect(await created.json()).toHaveProperty('code');expect(calls).toHaveLength(3);
-    const revoked=await host.fetch(new Request('https://w.test/console/action',{method:'POST',headers:{cookie,accept:'application/json'},body:new URLSearchParams({action:'invite.revoke',csrf:session!.csrf,id:'hash-id'})}));
-    expect(revoked.status).toBe(200);expect(calls).toHaveLength(4);expect(JSON.parse(String(calls[3]?.body)).p_invite).toBe('hash-id');
+    const revoked=await post(session!.csrf);
+    expect(revoked.status).toBe(200);expect(calls).toHaveLength(3);expect(JSON.parse(String(calls[2]?.body)).p_invite).toBe('hash-id');
    }finally{globalThis.fetch=original;}
   });
  });

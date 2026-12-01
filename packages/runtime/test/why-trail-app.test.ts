@@ -4,10 +4,9 @@ import { env, runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
 import { handleApp } from '../src/channels/app-api';
-import { dayPlanBook } from '../src/channels/day-cards';
 
 // "Why this changed" over the app endpoints: an app chat turn reads the calendar and proposes a move with the steps behind
-// it; /approvals shows them to approvals=8 and never below, and the day view shows a day card's to controls=14 and never below.
+// it; /approvals shows them to approvals=8 and never below.
 const proof = vi.hoisted(() => ({ outputs: [] as any[][] }));
 vi.mock('openai', () => ({ default: class { responses = { create: async (input: any) => {
   const format = input.text?.format?.name;
@@ -23,7 +22,7 @@ vi.mock('../src/connectors/google', async load => {
   }) };
 });
 
-it('the app reads the steps behind a card at approvals=8 and a day card\'s at controls=14, and nothing below either', async () => {
+it('the app reads the steps behind a card at approvals=8, and nothing below it', async () => {
   proof.outputs = [];
   const name = `why-app-owner-${crypto.randomUUID()}`, stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   await runInDurableObject(stub, async (_unused, state) => {
@@ -45,6 +44,7 @@ it('the app reads the steps behind a card at approvals=8 and a day card\'s at co
       if (fn === 'workspace_owner_binding') return Response.json({ owner_id: OWNER, environment: 'staging', namespace: 'why-app-owner', do_name: name, do_id: state.id.toString(), state_version: 0, mapping_version: 1 });
       if (fn === 'assert_channel_presence') return Response.json(false);
       if (fn === 'health_context_read') return Response.json({ context: null, previous: null });
+      if (fn === 'health_night_read') return Response.json({ night: null });
       if (fn === 'health_plane') return Response.json(null);
       return Response.json(null);
     });
@@ -84,12 +84,6 @@ it('the app reads the steps behind a card at approvals=8 and a day card\'s at co
       for (const contract of ['approvals=7', undefined]) expect((await list(contract))[0]!.why).toBeUndefined();
       const stored = state.storage.sql.exec<{ payload_json: string; summary: string }>('SELECT payload_json, summary FROM ledger WHERE id = ?', explained!.approval_id).one();
       expect(`${stored.payload_json}${stored.summary}`).not.toContain('3pm clash');
-
-      const today = new Date().toISOString().slice(0, 10);
-      dayPlanBook(state.storage.sql).why(today, 'card:brief', JSON.stringify([{ at: explained!.why![0]!.at, verb: 'checked', label: 'Found the 3pm clash', source: { kind: 'calendar_event', ref: 'ev-3pm' } }]));
-      const day = async (contract: string) => (await (await app('/controls?view=day', undefined, credential, contract)).json() as { data: { cards: { id: string; why?: unknown }[] } }).data.cards;
-      expect((await day('controls=14')).find(card => card.id === 'card:brief')?.why).toEqual(explained!.why);
-      expect((await day('controls=13')).every(card => card.why === undefined)).toBe(true);
     } finally { (instance as any).ownerBrowser.stop(); await (instance as any).ownerBrowser.maintain(); await state.storage.deleteAlarm(); fetcher.mockRestore(); }
   });
 }, 30_000);

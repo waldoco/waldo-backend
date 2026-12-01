@@ -1,3 +1,5 @@
+import { staleOwners, sweepDeadAlarms } from './ingress/sweeper';
+import { handleQueueBatch } from './ingress/queue-handler';
 import { handleDeviceRedeem } from './devices/redeem-route';
 import { handleDeviceConnect } from './devices/connect-route';
 import { genericReject } from './devices/generic-reject';
@@ -144,6 +146,15 @@ const routedConsoleTicket = async (request: Request, env: Env): Promise<Response
   return new Response(response.body, { status: response.status, headers });
 };
 
+// The Cron fallback for owner objects whose alarm died: owners with a stale heartbeat are poked to re-arm.
+const sweepAlarms = (env: Env, ctx: ExecutionContext): void => {
+  const owners = env.OWNER_DO;
+  const rpc = signedRpc(env);
+  if (!owners || !rpc) return;
+  ctx.waitUntil(sweepDeadAlarms({ owners: staleOwners(rpc), poke: async doName => { await (owners.get(owners.idFromName(doName)) as unknown as { ensureAlarm(): Promise<unknown> }).ensureAlarm(); }, now: Date.now })
+    .then(outcome => console.log(JSON.stringify({ hop: 'alarm_sweep', ...outcome })), () => console.log(JSON.stringify({ hop: 'alarm_sweep', state: 'unavailable' }))));
+};
+
 const worker = {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // Read once per isolate at the first request, so a deploy without the key logs that Google and MCP sign-in are off.
@@ -246,7 +257,12 @@ const worker = {
     if (mailRouting && mailHeld) ctx.waitUntil(sweepAgentMailRules(mailRouting, mailHeld).then((outcome) => console.log(JSON.stringify({ hop: 'agent_mail_rule_sweep', ...outcome }))));
     // Traces older than the privacy notice's thirty days: shipped off; "dry" counts what would go, "1" deletes it. A trace
     // already past the thirty days means the promise is broken now, so that line is an error, not an info line.
+    sweepAlarms(env, ctx);
     if (env.LANGFUSE_RETENTION_SWEEP === '1' || env.LANGFUSE_RETENTION_SWEEP === 'dry') ctx.waitUntil(sweepLangfuseRetention(env).then((outcome) => (outcome.overdue ? console.error : console.log)(langfuseSweepLogLine(outcome))));
+  },
+  // Ingress queues (waldo-ingress and its dead-letter queue); declared only where wrangler.jsonc binds them.
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    await handleQueueBatch(batch, env as never);
   },
 } satisfies ExportedHandler<Env>;
 
@@ -254,4 +270,5 @@ export default {
   fetch: async (request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> => isolateConsolePage(request, await worker.fetch(request, withSwitches(env), ctx)),
   email: (message: ForwardableEmailMessage, env: Env): Promise<void> => worker.email(message, withSwitches(env)),
   scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> => worker.scheduled(controller, withSwitches(env), ctx),
+  queue: (batch: MessageBatch<unknown>, env: Env): Promise<void> => worker.queue(batch, withSwitches(env)),
 } satisfies ExportedHandler<Env>;

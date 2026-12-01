@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { approvalDesk, CARD_SHOWN_IN_FULL, PROPOSAL_TTL_MS, UNDO_WINDOW_MS, withdrawRunCards } from '../src/channels/approvals';
+import { approvalDesk, PROPOSAL_TTL_MS, UNDO_WINDOW_MS, withdrawRunCards } from '../src/channels/approvals';
+import { CARD_SHOWN_IN_FULL } from '../src/channels/approval-status';
 import { APP_REVIEW_MAX_CHARS } from '../src/channels/surfaces/app';
 import { GoogleError, type GoogleClient } from '../src/connectors/google';
 import { ProxyIntentError } from '../src/connectors/proxy-intent';
@@ -179,7 +180,7 @@ describe('approval desk', () => {
 
       // never undoable
       const undone = await desk.decide(id, 'u', 't');
-      expect(undone.toast).toBe("Can't be undone");
+      expect(undone.toast).toBe('Already sent');
 
       // ADR-0054: a second proposal with the same key approves onto the first send
       const id2 = await desk.proposeSendMessage({ channel: 'telegram', content: 'Running 10 late', idempotency_key: 'k'.repeat(64) });
@@ -715,7 +716,7 @@ describe('approval desk - email_send rail', () => {
       const out = await desk.decide(id, 'a', 't');
       expect(out.toast).toBe('Sent');
       expect(sentRaw).toEqual([proposal.raw]);
-      expect((await desk.decide(id, 'u', 't')).toast).toBe("Can't be undone");
+      expect((await desk.decide(id, 'u', 't')).toast).toBe('Already sent');
       expect(desk.pending(Date.now()).find((p) => p.id === id)?.undoable ?? false).toBe(false);
 
       const id2 = await desk.proposeSendEmail({ ...proposal, message_id: '<m2@waldo-send>', digest: await (await import('../src/connectors/google')).sha256Hex(proposal.raw) });
@@ -1081,9 +1082,9 @@ describe('app approval projection', () => {
   it('maps every desk status to one app state, shows the exact block per kind and the stored digest, and offers undo only with undo data', async () => {
     const { APP_APPROVAL_STATE } = await import('../src/channels/approvals');
     const { appApprovalStateV1Schema, appApprovalV1Schema } = await import('../../contracts/src/app/approvals');
-    expect(Object.keys(APP_APPROVAL_STATE).sort()).toEqual(['card_unconfirmed', 'changing', 'done', 'expired', 'failed', 'open', 'rejected', 'review_only', 'running', 'skipped', 'stale', 'uncertain', 'undone', 'unverified', 'withdrawn']);
+    expect(Object.keys(APP_APPROVAL_STATE).sort()).toEqual(['card_unconfirmed', 'changing', 'done', 'expired', 'failed', 'held', 'open', 'rejected', 'review_only', 'running', 'skipped', 'stale', 'uncertain', 'undone', 'unverified', 'withdrawn']);
     for (const state of Object.values(APP_APPROVAL_STATE)) expect(appApprovalStateV1Schema.safeParse(state).success).toBe(true);
-    expect(APP_APPROVAL_STATE).toMatchObject({ changing: 'edit_requested', rejected: 'not_done', failed: 'not_done', stale: 'not_done', running: 'outcome_unknown', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', card_unconfirmed: 'unconfirmed', withdrawn: 'superseded' });
+    expect(APP_APPROVAL_STATE).toMatchObject({ changing: 'edit_requested', rejected: 'not_done', failed: 'not_done', stale: 'not_done', running: 'outcome_unknown', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', card_unconfirmed: 'unconfirmed', withdrawn: 'superseded', held: 'sending' });
 
     const { appCaller } = await import('../src/channels/surfaces/app');
     const { appApprovalParts } = await import('../src/channels/approvals');
@@ -1301,7 +1302,7 @@ describe('decisions from any surface', () => {
       expect(fromApp).toBe('Only a summary card could be shown, so it cannot be approved yet. Nothing has run.');
       expect(fromApp).not.toMatch(/Do it/);
       telegramUp = true;
-      const { proposalStatus } = await import('../src/channels/approvals');
+      const { proposalStatus } = await import('../src/channels/approval-status');
       const { sha256Hex } = await import('../src/connectors/google');
       const long = await desk.proposeSendEmail(await emailProposal({ to: ['a@x.test'], subject: 'Long', body: 'x'.repeat(5000), message_id: '<status-long@waldo-send>' }));
       expect(desk.placement(long)).toEqual({ here: true, hereApprovable: false, app: true, appApprovable: true });

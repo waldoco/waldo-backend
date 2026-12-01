@@ -54,34 +54,40 @@ export type ReminderTiming = Readonly<{ due: string; now: string; timezone: stri
 export type LateOwnerMessage = Readonly<{ text: string; messageRef: string; conversationRef: string; surface: string; receivedAt: number }>;
 // What a background job runs on (OwnerResponder.prompt's ownerModel).
 export type OwnerJobModel = boolean | 'decides' | 'plans';
+export type JobSourceTaint = 'external' | 'as_read';
 export type OwnerResponder = Readonly<{
   respond(turn: OwnerTurnEnvelope, time: TurnTimer): Promise<string>;
   chooseReaction(turn: OwnerTurnEnvelope): Promise<string | null>;
-  remind(id: string, conversationRef: string, note: string, time: TurnTimer, surface?: string, timing?: ReminderTiming): Promise<string>;
+  // ownerAsked: the owner set it on their own words (ReminderBook.asked), so its inward, undoable writes need no card.
+  remind(id: string, conversationRef: string, note: string, time: TurnTimer, surface?: string, timing?: ReminderTiming, ownerAsked?: boolean): Promise<string>;
   // `turnContext` reaches the model with `said` on this turn only; it is never stored with the conversation.
   // `ownerModel` runs the job on the model the owner's own turn uses (still clamped past the spend ceiling): true for a job
   // that answers the owner's own message late. 'decides' is a job that decides something for the owner (meeting prep, a
   // check-back, a mail follow-up, a standing order): on the chat model with WALDO_STRONG_ROLES, else the auxiliary one.
   // 'plans' is a planning run (a day card's plan, the intervention look, triage): on the chat model, at PLANNING_EFFORT
   // with WALDO_STRONG_ROLES.
+  // `sourceTaint` 'external': the job's text may hold someone else's words, so the run is marked from its start. 'as_read': the
+  // caller vouches that everything it passed is the owner's own, so the mark follows what the run reads; what it may do and send
+  // stays that of a run over outside content. Absent: a clean run, as before.
   // `attachments` reach the model with `said` on this turn only, as an owner turn's files do; they are never stored.
   // `waldoFirst` marks a run Waldo starts on a schedule (a day card, a check-back, a sweep, an intervention), never one that
   // answers the owner: with WALDO_LEAN_SCHEDULED it reads the lean scheduled view instead of the chat replay.
-  prompt(id: string, conversationRef: string, said: string, time: TurnTimer, surface?: string, toolNames?: readonly ToolName[], current?: () => Promise<void>, decision?: Readonly<{ name: string; schema: Record<string, unknown> }>, turnContext?: string, sourceTaint?: 'external', ownerModel?: OwnerJobModel, attachments?: readonly LLMAttachment[], directTools?: readonly ToolName[], waldoFirst?: boolean, lateOwner?: LateOwnerMessage): Promise<string>;
+  prompt(id: string, conversationRef: string, said: string, time: TurnTimer, surface?: string, toolNames?: readonly ToolName[], current?: () => Promise<void>, decision?: Readonly<{ name: string; schema: Record<string, unknown> }>, turnContext?: string, sourceTaint?: JobSourceTaint, ownerModel?: OwnerJobModel, attachments?: readonly LLMAttachment[], directTools?: readonly ToolName[], waldoFirst?: boolean, lateOwner?: LateOwnerMessage,
+    // The owner set this run to change nothing until they confirm (a confirm_first standing order): every tool that changes
+    // something is refused at dispatch, except the owner's own card.
+    holdChanges?: boolean): Promise<string>;
   // done is false when the conversation was not consolidated and must be offered again.
   // policy.health false keeps no health notes from this pass, or from the migration.
   consolidate(trace: string, day: string, sides?: Readonly<{ owner: string; shared: string; waldo: string; ownerMessages: readonly Readonly<{ ref: string; text: string }>[] }>, policy?: Readonly<{ health: boolean }>): Promise<Readonly<{ done: boolean; detail: string }>>;
-  // The model's reply over the day's calendar and mail changes (outside content), applied by the caller. Absent on fakes.
-  sourceClaims?(trace: string, updates: string, policy?: Readonly<{ health: boolean; people?: boolean }>): Promise<string>;
-  // CAPACITY_PLAN: the model's raw answer keeping the owner's capacity note, applied by the caller. Absent on fakes.
-  capacity?(trace: string, input: string): Promise<string>;
+  // MEMORY_OUTCOME_LEARNING: the model's reply over what Waldo did on its own initiative and what became of it (memory/outcomes.ts),
+  // applied by the caller. Absent on fakes.
+  outcomeClaims?(trace: string, outcomes: string, policy: Readonly<{ health: boolean; body: boolean; outside: boolean }>): Promise<string>;
   migrate(trace: string, input: string, policy?: Readonly<{ health: boolean }>): Promise<string>;
   // With a gate, promote makes no model call when the memory it would read has the digest `last`, and hands the digest of
   // the memory it leaves to `promoted` once a promotion is applied.
-  promote(trace: string, gate?: Readonly<{ last: string | undefined; promoted(digest: string): void }>): Promise<string>;
-  // One welcome-build stage's structured answer; its input and output never reach a trace. version 2 is the second build's.
-  welcome?(trace: string, stage: string, input: string, version?: 2): Promise<string>;
-  planDay(trace: string, input: string): Promise<string>;
+  promote(trace: string, gate?: Readonly<{ last: string | undefined; promoted(digest: string): void }>, setup?: string): Promise<string>;
+  // The onboarding summary with its open questions; its input and output never reach a trace.
+  onboardingSummary?(trace: string, input: string): Promise<string>;
   // After a reply is delivered: compact the chain's older rows into one summary row when the last window dropped rows or
   // ran near its budget. Never throws; a failure is one content-free `compaction` hop. Inert while the switch is off.
   compactIfDue?(conversationRef: string): Promise<void>;

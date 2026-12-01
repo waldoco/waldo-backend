@@ -13,10 +13,21 @@ import { consentLedger, CURRENT_CONSENT_VERSION } from '../src/onboarding/consen
 import { findingStore } from '../src/onboarding/findings';
 import { recordSignupName } from '../src/onboarding/first-run';
 import { episodeIndex } from '../src/channels/episodes';
+import { ONBOARDING_SUMMARY_BUDGET_MS, onboardingSummary } from '../src/onboarding/summary';
+import { SETUP_DONE_AT_KEY } from '../src/onboarding/report-gate';
+import type { TaskResult } from '@waldo/contracts';
+import { loopBook } from '../src/channels/loops';
+import { SETUP_FOLLOW_UP_PROPOSAL, setupFollowUps } from '../src/onboarding/follow-ups';
+import { jobBook } from '../src/tasks/jobs';
+import { SETUP_FOLLOW_UPS_ORIGIN } from '../src/tasks/profiles';
+import { readAppUpload, stageAppUpload } from '../src/channels/app-uploads';
+import type { KeepFile, KeptUpload } from '../src/channels/upload-keeper';
+import type { InboxFactInput } from '@waldo/contracts';
+
 
 let sequence = 0;
 type Calls = { acts: unknown[]; admitted: string[]; rpc: number; hidden: (readonly string[])[] };
-type Fakes = Partial<Pick<OwnerOnboardingDeps, 'rpc' | 'act' | 'admit' | 'chat' | 'assertCurrent' | 'hideText' | 'stopLookup' | 'lookupOffered' | 'agreementsOffered' | 'now' | 'signedInRecently'>>;
+type Fakes = Partial<Pick<OwnerOnboardingDeps, 'rpc' | 'act' | 'admit' | 'chat' | 'assertCurrent' | 'hideText' | 'stopLookup' | 'lookupOffered' | 'agreementsOffered' | 'now' | 'signedInRecently' | 'summarise' | 'loops' | 'healthMemory' | 'setupDone' | 'goal' | 'followUps' | 'keepUpload' | 'appendFacts'>>;
 const NO_CHAT: ChatChannels = { offered: async () => false, linked: async () => 'unknown', issue: async () => null };
 const owner = <T>(fn: (o: { storage: DurableObjectStorage; calls: Calls; send(path: string, body?: unknown, method?: string, contract?: string): Promise<Response>; act(body: Record<string, unknown>): Promise<Response> }) => Promise<T>, fakes: Fakes = {}) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`app-onboarding-${sequence++}`)), async (_instance, state) => {
@@ -29,6 +40,9 @@ const owner = <T>(fn: (o: { storage: DurableObjectStorage; calls: Calls; send(pa
       rpc: fakes.rpc ?? (async () => { calls.rpc += 1; return { consents: [] }; }),
       act: fakes.act ?? (async action => { calls.acts.push(action); if (action.action === 'timezone.set') state.storage.kv.put('timezone_confirmed', true); return true; }),
       admit: fakes.admit ?? (async client => { calls.admitted.push(client); return true; }),
+      ...(fakes.summarise ? { summarise: fakes.summarise } : {}), ...(fakes.loops ? { loops: fakes.loops } : {}), ...(fakes.healthMemory ? { healthMemory: fakes.healthMemory } : {}), ...(fakes.setupDone ? { setupDone: fakes.setupDone } : {}),
+      ...(fakes.goal ? { goal: fakes.goal } : {}), ...(fakes.followUps ? { followUps: fakes.followUps } : {}),
+      ...(fakes.keepUpload ? { keepUpload: fakes.keepUpload } : {}), ...(fakes.appendFacts ? { appendFacts: fakes.appendFacts } : {}),
     };
     const send = (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', contract?: string) =>
       appOnboardingRequest(new Request(`https://telegram-owner${path}`, { method, headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(contract ? { [APP_CONTRACT_HEADER]: contract } : {}) },
@@ -129,7 +143,7 @@ describe('first run', () => {
     expect(set.brief).toEqual({ time: '07:30', timezone_confirmed: true });
     expect(calls.acts).toEqual([
       { action: 'timezone.set', id: '', value: 'Asia/Kolkata' }, { action: 'card.pin', id: 'card:brief', value: '07:30' },
-      { action: 'proactivity.set', id: '', value: '22:00|07:30|normal' }]);
+      { action: 'proactivity.set', id: '', value: '22:00|07:30|high' }]);
   }));
   it('seeds the console proactive-surface setting from the channel step, and leaves the app default when skipped', () => owner(async ({ storage, act }) => {
     await act({ action: 'start' }); await act(agree);
@@ -167,6 +181,63 @@ describe('first run', () => {
     expect((await run(await act({ action: 'start' }))).state).toBe('completed');
     expect(appOnboardingV1Schema.parse(await (await send('/app/v1/onboarding')).json()).run_id).toBe(done.run_id);
   }));
+  it('tells the host the owner finished only on complete, never on an answer', async () => {
+    const calls: (boolean | undefined)[] = [];
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      await send('/app/v1/onboarding/answers', { request_id: 'finish-answer-1', name: 'Sam' });
+      expect(calls).toEqual([undefined]);
+      await act({ action: 'complete' });
+      expect(calls).toEqual([undefined, true]);
+    }, { setupDone: (finished?: boolean) => { calls.push(finished); } });
+  });
+
+  // Setup is done, and its time stamped once, at whichever comes first: the core set fully answered, or the complete action.
+  // The host stamps only an unset time, as OwnerDO does.
+  describe('when setup counts as done, with answers sent one at a time', () => {
+    const goalFake = () => {
+      let held: string | null = null;
+      return { set: (goal: { own_words: string } | null) => { held = goal?.own_words ?? null; }, held: () => held !== null, line: () => held };
+    };
+    const CONTRACT = 'approvals=4,onboarding=6';
+    const core = [
+      { goal: { own_words: 'Run a half marathon', by: null } },
+      { matters: { picked: ['schedule'], own_words: '' } },
+      { day: { shape: 'focus', own_words: 'Mornings are for deep work' } },
+      { slips: { picked: ['replies'], own_words: '' } },
+    ];
+
+    it('the first answers do not stamp; the one that completes the core set does; a later one never moves it', async () => {
+      const clock = { at: 1 };
+      await owner(async ({ storage, send, act }) => {
+        await act({ action: 'start' }); await act(agree);
+        for (const [index, answer] of core.slice(0, 3).entries()) {
+          clock.at = 10 + index;
+          await send('/app/v1/onboarding/answers', { request_id: `stamp-000${index}`, ...answer }, 'POST', CONTRACT);
+          expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBeUndefined();
+        }
+        clock.at = 20;
+        await send('/app/v1/onboarding/answers', { request_id: 'stamp-0003', ...core[3] }, 'POST', CONTRACT);
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBe(20);
+        clock.at = 30;
+        await send('/app/v1/onboarding/answers', { request_id: 'stamp-0004', season: { choice: 'busy', own_words: '' } }, 'POST', CONTRACT);
+        await act({ action: 'complete' });
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBe(20);
+      }, { now: () => clock.at, goal: goalFake() as never });
+    });
+
+    it('complete with only part of the core set answered stamps it', async () => {
+      const clock = { at: 1 };
+      await owner(async ({ storage, send, act }) => {
+        await act({ action: 'start' }); await act(agree);
+        await send('/app/v1/onboarding/answers', { request_id: 'partial-0000', ...core[2] }, 'POST', CONTRACT);
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBeUndefined();
+        clock.at = 40;
+        await act({ action: 'complete' });
+        expect(storage.kv.get(SETUP_DONE_AT_KEY)).toBe(40);
+      }, { now: () => clock.at, goal: goalFake() as never });
+    });
+  });
   it('replays a repeated request and refuses a reused id with another body', () => owner(async ({ send }) => {
     const body = { request_id: 'onboarding-replay-1', action: 'start' };
     const first = await (await send('/app/v1/onboarding/actions', body)).json() as { replayed: boolean; onboarding: { run_id: string } };
@@ -907,4 +978,297 @@ describe('failures an operator can see', () => {
       expect(failures(logged)).toEqual([{ hop: 'app_onboarding', ok: false, code: 'health_consent_list' }]);
     }, { rpc: async () => { throw new Error('directory down for owner-name'); } }).finally(() => logged.mockRestore());
   });
+});
+
+describe('onboarding summary routes', () => {
+  const written = JSON.stringify({ summary: 'You keep mornings for training and want help fitting it around work.', questions: [{ text: 'Do you train before work on weekdays too?' }, { text: 'Who do you plan your week with?' }] });
+  it('are not found where the host has no model, and refuse before the agreements', () => owner(async ({ send, act }) => {
+    expect((await send('/app/v1/onboarding/summary')).status).toBe(404);
+    expect((await send('/app/v1/onboarding/summary', { request_id: 'summary-0001' })).status).toBe(404);
+    await act({ action: 'start' });
+  }));
+  it('write the summary from the owner\'s answers, replay it, keep an answer as the owner\'s and a question left for later as an open loop', async () => {
+    const asked: string[] = [], opened: unknown[] = [];
+    let builds = 0;
+    await owner(async ({ storage, send, act }) => {
+      expect(await (await send('/app/v1/onboarding/summary', { request_id: 'summary-0001' })).json()).toEqual({ error: 'agreements_required' });
+      expect(asked).toEqual([]);
+      await act({ action: 'start' });
+      await act(agree);
+      await send('/app/v1/onboarding/answers', { request_id: 'summary-answers-1', day: { shape: 'focus', own_words: 'Mornings are for training' } });
+      expect(await (await send('/app/v1/onboarding/summary')).json()).toEqual({ state: 'none', summary: null, written_at: null, questions: [] });
+      const first = await send('/app/v1/onboarding/summary', { request_id: 'summary-0001' });
+      expect(first.status).toBe(200);
+      const made = await first.json() as { summary: { summary: string; questions: { id: string; text: string; state: string }[] }; replayed: boolean };
+      expect(made).toMatchObject({ replayed: false, summary: { state: 'ready', summary: 'You keep mornings for training and want help fitting it around work.' } });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('Mornings are for training');
+      // A repeat is the same summary, asking nothing.
+      expect(await (await send('/app/v1/onboarding/summary', { request_id: 'summary-0001' })).json()).toMatchObject({ replayed: true, summary: made.summary });
+      expect(asked).toHaveLength(1);
+      const [train, plan] = made.summary.questions;
+      const before = builds;
+      const answered = await send('/app/v1/onboarding/summary/questions', { request_id: 'question-0001', question_id: train!.id, action: 'answer', text: 'Yes, at six.' });
+      expect(await answered.json()).toEqual({ request_id: 'question-0001', question_id: train!.id, outcome: 'answered', replayed: false });
+      expect(builds).toBe(before + 1);
+      expect(claimStore(storage.sql).claims().map(claim => claim.text)).toContain('Answered a question at setup: "Yes, at six."');
+      expect(await (await send('/app/v1/onboarding/summary/questions', { request_id: 'question-0002', question_id: plan!.id, action: 'defer' })).json()).toMatchObject({ outcome: 'deferred' });
+      expect(opened).toEqual([{ title: 'Ask the owner when it fits, Waldo\'s question from setup (not the owner\'s words): "Who do you plan your week with?"', due: null }]);
+      expect((await send('/app/v1/onboarding/summary/questions', { request_id: 'question-0003', question_id: plan!.id, action: 'answer', text: 'My partner.' })).status).toBe(409);
+      expect((await send('/app/v1/onboarding/summary/questions', { request_id: 'question-0004', question_id: 'oq_unknown00', action: 'defer' })).status).toBe(404);
+      expect(((await (await send('/app/v1/onboarding/summary')).json()) as { questions: { state: string }[] }).questions.map(question => question.state)).toEqual(['answered', 'deferred']);
+    }, { summarise: async input => { asked.push(input); return written; }, loops: { open: args => { opened.push(args); return { id: 'o1', title: args.title, due: args.due ?? null, status: 'open', created_at: 0, closed_at: null }; } }, setupDone: () => { builds += 1; } });
+  });
+  it('a failed model call, or one whose summary carries a reading, writes nothing and can be asked again under the same id', async () => {
+    let answer: string | Error = new Error('model down');
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' });
+      await act(agree);
+      expect(await (await send('/app/v1/onboarding/summary', { request_id: 'summary-0009' })).json()).toEqual({ error: 'unavailable' });
+      answer = JSON.stringify({ summary: 'Your resting heart rate sits at 52 bpm.', questions: [] });
+      expect((await send('/app/v1/onboarding/summary', { request_id: 'summary-0009' })).status).toBe(503);
+      answer = written;
+      expect((await send('/app/v1/onboarding/summary', { request_id: 'summary-0009' })).status).toBe(200);
+    }, { summarise: async () => { if (answer instanceof Error) throw answer; return answer; }, loops: { open: () => { throw new Error('unused'); } } });
+  });
+  it('a call that does not answer within its budget is aborted, writes nothing and answers unavailable', async () => {
+    let aborted = false;
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' });
+      await act(agree);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const pending = send('/app/v1/onboarding/summary', { request_id: 'summary-0010' });
+        await vi.advanceTimersByTimeAsync(ONBOARDING_SUMMARY_BUDGET_MS);
+        const late = await pending;
+        expect([late.status, await late.json()]).toEqual([503, { error: 'unavailable' }]);
+      } finally { vi.useRealTimers(); }
+      expect(aborted).toBe(true);
+      expect(await (await send('/app/v1/onboarding/summary')).json()).toMatchObject({ state: 'none' });
+    }, { summarise: (_input, signal) => new Promise(() => { signal.addEventListener('abort', () => { aborted = true; }); }), loops: { open: () => { throw new Error('unused'); } } });
+  });
+});
+
+describe('onboarding follow-ups (revision 6)', () => {
+  const summarise = async () => JSON.stringify({ summary: 'You keep mornings for focus.', questions: [{ text: 'Who do you plan your week with?' }] });
+  const goalFake = () => {
+    let held: string | null = null;
+    return { set: (goal: { own_words: string } | null) => { held = goal?.own_words ?? null; }, held: () => held !== null, line: () => held };
+  };
+
+  it('a core answer asks for one background refresh, whatever else the request carries; an answer outside the core set asks for none', async () => {
+    let refreshed = 0;
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' });
+      await act(agree);
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-1', name: 'Asha' });
+      expect(refreshed).toBe(0);
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-2', day: { shape: 'focus', own_words: 'Mornings are for deep work' }, slips: { picked: ['replies'], own_words: '' } });
+      expect(refreshed).toBe(1);
+      // A replayed request is the same answer: nothing more to think about.
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-2', day: { shape: 'focus', own_words: 'Mornings are for deep work' }, slips: { picked: ['replies'], own_words: '' } });
+      expect(refreshed).toBe(1);
+    }, { summarise, loops: { open: () => ({ id: 'l1' }) as never }, followUps: () => { refreshed += 1; } });
+  });
+
+  it('lists Waldo\'s open follow-ups, answers one on the questions route, and the way-out opens only once the core set is answered', async () => {
+    const opened: string[] = [];
+    let refreshed = 0;
+    await owner(async ({ storage, send, act }) => {
+      await act({ action: 'start' });
+      await act(agree);
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toEqual({ follow_ups: [], way_out: false });
+      expect(await (await send('/app/v1/onboarding/follow-ups/way-out', { request_id: 'way-out-0001' })).json()).toEqual({ error: 'not_started' });
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-1', day: { shape: 'focus', own_words: 'Mornings are for deep work' } }, 'POST', 'onboarding=5');
+      const claims = claimStore(storage.sql, work => storage.transactionSync(work));
+      let ids = 0;
+      const book = onboardingSummary(storage.sql, { now: () => 5_000, newId: () => `followup${ids++}`, transaction: work => storage.transactionSync(work), claims, loops: { open: () => ({ id: 'l0' }) as never } });
+      storage.transactionSync(() => book.propose([{ item: 'rhythm', text: 'Deep work in the mornings — do meetings ever land there?', basis: 'answers' }], () => false));
+      const listed = await (await send('/app/v1/onboarding/follow-ups')).json() as { follow_ups: { id: string; item: string; text: string; basis: string }[]; way_out: boolean };
+      expect(listed).toMatchObject({ way_out: false, follow_ups: [{ item: 'rhythm', text: 'Deep work in the mornings — do meetings ever land there?', basis: 'answers' }] });
+      const answered = await send('/app/v1/onboarding/summary/questions', { request_id: 'follow-answer-1', question_id: listed.follow_ups[0]!.id, action: 'answer', text: 'Sometimes on Mondays.' });
+      expect(await answered.json()).toMatchObject({ outcome: 'answered' });
+      expect(refreshed).toBe(2);
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toEqual({ follow_ups: [], way_out: false });
+      // The rest of the core set: the goal, what they want help with and what breaks a day.
+      await send('/app/v1/onboarding/answers', { request_id: 'core-answers-2', goal: { own_words: 'Ship the book', by: null }, matters: { picked: ['schedule'], own_words: '' }, slips: { picked: ['replies'], own_words: '' } }, 'POST', 'onboarding=5');
+      storage.transactionSync(() => book.propose([{ item: 'breaks', text: 'Replies slip — is it mail or chat that piles up?', basis: 'answers' }], () => false));
+      expect(await (await send('/app/v1/onboarding/summary', { request_id: 'summary-0001' })).json()).toMatchObject({ replayed: false });
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toMatchObject({ way_out: true });
+      const out = await send('/app/v1/onboarding/follow-ups/way-out', { request_id: 'way-out-0002' });
+      expect(await out.json()).toEqual({ request_id: 'way-out-0002', deferred: 2, replayed: false });
+      expect(opened).toEqual([expect.stringContaining('Who do you plan your week with?'), expect.stringContaining('Replies slip — is it mail or chat that piles up?')]);
+      expect(opened.every(title => title.includes('Waldo\'s question from setup (not the owner\'s words)'))).toBe(true);
+      expect(await (await send('/app/v1/onboarding/follow-ups')).json()).toEqual({ follow_ups: [], way_out: true });
+      expect(await (await send('/app/v1/onboarding/follow-ups/way-out', { request_id: 'way-out-0002' })).json()).toMatchObject({ deferred: 2, replayed: true });
+    }, { summarise, goal: goalFake() as never, followUps: () => { refreshed += 1; }, loops: { open: (args: { title: string }) => { opened.push(args.title); return { id: `l${opened.length}` } as never; } } });
+  });
+});
+
+// Each answer is sent as it is given, one field at a time, and refines what Waldo knows at once: the answer is in the owner's
+// profile (their setup claims) when the request returns, it starts Waldo's background look, and the follow-up that look writes
+// is written from everything said so far, never asking again what was already asked. Synthetic answers only.
+describe('answers one at a time (onboarding revision 6)', () => {
+  it('three answers sent one at a time: each refines the profile at once, and each next follow-up is written from it', async () => {
+    let worker: ReturnType<typeof setupFollowUps> | undefined;
+    const starts: Promise<unknown>[] = [], inputs: string[] = [];
+    const summarise = async (input: string) => { inputs.push(input); return JSON.stringify({ summary: 'You keep mornings for focus.', questions: [] }); };
+    await owner(async ({ storage, send, act }) => {
+      const sql = storage.sql, transaction = <T,>(work: () => T) => storage.transactionSync(work);
+      let n = 0;
+      const at = Date.parse('2026-11-30T09:00:00Z');
+      const claims = claimStore(sql, transaction), loops = loopBook(sql, { newId: () => `loop${n++}`, now: () => at });
+      const book = jobBook(sql, { now: () => at, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
+      worker = setupFollowUps({ sql, book: () => book, claims, loops, goal: () => null, healthMemory: () => false, now: () => at,
+        newId: () => `fu${n++}abcdefgh`, transaction, wake: async () => undefined, log: () => undefined, ready: () => undefined });
+      const jobs = () => sql.exec<{ id: string }>('SELECT id FROM task_jobs WHERE origin = ? ORDER BY created_at', SETUP_FOLLOW_UPS_ORIGIN).toArray().map(row => book.get(row.id)!);
+      const result = (proposals: unknown[]) => ({ status: 'done', summary: 'Thought about it.', findings: [], proposals, left: [] }) as unknown as TaskResult;
+      const follow = (item: string, text: string) => ({ tool: SETUP_FOLLOW_UP_PROPOSAL, why: 'narrows their answer', args: { item, text, basis: 'answers' } });
+      await act({ action: 'start' });
+      await act(agree);
+      const rounds = [
+        { body: { matters: { picked: ['schedule'], own_words: 'Too many meetings' } }, words: 'Too many meetings', item: 'help', next: 'Which of those meetings could go first?' },
+        { body: { day: { shape: 'focus', own_words: 'Mornings are for deep work' } }, words: 'Mornings are for deep work', item: 'rhythm', next: 'Do meetings ever land in your mornings?' },
+        { body: { slips: { picked: ['replies'], own_words: 'Invoices too' } }, words: 'Invoices too', item: 'breaks', next: 'Which invoices slip most?' },
+      ];
+      for (const [index, round] of rounds.entries()) {
+        expect((await send('/app/v1/onboarding/answers', { request_id: `one-at-a-time-${index}`, ...round.body }, 'POST', 'approvals=4,onboarding=6')).status).toBe(200);
+        await Promise.all(starts);
+        // The profile holds the answer the moment it is given.
+        expect(claims.claims().map(claim => claim.text).join('\n')).toContain(round.words);
+        // One look per answer, read from everything said so far and every follow-up already asked.
+        expect(jobs()).toHaveLength(index + 1);
+        const job = jobs().at(-1)!;
+        const brief = worker!.brief(job);
+        for (const said of rounds.slice(0, index + 1)) expect(brief).toContain(said.words);
+        for (const asked of rounds.slice(0, index)) expect(brief).toContain(asked.next);
+        book.cancel(job.id, 'owner');
+        await worker!.applier.apply(job, result([follow(round.item, round.next)]), { trace: 't', current: async () => undefined, settle: () => {} });
+        const listed = await (await send('/app/v1/onboarding/follow-ups')).json() as { follow_ups: { item: string; text: string }[] };
+        expect(listed.follow_ups.map(followUp => followUp.text)).toEqual(rounds.slice(0, index + 1).map(said => said.next));
+      }
+      // The summary, written after, is told every question already asked, so it never asks one again.
+      await send('/app/v1/onboarding/summary', { request_id: 'summary-after-follow-ups' });
+      for (const round of rounds) expect(inputs.at(-1)).toContain(round.next);
+    }, { summarise, loops: { open: () => ({ id: 'l1' }) as never }, followUps: () => { starts.push(worker!.start()); } });
+  });
+});
+
+describe('the meals answer (onboarding revision 6)', () => {
+  it('is kept as the owner\'s own words, refused below revision 6, and cleared with null', () => owner(async ({ storage, send, act }) => {
+    await act({ action: 'start' }); await act(agree);
+    const said = 'I log lunch in an app, nothing else';
+    const early = await send('/app/v1/onboarding/answers', { request_id: 'meals-answer-0', meals: { own_words: said } }, 'POST', 'approvals=4,onboarding=5');
+    expect(early.status).toBe(400);
+    const kept = await send('/app/v1/onboarding/answers', { request_id: 'meals-answer-1', meals: { own_words: said } }, 'POST', 'approvals=4,onboarding=6');
+    expect(await kept.json()).toMatchObject({ held: { meals: true } });
+    const facts = () => claimStore(storage.sql).claims().filter(claim => claim.source_ref === 'owner, first run: meals').map(claim => claim.text);
+    expect(facts()).toHaveLength(1);
+    expect(facts()[0]).toContain(`"${said}"`);
+    const cleared = await send('/app/v1/onboarding/answers', { request_id: 'meals-answer-2', meals: null }, 'POST', 'approvals=4,onboarding=6');
+    expect(await cleared.json()).toMatchObject({ held: { meals: false } });
+    expect(facts()).toEqual([]);
+  }));
+});
+
+describe('the goal reaches the summary', () => {
+  it('a goal given as an answer is in what the summary call reads, in the owner\'s words', async () => {
+    const inputs: string[] = [];
+    let held: string | null = null;
+    const goal = { set: (value: { own_words: string; by: string | null } | null) => { held = value ? `Working toward, in their own words: "${value.own_words}"${value.by ? `, by ${value.by}` : ''}.` : null; },
+      held: () => held !== null, line: () => held };
+    await owner(async ({ send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      await send('/app/v1/onboarding/answers', { request_id: 'goal-summary-0', goal: { own_words: 'Run a half marathon', by: '2027-03-14' } }, 'POST', 'approvals=4,onboarding=6');
+      await send('/app/v1/onboarding/summary', { request_id: 'goal-summary-1' });
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0]).toContain('[goal] Working toward, in their own words: "Run a half marathon", by 2027-03-14.');
+    }, { goal: goal as never, loops: { open: () => ({ id: 'l1' }) as never },
+      summarise: async (input: string) => { inputs.push(input); return JSON.stringify({ summary: 'You are training for a half marathon.', questions: [] }); } });
+  });
+});
+
+// The owner's memory or notes file (onboarding revision 7): staged on the chat upload route, then named here. It is kept whole
+// as their own upload and announced to the loop as one memory_import fact pointing at read_import; the file's words never
+// travel in the fact. Synthetic text only.
+describe('a memory or notes file (onboarding revision 7)', () => {
+  const NOTES = `# About me\n\n${'I keep mornings for deep work and train in the evenings.\n\n'.repeat(4000)}`;
+  const setup = (kept: KeptUpload = { status: 'saved', path: 'uploads/ab12cd34/about-me.md', file_id: 'file-1', revision: 1 }) => {
+    const keeps: KeepFile[] = [], facts: InboxFactInput[] = [];
+    return { keeps, facts, fakes: { keepUpload: async (file: KeepFile) => { keeps.push(file); return kept; }, appendFacts: async (inputs: readonly InboxFactInput[]) => { facts.push(...inputs); return inputs.length; } } };
+  };
+  const stage = (storage: DurableObjectStorage, name: string, mime: string, text = NOTES) => {
+    const staged = stageAppUpload(storage, { owner: 'owner-name', kind: 'file', mime, name, data: new TextEncoder().encode(text) }, 1_000);
+    if (staged === 'capacity') throw new Error('no room');
+    return staged.id;
+  };
+
+  it('keeps the whole file as the owner\'s upload, appends one fact that points at it, and answers the same for a retry', async () => {
+    const { keeps, facts, fakes } = setup();
+    await owner(async ({ storage, send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      const id = stage(storage, 'about-me.md', 'text/markdown');
+      const first = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-1', upload_id: id });
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual({ request_id: 'memory-file-1', file_id: 'file-1', revision: 1, replayed: false });
+      expect(keeps).toHaveLength(1);
+      expect(new TextDecoder().decode(keeps[0]!.bytes)).toBe(NOTES);
+      expect(keeps[0]).toMatchObject({ filename: 'about-me.md', mime: 'text/markdown' });
+      expect(facts).toHaveLength(1);
+      expect(facts[0]!.body).toMatchObject({ kind: 'onboarding', source: 'memory_import', event: 'page' });
+      expect(JSON.stringify(facts[0])).toContain('read_import');
+      expect(JSON.stringify(facts[0])).toContain('file-1');
+      expect(JSON.stringify(facts[0])).not.toContain('deep work');
+      // The staged copy goes once the file is kept.
+      expect(() => readAppUpload(storage.kv, id)).toThrow();
+      const again = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-1', upload_id: id });
+      expect(await again.json()).toEqual({ request_id: 'memory-file-1', file_id: 'file-1', revision: 1, replayed: true });
+      expect(keeps).toHaveLength(1);
+      expect(facts).toHaveLength(1);
+    }, fakes);
+  });
+
+  it('says what the file is: ChatGPT or Claude memory, or the owner\'s notes by default; a .txt named file is text whatever its type', async () => {
+    const { facts, fakes } = setup();
+    await owner(async ({ storage, send, act }) => {
+      await act({ action: 'start' }); await act(agree);
+      expect((await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-2', upload_id: stage(storage, 'memory.txt', 'application/octet-stream', 'Prefers short replies.'), source: 'chatgpt' })).status).toBe(200);
+      expect(JSON.stringify(facts[0])).toContain('source chatgpt');
+    }, fakes);
+  });
+
+  it('refuses before the agreements, a file that is not text, an upload that is not waiting, and says when the file or workspace is too big', async () => {
+    const { keeps, fakes } = setup();
+    await owner(async ({ storage, send, act }) => {
+      const id = stage(storage, 'about-me.md', 'text/markdown');
+      const early = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-3', upload_id: id });
+      expect([early.status, (await early.json() as { error: string }).error]).toEqual([409, 'agreements_required']);
+      await act({ action: 'start' }); await act(agree);
+      const photo = stage(storage, 'face.png', 'image/png', 'not really an image');
+      const refused = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-4', upload_id: photo });
+      expect([refused.status, (await refused.json() as { error: string }).error]).toEqual([415, 'unsupported_type']);
+      expect(readAppUpload(storage.kv, photo).length).toBeGreaterThan(0);
+      const missing = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-5', upload_id: 'up_' + 'Z'.repeat(22) });
+      expect([missing.status, (await missing.json() as { error: string }).error]).toEqual([404, 'not_found']);
+      expect(keeps).toHaveLength(0);
+    }, fakes);
+    for (const [status, code, error] of [['too_large', 413, 'too_large'], ['workspace_full', 507, 'workspace_full'], ['not_saved', 503, 'unavailable']] as const) {
+      const failing = setup({ status });
+      await owner(async ({ storage, send, act }) => {
+        await act({ action: 'start' }); await act(agree);
+        const id = stage(storage, 'about-me.md', 'text/markdown');
+        const answer = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-6', upload_id: id });
+        expect([answer.status, (await answer.json() as { error: string }).error]).toEqual([code, error]);
+        expect(failing.facts).toHaveLength(0);
+        // A file that was not kept stays staged, so the owner can retry it before it expires.
+        expect(readAppUpload(storage.kv, id).length).toBeGreaterThan(0);
+      }, failing.fakes);
+    }
+  });
+
+  it('is not there when this server cannot keep files', () => owner(async ({ storage, send, act }) => {
+    await act({ action: 'start' }); await act(agree);
+    const answer = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-7', upload_id: stage(storage, 'about-me.md', 'text/markdown') });
+    expect(answer.status).toBe(404);
+  }));
 });

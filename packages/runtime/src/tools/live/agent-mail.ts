@@ -2,7 +2,8 @@ import {
   sendAgentMailArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema,
   type SendAgentMailArgs, type ToolEligibility, type ToolHandler, type ToolName, type ToolResult,
 } from '@waldo/contracts';
-import { ApprovalReplaceError, EmailProposalError, askedStatus, askedBy, proposalStatus, type ApprovalDesk, replaceRefusal, replacementStatus, turnReadOutside, callWhy, type CardPlacement, type ProposeOptions, type Replacement } from '../../channels/approvals';
+import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, askedStatus, askedBy, type ApprovalDesk, turnReadOutside, callWhy, type CardPlacement, type ProposeOptions, type Replacement } from '../../channels/approvals';
+import { recipientRefusal, proposalStatus, replaceRefusal, replacementStatus } from '../../channels/approval-status';
 import { ownerEffectOperationRef } from '../../channels/owner-effect-ledger';
 import { agentMailDirectory, agentMailFirstName } from '../../channels/agent-mail/handles';
 import { agentMailInbox } from '../../channels/agent-mail/inbox';
@@ -77,6 +78,7 @@ export const sendAgentMailHandler = (host: AgentMailToolHost): ToolHandler<SendA
       return { ok: true, data: { proposal_id, status: `${proposalStatus(host.desk.placement?.(proposal_id), 'review card requested in chat; nothing was sent', 'Nothing was sent.')}${replacementStatus(host.desk.replacement?.(proposal_id) ?? null)}`, sent: false }, source_taint: null };
     } catch (error) {
       if (error instanceof ApprovalReplaceError) return refused(replaceRefusal(args.replaces!, error));
+      if (error instanceof RecipientNotNamedError) return refused(recipientRefusal(error));
       if (!(error instanceof EmailProposalError)) return { ok: false, code: 'transient', error: 'The email proposal could not be prepared. Nothing was sent; check chat before retrying.', source_taint: null };
       return refused(error.reason === 'card_unconfirmed'
         ? 'The review card delivery was not confirmed. Nothing was sent. Check chat before asking for a fresh proposal.'

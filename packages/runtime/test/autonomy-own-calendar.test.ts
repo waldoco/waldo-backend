@@ -26,7 +26,7 @@ const focus = (startMs = NOW + 5 * HOUR, over: Record<string, unknown> = {}) =>
 const MARKED = new Set(['e1', 'r1', 'x1']);
 
 type Grants = ReturnType<typeof standingGrants>;
-const world = (state: DurableObjectState, options: Readonly<{ grants?: (real: Grants) => Pick<Grants, 'ownBlock' | 'enabled'>; effects?: (real: OwnerEffectLedger) => OwnerEffectLedger; googleDown?: () => boolean; createThrows?: boolean; undoCancels?: boolean }> = {}) => {
+const world = (state: DurableObjectState, options: Readonly<{ grants?: (real: Grants) => Pick<Grants, 'ownBlock' | 'enabled'>; effects?: (real: OwnerEffectLedger) => OwnerEffectLedger; googleDown?: () => boolean; createThrows?: boolean; undoCancels?: boolean; settleBy?: (at: number) => void }> = {}) => {
   let now = NOW, n = 0, g = 0;
   const writes: unknown[][] = [];
   const cards: string[] = [];
@@ -51,7 +51,7 @@ const world = (state: DurableObjectState, options: Readonly<{ grants?: (real: Gr
   const desk = approvalDesk(state.storage.sql, {
     call: async (method, body) => { if (method === 'sendMessage') cards.push(String((body as { text?: string }).text)); return { message_id: cards.length }; },
     owner: 42, google: async () => { if (options.googleDown?.()) throw new Error('intent_unavailable'); return client; }, newId: () => String(++n), now: () => now, timezone: 'Asia/Kolkata', log: entry => logs.push(entry as Record<string, unknown>),
-    effects, ownerRef: () => 'owner-1', grants: options.grants ? options.grants(real) : real, ...(options.undoCancels ? { undoCancels: true } : {}),
+    effects, ownerRef: () => 'owner-1', grants: options.grants ? options.grants(real) : real, ...(options.undoCancels ? { undoCancels: true } : {}), ...(options.settleBy ? { settleBy: options.settleBy } : {}),
   });
   const status = (id: string) => state.storage.sql.exec<{ status: string }>('SELECT status FROM ledger WHERE id = ?', id).one().status;
   const propose = (p: ReturnType<typeof focus>, ...origin: [RunOrigin | undefined] | []) => desk.propose(p, 'turn-1', `tool:${n + 1}`, { origin: origin.length ? origin[0] : 'owner' });
@@ -337,6 +337,17 @@ describe('calendar.move_own_block: Waldo places, moves and removes its own block
       await w.desk.approvals(NOW);
       expect(w.status(id)).toBe('uncertain');
       expect(w.logs.find(entry => entry.hop === 'grant_settle')).toMatchObject({ ok: false, code: 'not_a_grant' });
+    }));
+
+    it('a row left unknown asks the owner object to wake by its next read-back, so it never waits for the next scheduled pass', () => inDo('settle-wake', async state => {
+      const asked: number[] = [];
+      const w = world(state, { settleBy: at => asked.push(at) });
+      const id = await w.propose(focus());
+      state.storage.sql.exec("UPDATE ledger SET status = 'uncertain', grant_json = ? WHERE id = ?", JSON.stringify({ class: 'calendar.move_own_block', grant_id: 'g1', revision: 1 }), id);
+      w.effects.reserve({ operationId: 'tool:1:apply', owner_ref: 'owner-1', tool: 'calendar_change', payload: {} });
+      expect(await w.desk.settleUnknownGrants()).toBe(NOW + 5 * 60_000);
+      expect(w.status(id)).toBe('uncertain');
+      expect(asked).toEqual([NOW + 5 * 60_000]);
     }));
 
     it('settled after the block has started, it offers no undo and names no time already past', () => inDo('settle-late', async state => {

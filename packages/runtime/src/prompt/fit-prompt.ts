@@ -28,6 +28,8 @@ const cutMiddle = (text: string, budget: number): string => {
 
 // The one size guard for every prompt a scheduled or event-driven job hands the owner agent. A job's data grows with the
 // owner (ledger, update backlog, mail), so the guard sits at the seam all of them share and no builder has to remember it.
+export const fitsPromptBudget = (text: string, capChars: number): boolean => wireSize(text) <= capChars;
+
 export const fitPromptToBudget = (text: string, capChars: number): string => {
   if (wireSize(text) <= capChars) return text;
   let budget = capChars;

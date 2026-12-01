@@ -10,7 +10,10 @@ export const sourceRef = (source: WelcomeSource, pointers: readonly string[]): s
 export const isWelcomeRef = (ref: string | null | undefined): boolean => ref?.startsWith(PREFIX) === true;
 export const refPointers = (ref: string | null | undefined): readonly string[] =>
   ref?.startsWith(PREFIX) ? ref.slice(PREFIX.length).split(':').slice(1).join(':').split(',').filter(Boolean) : [];
+// The owner's setup answers are filed under refs that start with this.
+export const SETUP_REF = 'owner, first run: ';
 export const refSource = (ref: string | null | undefined): AppNodeSourceV13 | null => {
+  if (ref?.startsWith(SETUP_REF)) return 'setup';
   if (!ref?.startsWith(PREFIX)) return null;
   const parsed = appNodeSourceV13Schema.safeParse(ref.slice(PREFIX.length).split(':')[0]);
   return parsed.success ? parsed.data : null;
@@ -48,6 +51,10 @@ const OWN_SOURCES: ReadonlySet<AppNodeSourceV13 | null> = new Set<AppNodeSourceV
 // Words other people may have written (an invite, a mail subject, a web page), whether or not the owner has since confirmed the note.
 export const othersWords = (claim: Pick<Claim, 'origin' | 'source_ref'>): boolean =>
   claim.origin === 'untrusted' || !OWN_SOURCES.has(refSource(claim.source_ref));
+// Others' words the owner has not vouched for: the owner's confirmation of a note clears its outside-content taint, though the
+// words stay where they came from.
+export const unvouchedOthersWords = (claim: Pick<Claim, 'origin' | 'source_ref' | 'verification_status'>): boolean =>
+  othersWords(claim) && claim.verification_status !== 'owner-grounded';
 
 type Worded = Pick<ConstellationNode, 'id' | 'label' | 'summary' | 'supporting_spots'>;
 export const statementConfirms = (claims: readonly Claim[], node: Worded): boolean =>

@@ -2,11 +2,11 @@
 // sends a connection id and a typed operation, signed with the router secret, and gets data back.
 import { exchangeGoogleCode, GOOGLE_METHODS, googleClient, googleHas, GoogleError, proxyClientOptions, type GoogleErrorReason, type GoogleClient, type GoogleMethod, type GoogleProfile } from '../../../packages/runtime/src/connectors/google.ts';
 import { driveRestClient, DRIVE_REST_METHODS, DriveRestError, type DriveRestMethod } from '../../../packages/runtime/src/connectors/drive-rest.ts';
-import { GOOGLE_REVOKE_OUTCOMES, googleAccessToken, GoogleTokenError, revokeGoogleGrant } from '../../../packages/runtime/src/connectors/google.ts';
+import { accessTokenCache, cachedGoogleBearer, GOOGLE_REVOKE_OUTCOMES, googleAccessToken, GoogleTokenError, revokeGoogleGrant } from '../../../packages/runtime/src/connectors/google.ts';
 import { executeProxyIntent, ProxyIntentError, type IntentClaim } from '../../../packages/runtime/src/connectors/proxy-intent.ts';
 import { callMcpTransport, McpAuthError, McpHttpError, McpToolError } from '../../../packages/runtime/src/connectors/mcp-transport.ts';
 import { GOOGLE_MCP_READ_ONLY, googleMcpServer, isGoogleMcpRead } from '../../../packages/runtime/src/connectors/google-mcp.ts';
-import { CALENDAR_PUSH_PATH, GooglePushError, startCalendarWatch, startGmailWatch, stopChannel } from '../../../packages/runtime/src/connectors/google-push.ts';
+import { CALENDAR_PUSH_PATH, describePushFailure, GooglePushError, startCalendarWatch, startGmailWatch, stopChannel } from '../../../packages/runtime/src/connectors/google-push.ts';
 import { safeMcpErrorDiagnostic, type McpErrorDiagnostic } from '../../../packages/runtime/src/connectors/mcp-error-diagnostic.ts';
 
 declare const Deno: {env:{get(name:string):string|undefined};serve(handler:(request:Request)=>Promise<Response>):unknown};
@@ -14,6 +14,9 @@ declare const Deno: {env:{get(name:string):string|undefined};serve(handler:(requ
 const env = (name: string) => Deno.env.get(name) ?? '';
 const url=env('SUPABASE_URL'), service=env('SUPABASE_SERVICE_ROLE_KEY'), router=env('WALDO_ROUTER_HMAC_SECRET'), clientId=env('GOOGLE_CLIENT_ID'), clientSecret=env('GOOGLE_CLIENT_SECRET');
 const METHODS = [...GOOGLE_METHODS, ...DRIVE_REST_METHODS];
+// Access tokens for this isolate, by grant. A call reaches it only after proxy_access has returned the grant's secret,
+// so a disconnected or out-of-scope grant is refused before any kept token is looked at.
+const tokenCache = accessTokenCache();
 type Method = GoogleMethod;
 const driveRead = (body: Body) => body.op === 'call' && DRIVE_REST_METHODS.includes(body.method as DriveRestMethod);
 
@@ -118,7 +121,10 @@ const handle = async (body: Body): Promise<Response> => {
         if (body.op === 'channel_stop') { await stopChannel(fetch, bearer, { channelId, resourceId: body.resource_id! }); return reply({ data: null }); }
         return reply({ data: await startCalendarWatch(fetch, bearer, { channelId, token: body.token!, address: address!.toString() }, calendarId) });
       } catch (error) {
-        if (error instanceof GooglePushError) return fail(error.status, error.message);
+        if (error instanceof GooglePushError) {
+          console.error(JSON.stringify({ event: 'google_watch_failed', op: body.op, ...describePushFailure(error) }));
+          return fail(error.status, error.message);
+        }
         if (error instanceof GoogleTokenError) return fail(error.status, 'google_refresh_failed');
         return fail(502, 'google_push_transient');
       }
@@ -136,7 +142,10 @@ const handle = async (body: Body): Promise<Response> => {
         const bearer = await googleAccessToken(app, { refresh_token: grant.secret }, fetch);
         return reply({ data: await startGmailWatch(fetch, bearer, body.topic!) });
       } catch (error) {
-        if (error instanceof GooglePushError) return fail(error.status, error.message);
+        if (error instanceof GooglePushError) {
+          console.error(JSON.stringify({ event: 'google_watch_failed', op: body.op, ...describePushFailure(error) }));
+          return fail(error.status, error.message);
+        }
         if (error instanceof GoogleTokenError) return fail(error.status, 'google_refresh_failed');
         return fail(502, 'google_push_transient');
       }
@@ -159,10 +168,9 @@ const handle = async (body: Body): Promise<Response> => {
       const mcpToken = read ? grant?.secret : await db('proxy_secret', { p_do_name: body.do_name, p_connection: body.connection }) as string | null;
       if (!mcpToken) return fail(body.intent_id?503:401, body.intent_id?'intent_unavailable':'connection unavailable');
       try {
-        const dispatch = async()=> {
-          const access = await googleAccessToken(app, { refresh_token: mcpToken }, fetch);
-          return (await callMcpTransport({ url: body.server_url! }, body.tool!, ((body.args ?? [])[0] ?? {}) as Record<string, unknown>, fetch, async () => access)).content ?? null;
-        };
+        const dispatch = async()=> (await cachedGoogleBearer(tokenCache, app, mcpToken, fetch,
+          bearer => callMcpTransport({ url: body.server_url! }, body.tool!, ((body.args ?? [])[0] ?? {}) as Record<string, unknown>, fetch, bearer),
+          error => error instanceof McpAuthError && error.status === 401)).content ?? null;
         const content = read ? await dispatch() : await intentDispatch(body, dispatch);
         await db('proxy_health', { p_do_name: body.do_name, p_connection: body.connection, p_error: '' }).catch(()=>{console.log(JSON.stringify({hop:'connector_proxy_health',ok:false,code:'unavailable'}));});
         return reply({ data: content ?? null });
@@ -189,6 +197,7 @@ const handle = async (body: Body): Promise<Response> => {
       const access = await db('proxy_access', { p_do_name: body.do_name, p_connection: body.connection }) as {secret:string}[];
       const grant = Array.isArray(access) ? access[0] : undefined;
       if (!grant || typeof grant.secret !== 'string' || !grant.secret) return reply({ data: { provider: 'not_held' } });
+      await tokenCache.drop(grant.secret);
       return reply({ data: { provider: await revokeGoogleGrant(fetch, grant.secret) } });
     }
     if (body.op !== 'call' || !body.connection || !METHODS.includes(body.method as Method)) return fail(404, 'unknown operation');
@@ -202,12 +211,15 @@ const handle = async (body: Body): Promise<Response> => {
       if (!Array.isArray(body.args) || body.args.length !== 1) return fail(400, 'drive_invalid_request');
       // Drive wraps bearer errors; retain the typed refresh failure before that boundary.
       let refreshFailure: GoogleTokenError | undefined;
-      const client = driveRestClient(fetch, () => googleAccessToken(app, { refresh_token: grant.secret }, fetch).catch((error: unknown) => {
-        if (error instanceof GoogleTokenError) refreshFailure = error;
-        throw error;
-      }));
+      const args = body.args[0];
       try {
-        const data = await (client[body.method as DriveRestMethod] as (args: unknown) => Promise<unknown>)(body.args[0]);
+        const data = await cachedGoogleBearer(tokenCache, app, grant.secret, fetch, bearer => {
+          const client = driveRestClient(fetch, () => bearer().catch((error: unknown) => {
+            if (error instanceof GoogleTokenError) refreshFailure = error;
+            throw error;
+          }));
+          return (client[body.method as DriveRestMethod] as (args: unknown) => Promise<unknown>)(args);
+        }, error => error instanceof DriveRestError && error.status === 401);
         await db('proxy_health', { p_do_name: body.do_name, p_connection: body.connection, p_error: '' }).catch(() => { console.log(JSON.stringify({hop:'connector_proxy_health',ok:false,code:'unavailable'})); });
         return reply({ data });
       } catch (error) {
@@ -222,7 +234,7 @@ const handle = async (body: Body): Promise<Response> => {
     const required = body.method==='sendRaw' ? 'gmail.send' : body.method==='draft' ? 'gmail.compose' : ['createTask','patchTask'].includes(body.method!) ? 'tasks' : ['createEvent','moveEvent','cancelEvent','restoreEvent'].includes(body.method!) ? 'calendar.events' : null;
     if(required && (!Array.isArray(grant.scopes)||!grant.scopes.includes(`https://www.googleapis.com/auth/${required}`)))return fail(body.intent_id?503:403,body.intent_id?'intent_unavailable':'insufficient scopes');
     const token=grant.secret;
-    const client = googleClient(app, { refresh_token: token }, fetch, undefined, {connection_id:body.connection,email:null}, proxyClientOptions(body));
+    const client = googleClient(app, { refresh_token: token }, fetch, undefined, {connection_id:body.connection,email:null}, { ...proxyClientOptions(body), tokens: tokenCache });
     try {
       const dispatch=async()=> (await (client[body.method as Method] as (...args: unknown[]) => Promise<unknown>)(...(body.args ?? [])))??null;
       const data = ['draft','sendRaw','createEvent','moveEvent','cancelEvent','restoreEvent','createTask','patchTask'].includes(body.method!) ? await intentDispatch(body,dispatch) : await dispatch();

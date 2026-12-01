@@ -61,4 +61,31 @@ describe('get_device_context', () => {
     ] as const) expect(await fake(answer).handler.handle({}, ctx)).toEqual({ ok: true, source_taint: null, data: { state: 'unavailable', reason } });
     expect(await getDeviceContextHandler(deviceContextReadBook(null, 'do-x'), clock).handle({}, ctx)).toEqual({ ok: true, source_taint: null, data: { state: 'unavailable', reason: 'not_linked' } });
   });
+
+  // The phones' next alarm and bedtime come from the owner object, only while the owner lets Waldo use their health.
+  const plan = { device_id: 'synthetic-phone-1', next_alarm_at: '2026-11-06T06:30:00+04:00', bedtime: { start: '23:00', end: '06:30' }, observed_at: Date.parse('2026-11-05T11:00:00Z') };
+  const withSleep = async (answer: unknown, readable: boolean, plans: readonly typeof plan[]) => {
+    const out = await getDeviceContextHandler(deviceContextReadBook(async () => answer, 'do-x'), clock, { readable: () => readable, plans: () => plans }).handle({}, ctx);
+    if (!out.ok) throw new Error('the read failed');
+    return out.data;
+  };
+
+  it('adds each phone\'s sleep plan with its age while health is shared, beside the places', async () => {
+    const data = await withSleep({ places: [stored('1', '2026-11-05T11:30:00.000Z', named)] }, true, [plan]);
+    expect(data).toMatchObject({ state: 'available', sleep_plan: { shared: true, plans: [{ next_alarm_at: plan.next_alarm_at, bedtime: plan.bedtime, observed_at: '2026-11-05T11:00:00.000Z', age_minutes: 60 }] } });
+    expect(JSON.stringify(data)).not.toContain('synthetic-phone-1');
+    expect(getDeviceContextResultSchema.safeParse(data).success).toBe(true);
+  });
+
+  it('says the sleep plan is not shared while health is off, and keeps it when places are unavailable', async () => {
+    expect(await withSleep({ places: [] }, false, [])).toEqual({ state: 'unavailable', reason: 'no_data', sleep_plan: { shared: false } });
+    const none = await withSleep({ error: 'consent_required' }, true, []);
+    expect(none).toEqual({ state: 'unavailable', reason: 'consent_required', sleep_plan: { shared: true, plans: [] } });
+    expect(getDeviceContextResultSchema.safeParse(none).success).toBe(true);
+  });
+
+  it('the result schema refuses a sleep plan that is neither shared nor withheld', () => {
+    for (const bad of [{ shared: false, plans: [] }, { shared: true }, { shared: true, plans: [{ next_alarm_at: 'soon', bedtime: null, observed_at: '2026-11-05T11:00:00.000Z', age_minutes: 1 }] }])
+      expect(getDeviceContextResultSchema.safeParse({ state: 'unavailable', reason: 'no_data', sleep_plan: bad }).success, JSON.stringify(bad)).toBe(false);
+  });
 });

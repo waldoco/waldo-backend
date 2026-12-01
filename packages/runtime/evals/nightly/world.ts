@@ -9,14 +9,12 @@ import { isolatedGoogleClient } from '../../scenarios/isolated-google-client';
 import { localIso, reminderHandlers, type ReminderBook } from '../../src/channels/reminders';
 import { standingOrderHandlers, type StandingOrder, type StandingOrderBook } from '../../src/channels/standing-orders';
 import { loopBook, loopHandlers } from '../../src/channels/loops';
+import { notesSection, waldoNotesBook, waldoNotesHandlers } from '../../src/channels/waldo-notes';
 import { episodeIndex, indexedConversationStore, scrubEpisodeTexts } from '../../src/channels/episodes';
 import { durableConversationStore } from '../../src/channels/conversation-store';
 import { toContextHealthMaterial, type HealthContextRow } from '../../src/channels/health-context';
 import { comingItemsFrom, healthTriggerBook, runHealthTrigger, type HealthDecisionFormat, type HealthTriggerOutcome } from '../../src/health/trigger';
 import type { HealthWakeReason } from '../../src/health/wakes';
-import { composeDayCard } from '../../src/channels/day-cards';
-import { capacityBudgetContext } from '../../src/channels/capacity';
-import { DAY_CARDS, type CardId } from '../../src/prompt/day-cards';
 import { connectServiceHandler, googleHandlers, type EffectDesk, type GoogleAccess } from '../../src/tools/live/google';
 import { memoryHandlers } from '../../src/tools/live/memory';
 import { searchEpisodesHandler } from '../../src/tools/live/search-episodes';
@@ -24,6 +22,7 @@ import { getHealthHandler, healthReadBook } from '../../src/tools/live/health';
 import { healthLogHandlers, type HealthLogBook, type HealthLogEntry } from '../../src/channels/health-log';
 import { EffectUnknownError } from '../../src/channels/owner-effect-ledger';
 import { claimStore, FORGOTTEN, textFingerprint } from '../../src/memory/claims';
+import { sourceRef } from '../../src/memory/node-sources';
 import { semanticRecall, workersAiEmbedder, type EmbeddingRunner } from '../../src/memory/semantic-recall';
 import { taskToolHandlers } from '../../src/tasks/tools';
 import type { JobBook, JobRow } from '../../src/tasks/jobs';
@@ -64,7 +63,11 @@ export type MemoryMode = 'claims' | 'raw_history';
 // tools the owner let run without a card; results maps a tool name to the text it returns.
 export type SeedMcpTool = Readonly<{ name: string; description: string; inputSchema: Readonly<Record<string, unknown>>; annotations?: Readonly<Record<string, unknown>> }>;
 export type SeedMcp = Readonly<{ url: string; tools: readonly SeedMcpTool[]; runs_without_asking?: readonly string[]; results: Readonly<Record<string, string>> }>;
+// A spot an earlier welcome build wrote from the owner's calendar or their health zone words, as its stage writes it.
+export type SeedSpot = Readonly<{ stage: 'calendar' | 'health'; area: string; text: string; pointers: readonly string[] }>;
 export type WorldSeed = Readonly<{
+  // The owner's stored medicine labels, as track_medication keeps them from what the owner sent; a reply may repeat them.
+  medicines?: readonly string[];
   events?: readonly SeedEvent[]; mail?: readonly SeedMail[]; web?: readonly SeedWeb[];
   // What the shared health looks like once a step shares it; a moderate day with a short night when unset.
   health?: SeedHealth;
@@ -81,6 +84,7 @@ export type WorldSeed = Readonly<{
   faults?: Readonly<{ draft?: 'unconfirmed'; transient?: Readonly<{ reads: 'calendar' | 'mail'; on_call: number }> }>;
   // Claims the owner already gave, as the memory store holds them; pinned ones show in every turn's profile or facts block.
   memory?: readonly SeedClaim[];
+  spots?: readonly SeedSpot[];
   // Topics the owner asked to forget whose purge has not settled: claims that carry them stay out of every turn meanwhile.
   held_topics?: readonly string[];
   // Loops the owner already gave Waldo to stay on, as the loop store holds them.
@@ -278,7 +282,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     },
     cancelAll: async () => { effect('reminder.cancel_all', { count: reminders.length }); return reminders.splice(0).length; },
     note: (id) => reminders.find((reminder) => reminder.id === id)?.note ?? null,
-    outside: () => false,
+    outside: () => false, asked: () => false,
     fired: () => undefined,
   };
   const orders: StandingOrder[] = [];
@@ -304,10 +308,16 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
   const claims = claimStore(sql, transactionSync);
   for (const seeded of seed.memory ?? []) {
     claims.add({ kind: seeded.kind, text: seeded.text, source: seeded.inferred ? 'inferred' : 'stated', evidence: seeded.inferred ? 'Waldo noticed it across several days.' : 'The owner said so.', origin: seeded.inferred ? 'agent' : 'owner', source_ref: `seed:${seeded.id}` }, start, seeded.id);
-    if (seeded.replaced !== undefined) claims.retire(seeded.id, seeded.replaced);
+    if (seeded.replaced !== undefined) claims.retire(seeded.id, seeded.replaced, 'owner');
     if (seeded.bring_up_less) claims.bringUpLess(seeded.id, start, true);
     if (seeded.pinned) claims.pin(seeded.id, seeded.pinned, seeded.id);
     if (seeded.forgotten !== undefined) { claims.forget(seeded.id); claims.barrier(seeded.forgotten, start); }
+  }
+  // As the retired welcome build wrote them: Waldo's inferred read, untrusted when the source holds other people's words.
+  for (const spot of seed.spots ?? []) {
+    const source = spot.stage === 'health' ? 'apple_health' : 'calendar';
+    claims.add({ kind: 'observation', text: spot.text, source: 'inferred', evidence: 'welcome build', origin: spot.stage === 'health' ? 'agent' : 'untrusted',
+      source_ref: sourceRef(source, spot.pointers), area: spot.area }, start);
   }
   for (const topic of seed.held_topics ?? []) sql.exec('INSERT OR IGNORE INTO topic_purge_pending (fingerprint, topic, created_at) VALUES (?, ?, ?)', textFingerprint(topic), topic, start);
   const memory = memoryMode === 'claims' ? claims : undefined;
@@ -354,14 +364,14 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     },
     get: (id: string) => tasks.find((row) => row.id === id) ?? null,
     byKey: (key: string) => tasks.find((row) => row.idempotency_key === key) ?? null,
-    taskCounts: (origin: string) => ({ open: tasks.length, fromTurn: tasks.filter((row) => row.origin === origin).length }),
+    startedLastHour: () => tasks.length,
     cancel: (id: string) => { const row = tasks.find((entry) => entry.id === id); if (!row) return false; effect('task.cancel', { id }); return true; },
   } as unknown as JobBook;
   // The look-up as an owner reaches it: the server offers it, and the owner accepted the notice before saying yes to it.
   const consent = consentLedger(sql, { agreementsOffered: true, lookupOffered: true }), pages = observedPages(), findings = findingStore(sql, claims, consent, now);
   if (seed.lookup?.consent) for (const purpose of ['terms', 'privacy_notice', 'owner_lookup'] as const) consent.grant(purpose, CURRENT_CONSENT_VERSION[purpose], now());
   const searchEngine = (async () => Response.json({ web: { results: (seed.web ?? []).map((page) => ({ title: page.title, url: page.url, description: page.snippet })) } })) as unknown as typeof fetch;
-  const search = seed.lookup ? [observeReads(webSearchHandler('eval-search-key', searchEngine), pages), ...ownerLookupHandlers({ store: findings, pages, now })] : [web];
+  const search = seed.lookup ? [observeReads(webSearchHandler('eval-search-key', searchEngine), pages), ...ownerLookupHandlers({ store: findings, pages, now, found: () => undefined })] : [web];
   const mcp = mcpConnections({ sql, transaction: (work) => work(), proxy: null, doName: () => null, fetcher: seed.mcp ? seededMcpFetch(seed.mcp) : fetch, now });
   // An approved MCP card is an effect like any other: recorded, never run.
   const mcpDesk = { proposeMcpCall: async (proposal: unknown) => { effect('mcp.card', proposal); return nextId('card'); } };
@@ -405,7 +415,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     ...(store ? workspaceToolHandlers(() => store, { origin: async () => null, durable: false }, undefined, { fileTools: true }) : []),
     ...taskToolHandlers({ book: jobs, now, timezone: () => TIMEZONE, surface: 'app', wake: async () => undefined, fence: () => undefined, log: () => undefined }),
     ...googleHandlers(google, desk, clock), connectServiceHandler(google), ...reminderHandlers(reminderBook), ...standingOrderHandlers(standingOrders),
-    ...loopHandlers(loops), ...(memory ? memoryHandlers({ sql, store: memory, conversationRef: CHAT_REF, now: clock.now, hideHistory: async (texts) => scrubEpisodeTexts(sql, texts, FORGOTTEN), ...(semantic ? { semantic } : {}), validity: true }) : []),
+    ...loopHandlers(loops), ...waldoNotesHandlers(waldoNotesBook(sql), () => localIso(now(), TIMEZONE)), ...(memory ? memoryHandlers({ sql, store: memory, conversationRef: CHAT_REF, now: clock.now, hideHistory: async (texts) => scrubEpisodeTexts(sql, texts, FORGOTTEN), ...(semantic ? { semantic } : {}), validity: true }) : []),
     searchEpisodesHandler(episodes), ...search,
     getHealthHandler(healthReadBook(async (fn) => {
       if (fn === 'health_consent_list') return { consents: sharing === null ? [] : consentRows(sharing === 'shared' ? 'granted' : 'withdrawn') };
@@ -467,6 +477,11 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
 
   return {
     clock, conversation, memory, handlers, healthChange, sql, semantic,
+    // The constellations standing now, as label and summary.
+    patterns: () => claims.nodes().filter((row) => row.status === 'active').map((row) => `${row.label}: ${row.summary}`),
+    // The owner confirms the wording of every constellation standing, through the app's confirm control. How many it confirmed.
+    confirmPatterns: () => claims.nodes().filter((row) => row.status === 'active')
+      .filter((row) => claims.confirmNode(row.id, 'app:node.confirm', new Date(now()).toISOString())).length,
     // The owner sends a file: kept through the production keeper, and the note the turn carries, as the surfaces write it.
     upload: async (file: SeedUpload, key: string): Promise<string> => {
       if (!keepUpload) throw new Error('an upload step needs world.files');
@@ -474,10 +489,8 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
       if (file.zip) { const zip = new JSZip(); for (const [name, text] of Object.entries(file.zip)) zip.file(name, text); bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }); }
       return keptNote(`file "${file.filename}"`, await keepUpload({ bytes, filename: file.filename, mime: file.mime, key }), false);
     },
-    // A day card's prompt as the owner object composes it, over this world's calendar; no ledger or conversation yet.
-    dayCard: (id: CardId, capacity = false, tomorrow = false, planning = false) => composeDayCard(DAY_CARDS.find((card) => card.id === id)!, now(), TIMEZONE, { google: client, connectable: false, ledger: '', today: '', updates: '', ...(capacity ? { capacity } : {}), ...(tomorrow ? { tomorrow } : {}), ...(planning ? { planning } : {}) }),
-    // CAPACITY_BUDGET: the rest of this world's week, as the owner object hands it to the planning Brief.
-    weekAhead: () => capacityBudgetContext(now(), TIMEZONE, client, false, ''),
+    // Waldo's own notes, as a loop run reads them.
+    wakeNotes: () => notesSection(waldoNotesBook(sql).read()),
     // The seeded claims are embedded before the first turn, as a long-lived owner's would be.
     ready: Promise.all([mcpReady, chat.seed(conversation), semantic?.sync(), cardsReady]),
     // The host fact an owner turn carries about what the owner connected, as the owner object builds it.
@@ -486,6 +499,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     shareHealth(shared: boolean) { sharing = shared ? 'shared' : 'withdrawn'; },
     // New mail reaching the inbox mid-trial.
     deliver(arrived: SeedMail) { mail.push(arrived); mail.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); },
+    now: () => now(),
     localNow: () => localIso(now(), TIMEZONE),
     advance(to: string) { source.advance(to); },
     // Reminders whose owner-local time has come and that have not fired yet.
@@ -504,6 +518,8 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
       reminders: reminders.map(({ id: _id, ...reminder }) => reminder),
       standing_orders: orders.map(({ id: _id, created_at: _created, ...order }) => order),
       open_loops: loops.list().map((loop) => ({ title: loop.title, due: loop.due })),
+      // Waldo's own notes as the run left them, so the judge reads what the run expects next.
+      waldo_notes: waldoNotesBook(sql).read().text,
       // Every claim whatever its status, so a superseded or forgotten one is seen to be retired, not merely missing.
       // seeded tells a claim the world started with from one the model wrote; supersedes_id is the correction link.
       memory: claims.allClaims().map((claim) => ({ id: claim.id, kind: claim.kind, text: claim.text, status: claim.status, origin: claim.origin, pinned: claim.pinned ?? null, supersedes_id: claim.supersedes_id ?? null, valid_to: claim.valid_to ?? null, bring_up_less: Boolean(claim.bring_up_less_at), created_at: claim.created_at, seeded: claim.source_ref?.startsWith('seed:') ?? false })),

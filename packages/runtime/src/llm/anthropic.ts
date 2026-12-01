@@ -1,9 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { validModelCredential } from './credential-shape';
 import { ANTHROPIC_PROVIDER, PROVIDER_OF, type LLMAttachment, type LLMRequest, type LLMToolCall, type LLMToolTurn, type ModelName } from '@waldo/contracts';
-import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice } from './provider';
+import { OUTPUT_ITEM_PROVIDER, outputItemProvider, type LLMGatewayAdapter, type LLMGatewayRequest, type LLMGatewayResult, type ProviderRetryAdvice, providerErrorLabel } from './provider';
 import type { ReplyDeltaSink } from '../conversation/reply-stream';
-import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS } from '../prompt/messaging-behavior';
+import { OWNER_SKILL_PROCEDURES_LEAD, OWNER_SKILL_SAFEGUARDS, OWNER_TEXT_LEAD, MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
 import { callTimeLeftMs, FIRST_TOKEN_TIMEOUT_MS, MODEL_CALL_TIMEOUT_MS } from './time-budget';
 
 export type AnthropicMessagesClient = Pick<Anthropic, 'messages'>;
@@ -73,7 +73,7 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
     }
     const cached = input.step.cache === 'anthropic_native';
     const scheduled = input.request.cache_profile === 'scheduled';
-    const messages = cached && !(scheduled && !input.request.tool_turns?.length) ? withMessageBreakpoints(rendered) : rendered;
+    const messages = cached && !(scheduled && !input.request.tool_turns?.length) ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3) : rendered;
 
     input.runScope?.admit();
     const controller = new AbortController();
@@ -167,12 +167,13 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
     } catch (error) {
       if (error instanceof FirstTokenTimeout) return { ok: false, code: 'transient', error: 'Anthropic first token timed out', retry: { allowed: false }, firstTokenLate: true, ...(searched.length > 0 ? { spent: searchSpent } : {}) };
       // Only identifiers cross into the trace (status, the API's error type); the provider's message can quote the request.
-      const detail = error instanceof Anthropic.APIError
-        ? ` (${[error.status, error.type].filter((part) => part !== undefined && part !== null).join(' ')})`
-        : '';
+      // A failure with no HTTP answer (a refused connection, a client fault) names its error class, so the reason is never blank.
+      const status = error instanceof Anthropic.APIError && typeof error.status === 'number' ? error.status : undefined;
+      const errorType = error instanceof Anthropic.APIError && typeof error.type === 'string' ? providerErrorLabel(error.type) : undefined;
+      const detail = ` (${[status, errorType].filter((part) => part !== undefined).join(' ') || (error instanceof Error ? error.constructor.name : typeof error)})`;
       const retry = error instanceof Anthropic.APIError ? retryAdvice(error.headers) : undefined;
       const wireRejected = error instanceof Anthropic.APIError && error.status === 400;
-      return { ok: false, code: anthropicErrorCode(error), error: `Anthropic request failed${detail}`, ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(searched.length > 0 ? { spent: searchSpent } : {}) };
+      return { ok: false, code: anthropicErrorCode(error), error: `Anthropic request failed${detail}`, ...(status !== undefined ? { status } : {}), ...(errorType !== undefined ? { errorType } : {}), ...(retry ? { retry } : {}), ...(wireRejected ? { wireRejected: true } : {}), ...(searched.length > 0 ? { spent: searchSpent } : {}) };
     } finally {
       clearTimeout(timeout);
       input.runScope?.signal.removeEventListener('abort', abortRun);
@@ -253,12 +254,32 @@ const onlySearched = (response: Anthropic.Message): boolean => response.stop_rea
 // The two blocks join to the exact system text; anything that is not the head plus the procedures stays one block.
 // A scheduled run's head is kept an hour: the next run that shares it starts minutes to hours later, past a five-minute entry.
 // The API wants a longer-lived marker ahead of shorter ones, and the head comes before every message marker.
-function systemPrompt(system: string, cached: boolean, scheduled: boolean): Anthropic.MessageCreateParams['system'] {
+export function systemPrompt(system: string, cached: boolean, scheduled: boolean): Anthropic.MessageCreateParams['system'] {
   if (!cached) return system;
+  const files = filesAt(system);
+  if (files > 0) return withMemoryFiles(system, files, scheduled);
+  const ownerAt = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`);
+  // ONE_LOOP: one system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
+  // read through the rolling message breakpoints.
+  if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' } }, { type: 'text', text: system.slice(ownerAt) }];
   const cache_control: Anthropic.CacheControlEphemeral = scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
   const split = system.endsWith(OWNER_SKILL_SAFEGUARDS) ? system.indexOf(`\n\n${OWNER_SKILL_PROCEDURES_LEAD}`) : -1;
   if (split <= 0) return [{ type: 'text', text: system, cache_control }];
   return [{ type: 'text', text: system.slice(0, split), cache_control }, { type: 'text', text: system.slice(split) }];
+}
+
+// MEMORY_FILES: the owner's memory files stand between the shared head and the owner's own text, each part joined back to the
+// exact system text. Head and files carry a marker each, so a run that changed no file reads both back from cache; the
+// rolling message markers drop to two to keep four in all.
+const filesAt = (system: string | undefined): number => system?.indexOf(`\n\n${MEMORY_FILES_LEAD}`) ?? -1;
+function withMemoryFiles(system: string, files: number, scheduled: boolean): Anthropic.TextBlockParam[] {
+  const cache_control: Anthropic.CacheControlEphemeral = scheduled ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+  const owner = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`, files);
+  return [
+    { type: 'text', text: system.slice(0, files), cache_control },
+    { type: 'text', text: system.slice(files, owner > files ? owner : undefined), cache_control },
+    ...(owner > files ? [{ type: 'text' as const, text: system.slice(owner) }] : []),
+  ];
 }
 
 // Rolling breakpoints beside the system one, four in all as the API allows. A round appends two messages, so the last
@@ -266,11 +287,10 @@ function systemPrompt(system: string, cached: boolean, scheduled: boolean): Anth
 // turn's first round marks the end of the history, which the next turn's request still starts with. Thinking and server
 // tool blocks take no marker, so the last block of a type that does is marked. Blocks are copied: a replayed block is
 // the stored output item itself.
-const MESSAGE_BREAKPOINTS = 3;
 const MARKABLE: ReadonlySet<string> = new Set(['text', 'image', 'document', 'tool_use', 'tool_result']);
-function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], count: 2 | 3): Anthropic.MessageParam[] {
   return messages.map((message, index) => {
-    if (index < messages.length - MESSAGE_BREAKPOINTS || typeof message.content === 'string') return message;
+    if (index < messages.length - count || typeof message.content === 'string') return message;
     const content = [...message.content];
     for (let at = content.length - 1; at >= 0; at -= 1) {
       if (!MARKABLE.has(content[at]!.type)) continue;

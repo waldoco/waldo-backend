@@ -6,11 +6,11 @@ import { drainIMessageOutbox } from '../src/channels/imessage/owner-runtime';
 import { iMessageCardIsLatest } from '../src/channels/imessage/approval-cards';
 import { redactIMessageEntries } from '../src/channels/imessage/forget';
 import type { IMessageInboxRecord } from '../src/channels/imessage/owner-inbox';
-import { HEARTBEAT_EVERY_MS } from '../src/channels/heartbeat';
 import { IMessageBridgeDO } from '../src/channels/imessage/bridge-do';
 import { OwnerDO } from '../src/channels/owner-do';
 import { alarmRetryDelay, rearmSharedAlarm, WAKE_DUE_KEYS } from '../src/scheduler/alarm-slot';
 
+const HALF_HOUR_MS = 30 * 60_000;
 const stub = () => env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`imsg-outbox-${crypto.randomUUID()}`));
 const turn = (id: string, text = 'hello', state: IMessageInboxRecord['state'] = 'completed') => ({ id, updateId: 1, dedupKey: id, digest: '0'.repeat(64), text, conversationRef: 'c',
   binding: {} as never, bindingDigest: 'b', revision: '1', environment: 'test', bridgeDoName: 'bridge', ownerDoName: 'owner', commandId: `cmd-${id}`,
@@ -154,7 +154,7 @@ it('during an app-lane streak of 10, an iMessage reply reaches the bridge at the
   const bridge = vi.spyOn(IMessageBridgeDO.prototype, 'enqueueReply').mockImplementation(async input => { handed.push(input.replyRef); return { kind: 'queued' }; });
   try {
     const retryDue = await runInDurableObject(owner, async (_i, state) => {
-      const due = Date.now() + alarmRetryDelay(10, id, HEARTBEAT_EVERY_MS);
+      const due = Date.now() + alarmRetryDelay(10, id, HALF_HOUR_MS);
       state.storage.kv.put(FAILURES, 10); state.storage.kv.put(LANE, 'app'); state.storage.kv.put(RETRY_DUE, due);
       new IMessageFinalOutbox(state.storage).freeze(turn('streak'), 'reply during the streak');
       await rearmSharedAlarm(state.storage, null, Date.now());

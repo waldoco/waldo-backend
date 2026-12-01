@@ -7,7 +7,8 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { approvalDesk, endCardWaits, forgetWaitingCards, PROPOSAL_TTL_MS, proposalStatus } from '../src/channels/approvals';
+import { approvalDesk, endCardWaits, forgetWaitingCards, PROPOSAL_TTL_MS } from '../src/channels/approvals';
+import { proposalStatus } from '../src/channels/approval-status';
 import type { TurnLogEntry } from '../src/channels/telegram-listener';
 import { WhatsAppApiError } from '../src/channels/whatsapp-api';
 import { whatsappWindowCaller, whatsappWindowOpen } from '../src/channels/whatsapp-window';

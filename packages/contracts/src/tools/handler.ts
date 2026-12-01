@@ -105,11 +105,15 @@ export const GENERAL_AGENT_TOOLS: readonly ToolName[] = [
 // the complete set here makes a null taint stamp unrepresentable at the dispatcher boundary.
 export const EXTERNAL_ORIGIN_TOOLS: readonly ToolName[] = [
   'query_calendar',
+  // query_phone_calendar: titles and places on the phone's calendars are other people's words, as on a connected calendar.
+  'query_phone_calendar',
   'query_availability',
   'get_communication',
   'search_communication',
   'search_contacts',
   'read_thread',
+  // read_mail_attachment: a file someone attached to a mail is their words.
+  'read_mail_attachment',
   'get_tasks',
   'web_search',
   'read_document',
@@ -147,7 +151,8 @@ export const EXTERNAL_ORIGIN_TOOLS: readonly ToolName[] = [
 // read_memory: a note the owner stated is theirs; one saved while reading outside content, by a background pass, from an
 // import, or with no recorded origin is not. list_reminders: a reminder set while reading outside content may carry its words.
 // list_health_logs: so may a meal or workout logged while reading outside content.
-export const VARYING_ORIGIN_TOOLS: readonly ToolName[] = ['raise_approval', 'extract_archive', 'get_weather', 'search_episodes', 'search_history', 'read_memory', 'list_reminders', 'list_health_logs'];
+// read_notes, memory_files: Waldo's own notes and files are outside text where a run that had read someone else's words wrote them.
+export const VARYING_ORIGIN_TOOLS: readonly ToolName[] = ['raise_approval', 'extract_archive', 'get_weather', 'search_episodes', 'search_history', 'read_memory', 'list_reminders', 'list_health_logs', 'read_notes', 'memory_files', 'whats_new_since', 'person_view'];
 
 // A privileged action is any DIRECT external mutation or send (ADR-0049) — the conservative
 // superset the taint gate blocks, in tool-union order: the memory/Scribe write, execute_action,

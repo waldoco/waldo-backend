@@ -38,14 +38,16 @@ Agent mail is opt-in per user. Claiming an address is the switch: a user without
 | Other mail is discarded unread, with no reply or bounce | `agent-mail/ingress.ts` (never `setReject`, `reply` or `forward`); `admit` returns `cold_dropped` | — |
 | Daily counts kept for 30 days | `inbox.ts` `COUNTS_KEPT_DAYS` | 30 |
 | At most 50 a day | `inbox.ts` `AGENT_MAIL_DAILY_TURNS` | 50 |
-| Outside content, never the owner | `agent-mail/turn.ts`: `source_taint: 'external'`, `AGENT_MAIL_TURN_TOOLS` (no egress reads), changes go to `propose_action` cards | — |
+| Outside content, never the owner | `agent-mail/turn.ts`: `source_taint: 'external'`, `AGENT_MAIL_TURN_TOOLS` (no egress reads), changes go to `propose_action` cards. Under ONE_LOOP: `agent-mail/read.ts` `withAgentMailReads` returns every handed-over mail as `source_taint: 'external'`, the owner's own From line included | — |
 | Up to four attachments | `LLM_ATTACHMENTS_MAX` | 4 |
-| Message kept until read, never past 24 h | `inbox.ts` `close` deletes `agent_mail_raw`; `AGENT_MAIL_HOLD_MS` | 24 h |
+| Message kept until read, never past 24 h | `inbox.ts` `close` deletes `agent_mail_raw`; `AGENT_MAIL_HOLD_MS`. Under ONE_LOOP the mail runs no turn: `handOff` closes the row and keeps the bytes for the loop's read; `read.ts` deletes them at the first read (`dropKept`), `sweepKept` at the hold | 24 h |
+| What the loop's inbox keeps about a mail | Under ONE_LOOP, `ingress/email.ts` `inboundEmailFact`: the From address, the time and the row's pointer (`inbound:<row>`), never the subject, body or attachments; the loop reads the mail with `read_thread`, sent to the model provider like any read | — |
+| A forget reaches a kept message | `owner-do.ts` `forgetStores` `agent_mail_kept` → `inbox.ts` `forget`: a message whose sender, subject or text carries the forgotten text is deleted | — |
 | Fingerprint for 30 days | `inbox.ts` `AGENT_MAIL_RETENTION_MS` (dedup digest only) | 30 days |
 | Thread records until account deletion | `agent_mail_threads`, no age bound (residual risk in PR 1) | — |
 | Cloudflare holds a rule naming the address | `agent-mail/rules.ts` (`create`, literal `to` matcher) | — |
 | Rule deleted on change or release | `rules.ts` `reconcileAgentMailRules`; nightly `sweepAgentMailRules` after account deletion | — |
-| Unread mail discarded on release or change | `agent-mail/turn.ts` `drainAgentMail`: a handle that no longer routes here closes its rows (`end(row, 'closed')` deletes the raw bytes) | — |
+| Unread mail discarded on release or change | `agent-mail/turn.ts` `drainAgentMail` (and under ONE_LOOP `owner-do.ts` `handAgentMail`): a handle that no longer routes here closes its rows (`end(row, 'closed')` deletes the raw bytes); a release also deletes mail handed to the loop and not yet read (`controls.ts` `released` → `inbox.ts` `purgeKept`) | — |
 | Notice version and time kept with the claim | migration `20261031140000`, `notice_version`, `notice_accepted_at`; `agent-mail/notice.ts` | — |
 | Not reissued for 180 days; digest only | migration `20261029160000`, `agent_mail_handle_reissue` | 180 days |
 

@@ -3,7 +3,7 @@ import { ensureGmailWatches, gmailWatchesBook } from '../src/channels/gmail-watc
 import { watchStatusLine } from '../src/channels/watch-upkeep';
 import { gmailPush, type GmailWatch } from '../src/connectors/google-push';
 
-// GOOGLE_REALTIME_TRIAGE: one Gmail watch per connected mail account, and the host fact that names each one not watched.
+// One Gmail watch per connected mail account, and the host fact that names each one not watched.
 // Every account and address is synthetic.
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const MAIL = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.compose'];
@@ -77,16 +77,20 @@ describe('the host fact names each account not watched', () => {
   const AT = Date.parse('2026-11-03T09:00:00Z');
 
   it('names the accounts whose mail or calendar push failed, and the older-way account, and no other', () => {
-    const line = watchStatusLine({ accounts, gmail: null, calendar: null, timezone: 'UTC', perAccount: {
+    const line = watchStatusLine({ accounts, timezone: 'UTC', perAccount: {
       gmail: [{ account: 'conn-1', at: AT, reason: 'failed' }, { account: 'local:old@example.test', at: AT, reason: 'local_rail' }],
       calendar: [{ account: 'conn-2', at: AT }] } });
-    expect(line).toContain('Waldo is not getting new email pushed from "work@example.test" right now');
-    expect(line).toContain('Waldo is not getting new email pushed from "old@example.test": that account is connected the older way');
-    expect(line).toContain('Waldo is not getting calendar changes pushed from "home@example.test" right now');
-    expect(line).not.toContain('new email pushed from "home@example.test"');
+    // Each sentence names one account and one feature: mail for work and old, calendar for home, and nothing else.
+    const sentences = line.split(/(?<=\.) /);
+    const about = (account: string) => sentences.filter(sentence => sentence.includes(`"${account}"`));
+    expect(about('work@example.test').join(' ')).toMatch(/email/);
+    expect(about('work@example.test').join(' ')).not.toMatch(/calendar/);
+    expect(about('old@example.test').join(' ')).toMatch(/email/);
+    expect(about('home@example.test').join(' ')).toMatch(/calendar/);
+    expect(about('home@example.test').join(' ')).not.toMatch(/email/);
   });
 
   it('says nothing when every account is watched, or for an account no longer connected', () => {
-    expect(watchStatusLine({ accounts, gmail: null, calendar: null, timezone: 'UTC', perAccount: { gmail: [], calendar: [{ account: 'conn-gone', at: AT }] } })).toBe('');
+    expect(watchStatusLine({ accounts, timezone: 'UTC', perAccount: { gmail: [], calendar: [{ account: 'conn-gone', at: AT }] } })).toBe('');
   });
 });

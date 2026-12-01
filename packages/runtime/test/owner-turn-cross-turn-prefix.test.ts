@@ -6,6 +6,7 @@ import { openLoopArgsSchema, triggerTypeSchema, TOOL_PERMISSIONS, type LLMReques
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
+import { CHAT_SAFETY_INSTRUCTION } from '../src/conversation/safety-flag';
 import { claimStore } from '../src/memory/claims';
 import { messagingSystemPrompt } from '../src/prompt/messaging-behavior';
 import { ownerTyped } from './helpers/owner-typed';
@@ -115,7 +116,8 @@ it('keeps tools, system prompt and history byte-identical from one owner turn to
 // owner act that moves it, and it moves only from the orders section on: the behaviour text before it still matches.
 it('a standing order the owner changes between turns moves the system prompt from the orders section on, and nothing earlier', async () => {
   const { sent, handlers } = await threeTurns('orders', (turn) => turn < 2 ? '' : ORDERS);
-  const behavior = messagingSystemPrompt(handlers.map((handler) => handler.name));
+  // The behaviour text ends with the crisis instruction on every owner turn (a fence, not a switch).
+  const behavior = `${messagingSystemPrompt(handlers.map((handler) => handler.name))}\n\n${CHAT_SAFETY_INSTRUCTION}`;
   const [before, after] = [sent[0]!.request.system!, sent[2]!.request.system!];
   expect(before).toBe(behavior);
   expect(after.startsWith(`${behavior}\n\n${ORDERS}`)).toBe(true);

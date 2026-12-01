@@ -12,15 +12,16 @@ const withStore = <T>(name: string, work: (store: ClaimStore) => T) =>
 const ops = (partial: Record<string, unknown>) => JSON.stringify({ add: [], corrections: [], retire: [], merge: [], rewrite: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null, pin: [], unpin: [], areas: [], ...partial });
 // The nightly pass's call: it alone may pin, so it alone tidies.
 const nightly = (store: ClaimStore, partial: Record<string, unknown>, at = LATER) => applyClaimOps(store, ops(partial), at, 'owner, day of t', undefined, { owner: '' }, false, undefined, true);
-const owned = (store: ClaimStore, text: string, ref: string) => { store.add({ kind: 'fact', text, source: 'stated', evidence: `"${text}"`, origin: 'owner', source_ref: `owner, ${ref}` }, AT); return store.lastClaimId(); };
+// Waldo's own reads, which the nightly tidy may merge. The owner's own entries (origin owner) never merge: see the last test.
+const owned = (store: ClaimStore, text: string, ref: string) => { store.add({ kind: 'fact', text, source: 'inferred', evidence: `"${text}"`, origin: 'agent', source_ref: `read, ${ref}` }, AT); return store.lastClaimId(); };
+const ownersOwn = (store: ClaimStore, text: string, ref: string) => { store.add({ kind: 'fact', text, source: 'stated', evidence: `"${text}"`, origin: 'owner', source_ref: `owner, ${ref}` }, AT); return store.lastClaimId(); };
 const fromMail = (store: ClaimStore, text: string) => { store.add({ kind: 'fact', text, source: 'inferred', evidence: `"${text}"`, origin: 'untrusted', source_ref: 'outside, mail from Priya Shah <priya@example.com>, 2026-11-11' }, AT); return store.lastClaimId(); };
 const live = (store: ClaimStore) => store.claims().map((claim) => claim.text).sort();
 
 describe('merge and rewrite', () => {
-  it('merges two of the owner\'s notes into one that is Waldo\'s read, linked to both, and no longer in the pinned profile', async () => {
+  it('merges two of Waldo\'s notes into one that is Waldo\'s read, linked to both', async () => {
     await withStore('owner-pair', (store) => {
       const a = owned(store, 'I run on Tuesdays', 'app-1'), b = owned(store, 'Tuesday is my run day', 'app-2');
-      store.pin(a, 'profile', 0);
       const view = withOutsideNotes(store);
       expect(nightly(view, { merge: [{ ids: [a, b], kind: 'routine', text: 'Runs on Tuesdays' }] })).toContain('combined1');
       const [note] = store.claims();
@@ -29,7 +30,36 @@ describe('merge and rewrite', () => {
       expect(store.allClaims().filter((claim) => claim.status === 'superseded').map((claim) => claim.id).sort()).toEqual([a, b]);
     });
   });
-  it('a merge that takes in a note learned from mail is outside content, however many of the owner\'s notes it also replaced', async () => {
+  // A pin is the owner saying keep this as it is: the nightly tidy leaves a pinned note's words and its pin alone.
+  it('a merge that includes a pinned note changes nothing: the pinned note keeps its text, its pin and its place, and nothing is written', async () => {
+    await withStore('merge-pinned', (store) => {
+      const a = ownersOwn(store, 'I run on Tuesdays', 'app-1'), b = owned(store, 'Tuesday is my run day', 'app-2');
+      store.pin(a, 'profile', 0);
+      expect(nightly(withOutsideNotes(store), { merge: [{ ids: [a, b], kind: 'routine', text: 'Runs on Tuesdays' }] })).not.toContain('combined');
+      expect(live(store)).toEqual(['I run on Tuesdays', 'Tuesday is my run day']);
+      expect(store.claims().find((claim) => claim.id === a)).toMatchObject({ text: 'I run on Tuesdays', pinned: 'profile', pin_order: 0, status: 'active' });
+      expect(store.claims().find((claim) => claim.id === b)).toMatchObject({ pinned: null, status: 'active' });
+    });
+  });
+  it('a rewrite of a pinned note is refused', async () => {
+    await withStore('rewrite-pinned', (store) => {
+      const a = ownersOwn(store, 'I run on Tuesdays', 'app-1');
+      store.pin(a, 'facts', 3);
+      expect(nightly(withOutsideNotes(store), { rewrite: [{ id: a, kind: 'routine', text: 'Runs on Tuesdays' }] })).not.toContain('combined');
+      expect(store.claims()).toEqual([expect.objectContaining({ id: a, text: 'I run on Tuesdays', pinned: 'facts', pin_order: 3 })]);
+    });
+  });
+  it('a pinned note does not stop the unpinned ones around it from merging', async () => {
+    await withStore('merge-beside-pinned', (store) => {
+      const pinned = ownersOwn(store, 'Acme is my largest client', 'app-1');
+      store.pin(pinned, 'profile', 0);
+      const a = owned(store, 'I run on Tuesdays', 'app-2'), b = owned(store, 'Tuesday is my run day', 'app-3');
+      expect(nightly(withOutsideNotes(store), { merge: [{ ids: [a, b], kind: 'routine', text: 'Runs on Tuesdays' }] })).toContain('combined1');
+      expect(live(store)).toEqual(['Acme is my largest client', 'Runs on Tuesdays']);
+      expect(store.claims().find((claim) => claim.id === pinned)).toMatchObject({ pinned: 'profile' });
+    });
+  });
+  it('a merge that takes in a note learned from mail is outside content, however many of Waldo\'s notes it also replaced', async () => {
     await withStore('mixed', (store) => {
       const a = owned(store, 'Acme is my largest client', 'app-1'), b = fromMail(store, 'Acme invoices are paid to the Lisbon account');
       nightly(withOutsideNotes(store), { merge: [{ ids: [a, b], kind: 'fact', text: 'Acme, the largest client, is paid through the Lisbon account' }] });
@@ -102,20 +132,27 @@ describe('merge and rewrite', () => {
       expect(live(store)).toEqual(['I lift on Fridays', 'Runs on Tuesdays']);
     });
   });
-  it('does nothing on a store that does not recall outside notes, or in a pass that may not pin', async () => {
+  it('does nothing in a pass that may not pin', async () => {
     await withStore('off', (store) => {
       const a = owned(store, 'I run on Tuesdays', 'app-1'), b = owned(store, 'Tuesday is my run day', 'app-2');
       const merge = { merge: [{ ids: [a, b], kind: 'routine', text: 'Runs on Tuesdays' }] };
-      nightly(store, merge);
       applyClaimOps(withOutsideNotes(store), ops(merge), LATER, 'owner, day of t', undefined, { owner: '' }, false);
       expect(live(store)).toEqual(['I run on Tuesdays', 'Tuesday is my run day']);
     });
   });
-  it('the schema carries both operations, and only a store that recalls outside notes is told about them', async () => {
+  it('the schema carries both operations, and the nightly pass is told about them on any store', async () => {
     await withStore('told', (store) => {
       expect(CLAIM_OPS_SCHEMA.required).toEqual(expect.arrayContaining(['merge', 'rewrite']));
-      expect(nightlyInput(store, 'day')).not.toContain('merge');
-      expect(nightlyInput(withOutsideNotes(store), 'day')).toContain('merge replaces claims');
+      expect(nightlyInput(store, 'day')).toContain('merge replaces claims');
+    });
+  });
+  it('an owner\'s own entry is never merged or rewritten by the nightly tidy: the owner lock holds in the store', async () => {
+    await withStore('owner-locked', (store) => {
+      const mine = ownersOwn(store, 'I run on Tuesdays', 'app-1'), read = owned(store, 'Tuesday is my run day', 'app-2');
+      const view = withOutsideNotes(store);
+      expect(nightly(view, { merge: [{ ids: [mine, read], kind: 'routine', text: 'Runs on Tuesdays' }] })).not.toContain('combined');
+      expect(nightly(view, { rewrite: [{ id: mine, kind: 'routine', text: 'Runs on Tuesdays' }] })).not.toContain('combined');
+      expect(live(store)).toEqual(['I run on Tuesdays', 'Tuesday is my run day']);
     });
   });
 });

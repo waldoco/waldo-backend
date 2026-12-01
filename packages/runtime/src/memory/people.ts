@@ -27,6 +27,16 @@ export const ensurePeopleSchema = (sql: Sql): void => {
 const listOf = (raw: string | null): string[] => { try { const value: unknown = JSON.parse(raw ?? '[]'); return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []; } catch { return []; } };
 const addressKey = (address: string): string => address.trim().toLowerCase();
 
+// One person in the People map, by id or by a name or nickname they go by (whole, case aside): every name and address the map
+// holds for them, for a read that joins what arrived from them. Null when the map holds no such living person.
+export const peopleLookup = (sql: Sql) => (query: Readonly<{ person?: number; name?: string }>): Readonly<{ names: readonly string[]; emails: readonly string[] }> | null => {
+  const tables = peopleTables(sql);
+  const wanted = query.name?.trim().toLowerCase();
+  const row = query.person !== undefined ? tables.person(query.person)
+    : wanted ? tables.all().find(entry => [entry.name, ...listOf(entry.aliases)].some(name => name.trim().toLowerCase() === wanted)) : undefined;
+  return row ? { names: [row.name, ...listOf(row.aliases)], emails: listOf(row.addresses).map(addressKey) } : null;
+};
+
 export const peopleTables = (sql: Sql) => {
   // A person counts only while a live claim names them: one whose last claim was dismissed or retired waits for prune() and is
   // never resolved, offered or counted in the meantime.
@@ -151,3 +161,15 @@ export const personCard = (row: Person, claims: readonly (Claim & Readonly<{ rel
   last_contact: row.last_contact_at ? { at: row.last_contact_at, via: row.last_contact_via } : null,
   claims: claims.length,
 });
+
+// Whether a mail sender is one of the owner's people: an address on a person in the People map, on a contact Google shared,
+// or in the owner's phone book (phoneBook: its addresses, channels/phone-contacts.ts). Read fresh on each call, so a person
+// added mid-day counts at once.
+export const knownSenders = (sql: Sql, phoneBook?: () => ReadonlySet<string>) => (from: string): boolean => {
+  const address = fromAddress(from);
+  if (!address) return false;
+  if (phoneBook?.().has(address)) return true;
+  const tableExists = (name: string) => sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", name).one().n > 0;
+  if (tableExists('entities') && sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM entities, json_each(entities.addresses) WHERE entities.addresses IS NOT NULL AND lower(json_each.value) = ?', address).one().n > 0) return true;
+  return tableExists('inbox_facts') && sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM inbox_facts, json_each(json_extract(inbox_facts.body, '$.emails')) WHERE inbox_facts.kind = 'contact' AND lower(json_each.value) = ?", address).one().n > 0;
+};

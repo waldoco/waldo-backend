@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { appSubjectFor } from '../src/channels/app-api';
 import { PUSHES } from '../src/channels/expo-push';
-import { INTERRUPTS_KEY } from '../src/channels/interruptions';
 import { loopBook } from '../src/channels/loops';
 import { traceBook } from '../src/channels/harness';
 import { claimStore } from '../src/memory/claims';
@@ -12,8 +11,7 @@ import { ensureSchema } from '../src/tracer/schema';
 
 // An event notice for an app owner reaches Main chat, then raises one push with the event trigger and its fixed line: never the
 // event's own title, which an outside sender wrote. An owner whose notices go to WhatsApp or Telegram gets the message itself.
-// The push is an unasked message: it holds in quiet hours and on the owner's no (follow-ups off, volume low), and with
-// PROACTIVE_GATE it waits on the owner's limits and spends from them.
+// The push is an unasked message: it holds in quiet hours and on the owner's no (follow-ups off); no count or cap holds it.
 const EXPO_TOKEN = 'ExponentPushToken[synthetic-fixture-token]';
 const INSTALLATION = '0f1e2d3c-4b5a-4968-8776-655443322110';
 const OWNER_ID = '3a4b5c6d-7e8f-4a0b-8c1d-2e3f4a5b6c7d';
@@ -108,9 +106,7 @@ const noon = { quiet_start: null, quiet_end: null, volume: 'normal' } as const;
 it.each([
   ['the switch is off', { env: { EVENT_PUSH: '0' } }, null],
   ['quiet hours', { proactivity: { ...noon, quiet_start: '11:00', quiet_end: '13:00' } }, 'quiet'],
-  ['volume low', { proactivity: { ...noon, volume: 'low' } }, 'held_consent'],
   ['follow-ups off', { proactivity: { ...noon, followups: false } }, 'held_consent'],
-  ['no unasked messages a day, under the owner\'s limits', { env: { PROACTIVE_GATE: '1' }, proactivity: { ...noon, interruptions_per_day: 0 } }, 'held_budget'],
 ] as const)('no event push when %s', async (_case, setup, code) => {
   const logs = vi.spyOn(console, 'log');
   try {
@@ -125,26 +121,18 @@ it.each([
 });
 
 it('no event push when the notice did not reach the app chat', async () => {
-  await withOwner('push-event-unsent', async (owner, state) => {
+  await withOwner('push-event-unsent', async (owner) => {
     wire.admitted = false;
     expect((await event(owner, 'push-unsent')).status).toBe(200);
     await settle();
     expect(wire.pushes).toEqual([]);
-    expect(state.storage.kv.get(INTERRUPTS_KEY)).toBeUndefined();
   });
 });
 
-it('under the owner\'s limits, an event push spends one unasked message, and a spent day holds the next', async () => {
-  const logs = vi.spyOn(console, 'log');
-  try {
-    await withOwner('push-event-gated', async (owner, state) => {
-      expect((await event(owner, 'push-gated-1')).status).toBe(200);
-      await vi.waitFor(() => expect(wire.pushes).toHaveLength(1));
-      expect(state.storage.kv.get<{ count: number }>(INTERRUPTS_KEY)?.count).toBe(1);
-      expect((await event(owner, 'push-gated-2')).status).toBe(200);
-      await settle();
-      expect(wire.pushes).toHaveLength(1);
-      expect(pushCodes(logs)).toEqual(['sent', 'held_budget']);
-    }, { env: { PROACTIVE_GATE: '1' }, proactivity: { ...noon, interruptions_per_day: 1 } });
-  } finally { logs.mockRestore(); }
+it('a stored interruptions_per_day of 0 holds nothing: two notices raise two pushes', async () => {
+  await withOwner('push-event-no-cap', async (owner) => {
+    expect((await event(owner, 'push-no-cap-1')).status).toBe(200);
+    expect((await event(owner, 'push-no-cap-2')).status).toBe(200);
+    await vi.waitFor(() => expect(wire.pushes).toHaveLength(2));
+  }, { proactivity: { ...noon, interruptions_per_day: 0 } });
 });

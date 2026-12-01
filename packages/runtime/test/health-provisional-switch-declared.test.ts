@@ -33,9 +33,9 @@ describe('HEALTH_SOLO_NOTICE in the Worker config', () => {
 });
 
 describe('HEALTH_FORM_CURVE in the Worker config', () => {
-  it('is declared off for staging and production, until the privacy review ADR-0081 asks for has passed', () => {
+  it('is off in production and on in staging, where the privacy review ADR-0081 asks for has passed', () => {
     expect(parsed.vars.HEALTH_FORM_CURVE).toBe('0');
-    expect(parsed.env.staging.vars.HEALTH_FORM_CURVE).toBe('0');
+    expect(parsed.env.staging.vars.HEALTH_FORM_CURVE).toBe('1');
   });
 });
 
@@ -82,14 +82,14 @@ describe('HISTORY_ARCHIVE in the Worker config', () => {
 });
 
 describe('HEALTH_WEAR_HRV in the Worker config', () => {
-  it('is off in both blocks until the watch writer\'s validation nights are recorded and the gate turns it on with migration 20261123100000', () => {
+  it('is off in both blocks until the watch writer\'s validation nights are recorded and the gate turns it on with migration 20261201120000', () => {
     expect(parsed.vars.HEALTH_WEAR_HRV).toBe('0');
     expect(parsed.env.staging.vars.HEALTH_WEAR_HRV).toBe('0');
   });
 });
 
 describe('HEALTH_WEAR_ALL_DAY in the Worker config', () => {
-  it('is on in staging only, with migration 20261126100000 applied first, and off in production', () => {
+  it('is on in staging only, with migration 20261201130000 applied first, and off in production', () => {
     expect(parsed.vars.HEALTH_WEAR_ALL_DAY).toBe('0');
     expect(parsed.env.staging.vars.HEALTH_WEAR_ALL_DAY).toBe('1');
   });
@@ -131,10 +131,10 @@ describe('PLANNING_BRIEF in the Worker config', () => {
   });
 });
 
-describe('WAKE_BRIEF, BRIEF_DAY_PLAN and CALENDAR_PLAN in the Worker config', () => {
-  it('are off in production and on in staging, with the wake limits declared in both', () => {
-    for (const name of ['WAKE_BRIEF', 'BRIEF_DAY_PLAN', 'CALENDAR_PLAN']) expect([name, parsed.vars[name], parsed.env.staging.vars[name]]).toEqual([name, '0', '1']);
-    for (const vars of [parsed.vars, parsed.env.staging.vars]) expect([vars.WAKE_BRIEF_FRESH_MIN, vars.WAKE_BRIEF_TURNS_PER_DAY]).toEqual(['180', '3']);
+describe('WAKE_BRIEF and CALENDAR_PLAN in the Worker config', () => {
+  it('are off in production and on in staging, with the wake freshness declared in both', () => {
+    for (const name of ['WAKE_BRIEF', 'CALENDAR_PLAN']) expect([name, parsed.vars[name], parsed.env.staging.vars[name]]).toEqual([name, '0', '1']);
+    for (const vars of [parsed.vars, parsed.env.staging.vars]) expect(vars.WAKE_BRIEF_FRESH_MIN).toBe('180');
   });
 });
 
@@ -197,12 +197,6 @@ describe('CALENDAR_COVERAGE and FREE_WINDOW_OFFERS in the Worker config', () => 
   });
 });
 
-describe('BLOCK_LIFECYCLE in the Worker config', () => {
-  it('is off in production and on in staging; it needs no migration', () => {
-    expect(parsed.vars.BLOCK_LIFECYCLE).toBe('0');
-    expect(parsed.env.staging.vars.BLOCK_LIFECYCLE).toBe('1');
-  });
-});
 
 describe('ARRIVAL_LOOK in the Worker config', () => {
   it('is off in production and on in staging, where the deploy applies migration 20261107100000 first', () => {
@@ -218,23 +212,10 @@ describe('DEVICE_WEATHER in the Worker config', () => {
   });
 });
 
-describe('CAPACITY_PLAN in the Worker config', () => {
-  it('is on for staging and off for production', () => {
-    expect(parsed.vars.CAPACITY_PLAN).toBe('0');
-    expect(parsed.env.staging.vars.CAPACITY_PLAN).toBe('1');
-  });
-});
-
-describe('TOMORROW_TODAY in the Worker config', () => {
-  it('is on for staging and off for production', () => {
-    expect(parsed.vars.TOMORROW_TODAY).toBe('0');
-    expect(parsed.env.staging.vars.TOMORROW_TODAY).toBe('1');
-  });
-});
-
-describe('CAPACITY_BUDGET in the Worker config', () => {
-  it('is on for staging and off for production', () => {
-    expect(parsed.vars.CAPACITY_BUDGET).toBe('0');
-    expect(parsed.env.staging.vars.CAPACITY_BUDGET).toBe('1');
+describe('MEMORY_FILES in the Worker config', () => {
+  // Staging stays off until the owner object's forget reaches memory_files; the wiring commit turns it on.
+  it('is off in production and in staging until the forget wiring lands; it needs no Supabase migration', () => {
+    expect(parsed.vars.MEMORY_FILES).toBe('0');
+    expect(parsed.env.staging.vars.MEMORY_FILES).toBe('0');
   });
 });

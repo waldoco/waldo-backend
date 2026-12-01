@@ -5,7 +5,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { traceBook } from '../src/channels/harness';
 import { PROACTIVE_SURFACE_KEY } from '../src/channels/proactive-surface';
 import { FINAL_OUTBOX_KEY } from '../src/channels/telegram-final-outbox';
@@ -54,6 +53,7 @@ beforeEach(() => {
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
     if (fn && world.directoryDown) throw new Error('directory unavailable');
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: JSON.parse(String(init?.body)).p_do_name, state_version: 1, admission_revision: '2' });
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (fn === 'health_context_read' || fn === 'health_plane' || fn === 'presence_hint') return Response.json(null);
@@ -103,14 +103,12 @@ const linked = (name: string, extra: Record<string, string | number | boolean> =
 const withWhatsApp = { whatsapp_subject: WA_SUBJECT, wa_last_inbound_ms: Date.now() - 60 * 60_000 };
 const appRows = (state: DurableObjectState) => JSON.stringify([...state.storage.kv.list({ prefix: 'canonical-owner-v1:' })]);
 
+// The owner's scheduled day: one reminder, due half an hour ago.
 const day = async (owner: Owner, state: DurableObjectState) => {
-  const today = new Date().toISOString().slice(0, 10), scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-  dayPlanBook(state.storage.sql).save(today, { card: 'card:brief', time: '00:00', reason: 'planned by the fixture' });
-  await scheduler.schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 1000, dueAt: Date.now() - 1000, recurrence: null });
+  const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   await reminderBook(state.storage.sql, scheduler, { timezone: 'UTC', now: () => new Date(Date.now() - 3_600_000) }, () => 'rem-choice')
     .set({ note: 'water the plants', at: new Date(Date.now() - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
   for (let pass = 0; pass < 4; pass++) { await owner.alarm(); await state.storage.deleteAlarm(); await new Promise(resolve => setTimeout(resolve, 200)); }
-  return today;
 };
 
 describe('Waldo\'s own sends for an owner still linked on Telegram', { timeout: 30_000 }, () => {
@@ -134,11 +132,10 @@ describe('Waldo\'s own sends for an owner still linked on Telegram', { timeout: 
     });
   });
 
-  it('the Brief and a reminder go to the app and WhatsApp when the owner chose both, and nothing to Telegram', async () => {
+  it('a reminder goes to the app and WhatsApp when the owner chose both, and nothing to Telegram', async () => {
     const name = 'choice-both-day';
     await ownerOn(name, linked(name, { ...withWhatsApp, [PROACTIVE_SURFACE_KEY]: 'both' }), ON, async (owner, state) => {
-      const today = await day(owner, state);
-      expect(dayPlanBook(state.storage.sql).read(today).find(card => card.card === 'card:brief')?.sent).toBe(true);
+      await day(owner, state);
       expect(state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE kind = 'reminder'").toArray().map(row => row.status)).not.toContain('armed');
       expect(appRows(state)).toContain(REPLY);
       expect(world.texts.filter(text => text.includes(REPLY))).not.toEqual([]);
@@ -170,18 +167,18 @@ describe('Waldo\'s own sends for an owner still linked on Telegram', { timeout: 
     const name = 'choice-directory-down';
     await ownerOn(name, linked(name), ON, async (owner, state) => {
       world.directoryDown = true;
-      const today = await day(owner, state);
+      await day(owner, state);
       expect((owner as unknown as { passOwed: boolean }).passOwed).toBe(true);
-      expect(dayPlanBook(state.storage.sql).read(today).find(card => card.card === 'card:brief')?.sent).not.toBe(true);
+      expect(state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE kind = 'reminder'").toArray().map(row => row.status)).toEqual(['armed']);
+      expect(appRows(state)).not.toContain(REPLY);
       expect(telegram.sends).toEqual([]);
     });
   });
 
-  it('an owner linked on Telegram who never confirmed a timezone in the app still moves off Telegram, and their Brief and reminders fire on the zone they had there', async () => {
+  it('an owner linked on Telegram who never confirmed a timezone in the app still moves off Telegram, and their reminders fire on the zone they had there', async () => {
     const name = 'choice-zone-unconfirmed';
     await ownerOn(name, { ...linked(name), timezone_confirmed: false }, ON, async (owner, state) => {
-      const today = await day(owner, state);
-      expect(dayPlanBook(state.storage.sql).read(today).find(card => card.card === 'card:brief')?.sent).toBe(true);
+      await day(owner, state);
       expect(state.storage.sql.exec<{ status: string }>("SELECT status FROM schedule WHERE kind = 'reminder'").toArray().map(row => row.status)).not.toContain('armed');
       expect(appRows(state)).toContain(REPLY);
       expect(telegram.sends).toEqual([]);

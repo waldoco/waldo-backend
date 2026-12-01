@@ -1,0 +1,174 @@
+import { env } from 'cloudflare:workers';
+import { runInDurableObject } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LLMGatewayAdapter } from '../src/llm/provider';
+import { APP_DEVICE_FOCUS_PATH, appDeviceFocusResultV1Schema } from '../../contracts/src/app/core';
+import { appSubjectFor } from '../src/channels/app-api';
+import { PUSHES } from '../src/channels/expo-push';
+import { traceBook } from '../src/channels/harness';
+import { FOCUS_KEY } from '../src/channels/night';
+import { claimStore } from '../src/memory/claims';
+import { ensureSchema } from '../src/tracer/schema';
+import { Scheduler } from '../src/scheduler/multiplexer';
+import { productionDeps } from '../src/seams/deps';
+
+// Night through the real owner object: the phone's focus route, and night as information a run reads, never a hold on an
+// unasked message (here an event push). The line a run reads is night.test.ts. The owner's day here is the loop's default Brief 07:30 to Close 21:00, UTC.
+const EXPO_TOKEN = 'ExponentPushToken[synthetic-fixture-token]';
+const INSTALLATION = '0f1e2d3c-4b5a-4968-8776-655443322110';
+const OWNER_ID = '4c5d6e7f-8091-4a2b-8c3d-4e5f6a7b8c9d';
+const SESSION = 'b'.repeat(64);
+const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
+const asked = vi.hoisted(() => ({ requests: [] as string[] }));
+vi.mock('../src/channels/telegram-turn', async load => {
+  const original = await load<typeof import('../src/channels/telegram-turn')>();
+  const gateway: LLMGatewayAdapter = { async complete(request) {
+    asked.requests.push(JSON.stringify(request.request));
+    return { ok: true, data: { model: request.request.model, text: 'SKIP', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+  } };
+  return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
+});
+const { OwnerDO } = await import('../src/channels/owner-do');
+
+const NOON = Date.UTC(2026, 10, 9, 12, 0);
+const LATE = Date.UTC(2026, 10, 9, 23, 0);
+// The health plane's answer about the owner's usual sleep: a yes, a no, or null with too few nights.
+const wire = { pushes: [] as string[], night: null as boolean | null, nightReads: [] as unknown[] };
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOON });
+  wire.pushes = []; wire.night = null; wire.nightReads = []; asked.requests = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
+    const asked = init?.body ? JSON.parse(String(init.body)) as Record<string, string> : {};
+    if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' });
+    if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
+    if (fn === 'health_night_read') { wire.nightReads.push(JSON.parse(String(asked.p_payload))); return Response.json({ night: wire.night }); }
+    if (fn === 'app_push_targets') return Response.json([{ installation_id: INSTALLATION, device_epoch: 4, token: EXPO_TOKEN }]);
+    if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'health_log_recent') return Response.json([]);
+    if (url === 'https://exp.host/--/api/v2/push/send') {
+      for (const message of JSON.parse(String(init?.body)) as { body: string }[]) wire.pushes.push(message.body);
+      return Response.json({ data: [{ status: 'ok', id: 'ticket-1' }] });
+    }
+    return Response.json(true);
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+type Owner = Readonly<{ setup(channel: string): { ready: Promise<unknown> }; fetch(request: Request): Promise<Response>; alarm(): Promise<void> }>;
+const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+const withOwner = (name: string, run: (owner: Owner, state: DurableObjectState) => Promise<void>, extra: Readonly<Record<string, string>> = {}) =>
+  runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+    try {
+      claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+      state.storage.kv.put('do_name', name);
+      state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC');
+      state.storage.kv.put('timezone_confirmed', true);
+      await state.storage.put('origin', 'https://fixture.invalid');
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined,
+        EXPO_ACCESS_TOKEN: 'synthetic-expo-access', OWNER_SURFACE_DEFAULT: '1', EVENT_PUSH: '1', ...extra }) as unknown as Owner;
+      await owner.setup('app').ready;
+      await run(owner, state);
+    } finally { await state.storage.deleteAlarm(); }
+  });
+const focus = async (owner: Owner, name: string, body: unknown, method = 'POST') => {
+  const response = await owner.fetch(new Request(`https://telegram-owner${APP_DEVICE_FOCUS_PATH}`, {
+    method, headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': SESSION, 'content-type': 'application/json' },
+    ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
+  }));
+  return { status: response.status, body: await response.json().catch(() => null) as unknown };
+};
+const event = (owner: Owner, id: string) => owner.fetch(new Request('https://telegram-owner/event', { method: 'POST', body: JSON.stringify({ subject: 'fixture', kind: 'incident', title: 'Deploy finished' }), headers: {
+  'x-waldo-origin': 'https://waldo.fixture.invalid', 'x-waldo-event-source': 'uptime', 'x-waldo-event-notify': '1', 'x-waldo-event-delivery': `id:${id}`, 'x-waldo-event-digest': 'a'.repeat(64),
+} }));
+const pushCodes = (logs: { mock: { calls: unknown[][] } }) => logs.mock.calls.flatMap(([raw]) => {
+  try { const line = JSON.parse(String(raw)) as { hop?: string; code?: string }; return line.hop === 'app_push' && line.code ? [line.code] : []; } catch { return []; }
+});
+const storedText = (state: DurableObjectState) => {
+  const kv = [...state.storage.kv.list()].map(([key, value]) => `${key} ${JSON.stringify(value)}`);
+  const tables = state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'").toArray().map(row => row.name);
+  return [...kv, ...tables.flatMap(table => state.storage.sql.exec(`SELECT * FROM "${table}"`).toArray().map(row => JSON.stringify(row)))].join('\n');
+};
+// An event push at a given time: whether it went, and the push's own log code.
+const pushAt = async (name: string, at: number, before: (owner: Owner) => Promise<void> = async () => undefined) => {
+  vi.setSystemTime(at);
+  wire.pushes = []; wire.nightReads = [];
+  const logs = vi.spyOn(console, 'log');
+  try {
+    let result: Readonly<{ pushed: number; codes: string[] }> = { pushed: 0, codes: [] };
+    await withOwner(name, async (owner) => {
+      await before(owner);
+      expect((await event(owner, `${name}-ev`)).status).toBe(200);
+      await settle();
+      result = { pushed: wire.pushes.filter(body => body === PUSHES.event.body).length, codes: pushCodes(logs) };
+    });
+    return result;
+  } finally { logs.mockRestore(); }
+};
+
+describe('the phone\'s focus route', () => {
+  it('golden: a timely report is taken and answered with the focus in force; the row keeps the state and the next turn of the day only', async () => {
+    await withOwner('night-focus-golden', async (owner, state) => {
+      const at = new Date(NOON - 60_000).toISOString();
+      const answer = await focus(owner, 'night-focus-golden', { state: 'sleeping', at });
+      expect(answer).toEqual({ status: 200, body: { state: 'sleeping', changed: true } });
+      expect(appDeviceFocusResultV1Schema.safeParse(answer.body).success).toBe(true);
+      // A sleep focus holds until the owner's next Brief, even when it starts inside their day.
+      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 7, 30) });
+      expect(await focus(owner, 'night-focus-golden', { state: 'sleeping', at })).toEqual({ status: 200, body: { state: 'sleeping', changed: false } });
+      expect(await focus(owner, 'night-focus-golden', { state: 'off', at: new Date(NOON).toISOString() })).toEqual({ status: 200, body: { state: 'off', changed: true } });
+      // Off or another focus holds until the next turn of the day: here the Close.
+      expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'off', until: Date.UTC(2026, 10, 9, 21, 0) });
+    });
+  });
+
+  it('refuses what the contract does not allow, and a report from ahead of the clock; a GET is not the route', async () => {
+    await withOwner('night-focus-invalid', async (owner, state) => {
+      const at = new Date(NOON).toISOString();
+      for (const body of [{ state: 'asleep', at }, { state: 'off' }, { state: 'off', at, until: at }, { state: 'off', at: 'tonight' }, 'not json', { state: 'sleeping', at: new Date(NOON + 3_600_000).toISOString() }])
+        expect((await focus(owner, 'night-focus-invalid', body)).status, JSON.stringify(body)).toBe(400);
+      expect((await focus(owner, 'night-focus-invalid', null, 'GET')).status).toBe(405);
+      expect(state.storage.kv.get(FOCUS_KEY)).toBeUndefined();
+    });
+  });
+});
+
+describe('night holds no unasked message', () => {
+  const sleeping = (name: string) => async (owner: Owner) => {
+    expect((await focus(owner, name, { state: 'sleeping', at: new Date(Date.now()).toISOString() })).status).toBe(200);
+  };
+
+  it('a sleep focus in force, the owner\'s usual sleep, or no signal outside the owner\'s day: the push goes each time', async () => {
+    expect(await pushAt('night-focus-goes', NOON, sleeping('night-focus-goes'))).toEqual({ pushed: 1, codes: ['sent'] });
+    wire.night = true;
+    expect(await pushAt('night-pattern-goes', LATE)).toEqual({ pushed: 1, codes: ['sent'] });
+    wire.night = null;
+    expect(await pushAt('night-none-goes', LATE)).toEqual({ pushed: 1, codes: ['sent'] });
+  });
+});
+
+describe('no sleep time or number is kept', () => {
+  it('after a focus report and a push, no stored row or log line carries the report\'s time, and neither reads night', async () => {
+    wire.night = true;
+    vi.setSystemTime(LATE);
+    const reported = new Date(LATE - 120_000);
+    const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(console, 'info')];
+    try {
+      await withOwner('night-no-numbers', async (owner, state) => {
+        expect((await focus(owner, 'night-no-numbers', { state: 'sleeping', at: reported.toISOString() })).status).toBe(200);
+        expect((await event(owner, 'night-no-numbers-ev')).status).toBe(200);
+        await settle();
+        const kept = storedText(state);
+        for (const shown of [reported.toISOString(), String(reported.getTime()), 'sleeping","at']) expect(kept).not.toContain(shown);
+        expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'sleeping', until: Date.UTC(2026, 10, 10, 7, 30) });
+        const logged = logs.flatMap(spy => spy.mock.calls.map(call => call.map(String).join(' '))).join('\n');
+        for (const shown of [reported.toISOString(), String(reported.getTime()), 'sleeping', 'night_read']) expect(logged).not.toContain(shown);
+        // Night is read only when a loop run reads its standing files (night.test.ts: the read asks only the zone); a focus
+        // report and a push read nothing.
+        expect(wire.nightReads).toEqual([]);
+      });
+    } finally { for (const spy of logs) spy.mockRestore(); }
+  });
+});

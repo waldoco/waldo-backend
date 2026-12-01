@@ -112,8 +112,10 @@ describe('the Worker recomputes when the owner\'s object cannot take the notice'
     expect(fns[0]).toBe('health_ingest');
     // The scores' read of the month, and beside it the read of the night's vital signals.
     expect(fns.slice(1, 3)).toEqual(['health_series_read', 'health_series_read']);
-    // Each write is preceded by a read of the row it replaces, so its zones can hold through a steady move.
-    expect(fns.slice(3).every(fn => fn === 'health_context_write' || fn === 'health_scores_read')).toBe(true);
+    // Each write is preceded by a read of the row it replaces, so its zones can hold through a steady move; today's is also
+    // preceded by the read of today's feel tap, once.
+    expect(fns.slice(3).every(fn => fn === 'health_context_write' || fn === 'health_scores_read' || fn === 'health_feel_read')).toBe(true);
+    expect(fns.filter(fn => fn === 'health_feel_read')).toHaveLength(1);
     expect(fns.filter(fn => fn === 'health_context_write')).toHaveLength(2);
   });
 

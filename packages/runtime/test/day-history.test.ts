@@ -253,7 +253,8 @@ describe('dayHistory', () => {
       const day = (await dayHistoryDay(deps, '2026-10-28'))!;
       expect([day.night.from, day.night.to]).toEqual([at('2026-10-27T22:15'), early]);
       const yesterday = (await dayHistoryDay(deps, '2026-10-27'))!;
-      expect([yesterday.night.from, yesterday.night.to]).toEqual([at('2026-10-26T21:30'), at('2026-10-27T08:00')]);
+      // No plan rows on either day: the loop's default Close (21:00) and Brief (07:30).
+      expect([yesterday.night.from, yesterday.night.to]).toEqual([at('2026-10-26T21:00'), at('2026-10-27T07:30')]);
     });
   });
 
@@ -286,8 +287,9 @@ describe('dayHistory', () => {
       deps.book.save('2026-11-02', { card: 'card:close', time: '21:30', reason: 'planned' });
       deps.book.delivered('2026-11-01', 'card:close', 'row-x', at('2026-11-01T21:30', zone));
       const night = (await dayHistoryDay(deps, '2026-11-02'))!.night;
-      expect(night.to - night.from).toBe(at('2026-11-02T08:00', zone) - at('2026-11-01T21:30', zone));
-      expect(night.to - night.from).toBe((10 * 60 + 30) * 60_000);
+      // 2 Nov has no Brief row, so its morning is the loop's default Brief, 07:30.
+      expect(night.to - night.from).toBe(at('2026-11-02T07:30', zone) - at('2026-11-01T21:30', zone));
+      expect(night.to - night.from).toBe(10 * 60 * 60_000);
       const moved = depsFor(state, {}, 'Asia/Tokyo', at('2026-11-09T01:00', 'Asia/Tokyo')).deps;
       const list = await dayHistoryList(moved);
       expect(list.today).toBe('2026-11-09');

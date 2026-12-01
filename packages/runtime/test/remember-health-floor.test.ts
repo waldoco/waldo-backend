@@ -44,7 +44,7 @@ it.each([
 ])('remember keeps %s the owner stated, with its date', async (_what, said, args) => {
   const { reply, claims } = await ownerTurn('remember-owner-health', said, [remember(args), []]);
   // The date is the model's to write: remember's description tells it how.
-  expect(seen.inputs[0]).toContain('write it with the day they said it');
+  expect(seen.inputs[0]).toContain('date it in the claim');
   expect(reply).not.toContain('memory stored (failed)');
   expect(claims).toMatchObject([{ kind: args.kind, text: args.text, evidence: args.evidence_quote, origin: 'owner', source: 'stated', source_ref: 'owner, tg-1', created_at: NOW.toISOString() }]);
 });

@@ -91,13 +91,28 @@ export const derivedMissingPillarsSchema = z.strictObject({
 });
 export type DerivedMissingPillars = z.infer<typeof derivedMissingPillarsSchema>;
 
-// One kind of body data the owner's sources sent in the last thirty days, in words: how often it carries a value, how recent
-// its newest reading is, on how many of the thirty days it arrived, and from which sources. Never a value.
+// How fresh a reading is by its age: fresh within a day and a half, stale within three days, expired after. get_health and the
+// model's health block label readings on this one scale, so the same word means the same age in both.
+const READING_HOUR_MS = 3_600_000;
+export const readingFreshnessSchema = z.enum(['fresh', 'stale', 'expired']);
+export type ReadingFreshness = z.infer<typeof readingFreshnessSchema>;
+export const readingFreshness = (ageMs: number): ReadingFreshness => (ageMs <= 36 * READING_HOUR_MS ? 'fresh' : ageMs <= 72 * READING_HOUR_MS ? 'stale' : 'expired');
+// A row's or reading's local day against the owner's local today.
+export const healthAsOfDaySchema = z.enum(['today', 'yesterday', 'earlier']);
+
+// One kind of body data the owner's sources hold, in words: how often it carries a value, how recent its newest reading is, on
+// how many of the last thirty days it arrived, how far back its history goes, and from which sources. Never a value.
 export const healthInventoryEntrySchema = z.strictObject({
   signal: healthSignalV1Schema,
   grain: z.enum(HEALTH_SIGNAL_GRAINS),
-  newest: z.enum(['within_hours', 'today', 'yesterday', 'this_week', 'this_month']),
-  regularity: z.enum(['nearly_every_day', 'most_days', 'some_days', 'a_few_days']),
+  newest: z.enum(['within_hours', 'today', 'yesterday', 'this_week', 'this_month', 'earlier']),
+  regularity: z.enum(['nearly_every_day', 'most_days', 'some_days', 'a_few_days', 'none_this_month']),
+  // The newest reading's age on the reading scale. Absent on an inventory read before it existed.
+  freshness: readingFreshnessSchema.optional(),
+  // The first local day with a reading and the days holding one across the whole history, so the model knows older history
+  // exists and can read it. Absent on an inventory read before they existed.
+  first_day: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/).optional(),
+  days_in_all: z.int().min(1).optional(),
   sources: z.array(z.enum(['apple', 'oura', 'whoop', 'samsung', 'health_connect'])).min(1).max(5),
 });
 export type HealthInventoryEntry = z.infer<typeof healthInventoryEntrySchema>;
@@ -128,6 +143,10 @@ const derivedViewCommon = {
   trend: z.enum(['improving', 'steady', 'declining', 'insufficient']),
   freshness: z.enum(['fresh', 'stale']),
   confidence_band: z.enum(['high', 'medium', 'low']),
+  // Why the Form shown is no surer, from what its stored pillar used. Absent where the row names nothing to say.
+  confidence_reasons: z.array(z.enum(['night_not_measured', 'daytime_heart_not_measured', 'only_what_you_told_me', 'baseline_still_forming', 'source_less_certain'])).min(1).max(5).optional(),
+  // The day the scores are for. Absent on a view built before it existed.
+  as_of_day: healthAsOfDaySchema.optional(),
 } as const;
 
 // A version name as a stored row carries it, e.g. form.v9 or recovery.candidate.v4: the pillar's own name, optional middle
@@ -169,7 +188,7 @@ export const partialHealthViewSchema = z.strictObject({
   availability: z.literal('partial'),
   freshness: z.enum(['fresh', 'stale', 'expired']),
   // The row's day against the owner's local today.
-  as_of_day: z.enum(['today', 'yesterday', 'earlier']),
+  as_of_day: healthAsOfDaySchema,
   sources: z.array(partialHealthSourceSchema).max(5),
   present: z.array(partialHealthPresentSchema).max(5),
   missing_pillars: derivedMissingPillarsSchema,
@@ -177,6 +196,9 @@ export const partialHealthViewSchema = z.strictObject({
   // No score row is stored for the owner at all: the view stands on the inventory alone, and its day and freshness are those of
   // the newest reading.
   no_score_row: z.literal(true).optional(),
+  // Form from what the owner told Waldo alone (the feel tap), on a row with no body reading: its zone, version and confidence.
+  // It is the owner's own word, not a readiness reading. Absent on any other row.
+  told_form: z.strictObject({ form_zone: formZoneSchema, algorithm_version: versionOf('form'), confidence_band: z.enum(['high', 'medium', 'low']) }).optional(),
 });
 export type PartialHealthView = z.infer<typeof partialHealthViewSchema>;
 

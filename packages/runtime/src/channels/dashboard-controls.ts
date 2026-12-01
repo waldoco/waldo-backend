@@ -1,6 +1,7 @@
 import { DRAFT_SEND_KINDS, type ApprovalReview } from './approvals';
 import { consoleMayApprove, waitingMaySend, type ConsoleView } from './console';
 import { E2E_STEPS } from './harness';
+import { LIVE_KINDS } from './schedule-preferences';
 import { APP_SCHEDULE_IDS_V1, APP_SCHEDULE_TIME_IDS_V1 } from '../../../contracts/src/app/controls';
 
 export const CONTROLS_PATH = '/console/dashboard/api/v1/controls';
@@ -41,6 +42,7 @@ const projections = {
     // Every controls revision's day; the app route reads revision 3's states and fields down for an older build.
     cards: view.cards.map((card) => ({ id: card.id, name: card.name, defaultTime: card.defaultTime, time: card.time, reason: card.reason, sent: card.sent, pin: card.pin, ...(card.latest === undefined ? {} : { latest: card.latest }), ...(card.state === undefined ? {} : { state: card.state }),
       ...(card.stateReason === undefined ? {} : { state_reason: card.stateReason }), ...(card.retriesLeft === undefined ? {} : { retries_left: card.retriesLeft }),
+      ...(card.stateCode === undefined ? {} : { state_code: card.stateCode }),
       ...(card.revision === undefined || card.revisedAt === undefined ? {} : { revision: card.revision, revised_at: card.revisedAt }) })),
     proactivity: { quiet_start: view.proactivity.quiet_start, quiet_end: view.proactivity.quiet_end, volume: view.proactivity.volume },
     // app.v1 names five behaviors in a strict object; a later kind stays out until a contract revision names it.
@@ -48,7 +50,8 @@ const projections = {
     // What schedule.set changes: each schedule's switch, and the Brief and the Close at the owner's time (the default until set).
     ...(view.actWithoutAsking ? { act_without_asking: { on: view.actWithoutAsking.on, available: view.actWithoutAsking.available } } : {}),
     schedule_controls: [
-      ...APP_SCHEDULE_IDS_V1.map((id) => ({ id, on: view.schedules[id], accepts: 'on_off' as const, time: null, no_later_than: false })),
+      // A retired behavior (heartbeat, event_briefs) does nothing, so it is not offered as a switch.
+      ...APP_SCHEDULE_IDS_V1.filter((id) => (LIVE_KINDS as readonly string[]).includes(id)).map((id) => ({ id, on: view.schedules[id], accepts: 'on_off' as const, time: null, no_later_than: false })),
       ...APP_SCHEDULE_TIME_IDS_V1.flatMap((id) => view.cards.filter((card) => card.id === id).map((card) => ({ id, on: view.schedules.daily_brief, accepts: 'time' as const, time: card.pin ?? card.defaultTime, no_later_than: id === 'card:brief' && view.wakeBrief === true }))),
     ],
   }),

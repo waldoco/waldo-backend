@@ -108,23 +108,11 @@ describe('a thread message', () => {
     });
   });
 
-  it('recalls past messages from its own chain only, while search_episodes still reaches every chat', async () => {
+  it('search_episodes reaches the messages of every chat', async () => {
     await withOwner('thread-recall', async ({ thread, say }) => {
       const id = await thread('Planning');
       await say('/chat/main', 'main-client-01', 'Main note: the orchard key hangs by the blue door.');
       await say(`/threads/${id}`, 'thread-client-01', 'Thread note: the lantern code hangs by the blue door.', 1);
-      const recalled = () => model.requests.map(request => request.split('memory recalled for this message')[1]?.split('/recalled')[0] ?? '').join('\n');
-
-      model.requests = [];
-      await say(`/threads/${id}`, 'thread-client-02', 'What hangs by the blue door?', 1);
-      expect(recalled()).toContain('lantern code');
-      expect(recalled()).not.toContain('orchard key');
-
-      model.requests = [];
-      await say('/chat/main', 'main-client-02', 'What hangs by the blue door?');
-      expect(recalled()).toContain('orchard key');
-      expect(recalled()).not.toContain('lantern code');
-
       model.requests = [];
       await say('/chat/main', 'main-client-03', 'Please search my messages for it.');
       const searched = model.requests.find(request => request.includes('"tool_turns"') && request.includes('search_episodes'));

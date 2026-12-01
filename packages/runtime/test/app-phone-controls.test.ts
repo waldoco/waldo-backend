@@ -63,7 +63,7 @@ const app = (on: string, run: (o: { read(): Promise<{ status: number; body: Reco
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`app-phone-${crypto.randomUUID()}`)), async (_i, state) => {
     const host: AppControlsHost = { csrf: 'c'.repeat(64), expires: Date.now() + 60_000, signedInAt, storage: state.storage, assertCurrent: async () => {},
       sessions: async () => [{ csrf: 'c'.repeat(64), expires: Date.now() + 60_000 }], view: unused, act: unused,
-      account: { owner: 'owner-app-phone', auth: null, requestUrl: 'https://app.fixture.invalid/app/v1/controls', purgeOwnerFiles: unused, eraseOwnerStorage: unused },
+      account: { owner: 'owner-app-phone', auth: null, purgeOwnerFiles: unused, eraseOwnerStorage: unused },
       phone: phoneEnv(on), whatsappUnlinked: async () => { whatsappUnlinks++; }, ...(imessageProof ? { imessageProof } : {}), ...(whatsapp ? { whatsappProof: whatsapp.proof } : {}) };
     const withRevision = (request: Request) => { if (whatsapp?.revision) request.headers.set(APP_CONTRACT_HEADER, `controls=${whatsapp.revision}`); return request; };
     const call = async (request: Request) => { const response = await appControlsRequest(withRevision(request), host); return { status: response.status, body: await response.json() as Record<string, unknown> }; };
@@ -92,7 +92,7 @@ it('reads the number on file, texts a code to it and proves it, with receipts th
     expect(appControlResultV1Schema.parse(checked.body).receipt).toEqual({ state: 'recorded', message: 'Your number is verified.' });
     const back = await appControlsRequest(new Request('https://app.fixture.invalid/app/v1/actions/phone-request-2'), {
       csrf: 'c'.repeat(64), expires: Date.now() + 60_000, signedInAt: new Date().toISOString(), storage, assertCurrent: async () => {}, sessions: unused, view: unused, act: unused,
-      account: { owner: 'owner-app-phone', auth: null, requestUrl: '', purgeOwnerFiles: unused, eraseOwnerStorage: unused }, phone: phoneEnv('1'), whatsappUnlinked: unused });
+      account: { owner: 'owner-app-phone', auth: null, purgeOwnerFiles: unused, eraseOwnerStorage: unused }, phone: phoneEnv('1'), whatsappUnlinked: unused });
     expect(await back.json()).toMatchObject({ request_id: 'phone-request-2', duplicate: true, receipt: { state: 'recorded' } });
     expect(JSON.stringify([...(await storage.list()).entries()])).not.toMatch(new RegExp(`${CODE}|${TOKEN}`));
   });

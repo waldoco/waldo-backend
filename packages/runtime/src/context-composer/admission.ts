@@ -1,5 +1,6 @@
 import {
   canaryTokensSchema,
+  MODEL_CONTEXT_MAX_CHARS,
   type CanaryTokens,
   type DerivedHealthDestinationView,
   type InvocationInputReference,
@@ -23,7 +24,9 @@ import type {
 } from './types';
 
 const MAX_SNAPSHOT_TIME = 253_402_300_799_999;
-const MAX_SNAPSHOT_STRING_CHARS = 8_192;
+// A memory guard on one copied string, well above every model-facing size bound (owner text 65,536, one source fragment a quarter of
+// the model context). It is not a product limit: materials.ts clips an oversize source below it with a note the model reads.
+const MAX_SNAPSHOT_STRING_CHARS = 4 * MODEL_CONTEXT_MAX_CHARS;
 const SNAPSHOT_REF = /^snp_[a-f0-9]{32}$/;
 const RESERVED_SNAPSHOT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -276,15 +279,26 @@ export function snapshotResolvedInput(value: unknown): ResolvedInvocationInput {
   });
 }
 
+// The owner's confirmed body patterns a health material may carry: a constellation's wording is a label of at most 40 characters,
+// ': ' and a summary of at most 140.
+export const HEALTH_PATTERNS_MAX = 12;
+export const HEALTH_PATTERN_MAX_CHARS = 182;
 export function snapshotHealthMaterial(
   value: unknown,
   failure: ContextCompositionFailureCode,
 ): ContextHealthMaterial | null {
   if (value === null) return null;
-  const health = recordWithKeys(value, ['view', 'narrative', 'source'], failure);
+  const carriesPatterns = typeof value === 'object' && Object.hasOwn(value, 'patterns');
+  const health = recordWithKeys(value, ['view', 'narrative', 'source', ...(carriesPatterns ? ['patterns'] : [])], failure);
+  const patterns = health.patterns;
+  if (carriesPatterns && (!Array.isArray(patterns) || patterns.length > HEALTH_PATTERNS_MAX
+    || patterns.some((pattern) => typeof pattern !== 'string' || pattern.length === 0 || pattern.length > HEALTH_PATTERN_MAX_CHARS))) {
+    throw new FailClosed(failure);
+  }
   return Object.freeze({
     view: snapshotData(health.view) as DerivedHealthDestinationView,
     narrative: snapshotData(health.narrative) as NarrativeContext,
     source: snapshotContextSource(health.source, failure),
+    ...(carriesPatterns ? { patterns: Object.freeze([...(patterns as readonly string[])]) } : {}),
   }) as ContextHealthMaterial;
 }

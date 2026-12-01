@@ -1,3 +1,4 @@
+import { numericHealthIn } from '../scribe/sanitiser';
 import type {
   BrowserTaskCommand,
   CanaryTokens,
@@ -38,6 +39,8 @@ import {
   createArtifactArgsSchema,
   getCommunicationArgsSchema,
   readThreadArgsSchema,
+  readMailAttachmentArgsSchema,
+  weighMailArgsSchema,
   searchCommunicationArgsSchema,
   searchContactsArgsSchema,
   listArtifactsArgsSchema,
@@ -72,6 +75,7 @@ import {
   ownerMessageHeardArgsSchema,
   reactToMessageArgsSchema,
   offerRepliesArgsSchema,
+  endRunArgsSchema,
   showChartArgsSchema,
   showHealthChartArgsSchema,
   attachFileArgsSchema,
@@ -113,6 +117,15 @@ import {
   logMealArgsSchema,
   logWorkoutArgsSchema,
   openLoopArgsSchema,
+  readNotesArgsSchema,
+  whatsNewSinceArgsSchema,
+  personViewArgsSchema,
+  deviceDayArgsSchema,
+  getHealthBaselinesArgsSchema, queryHealthArgsSchema, setHealthBaselineArgsSchema,
+  requestPhoneSyncArgsSchema,
+  rewriteNotesArgsSchema,
+  memoryFilesArgsSchema,
+  writeHomeCardArgsSchema,
   proposeCalendarChangeArgsSchema,
   proposeCalendarPlanArgsSchema,
   proposeGoogleTaskChangeArgsSchema,
@@ -146,6 +159,7 @@ import {
 import { EGRESS_TARGET_PATHS, OPEN_PUBLIC, OPEN_PUBLIC_TOOLS, evaluateDeclaredEgress } from './egress-policy';
 import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
 import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
+import { actsOnOutside } from '../tools/run-authority';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
 
 export type HookRegistry<Ctx> = readonly HookHandler<Ctx>[];
@@ -189,8 +203,19 @@ export type HookRuntimeContext = {
   loopIsSourceBound?: (id: string) => MaybePromise<boolean>;
   // The owner's loop store: whether an open loop's due time is behind the owner's clock. Unwired, no loop has passed.
   loopHasPassed?: (id: string) => MaybePromise<boolean>;
+  // Set by the host only while a run Waldo started may leave itself a follow-up (MODEL_SET_WAKES): such an open_loop, with no
+  // mail source, is Waldo's own note. It keeps the run's taint, wakes only a check-back that reads and cards, is bounded by
+  // the loop book, and its title never reaches an owner prompt after outside text (openLoopsPrompt).
+  waldoOwnFollowUp?: () => boolean;
+  // UNDOABLE_INWARD: a record that names its way back runs without a card in any run (tools/records.ts undo).
+  undoableInward?: boolean;
+  // UNDOABLE_INWARD's runaway backstop, read on every call: false once a day's reminders set after outside text reach it, and the
+  // change then goes on the owner's card.
+  undoableRoom?: () => boolean;
   // Set by the host on a turn the owner's own message started, quotes and forwards included: its reply goes to the owner.
   ownerInitiated?: boolean;
+  // A reminder the owner set on their own words, firing: their ask, made earlier. Only the owner_inward exemption reads it.
+  ownerAskedInward?: boolean;
   egressAllowlist?: readonly string[];
   sanitise?: (input: SanitiseInput) => MaybePromise<SanitiseResult>;
   // Typed store provenance from the dispatcher/store boundary (owner review on #212): the
@@ -226,6 +251,7 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   attach_file: attachFileArgsSchema,
   react_to_message: reactToMessageArgsSchema,
   offer_replies: offerRepliesArgsSchema,
+  end_run: endRunArgsSchema,
   show_chart: showChartArgsSchema,
   show_health_chart: showHealthChartArgsSchema,
   query_calendar: queryCalendarArgsSchema,
@@ -233,6 +259,8 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   search_communication: searchCommunicationArgsSchema,
   search_contacts: searchContactsArgsSchema,
   read_thread: readThreadArgsSchema,
+  read_mail_attachment: readMailAttachmentArgsSchema,
+  weigh_mail: weighMailArgsSchema,
   create_artifact: createArtifactArgsSchema,
   revise_artifact: reviseArtifactArgsSchema,
   restore_artifact: restoreArtifactArgsSchema,
@@ -311,6 +339,17 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   propose_google_task_change: proposeGoogleTaskChangeArgsSchema,
   open_loop: openLoopArgsSchema,
   close_loop: closeLoopArgsSchema,
+  read_notes: readNotesArgsSchema,
+  whats_new_since: whatsNewSinceArgsSchema,
+  person_view: personViewArgsSchema,
+  device_day: deviceDayArgsSchema,
+  get_health_baselines: getHealthBaselinesArgsSchema,
+  query_health: queryHealthArgsSchema,
+  set_health_baseline: setHealthBaselineArgsSchema,
+  request_phone_sync: requestPhoneSyncArgsSchema,
+  rewrite_notes: rewriteNotesArgsSchema,
+  memory_files: memoryFilesArgsSchema,
+  write_home_card: writeHomeCardArgsSchema,
   raise_approval: raiseApprovalArgsSchema,
   approve_shown: approveShownArgsSchema,
   track_responsibility: trackResponsibilityArgsSchema,
@@ -489,8 +528,10 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
     if (payload.event !== 'PreToolUse') return ok();
     const tool = parseToolName(payload.tool);
     if (!tool.parsed) return tool.result;
-    const sourceTaint = sourceTaintSchema.safeParse(ctx.toolArgSourceTaint);
-    if (!sourceTaint.success) return halt('tool argument taint invalid', 'invalid_args');
+    const parsedTaint = sourceTaintSchema.safeParse(ctx.toolArgSourceTaint);
+    if (!parsedTaint.success) return halt('tool argument taint invalid', 'invalid_args');
+    // A run held as if it had read outside content has its arguments checked as one that has (no health reading leaves in them).
+    const sourceTaint = { data: actsOnOutside(ctx) ? 'external' as const : parsedTaint.data };
     const destination = preToolUseDestination(tool.data);
     // draft_email/send_email/send_agent_mail args are executable: the recipient addresses ARE the call.
     // Redaction would corrupt them (the 2026-09-25 halt - [REDACTED_EMAIL] fails zod), so they
@@ -543,26 +584,42 @@ const ownerStatedFigure = (args: unknown, ctx: Pick<HookRuntimeContext, 'ownerIn
 // owner's card instead of running. A tool changes something when its receipt can back a claim, so the set is read from the
 // tool's record, and a record without an exemption is carded. Privileged actions are carded by their own law first.
 export const taintedCallNeedsOwnerApproval = async (
-  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated'>,
+  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom'>,
 ): Promise<boolean> => taintGateBlocksDirectExecution(tool, taint)
   || (isExternalSourceTaint(taint) && await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx));
+
+// UNDOABLE_INWARD's hard limits on a call that skips the card: a reminder that repeats spends a model run and a message each time
+// it fires, so only a one-time reminder is undoable here; and a health number in what outside content asked for is never written
+// from that path (the owner's 22 Oct ruling), so that call keeps its card.
+const stringsIn = (value: unknown): string[] => typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn)
+  : value !== null && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : [];
+const undoableCall = (tool: ToolName, args: unknown): boolean => {
+  const repeat = typeof args === 'object' && args !== null ? (args as { repeat?: unknown }).repeat : undefined;
+  if (tool === 'set_reminder' && repeat !== undefined && repeat !== 'none') return false;
+  return !stringsIn(args).some(text => numericHealthIn(text));
+};
 
 // One record's answer for a tainted call. own_card is not admitted here: the dispatcher admits it per call from the
 // handler's proposal_only declaration, so the exemption holds only while the handler actually only proposes.
 export const recordNeedsOwnerCard = async (
-  tool: ToolName, record: Pick<ToolRecord, 'claim' | 'tainted'>, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated'>,
+  tool: ToolName, record: Pick<ToolRecord, 'claim' | 'tainted'>, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom'>,
 ): Promise<boolean> => {
   const tainted = record.tainted;
   if (record.claim === null || (tainted !== undefined && 'refused' in tainted)) return false;
+  if (ctx.undoableInward === true && ctx.undoableRoom?.() !== false && tainted !== undefined && 'exempt' in tainted && tainted.undo !== undefined && undoableCall(tool, args)) return false;
   switch (tainted?.exempt) {
     case 'draft': case 'honest_origin': case 'instructions_only': return false;
     case 'narrows': return clearsEverything(tool, args);
     case 'source_bound': return !(await boundToObservedSource(tool, args, ctx)) && !(await passedOwnerLoop(tool, args, ctx));
     case 'commits_on_card': return !typedBrowserStep(tool, args);
-    case 'owner_inward': return ctx.ownerInitiated !== true || combinedTask(tool, args);
+    // The owner's own turn, or a reminder they set on their own words firing (their ask, made earlier). That ask covers writes
+    // into their own space only, never work handed to a background worker, which may reach the web.
+    case 'owner_inward': return !(ctx.ownerInitiated === true || (ctx.ownerAskedInward === true && !HANDS_WORK_ON.has(tool))) || combinedTask(tool, args);
     default: return true;
   }
 };
+
+const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
 // brief may carry instructions to read the inbox and fetch a URL with it, so only the owner's card starts it.
@@ -584,9 +641,9 @@ const clearsEverything = (tool: ToolName, args: unknown): boolean =>
 // follow-through. An open names its source in the frozen arguments. A close names only an id, which cannot say whose loop
 // it is, so the owner's loop store answers; unwired, or for an id it does not know, the loop is the owner's. Any other
 // tool marked source_bound has no binding here and is carded.
-const boundToObservedSource = async (tool: ToolName, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound'>): Promise<boolean> => {
+const boundToObservedSource = async (tool: ToolName, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'waldoOwnFollowUp'>): Promise<boolean> => {
   const record = typeof args === 'object' && args !== null ? args as { source_ref?: unknown; id?: unknown } : undefined;
-  if (tool === 'open_loop') return typeof record?.source_ref === 'string';
+  if (tool === 'open_loop') return typeof record?.source_ref === 'string' || (record?.source_ref === undefined && ctx.waldoOwnFollowUp?.() === true);
   if (tool === 'close_loop') return typeof record?.id === 'string' && ctx.loopIsSourceBound !== undefined && await ctx.loopIsSourceBound(record.id);
   return false;
 };
@@ -640,13 +697,15 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('tool argument taint invalid', 'invalid_args');
     }
 
-    if (taintedCallRefused(tool.data, sourceTaint.data, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
+    // A run held as if it had read outside content meets the gate as one that has, whatever its mark says so far.
+    const gateTaint = actsOnOutside(ctx) ? 'external' as const : sourceTaint.data;
+    if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only
     // raises the owner's card. Neither executes anything the owner has not seen.
     if (ctx.approvedTaintedAction?.tool !== tool.data && ctx.proposalOnlyCall !== tool.data) {
       let needsOwner: boolean;
-      try { needsOwner = await taintedCallNeedsOwnerApproval(tool.data, sourceTaint.data, payload.args, ctx); }
+      try { needsOwner = await taintedCallNeedsOwnerApproval(tool.data, gateTaint, payload.args, ctx); }
       catch { return halt('loop lookup failed', 'transient'); }
       // Only the owner's own turn can start the narrower task at once, so only there is the model pointed at it.
       if (needsOwner) return halt(ctx.ownerInitiated === true && combinedTask(tool.data, payload.args) ? TAINT_COMBINED_TASK_REASON : TAINT_NEEDS_APPROVAL_REASON, 'forbidden');

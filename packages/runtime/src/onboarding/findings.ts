@@ -1,6 +1,6 @@
 import {
-  listOwnerFindingsArgsSchema, recordOwnerFindingArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema,
-  type ListOwnerFindingsArgs, type RecordOwnerFindingArgs, type ToolHandler, type ToolName,
+  inboxDedupeKey, listOwnerFindingsArgsSchema, recordOwnerFindingArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema,
+  type InboxFactInput, type ListOwnerFindingsArgs, type RecordOwnerFindingArgs, type ToolHandler, type ToolName,
 } from '@waldo/contracts';
 import { APP_FINDING_UNCONFIRMED_DAYS_V1, type AppFindingCategoryV1, type AppFindingV1 } from '../../../contracts/src/app/onboarding';
 import { FORGOTTEN, textFingerprint, type ClaimStore } from '../memory/claims';
@@ -49,16 +49,18 @@ const UNCONFIRMED_MS = APP_FINDING_UNCONFIRMED_DAYS_V1 * 86_400_000;
 const LOOKUP_REF_PREFIX = 'owner, look-up ';
 export const isLookupRef = (ref: string | null | undefined): boolean => typeof ref === 'string' && ref.startsWith(LOOKUP_REF_PREFIX);
 
-// Findings about the owner from the public web. They are external content, kept apart from owner memory: no owner turn's
-// prompt carries one until the owner keeps or corrects it, which turns it into an owner claim through the claim store. The
-// one prompt that reads them before that is the second welcome build's web stage (WELCOME_V2), where they arrive fenced as
-// outside text and anything built on them is Waldo's untrusted read (origin untrusted, source web), never the owner's word.
-// That read goes with its finding: forgetting one, correcting one, its expiry unconfirmed, or withdrawing the look-up purges
-// every welcome read citing it, and with it the node that read held up. Forgetting one, or withdrawing the look-up
-// consent, which erases them all, also bars their text from being recorded again and purges any claim one became. The
-// caller hides retained copies of texts() before it commits either. When the look-up stops counting any other way, what was
-// found stays listed so the owner can still forget it. One left unconfirmed past its age limit is deleted at the first read
-// or write after that.
+// Findings about the owner from the public web. They are external content, kept apart from owner memory: no prompt carries
+// one's words until the owner keeps or corrects it, which turns it into an owner claim through the claim store. Each finding
+// reaches the loop as an inbox fact that names it and its category only (findingFact); the run reads what it says with
+// list_owner_findings, whose answer is outside content, so a run that read one is tainted for sends. Forgetting one, or
+// withdrawing the look-up consent, which erases them all, also bars their text from being recorded again and purges any claim
+// one became and any read Waldo built on one (origin untrusted, source web). The caller hides retained copies of texts()
+// before it commits either. Whatever deletes a finding (a forget, a withdrawal, a literal forget, a lost claim, its expiry
+// unconfirmed) takes its inbox fact at the same point, by whichever path built the store. When the look-up stops counting
+// any other way, what was found stays listed so the owner can still forget it. One left unconfirmed past its age limit is
+// deleted at the first read or write after that.
+export const findingFact = (finding: Readonly<{ id: string; category: AppFindingCategoryV1 }>, at: number): InboxFactInput =>
+  ({ dedupe_key: inboxDedupeKey.finding(finding.id), occurred_at: at, body: { kind: 'finding', finding_id: finding.id, category: finding.category } });
 export const findingStore = (sql: Sql, claims: ClaimStore, consent: ConsentLedger, now: () => number) => {
   sql.exec(`CREATE TABLE IF NOT EXISTS owner_findings (
     id TEXT PRIMARY KEY, category TEXT NOT NULL, text TEXT NOT NULL, evidence TEXT NOT NULL, source_url TEXT NOT NULL, source_title TEXT NOT NULL,
@@ -86,6 +88,11 @@ export const findingStore = (sql: Sql, claims: ClaimStore, consent: ConsentLedge
     }
     if (claims.purge(reads, iso).ready) claims.settle(reads);
   };
+  // The inbox is created by the owner object; a store built where it does not exist yet has no fact to take.
+  const dropFacts = (): void => {
+    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inbox_facts'").toArray().length) return;
+    sql.exec("DELETE FROM inbox_facts WHERE kind = 'finding' AND json_extract(body, '$.finding_id') NOT IN (SELECT id FROM owner_findings)");
+  };
   const settle = () => {
     const leaving = sql.exec<{ id: string }>(`SELECT id FROM owner_findings WHERE (state = 'unconfirmed' AND found_at <= ?)
       OR instr(text, ?) > 0 OR instr(evidence, ?) > 0 OR instr(source_url, ?) > 0 OR instr(source_title, ?) > 0
@@ -94,6 +101,7 @@ export const findingStore = (sql: Sql, claims: ClaimStore, consent: ConsentLedge
     sql.exec(`DELETE FROM owner_findings WHERE instr(text, ?) > 0 OR instr(evidence, ?) > 0 OR instr(source_url, ?) > 0 OR instr(source_title, ?) > 0`, FORGOTTEN, FORGOTTEN, FORGOTTEN, FORGOTTEN);
     sql.exec(`DELETE FROM owner_findings WHERE claim_id IS NOT NULL AND claim_id NOT IN (SELECT id FROM claims WHERE status IN ('active', 'promoted'))`);
     dropWebReads(leaving, now());
+    dropFacts();
   };
   const byId = (id: string) => sql.exec<Row>('SELECT * FROM owner_findings WHERE id = ?', id).toArray()[0] ?? null;
   const lookupRef = (row: Pick<Row, 'id'>) => `${LOOKUP_REF_PREFIX}${row.id}`;
@@ -108,6 +116,7 @@ export const findingStore = (sql: Sql, claims: ClaimStore, consent: ConsentLedge
     if (kept.length && claims.purge(kept, iso).ready) claims.settle(kept);
     dropWebReads(rows.map(row => row.id), at);
     for (const row of rows) sql.exec('DELETE FROM owner_findings WHERE id = ?', row.id);
+    dropFacts();
     return texts;
   };
   // The owner object builds this store for each app onboarding request and when it builds a channel's turn runtime (once per
@@ -211,7 +220,8 @@ const REFUSAL: Readonly<Record<RecordRefusal, string>> = {
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 
-type Deps = Readonly<{ store: FindingStore; pages: ObservedPages; now?: () => number; transaction?<T>(work: () => T): T }>;
+// found hears each new finding once its row is committed, so the owner object can append its inbox fact outside the write.
+type Deps = Readonly<{ store: FindingStore; pages: ObservedPages; now?: () => number; transaction?<T>(work: () => T): T; found(finding: Readonly<{ id: string; category: AppFindingCategoryV1 }>, at: number): void }>;
 
 export const ownerLookupHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryToolContext>[] => {
   const now = () => deps.now?.() ?? Date.now();
@@ -240,10 +250,11 @@ export const ownerLookupHandlers = (deps: Deps): ToolHandler<any, unknown, Memor
         if ([args.text, args.evidence_quote].some(text => numericHealthIn(text) || text.includes(HEALTH_SPAN_MARKER))) return refuse('health_value');
         await ready(ctx);
         // Consent is read again inside the commit that writes, so a withdrawal during the turn wins.
-        const write = () => deps.store.record(args, page.title, now());
+        const at = now(), write = () => deps.store.record(args, page.title, at);
         const atomic = () => deps.transaction ? deps.transaction(write) : write();
         const result = ctx.runScope ? ctx.runScope.commit(atomic) : atomic();
         if (result === 'consent_required' || result === 'forgotten' || result === 'url_too_long') return refuse(result);
+        if (!result.duplicate) deps.found({ id: result.id, category: args.category }, at);
         return { ok: true, data: { finding_id: result.id, state: 'unconfirmed', duplicate: result.duplicate }, source_taint: null };
       },
     } satisfies ToolHandler<RecordOwnerFindingArgs, unknown, MemoryToolContext>,
