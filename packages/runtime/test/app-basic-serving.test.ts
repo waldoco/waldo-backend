@@ -111,9 +111,12 @@ it('signed no-Telegram app signin, chat history, lost ACK restart readback, isol
       await vi.waitFor(()=>expect(state.storage.kv.get<any>(`app:inbox-record:${duringReady.message_id}`)?.state).toBe('interrupted'));
       expect(proof.inputs.length).toBe(beforeRevokedReady);live=true;
       expect(((await (await app('/chat/main',undefined,credential)).json()) as any).messages.some((message:any)=>message.id===duringReady.message_id)).toBe(false);
-      const longClient='max-text-client-0001',long=await (await app('/chat/main/messages',{client_message_id:longClient,text:'x'.repeat(4000)},credential)).json() as any;
+      const longText=`${'The plan, line by line. '.repeat(416)}The last thing: book the venue for Friday.`,longClient='max-text-client-0001',long=await (await app('/chat/main/messages',{client_message_id:longClient,text:longText},credential)).json() as any;
       await vi.waitFor(()=>expect(state.storage.kv.get<any>(`app:inbox-record:${long.message_id}`)?.state).toBe('completed'));
-      expect((await app('/chat/main/messages',{client_message_id:'too-long-client-0001',text:'x'.repeat(4001)},credential)).status).toBe(403);
+      expect(longText.length).toBeGreaterThan(10_000);
+      // The whole message reaches the model, its last line included.
+      expect(proof.inputs.some(input=>!input.text?.format&&JSON.stringify(input).includes('The last thing: book the venue for Friday.'))).toBe(true);
+      expect((await app('/chat/main/messages',{client_message_id:'too-long-client-0001',text:'x'.repeat(65_537)},credential)).status).toBe(403);
       const ordinaryBefore=proof.inputs.filter(i=>!i.text?.format).length;
       let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});proof.hold=()=>held;
       const blockedId='blocked-running-client',blocked=await (await app('/chat/main/messages',{client_message_id:blockedId,text:'Interrupted in-flight turn'},credential)).json() as any;

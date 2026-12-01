@@ -10,7 +10,8 @@ it('requires full scoped session hashes and fixed absolute expiry',()=>{
 it('text bounds match durable receipt route and reject client authority',()=>{
   const send={client_message_id:'client-message-0001',text:'x'.repeat(4000)};
   expect(appSendRequestV1Schema.safeParse(send).success).toBe(true);
-  expect(appSendRequestV1Schema.safeParse({...send,text:'x'.repeat(4001)}).success).toBe(false);
+  expect(appSendRequestV1Schema.safeParse({...send,text:'x'.repeat(4001)}).success).toBe(true);
+  expect(appSendRequestV1Schema.safeParse({...send,text:'x'.repeat(65_537)}).success).toBe(false);
   expect(appSendRequestV1Schema.safeParse({...send,owner:'foreign'}).success).toBe(false);
   expect(appCoreRoutesV1.some(route=>route.path==='/app/v1/chat/main/messages/{client_message_id}')).toBe(true);
   expect(appMessageReceiptV1Schema.parse({accepted:true,message_id:'app-123',state:'interrupted',closed_reason:'interrupted',effects_unconfirmed:true}).effects_unconfirmed).toBe(true);
