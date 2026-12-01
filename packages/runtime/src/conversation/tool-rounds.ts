@@ -20,7 +20,9 @@ const READ_CHUNK = 100;
 // What one call and its result add as two provider blocks, beside their text.
 const ROUND_FRAMING_TOKENS = 16;
 
-export type RoundInput = Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'>;
+// liveOnly: a tool whose output is the turn's alone (turn_only_output: health logs, medicines, health reads) keeps its query
+// only, as a health read does, and is read again live.
+export type RoundInput = Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'> & Readonly<{ liveOnly?: boolean }>;
 export type StoredRound = Readonly<{
   entry_id: string; seq: number; call_id: string; tool: string; args_json: string; ok: boolean; taint: 'external' | null;
   // The result as the model read it, which the tool loop has already bounded; null for a health read and for a result that
@@ -31,14 +33,11 @@ export type StoredRound = Readonly<{
 }>;
 
 type Sql = Pick<SqlStorage, 'exec'>;
-const ready = new WeakSet<Sql>();
+// Created on every use, never remembered: an owner erase drops every table under the same storage handle.
 const table = (sql: Sql): Sql => {
-  if (!ready.has(sql)) {
-    sql.exec(`CREATE TABLE IF NOT EXISTS turn_tool_rounds (entry_id TEXT NOT NULL, chat_id TEXT NOT NULL, thread TEXT, seq INTEGER NOT NULL,
-      call_id TEXT NOT NULL, tool TEXT NOT NULL, args_json TEXT NOT NULL, ok INTEGER NOT NULL, taint TEXT, output TEXT, output_chars INTEGER NOT NULL,
-      repeatable INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (entry_id, seq))`);
-    ready.add(sql);
-  }
+  sql.exec(`CREATE TABLE IF NOT EXISTS turn_tool_rounds (entry_id TEXT NOT NULL, chat_id TEXT NOT NULL, thread TEXT, seq INTEGER NOT NULL,
+    call_id TEXT NOT NULL, tool TEXT NOT NULL, args_json TEXT NOT NULL, ok INTEGER NOT NULL, taint TEXT, output TEXT, output_chars INTEGER NOT NULL,
+    repeatable INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (entry_id, seq))`);
   return sql;
 };
 
@@ -124,7 +123,8 @@ const proposalText = (round: StoredRound, desk: DeskStates | undefined): string 
 
 const pointer = (round: StoredRound, ids: readonly string[]) => {
   const named = ids.length ? ` ids: ${ids.join(', ')};` : '';
-  if (ids.some((id) => id.startsWith('stored_output=to-'))) return `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} read the stored copy with read_tool_output]`;
+  // Only a copy kept in R2 (tool-output-spill.ts, a random id) outlives its turn; a turn's own store does not.
+  if (ids.some((id) => /^stored_output=to-[0-9a-f-]{36}$/.test(id))) return `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} read the stored copy with read_tool_output]`;
   if (round.output === null) return `[${round.tool}(${round.args_json}) is read live, not kept;${named} run it again to read it]`;
   return round.repeatable
     ? `[${round.tool}(${round.args_json}) returned ${round.output_chars} characters;${named} run it again to read it]`
@@ -136,7 +136,7 @@ export const toolRoundsStore = (sql: Sql) => ({
     rounds.forEach((round, seq) => {
       const tool = toolOfCall(round.call);
       table(sql).exec(`INSERT OR IGNORE INTO turn_tool_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, entryId, chatId, thread, seq, round.call.call_id, tool,
-        keptArguments(round), isOk(round.output) ? 1 : 0, round.source_taint ?? null, kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
+        keptArguments(round), isOk(round.output) ? 1 : 0, round.source_taint ?? null, round.liveOnly ? null : kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
     });
   },
   read(entryIds: readonly string[]): Map<string, StoredRound[]> {

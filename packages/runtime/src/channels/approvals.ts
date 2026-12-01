@@ -499,6 +499,11 @@ const summaryOf = (entry: LedgerRow) => {
   catch { return CARDS[entry.kind]!.title; }
 };
 // A card's one line as the desk's own ledger shows it, for search_history.
+// An approval's kind and its desk status now, for a carried tool round that proposed it (conversation/tool-rounds.ts).
+export const ledgerState = (sql: Pick<SqlStorage, 'exec'>, id: string): Readonly<{ kind: string; state: string }> | null => {
+  const entry = sql.exec<Pick<LedgerRow, 'kind' | 'status'>>('SELECT kind, status FROM ledger WHERE id = ?', id).toArray()[0];
+  return entry ? { kind: entry.kind, state: entry.status } : null;
+};
 export const ledgerSummary = (sql: Pick<SqlStorage, 'exec'>, id: string): string | null => {
   const entry = sql.exec<LedgerRow>('SELECT * FROM ledger WHERE id = ?', id).toArray()[0];
   return entry ? summaryOf(entry) : null;
