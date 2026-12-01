@@ -397,7 +397,7 @@ export const createOwnerResponder = (
     // a turn that read someone else's words, from the start or in a round before the floor, keeps its retry tainted.
     const tainted = readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external';
     return floor.promise({ traceId: turn.traceId, conversationRef: turn.conversationRef, surface: turn.surface, text: renderForModel(turn.parts).text,
-      taint: tainted ? 'external' : null,
+      taint: tainted ? 'external' : null, ...(maliciousFlag ? { flagged: true as const } : {}),
       ...(turn.messageRef ? { messageRef: turn.messageRef.id } : {}), receivedAt: ownerTurnStartedAt });
   };
   // Memory checks a span against the text the model read, so it gets that text and the spans the owner did not write.
@@ -1012,8 +1012,8 @@ export const createOwnerResponder = (
   let turnOwnWordsOnly = false;
   // Whether the conversation the model reads before this owner message may carry someone else's words (chainCarriesOutside).
   let turnCarriedOutside = false;
-  // Whether the model flagged stranger content in this run as malicious (flag_stranger_content); a delegated child shares it.
-  let maliciousFlag = false;
+  // Whether the model flagged stranger content in this run as malicious (flag_stranger_content); a delegated child shares it, and a retry of a flagged turn starts with it (flagCarried).
+  let maliciousFlag = false, flagCarried = false;
   // Whether this turn starts out having read text someone else wrote: a job over outside data, a reply to another person's
   // message, or a quote or forward in the owner's own message (their own voice note is not). It sets the mark only.
   const readOthersWords = (): boolean => backgroundSourceTaint !== null || (turnReplyContext !== '' && !turnReplyOwnAuthored)
@@ -1105,7 +1105,7 @@ export const createOwnerResponder = (
     ownerTurnActive = fromOwner;
     turnSanitise = { forgets: '', memo: new TurnSanitiseMemo() };
     replyBaseTokens = undefined;
-    turnToolEvents = []; turnFiles = []; turnAnswer = {}; maliciousFlag = false;
+    turnToolEvents = []; turnFiles = []; turnAnswer = {}; maliciousFlag = flagCarried;
     usedClaims.clear();
     control.begin(fromOwner);
     try {
@@ -1388,11 +1388,11 @@ export const createOwnerResponder = (
         if (lateOwner) {
           activeOwnerTurn = { traceId: id, conversationRef: lateOwner.conversationRef, surface: lateOwner.surface, text: lateOwner.text,
             parts: lateOwner.text ? [{ authorship: 'owner', text: lateOwner.text }] : [], messageRef: { id: lateOwner.messageRef, conversationRef: lateOwner.conversationRef }, memoryWrites: true };
-          ownerTurnStartedAt = lateOwner.receivedAt;
+          ownerTurnStartedAt = lateOwner.receivedAt; flagCarried = lateOwner.flagged === true;
         }
         return await converse(id, conversationRef, said, time, false, surface, jobTools);
       } finally {
-        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; maliciousFlag = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; leanRun = false; waldoFirstRun = false; changesHeld = false; leanRecentBytes = 0; }
+        if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; maliciousFlag = false; flagCarried = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; leanRun = false; waldoFirstRun = false; changesHeld = false; leanRecentBytes = 0; }
     },
     async consolidate(trace, day, sides, policy) {
       const asOwner = await asOwnerJob(trace, job => job.consolidate(trace, day, sides, policy));
