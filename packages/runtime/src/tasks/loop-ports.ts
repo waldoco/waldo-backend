@@ -25,7 +25,8 @@ export type InboxPort = Readonly<{
 export type ToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction' }>;
 export type ToldTodayPort = Readonly<{ today(zone: string, now: number): Promise<readonly ToldEntry[]> }>;
 
-export type OutboxSend = Readonly<{ words: string; idempotencyKey: string; runId: string }>;
+// deliverAt: the epoch ms the message may first go out (the end of the owner's quiet hours); absent, now.
+export type OutboxSend = Readonly<{ words: string; idempotencyKey: string; runId: string; deliverAt?: number }>;
 export type OutboxPort = Readonly<{ speak(send: OutboxSend): Promise<Readonly<{ queued: boolean }>> }>;
 // What a loop run says is queued under `loop:<job id>`: Waldo-first, model-written from mail, calendar and memory, so it is
 // sent and copied as unasked and an owner's forget reaches it while it waits.
