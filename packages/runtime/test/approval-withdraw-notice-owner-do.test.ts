@@ -3,9 +3,13 @@
 // on their main chat through the final outbox. The approvals list is outside text when it shows a card Waldo raised while
 // working with outside text: it reaches the model labelled, and the rest of the turn is tainted. Every value is synthetic.
 import { env, runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
 import { OUTSIDE_REASON } from '../src/channels/approvals';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 const MODEL_REASON = 'You will tell them yourself.';
 const proof = vi.hoisted(() => ({ sent: [] as { chat_id: number; text: string }[], approvalId: '', script: [] as (() => unknown)[], listOutputs: [] as string[] }));

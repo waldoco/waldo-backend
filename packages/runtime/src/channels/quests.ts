@@ -201,19 +201,10 @@ const questLine = (book: QuestBook, quest: AppQuestV1, due = false): string => `
 ].join('; ')})`;
 
 // Every owner turn reads the open quests beside the standing orders, so set_quest can change one by id.
-// With a cap, quests are shown whole while they fit within capChars and the rest by id and title only, so set_quest can
-// still name each one.
-export const questsPrompt = (book: QuestBook, capChars?: number): string => {
+export const questsPrompt = (book: QuestBook): string => {
   const quests = book.open();
   if (!quests.length) return '';
-  let used = 0;
-  const lines = quests.map((quest) => {
-    const whole = questLine(book, quest);
-    if (capChars === undefined || used + whole.length <= capChars) { used += whole.length + 1; return whole; }
-    used = capChars;
-    return `- [${quest.id}] ${quest.title} (${quest.state})`;
-  });
-  return ["Quests the owner chose to work toward with you, in their words (change one with set_quest by its id; start one only when they ask):", ...lines].join('\n');
+  return ["Quests the owner chose to work toward with you, in their words (change one with set_quest by its id; start one only when they ask):", ...quests.map((quest) => questLine(book, quest))].join('\n');
 };
 
 const QUEST_CARD: Readonly<Partial<Record<CardId, string>>> = {
@@ -242,7 +233,7 @@ export const questCardContext = (card: CardId, book: QuestBook, verdicts: Readon
   ])].join('\n');
 };
 
-const DESCRIPTION = "Start or change one of the owner's quests: a goal they chose to work toward with you (a marathon block, steadier sleep, coming back after illness, a weight target), with a plan, where they start against their own usual, a check-in pace and a state. Only when they ask: agree the plan and pace with them first. On a change, a field left out stays and null clears it. state completed when they finish or drop it, ambient to keep it in mind without check-ins. Write their own words; never copy a reading from a wearable or health app into a quest.";
+const DESCRIPTION = "Start or change one of the owner's quests: a goal they chose to work toward with you (a marathon block, steadier sleep, coming back after illness, a weight target), with a plan, where they start against their own usual, a check-in pace and a state. Only when they ask: agree the plan and pace with them first. On a change, a field left out stays and null clears it. state completed when they finish or drop it, ambient to keep it in mind without check-ins. Write their own words; a wearable value may go in, dated.";
 
 // The readings in the owner's own words this turn and in their recent messages, forwarded parts left out. A reading in a
 // quest or an experiment is kept only when its numbers are among these, so one read from a wearable or outside content never lands.
@@ -273,7 +264,7 @@ export const questHandler = (book: QuestBook): ToolHandler<SetQuestArgs, SetQues
   },
 });
 
-const SET_EXPERIMENT = "Start one change the owner wants to try inside one of their quests (a caffeine cutoff, morning light, an earlier training slot) for a set number of days, or record its verdict. Start one only when they ask, one at a time per quest. Record kept or dropped only once the owner has said which, with the reason against their own usual; stopped ends it early without a verdict. Write their own words; never a reading from a wearable or health app.";
+const SET_EXPERIMENT = "Start one change the owner wants to try inside one of their quests (a caffeine cutoff, morning light, an earlier training slot) for a set number of days, or record its verdict. Start one only when they ask, one at a time per quest. Record kept or dropped only once the owner has said which, with the reason against their own usual; stopped ends it early without a verdict. Write their own words; a wearable value may go in, dated.";
 const REVIEW_EXPERIMENT = "Compare an experiment's days so far with the same number of days before it: how many days the owner's Recovery and Form sat in each zone. Use it when they ask how an experiment is going or before you suggest a verdict. Speak of it in zone words and say how sure the comparison can be; never invent a reading or a score.";
 const ownerTriggers = (tool: string) => triggerTypeSchema.options.filter(trigger => (TOOL_PERMISSIONS[trigger] as readonly string[]).includes(tool));
 

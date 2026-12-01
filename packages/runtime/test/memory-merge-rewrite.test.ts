@@ -106,7 +106,7 @@ describe('merge and rewrite', () => {
       expect(store.allClaims()).toEqual([]);
     });
   });
-  it('refuses a health note, a reading, a missing or already replaced note, a forgotten wording, a copy of a live note, and a merge of one', async () => {
+  it('refuses the owner\'s note, a missing or already replaced note, a forgotten wording, a copy of a live note, and a merge of one', async () => {
     await withStore('refused', (store) => {
       const a = owned(store, 'I run on Tuesdays', 'app-1'), b = owned(store, 'Tuesday is my run day', 'app-2'), c = owned(store, 'I lift on Fridays', 'app-3');
       store.add({ kind: 'health', text: 'Knee physio every morning', source: 'stated', evidence: '"knee physio every morning"', origin: 'owner', source_ref: 'owner, app-4' }, AT);
@@ -116,7 +116,7 @@ describe('merge and rewrite', () => {
       store.settle([gone]);
       const before = live(store);
       const detail = nightly(withOutsideNotes(store), {
-        merge: [{ ids: [a, knee], kind: 'routine', text: 'Runs and does physio' }, { ids: [a, b], kind: 'routine', text: 'Resting heart rate 48 bpm on run days' }, { ids: [a, 999_999], kind: 'routine', text: 'Runs' },
+        merge: [{ ids: [a, knee], kind: 'routine', text: 'Runs and does physio' }, { ids: [a, 999_999], kind: 'routine', text: 'Runs' },
           { ids: [a, b], kind: 'routine', text: 'I lift on Fridays' }, { ids: [a], kind: 'routine', text: 'Runs weekly' }, { ids: [a, b], kind: 'nonsense', text: 'Runs weekly' }, { ids: [a, b], kind: 'fact', text: 'I swim on Sundays' }],
         rewrite: [{ id: knee, kind: 'health', text: 'Does knee physio daily' }, { id: c, kind: 'fact', text: '   ' }],
       });

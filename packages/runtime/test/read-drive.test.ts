@@ -6,6 +6,7 @@ import {inMemoryToolOutputStore} from '../src/conversation/tool-output-store';
 import { readDriveArgsSchema } from '@waldo/contracts';
 import { readDriveHandler } from '../src/tools/live/drive';
 import { GoogleError, GOOGLE_METHODS, type GoogleClient } from '../src/connectors/google';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const file = { id: 'f'.repeat(12), name: 'Plan', mimeType: 'application/pdf', modifiedTime: '2026-10-01T00:00:00Z', webViewLink: 'https://drive.google.com/x', size: '1024' };
 const make = (client: Partial<GoogleClient> | null, enabled = true) => readDriveHandler({ client: async () => client as GoogleClient | null }, enabled);
@@ -86,7 +87,7 @@ it('dense email text stays inline, readable, and reports visible byte count',asy
  const content={file:{...file,mimeType:'text/plain'},text,version:'17',contentMimeType:'text/plain' as const,truncated:false,returnedBytes:new TextEncoder().encode(text).byteLength,observedAt:'2026-10-03T10:00:00Z'};
  const h=readDriveHandler({client:async()=>({account,driveReadFileContent:async()=>content}) as unknown as GoogleClient},true,true);
  const offload=inMemoryToolOutputStore();const put=vi.spyOn(offload,'put');
- const result=await dispatchTool({id:'dense-email',name:'read_drive',args:{action:'content',file_id:file.id,connection_id:'selected',expected_modified_time:file.modifiedTime}},{authenticatedUserId:'owner',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[h],offload});
+ const result=await dispatchTool({id:'dense-email',name:'read_drive',args:{action:'content',file_id:file.id,connection_id:'selected',expected_modified_time:file.modifiedTime}},{authenticatedUserId:'owner',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise,runTools:OWNER_CHAT_RUN},{handlers:[h],offload});
  expect(result.ok).toBe(true);expect(put).not.toHaveBeenCalled();expect(JSON.stringify(result).length).toBeLessThan(15_000);
  if(result.ok){const data=result.data as {text:string;returnedBytes:number;truncated:boolean};expect(data.text).toContain('a@b.co');expect(data.returnedBytes).toBe(new TextEncoder().encode(data.text).byteLength);expect(data.truncated).toBe(false);}
 });

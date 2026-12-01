@@ -22,8 +22,6 @@ export type GateDecisionInput = {
   now: number;
   /** @deprecated read by nothing; see subKindState. */
   timezone?: string;
-  /** @deprecated every admission is the one-loop admission now. */
-  oneLoop?: boolean;
 };
 
 // The one admission left. The model judges whether and when Waldo speaks, so no per-class daily cap, cooldown or counted push

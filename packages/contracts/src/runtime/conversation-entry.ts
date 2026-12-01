@@ -53,7 +53,11 @@ export type ConversationEntry = Readonly<{
   // Charts the reply drew (show_chart), in order: the app.v1 chart_series shape without its type and fallback, which the app
   // projection sets from alt_text. A forget that touches any text in one removes that chart.
   charts?: readonly ConversationChart[];
+  // Files the turn produced for the owner (today an exported PDF), from typed tool output, never from the reply's words.
+  files?: readonly ConversationFile[];
 }>;
+
+export type ConversationFile = Readonly<{ ref: string; name: string; mime: string; bytes: number; sha256: string }>;
 
 export type ConversationPointsChart = Readonly<{
   title: string; unit: string; alt_text: string;
@@ -213,6 +217,7 @@ export const redactConversationEntry = (entry: ConversationEntry, redact: (value
   ...(entry.quickReplies ? { quickReplies: entry.quickReplies.map(redact) } : {}),
   // A chart any of whose words a forget touches goes whole: its points without their words would still say what was forgotten.
   ...(entry.charts ? { charts: entry.charts.filter(chart => conversationChartTexts(chart).every(text => redact(text) === text)) } : {}),
+  ...(entry.files ? { files: entry.files.map(file => ({ ...file, name: redact(file.name) })) } : {}),
 });
 
 export class ConversationTree {

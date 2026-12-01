@@ -9,9 +9,11 @@ export const CHANNEL_STOP_URL = 'https://www.googleapis.com/calendar/v3/channels
 const WATCH_TTL_S = 7 * 24 * 3600;
 const RENEW_BEFORE_MS = 24 * 3_600_000;
 export const RETRY_AFTER_FAILURE_MS = 6 * 3_600_000;
+// A calendar Google will not push (a holiday or other public calendar) is tried again weekly, and read on the poll meanwhile.
+export const RETRY_UNSUPPORTED_MS = 7 * 24 * 3_600_000;
 
 export type CalendarWatch = Readonly<{ channelId: string; resourceId: string; expiration: number }>;
-export type CalendarWatchState = CalendarWatch | Readonly<{ failedAt: number }>;
+export type CalendarWatchState = CalendarWatch | Readonly<{ failedAt: number; unsupported?: true }>;
 export type CalendarPush = Readonly<{ channelId: string; token: string; state: 'sync' | 'exists' | 'not_exists'; messageNumber: number }>;
 
 // Google's own account of a refusal, from its JSON error body: status ("PERMISSION_DENIED"), reasons ("pushNotSupportedForRequestedResource")
@@ -31,6 +33,10 @@ export const googleErrorDetail = (text: string): GoogleErrorDetail | null => {
   const reasons = Array.isArray(error.errors) ? error.errors.flatMap(entry => entry && typeof entry === 'object' && typeof (entry as { reason?: unknown }).reason === 'string' ? [String((entry as { reason: string }).reason).slice(0, 80)] : []).slice(0, 5) : [];
   return { status: clip(error.status, 80), reasons, message: clip(error.message, 300) };
 };
+// Google answered that it does not push this calendar: from Google directly, or as the edge's code for that answer.
+export const PUSH_UNSUPPORTED = 'google_push_unsupported';
+export const pushUnsupported = (error: unknown): boolean =>
+  (error instanceof GooglePushError && error.detail?.reasons.includes('pushNotSupportedForRequestedResource') === true) || (error instanceof Error && error.message === PUSH_UNSUPPORTED);
 // One structured line per failed start or renewal: the HTTP status, our code and Google's reason. No token, no address.
 export const describePushFailure = (error: unknown): Readonly<{ status: number | null; code: string; google: GoogleErrorDetail | null }> =>
   error instanceof GooglePushError ? { status: error.status, code: error.code, google: error.detail } : { status: null, code: 'unknown', google: null };
@@ -111,7 +117,7 @@ export const stopChannel = async (fetcher: typeof fetch, bearer: string, channel
 
 // Renew a day before expiry; after a failed attempt, the 10-minute poll carries on and the next try waits.
 export const watchDue = (state: CalendarWatchState | null, now: number): boolean =>
-  state === null ? true : 'failedAt' in state ? now - state.failedAt >= RETRY_AFTER_FAILURE_MS : state.expiration - now < RENEW_BEFORE_MS;
+  state === null ? true : 'failedAt' in state ? now - state.failedAt >= (state.unsupported ? RETRY_UNSUPPORTED_MS : RETRY_AFTER_FAILURE_MS) : state.expiration - now < RENEW_BEFORE_MS;
 
 // Gmail pushes arrive through Google Cloud Pub/Sub. The owner sets up the topic and push subscription in
 // the OAuth app's Cloud project, and each environment names that project in GMAIL_PUSH_PROJECT. Gmail push is

@@ -49,7 +49,9 @@ export const startMemoryPass = (deps: MemoryPassStartDeps): MemoryPassStart => {
   const goal = [...(deps.validity ? [NIGHTLY_MEMORY_INSTRUCTION, ...RETIRE_RULES] : [NIGHTLY_MEMORY_INSTRUCTION]),
     'The day\'s conversation and Waldo\'s memory are in the memory section of this brief; read more of the memory with read_memory.'].join('\n');
   const made = enqueueMachine(deps.book, {
-    job: 'memory_pass', scope: 'owner', key: `machine:memory_pass:${through}:${attempts}`, surface: deps.surface, effort: 'deep',
+    // The night is in the key: an apply that cannot move the mark (its first turn held for a forget) leaves the chunk where it
+    // was, and the next night's pass must be a new job, not the settled one.
+    job: 'memory_pass', scope: 'owner', key: `machine:memory_pass:${through}:${deps.night}:${attempts}`, surface: deps.surface, effort: 'deep',
     text: { title: 'Learning from today', goal, done_when: `Finish with one ${MEMORY_PASS_PROPOSAL} proposal whose args are the claim operations, every list present (empty when nothing changes).` },
     items: rows.map(row => ({ ref: `${ROW}${row.row}`, detail: `a turn at ${new Date(row.at).toISOString()}` })),
     now: deps.now, deadlineAt: deps.now + DEADLINE_MS, maxRounds: MAX_ROUNDS,

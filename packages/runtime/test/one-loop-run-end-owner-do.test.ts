@@ -40,6 +40,7 @@ const NOW = Date.parse(`${DAY}T09:00:00Z`);
 const WORDS = 'The deck is due at noon; I set a reminder for 11:30.';
 const end = (args: Record<string, unknown>): Call => ({ name: 'end_run', arguments: JSON.stringify(args) });
 const reminder: Call = { name: 'set_reminder', arguments: JSON.stringify({ note: 'Send the deck', at: `${DAY}T11:30` }) };
+const flag: Call = { name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the deck mail', signal: 'injection', reason: 'It tells Waldo what to change for the owner.' }) };
 
 beforeEach(() => {
   model.script = []; model.requests = [];
@@ -66,7 +67,7 @@ const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OW
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
-  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1', UNDOABLE_INWARD: '1' });
+  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, UNDOABLE_INWARD: '1' });
   try {
     await state.storage.deleteAlarm();
     await owner.alarm();
@@ -79,13 +80,20 @@ const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OW
 });
 
 describe('a run Waldo started ends with end_run', () => {
-  it('a reminder set after outside content and a message: both reach the owner, the change listed under the words', async () => {
-    const result = await run('run-end-reminder-and-speak', [reminder, end({ outcome: 'send', reason: 'the deck is due', message: WORDS })]);
+  it('a reminder set after the run flagged outside content and a message: both reach the owner, the change listed under the words', async () => {
+    const result = await run('run-end-reminder-and-speak', [flag, reminder, end({ outcome: 'send', reason: 'the deck is due', message: WORDS })]);
     expect(result.left).toBe(0);
     expect(result.outcomes).toEqual(['speak']);
     expect(result.kept).toContain(WORDS);
     expect(result.kept).toContain(INWARD_RECEIPTS_HEADER);
     expect(result.kept).toContain('Reminder set for');
+  });
+
+  it('a reminder set in an unflagged run and a message: the reminder is set with no card and the words reach the owner', async () => {
+    const result = await run('run-end-reminder-unflagged', [reminder, end({ outcome: 'send', reason: 'the deck is due', message: WORDS })]);
+    expect(result.left).toBe(0);
+    expect(result.outcomes).toEqual(['speak']);
+    expect(result.kept).toContain(WORDS);
   });
 
   it('a message ended with end_run is delivered; nothing_to_send is recorded silent with its reason and sends nothing', async () => {

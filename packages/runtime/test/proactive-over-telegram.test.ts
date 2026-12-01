@@ -1,4 +1,4 @@
-// Waldo's own sends (PROACTIVE_OVER_TELEGRAM) go where the owner chose, among the surfaces they are bound on, even while
+// Waldo's own sends go where the owner chose, among the surfaces they are bound on, even while
 // Telegram is still linked: Telegram gets them only when no other surface is bound. The deploy here runs a Telegram bot,
 // whose sends are recorded. The model is scripted, the directory answers from fixtures, and WhatsApp's Graph API is the wire.
 import { env } from 'cloudflare:workers';
@@ -97,7 +97,7 @@ const eventOutcome = (state: DurableObjectState) => ({
 });
 
 const TELEGRAM = { TELEGRAM_BOT_TOKEN: '7:synthetic-fixture' };
-const ON = { OWNER_SURFACE_DEFAULT: '1', PROACTIVE_OVER_TELEGRAM: '1', ...TELEGRAM }, OFF = { OWNER_SURFACE_DEFAULT: '1', ...TELEGRAM };
+const ON = { OWNER_SURFACE_DEFAULT: '1', ...TELEGRAM };
 const linked = (name: string, extra: Record<string, string | number | boolean> = {}) =>
   ({ telegram_subject: '7', app_subject: String(appSubjectFor(name)), timezone: 'UTC', timezone_confirmed: true, ...extra });
 const withWhatsApp = { whatsapp_subject: WA_SUBJECT, wa_last_inbound_ms: Date.now() - 60 * 60_000 };
@@ -236,15 +236,6 @@ describe('Waldo\'s own sends for an owner still linked on Telegram', { timeout: 
       await day(owner, state);
       expect(telegram.sends.filter(method => method === 'sendMessage').length).toBeGreaterThan(1);
       expect(world.texts).toEqual([]);
-    });
-  });
-
-  it('with the switch off, an event for an owner linked on Telegram still goes to Telegram, as before', async () => {
-    const name = 'choice-off-event';
-    await ownerOn(name, linked(name), OFF, async (owner, state) => {
-      expect((await event(owner, 'off-ev')).status).toBe(200);
-      expect(telegram.sends).toEqual(['sendMessage']);
-      expect(appRows(state)).not.toContain('Event - uptime: Deploy finished');
     });
   });
 });

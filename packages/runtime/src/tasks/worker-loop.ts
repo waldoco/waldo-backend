@@ -1,5 +1,5 @@
 import {
-  buildSessionState, LLM_TOOL_TURNS_MAX, MODEL_REASONING, taskResultSchema, toolParameters,
+  buildSessionState, LLM_TOOL_TURNS_MAX, MODEL_REASONING, PLANNING_EFFORT, taskResultSchema, toolParameters,
   type LLMTool, type LLMToolCall, type LLMToolTurn, type ModelName, type Provider, type TaskProfile, type TaskResult,
 } from '@waldo/contracts';
 import { DROPPED_STEPS_NOTE, leadingNote, NOTE_END, runToolLoop, type LoopExit, type LoopToolResult, type ToolLoopStep } from '../conversation/tool-loop';
@@ -13,6 +13,7 @@ import { numericHealthInJsonText, numericHealthInValue, sanitise } from '../scri
 import { TASK_LEASE_MS, type TaskBrief, type TaskTicket } from './jobs';
 import { FINISH_TASK, unreplayable } from './profiles';
 import { NUDGE_LINES, type NudgeCode } from './watchdog';
+import { TASK_STEP_RUN } from '../tools/run-authority';
 
 // One attempt of a task, as a worker runs it. The worker holds no handler, owner credential or memory, only the model
 // provider access its own calls need: the brain sends the tool definitions of the job's profile when the worker claims its
@@ -182,7 +183,7 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
   try {
     const text = await runToolLoop({
       handlers: [],
-      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
+      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
       maxSteps: rounds,
       budget: { remaining: rounds, deadline: claim.deadlineAt },
       // A resumed step whose effect cannot be told apart from a crash is never offered to run again.
@@ -245,8 +246,8 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
 
 // The production model step: the owner's route policy on the model the brief asked for, through the scribe, with a call
 // timeout per round. A route that runs out of providers is unavailability, not the task failing.
-// strong: every task runs on the chat model, as it does with WALDO_LIGHT_CHAT on, where the owner's turns start on the lighter
-// one, and with WALDO_STRONG_ROLES on, where a reader job's findings decide what the owner is told.
+// strong: every task runs on the chat model, as it does with WALDO_STRONG_ROLES on, where a reader job's findings decide
+// what the owner is told.
 export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter, strong = false): TaskModel => {
   const health = access.health ?? new InMemoryCircuitBreaker();
   const { chat, auxiliary } = ownerModels(access);
@@ -258,7 +259,9 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
       trigger: 'user_message',
       policy: ownerRoutePolicy(model, chat, access),
       renderRequest: ({ step }) => {
-        const { effort, outputTokens } = MODEL_REASONING[step.model] ?? {};
+        // A deep brief plans on the chat model; a call that falls over to another provider's model keeps that model's own effort.
+        const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
+        const effort = claim.brief.effort === 'deep' && step.model === chat ? PLANNING_EFFORT : modelEffort;
         return {
           cache_key: `waldo-task:${claim.ownerRef}:${claim.profile}`, system, messages: [{ role: 'user' as const, content }],
           max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,

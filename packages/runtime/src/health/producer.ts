@@ -32,6 +32,8 @@ export type ProducerDeps = Readonly<{
   // Told the owner's local today when its row moved to another zone word, against the same sources. It carries the day
   // only: no pillar, zone or score. A failure here never fails the write.
   onZoneChange?: (day: string) => Promise<void>;
+  // Told each day whose stored row this run wrote anew or changed (its compile time aside), live or backfilled. The day only.
+  onDayChanged?: (day: string) => void;
   // The stored row for one day (waldo.health_scores_read). Each zone holds through a steady move from it; without it every
   // zone is the score's own band.
   readScores?: (day: string) => Promise<unknown>;
@@ -547,6 +549,7 @@ export const storedFormOf = (answer: unknown, day: string): StoredForm | null =>
   return { score: form.score, confidence: typeof form.confidence === 'number' && Number.isFinite(form.confidence) ? form.confidence : null, activation,
     signals: Array.isArray(signals) ? signals.filter((signal): signal is string => typeof signal === 'string') : [], baselineState: typeof state === 'string' ? state : null, sourceConfidence: null };
 };
+const withoutCompileTime = (row: Record<string, unknown> | null): string => { const { compiled_at: _, ...rest } = row ?? {}; return JSON.stringify(rest); };
 const storedBefore = async (read: ProducerDeps['readScores'], day: string): Promise<Record<string, unknown> | null> => {
   try {
     const same = asRecord(asRecord(await read?.(day))?.scores);
@@ -685,6 +688,7 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
         const late = { ...scores, form: unavailable('intraday_inputs_unavailable'), weight: unavailable('calendar_demand_unavailable') };
         const row = { ...rowOf(day, late, { source: chosen.source, epoch: chosen.epoch, accepted: acceptable(chosen) }, series.readAt, at.timezone, [], false), backfilled: true };
         const outcome = writeOutcome(await deps.writeContext(JSON.stringify(row)));
+        if (outcome === 'written') deps.onDayChanged?.(day);
         // A consent or epoch the database refuses is refused for every later day too.
         if (outcome === 'refused') break;
       }
@@ -733,6 +737,7 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
       const answer = await deps.writeContext(JSON.stringify(row));
       const written = writeOutcome(answer);
       outcomes.push(written === 'failed' ? failed('context_write', answerCode(answer)) : written);
+      if (written === 'written' && deps.onDayChanged && withoutCompileTime(before) !== withoutCompileTime(await storedBefore(deps.readScores, targetDay))) deps.onDayChanged(targetDay);
       if (targetDay === today && written === 'written' && pillarMoved(answer) && !needMovedSince(stated, before)) await deps.onZoneChange?.(today).catch(() => console.error('health zone change notice failed'));
     }
     if (provisional && deps.readHistory && !needMoved) {

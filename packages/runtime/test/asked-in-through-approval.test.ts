@@ -22,8 +22,9 @@ const SUBJECT = '15550005555';
 const CANARIES = ['a1b2c3d4e5f60718', '1a2b3c4d5e6f7081', 'f0e1d2c3b4a59687'];
 const research = { profile: 'reader', title: 'Five new signups', goal: 'Find each signup on the web and in my mail.', context: 'Names from the alert.', done_when: 'A line on each.' };
 const result: TaskResult = { status: 'done', summary: 'All five found.', findings: [{ text: 'Asha Rao runs a studio.' }], proposals: [], left: [] };
+// The owner's turn read the signup alert and the model flagged stranger content in it, so start_task goes to the owner's card.
 const turnOn = (askedIn: ToolDispatcherContext['askedIn']): ToolDispatcherContext => ({
-  authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: 'external', ownerInitiated: true,
+  authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: 'external', flaggedMalicious: () => true, ownerInitiated: true,
   sanitise, hasApproval: () => true, turnId: 'turn-1', toolCallId: 'call-1', askedIn,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: T0 }),
 });

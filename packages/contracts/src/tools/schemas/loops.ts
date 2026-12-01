@@ -22,18 +22,20 @@ export const setProactivityArgsSchema = z.strictObject({
   volume: z.enum(['low', 'normal', 'high']).default('high').describe('Kept for older apps and ignored: Waldo judges how much to say. Omit it.'),
   followups: z.boolean().optional().describe('Source-grounded follow-ups from mail and calendar (deadlines, prep); on by default. Set false only when the owner asks to turn them off, true to turn them back on; omit to keep the current value.'),
   feature_news: z.boolean().optional().describe('Waldo telling the owner about its new capabilities; on by default. Set only when they ask; omit to keep.'),
-  interruptions_per_day: z.int().min(0).max(12).optional().describe('How many times a day Waldo may reach out unasked beyond the day cards (an update, a clash, something it noticed). 0 means none at all, urgent ones included. Set only when the owner names a number or asks for more or fewer; omit to keep the current value.'),
 });
 export type SetProactivityArgs = z.infer<typeof setProactivityArgsSchema>;
 
 // Owner-set schedule preferences: every out-of-the-box scheduled behavior can be turned off, back on, or reset.
+// event_briefs and heartbeat are retired and do nothing; the app's controls still carry them, so they stay stored kinds, but the
+// tool takes only the live ones.
 export const SCHEDULE_KINDS = ['daily_brief', 'followups', 'event_briefs', 'nightly', 'heartbeat', 'health_proposals'] as const;
+export const LIVE_SCHEDULE_KINDS = ['daily_brief', 'followups', 'nightly', 'health_proposals'] as const satisfies readonly (typeof SCHEDULE_KINDS)[number][];
 // How the owner wants health proposals: auto and live suggest from the first zone change, shadow only watches and never
 // shows a card.
 export const HEALTH_PROPOSAL_MODES = ['auto', 'live', 'shadow'] as const;
 export const setSchedulePreferenceArgsSchema = z.strictObject({
   action: z.enum(['off', 'on', 'reset', 'time', 'timezone']).describe("off: stop that behavior. on: turn it back on. reset: restore every scheduled behavior to its out-of-the-box default (kind is ignored). time: set when the Brief or the Close comes every day (card and time). timezone: save the owner's time zone once they say where they are."),
-  kind: z.enum(SCHEDULE_KINDS).optional().describe('daily_brief: the day cards. followups: mail and calendar follow-ups. event_briefs: retired, has no effect. nightly: overnight memory consolidation. heartbeat: retired, has no effect. health_proposals: proposing one plan change when a health zone change meets a coming decision. Required for on and off.'),
+  kind: z.enum(LIVE_SCHEDULE_KINDS).optional().describe('daily_brief: the day cards. followups: mail and calendar follow-ups. nightly: overnight memory consolidation. health_proposals: proposing one plan change when a health zone change meets a coming decision. Required for on and off.'),
   mode: z.enum(HEALTH_PROPOSAL_MODES).optional().describe('Only for kind health_proposals with action on. auto (the default): suggest from the first zone change. live: the same, chosen by the owner. shadow: only watch, never show a card.'),
   card: z.enum(['brief', 'close']).optional().describe('Only for action time: brief is The Brief in the morning, close is The Close in the evening.'),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("Only for action time: 24-hour HH:MM in the owner's zone, such as 07:10 or 21:30."),

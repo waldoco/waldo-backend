@@ -1,3 +1,10 @@
+import { deriveContextBudgetChars, SANITISE_DESTINATION_POLICIES, type ModelName } from '@waldo/contracts';
+
+// What a job's prompt may hold on a model: half its context budget, so a job reads in seconds. A job builder pages its data
+// under this, so the guard below never has to cut it.
+export const jobPromptChars = (model: ModelName): number =>
+  Math.floor(deriveContextBudgetChars(model, SANITISE_DESTINATION_POLICIES.internal_context.max_chars) / 2);
+
 const wireSize = (content: string) => JSON.stringify([{ role: 'user', content }]).length;
 
 const omission = (lines: number) => `[${lines} lines omitted from the middle to fit the model's context; look them up if needed]`;

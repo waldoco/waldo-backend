@@ -51,6 +51,8 @@ beforeEach(() => {
     if (fn === 'assert_channel_presence') return Response.json(!wire.unlinked);
     if (fn === 'presence_hint') return Response.json(!wire.unlinked && String(init?.body).includes('"p_provider":"whatsapp"') ? '1111' : null);
     if (fn === 'unlink_presence') { wire.unlinked = true; return Response.json(true); }
+    // Every alarm reports one signed heartbeat to the directory for the Cron sweeper; it is not provider traffic.
+    if (fn === 'owner_heartbeat') return Response.json(null);
     if (fn === 'health_context_read') return Response.json(null);
     if (fn === 'health_night_read') return Response.json({ night: null });
     if (url === 'https://graph.facebook.com/v26.0/fictional-phone-id/messages') {

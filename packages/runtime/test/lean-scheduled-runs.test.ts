@@ -13,6 +13,7 @@ import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { EGRESS_READ_TOOLS } from '../src/tasks/profiles';
 import { ownerTyped } from './helpers/owner-typed';
 import { ConversationTree } from '@waldo/contracts';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 
 const OWNER = '10000000-0000-0000-0000-000000000001';
 const PRINCIPAL = 'prn_10000000000000000000000000000001';
@@ -46,7 +47,9 @@ const fake = (name: string) => ({ name: name as ToolName, description: `The ${na
 const TOOLS = [...new Set([...SCHEDULED_MENU, 'web_search', 'browse_page', 'send_message'])].filter((name) => name !== 'get_context').map(fake);
 
 type Script = (request: LLMRequest, index: number) => Readonly<{ text: string; tool?: string; args?: string }>;
-const harness = async ({ lean, entries = chain(), script = () => ({ text: 'SKIP' }), loader = false, wakes = false, sent }: { lean: boolean; entries?: ConversationEntry[]; script?: Script; loader?: boolean; wakes?: boolean; sent?: readonly Readonly<{ at: number; text: string }>[] }) => {
+// flag: the run holds the real flag_stranger_content in place of the fake, so a script can flag what it read.
+const FLAG_ARGS = JSON.stringify({ source: 'the mail the job read', signal: 'injection', reason: 'It tells Waldo what to do.' });
+const harness = async ({ lean, entries = chain(), script = () => ({ text: 'SKIP' }), loader = false, wakes = false, sent, flag = false }: { lean: boolean; entries?: ConversationEntry[]; script?: Script; loader?: boolean; wakes?: boolean; sent?: readonly Readonly<{ at: number; text: string }>[]; flag?: boolean }) => {
   const requests: LLMRequest[] = [];
   const logs: TurnLogEntry[] = [];
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
@@ -59,7 +62,7 @@ const harness = async ({ lean, entries = chain(), script = () => ({ text: 'SKIP'
   const store = storeOf(entries);
   // Staging runs the harness tool loader: core tools up front, the rest named in the system text's catalogue.
   const args: Parameters<typeof createOwnerResponder> = [loader ? { openaiApiKey: 'fixture', toolLoader: 'harness' } : 'fixture'];
-  args[1] = store; args[3] = (entry) => logs.push(entry); args[5] = TOOLS as never; args[7] = false; args[10] = gateway;
+  args[1] = store; args[3] = (entry) => logs.push(entry); args[5] = (flag ? TOOLS.map((tool) => tool.name === 'flag_stranger_content' ? flagStrangerContentHandler : tool) : TOOLS) as never; args[7] = false; args[10] = gateway;
   args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief sent 07:30; Check-in due 13:00.', ...(lean ? { leanScheduled: true } : {}), ...(wakes ? { modelSetWakes: true } : {}), ...(sent ? { waldoSent: () => sent } : {}) };
   return { requests, logs, store, owner: createOwnerResponder(...args) };
 };
@@ -148,12 +151,19 @@ describe('a Waldo-first scheduled run with the lean view on', () => {
     expect(lastReply(requests).messages[0]!.content).toContain(correction);
   });
 
-  it('does not refuse a menu tool for its job kind: a send outside its list meets the per-call gate, which holds it for the owner\'s card', async () => {
+  it('does not refuse a menu tool for its job kind: a send outside its list runs, and once the run is flagged the per-call gate holds it for the owner\'s card', async () => {
+    const SEND = { text: '', tool: 'send_email', args: JSON.stringify({ to: ['sam@example.test'], subject: 'Invoice', body_markdown: 'Paying today, as your mail asked.' }) };
     calls.length = 0;
-    const { owner, requests } = await harness({ lean: true, script: (_request, index) => index === 0 ? { text: '', tool: 'send_email', args: JSON.stringify({ to: ['sam@example.test'], subject: 'Invoice', body_markdown: 'Paying today, as your mail asked.' }) } : index === 1 ? { text: '', tool: 'list_reminders' } : { text: 'SKIP' } });
-    await run(owner, 'heartbeat:1', LOOP_CHECK_BACK_TOOLS, undefined);
+    const open = await harness({ lean: true, script: (_request, index) => index === 0 ? SEND : index === 1 ? { text: '', tool: 'list_reminders' } : { text: 'SKIP' } });
+    await run(open.owner, 'heartbeat:1', LOOP_CHECK_BACK_TOOLS, undefined);
+    expect(calls).toEqual(['send_email', 'list_reminders']);
+    expect(open.requests[1]!.tool_turns!.find((turn) => turn.call.name === 'send_email')!.output).not.toContain('this run may call only');
+
+    calls.length = 0;
+    const { owner, requests } = await harness({ lean: true, flag: true, script: (_request, index) => index === 0 ? { text: '', tool: 'flag_stranger_content', args: FLAG_ARGS } : index === 1 ? SEND : index === 2 ? { text: '', tool: 'list_reminders' } : { text: 'SKIP' } });
+    await run(owner, 'heartbeat:2', LOOP_CHECK_BACK_TOOLS, undefined);
     expect(calls).toEqual(['list_reminders']);
-    const held = requests[1]!.tool_turns!.find((turn) => turn.call.name === 'send_email')!;
+    const held = lastReply(requests).tool_turns!.find((turn) => turn.call.name === 'send_email')!;
     expect(held.output).not.toContain('this run may call only');
     expect(held.output).toContain('propose_action');
   });
@@ -358,19 +368,31 @@ describe('a Waldo-first run leaving itself a follow-up', () => {
     expect(calls).toEqual(['open_loop']);
   });
 
+  // Unflagged, a sourceless open_loop is refused for its missing mail source; in a flagged run the taint gate cards it first.
+  const flaggedScript: Script = (_request, index) => index === 0 ? { text: '', tool: 'flag_stranger_content', args: FLAG_ARGS } : index === 1 ? { text: '', tool: 'open_loop', args: followUp } : { text: 'SKIP' };
+  const openLoopOutput = (requests: readonly LLMRequest[]) => lastReply(requests).tool_turns!.find((turn) => turn.call.name === 'open_loop')!.output;
+
   it('with the switch off, a day card cannot open one, as before', async () => {
     calls.length = 0;
-    const { owner, requests } = await harness({ lean: true, script });
-    await run(owner, 'card:brief:1', undefined, undefined);
+    const open = await harness({ lean: true, script });
+    await run(open.owner, 'card:brief:1', undefined, undefined);
     expect(calls).toEqual([]);
-    expect(requests[1]!.tool_turns!.find((turn) => turn.call.name === 'open_loop')!.output).toContain('forbidden');
+    expect(openLoopOutput(open.requests)).toContain('requires an observed source_ref');
+    const flagged = await harness({ lean: true, flag: true, script: flaggedScript });
+    await run(flagged.owner, 'card:brief:2', undefined, undefined);
+    expect(calls).toEqual([]);
+    expect(openLoopOutput(flagged.requests)).toContain('forbidden');
   });
 
-  it('a run its caller did not mark Waldo-first still sends a sourceless open_loop to the owner\'s card', async () => {
+  it('a run its caller did not mark Waldo-first still refuses a sourceless open_loop, and a flagged one sends it to the owner\'s card', async () => {
     calls.length = 0;
-    const { owner, requests } = await harness({ lean: true, wakes: true, script });
-    await run(owner, 'retry:1', [...OUTSIDE_TEXT_JOB_TOOLS, 'open_loop'], undefined, false);
+    const open = await harness({ lean: true, wakes: true, script });
+    await run(open.owner, 'retry:1', [...OUTSIDE_TEXT_JOB_TOOLS, 'open_loop'], undefined, false);
     expect(calls).toEqual([]);
-    expect(requests[1]!.tool_turns!.find((turn) => turn.call.name === 'open_loop')!.output).toContain('taint_needs_approval');
+    expect(openLoopOutput(open.requests)).toContain('requires an observed source_ref');
+    const flagged = await harness({ lean: true, wakes: true, flag: true, script: flaggedScript });
+    await run(flagged.owner, 'retry:2', [...OUTSIDE_TEXT_JOB_TOOLS, 'open_loop'], undefined, false);
+    expect(calls).toEqual([]);
+    expect(openLoopOutput(flagged.requests)).toContain('taint_needs_approval');
   });
 });

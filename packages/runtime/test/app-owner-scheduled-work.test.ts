@@ -50,6 +50,8 @@ beforeEach(() => {
       const asked = JSON.parse(String(init?.body)) as { p_do_name: string };
       return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' });
     }
+    // Every alarm reports one signed heartbeat to the directory for the Cron sweeper; it is not provider traffic.
+    if (fn === 'owner_heartbeat') return Response.json(null);
     if (fn === 'assert_channel_presence') { wire.asked.push(fn); return Response.json(true); }
     if (fn === 'common_owner_authority') { wire.asked.push(fn); return wire.presence === 'revoked' ? Response.json(null) : presenceAuthority(OWNER_ID, init?.body); }
     if (fn === 'app_session_authority') {

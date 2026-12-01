@@ -751,24 +751,25 @@ describe('pinned blocks', () => {
   it('renders each pinned block within its budget, in pin order, and counts the overflow', async () => {
     await withSql((sql, transaction) => {
       const store = claimStore(sql, transaction);
-      const profileText = (i: number) => `Profile ${String(i).padStart(2, '0')}: ${'synthetic trait '.repeat(7)}`.trim();
-      const factText = (i: number) => `Fact ${String(i).padStart(2, '0')}: ${'synthetic place '.repeat(7)}`.trim();
-      for (let i = 0; i < 20; i++) owned(store, profileText(i), 'preference');
-      for (let i = 0; i < 30; i++) owned(store, factText(i));
+      const profileText = (i: number) => `Profile ${String(i).padStart(3, '0')}: ${'synthetic trait '.repeat(7)}`.trim();
+      const factText = (i: number) => `Fact ${String(i).padStart(3, '0')}: ${'synthetic place '.repeat(7)}`.trim();
+      const profiles = Math.ceil(PROFILE_BLOCK_MAX_CHARS / 100), facts = Math.ceil(FACTS_BLOCK_MAX_CHARS / 100);
+      for (let i = 0; i < profiles; i++) owned(store, profileText(i), 'preference');
+      for (let i = 0; i < facts; i++) owned(store, factText(i));
       // Pin order, not insertion order: the profile is pinned in reverse.
       nightly(store, ops({ pin: [
-        ...Array.from({ length: 20 }, (_, i) => ({ id: idOf(store, profileText(i)), block: 'profile', order: 19 - i })),
-        ...Array.from({ length: 30 }, (_, i) => ({ id: idOf(store, factText(i)), block: 'facts', order: i })),
+        ...Array.from({ length: profiles }, (_, i) => ({ id: idOf(store, profileText(i)), block: 'profile', order: profiles - 1 - i })),
+        ...Array.from({ length: facts }, (_, i) => ({ id: idOf(store, factText(i)), block: 'facts', order: i })),
       ] }));
       const prompt = turnMemoryPrompt(store, 'unrelated');
       const profileLines = shown(block(prompt, 'owner_profile'));
       const factLines = shown(block(prompt, 'owner_facts'));
       expect(profileLines.join('\n').length).toBeLessThanOrEqual(PROFILE_BLOCK_MAX_CHARS);
       expect(factLines.join('\n').length).toBeLessThanOrEqual(FACTS_BLOCK_MAX_CHARS);
-      expect(profileLines[0]).toContain('Profile 19');
-      expect(factLines[0]).toContain('Fact 00');
-      expect(block(prompt, 'owner_profile')).toContain(`(${20 - profileLines.length} more pinned owner facts are not shown here; search memory to recall them.)`);
-      expect(block(prompt, 'owner_facts')).toContain(`(${30 - factLines.length} more pinned owner facts are not shown here; search memory to recall them.)`);
+      expect(profileLines[0]).toContain(`Profile ${profiles - 1}`);
+      expect(factLines[0]).toContain('Fact 000');
+      expect(block(prompt, 'owner_profile')).toContain(`(${profiles - profileLines.length} more pinned owner facts are not shown here; search memory to recall them.)`);
+      expect(block(prompt, 'owner_facts')).toContain(`(${facts - factLines.length} more pinned owner facts are not shown here; search memory to recall them.)`);
       expect(prompt.indexOf('<owner_profile>')).toBeLessThan(prompt.indexOf('<owner_facts>'));
     });
   });
@@ -776,15 +777,16 @@ describe('pinned blocks', () => {
   it('falls back to the newest owner facts within both budgets while nothing is pinned', async () => {
     await withSql((sql, transaction) => {
       const store = claimStore(sql, transaction);
-      const text = (i: number) => `Fallback ${String(i).padStart(2, '0')}: ${'synthetic detail '.repeat(5)}`.trim();
-      for (let i = 0; i < 60; i++) owned(store, text(i));
+      const text = (i: number) => `Fallback ${String(i).padStart(3, '0')}: ${'synthetic detail '.repeat(5)}`.trim();
+      const count = Math.ceil((PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS) / 100);
+      for (let i = 0; i < count; i++) owned(store, text(i));
       const prompt = turnMemoryPrompt(store, 'unrelated');
       expect(prompt).not.toContain('<owner_facts>');
       const lines = shown(block(prompt, 'owner_profile'));
       expect(lines.join('\n').length).toBeLessThanOrEqual(PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS);
       expect(lines.join('\n').length).toBeGreaterThan(PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS - 200);
-      expect(lines[0]).toContain('Fallback 59');
-      expect(prompt).toContain(`(${60 - lines.length} older owner facts are not shown here; search memory to recall them.)`);
+      expect(lines[0]).toContain(`Fallback ${count - 1}`);
+      expect(prompt).toContain(`(${count - lines.length} older owner facts are not shown here; search memory to recall them.)`);
       // The first pin ends the fallback: only curated claims render.
       nightly(store, ops({ pin: [{ id: idOf(store, text(3)), block: 'profile', order: 1 }] }));
       const curated = turnMemoryPrompt(store, 'unrelated');
@@ -796,20 +798,21 @@ describe('pinned blocks', () => {
   it('fills the room the pins leave with the newest unpinned owner facts, never past both budgets', async () => {
     await withSql((sql, transaction) => {
       const store = claimStore(sql, transaction);
-      const text = (i: number) => `Recent ${String(i).padStart(2, '0')}: ${'synthetic detail '.repeat(5)}`.trim();
-      for (let i = 0; i < 60; i++) owned(store, text(i));
+      const text = (i: number) => `Recent ${String(i).padStart(3, '0')}: ${'synthetic detail '.repeat(5)}`.trim();
+      const count = Math.ceil((PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS) / 100);
+      for (let i = 0; i < count; i++) owned(store, text(i));
       const pinned = [text(0), text(1), text(2)];
       nightly(store, ops({ pin: pinned.map((pin, order) => ({ id: idOf(store, pin), block: order ? 'facts' : 'profile', order })) }));
       const prompt = turnMemoryPrompt(store, 'unrelated');
       const pins = [...shown(block(prompt, 'owner_profile')), ...shown(block(prompt, 'owner_facts'))];
       const recent = shown(block(prompt, 'owner_recent'));
       expect(pins.map((line) => line.split('] ')[1])).toEqual(pinned);
-      expect(recent[0]).toContain('Recent 59');
+      expect(recent[0]).toContain(`Recent ${count - 1}`);
       expect(recent.some((line) => pinned.some((pin) => line.endsWith(pin)))).toBe(false);
       const used = [...pins, ...recent].join('\n').length;
       expect(used).toBeLessThanOrEqual(PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS);
       expect(used).toBeGreaterThan(PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS - 200);
-      expect(block(prompt, 'owner_recent')).toContain(`(${57 - recent.length} older owner facts are not shown here; search memory to recall them.)`);
+      expect(block(prompt, 'owner_recent')).toContain(`(${count - 3 - recent.length} older owner facts are not shown here; search memory to recall them.)`);
       expect(prompt.indexOf('<owner_facts>')).toBeLessThan(prompt.indexOf('<owner_recent>'));
       expect(prompt.indexOf('<owner_recent>')).toBeLessThan(prompt.length);
     });

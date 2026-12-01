@@ -124,15 +124,12 @@ it('an app turn: the owner renames their own block that began an hour ago, after
 }, 30_000);
 
 // The 2078 rule alone (AUTONOMY_OWNER_TURNS 0) holds recalled notes Waldo saved from a document as possibly someone else's
-// words, so it cards; with the owner rule on, they are what the turn read, not what started it. The card it raises still
-// waits for the rest of the event instead of expiring as it is made.
-it('the same turn under the 2078 rule alone is a card, and that card stays open until the block ends', async () => {
+// words. A rename of the owner's own block reaches no one and can be put back, so it is made with no card all the same.
+it('the same turn under the 2078 rule alone renames the owner\'s own block with no card', async () => {
   const run = await appTurn('jdi-rename-narrow', { ...STAGING, AUTONOMY_OWNER_TURNS: '0' });
-  expect(proof.moved).toEqual([]);
-  expect(run.ledger).toEqual([expect.objectContaining({ kind: 'calendar_change', status: 'open' })]);
-  expect(run.ledger[0]!.expires_at).toBe(Date.parse(proof.event.end));
-  expect(run.result).not.toContain('expired');
-  expect(run.reply).toContain('Needs your yes: calendar change');
+  expect(proof.moved).toHaveLength(1);
+  expect(run.ledger).toEqual([expect.objectContaining({ kind: 'calendar_change', status: 'done' })]);
+  expect(run.reply).not.toContain('Needs your yes');
 }, 30_000);
 
 it('a rename of a block that has already ended is not made, under any rule', async () => {
@@ -162,7 +159,7 @@ const deskHarness = (state: DurableObjectState, surface: 'whatsapp' | 'imessage'
   });
   const rename = (how: AskedOptions) => desk.propose({ action: 'move', event_id: 'ev-waldo', title: 'Waldo work', rename_to: 'Waldo work: agent fixes', start: event.start as never, end: event.end as never, reason: 'what tonight is for' }, `turn-${++n}`, `op-${n}`, how);
   const status = (id: string) => state.storage.sql.exec<{ status: string }>('SELECT status FROM ledger WHERE id = ?', id).one().status;
-  return { desk, rename, status, moved, cards, at: (ms: number) => { clock = ms; } };
+  return { desk, rename, status, moved, cards, at: (ms: number) => { clock = ms; }, share: (guests: number) => { event = { ...event, attendees: guests } as typeof event; } };
 };
 const inDesk = (name: string, work: (state: DurableObjectState) => Promise<void>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`${name}-${crypto.randomUUID()}`)), (_instance, state) => work(state));
@@ -172,17 +169,21 @@ const mailStarted: AskedOptions = { asked: false };
 
 describe('every surface decides an owner-asked rename of a block under way the same way', () => {
   for (const surface of ['whatsapp', 'imessage', 'app'] as const) {
-    it(`${surface}: the owner's turn renames it with no card; a turn mail started gets a card that stays open until the block ends`, () => inDesk(`desk-${surface}`, async state => {
+    it(`${surface}: the owner's own block is renamed with no card, whoever started the turn; a shared one a turn mail started gets a card that stays open until the block ends`, () => inDesk(`desk-${surface}`, async state => {
       const f = deskHarness(state, surface);
       const ran = await f.rename(ownerTurnRead);
       expect([f.status(ran), f.moved, f.cards]).toEqual(['done', ['Waldo work: agent fixes'], []]);
       expect(f.desk.askedOutcome(ran)?.undo).toBe(true);
+      // It reaches no one and can be put back, so a turn mail started renames it too (ADR-0090 D1).
+      const own = await f.rename(mailStarted);
+      expect([f.status(own), f.moved, f.cards]).toEqual(['done', ['Waldo work: agent fixes', 'Waldo work: agent fixes'], []]);
+      f.share(2);
       const carded = await f.rename(mailStarted);
       expect(f.status(carded)).toBe('open');
       // A chat surface sends the card as a message; the app lists it.
       expect(f.cards).toHaveLength(surface === 'app' ? 0 : 1);
       expect(f.desk.pending(NOW).map(item => item.id)).toContain(carded);
-      expect(f.moved).toHaveLength(1);
+      expect(f.moved).toHaveLength(2);
     }));
   }
 });

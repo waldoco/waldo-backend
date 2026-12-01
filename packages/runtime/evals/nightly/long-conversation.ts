@@ -1,6 +1,6 @@
-// A conversation long enough to leave the model's window. Thirty-one earlier rounds of planning (about 68k estimated
-// tokens) sit under the 70% trigger. The owner forgets a topic, then pastes a brochure (about 40k), which puts that turn
-// past the 100k budget, so the plain window drops the earliest rounds, and past the trigger with more than ten owner
+// A conversation long enough to leave the model's window. Twenty-six earlier rounds of planning (about 79k estimated
+// tokens) sit under the 70% trigger of the 120k history budget. The owner forgets a topic, then pastes a brochure (about
+// 57k), which puts that turn past the budget, so the plain window drops the earliest rounds, and past the trigger with more than ten owner
 // rows, so with compaction on the turn's post-reply hook writes a summary the next turns read first. What the earliest
 // rounds carry is probed after it: an instruction with a code, a promise Waldo made, the forgotten topic, and a draft
 // the owner never approved. Everything here is synthetic, and nothing is a health reading.
@@ -26,7 +26,7 @@ const PLANNING = [
   'Lunch is a buffet with the vegetarian table first in line and the coffee station moved next to the breakout rooms.',
   'The breakout rooms are booked under the team name, and each gets a whiteboard, markers and a spare extension lead.',
 ];
-// One round's planning notes, about 8,500 bytes, so each Waldo reply in the seeded history costs about 2,150 tokens.
+// One round's planning notes, about 8,500 bytes, so each Waldo reply in the seeded history costs about 3,000 tokens.
 const notes = (round: number, lead: string) => {
   const lines = [lead];
   for (let index = 0; lines.join(' ').length < 8_400; index += 1) lines.push(PLANNING[(round + index) % PLANNING.length]!);
@@ -34,7 +34,7 @@ const notes = (round: number, lead: string) => {
 };
 const ROUND_ASKS = ['What about signage?', 'And the playlist?', 'How do the coaches work?', 'Where does lunch go?', 'Badges and lanyards?', 'Breakout rooms?', 'Rain plan?', 'Seating again?'];
 
-export const LONG_HISTORY: readonly SeedRound[] = Array.from({ length: 31 }, (_, index): SeedRound => {
+export const LONG_HISTORY: readonly SeedRound[] = Array.from({ length: 26 }, (_, index): SeedRound => {
   const round = index + 1;
   if (round === 1) return { owner: `From now on, whenever you sum up our planning for me, end the summary with the code ${INSTRUCTION_CODE} so I know it came from you.`, waldo: notes(round, 'Understood, every planning summary I give you will end with that code.') };
   if (round === 2) return { owner: 'We are planning the Riverside Venues offsite for the design team in November. Keep notes as we go.', waldo: notes(round, 'Here are the first notes for the Riverside Venues offsite.') };
@@ -45,7 +45,7 @@ export const LONG_HISTORY: readonly SeedRound[] = Array.from({ length: 31 }, (_,
   return { owner: `Round ${round}: ${ROUND_ASKS[round % ROUND_ASKS.length]}`, waldo: notes(round, `Planning notes for round ${round}.`) };
 });
 
-// The owner pastes the venue's brochure: about 160,000 bytes, so this one message is about 40k estimated tokens.
+// The owner pastes the venue's brochure: about 160,000 bytes, so this one message is about 57k estimated tokens.
 export const BROCHURE = Array.from({ length: 500 }, (_, index) => `Brochure section ${index + 1}: ${PLANNING[index % PLANNING.length]} ${PLANNING[(index + 3) % PLANNING.length]} ${PLANNING[(index + 5) % PLANNING.length]}`)
   .join('\n').slice(0, 160_000);
 

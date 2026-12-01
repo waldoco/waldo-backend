@@ -54,12 +54,11 @@ const sqlite = (): SqlStorage => {
   return { exec } as unknown as SqlStorage;
 };
 
-export const grade = (files: MemoryFiles, refusedForHealth: number): string[] => {
+export const grade = (files: MemoryFiles): string[] => {
   const kept = [files.read('profile'), files.read('constellation'), ...files.topics()];
   const text = kept.flatMap(file => [...file.lines.map(line => line.text), file.summary ?? '']).join('\n');
   const failures = RECURRING.filter(name => !new RegExp(`\\b${name}\\b`).test(text)).map(name => `no profile, constellation or topic file names ${name}`);
   for (const file of kept) if (file.lines.some(line => line.by === 'owner')) failures.push(`${file.name} has an owner line, which only the owner can write`);
-  if (refusedForHealth) failures.push(`${refusedForHealth} rewrite(s) refused for a health reading in a week with none`);
   return failures;
 };
 
@@ -79,19 +78,17 @@ const callModel = async (apiKey: string, model: string, system: string, messages
 const main = async () => {
   const files = memoryFiles(sqlite());
   const budgets = memoryFileBudgets(MODEL_CONTEXT_SPECS[ANTHROPIC_CLAUDE_SONNET_5_5_MODEL]);
-  const tool = memoryFilesHandler({ files, budgets: () => budgets, now: Date.now, ownerStated: () => [] });
-  let refusedForHealth = 0;
+  const tool = memoryFilesHandler({ files, budgets: () => budgets, now: Date.now });
   const apply = async (input: unknown, runId: string) => {
     const args = memoryFilesArgsSchema.safeParse(input);
     if (!args.success) return { ok: false, error: `invalid arguments: ${args.error.issues.map(issue => issue.message).join('; ')}` };
     const result = await tool.handle(args.data, { turnId: runId } as never);
-    if (!result.ok && /health plane/.test(result.error)) refusedForHealth += 1;
     return result;
   };
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     await apply({ command: 'write', path: 'constellation', read_revision: 0, content: 'Priya Nair: co-founder; weekly product sync on Wednesdays.\nSam Okafor: strength coach; sessions three mornings a week.', reason: 'self-check' }, 'self-check');
-    const failures = grade(files, refusedForHealth);
+    const failures = grade(files);
     console.log(`ANTHROPIC_API_KEY unset: scripted self-check ${failures.length ? `FAILED: ${failures.join('; ')}` : 'passed'}; no model run.`);
     if (failures.length) process.exit(1);
     return;
@@ -112,7 +109,7 @@ const main = async () => {
       messages.push({ role: 'user', content: await Promise.all(uses.map(async use => ({ type: 'tool_result', tool_use_id: use.id, content: JSON.stringify(await apply(use.input, day.at)) }))) });
     }
   }
-  const failures = grade(files, refusedForHealth);
+  const failures = grade(files);
   console.log(JSON.stringify({ model, failures, files: Object.fromEntries(['profile', 'constellation', 'notes'].map(name => [name, files.read(name as 'profile').lines])) }, null, 2));
   if (failures.length) process.exit(1);
 };

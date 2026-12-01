@@ -88,7 +88,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 type Owner = Readonly<{ setup(channel: string): { ready: Promise<unknown> }; fetch(request: Request): Promise<Response>; alarm(): Promise<void> }>;
 type Ctx = { now: number; name: string; appSubject: number };
-// over: PROACTIVE_OVER_TELEGRAM with OWNER_SURFACE_DEFAULT, the owner's choice ahead of their Telegram link.
+// over: OWNER_SURFACE_DEFAULT, the owner's choice ahead of their Telegram link.
 type Binding = Readonly<{ app?: boolean; over?: boolean }>;
 
 // An owner bound to Telegram (subject 7) who has also used the app, with Google connected, the clock pinned, and no time
@@ -110,7 +110,7 @@ const withOwner = async (name: string, run: (owner: Owner, state: DurableObjectS
         scopes: ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly'] }]);
       const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC',
         WALDO_OWNER_TELEGRAM_ID: undefined, GOOGLE_CLIENT_ID: 'synthetic-client', GOOGLE_CLIENT_SECRET: 'synthetic-secret', WALDO_OAUTH_STATE_SECRET: 'synthetic-state-secret', MAIL_SOURCE_FOLLOWUPS: '1',
-        ...(binding.over ? { OWNER_SURFACE_DEFAULT: '1', PROACTIVE_OVER_TELEGRAM: '1' } : {}) }) as unknown as Owner;
+        ...(binding.over ? { OWNER_SURFACE_DEFAULT: '1' } : {}) }) as unknown as Owner;
       await owner.setup('telegram').ready;
       await owner.setup('app').ready;
       state.storage.sql.exec('DELETE FROM schedule');
@@ -292,7 +292,7 @@ describe('link previews on Telegram', () => {
   });
 });
 
-describe('a Google grant that dies during a read on Telegram, with PROACTIVE_OVER_TELEGRAM on', () => {
+describe('a Google grant that dies during a read on Telegram, with surface routing on', () => {
   const deadRead = async (owner: Owner) => {
     fixture.deadGrant = true;
     const client = await (owner.setup('telegram') as unknown as { google: { client(feature: string): Promise<{ events(): Promise<unknown> } | null> } }).google.client('calendar');

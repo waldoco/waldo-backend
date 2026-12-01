@@ -25,6 +25,8 @@ export const withPhoneBook = <T extends Readonly<{ name: string }>>(handlers: re
         : { off: OFF };
       const fromGoogle: ToolResult<unknown> | null = args.query && args.cursor === undefined ? await google.handle(args, ctx) : null;
       const googleData = fromGoogle?.ok ? fromGoogle.data as Readonly<{ contacts?: readonly unknown[]; coverage?: unknown; account?: unknown }> : null;
+      // Google's own failure, its connect offer included, when the phone book holds no match to show beside it.
+      if (fromGoogle && !fromGoogle.ok && !('contacts' in phone_book && phone_book.contacts.length)) return fromGoogle;
       return { ok: true, source_taint: 'external', data: {
         ...(args.query ? { query: args.query } : {}),
         phone_book,

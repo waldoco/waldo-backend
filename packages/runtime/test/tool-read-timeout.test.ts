@@ -4,13 +4,14 @@ import { runToolLoop } from '../src/conversation/tool-loop';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
 import { READ_TOOL_TIMEOUT_MS } from '../src/llm/time-budget';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const ctx = (): ToolDispatcherContext => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES,
   sourceTaint: null, toolArgSourceTaint: null, hasApproval: () => true,
-  sanitise: adapters.safety.sanitise,
+  sanitise: adapters.safety.sanitise, runTools: OWNER_CHAT_RUN,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }),
 });
 const allowed = (tool: ToolName) => triggerTypeSchema.options.filter((t) => TOOL_PERMISSIONS[t].includes(tool));

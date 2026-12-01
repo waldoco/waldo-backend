@@ -89,9 +89,9 @@ describe('HEALTH_WEAR_HRV in the Worker config', () => {
 });
 
 describe('MEDICATIONS in the Worker config', () => {
-  // The owner turned it on for staging only; the staging deploy that carries it must have migration 20261101040000 applied.
-  it('is on in staging only, and off in production', () => {
-    expect(parsed.vars.MEDICATIONS).toBe('0');
+  // On in both; the production deploy that carries it must have migration 20261101040000 applied and the privacy notice updated.
+  it('is on in staging and production', () => {
+    expect(parsed.vars.MEDICATIONS).toBe('1');
     expect(parsed.env.staging.vars.MEDICATIONS).toBe('1');
   });
 });
@@ -206,9 +206,9 @@ describe('DEVICE_WEATHER in the Worker config', () => {
 });
 
 describe('MEMORY_FILES in the Worker config', () => {
-  // Staging stays off until the owner object's forget reaches memory_files; the wiring commit turns it on.
-  it('is off in production and in staging until the forget wiring lands; it needs no Supabase migration', () => {
+  // On in staging by owner ruling (1 Dec) before forget reaches memory_files; production stays off.
+  it('is on in staging and off in production; it needs no Supabase migration', () => {
     expect(parsed.vars.MEMORY_FILES).toBe('0');
-    expect(parsed.env.staging.vars.MEMORY_FILES).toBe('0');
+    expect(parsed.env.staging.vars.MEMORY_FILES).toBe('1');
   });
 });

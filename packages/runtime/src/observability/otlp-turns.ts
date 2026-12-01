@@ -28,15 +28,15 @@ export const HOPS: Readonly<Record<string, Hop>> = {
   memory: { feature: 'memory', type: 'chain' }, constellation_evidence: { feature: 'memory', type: 'span' }, health_context: { feature: 'health', type: 'span' },
   llm_reply: { feature: 'reply', type: 'span' }, llm_reply_attempt: { feature: 'reply', type: 'span' }, llm_reaction: { feature: 'reactions', type: 'span' }, llm_memory: { feature: 'memory', type: 'span' },
   outbox: { feature: 'delivery', type: 'span' }, ingress: { feature: 'ingress', type: 'span' },
-  llm_reply_light: { feature: 'reply', type: 'span' }, llm_reply_light_attempt: { feature: 'reply', type: 'span' }, light_route: { feature: 'reply', type: 'chain' },
 };
 export const hopFeature = (hop: string) => HOPS[hop]?.feature ?? 'other';
 
 // Machine turns (reminder fires, heartbeat ticks, nightly, standing orders) close their trace
 // with a machine_turn root instead of turn; without a root the spans never leave `pending`.
 // A turn recovery found cut off closes its trace with turn_aborted (turn-aborted.ts).
+// A loop run closes its trace with one_loop however it ended, spoken, silent, held or failed.
 // An outbox record that ended and a fact that landed are each their own one-span trace (observability/spans.ts).
-const ROOT_NAMES: Readonly<Record<string, string>> = { turn: 'turn', machine_turn: 'machine', turn_aborted: 'turn_aborted', outbox: 'outbox', ingress: 'ingress' };
+const ROOT_NAMES: Readonly<Record<string, string>> = { turn: 'turn', machine_turn: 'machine', turn_aborted: 'turn_aborted', outbox: 'outbox', ingress: 'ingress', one_loop: 'loop' };
 
 export const langfuseOtlpConfig = (env: Env): OtlpConfig | null => {
   const { LANGFUSE_PUBLIC_KEY: pk, LANGFUSE_SECRET_KEY: sk, LANGFUSE_BASE_URL: base } = env;

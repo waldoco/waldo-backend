@@ -25,7 +25,11 @@ export const appContractRevision = (header: string | null | undefined, contract:
   const parsed = appContractHeaderV1Schema.safeParse(header);
   return parsed.success && Object.hasOwn(parsed.data, contract) ? parsed.data[contract]! : 1;
 };
-export const APP_SEND_MAX_WIRE_BYTES = 32768;
+// The owner's message is as long on the app as on every other surface (OWNER_TEXT_INBOUND_MAX_CHARS, which this directory
+// cannot import), with or without an attachment (chat revision 12).
+export const APP_SEND_TEXT_MAX_CHARS = 65_536;
+// Room for the longest message in its widest JSON (every character a \u escape, six bytes), and the rest of the request.
+export const APP_SEND_MAX_WIRE_BYTES = APP_SEND_TEXT_MAX_CHARS * 6 + 4096;
 export const appJsonWireBytes = (value: unknown): number => {
   const serialized = JSON.stringify(value);
   if (serialized === undefined) return Infinity;
@@ -112,11 +116,11 @@ export const appChatUploadIdV1Schema = z.string().regex(/^up_[A-Za-z0-9_-]{22}$/
 export const appChatUploadResultV1Schema = z.strictObject({
   upload_id: appChatUploadIdV1Schema, kind: z.enum(APP_CHAT_UPLOAD_KINDS), bytes: z.int().positive().max(APP_CHAT_UPLOAD_MAX_BYTES), expires_at: z.int().positive(),
 });
-// With an attachment, `text` is its caption: it may be empty and holds at most APP_CHAT_CAPTION_MAX_CHARS. Without one it is
-// the message, as it always was.
-export const APP_CHAT_CAPTION_MAX_CHARS = 1024;
+// With an attachment, `text` may be empty; it holds as much as a message without one, and the turn reads it as the message.
+// Chat revision 12 lifted the 1,024-character caption bound; the name is kept for builds that import it.
+export const APP_CHAT_CAPTION_MAX_CHARS = APP_SEND_TEXT_MAX_CHARS;
 export const appSendFieldsV1Schema = z.strictObject({
-  client_message_id: appClientMessageIdV1Schema, text: z.string().trim().max(4000),
+  client_message_id: appClientMessageIdV1Schema, text: z.string().trim().max(APP_SEND_TEXT_MAX_CHARS),
   attachments: z.array(z.strictObject({ upload_id: appChatUploadIdV1Schema })).length(1).optional(),
 });
 export const refineAppSendV1 = (send: Readonly<{ text: string; attachments?: readonly unknown[] | undefined }>, ctx: z.RefinementCtx): void => {
@@ -136,6 +140,10 @@ export const APP_CHAT_DRAFT_REVISION = 2;
 // the turn ends. Revision 2 receipts never carry it. A closed vocabulary the client words itself; a new kind is a contract
 // change the app lane hears of first.
 export const APP_CHAT_ACTIVITY_REVISION = 3;
+// Chat revision 4 (`chat=4`): a reply may carry `file` parts, one per file its turn produced for the owner (today an exported
+// PDF). The app opens one at GET /app/v1/files/<encodeURIComponent(file_ref)> with its own session; file_ref stays opaque.
+// A part comes before the receipt part, which stays last, and `text` is unchanged. Revision 3 readers never receive one.
+export const APP_CHAT_FILES_REVISION = 4;
 export const APP_CHAT_ACTIVITY_KINDS = ['mail', 'calendar', 'tasks', 'web', 'files', 'health', 'memory', 'reminders', 'artifacts', 'settings', 'skills', 'actions', 'working'] as const;
 export type AppChatActivityKind = typeof APP_CHAT_ACTIVITY_KINDS[number];
 export const appChatActivityV1Schema = z.strictObject({ kind: z.enum(APP_CHAT_ACTIVITY_KINDS), since: z.int().nonnegative() });
@@ -169,6 +177,9 @@ export const APP_CHAT_CHART_REVISION = 8;
 // a read with sharing off or nothing to draw, and a page past its live-read budget get the chart's alt text in `text`, in the
 // same place as below 8.
 export const APP_CHAT_HEALTH_CHART_REVISION = 11;
+// Chat revision 12: the owner's message may be up to APP_SEND_TEXT_MAX_CHARS characters, with or without an attachment, where it
+// was 4,000 (1,024 beside an attachment). A build that sends no more than before reads every answer as before.
+export const APP_CHAT_LONG_TEXT_REVISION = 12;
 export const appMemoryUsedV1Schema = z.strictObject({ id: z.string().regex(/^memory:claim:[1-9][0-9]{0,15}$/), text: z.string().min(1).max(300) });
 // `text` is never empty when `parts` holds anything other than a text part, so a reader that draws only `text`
 // always shows the message. `created_at` is epoch ms when the row was stored; rows stored before the time

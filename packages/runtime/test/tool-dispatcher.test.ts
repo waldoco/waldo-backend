@@ -3,6 +3,7 @@ import {
   TOOL_ERRORS,
   TOOL_PERMISSIONS,
   buildSessionState,
+  callMcpToolArgsSchema,
   executeActionArgsSchema,
   executeCodeArgsSchema,
   getCrsArgsSchema,
@@ -10,7 +11,7 @@ import {
   queryCalendarArgsSchema,
   sendMessageArgsSchema,
   webSearchArgsSchema,
-  writeTaskArgsSchema,
+  type CallMcpToolArgs,
   type ExecuteActionArgs,
   type ExecuteCodeArgs,
   type GetCrsArgs,
@@ -21,7 +22,6 @@ import {
   type ToolHandler,
   type ToolName,
   type TriggerType,
-  type WriteTaskArgs,
 } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -711,7 +711,8 @@ describe('ToolDispatcher', () => {
             ...payload,
             result: {
               ok: true,
-              data: { metric: 'hrv', sample: 41, unit: 'ms' },
+              // A canary only a decoded view shows: still refused where the model reads (health no longer is, owner ruling 1 December 2026).
+              data: { summary: btoa(canaryTokens[0]!) },
               source_taint: 'external',
             },
           },
@@ -935,18 +936,18 @@ describe('ToolDispatcher', () => {
   it('keeps default autonomy hooks when callers add extra hooks', async () => {
     let handled = false;
     const handler: ToolHandler<
-      WriteTaskArgs,
-      { task_id: string },
+      CallMcpToolArgs,
+      { done: boolean },
       ToolDispatcherContext
     > = {
-      name: 'write_task',
-      description: 'Create a task.',
-      schema: writeTaskArgsSchema,
-      trigger_allowlist: triggerAllowlistFor('write_task'),
+      name: 'call_mcp_tool',
+      description: 'Call a connected MCP tool.',
+      schema: callMcpToolArgsSchema,
+      trigger_allowlist: triggerAllowlistFor('call_mcp_tool'),
       autonomy_gated: true,
       async handle() {
         handled = true;
-        return { ok: true, data: { task_id: 'task-1' }, source_taint: null };
+        return { ok: true, data: { done: true }, source_taint: null };
       },
     };
 
@@ -954,8 +955,8 @@ describe('ToolDispatcher', () => {
       dispatchTool(
         {
           id: 'call-no-approval',
-          name: 'write_task',
-          args: { title: 'follow up', reasoning: 'requested by user' },
+          name: 'call_mcp_tool',
+          args: { server: 's', tool: 't', args: {} },
         },
         {
           ...dispatcherContext('user_message'),
@@ -966,7 +967,7 @@ describe('ToolDispatcher', () => {
     ).resolves.toEqual({
       ok: false,
       call_id: 'call-no-approval',
-      tool: 'write_task',
+      tool: 'call_mcp_tool',
       ...shaped('approval_denied'),
       code: 'forbidden',
       reason: 'approval_denied',

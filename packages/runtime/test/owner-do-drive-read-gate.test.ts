@@ -6,6 +6,7 @@ import {OwnerDO} from '../src/channels/owner-do';
 import {dispatchTool} from '../src/tools/dispatcher';
 import {sanitise} from '../src/scribe/sanitiser';
 import type {readDriveHandler} from '../src/tools/live/drive';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 const captured=vi.hoisted(()=>({handlers:[] as ReturnType<typeof readDriveHandler>[]}));
 vi.mock('../src/tools/live/drive',async load=>{
  const actual=await load<typeof import('../src/tools/live/drive')>();
@@ -28,7 +29,7 @@ it.each([undefined,'0','true',' 1 ','1'])('actual deployed read registration is 
    const instance=new OwnerDO(state,settings);
    expect((await instance.fetch(new Request('https://local.invalid/enqueue',{method:'POST',headers:{'x-waldo-inbox-secret':'fictional-inbox-secret','x-waldo-telegram-subject':'81101','x-waldo-do-name':name},body:JSON.stringify({update_id:id,message:{message_id:id,from:{id:81101,is_bot:false},chat:{id:81101,type:'private'},text:'Local constructor gate proof'}})}))).status).toBe(200);
    await instance.alarm();expect(captured.handlers.length).toBeGreaterThan(0);
-   const out=await dispatchTool({id:'local-read',name:'read_drive',args:{action:'recent'}},{authenticatedUserId:'owner',turnId:'local-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[captured.handlers.at(-1)!]});
+   const out=await dispatchTool({id:'local-read',name:'read_drive',args:{action:'recent'}},{authenticatedUserId:'owner',turnId:'local-turn',trigger:'user_message',runTools:OWNER_CHAT_RUN,session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[captured.handlers.at(-1)!]});
    // Enabled mode reaches the real empty-grant resolution; no live credential is needed.
    expect(out).toMatchObject(gate==='1'?{ok:false,code:'auth_failed',source_taint:'external',connect:{reason:'not_connected',feature:'drive'}}:{ok:false,code:'forbidden',source_taint:'external'});
    expect(network).not.toHaveBeenCalled();

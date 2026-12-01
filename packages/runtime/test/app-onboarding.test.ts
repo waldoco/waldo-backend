@@ -181,15 +181,17 @@ describe('first run', () => {
     expect((await run(await act({ action: 'start' }))).state).toBe('completed');
     expect(appOnboardingV1Schema.parse(await (await send('/app/v1/onboarding')).json()).run_id).toBe(done.run_id);
   }));
-  it('tells the host the owner finished only on complete, never on an answer', async () => {
-    const calls: (boolean | undefined)[] = [];
+  it('tells the host on start, the login that wakes Waldo, and again on each answer and on complete', async () => {
+    let calls = 0;
     await owner(async ({ send, act }) => {
-      await act({ action: 'start' }); await act(agree);
+      await act({ action: 'start' });
+      expect(calls).toBe(1);
+      await act(agree);
       await send('/app/v1/onboarding/answers', { request_id: 'finish-answer-1', name: 'Sam' });
-      expect(calls).toEqual([undefined]);
+      expect(calls).toBe(2);
       await act({ action: 'complete' });
-      expect(calls).toEqual([undefined, true]);
-    }, { setupDone: (finished?: boolean) => { calls.push(finished); } });
+      expect(calls).toBe(3);
+    }, { setupDone: () => { calls += 1; } });
   });
 
   // Setup is done, and its time stamped once, at whichever comes first: the core set fully answered, or the complete action.

@@ -75,7 +75,7 @@ export type OwnerResponder = Readonly<{
   prompt(id: string, conversationRef: string, said: string, time: TurnTimer, surface?: string, toolNames?: readonly ToolName[], current?: () => Promise<void>, decision?: Readonly<{ name: string; schema: Record<string, unknown> }>, turnContext?: string, sourceTaint?: JobSourceTaint, ownerModel?: OwnerJobModel, attachments?: readonly LLMAttachment[], directTools?: readonly ToolName[], waldoFirst?: boolean, lateOwner?: LateOwnerMessage,
     // The owner set this run to change nothing until they confirm (a confirm_first standing order): every tool that changes
     // something is refused at dispatch, except the owner's own card.
-    holdChanges?: boolean): Promise<string>;
+    holdChanges?: boolean, runScope?: RunEffectScope): Promise<string>;
   // done is false when the conversation was not consolidated and must be offered again.
   // policy.health false keeps no health notes from this pass, or from the migration.
   consolidate(trace: string, day: string, sides?: Readonly<{ owner: string; shared: string; waldo: string; ownerMessages: readonly Readonly<{ ref: string; text: string }>[] }>, policy?: Readonly<{ health: boolean }>): Promise<Readonly<{ done: boolean; detail: string }>>;
@@ -92,8 +92,10 @@ export type OwnerResponder = Readonly<{
   // ran near its budget. Never throws; a failure is one content-free `compaction` hop. Inert while the switch is off.
   compactIfDue?(conversationRef: string): Promise<void>;
   // The same compaction as a post-run job, once the turn's run has settled: its own scope (deadline and fence) and an
-  // admitted context naming the chain, so it never holds a turn open. Reads the chain from the store the context names.
-  compactChain?(trace: string, context: OwnerContextCapability, scope: RunEffectScope): Promise<void>;
+  // admitted context naming the chain, so it never holds a turn open. Reads the chain from the store the context names. A
+  // chain named by its ref alone is a chat's own chain off the one timeline, read from the store its turns ran on, under
+  // the same authority as those turns: no context.
+  compactChain?(trace: string, chain: OwnerContextCapability | string, scope: RunEffectScope): Promise<void>;
   // The model's raw answer naming a thread from its first exchange; the caller checks it against the contract. The scope
   // is the call's own: its deadline bounds every attempt and its signal aborts the request in flight.
   threadTitle(trace: string, exchange: string, scope: RunEffectScope): Promise<string>;

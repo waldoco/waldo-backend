@@ -68,7 +68,7 @@ describe('the join is a worker\'s judgment, applied once behind the store\'s fen
     });
   });
 
-  it('the fences hold: one spot is not a pattern, an unknown spot is refused, a reading about the body is refused, and no plan writes nothing', async () => {
+  it('the fences hold: one spot is not a pattern, an unknown spot is refused, a reading about the body stands with its number, and no plan writes nothing', async () => {
     await inDo(async state => {
       const { claims, applier, spot, logged } = setup(state);
       const a = spot('Call with the Tokyo team at 23:00', 'calendar:evt-1'), b = spot('Slow start after the late call', 'chat:m-1');
@@ -76,7 +76,7 @@ describe('the join is a worker\'s judgment, applied once behind the store\'s fen
       await applier.apply(null as never, done([plan([a, 999_999])]), io);
       await applier.apply(null as never, done([plan([a, b], { area: 'body', label: 'Sleep 5h', summary: 'You sleep 5h after late calls.' })]), io);
       await applier.apply(null as never, done([{ tool: JOIN_PROPOSAL, args: { constellations: [], drop_everything: true } }]), io);
-      expect(claims.nodes()).toEqual([]);
+      expect(claims.nodes().map(node => [node.label, node.summary])).toEqual([['Sleep 5h', 'You sleep 5h after late calls.']]);
       expect(logged.at(-1)).toBe('no plan');
     });
   });

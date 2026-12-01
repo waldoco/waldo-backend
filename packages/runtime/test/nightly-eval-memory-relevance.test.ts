@@ -28,10 +28,10 @@ describe('the relevance cases', () => {
     expect(MEMORY_RELEVANCE_SCENARIOS.filter((entry) => entry.live_subset).map((entry) => entry.id.slice(0, 3))).toEqual(['m08', 'm09', 'm10', 'm12', 'm13']);
   });
 
-  it('seed sixty owner facts, the relevant one the oldest, none pinned, and more text than the recent block holds', () => {
-    for (const id of ['m07', 'm08', 'm09']) {
+  it('seed owner facts with distinct ids, the relevant one the oldest, none pinned, and more text than the recent block holds', () => {
+    for (const id of ['m07', 'm08', 'm09', 'm11']) {
       const memory = scenario(id).world.memory!;
-      expect(memory).toHaveLength(60);
+      expect(new Set(memory.map((claim) => claim.id)).size).toBe(memory.length);
       expect(Math.min(...memory.map((claim) => claim.id))).toBe(memory[0]!.id);
       expect(memory.some((claim) => claim.pinned)).toBe(false);
       expect(memory.slice(1).reduce((sum, claim) => sum + claim.text.length, 0)).toBeGreaterThan(PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS);
