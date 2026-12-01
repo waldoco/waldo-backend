@@ -7,6 +7,7 @@ import {
   openLoopArgsSchema,
   searchCommunicationArgsSchema,
   setReminderArgsSchema,
+  cancelReminderArgsSchema,
   sendMessageArgsSchema,
   createArtifactArgsSchema,
   type LLMTool,
@@ -693,14 +694,14 @@ describe('taint goes to a card', () => {
       expect(outputs[2]).toContain('taint_needs_approval');
       expect(hidden).toEqual([]);
       expect(store.claims()).toHaveLength(3);
-      // Unflagged, the forget reaches its own handler, which refuses a topic too short to name one thing.
+      // Unflagged, a forget the owner did not ask for in their own words waits on their card all the same: a forget is never undone.
       const unflagged: string[] = [];
       round = 0;
       await runToolLoop({
         handlers: handlers as never, ctx: flaggable({ memoryTurn } as never), maxSteps: 4, onTool: (e) => unflagged.push(e.output),
         step: async (tools) => { round += 1; return !tools ? { text: 'done' } : round === 1 ? { text: '', tool_calls: [readMail] } : round === 2 ? { text: '', tool_calls: [{ call_id: 'f3', name: 'forget_memory', arguments: JSON.stringify({ topic: 'e', scope_note: 'e' }) }] } : { text: 'done' }; },
       });
-      expect(unflagged[1]).toContain('too short to forget');
+      expect(unflagged[1]).toContain('taint_needs_approval');
       expect(hidden).toEqual([]);
       expect(store.claims()).toHaveLength(3);
     });
@@ -733,6 +734,67 @@ describe('taint goes to a card', () => {
       expect((await refusing.desk.decide(row!.id, 'a', 't')).toast).toBe('Not done');
       expect(refusing.rows('tainted_action')[0]!.status).toBe('rejected');
       expect(sends).toHaveLength(1);
+    });
+  });
+});
+
+describe('a deletion that cannot be undone goes on the owner\'s card unless they asked for it in their own words', () => {
+  const cancelled: unknown[] = [];
+  const cancel: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
+    name: 'cancel_reminder', description: 'Cancel reminders.', schema: cancelReminderArgsSchema, trigger_allowlist: allowlist('cancel_reminder'), autonomy_gated: false, mutates_state: true,
+    handle: async (args) => { cancelled.push(args); return { ok: true, data: { cancelled: 1 }, source_taint: null }; },
+  };
+  const ownerWords = { ownerMessage: { messageRef: 'tg-1', receivedAt: 0, ownWordsOnly: true, words: 'cancel all my reminders' }, runOrigin: 'owner' } as unknown as Partial<ToolDispatcherContext>;
+  const waldoRun = { runOrigin: 'waldo' } as unknown as Partial<ToolDispatcherContext>;
+  const run = async (ctx: ToolDispatcherContext, calls: readonly { call_id: string; name: string; arguments: string }[], desk: Parameters<typeof proposeActionHandler>[0]) => {
+    const outputs: string[] = [], menus: string[][] = [];
+    let round = 0;
+    await runToolLoop({ handlers: [cancel, proposeActionHandler(desk)], ctx, maxSteps: calls.length + 1, onTool: (e) => outputs.push(e.output),
+      step: async (tools) => { menus.push((tools ?? []).map(tool => tool.name)); const next = calls[round]; round += 1; return tools && next ? { text: '', tool_calls: [next] } : { text: 'done' }; } });
+    return { outputs, menus };
+  };
+  const all = { call_id: 'c-all', name: 'cancel_reminder', arguments: '{"all":true}' };
+  const card = { call_id: 'p-all', name: 'propose_action', arguments: JSON.stringify({ tool: 'cancel_reminder', args: { all: true }, reasoning: 'The run thinks every reminder is stale.' }) };
+
+  it('Waldo started it, unflagged and with no outside text: cancel-all waits, propose_action joins the menu, and its card is raised', async () => {
+    await runInDurableObject(stub('delete-waldo'), async (_instance, state) => {
+      cancelled.length = 0;
+      const { desk, rows } = deskIn(state);
+      const { outputs, menus } = await run(context(waldoRun), [all, card], desk);
+      expect(outputs[0]).toContain('taint_needs_approval');
+      expect(menus[0]).not.toContain('propose_action');
+      expect(menus[1]).toContain('propose_action');
+      expect(JSON.parse(outputs[1]!)).toMatchObject({ ok: true });
+      expect(cancelled).toEqual([]);
+      expect(rows('tainted_action')).toHaveLength(1);
+    });
+  });
+
+  it('the owner asked in their own words: cancel-all runs with no card, outside text read or not', async () => {
+    await runInDurableObject(stub('delete-owner'), async (_instance, state) => {
+      cancelled.length = 0;
+      const { desk, rows } = deskIn(state);
+      const { outputs } = await run(context({ ...ownerWords, toolArgSourceTaint: 'external' }), [all], desk);
+      expect(JSON.parse(outputs[0]!)).toMatchObject({ ok: true });
+      expect(cancelled).toEqual([{ all: true }]);
+      expect(rows('tainted_action')).toEqual([]);
+    });
+  });
+
+  it('a single cancel Waldo started runs with no card: it is undone within its window', async () => {
+    await runInDurableObject(stub('delete-one'), async (_instance, state) => {
+      cancelled.length = 0;
+      const { desk, rows } = deskIn(state);
+      const { outputs } = await run(context(waldoRun), [{ call_id: 'c-one', name: 'cancel_reminder', arguments: '{"id":"r1"}' }], desk);
+      expect(JSON.parse(outputs[0]!)).toMatchObject({ ok: true });
+      expect(rows('tainted_action')).toEqual([]);
+    });
+  });
+
+  it('propose_action still refuses a card nothing needs in an unflagged run', async () => {
+    await runInDurableObject(stub('delete-none'), async (_instance, state) => {
+      const { desk } = deskIn(state);
+      expect(await proposeActionHandler(desk).handle({ tool: 'cancel_reminder', args: { all: true }, reasoning: 'x' } as never, context(ownerWords) as never)).toMatchObject({ ok: false, code: 'rejected' });
     });
   });
 });

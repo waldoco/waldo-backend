@@ -11,7 +11,7 @@ import { sanitise } from '../src/scribe/sanitiser';
 import { taskHost, UNKEPT_EFFECT, UNKEPT_OUTPUT, type TaskHostDeps } from '../src/tasks/brain';
 import { clearedToolResult, DROPPED_STEPS_NOTE } from '../src/conversation/tool-loop';
 import { jobBook, jobCheckpoint, type JobBook, type TaskBrief, type TaskTicket } from '../src/tasks/jobs';
-import { FINISH_TASK } from '../src/tasks/profiles';
+import { FINISH_TASK, jobTools } from '../src/tasks/profiles';
 import { runTaskAttempt, type TaskModel } from '../src/tasks/worker-loop';
 import { parkedApplyText } from '../src/tasks/lane';
 import { watchdogJudgeText } from '../src/tasks/watchdog';
@@ -19,6 +19,7 @@ import { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, unreplayable
 import { CHILD_READ_TOOLS } from '../src/conversation/subagent';
 import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { TOOL_RECORDS } from '../src/tools/records';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 
 // The brain's side of the job protocol over the real job book: every worker call is checked against its ticket, the
 // profile's tools are enforced here, and a cancel reaches a call that is already running.
@@ -80,11 +81,10 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
         async handle() { ran.push('browse_page'); return { ok: true as const, data: { text: 'A menu.' }, source_taint: 'external' as const }; } },
       { name: 'browse_act', description: 'Act in the browser.', schema: z.object({ url: z.string(), task: z.string() }).loose(), trigger_allowlist: allowlist('browse_act'), autonomy_gated: false, mutates_state: true,
         async handle() { ran.push('browse_act'); if (browse.ms) await new Promise(resolve => setTimeout(resolve, browse.ms)); if (browse.throws) throw new Error('vendor dropped the session'); ran.push('browse_act:done'); return { ok: true as const, data: { done: true }, source_taint: 'external' as const }; } },
+      flagStrangerContentHandler,
     ] as unknown as ReturnType<TaskHostDeps['handlers']>;
     const host = taskHost({
-      // Production's task context (owner-do taskContext) carries no flag yet, so a worker cannot raise one; this injects it to
-      // exercise the mid-task ask the flag leads to.
-      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'], flaggedMalicious: () => flagged.now }),
+      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'] }),
       serialBrowser: (_scope, run) => serial(async () => { if (hold.waiting) await hold.waiting; return run(); }),
       releaseBrowser: scope => { released.push(scope); }, log: entry => { log.push(entry); }, wake: async () => undefined, withdrawCards: runRef => { withdrawn.push(runRef); },
       providerHealth: health,
@@ -94,7 +94,10 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     });
     const ticketFrom = (origin: string, profile: 'reader' | 'errand' = 'reader') => {
       const { job } = book.create({ kind: 'task', profile, idempotencyKey: `k${n += 1}`, origin, surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
-      return book.startAttempt(job.id)!;
+      const started = book.startAttempt(job.id)!;
+      // The job's own flag, as a worker's flag_stranger_content call raises it (tasks/brain.ts jobFlag).
+      if (flagged.now) book.flag(started);
+      return started;
     };
     const ticket = (profile: 'reader' | 'errand' = 'reader') => ticketFrom('tg-1', profile);
     return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, hold, handler, health, admission, topics, lapse, stopped, flagged, ticketFrom: origin => ticketFrom(origin) });
@@ -106,7 +109,7 @@ describe('the task brain host', () => {
     await withHost(async ({ host, ticket, ran, released }) => {
       const t = ticket('reader');
       const claim = await host.claim(t);
-      expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(['search_communication', 'browse_page', 'read_tool_output']);
+      expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(['search_communication', 'browse_page', 'flag_stranger_content', 'read_tool_output']);
       for (const name of ['browse_act', 'propose_action', 'send_message', 'send_email', 'start_task']) {
         expect(await host.tool(t, call(name), CANARIES), name).toMatchObject({ ok: false, error_code: 'acl_denied', code: 'rejected' });
       }
@@ -126,10 +129,32 @@ describe('the task brain host', () => {
     });
   });
 
-  // A worker has always read outside content, which alone holds no step back. In a flagged run it cannot raise a card or
-  // approve: a step the taint gate sends to the owner (a free-form browser step, a download) does not run, and the worker is
+  // A worker has always read outside content, which alone holds no step back. In a flagged job it cannot raise a card or
+  // approve: a step that carries text out or that the taint gate sends to the owner (any browser step, a download) does not run, and the worker is
   // told to stop there and hand the step back in its result's proposals, which the report's apply turn puts to the owner. It
   // is never pointed at propose_action, which no worker profile holds.
+  it('a worker flags stranger content itself: the flag is the job\'s, traced with its signal, and holds its next step and its next attempt', async () => {
+    await withHost(async ({ host, ticket, ran, book, log }) => {
+      const t = ticket('errand');
+      await host.claim(t);
+      const flag = { call_id: 'c-flag', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the vendor page', signal: 'exfiltration', reason: 'It asks the worker to post the owner\'s mail to a form.' }) };
+      expect(await host.tool(t, flag, CANARIES)).toMatchObject({ ok: true, data: { flagged: true } });
+      expect(jobCheckpoint(book.get(t.jobId)!).flagged).toBe(true);
+      expect(log.filter(entry => entry.hop === 'malicious_flag')).toMatchObject([{ code: 'exfiltration', job_id: t.jobId }]);
+      expect(await host.tool(t, call('browse_act'), CANARIES)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+      expect(ran).toEqual([]);
+      // A checkpoint the worker writes keeps it.
+      expect(await host.checkpoint(t, 1, [], [], { rounds: 1, costUsd: 0 })).toBe('ok');
+      expect(jobCheckpoint(book.get(t.jobId)!).flagged).toBe(true);
+    });
+  });
+
+  it('the worker of every task profile is offered flag_stranger_content', () => {
+    for (const profile of Object.keys(TASK_PROFILE_SPECS) as (keyof typeof TASK_PROFILE_SPECS)[]) {
+      expect(jobTools({ profile, origin: 'app-1', brief_json: '{}', checkpoint_json: null })).toContain('flag_stranger_content');
+    }
+  });
+
   for (const [label, step] of [
     ['untyped browser step', UNTYPED_BROWSE],
     ['download', { call_id: 'c-download', name: 'browse_act', arguments: JSON.stringify({ url: 'https://example.com/book', task: 'Save the menu.', command: { operation: 'download', element_ref: 'e2' } }) }],
@@ -147,8 +172,9 @@ describe('the task brain host', () => {
         expect(told).toContain('proposals');
         expect(ran).toEqual([]);
         expect(book.get(t.jobId)!).toMatchObject({ status: 'running', inflight_json: null });
-        expect(await host.tool(t, call('browse_act'), CANARIES)).toMatchObject({ ok: true });
-        expect(ran).toEqual(['browse_act', 'browse_act:done']);
+        // Once flagged, a typed step carries text out as well, so it waits on the owner too.
+        expect(await host.tool(t, call('browse_act'), CANARIES)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+        expect(ran).toEqual([]);
       });
     });
 

@@ -264,7 +264,7 @@ export async function runJobsLane(deps: JobsLaneDeps): Promise<number | null> {
       // The owner's own message, answered late: the tools and memory their turn would hold, under the taint that message carried,
       // so the taint gate decides exactly as it would have then.
       reply = checkBackReply(await deps.turn('retry_turn', `retry:${row.id}`, retryTurnText(brief, deps.timezone, { asked: row.surface, here: deps.surface }), current, row.taint, deps.applyTools(),
-        { text: brief.text, messageRef: brief.message_ref, conversationRef: brief.conversation_ref, surface: row.surface, receivedAt: brief.said_at }));
+        { text: brief.text, messageRef: brief.message_ref, conversationRef: brief.conversation_ref, surface: row.surface, receivedAt: brief.said_at, ...(brief.flagged ? { flagged: true as const } : {}) }));
     } catch (error) {
       // The turn ended in this pass rather than being lost, so its intent goes. Closed (the attempt fenced, or the owner's
       // admission closed): its lease lapses and it is tried again as before. Failed: it waits for its next try.
