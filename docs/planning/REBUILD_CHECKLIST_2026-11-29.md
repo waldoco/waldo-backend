@@ -42,7 +42,7 @@ Everything in this section must exist before the cutover.
 - [x] A7. A health fact, with no numbers, when data lands (d6). Every day a recompute changes is a `health_changed` fact; the six reasons are tags, and `health_proposals` no longer gates it (#2328).
 - [x] A8. Backfill Workflow: mail 30 days, calendar 15 days back and 365 ahead, on the cheap-model role (FC 3, d24).
 - [~] A9. Long health history: the migration is written (36 months with consent, 90 without). **Not applied; needs the owner's go.** Update `HEALTH_PLANE_AMENDMENT.md` before the longer retention ships (d6).
-- [x] A10. Contacts and location storage and endpoints, behind `PHONE_CONTEXT` (off). People seeded from contacts.
+- [x] A10. Contacts and location storage and endpoints, behind `PHONE_CONTEXT`. People seeded from contacts. The owner object serves and reads the phone book (search_contacts, person_view, known senders, inventory, forget), and `PHONE_CONTEXT` is on in staging (#2333).
 - [x] A11. Onboarding facts and progress per source (FC 3, 5).
 - [x] A12. Owner heartbeats and a Cron sweeper that restarts dead alarms. The migration is **not applied**.
 - [x] A13. One trace ID from webhook to brain to delivery (d12): on the fact, the run outcome and the log line; the delivery carries the run's trace (`0ee22cea8`, `65f11902c`).
@@ -162,7 +162,7 @@ Everything in this section must exist before the cutover.
   - the composer's selection and recall scoring;
   - the 3-day health-tool window;
   - the per-path "what changed" text.
-- [ ] E6. Retire the 57 path switches and the 3 that are never read. `ONE_LOOP` becomes the only path, then the switch itself goes.
+- [~] E6. Retire the 57 path switches and the 3 that are never read. `ONE_LOOP` becomes the only path, then the switch itself goes. Done for `ONE_LOOP`: the loop is the only path and the switch is gone, along with `WALDO_SECOND_MESSAGE`, `WALDO_ASYNC_TOOLS` and `WALDO_TASK_PICKUP` from config (#2307, `f24206d6e`); the old path's code goes in part 4.
 - [ ] E7. Cut the welcome pipeline's caps (#2240–#2242) down to cost backstops.
 - [ ] E8. A shrink-only size guard on `owner-do.ts`, `owner-turn.ts`, `approvals.ts` and `provider.ts`.
 - [ ] E9. Replace the wording-pinned tests (about 990) with scenario tests and one prompt snapshot.

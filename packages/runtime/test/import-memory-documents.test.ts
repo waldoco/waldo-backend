@@ -11,6 +11,7 @@ import { importHandlers, readExport } from '../src/memory/imports';
 import { importEvidence } from '../src/memory/import-ref';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 import { OPEN_PUBLIC } from '../src/hooks/egress-policy';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // The "memory" another assistant exports as markdown or text, and the owner's own notes about themselves (owner request, 30
 // November): read whole and paged, kept as the owner's own statements labelled with where they came from, health numbers
@@ -40,7 +41,7 @@ const setup = async (storage: DurableObjectStorage, keepsHealth = true) => {
   ];
   const runScope = { runId: `run-${sequence}`, attempt: 'a1', deadline: Date.now() + 60_000, signal: new AbortController().signal, admit: () => {}, commit: <T>(work: () => T) => storage.transactionSync(work) };
   const context = (ownerSaid: string): MemoryToolContext => ({
-    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope,
+    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope, runTools: OWNER_CHAT_RUN,
     session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
     memoryTurn: { ownerId: OWNER, conversationRef: 'app:main', current: { message_ref: 'm1', text: ownerSaid }, recent: [] },
   });

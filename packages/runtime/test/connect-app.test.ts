@@ -85,7 +85,7 @@ describe('connect_app handler: who may send a connect link, and for what', () =>
   });
 
   it('is held only in the owner\'s own turn, never by a child or worker, and never auto-retried', () => {
-    expect(TOOL_RECORDS.connect_app).toMatchObject({ ownerTurnOnly: true, probe: 'strip', claim: null });
+    expect(TOOL_RECORDS.connect_app).toMatchObject({ probe: 'strip', claim: null });
     expect(TOOL_REPLAY_CLASS.connect_app.replay).toBe('non_replayable_uncertain');
     expect(CHILD_READ_TOOLS as readonly string[]).not.toContain('connect_app');
   });

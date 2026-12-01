@@ -7,6 +7,7 @@ import { TOOL_ARG_SCHEMAS } from '../src/hooks/registry';
 import { sanitise } from '../src/scribe/sanitiser';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { TOOL_RECORDS, type ToolRecord } from '../src/tools/records';
+import { OWNER_CHAT_RUN, WALDO_JOB_RUN } from './helpers/run-facts';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const allowlist = (tool: ToolName): TriggerType[] => (Object.keys(TOOL_PERMISSIONS) as TriggerType[]).filter((trigger) => TOOL_PERMISSIONS[trigger].includes(tool));
@@ -14,6 +15,8 @@ const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherConte
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null,
   sanitise, hasApproval: () => true, turnId: 'turn-1', egressAllowlist: ['example.com'],
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }),
+  // The owner's own turn, or a run Waldo started with no owner message in it.
+  runTools: over.ownerInitiated === true ? OWNER_CHAT_RUN : WALDO_JOB_RUN,
   ...over,
 });
 

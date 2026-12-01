@@ -12,7 +12,7 @@ const clock = { timezone: 'UTC', now: () => new Date('2026-10-05T12:00:00Z') };
 const context = (): ToolDispatcherContext => ({
   authenticatedUserId: 'synthetic-owner', trigger: 'user_message',
   canaryTokens: ['1111111111111111', '2222222222222222', '3333333333333333'],
-  sourceTaint: null, toolArgSourceTaint: null, sanitise, hasApproval: () => true,
+  sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, sanitise, hasApproval: () => true,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
 });
 type Handlers = DispatchToolOptions<ToolDispatcherContext>['handlers'];

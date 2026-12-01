@@ -203,9 +203,6 @@ export async function runToolLoop(input: Readonly<{
   keepMenuToClose?: boolean;
   // Told how many calls a closing round made that were not run, with the menu kept.
   onCloseCalls?: (calls: number) => void;
-  // A run no owner message started: once a round's request showed outside content, its calls that carry text out of the
-  // owner's accounts are refused for the rest of the run (outside-fence.ts OUTSIDE_EGRESS_ERROR).
-  outsideEgressFence?: boolean;
 }>): Promise<string> {
   const loader = input.loader && !input.remote ? input.loader(toolDefinitions(input.handlers)) : undefined;
   const tools = input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers);
@@ -310,6 +307,11 @@ export async function runToolLoop(input: Readonly<{
   });
   let browsingWithheld = false;
   let outsideFenced = false;
+  // The outside-egress fence: once it holds, calls that carry text out of the owner's accounts are refused for the rest of the
+  // run (outside-fence.ts OUTSIDE_EGRESS_ERROR). It holds only once the model has flagged stranger content in this run as
+  // malicious (flaggedMalicious, owner ruling of 1 Dec): no run is fenced for where its words came from. A task worker's remote
+  // loop is never fenced here: its reach is its profile's, decided when its job started.
+  const flaggedMalicious = input.remote ? undefined : (input.ctx as { flaggedMalicious?: () => boolean }).flaggedMalicious;
   let exit: LoopExit = 'completed';
   let replyFenced = false;
   // Taint the turn started with came from somewhere this loop did not see.
@@ -375,9 +377,8 @@ export async function runToolLoop(input: Readonly<{
       if (fenced) return close(exit, unchosenEnd(input.fencedReply ?? '', exhausted), input.fencedReply ?? '');
       return close(exit, unchosenEnd(words, exhausted), guardArtifactLinks(words, receiptUrls));
     }
-    // This round's calls were written from the request just answered, so they are fenced when it read outside content.
-    const onOutside = actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown });
-    outsideFenced ||= input.outsideEgressFence === true && onOutside;
+    // This round's calls were written from the request just answered, so they are fenced once the model has flagged the run.
+    outsideFenced ||= flaggedMalicious?.() === true;
     let firstCall = true;
     roundStarts.push(turns.length);
     // The model's calls as it made them, which its history replays, and the calls the loop runs for them.

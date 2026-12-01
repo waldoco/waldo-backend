@@ -90,7 +90,7 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
       const body: Anthropic.MessageCreateParamsNonStreaming = {
         model: input.request.model,
         max_tokens: input.request.max_tokens,
-        ...(input.request.system ? { system: systemPrompt(input.request.system, cached) } : {}),
+        ...(input.request.system ? { system: systemPrompt(input.request.system, cached, input.request.system_owner_from) } : {}),
         messages,
         ...toolsParams(input.request),
         ...outputConfig(input.request),
@@ -256,14 +256,14 @@ const onlySearched = (response: Anthropic.Message): boolean => response.stop_rea
 // The two blocks join to the exact system text; anything that is not the head plus the procedures stays one block.
 // The head is kept an hour: the next request that shares it, an owner's next message or the next scheduled run, often comes
 // past a five-minute entry. The API wants a longer-lived marker ahead of shorter ones, and the head comes before every
-// message marker.
+// message marker. ownerFrom is where the request says the owner's own text starts; without it the owner lead is searched for.
 const HOUR: Anthropic.CacheControlEphemeral = { type: 'ephemeral', ttl: '1h' };
 const MINUTES: Anthropic.CacheControlEphemeral = { type: 'ephemeral' };
-export function systemPrompt(system: string, cached: boolean): Anthropic.MessageCreateParams['system'] {
+export function systemPrompt(system: string, cached: boolean, ownerFrom?: number): Anthropic.MessageCreateParams['system'] {
   if (!cached) return system;
   const files = filesAt(system);
   if (files > 0) return withMemoryFiles(system, files);
-  const ownerAt = system.indexOf(`\n\n${OWNER_TEXT_LEAD}`);
+  const ownerAt = ownerFrom === undefined ? system.indexOf(`\n\n${OWNER_TEXT_LEAD}`) : ownerFrom < system.length ? ownerFrom : -1;
   // One system marker, on the head every owner shares; the owner's own text follows uncached by that marker and is
   // read through the rolling message breakpoints.
   if (ownerAt > 0) return [{ type: 'text', text: system.slice(0, ownerAt), cache_control: HOUR }, { type: 'text', text: system.slice(ownerAt) }];

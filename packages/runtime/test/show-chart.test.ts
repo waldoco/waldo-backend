@@ -27,7 +27,7 @@ describe('show_chart', () => {
     expect(book.take('turn-1')).toEqual([]);
     book.queue('turn-2', CHART); book.clear('turn-2');
     expect(book.take('turn-2')).toEqual([]);
-    expect(TOOL_RECORDS.show_chart).toMatchObject({ claim: null, ownerTurnOnly: true });
+    expect(TOOL_RECORDS.show_chart).toMatchObject({ claim: null });
   });
 
   // Owner rulings, 1 December 2026: health stays in conversation context, and a chart is kept with the reply like its words.
