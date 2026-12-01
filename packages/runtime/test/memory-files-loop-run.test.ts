@@ -17,6 +17,7 @@ import { runLease } from '../src/tasks/run-lease';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { harnessToolLoader, USE_TOOL } from '../src/tools/loader';
 import { ensureSchema } from '../src/tracer/schema';
+import { nothingToSend } from './helpers/run-end';
 
 // Under ACL option (a) the memory files must be in every loop run's own starting context, and the one memory_files tool must
 // be reachable from a loop run, through use_tool as well as by name. Synthetic owner text.
@@ -40,7 +41,7 @@ describe('the memory files in a loop run', () => {
       life: { summary: () => 'Life model: nothing yet.', goals: () => '- run the half' }, now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30',
       notes: () => 'Old notes page.', files: () => memoryFilesSection(files, BUDGETS),
       standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-      run: async (_t, text) => { prompts.push(text); return '{"outcome":"silent","reason":"nothing new"}'; }, record: () => {}, newId: () => String(++id),
+      run: async (_t, text) => { prompts.push(text); return nothingToSend('nothing new'); }, record: () => {}, newId: () => String(++id),
     };
     await seedLoop(deps);
     clock.now = T0 + 6 * 3_600_000;
