@@ -57,7 +57,7 @@ export type PhoneContactsBookDeps = Readonly<{
   now(): number;
   // Whether text names something the owner had Waldo forget (the claim store's bar).
   barred(text: string): boolean;
-  // The owner's inbox, when the loop reads one (ONE_LOOP); the book stores without it.
+  // The owner's inbox, when the loop reads one; the book stores without it.
   inbox?: Pick<InboxPort, 'append'>;
 }>;
 
