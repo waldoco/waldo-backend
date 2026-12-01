@@ -22,17 +22,29 @@ describe('owner health readings reach the owner-bound model destinations', () =>
     expect(result).toMatchObject({ ok: true });
   });
 
-  it.each<SanitiseDestination>(['send_message', 'draft_email', 'draft_document', 'audit_log', 'r2_summary', 'outbox', 'memory_block'])('%s still denies readings', (destination) => {
+  it.each<SanitiseDestination>(['draft_document', 'audit_log', 'r2_summary', 'outbox', 'memory_block'])('%s still denies readings', (destination) => {
     expect(run(structured, destination, null)).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
   });
 
-  // Owner ruling, 1 December 2026: what the model reads and what the owner is told keep readings from outside content too; the
-  // egress fence keeps them in the account, and every other destination keeps the denial.
-  it('externally tainted readings reach the model and the owner whole, and stay denied everywhere else', () => {
+  // Owner ruling, 1 December 2026: a mail or message to another person may carry a reading. Whether it goes is the owner's
+  // word or their card, as for any send; the sanitiser passes it whole at either taint.
+  it.each<SanitiseDestination>(['send_message', 'draft_email'])('%s carries a reading whole, from the owner or from outside content', (destination) => {
+    for (const taint of [null, 'external'] as const) {
+      expect(run(structured, destination, taint), `${destination}/${taint}`).toMatchObject({ ok: true, payload: structured });
+      expect(run('Last night I slept 6 h 40 min, HRV 48 ms', destination, taint), `${destination}/${taint}`).toMatchObject({
+        ok: true,
+        payload: 'Last night I slept 6 h 40 min, HRV 48 ms',
+      });
+    }
+  });
+
+  // Owner ruling, 1 December 2026: what the model reads and what the owner is told keep readings from outside content too;
+  // memory, the outbox and audit keep the denial.
+  it('externally tainted readings reach the model and the owner whole, and stay out of memory, the outbox and audit', () => {
     expect(run(structured, 'internal_context', 'external')).toEqual({ ok: true, source_taint: 'external', redactions: [], payload: structured });
     expect(run('HRV 58 ms', 'owner_reply', 'external')).toMatchObject({ ok: true, payload: 'HRV 58 ms' });
     expect(run('HRV 58 ms', 'system_prompt', 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-    for (const destination of ['send_message', 'memory_block', 'audit_log'] as const) {
+    for (const destination of ['outbox', 'memory_block', 'audit_log'] as const) {
       expect(run(structured, destination, 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
     }
   });
@@ -74,7 +86,7 @@ describe('recovery.v1 derived view', () => {
 
   it('is denied where it is not eligible, even for the owner', () => {
     expect(run({ ...view, destination_eligibility: ['trigger_prompt'] }, 'audit_log', null)).toMatchObject({ ok: false, check: 'health_value' });
-    expect(run(view, 'send_message', null)).toMatchObject({ ok: false, check: 'health_value' });
+    expect(run(view, 'outbox', null)).toMatchObject({ ok: false, check: 'health_value' });
   });
 
   it('a view that carries a raw field is not a view and is denied outside the owner destinations', () => {
