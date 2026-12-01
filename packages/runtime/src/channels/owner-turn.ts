@@ -359,6 +359,9 @@ export const createOwnerResponder = (
   const pendingToolOutputs: Array<{ tool: string; ok: boolean; at: number; taint: 'external' | null; origin: 'owner' | 'machine'; summary: string; thread?: string }> = [];
   // The same turn's rounds as the model ran them, written beside its reply when the reply is saved (B12).
   const pendingRounds: RoundInput[] = [];
+  // Every text a forget call in this turn named, whatever it found: the forget pass redacts the chain of it at once, and the
+  // turn's own rounds, written after that pass, keep none of it either.
+  const forgetNamed = new Set<string>();
   const access = ownerModelAccess(modelAccess);
   const contextBudget = access.contextBudget ?? CONTEXT_BUDGET;
   const harnessLoader = access.toolLoader === 'harness';
@@ -704,6 +707,7 @@ export const createOwnerResponder = (
           const removal = handler.name === 'forget_memory' && args && typeof args === 'object' ? args as { topic?: string; claim_ids?: number[] } : undefined;
           const removalTexts = removal ? [removal.topic, ...(forgettingState?.allClaims().filter(claim => removal.claim_ids?.includes(claim.id)).flatMap(claim => [claim.text, claim.evidence]) ?? [])].filter((text): text is string => typeof text === 'string' && text.length > 0) : [];
           let result = await handler.handle(args, { ...ctx, ...memoryContext() }) as Awaited<ReturnType<typeof handler.handle>>; await assertCurrent();
+          for (const text of removalTexts) forgetNamed.add(text);
           if (removal && result.ok) {
             for (const text of removalTexts) removedTopics.add(text);
             offloadStore?.clear();
@@ -1227,7 +1231,8 @@ export const createOwnerResponder = (
       const jobStub = !fromOwner && privateOwner?.jobOutcomeRows ? jobPromptStub(tree.get(id)!, await jobPromptKey(said)) : null;
       const savedEntries = [...(inputStored ? [] : [jobStub ?? tree.get(id)!]), { ...told, ...(context ? { appPayload: out, ...(receipt ? { receipt } : {}), ...(charts.length ? { charts } : {}) } : {}), ...(readOutside ? { readOutside: true as const } : {}) }].map(entry => redactConversationEntry(entry, redact));
       await conversationStore?.save(savedEntries, publication.leafId, privateRunScope);
-      const ranRounds = pendingRounds.splice(0).map((round) => ({ ...round, output: redact(round.output), call: { ...round.call, arguments: redact(round.call.arguments) } }));
+      const redactRound = literalTextRedactor([...removedTopics, ...forgetNamed], FORGOTTEN);
+      const ranRounds = pendingRounds.splice(0).map((round) => ({ ...round, output: redactRound(round.output), call: { ...round.call, arguments: redactRound(round.call.arguments) } }));
       if (ranRounds.length && privateOwner?.toolRounds) {
         const write = () => privateOwner.toolRounds!.store.write(publication.leafId, answered.chatId, thread ?? null, ranRounds, Date.now());
         if (privateRunScope) privateRunScope.commit(write); else write();
@@ -1253,7 +1258,7 @@ export const createOwnerResponder = (
       try { for (const entry of pendingToolOutputs.splice(0)) { privateRunScope?.admit(); await toolLedger?.record({ ...entry, summary: redact(entry.summary) }, privateRunScope); } }
       catch (flush) { if (!(flush instanceof ClosedRunError)) throw flush; }
       throw error;
-    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; turnDosing = undefined; pendingRounds.length = 0; }
+    } finally { activeOwnerTurn = undefined; turnLoopCtx = undefined; turnSanitise = undefined; turnDosing = undefined; pendingRounds.length = 0; forgetNamed.clear(); }
   };
   // What the owner said in conversation about to leave the window, kept as memory first: the same admission gate as the
   // nightly pass, in this turn's scope, never forgetting or pinning. Returns the claims it wrote.
