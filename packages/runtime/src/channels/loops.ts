@@ -10,7 +10,7 @@ import { quoted } from '../prompt/turn-prompt';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 export type Loop = Readonly<{ id: string; title: string; due: string | null; status: string; created_at: number; closed_at: number | null; wake_at?: number | null; note?: string | null; origin?: LoopOrigin; taint?: 'external' | null; chain_depth?: number; source_ref?: string | null; source_detail?: string | null; thread_id?: string | null; source_message_id?: string | null }>;
-export type Proactivity = Readonly<{ quiet_start: string | null; quiet_end: string | null; volume: 'low' | 'normal' | 'high'; followups?: boolean; feature_news?: boolean; interruptions_per_day?: number }>;
+export type Proactivity = Readonly<{ quiet_start: string | null; quiet_end: string | null; volume: 'low' | 'normal' | 'high'; followups?: boolean; feature_news?: boolean }>;
 
 export const DEFAULT_PROACTIVITY: Proactivity = { quiet_start: null, quiet_end: null, volume: 'high' };
 
@@ -125,10 +125,8 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
       const current = this.proactivity();
       const followups = settings.followups ?? current.followups;
       const featureNews = settings.feature_news ?? current.feature_news;
-      const interruptions = settings.interruptions_per_day ?? current.interruptions_per_day;
-      const { followups: _omit, feature_news: _news, interruptions_per_day: _kept, ...rest } = quiet;
-      const next: Proactivity = { ...rest, ...(followups === undefined ? {} : { followups }), ...(featureNews === undefined ? {} : { feature_news: featureNews }),
-        ...(interruptions === undefined ? {} : { interruptions_per_day: interruptions }) };
+      const { followups: _omit, feature_news: _news, ...rest } = quiet;
+      const next: Proactivity = { ...rest, ...(followups === undefined ? {} : { followups }), ...(featureNews === undefined ? {} : { feature_news: featureNews }) };
       sql.exec('INSERT INTO proactivity (id, settings) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET settings = excluded.settings', JSON.stringify(next));
       return storedProactivity(sql);
     },
@@ -141,7 +139,10 @@ export type LoopBook = ReturnType<typeof loopBook>;
 // and ignored, so no send decision reads it.
 export const storedProactivity = (sql: Sql): Proactivity => {
   const row = sql.exec<{ settings: string }>('SELECT settings FROM proactivity WHERE id = 1').toArray()[0];
-  return row ? { ...DEFAULT_PROACTIVITY, ...(JSON.parse(row.settings) as Partial<Proactivity>), volume: 'high' } : DEFAULT_PROACTIVITY;
+  if (!row) return DEFAULT_PROACTIVITY;
+  // A row written before the daily cap was retired may still hold interruptions_per_day; nothing reads it.
+  const { interruptions_per_day: _retired, ...stored } = JSON.parse(row.settings) as Partial<Proactivity> & { interruptions_per_day?: unknown };
+  return { ...DEFAULT_PROACTIVITY, ...stored, volume: 'high' };
 };
 
 export const isQuiet = (settings: Proactivity, now: number, timezone: string): boolean => {
@@ -248,13 +249,12 @@ export const loopHandlers = (book: LoopBook, selfLoops = false) => [
   {
     name: 'set_proactivity',
     description: "Change when Waldo reaches out on its own: quiet hours. Only when the owner asks. Send quiet hours; keep the current value for anything they did not mention (it is in the ledger). Set followups false or true only when the owner asks to turn mail and calendar follow-ups off or back on; they are on by default and are the owner's off switch for what Waldo says unasked.",
-    schema: setProactivityArgsSchema.omit({ interruptions_per_day: true }),
+    schema: setProactivityArgsSchema,
     trigger_allowlist: allowlist('set_proactivity'),
     autonomy_gated: false,
     mutates_state: true,
     async handle(args) {
-      const { interruptions_per_day: _held, ...rest } = book.setProactivity(args);
-      return { ok: true, data: rest, source_taint: null };
+      return { ok: true, data: book.setProactivity(args), source_taint: null };
     },
   } satisfies ToolHandler<SetProactivityArgs, Proactivity, ToolDispatcherContext>,
 ];

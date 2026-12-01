@@ -57,8 +57,8 @@ describe('schedule preferences', () => {
     await withOwner(async ({ prefs, ctx, call, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       const armed = ids();
-      // heartbeat is retired: turning it off answers so and changes nothing.
-      expect(await call({ action: 'off', kind: 'heartbeat' })).toMatchObject({ ok: true, data: { said: 'That one is retired; nothing changed.' } });
+      // heartbeat is retired: the tool no longer takes it, and nothing changes.
+      expect(() => call({ action: 'off', kind: 'heartbeat' })).toThrow();
       expect(ids()).toEqual(armed);
       expect(ids()).toContain(NIGHTLY_ID);
       await call({ action: 'off', kind: 'daily_brief' });
@@ -84,7 +84,7 @@ describe('schedule preferences', () => {
 
   it('on re-arms, and reset restores every default including followups', async () => {
     await withOwner(async ({ prefs, ctx, call, ids }) => {
-      for (const kind of SCHEDULE_KINDS) await call({ action: 'off', kind });
+      for (const kind of LIVE_KINDS) await call({ action: 'off', kind });
       expect(ids()).toEqual([]);
       await call({ action: 'on', kind: 'nightly' });
       expect(ids()).toEqual([NIGHTLY_ID]);
@@ -111,12 +111,12 @@ describe('schedule preferences', () => {
     });
   });
 
-  it('event briefs are retired like heartbeat: on or off answers so, arms and cancels nothing, and the owner is not offered them', async () => {
+  it('event briefs are retired like heartbeat: the tool refuses them, nothing is armed or cancelled, and the owner is not offered them', async () => {
     await withOwner(async ({ scheduler, prefs, ctx, call, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       const armed = ids();
       for (const action of ['off', 'on'] as const) {
-        expect(await call({ action, kind: 'event_briefs' })).toMatchObject({ ok: true, data: { said: 'That one is retired; nothing changed.' } });
+        expect(() => call({ action, kind: 'event_briefs' })).toThrow();
         expect(ids()).toEqual(armed);
       }
       expect(scheduler.read(OLD_BRIEF_SWEEP_ID)).toBeNull();

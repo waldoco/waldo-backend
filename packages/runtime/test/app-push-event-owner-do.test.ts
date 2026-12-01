@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { appSubjectFor } from '../src/channels/app-api';
 import { PUSHES } from '../src/channels/expo-push';
-import { loopBook } from '../src/channels/loops';
+import { loopBook, storedProactivity } from '../src/channels/loops';
 import { traceBook } from '../src/channels/harness';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
@@ -130,10 +130,12 @@ it('no event push when the notice did not reach the app chat', async () => {
   });
 });
 
-it('a stored interruptions_per_day of 0 holds nothing: two notices raise two pushes', async () => {
-  await withOwner('push-event-no-cap', async (owner) => {
+it('an old stored interruptions_per_day of 0 holds nothing: two notices raise two pushes', async () => {
+  await withOwner('push-event-no-cap', async (owner, state) => {
+    state.storage.sql.exec("UPDATE proactivity SET settings = json_set(settings, '$.interruptions_per_day', 0) WHERE id = 1");
+    expect(storedProactivity(state.storage.sql)).not.toHaveProperty('interruptions_per_day');
     expect((await event(owner, 'push-no-cap-1')).status).toBe(200);
     expect((await event(owner, 'push-no-cap-2')).status).toBe(200);
     await vi.waitFor(() => expect(wire.pushes).toHaveLength(2));
-  }, { proactivity: { ...noon, interruptions_per_day: 0 } });
+  }, { proactivity: noon });
 });
