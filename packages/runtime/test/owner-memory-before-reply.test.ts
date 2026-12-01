@@ -53,13 +53,13 @@ it('a failed remember call is disclosed by its tool result and failed receipt, n
   expect(saved.map(row => row.modelPayload + row.appPayload).join('\n')).not.toContain('nothing was stored');
 });
 
-it('host-disabled memory writes remove remember even if the model attempts to call it', async () => {
+it('host-disabled memory writes refuse remember, which every run is shown, when the model calls it', async () => {
   const { run, writes } = setup({ memoryWrites: false });
   calls.outputs.push(tool('remember', { kind: 'routine', text: 'Gym in mornings', evidence_quote: 'gym to mornings' }), []);
   const reply = await run('I moved gym to mornings');
   expect(calls.order).toEqual(['reply', 'reply']);
   expect(writes).toEqual([]);
-  expect(JSON.parse(calls.replyInputs[0]!).tools.some((t: { name: string }) => t.name === 'remember')).toBe(false);
+  expect(JSON.parse(calls.replyInputs[0]!).tools.some((t: { name: string }) => t.name === 'remember')).toBe(true);
   expect(reply).not.toContain('memory stored (accepted)');
   expect(calls.replyInputs[0]).not.toContain('nothing was stored');
 });

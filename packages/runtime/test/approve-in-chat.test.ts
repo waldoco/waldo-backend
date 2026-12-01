@@ -23,6 +23,7 @@ import { approveShownHandler } from '../src/tools/live/raise-approval';
 import { toolOutputLedger } from '../src/conversation/tool-output-ledger';
 import { emailProposal } from './fixtures/email-send';
 import { ownerTyped } from './helpers/owner-typed';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const SHOWN_AT = Date.UTC(2026, 10, 3, 9, 0, 0);
 const OWNER = 447700900123;
@@ -309,7 +310,7 @@ const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherContext => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null,
   sanitise, hasApproval: () => true, turnId: 'turn-1', toolCallId: 'call-1', egressAllowlist: ['example.com'], runOrigin: 'owner',
-  ownerMessage: { ...said(), ownWordsOnly: true }, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }),
+  ownerMessage: { ...said(), ownWordsOnly: true }, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }), runTools: OWNER_CHAT_RUN,
   ...over,
 });
 // A desk that records every approval it is asked for, so a test sees whether the handler's guard let the call through.

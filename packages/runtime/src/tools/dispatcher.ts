@@ -52,6 +52,7 @@ import { sha256Hex, stableJson } from '../context-composer/canonical';
 import type { StoredPut, ToolOutputStore } from '../conversation/tool-output-store';
 import type { OpenFile } from '../channels/opened-files';
 import { TOOL_RECORDS } from './records';
+import { runToolRefusal, STRICTEST_RUN, type RunToolFacts } from './run-authority';
 import { READ_TOOL_TIMEOUT_MS } from '../llm/time-budget';
 
 export type RuntimeToolCall = {
@@ -96,6 +97,9 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   session: SessionState;
   // A host hold on one tool for now (the owner's spend ceiling): the call is refused before anything runs.
   heldTool?: (tool: ToolName) => ToolError | null;
+  // What this run is, for tools only some runs may use (run-authority runToolRefusal). Every entry point states it; a context
+  // without it is checked as the strictest run (STRICTEST_RUN), never as no check.
+  runTools?: RunToolFacts;
   // Set by the dispatcher for a call that has the turn's output store: keeps a long text whole behind the offload guard, so
   // the handler can show a part of it and read_tool_output pages the rest from the guarded text it returns. Null when the
   // guard refuses the text.
@@ -161,6 +165,7 @@ export type ToolDispatchErrorReason =
   | 'effect_receipt_unavailable'
   | 'handler_acl_drift'
   | 'acl_denied'
+  | 'run_refused'
   | 'held'
   | 'invalid_args'
   | 'approval_denied'
@@ -276,6 +281,9 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
       'acl_denied',
     );
   }
+
+  const refused = runToolRefusal(tool.data, ctx.runTools ?? STRICTEST_RUN);
+  if (refused) return failDispatch(call.id, tool.data, refused, 'forbidden', 'run_refused');
 
   const handler = options.handlers.find((candidate) => candidate.name === tool.data);
   if (handler === undefined) {

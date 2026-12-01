@@ -3,6 +3,7 @@ import {buildSessionState} from '@waldo/contracts';
 import {dispatchTool} from '../src/tools/dispatcher';
 import {sanitise} from '../src/scribe/sanitiser';
 import {browsePageHandler,browseActHandler} from '../src/tools/live/browser';
+import {OWNER_CHAT_RUN} from './helpers/run-facts';
 const secrets=['provider-key-fixture','project-id-fixture','model-key-fixture','session-fixture'];
 for(const kind of ['page','act'] as const){
  for(const failure of ['throw','http'] as const)it(`${kind} ${failure} errors never relay provider secrets or instructions`,async()=>{
@@ -34,7 +35,7 @@ for(const kind of ['page','act'] as const) for(const failure of ['missing','star
  const key=failure==='missing'?undefined:'private-key';
  const handler=kind==='page'?browsePageHandler(key,'project',undefined,fetcher):browseActHandler(key,'project',undefined,undefined,undefined,fetcher);
  const args=kind==='page'?{url:'https://example.com',instruction:'read'}:{url:'https://example.com',task:'read',max_actions:1};
- const result=await dispatchTool({id:'failure-case',name:handler.name,args},{authenticatedUserId:'user-1',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1700000000000}),hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null,egressAllowlist:["example.com"],sanitise},{handlers:[handler]});
+ const result=await dispatchTool({id:'failure-case',name:handler.name,args},{authenticatedUserId:'user-1',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1700000000000}),hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null,egressAllowlist:["example.com"],sanitise,runTools:OWNER_CHAT_RUN},{handlers:[handler]});
  expect(result).toMatchObject({ok:false,source_taint:'external'});
  expect(result).not.toMatchObject({reason:'invalid_handler_result'});
  expect(JSON.stringify(result)).not.toContain('private-key');
@@ -51,7 +52,7 @@ for(const kind of ['page','act'] as const) it(`${kind} successful externally rea
  }) as typeof fetch;
  const handler=kind==='page'?browsePageHandler('key','project',undefined,fetcher):browseActHandler('key','project',undefined,undefined,undefined,fetcher);
  const args=kind==='page'?{url:'https://example.com',instruction:'read'}:{url:'https://example.com',task:'read',max_actions:1};
- const result=await dispatchTool({id:'success-case',name:handler.name,args},{authenticatedUserId:'user-1',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1700000000000}),hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null,egressAllowlist:['example.com'],sanitise},{handlers:[handler]});
+ const result=await dispatchTool({id:'success-case',name:handler.name,args},{authenticatedUserId:'user-1',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1700000000000}),hasApproval:()=>true,sourceTaint:null,toolArgSourceTaint:null,egressAllowlist:['example.com'],sanitise,runTools:OWNER_CHAT_RUN},{handlers:[handler]});
  expect(result).toMatchObject({ok:true,source_taint:'external'});
  expect(JSON.stringify(result)).toContain('public page data');
  expect(JSON.stringify(result)).not.toContain('private-session');

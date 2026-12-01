@@ -15,12 +15,12 @@ export type MessageDesk = Readonly<{
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 
-// The tool only proposes (same shape as send_email): the card carries the exact channel + content
-// and the desk replays them verbatim on Send it. There is no direct-send path on this surface;
-// ADR-0054's idempotency key collapses a second approval onto the first send.
+// The tool hands the send to the desk (same shape as send_email): it goes out at once when the owner asked for it, or the
+// card carries the exact channel and content and the desk replays them verbatim on Send it. ADR-0054's idempotency key
+// collapses a second approval onto the first send.
 export const sendMessageHandler = (desk: MessageDesk): ToolHandler<SendMessageArgs, unknown, ToolDispatcherContext> => ({
   name: 'send_message',
-  description: "Send a message on one of the owner's channels. Goes to the owner first as a review card; nothing sends until they approve it.",
+  description: "Send a message on one of the owner's channels. The result says whether it was sent or waits on the owner's review card.",
   schema: sendMessageArgsSchema,
   trigger_allowlist: allowlist('send_message'),
   autonomy_gated: false,

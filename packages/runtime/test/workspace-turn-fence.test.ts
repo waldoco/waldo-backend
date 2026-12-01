@@ -6,6 +6,7 @@ import { ClosedRunError } from '../src/channels/run-effect-scope';
 import { sanitise } from '../src/scribe/sanitiser';
 import { dispatchTool } from '../src/tools/dispatcher';
 import { workspaceToolHandlers } from '../src/tools/live/workspace';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // Host seam regression; the synthetic open interface does not prove DO registration.
 it.each(['mapping', 'body'] as const)('closed owner run cannot publish a workspace revision after its %s await', async phase => {
@@ -38,7 +39,7 @@ it.each(['mapping', 'body'] as const)('closed owner run cannot publish a workspa
     const trigger = 'user_message' as const;
     const context = { authenticatedUserId: 'owner', turnId: 'fixture-turn', trigger, runScope: scope,
       session: buildSessionState({ trigger, canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
-      hasApproval: () => false, sourceTaint: null, toolArgSourceTaint: null, sanitise,
+      hasApproval: () => false, sourceTaint: null, toolArgSourceTaint: null, sanitise, runTools: OWNER_CHAT_RUN,
     };
     const pending = dispatchTool({ id: 'write-call', name: 'workspace_write', args: { path: 'late.md', text: 'late bytes', mime: 'text/markdown', expected_revision: 0 } }, context, { handlers: workspaceToolHandlers(open) });
     const caught = pending.catch(error => error);

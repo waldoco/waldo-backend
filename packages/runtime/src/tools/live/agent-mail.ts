@@ -43,7 +43,7 @@ const refused = (error: string): ToolResult<unknown> => ({ ok: false, code: 'rej
 
 export const sendAgentMailHandler = (host: AgentMailToolHost): ToolHandler<SendAgentMailArgs, unknown, ToolDispatcherContext> => ({
   name: 'send_agent_mail',
-  description: "Send an email as Waldo itself, from the owner's Waldo address, signed as their assistant; send_email sends from the owner's own Gmail instead. The owner gets a review card with the exact sender, recipients, subject and words, and nothing sends until they approve it. To reply in a mail thread Waldo is part of, set in_reply_to to the Message-ID of the mail it answers. body_markdown takes paragraphs, **bold**, *italic*, [links](https://…), lists and one table.",
+  description: "Send an email as Waldo itself, from the owner's Waldo address, signed as their assistant; send_email sends from the owner's own Gmail instead. The result says whether it went out or waits on the owner's review card with the exact sender, recipients, subject and words. To reply in a mail thread Waldo is part of, set in_reply_to to the Message-ID of the mail it answers. body_markdown takes paragraphs, **bold**, *italic*, [links](https://…), lists and one table.",
   schema: sendAgentMailArgsSchema,
   trigger_allowlist: allowlist('send_agent_mail'),
   autonomy_gated: false,

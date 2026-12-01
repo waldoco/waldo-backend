@@ -11,6 +11,7 @@ const { createOwnerResponder } = await import('../src/channels/owner-turn');
 const { rememberArgsSchema } = await import('@waldo/contracts');
 const memory = { pendingTopics: () => [], claims: () => [], allClaims: () => [], recall: () => [], nodes: () => [], edges: () => [], statements: () => [], barriers: () => [], forgetGeneration: () => 0, settle: () => {} };
 const responder = () => createOwnerResponder('fixture', undefined, memory as never, undefined, undefined, [{ name: 'remember', description: 'fixture', schema: rememberArgsSchema, autonomy_gated: false, trigger_allowlist: ['user_message'], mutates_state: true, handle: async () => { calls.remember++; return { ok: true, data: { id: 1, status: 'stored' }, source_taint: null }; } }] as never);
+// One catalogue: remember is always shown; with memory writes off the call is refused (memory_writes_off) and nothing is kept.
 const advertised = () => JSON.parse(calls.inputs[0]!).tools.some((tool: { name: string }) => tool.name === 'remember');
 const timer = <T>(_name: string, work: () => Promise<T>) => work();
 beforeEach(() => { calls.writer = 0; calls.inputs = []; calls.remember = 0; });
@@ -19,7 +20,7 @@ it('host-selected memoryWrites:false blocks remember independent of owner prose'
   const reply = await responder().respond(ownerTyped({ traceId: 'optout', conversationRef: 'owner', surface: 'telegram', text: 'Synthetic hello', memoryWrites: false }), timer);
   expect(calls.inputs).toHaveLength(2);
   expect(calls.remember).toBe(0);
-  expect(advertised()).toBe(false);
+  expect(advertised()).toBe(true);
   expect(calls.writer).toBe(0);
   expect(reply).not.toContain('memory stored (accepted)');
 });
@@ -40,7 +41,7 @@ it('captures host control before any awaited reply and rejects a model write aft
   await replying;
   expect(calls.inputs).toHaveLength(2);
   expect(calls.remember).toBe(0);
-  expect(advertised()).toBe(false);
+  expect(advertised()).toBe(true);
   expect(calls.writer).toBe(0);
 });
 
@@ -52,6 +53,6 @@ it('captures host control before entering a scoped responder and rejects a model
   await replying;
   expect(calls.inputs).toHaveLength(2);
   expect(calls.remember).toBe(0);
-  expect(advertised()).toBe(false);
+  expect(advertised()).toBe(true);
   expect(calls.writer).toBe(0);
 });

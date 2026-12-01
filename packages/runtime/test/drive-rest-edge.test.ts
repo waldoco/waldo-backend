@@ -5,6 +5,7 @@ import {readDriveHandler} from '../src/tools/live/drive';
 import {dispatchTool} from '../src/tools/dispatcher';
 import {CREDENTIAL_MARKER,sanitise} from '../src/scribe/sanitiser';
 import {routerSignature} from '../src/identity/owner-directory';
+import {OWNER_CHAT_RUN} from './helpers/run-facts';
 let serve:(r:Request)=>Promise<Response>;
 const cfg:Record<string,string>={SUPABASE_URL:'https://db.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',WALDO_ROUTER_HMAC_SECRET:'fixture-router',GOOGLE_CLIENT_ID:'fixture-client',GOOGLE_CLIENT_SECRET:'fixture-secret'};
 // A fresh edge isolate per test: the proxy keeps access tokens for its isolate, and each test starts with none.
@@ -54,7 +55,7 @@ it('structured API-disabled 403 is actionable without claiming scope failure',as
 const runtimeRead=async(args:unknown)=>{
  const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
  const handler=readDriveHandler({client:async()=>proxy.client('owner','conn')},true);
- return dispatchTool({id:'drive-wire',name:'read_drive',args},{authenticatedUserId:'owner',turnId:'drive-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[handler]});
+ return dispatchTool({id:'drive-wire',name:'read_drive',args},{authenticatedUserId:'owner',turnId:'drive-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise,runTools:OWNER_CHAT_RUN},{handlers:[handler]});
 };
 it.each(['recent','search','get'])('actual dispatcher→Core handler→signed GoogleProxy→Edge→HTTP %s metadata read',async action=>{
  const f=fixture(undefined,200,action==='get'?{id:'f'.repeat(12),name:'Report',mimeType:'text/plain',contentSnippet:'PRIVATE_CANARY'}:undefined);
@@ -91,7 +92,7 @@ it('actual dispatcher to signed proxy reads actual Docs body with no result ledg
  }));
  const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
  const handler=readDriveHandler({client:async()=>proxy.client('owner','conn')},true,true);
- const result=await dispatchTool({id:'content-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[handler]});
+ const result=await dispatchTool({id:'content-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise,runTools:OWNER_CHAT_RUN},{handlers:[handler]});
  expect(result).toMatchObject({ok:true,source_taint:'external',data:{text:marker,total_chars:marker.length,account:{connection_id:'conn'}}});expect(metadataReads).toBe(2);expect(JSON.stringify(f.log.mock.calls)).not.toContain(marker);expect(f.hops).not.toContain('proxy_idem_claim');expect(f.hops).not.toContain('proxy_idem_store');
 });
 // A plain canary loses its span in place (owner ruling, 1 December 2026); one only a decoded view shows still blocks the file.
@@ -100,7 +101,7 @@ it.each([btoa('1111111111111111')])('unsafe document content stays external and 
  vi.stubGlobal('fetch',vi.fn(async(raw:RequestInfo|URL,init?:RequestInit)=>{const u=new URL(String(raw));if(u.hostname==='www.googleapis.com')return u.searchParams.has('fields')?Response.json({id,name:'Plan',mimeType:'text/plain',modifiedTime:at,version:'17',capabilities:{canDownload:true}}):new Response(body,{headers:{'content-type':'text/plain'}});return original(raw,init);}));
  const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
  const h=readDriveHandler({client:async()=>proxy.client('owner','conn')},true,true);
- const result=await dispatchTool({id:'injection-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[h]});
+ const result=await dispatchTool({id:'injection-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise,runTools:OWNER_CHAT_RUN},{handlers:[h]});
  expect(result.ok).toBe(false);expect(result).toMatchObject({code:'forbidden',error:'The file failed safety checks, so none of it is shown.'});expect(f.hops).not.toContain('proxy_idem_store');
 });
 it('a plain canary in document content loses its span in place and the rest is read, still external (owner ruling, 1 December 2026)',async()=>{const body='Plan notes 1111111111111111 end';
@@ -108,7 +109,7 @@ it('a plain canary in document content loses its span in place and the rest is r
  vi.stubGlobal('fetch',vi.fn(async(raw:RequestInfo|URL,init?:RequestInit)=>{const u=new URL(String(raw));if(u.hostname==='www.googleapis.com')return u.searchParams.has('fields')?Response.json({id,name:'Plan',mimeType:'text/plain',modifiedTime:at,version:'17',capabilities:{canDownload:true}}):new Response(body,{headers:{'content-type':'text/plain'}});return original(raw,init);}));
  const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
  const h=readDriveHandler({client:async()=>proxy.client('owner','conn')},true,true);
- const result=await dispatchTool({id:'canary-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[h]});
+ const result=await dispatchTool({id:'canary-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',runTools:OWNER_CHAT_RUN,session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[h]});
  expect(result).toMatchObject({ok:true,source_taint:'external',data:{text:`Plan notes ${CREDENTIAL_MARKER} end`}});expect(JSON.stringify(result)).not.toContain('1111111111111111');expect(JSON.stringify(f.log.mock.calls)).not.toContain('1111111111111111');expect(f.hops).not.toContain('proxy_idem_store');
 });
 

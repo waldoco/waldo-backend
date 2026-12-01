@@ -116,6 +116,13 @@ describe('llmRequest', () => {
     }
   });
 
+  it('carries an optional offset where the per-owner system text starts, a positive integer', () => {
+    expect(llmRequestSchema.safeParse({ ...baseRequest, system: 'shared head\n\nowner text', system_owner_from: 11 }).success).toBe(true);
+    for (const system_owner_from of [0, -1, 1.5, '11', null]) {
+      expect(llmRequestSchema.safeParse({ ...baseRequest, system: 'shared head\n\nowner text', system_owner_from }).success, String(system_owner_from)).toBe(false);
+    }
+  });
+
   it('carries an optional hosted web search with an approximate location', () => {
     for (const web_search of [{}, { country: 'IN' }, { timezone: 'Asia/Kolkata' }, { country: 'IN', timezone: 'Asia/Kolkata' }]) {
       expect(llmRequestSchema.safeParse({ ...baseRequest, web_search }).success, JSON.stringify(web_search)).toBe(true);
