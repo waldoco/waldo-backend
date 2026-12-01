@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, OPENAI_GPT_6_1_SOL_MODEL, TOOL_PERMISSIONS, triggerTypeSchema, type ModelName, type ToolName } from '@waldo/contracts';
-import { loopCheckBackText, LOOP_CHECK_BACK_TOOLS } from '../src/channels/check-back';
+import { loopCheckBackText, OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import type { Loop } from '../src/channels/loops';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import { AnthropicMessagesAdapter } from '../src/llm/anthropic';
@@ -79,7 +79,7 @@ describe.each(['openai', 'anthropic'] as const)('with tool search on, %s can cal
     const at = wire(provider);
     const loop: Loop = { id: 'loop-1', title: 'Find the venue hours', due: '2030-11-04T09:00', status: 'open', created_at: 0, closed_at: null };
     const tools = [handler('get_context', () => ({ ok: true, data: { now: 'synthetic' }, source_taint: null })), handler('close_loop', () => ({ ok: true, data: { closed: true }, source_taint: null }))];
-    await responder(at, tools).prompt(`loop-${provider}`, `loop-${provider}`, loopCheckBackText([loop], Date.now(), 'UTC'), time, 'app', LOOP_CHECK_BACK_TOOLS);
+    await responder(at, tools).prompt(`loop-${provider}`, `loop-${provider}`, loopCheckBackText([loop], Date.now(), 'UTC'), time, 'app', [...OUTSIDE_TEXT_JOB_TOOLS, 'close_loop']);
     expect(reachable[provider](naming(at, 'with close_loop'), 'close_loop')).toBe(true);
   });
 

@@ -5,7 +5,11 @@ import { z } from 'zod';
 import { TOOL_PERMISSIONS, triggerTypeSchema, type LLMRequest, type ToolName } from '@waldo/contracts';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { ConversationStore } from '../src/channels/conversation-store';
-import { checkBackReply, DAY_CARD_TOOLS, LOOP_CHECK_BACK_TOOLS, loopCheckBackText } from '../src/channels/check-back';
+import { checkBackReply, loopCheckBackText, OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
+
+// A loop check-back's tools and a day card's: their reads, a card for any change, closing a loop and keeping a note.
+const LOOP_CHECK_BACK_TOOLS: readonly ToolName[] = [...OUTSIDE_TEXT_JOB_TOOLS, 'close_loop', 'remember'];
+const DAY_CARD_TOOLS = LOOP_CHECK_BACK_TOOLS;
 import { loopBook, loopHandlers, openLoopsPrompt } from '../src/channels/loops';
 import { passedLocal, passedSince } from '../src/channels/past-date';
 import { localIso } from '../src/channels/reminders';
@@ -77,7 +81,7 @@ const checkBack = async (sql: SqlStorage, closeId: (ids: LoopIds) => string, run
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture', toolLoader: 'harness' }];
   args[1] = store; args[3] = () => undefined; args[5] = tools as never; args[7] = false; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, leanScheduled: true,
+  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain },
     loopIsSourceBound: (loop) => book.sourceBound(loop), loopHasPassed: (loop) => book.passed(loop, now, 'UTC') };
   const owner = createOwnerResponder(...args);
   const due = [passed, ahead, dueToday, dueYesterday].filter((loop) => loop.due !== null && loop.due <= localIso(now, 'UTC').slice(0, 16));

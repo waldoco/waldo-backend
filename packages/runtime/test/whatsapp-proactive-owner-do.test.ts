@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEND_NOW_ONLY } from '../src/channels/delivery-routes';
 import { traceBook } from '../src/channels/harness';
 import { reminderBook } from '../src/channels/reminders';
+import { skipBaselines } from './helpers/baseline-clock';
 import { schedulePreferences } from '../src/channels/schedule-preferences';
 import { loopBook } from '../src/channels/loops';
 import { claimStore } from '../src/memory/claims';
@@ -96,6 +97,8 @@ const drive = async (name: string, script: (steps: Readonly<{
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     claimStore(state.storage.sql);
     ensureSchema(state.storage);
+    // The real clock: a Brief, Check-in or Close slot passed within the hour would run beside the reminder and be counted with it.
+    await skipBaselines(state, 'UTC');
     traceBook(state.storage.sql);
     const clockBack = (ms: number) => () => new Date(Date.now() - ms);
     const book = reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: clockBack(3_600_000) }, () => 'rem-1');

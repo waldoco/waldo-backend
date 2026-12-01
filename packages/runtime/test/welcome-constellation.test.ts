@@ -211,7 +211,7 @@ describe('a welcome build an earlier release left building', () => {
   // The owner object's boot line: a build finished here starts the loop's onboarding run once.
   const boot = async (sql: SqlStorage, state: DurableObjectState, at: number) => {
     const book = loopJobs(sql, new Scheduler(sql, state.storage, { ...productionDeps(), now: () => at }), () => at);
-    if (welcomeBuild(sql).settle(at)) await onboardingArrived(book, [], null, at, true);
+    if (welcomeBuild(sql).settle(at)) await onboardingArrived(book, at);
     return book;
   };
   const inObject = <T>(name: string, work: (sql: SqlStorage, state: DurableObjectState) => Promise<T>) =>

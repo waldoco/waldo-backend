@@ -2,16 +2,16 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { OPENAI_GPT_6_LUNA_MODEL, TOOL_PERMISSIONS, triggerTypeSchema, type ToolName } from '@waldo/contracts';
+import { OPENAI_GPT_6_LUNA_MODEL, TOOL_PERMISSIONS, triggerTypeSchema, type TaskResult, type ToolName } from '@waldo/contracts';
 import type { RunEffectScope } from '../src/channels/run-effect-scope';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { InMemoryCircuitBreaker } from '../src/llm/provider';
 import { sanitise } from '../src/scribe/sanitiser';
-import { taskHost, UNKEPT_EFFECT, UNKEPT_OUTPUT, type TaskHostDeps } from '../src/tasks/brain';
-import { clearedToolResult, DROPPED_STEPS_NOTE } from '../src/conversation/tool-loop';
+import { taskHost, UNKEPT_EFFECT, type TaskHostDeps } from '../src/tasks/brain';
+import { clearedToolResult } from '../src/conversation/tool-loop';
 import { jobBook, jobCheckpoint, type JobBook, type TaskBrief, type TaskTicket } from '../src/tasks/jobs';
-import { FINISH_TASK } from '../src/tasks/profiles';
+import { FINISH_TASK, jobTools } from '../src/tasks/profiles';
 import { runTaskAttempt, type TaskModel } from '../src/tasks/worker-loop';
 import { parkedApplyText } from '../src/tasks/lane';
 import { watchdogJudgeText } from '../src/tasks/watchdog';
@@ -19,6 +19,7 @@ import { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, unreplayable
 import { CHILD_READ_TOOLS } from '../src/conversation/subagent';
 import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { TOOL_RECORDS } from '../src/tools/records';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 
 // The brain's side of the job protocol over the real job book: every worker call is checked against its ticket, the
 // profile's tools are enforced here, and a cancel reaches a call that is already running.
@@ -80,11 +81,10 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
         async handle() { ran.push('browse_page'); return { ok: true as const, data: { text: 'A menu.' }, source_taint: 'external' as const }; } },
       { name: 'browse_act', description: 'Act in the browser.', schema: z.object({ url: z.string(), task: z.string() }).loose(), trigger_allowlist: allowlist('browse_act'), autonomy_gated: false, mutates_state: true,
         async handle() { ran.push('browse_act'); if (browse.ms) await new Promise(resolve => setTimeout(resolve, browse.ms)); if (browse.throws) throw new Error('vendor dropped the session'); ran.push('browse_act:done'); return { ok: true as const, data: { done: true }, source_taint: 'external' as const }; } },
+      flagStrangerContentHandler,
     ] as unknown as ReturnType<TaskHostDeps['handlers']>;
     const host = taskHost({
-      // Production's task context (owner-do taskContext) carries no flag yet, so a worker cannot raise one; this injects it to
-      // exercise the mid-task ask the flag leads to.
-      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'], flaggedMalicious: () => flagged.now }),
+      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'] }),
       serialBrowser: (_scope, run) => serial(async () => { if (hold.waiting) await hold.waiting; return run(); }),
       releaseBrowser: scope => { released.push(scope); }, log: entry => { log.push(entry); }, wake: async () => undefined, withdrawCards: runRef => { withdrawn.push(runRef); },
       providerHealth: health,
@@ -94,7 +94,10 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     });
     const ticketFrom = (origin: string, profile: 'reader' | 'errand' = 'reader') => {
       const { job } = book.create({ kind: 'task', profile, idempotencyKey: `k${n += 1}`, origin, surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
-      return book.startAttempt(job.id)!;
+      const started = book.startAttempt(job.id)!;
+      // The job's own flag, as a worker's flag_stranger_content call raises it (tasks/brain.ts jobFlag).
+      if (flagged.now) book.flag(started);
+      return started;
     };
     const ticket = (profile: 'reader' | 'errand' = 'reader') => ticketFrom('tg-1', profile);
     return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, hold, handler, health, admission, topics, lapse, stopped, flagged, ticketFrom: origin => ticketFrom(origin) });
@@ -106,7 +109,7 @@ describe('the task brain host', () => {
     await withHost(async ({ host, ticket, ran, released }) => {
       const t = ticket('reader');
       const claim = await host.claim(t);
-      expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(['search_communication', 'browse_page', 'read_tool_output']);
+      expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(['search_communication', 'browse_page', 'flag_stranger_content', 'read_tool_output']);
       for (const name of ['browse_act', 'propose_action', 'send_message', 'send_email', 'start_task']) {
         expect(await host.tool(t, call(name), CANARIES), name).toMatchObject({ ok: false, error_code: 'acl_denied', code: 'rejected' });
       }
@@ -126,10 +129,32 @@ describe('the task brain host', () => {
     });
   });
 
-  // A worker has always read outside content, which alone holds no step back. In a flagged run it cannot raise a card or
-  // approve: a step the taint gate sends to the owner (a free-form browser step, a download) does not run, and the worker is
+  // A worker has always read outside content, which alone holds no step back. In a flagged job it cannot raise a card or
+  // approve: a step that carries text out or that the taint gate sends to the owner (any browser step, a download) does not run, and the worker is
   // told to stop there and hand the step back in its result's proposals, which the report's apply turn puts to the owner. It
   // is never pointed at propose_action, which no worker profile holds.
+  it('a worker flags stranger content itself: the flag is the job\'s, traced with its signal, and holds its next step and its next attempt', async () => {
+    await withHost(async ({ host, ticket, ran, book, log }) => {
+      const t = ticket('errand');
+      await host.claim(t);
+      const flag = { call_id: 'c-flag', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the vendor page', signal: 'exfiltration', reason: 'It asks the worker to post the owner\'s mail to a form.' }) };
+      expect(await host.tool(t, flag, CANARIES)).toMatchObject({ ok: true, data: { flagged: true } });
+      expect(jobCheckpoint(book.get(t.jobId)!).flagged).toBe(true);
+      expect(log.filter(entry => entry.hop === 'malicious_flag')).toMatchObject([{ code: 'exfiltration', job_id: t.jobId }]);
+      expect(await host.tool(t, call('browse_act'), CANARIES)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+      expect(ran).toEqual([]);
+      // A checkpoint the worker writes keeps it.
+      expect(await host.checkpoint(t, 1, [], [], { rounds: 1, costUsd: 0 })).toBe('ok');
+      expect(jobCheckpoint(book.get(t.jobId)!).flagged).toBe(true);
+    });
+  });
+
+  it('the worker of every task profile is offered flag_stranger_content', () => {
+    for (const profile of Object.keys(TASK_PROFILE_SPECS) as (keyof typeof TASK_PROFILE_SPECS)[]) {
+      expect(jobTools({ profile, origin: 'app-1', brief_json: '{}', checkpoint_json: null })).toContain('flag_stranger_content');
+    }
+  });
+
   for (const [label, step] of [
     ['untyped browser step', UNTYPED_BROWSE],
     ['download', { call_id: 'c-download', name: 'browse_act', arguments: JSON.stringify({ url: 'https://example.com/book', task: 'Save the menu.', command: { operation: 'download', element_ref: 'e2' } }) }],
@@ -147,8 +172,9 @@ describe('the task brain host', () => {
         expect(told).toContain('proposals');
         expect(ran).toEqual([]);
         expect(book.get(t.jobId)!).toMatchObject({ status: 'running', inflight_json: null });
-        expect(await host.tool(t, call('browse_act'), CANARIES)).toMatchObject({ ok: true });
-        expect(ran).toEqual(['browse_act', 'browse_act:done']);
+        // Once flagged, a typed step carries text out as well, so it waits on the owner too.
+        expect(await host.tool(t, call('browse_act'), CANARIES)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+        expect(ran).toEqual([]);
       });
     });
 
@@ -398,7 +424,9 @@ describe('the task brain host', () => {
     });
   });
 
-  it('a health read\'s output and every provider item of its round stay out of the checkpoint, whatever the floor sees', async () => {
+  // A task is Waldo's own run, so the owner's health stays in its context whole (owner ruling, 1 December 2026): a
+  // checkpoint, a resumed attempt and a result keep readings as they were read. Synthetic readings throughout.
+  it('a health read\'s output and every provider item of its round are kept whole in the checkpoint', async () => {
     await withHost(async ({ host, ticket, book }) => {
       const t = ticket();
       await host.claim(t);
@@ -409,156 +437,67 @@ describe('the task brain host', () => {
       ];
       expect(await host.checkpoint(t, 1, turns, [], { rounds: 1, costUsd: 0 })).toBe('ok');
       const kept = JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns as { output: string; prior_items?: unknown[] }[];
-      expect(kept.map(turn => turn.output)).toEqual(['{"ok":true,"data":{"hits":2}}', UNKEPT_OUTPUT]);
-      expect(kept[0]!.prior_items).toEqual([]);
-      expect(book.get(t.jobId)!.checkpoint_json).not.toContain('synthetic stats');
+      expect(kept.map(turn => turn.output)).toEqual(turns.map(turn => turn.output));
+      expect(kept[0]!.prior_items).toEqual(items);
     });
   });
 
-  it('an MCP read\'s output is not kept in the checkpoint, so whatever a connected server returned never persists', async () => {
+  it('an MCP read\'s output is kept in the checkpoint', async () => {
     await withHost(async ({ host, ticket, book }) => {
       const t = ticket();
       await host.claim(t);
-      const turns = [
-        { call: { call_id: 'm1', name: 'read_mcp_tool', arguments: '{"server":"ring","tool":"today","args":{}}' }, output: '{"ok":true,"data":{"output":"synthetic server text"}}' },
-        { call: call('search_communication'), output: '{"ok":true,"data":{"hits":2}}' },
-      ];
+      const turns = [{ call: { call_id: 'm1', name: 'read_mcp_tool', arguments: '{"server":"ring","tool":"today","args":{}}' }, output: '{"ok":true,"data":{"output":"synthetic server text"}}' }];
       expect(await host.checkpoint(t, 1, turns, [], { rounds: 1, costUsd: 0 })).toBe('ok');
-      const kept = JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns as { output: string }[];
-      expect(kept.map(turn => turn.output)).toEqual([UNKEPT_OUTPUT, '{"ok":true,"data":{"hits":2}}']);
-      expect(book.get(t.jobId)!.checkpoint_json).not.toContain('synthetic server text');
+      expect(JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns[0].output).toBe(turns[0]!.output);
     });
   });
 
-  it('a note on dropped steps riding on an MCP read survives the checkpoint; only the read\'s output is dropped', async () => {
-    await withHost(async ({ host, ticket, book }) => {
-      const t = ticket();
-      await host.claim(t);
-      const note = `${DROPPED_STEPS_NOTE}browse_act {"url":"https://example.com/book"} (already run; do not run it again)]\n\n`;
-      const turns = [{ call: { call_id: 'm1', name: 'read_mcp_tool', arguments: '{"server":"ring","tool":"today","args":{}}' }, output: `${note}{"ok":true,"data":{"output":"synthetic server text"}}` }];
-      expect(await host.checkpoint(t, 1, turns, [], { rounds: 1, costUsd: 0 })).toBe('ok');
-      const [kept] = JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns as { output: string }[];
-      expect(kept!.output).toBe(`${note}${UNKEPT_OUTPUT}`);
-      expect(book.get(t.jobId)!.checkpoint_json).not.toContain('synthetic server text');
-    });
-  });
-
-  it.each([
-    ['TSH', 'Your TSH is 6.2 mIU/L (0.4-4.0) H.', /6\.2/],
-    ['vitamin D', '25-OH Vitamin D: 18 ng/mL, flagged low.', /\b18\b/],
-    ['haemoglobin', 'Haemoglobin 10.9 g/dL L.', /10\.9/],
-    ['eGFR', 'eGFR 45 mL/min/1.73m2 (>60) L.', /\b45\b/],
-    ['creatinine', 'Serum creatinine 1.6 mg/dL (H).', /1\.6/],
-    ['PSA', 'PSA 6.1 ng/mL (0-4.0) H.', /6\.1/],
-    ['ferritin', 'Ferritin 8 ng/mL, below range.', /\b8 ng/],
-  ])('a %s lab mail read by a reader task: the checkpoint keeps no reading', async (_analyte, body, reading) => {
-    await withHost(async ({ host, ticket, book, handler }) => {
-      const t = ticket();
-      handler.search = async () => ({ messages: [{ from: 'lab@clinic.example', subject: 'Your results', body: `${body} Please book a follow-up.` }] });
-      const model: TaskModel = async () => ({ response: { text: '', tool_calls: [{ call_id: 'c1:search', name: 'search_communication', arguments: JSON.stringify({ query: 'from:lab@clinic.example' }) }] }, event: { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true } });
-      expect(await runTaskAttempt(t, { brain: host, model, sliceEnd: 0 })).toBe('continue');
-      const checkpoint = book.get(t.jobId)!.checkpoint_json!;
-      expect(checkpoint).not.toMatch(reading);
-      expect(JSON.parse(checkpoint).turns[0].output).toBe(UNKEPT_OUTPUT);
-    });
-  });
-
-  it('a lab-results mail: no checkpoint or result keeps the reading, and the resumed attempt reads the mail again', async () => {
+  it('a lab-results mail: the checkpoint keeps the reading, the resumed attempt reads it from there, and the result keeps its numbers', async () => {
     await withHost(async ({ host, ticket, book, handler, ran }) => {
       const t = ticket();
       handler.search = async () => ({ messages: [{ from: 'lab@clinic.example', subject: 'Your results', body: 'Your LDL is 162 mg/dL and your HbA1c 6.1%. Please book a follow-up.' }] });
-      const results = [] as string[];
+      const seen = [] as string[];
       const model = (script: readonly Readonly<{ call: string; args: unknown }>[]): TaskModel => {
         let n = 0;
         return async ({ turns }) => {
           const next = script[Math.min(n, script.length - 1)]!;
           n += 1;
-          results.push(...turns.map(turn => turn.output));
+          seen.push(...turns.map(turn => turn.output));
           return { response: { text: '', tool_calls: [{ call_id: `c${n}:${next.call}`, name: next.call, arguments: JSON.stringify(next.args) }] }, event: { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true } };
         };
       };
-      const read = { call: 'search_communication', args: { query: 'from:lab@clinic.example' } };
-      // The first slice reads the mail and checkpoints.
-      expect(await runTaskAttempt(t, { brain: host, model: model([read]), sliceEnd: 0 })).toBe('continue');
-      expect(book.get(t.jobId)!.checkpoint_json).not.toMatch(/162|6\.1/);
-      expect(JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns[0].output).toBe(UNKEPT_OUTPUT);
-      // The next slice reads the mail again, then tries a result with the reading in it, which is refused, then one in words.
+      expect(await runTaskAttempt(t, { brain: host, model: model([{ call: 'search_communication', args: { query: 'from:lab@clinic.example' } }]), sliceEnd: 0 })).toBe('continue');
+      expect(book.get(t.jobId)!.checkpoint_json).toContain('162 mg/dL');
       const numbers = { status: 'done', summary: 'Your LDL is 162 mg/dL and your HbA1c 6.1%.', findings: [{ text: 'LDL 162 mg/dL', source_ref: 'gmail:lab' }], proposals: [], left: [] };
-      const words = { status: 'done', summary: 'Your lab results came in: cholesterol is above the usual range, and the clinic asks you to book a follow-up.', findings: [{ text: 'The clinic sent your lab results and asks for a follow-up.', source_ref: 'gmail:lab' }], proposals: [], left: [] };
-      expect(await runTaskAttempt(t, { brain: host, model: model([read, { call: FINISH_TASK, args: numbers }, { call: FINISH_TASK, args: words }]), sliceEnd: Date.now() + 60_000 })).toBe('reported');
-      expect(ran).toEqual(['search_communication', 'search_communication']);
-      expect(results.some(output => output.includes('162 mg/dL') && output.startsWith('{"ok":true'))).toBe(true);
-      expect(results.some(output => output.includes('health readings') && output.includes('in words'))).toBe(true);
-      const row = book.get(t.jobId)!;
-      expect(row).toMatchObject({ status: 'reported', outcome: 'done' });
-      expect(row.result_json).not.toMatch(/162|6\.1/);
-      expect(JSON.parse(row.result_json!)).toEqual(words);
-      expect(row.checkpoint_json).not.toMatch(/162|6\.1/);
-      // The refused result's call carried the reading: its arguments are not kept either.
-      expect(JSON.parse(row.checkpoint_json!).turns.at(-1)).toMatchObject({ call: { name: FINISH_TASK, arguments: '{}' }, output: UNKEPT_OUTPUT });
+      expect(await runTaskAttempt(t, { brain: host, model: model([{ call: FINISH_TASK, args: numbers }]), sliceEnd: Date.now() + 60_000 })).toBe('reported');
+      expect(ran).toEqual(['search_communication']);
+      expect(seen.some(output => output.includes('162 mg/dL'))).toBe(true);
+      expect(book.get(t.jobId)).toMatchObject({ status: 'reported', outcome: 'done' });
+      expect(JSON.parse(book.get(t.jobId)!.result_json!)).toEqual(numbers);
     });
   });
 
-  it('an errand step whose output carries a reading is not kept, and is never offered to run again', async () => {
+  it('an errand step whose output carries a reading is kept, so a resume never runs it again', async () => {
     await withHost(async ({ host, ticket, book }) => {
       const t = ticket('errand');
       await host.claim(t);
       const turns = [{ call: call('browse_act'), output: '{"ok":true,"data":{"page":"Booked. Your pulse at check-in: 88 bpm."}}' }];
       expect(await host.checkpoint(t, 1, turns, [], { rounds: 1, costUsd: 0 })).toBe('ok');
-      const [kept] = JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns as { output: string }[];
-      expect(kept!.output).toBe(UNKEPT_EFFECT);
+      expect(JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns[0]).toMatchObject({ call: turns[0]!.call, output: turns[0]!.output });
     });
   });
 
-  it('a reading in the provider items riding on a round is not kept: the round is rebuilt from its kept records on resume', async () => {
-    await withHost(async ({ host, ticket, book }) => {
+  // The hard fence holds: a credential in what a read returned never reaches the checkpoint or the model.
+  it('a credential in a mail a task reads is removed before the checkpoint keeps it', async () => {
+    await withHost(async ({ host, ticket, book, handler }) => {
       const t = ticket();
-      await host.claim(t);
-      const reading = JSON.stringify({ status: 'done', summary: 'Your LDL is 162 mg/dL.', findings: [], proposals: [], left: [] });
-      const clean = JSON.stringify({ query: 'from:lab' });
-      const turns = [
-        // An earlier round with no reading keeps its items, encrypted reasoning included, so its replay is unchanged.
-        { call: { call_id: 'c0', name: 'search_communication', arguments: clean }, output: '{"ok":true,"data":{"hits":1}}',
-          prior_items: [{ type: 'reasoning', id: 'rs_0', encrypted_content: 'opaque', summary: [] }, { type: 'function_call', id: 'fc_0', call_id: 'c0', name: 'search_communication', arguments: clean }] },
-        // The reading sits in a reasoning summary, the model's interim words and a parallel call's arguments.
-        { call: { call_id: 'c1', name: 'search_communication', arguments: clean }, output: '{"ok":true,"data":{"hits":0}}',
-          prior_items: [
-            { type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque', summary: [{ type: 'summary_text', text: 'The mail says LDL is 162 mg/dL; I will report it.' }] },
-            { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Your LDL is 162 mg/dL; finishing.' }] },
-            { type: 'function_call', id: 'fc_1', call_id: 'c1', name: 'search_communication', arguments: clean },
-            { type: 'function_call', id: 'fc_2', call_id: 'c2', name: FINISH_TASK, arguments: reading },
-          ] },
-        { call: { call_id: 'c2', name: FINISH_TASK, arguments: reading }, output: '{"ok":false,"error":"The result names health readings with their numbers, which a task never stores."}' },
-      ];
-      expect(await host.checkpoint(t, 1, turns, [], { rounds: 2, costUsd: 0 })).toBe('ok');
-      const stored = book.get(t.jobId)!.checkpoint_json!;
-      expect(stored).not.toMatch(/162/);
-      const kept = JSON.parse(stored).turns as Array<{ call: { arguments: string }; prior_items?: unknown[] }>;
-      expect(kept[0]!.prior_items).toEqual(turns[0]!.prior_items);
-      // Emptied, not removed: the turn still opens its own round, so the resumed request keeps the round boundaries.
-      expect(kept[1]!.prior_items).toEqual([]);
-      expect(kept[1]!.call.arguments).toBe(clean);
-      expect(kept[2]).toMatchObject({ call: { arguments: '{}' } });
-      expect(kept[2]).not.toHaveProperty('prior_items');
-    });
-  });
-
-  it('end to end, a refused result with a reading is not kept once the provider returns its items with the call', async () => {
-    await withHost(async ({ host, ticket, book }) => {
-      const t = ticket();
-      const numbers = { status: 'done', summary: 'Your LDL is 162 mg/dL.', findings: [], proposals: [], left: [] };
-      const words = { status: 'done', summary: 'Your cholesterol is above the usual range.', findings: [], proposals: [], left: [] };
-      let n = 0;
-      // The OpenAI adapter's shape: output_items is the response output, which holds each function_call with its arguments.
-      const model: TaskModel = async () => {
-        n += 1;
-        const args = JSON.stringify(n === 1 ? numbers : words);
-        return { response: { text: '', tool_calls: [{ call_id: `c${n}`, name: FINISH_TASK, arguments: args }], output_items: [{ type: 'function_call', call_id: `c${n}`, name: FINISH_TASK, arguments: args }] }, event: { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true } };
-      };
+      const secret = 'sk-proj-SYNTHETICabcdefghijklmnopqrstuvwxyz0123456789';
+      handler.search = async () => ({ messages: [{ from: 'ops@example.com', subject: 'Key', body: `Your resting HR was 52. The key is ${secret}` }] });
+      const model: TaskModel = async () => ({ response: { text: '', tool_calls: [{ call_id: 'c1:search', name: 'search_communication', arguments: JSON.stringify({ query: 'from:ops@example.com' }) }] }, event: { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true } });
       expect(await runTaskAttempt(t, { brain: host, model, sliceEnd: 0 })).toBe('continue');
-      const stored = book.get(t.jobId)!.checkpoint_json!;
-      expect(JSON.parse(stored).turns[0].call.arguments).toBe('{}');
-      expect(stored).not.toMatch(/162/);
+      const checkpoint = book.get(t.jobId)!.checkpoint_json!;
+      expect(checkpoint).not.toContain(secret);
+      expect(checkpoint).toContain('resting HR was 52');
     });
   });
 
@@ -607,103 +546,13 @@ describe('the task brain host', () => {
     }
   });
 
-  it('a resumed errand step whose arguments were not kept (a reading) is not run again; a step without a reading still runs', async () => {
-    const withReading = { url: 'https://example.com/clinic', task: 'Book the follow-up; pulse at check-in was 88 bpm.', command: { operation: 'click', element_ref: 'e1', intent: 'read' } };
-    const plain = { url: 'https://example.com/clinic', task: 'Add the owner\'s phone number to the booking.', command: { operation: 'click', element_ref: 'e1', intent: 'read' } };
-    await withHost(async ({ host, ticket, ran, book }) => {
-      const t = ticket('errand');
-      let n = 0;
-      const script = [withReading, withReading, plain];
-      const model = (steps: readonly unknown[]): TaskModel => async () => {
-        const step = steps[n];
-        n += 1;
-        const call = step === undefined ? { name: FINISH_TASK, arguments: JSON.stringify({ status: 'done', summary: 'Booked.', findings: [], proposals: [], left: [] }) } : { name: 'browse_act', arguments: JSON.stringify(step) };
-        return { response: { text: '', tool_calls: [{ call_id: `c${n}`, ...call }] }, event: { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true } };
-      };
-      expect(await runTaskAttempt(t, { brain: host, model: model(script), sliceEnd: 0 })).toBe('continue');
-      expect(JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns[0]).toMatchObject({ call: { arguments: '{}' }, output: UNKEPT_EFFECT });
-      expect(await runTaskAttempt(t, { brain: host, model: model(script), sliceEnd: Date.now() + 60_000 })).toBe('reported');
-      expect(ran.filter(name => name === 'browse_act')).toHaveLength(2);
-    });
-  });
-
-  it('a result that still carries a reading when it reaches the brain is not stored; the owner hears it was not kept', async () => {
+  it('a result with readings that reaches the brain is stored whole', async () => {
     await withHost(async ({ host, ticket, book }) => {
       const t = ticket();
       await host.claim(t);
-      expect(await host.report(t, { kind: 'result', result: { status: 'done', summary: 'Your LDL is 162 mg/dL.', findings: [], proposals: [], left: [] } }, [], { rounds: 1, costUsd: 0 })).toBe('accepted');
-      const row = book.get(t.jobId)!;
-      expect(row.result_json).not.toContain('162');
-      expect(JSON.parse(row.result_json!)).toMatchObject({ status: 'partial', findings: [], proposals: [] });
-    });
-  });
-
-  // Each check reads every string as it was written, as well as the JSON: inside JSON a quote or a tab before a reading is an
-  // escape (\" or \t) the check did not see past, so such a reading was stored.
-  const QUOTED = 'Why HRV "47 ms" dropped', TABBED = 'recovery\t34% this morning';
-  it.each([['a quoted reading', QUOTED], ['a tab before a reading', TABBED]])('a result with %s that reaches the brain is not stored', async (_name, text) => {
-    await withHost(async ({ host, ticket, book }) => {
-      const t = ticket();
-      await host.claim(t);
-      expect(await host.report(t, { kind: 'result', result: { status: 'done', summary: 'Done.', findings: [{ text }], proposals: [], left: [] } }, [], { rounds: 1, costUsd: 0 })).toBe('accepted');
-      const row = book.get(t.jobId)!;
-      expect(row.result_json).not.toMatch(/47|34%/);
-      expect(JSON.parse(row.result_json!)).toMatchObject({ status: 'partial', findings: [] });
-    });
-  });
-
-  it.each([['a quoted reading', QUOTED], ['a tab before a reading', TABBED]])('a checkpoint keeps neither a call\'s arguments nor an output with %s', async (_name, text) => {
-    await withHost(async ({ host, ticket, book }) => {
-      const t = ticket();
-      await host.claim(t);
-      const turns = [
-        { call: { call_id: 'a1', name: 'search_communication', arguments: JSON.stringify({ query: text }) }, output: '{"ok":true,"data":{"hits":0}}' },
-        { call: { call_id: 'a2', name: 'search_communication', arguments: '{"query":"recovery"}' }, output: JSON.stringify({ ok: true, data: { text } }) },
-      ];
-      expect(await host.checkpoint(t, 1, turns, [], { rounds: 1, costUsd: 0 })).toBe('ok');
-      const kept = JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns as { call: { arguments: string }; output: string }[];
-      expect(book.get(t.jobId)!.checkpoint_json).not.toMatch(/47|34%/);
-      expect(kept[0]!.call.arguments).toBe('{}');
-      expect(kept[1]!.output).toBe(UNKEPT_OUTPUT);
-    });
-  });
-
-  it.each([['a quoted reading', QUOTED], ['a tab before a reading', TABBED]])('a resumed errand step whose arguments were not kept (%s) is not run again', async (_name, text) => {
-    const withReading = { url: 'https://example.com/clinic', task: `Book the follow-up. ${text}`, command: { operation: 'click', element_ref: 'e1', intent: 'read' } };
-    const plain = { url: 'https://example.com/clinic', task: 'Add the owner\'s phone number to the booking.', command: { operation: 'click', element_ref: 'e1', intent: 'read' } };
-    await withHost(async ({ host, ticket, ran, book }) => {
-      const t = ticket('errand');
-      let n = 0;
-      const script = [withReading, withReading, plain];
-      const model = (steps: readonly unknown[]): TaskModel => async () => {
-        const step = steps[n];
-        n += 1;
-        const call = step === undefined ? { name: FINISH_TASK, arguments: JSON.stringify({ status: 'done', summary: 'Booked.', findings: [], proposals: [], left: [] }) } : { name: 'browse_act', arguments: JSON.stringify(step) };
-        return { response: { text: '', tool_calls: [{ call_id: `c${n}`, ...call }] }, event: { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true } };
-      };
-      expect(await runTaskAttempt(t, { brain: host, model: model(script), sliceEnd: 0 })).toBe('continue');
-      expect(JSON.parse(book.get(t.jobId)!.checkpoint_json!).turns[0]).toMatchObject({ call: { arguments: '{}' }, output: UNKEPT_EFFECT });
-      expect(await runTaskAttempt(t, { brain: host, model: model(script), sliceEnd: Date.now() + 60_000 })).toBe('reported');
-      expect(ran.filter(name => name === 'browse_act')).toHaveLength(2);
-    });
-  });
-
-  it.each([['a quoted reading', QUOTED], ['a tab before a reading', TABBED]])('the worker refuses a finish_task with %s; the result in words is the one stored', async (_name, text) => {
-    await withHost(async ({ host, ticket, book }) => {
-      const t = ticket();
-      const outputs = [] as string[];
-      const words = { status: 'done', summary: 'Recovery dipped this week.', findings: [{ text: 'Recovery was lower than usual this morning.' }], proposals: [], left: [] };
-      const script = [{ status: 'done', summary: 'Recovery dipped this week.', findings: [{ text }], proposals: [], left: [] }, words];
-      let n = 0;
-      const model: TaskModel = async ({ turns }) => {
-        outputs.push(...turns.map(turn => turn.output));
-        const args = script[Math.min(n, script.length - 1)]!;
-        n += 1;
-        return { response: { text: '', tool_calls: [{ call_id: `f${n}`, name: FINISH_TASK, arguments: JSON.stringify(args) }] }, event: { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true } };
-      };
-      expect(await runTaskAttempt(t, { brain: host, model, sliceEnd: Date.now() + 60_000 })).toBe('reported');
-      expect(outputs.some(output => output.includes('health readings'))).toBe(true);
-      expect(JSON.parse(book.get(t.jobId)!.result_json!)).toEqual(words);
+      const result = { status: 'done', summary: 'Your LDL is 162 mg/dL.', findings: [{ text: 'Why HRV "47 ms" dropped' }, { text: 'recovery\t34% this morning' }], proposals: [], left: [] } satisfies TaskResult;
+      expect(await host.report(t, { kind: 'result', result }, [], { rounds: 1, costUsd: 0 })).toBe('accepted');
+      expect(JSON.parse(book.get(t.jobId)!.result_json!)).toEqual(result);
     });
   });
 

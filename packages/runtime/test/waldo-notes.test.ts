@@ -72,13 +72,11 @@ describe('Waldo\'s own notes', () => {
     });
   });
 
-  it('a page that holds a health reading is never kept, and says to put it in words', async () => {
+  it('a page that holds a health reading is kept: Waldo\'s notes may hold its reads, numbers included', async () => {
     await inStore(async sql => {
       const { rewrite } = handlers(sql);
-      const refused = await rewrite.handle({ text: 'Watching: resting heart rate 64 bpm three days running.', revision: 0 }, ctx());
-      expect(refused).toMatchObject({ ok: false, code: 'rejected' });
-      expect(waldoNotesBook(sql).read().revision).toBe(0);
-      expect(await rewrite.handle({ text: 'Watching: their nights have run short three days in a row.', revision: 0 }, ctx())).toMatchObject({ ok: true });
+      expect(await rewrite.handle({ text: 'Watching: resting heart rate 64 bpm three days running.', revision: 0 }, ctx())).toMatchObject({ ok: true });
+      expect(waldoNotesBook(sql).read().text).toContain('64 bpm');
     });
   });
 
