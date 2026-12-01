@@ -993,7 +993,7 @@ export const createOwnerResponder = (
           // Typed receipt input for the owner reply's last line (receiptLine reads no wording).
           const receipt = event.call.name === 'remember' && event.ok ? JSON.parse(event.output) as { data?: { status?: string } } : undefined;
           // Loaded definitions are the turn's own catalogue: no receipt, and nothing a later turn should read back as a result.
-          const loaded = event.call.name === FIND_TOOLS, file = event.call.name === 'export_artifact' && event.ok ? exportedFile(event.data) : null;; if (file && !turnFiles.some(kept => kept.ref === file.ref)) turnFiles.push(file);
+          const loaded = event.call.name === FIND_TOOLS, file = event.call.name === 'export_artifact' && event.ok ? exportedFile(event.data) : null; if (file && !turnFiles.some(kept => kept.ref === file.ref)) turnFiles.push(file);
           if (event.ok && !loaded && event.call.name !== END_RUN_TOOL) ranTools.push(toolOfCall(event.call));
           if (event.ok && privateOwner?.noteLoaded) noteToolsLoaded(event.call.name, event.output, privateOwner.noteLoaded);
           if (receipt?.data?.status !== 'duplicate' && !loaded) turnToolEvents.push({ seq: turnToolEvents.length + 1, call: { name: event.call.name, args: parseToolArgs(event.call.arguments, event.call.name) }, ok: event.ok, at: Date.now(), ...(event.code ? { code: event.code } : {}), ...(event.reason ? { reason: event.reason } : {}), ...(event.ok && proposalApplied(event.call.name, event.output) ? { applied: true as const } : {}) });
