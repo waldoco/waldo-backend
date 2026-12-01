@@ -8,6 +8,8 @@ import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { notifyOwnerHealthSamples } from '../src/health/zone-change-route';
 import { setHealthModelUse } from '../src/ingress/health-consent';
 import { inboxFactBodySchema } from '@waldo/contracts';
+import { loopInboxPort } from '../src/inbox/loop-port';
+import { inboxStore } from '../src/inbox/store';
 import { armAlarm } from '../src/scheduler/alarm-slot';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
@@ -206,6 +208,9 @@ describe('a recompute that changed a day, as a fact for the loop', () => {
       await recompute();
       expect(healthFacts(state)).toEqual([addDays(TODAY, -1), TODAY].map(day => ({ kind: 'health_changed', day, reasons: [] })));
       expect(factsRunArmed(state)).toBe(true);
+      // What the next loop run reads: a pointer to get_health for each day, with no reading in it.
+      const read = loopInboxPort(inboxStore(state.storage.sql, Date.now)).since(null, 10).facts.filter(fact => fact.kind === 'health');
+      expect(read.map(fact => [fact.summary, fact.read_with])).toEqual([addDays(TODAY, -1), TODAY].map(day => [`Health scores changed for ${day}`, 'get_health']));
       for (const leak of LEAKS) expect(dump(state), leak).not.toContain(leak);
     });
   });
