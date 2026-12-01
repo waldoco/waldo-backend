@@ -402,7 +402,7 @@
           "SCREEN_TIME": "1",
           "PHONE_CONTEXT": "0",
           "DEVICE_SIGNALS": "1",
-          "UNDO_SEND_HOLD_MS": "10000",
+          "UNDO_SEND_HOLD_MS": "0",
           "ONE_LOOP": "1",
           "MEMORY_FILES": "0",
           "HEALTH_CHARTS": "1",
