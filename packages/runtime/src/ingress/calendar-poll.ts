@@ -1,7 +1,7 @@
 import type { CalendarWatchState } from '../connectors/google-push';
 import { newTraceId, type IngressMessage } from './queue';
 
-// The calendar safety poll under ONE_LOOP. Calendar pushes are the fast path; a calendar whose watch failed to start or
+// The calendar safety poll. Calendar pushes are the fast path; a calendar whose watch failed to start or
 // renew, whose channel lapsed, or that never got a channel (watches off, no push origin), sends none. Every
 // CALENDAR_POLL_EVERY_MS this hands each such calendar the owner reads, and only those,
 // to the same calendar converter a push reaches. The read starts at the calendar's own sync token, so a poll that finds

@@ -19,7 +19,7 @@ import { firstReport } from './first-report';
 import type { InboxPort } from '../inbox/store';
 import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
 
-// Lane C inside the owner object, under ONE_LOOP: the one place OwnerDO calls for told-today writes, the app's output routes and
+// Lane C inside the owner object: the one place OwnerDO calls for told-today writes, the app's output routes and
 // the live sync. OwnerDO builds it per call from its own storage; every store here is OwnerDO's SQLite or KV.
 export const APP_SYNC_HANDSHAKE_PATH = '/app/v1/sync/handshake';
 export const APP_ACTIVITY_PATH = '/app/v1/activity';
@@ -184,7 +184,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       host.wakeLoop();
       return answer({ state: 'accepted' });
     },
-    // The forget purge's stores for lane C's tables, present only once a table exists, so an owner who never ran ONE_LOOP is untouched.
+    // The forget purge's stores for lane C's tables, present only once a table exists, so an owner whose tables were never made is untouched.
     forgetStores(): readonly Readonly<{ name: string; run(texts: readonly string[]): Promise<number> }>[] {
       return [
         ...(tableExists(sql, 'told_today') ? [{ name: 'told_today', run: async (texts: readonly string[]) => { toldToday(sql).forget(texts); return 0; } }] : []),

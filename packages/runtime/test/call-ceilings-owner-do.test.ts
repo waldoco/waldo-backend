@@ -40,21 +40,30 @@ const deliver = async (instance: OwnerDO, id: string, text: string, doName: stri
 // short chat outgrows it.
 const HISTORY = 20_000;
 type ReplyShape = { history_tokens_est?: number; tools_tokens_est?: number; system_tokens_est?: number; current_tokens_est?: number; ceiling_tokens?: number; over_ceiling?: boolean };
-const replyShapes = (logs: { mock: { calls: unknown[][] } }): ReplyShape[] => logs.mock.calls.flatMap(([raw]) => {
-  try { const line = JSON.parse(String(raw)) as { hop?: string; shape?: { context?: ReplyShape } }; return line.hop === 'llm_reply' && line.shape?.context ? [line.shape.context] : []; } catch { return []; }
-});
+// A successful hop prints nothing to the console, so the reply call's context shape is read from the trace export.
+const CONTEXT_PREFIX = 'langfuse.observation.metadata.context_';
+const exported: string[] = [];
+const replyShapes = (): ReplyShape[] => exported.flatMap((body) => (JSON.parse(body) as { resourceSpans: { scopeSpans: { spans: { attributes: { key: string; value: { stringValue: string } }[] }[] }[] }[] })
+  .resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans)).flatMap(({ attributes }) => {
+    const at = new Map(attributes.map(({ key, value }) => [key, value.stringValue]));
+    if (at.get('langfuse.observation.metadata.hop') !== 'llm_reply') return [];
+    return [Object.fromEntries([...at].flatMap(([key, text]) => key.startsWith(CONTEXT_PREFIX) ? [[key.slice(CONTEXT_PREFIX.length), text === 'true' || text === 'false' ? text === 'true' : Number(text)]] : []))] as ReplyShape[];
+  }));
 
 it.each([['1'], [undefined]] as const)('a long WhatsApp chat with WALDO_CALL_CEILINGS=%s', async (ceilings) => {
   const doName = `call-ceilings-${ceilings ?? 'off'}`;
   calls.length = 0;
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_instance, state) => {
-    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ messages: [{ id: 'wamid.out' }] }));
-    const logs = vi.spyOn(console, 'log');
-    const instance = new OwnerDO(state, { ...env, ...(ceilings ? { WALDO_CALL_CEILINGS: ceilings } : {}), WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
+    exported.length = 0;
+    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input instanceof Request ? input.url : input).startsWith('https://langfuse.test')) { exported.push(String(init?.body)); return Response.json({}); }
+      return Response.json({ messages: [{ id: 'wamid.out' }] });
+    });
+    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', ...(ceilings ? { WALDO_CALL_CEILINGS: ceilings } : {}), WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       const said = Array.from({ length: 36 }, (_, index) => `Note ${index}: ${'the venue changed again and the caterer needs the final count by Thursday. '.repeat(51)}`);
       for (const [index, text] of said.entries()) await deliver(instance, `wamid.ceiling.${index}`, text, doName);
-      const shapes = replyShapes(logs);
+      const shapes = replyShapes();
       expect(shapes).toHaveLength(said.length);
       const last = shapes.at(-1)!;
       // The newest message always goes whole: what gives way is the oldest history.
@@ -70,7 +79,7 @@ it.each([['1'], [undefined]] as const)('a long WhatsApp chat with WALDO_CALL_CEI
       } else {
         expect(shapes.every((shape) => shape.ceiling_tokens === undefined && shape.over_ceiling === undefined)).toBe(true);
       }
-    } finally { logs.mockRestore(); net.mockRestore(); await state.storage.deleteAlarm(); }
+    } finally { net.mockRestore(); await state.storage.deleteAlarm(); }
   });
 }, 240_000);
 
@@ -80,14 +89,17 @@ it('the history budget comes from its setting and the chat ceiling from the mode
   const doName = 'call-ceilings-settings-stepped';
   calls.length = 0;
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_instance, state) => {
-    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ messages: [{ id: 'wamid.out' }] }));
-    const logs = vi.spyOn(console, 'log');
-    const instance = new OwnerDO(state, { ...env, WALDO_CALL_CEILINGS: '1', WALDO_STEPPED_WINDOW: '1', WALDO_HISTORY_BUDGET_TOKENS: '11429',
+    exported.length = 0;
+    const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input instanceof Request ? input.url : input).startsWith('https://langfuse.test')) { exported.push(String(init?.body)); return Response.json({}); }
+      return Response.json({ messages: [{ id: 'wamid.out' }] });
+    });
+    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_CALL_CEILINGS: '1', WALDO_STEPPED_WINDOW: '1', WALDO_HISTORY_BUDGET_TOKENS: '11429',
       OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       const said = Array.from({ length: 12 }, (_, index) => `Note ${index}: ${'the venue changed again and the caterer needs the final count by Thursday. '.repeat(51).trim()}`);
       for (const [index, text] of said.entries()) await deliver(instance, `wamid.stepped.${index}`, text, doName);
-      const shapes = replyShapes(logs);
+      const shapes = replyShapes();
       expect(shapes).toHaveLength(said.length);
       for (const shape of shapes) {
         expect(shape.history_tokens_est!).toBeLessThanOrEqual(11_429 * 1.1);
@@ -104,6 +116,6 @@ it('the history budget comes from its setting and the chat ceiling from the mode
       expect(JSON.stringify(replies.at(-1)!.input)).not.toContain('Note 0: ');
       const kept = said.filter((text) => JSON.stringify(replies.at(-1)!.input).includes(text.slice(0, 12)));
       for (const text of kept) expect(JSON.stringify(replies.at(-1)!.input)).toContain(JSON.stringify(text).slice(1, -1));
-    } finally { logs.mockRestore(); net.mockRestore(); await state.storage.deleteAlarm(); }
+    } finally { net.mockRestore(); await state.storage.deleteAlarm(); }
   });
 }, 240_000);

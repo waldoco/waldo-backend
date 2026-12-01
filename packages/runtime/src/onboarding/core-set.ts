@@ -2,7 +2,7 @@ import type { Claim } from '../memory/claims';
 import { SETUP_REF } from '../memory/node-sources';
 import type { LoopJobs } from '../tasks/loop-jobs';
 
-// ONE_LOOP: the onboarding core set whose answers start the owner's first loop run (owner ruling, 29 Nov): the goal with its
+// The onboarding core set whose answers start the owner's first loop run (owner ruling, 29 Nov): the goal with its
 // date (the quest the goal became), what they want help with, their work rhythm, their training, and what breaks a day. Each
 // answer is the setup answer written under its ref; the goal is the quest. Which setup ref carries which item is this table.
 export const CORE_SETUP_REFS = {

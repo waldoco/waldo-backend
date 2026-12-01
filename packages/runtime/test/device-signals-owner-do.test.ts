@@ -35,7 +35,7 @@ const withOwner = (prefix: string, run: (owner: Owner, state: DurableObjectState
       claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
       state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
       state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, ONE_LOOP: '1', DEVICE_SIGNALS: '1' } as never) as unknown as Owner;
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, DEVICE_SIGNALS: '1' } as never) as unknown as Owner;
       await owner.setup('app').ready;
       const post = async (path: string, body: unknown) => {
         const response = await owner.fetch(new Request(`https://telegram-owner${path}`, { method: 'POST', headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': SESSION, 'content-type': 'application/json' }, body: JSON.stringify(body) }));

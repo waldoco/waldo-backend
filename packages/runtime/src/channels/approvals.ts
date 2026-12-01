@@ -63,7 +63,7 @@ export type ReplayCardStatus = 'done' | 'rejected' | 'failed' | 'uncertain' | 's
 export class EmailProposalError extends Error {
   constructor(readonly reason: 'identifier_reused' | 'card_unconfirmed' | 'already_handled') { super(reason); }
 }
-// ONE_LOOP (HEY-391): a send the owner asked for reaches a party the owner did not name, so nothing was proposed or sent. The
+// A send the owner asked for reaches a party the owner did not name, so nothing was proposed or sent. The
 // model hears the addresses and asks the owner; parties are compared as addresses, never by what a name means.
 export class RecipientNotNamedError extends Error {
   constructor(readonly parties: readonly string[]) { super('recipient_not_named'); }
@@ -739,7 +739,7 @@ export const endCardWaits = (sql: SqlStorage, surface: string): void => {
 
 export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   effects?: OwnerEffectLedger;
-  // The owner asked to change a card before deciding it: their edit is feedback on what Waldo drafted (ONE_LOOP told-today).
+  // The owner asked to change a card before deciding it: their edit is feedback on what Waldo drafted (told-today).
   edited?(approvalId: string, summary: string): void;
   call: TelegramCall;
   owner: number;
@@ -805,7 +805,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // AUTONOMY_OWNER_TURNS: with autonomous() on, a turn the owner started runs their work with no card even after it read outside
   // text, an MCP call, a standing grant and an undoable calendar cancel included (runAsked).
   ownerTurns?: () => boolean;
-  // ONE_LOOP: an owner-asked send whose recipients the owner did not name is refused back to the model instead of carded.
+  // An owner-asked send whose recipients the owner did not name is refused back to the model instead of carded.
   bindRecipients?: () => boolean;
   // Whether the owner already knows a party from their own Google account (known-parties.ts): someone they mailed, or a saved
   // contact. Absent, or false on any failure, the party is unknown.

@@ -1,4 +1,4 @@
-// The seams the one loop (ONE_LOOP) reads through. The inbox belongs to ingress (workstream A); told-today and the outbox
+// The seams the one loop reads through. The inbox belongs to ingress (workstream A); told-today and the outbox
 // belong to output (workstream C). Until those land, the in-memory adapters below stand in, and tests use them.
 
 export type InboxFactKind = 'mail' | 'calendar' | 'health' | 'owner_message' | 'device' | 'other';

@@ -42,9 +42,20 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); model.requests = []; });
 
+// A successful hop prints nothing to the console, so the reply call's context shape is read from the trace export.
+const CONTEXT_PREFIX = 'langfuse.observation.metadata.context_';
+const exported: string[] = [];
+const replyShapes = (): Record<string, number | boolean>[] => exported.flatMap((body) => (JSON.parse(body) as { resourceSpans: { scopeSpans: { spans: { attributes: { key: string; value: { stringValue: string } }[] }[] }[] }[] })
+  .resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans)).flatMap(({ attributes }) => {
+    const at = new Map(attributes.map(({ key, value }) => [key, value.stringValue]));
+    if (at.get('langfuse.observation.metadata.hop') !== 'llm_reply') return [];
+    return [Object.fromEntries([...at].flatMap(([key, text]) => key.startsWith(CONTEXT_PREFIX) ? [[key.slice(CONTEXT_PREFIX.length), text === 'true' || text === 'false' ? text === 'true' : Number(text)]] : []))];
+  }));
+
 const directory = () => vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof globalThis.Request ? input.url : input);
   const raw = init?.body ? String(init.body) : '';
+  if (url.startsWith('https://langfuse.test')) { exported.push(raw); return Response.json({}); }
   const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
   const args = raw ? JSON.parse(raw) as Record<string, string> : {};
   if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: args.p_do_name, session_hash: args.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
@@ -76,7 +87,7 @@ const ownerFor = async (name: string, state: DurableObjectState) => {
   ensureSchema(state.storage);
   state.storage.kv.put('do_name', name);
   await state.storage.put('origin', 'https://fixture.invalid');
-  return new OwnerDO(state, { ...env, WALDO_COMPACTION: 'on', WALDO_STEPPED_WINDOW: '1', SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+  return new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_COMPACTION: 'on', WALDO_STEPPED_WINDOW: '1', SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
 };
 // One app turn, run until its inbox record settles and the serial work queued behind it (the compaction) has finished.
 const turn = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, name: string, text: string) => {
@@ -87,15 +98,13 @@ const turn = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectSta
   await (owner as unknown as { serial(work: () => Promise<void>): Promise<void> }).serial(async () => undefined);
 };
 const replyTo = (text: string) => model.requests.find(request => request.response_format === undefined && request.system !== COMPACTION_INSTRUCTION && JSON.stringify(request.messages.at(-1)?.content ?? '').includes(text))!;
-const moved = (logs: { mock: { calls: unknown[][] } }) => logs.mock.calls.flatMap(([raw]) => {
-  try { const line = JSON.parse(String(raw)) as { hop?: string; shape?: { context?: { history_moved?: boolean } } }; return line.hop === 'llm_reply' && line.shape?.context?.history_moved !== undefined ? [line.shape.context.history_moved] : []; } catch { return []; }
-});
+const moved = () => replyShapes().flatMap((shape) => (typeof shape.history_moved === 'boolean' ? [shape.history_moved] : []));
 
 it('an app chat past its budget is cut, then compacted; the turn the summary arrives on is marked moved, and the next starts with what it sent', async () => {
   directory();
   const name = 'cache-prefix-app';
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
-    const logs = vi.spyOn(console, 'log');
+    exported.length = 0;
     try {
       const owner = await ownerFor(name, state);
       await seed(state);
@@ -104,7 +113,7 @@ it('an app chat past its budget is cut, then compacted; the turn the summary arr
       const compacted = [...state.storage.kv.list<ConversationEntry>({ prefix: `${PREFIX}conv:` })].map(([, entry]) => entry).filter(entry => entry.role === 'compaction');
       expect(compacted).toHaveLength(1);
       // The first turn cuts; the second reads the summary first; the third and fourth hold.
-      expect(moved(logs)).toEqual([true, true, false, false]);
+      expect(moved()).toEqual([true, true, false, false]);
       expect(state.storage.kv.get<{ head: string }>(`${PREFIX}window-start:${CHAT}`)?.head).toBe(compacted[0]!.id);
       for (const [before, after] of [[said[1]!, said[2]!], [said[2]!, said[3]!]] as const) {
         const history = replyTo(before).messages.slice(0, -1);

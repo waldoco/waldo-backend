@@ -20,7 +20,7 @@ const errorOf = async (message: string, show: boolean) => {
   return JSON.stringify(result);
 };
 
-describe('ONE_LOOP: a thrown handler error reaches the model', () => {
+describe('a thrown handler error reaches the model', () => {
   it('shows the real message under the switch', async () => {
     expect(await errorOf('calendar 404: event not found', true)).toContain('calendar 404: event not found');
   });

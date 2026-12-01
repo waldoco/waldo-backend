@@ -61,7 +61,7 @@ export async function receiveAgentMail(message: InboundEmail, env: AgentMailEnv)
     references: messageIds(headers.get('references')).slice(-AGENT_MAIL_REFERENCES_MAX), from: fromAddresses(headers.get('from')),
     ownerEmail: route.ownerEmail, raw,
   };
-  // ONE_LOOP with the ingress queue: the same delivery through the queue (raw as base64; a large message spills to R2).
+  // With the ingress queue: the same delivery through the queue (raw as base64; a large message spills to R2).
   if (queuedEdge(env)) {
     const { raw: bytes, ...rest } = delivery;
     try {
