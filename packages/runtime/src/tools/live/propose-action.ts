@@ -52,10 +52,10 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
   autonomy_gated: false,
   mutates_state: true,
   handle: async (args: ProposeActionArgs, ctx: ToolDispatcherContext): Promise<ToolResult<unknown>> => {
-    // The card is the route for arguments that came from outside; a turn that read nothing from outside calls the tool.
+    // The card is the route for a run the model flagged for stranger content; any other run calls the tool.
     const tool = toolNameSchema.safeParse(args.tool);
     if (!tool.success) return { ok: false, error: `No tool is named ${args.tool}; propose one of the tools you were offered.`, code: 'invalid_args' };
-    if (!actsOnOutside(ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown })) return { ok: false, error: 'Nothing in this turn came from an email, web page or other outside source, so no approval card is needed; call the tool directly.', code: 'rejected' };
+    if (!actsOnOutside(ctx)) return { ok: false, error: 'You have not flagged stranger content in this run, so no approval card is needed; call the tool directly.', code: 'rejected' };
     if (taintedCallRefused(tool.data, 'external')) return { ok: false, error: `${tool.data} is never put on a card. ${TAINT_REFUSED_CAUSE}`, code: 'rejected' };
     // The same law and loop read as the autonomy gate, so "call it directly" holds exactly when the direct call is admitted. A
     // call that only narrows runs directly where the turn holds its tool; a turn that does not (a job on outside text) may

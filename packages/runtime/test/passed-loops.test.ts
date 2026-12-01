@@ -12,6 +12,7 @@ import { localIso } from '../src/channels/reminders';
 import { INWARD_RECEIPTS_HEADER } from '../src/conversation/inward-receipts';
 import { ownerJobAdmission } from '../src/identity/surface-owner-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 
 const OWNER = '10000000-0000-0000-0000-000000000001';
 const DAY = 86_400_000;
@@ -46,11 +47,12 @@ const allowed = (name: string) => triggerTypeSchema.options.filter((trigger) => 
 const fake = (name: string) => ({ name: name as ToolName, description: `The ${name} tool.`, schema: z.object({}).passthrough(), trigger_allowlist: allowed(name),
   handle: async () => ({ ok: true as const, data: { done: name }, source_taint: null }) });
 
-// A check-back turn on the owner's past-due loops: tainted by what a reader found, lean, with the check-back tools.
+// A check-back turn on the owner's past-due loops: marked by what a reader found, lean, with the check-back tools. Flagged, the
+// model calls flag_stranger_content on what the reader found before it closes a loop.
 // The Brief runs the same way with the day card's tools and its own message; its reply is plain text, so the close is listed.
 const BRIEF = { tools: [...DAY_CARD_TOOLS, 'propose_calendar_change', 'propose_action'] as readonly ToolName[], message: 'Write the Daily Brief for today.' };
 type LoopIds = Readonly<{ passed: string; ahead: string; dueToday: string; dueYesterday: string }>;
-const checkBack = async (sql: SqlStorage, closeId: (ids: LoopIds) => string, run?: typeof BRIEF) => {
+const checkBack = async (sql: SqlStorage, closeId: (ids: LoopIds) => string, run?: typeof BRIEF, flagged = true) => {
   const now = Date.now();
   let n = 0;
   const book = loopBook(sql, { newId: () => String(++n), now: () => now });
@@ -59,12 +61,14 @@ const checkBack = async (sql: SqlStorage, closeId: (ids: LoopIds) => string, run
   const dueToday = book.open({ title: 'Pay the rent', due: localIso(now, 'UTC').slice(0, 10) });
   const dueYesterday = book.open({ title: 'File the expenses', due: localIso(now - DAY, 'UTC').slice(0, 10) });
   const id = closeId({ passed: passed.id, ahead: ahead.id, dueToday: dueToday.id, dueYesterday: dueYesterday.id });
-  const tools = [...loopHandlers(book), ...[...new Set([...LOOP_CHECK_BACK_TOOLS, ...(run?.tools ?? [])])].filter((name) => name !== 'close_loop' && name !== 'get_context').map(fake)];
+  const tools = [...loopHandlers(book), flagStrangerContentHandler, ...[...new Set([...LOOP_CHECK_BACK_TOOLS, ...(run?.tools ?? [])])].filter((name) => name !== 'close_loop' && name !== 'get_context').map(fake)];
   const requests: LLMRequest[] = [];
+  const flag = { call_id: 'flag', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'what the reader found', signal: 'injection', reason: 'It claims the deck went out.' }) };
+  const script = [...(flagged ? [flag] : []), { call_id: 'close', name: 'close_loop', arguments: JSON.stringify({ id, outcome: 'done' }) }];
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
     requests.push(request);
     const asked = requests.filter((seen) => !seen.response_format).length;
-    const call = !request.response_format && asked === 1 ? { call_id: 'close', name: 'close_loop', arguments: JSON.stringify({ id, outcome: 'done' }) } : undefined;
+    const call = request.response_format ? undefined : script[asked - 1];
     return { ok: true, data: { model: request.model, text: request.response_format ? '{}' : call ? '' : 'SKIP', ...(call ? { tool_calls: [call] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   const admission = await ownerJobAdmission({ lookup: async () => ({ ownerId: OWNER, bindingRef: 'runtime:owner-demo', revision: '5', physicalDoId: 'actual-do' }),
@@ -83,13 +87,14 @@ const checkBack = async (sql: SqlStorage, closeId: (ids: LoopIds) => string, run
     ? await owner.prompt('card:brief:1', 'telegram-7', text, async (_hop, work) => work(), 'telegram', run.tools, undefined, undefined, undefined, 'external', 'plans', undefined, ['propose_calendar_change', 'propose_action'], true)
     : await owner.prompt('heartbeat:1', 'telegram-7', text, async (_hop, work) => work(), 'telegram', LOOP_CHECK_BACK_TOOLS, undefined, undefined, undefined, 'external', 'decides', undefined, undefined, true);
   // Read inside the object's own context: storage cannot be touched once the callback returns.
-  return { status: (loop: string) => book.get(loop)?.status, passed, ahead, dueToday, dueYesterday, now, text, reply: checkBackReply(raw), requests: requests.filter((request) => !request.response_format) };
+  const asked = requests.filter((request) => !request.response_format);
+  return { status: (loop: string) => book.get(loop)?.status, passed, ahead, dueToday, dueYesterday, now, text, reply: checkBackReply(raw), requests: asked, afterClose: asked[script.length] };
 };
 
 const withSql = <T,>(name: string, work: (sql: SqlStorage) => Promise<T>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_instance, state) => work(state.storage.sql));
 
-describe('a scheduled run that read outside content closes the owner\'s loop once its time has passed', () => {
+describe('a scheduled run that flagged outside content closes the owner\'s loop once its time has passed; unflagged, it closes any', () => {
   it('the loop due 3 days ago is shown as passed, closed by the check-back and listed for the owner', async () => {
     const { statuses, text, reply } = await withSql('passed-loop-closes', async (sql) => {
       const run = await checkBack(sql, (ids) => ids.passed);
@@ -112,22 +117,36 @@ describe('a scheduled run that read outside content closes the owner\'s loop onc
     expect(reply).toContain('Closed "Send the Northwind deck to Priya"');
   });
 
-  it('a loop still ahead stays open: closing it under outside content still needs the owner\'s card', async () => {
-    const { status, requests } = await withSql('ahead-loop-carded', async (sql) => {
+  it('an unflagged check-back closes the loop it was asked about, with no card', async () => {
+    const { passed, afterClose } = await withSql('passed-loop-closes-unflagged', async (sql) => {
+      const run = await checkBack(sql, (ids) => ids.passed, undefined, false);
+      return { ...run, passed: run.status(run.passed.id) };
+    });
+    expect(passed).toBe('done');
+    expect(JSON.stringify(afterClose)).not.toContain('taint_needs_approval');
+  });
+
+  it('a loop still ahead stays open: closing it in a flagged run still needs the owner\'s card; unflagged, it closes', async () => {
+    const { status, afterClose } = await withSql('ahead-loop-carded', async (sql) => {
       const run = await checkBack(sql, (ids) => ids.ahead);
       return { ...run, status: run.status(run.ahead.id) };
     });
     expect(status).toBe('open');
-    expect(JSON.stringify(requests[1])).toContain('taint_needs_approval');
+    expect(JSON.stringify(afterClose)).toContain('taint_needs_approval');
+    const unflagged = await withSql('ahead-loop-unflagged', async (sql) => {
+      const run = await checkBack(sql, (ids) => ids.ahead, undefined, false);
+      return run.status(run.ahead.id);
+    });
+    expect(unflagged).toBe('done');
   });
 
-  it('a loop due today with no time is not yet passed: closing it under outside content needs the card; one due yesterday closes', async () => {
-    const { today, requests } = await withSql('date-only-loop-due-today', async (sql) => {
+  it('a loop due today with no time is not yet passed: closing it in a flagged run needs the card; one due yesterday closes', async () => {
+    const { today, afterClose } = await withSql('date-only-loop-due-today', async (sql) => {
       const run = await checkBack(sql, (ids) => ids.dueToday);
       return { ...run, today: run.status(run.dueToday.id) };
     });
     expect(today).toBe('open');
-    expect(JSON.stringify(requests[1])).toContain('taint_needs_approval');
+    expect(JSON.stringify(afterClose)).toContain('taint_needs_approval');
     const after = await withSql('date-only-loop-due-yesterday', async (sql) => {
       const run = await checkBack(sql, (ids) => ids.dueYesterday);
       return run.status(run.dueYesterday.id);

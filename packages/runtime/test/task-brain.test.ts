@@ -50,6 +50,8 @@ type Harness = Readonly<{
   lapse: { now: boolean };
   // Whether the monthly hard stop holds Waldo's own work.
   stopped: { now: boolean };
+  // Whether the run the worker's steps act for holds a flag on stranger content (flag_stranger_content).
+  flagged: { now: boolean };
   // A job started by `origin`, its attempt begun.
   ticketFrom(origin: string): TaskTicket;
 }>;
@@ -70,6 +72,7 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     const topics: string[] = [];
     const lapse = { now: false };
     const stopped = { now: false };
+    const flagged = { now: false };
     const handlers = [
       { name: 'search_communication', description: 'Search mail.', schema: z.object({ query: z.string() }), trigger_allowlist: allowlist('search_communication'), autonomy_gated: false, mutates_state: false,
         async handle(_args: unknown, ctx: ToolDispatcherContext) { ran.push('search_communication'); return { ok: true as const, data: await (handler.search?.(ctx) ?? { hits: 2 }), source_taint: 'external' as const }; } },
@@ -79,7 +82,9 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
         async handle() { ran.push('browse_act'); if (browse.ms) await new Promise(resolve => setTimeout(resolve, browse.ms)); if (browse.throws) throw new Error('vendor dropped the session'); ran.push('browse_act:done'); return { ok: true as const, data: { done: true }, source_taint: 'external' as const }; } },
     ] as unknown as ReturnType<TaskHostDeps['handlers']>;
     const host = taskHost({
-      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'] }),
+      // Production's task context (owner-do taskContext) carries no flag yet, so a worker cannot raise one; this injects it to
+      // exercise the mid-task ask the flag leads to.
+      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'], flaggedMalicious: () => flagged.now }),
       serialBrowser: (_scope, run) => serial(async () => { if (hold.waiting) await hold.waiting; return run(); }),
       releaseBrowser: scope => { released.push(scope); }, log: entry => { log.push(entry); }, wake: async () => undefined, withdrawCards: runRef => { withdrawn.push(runRef); },
       providerHealth: health,
@@ -92,7 +97,7 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
       return book.startAttempt(job.id)!;
     };
     const ticket = (profile: 'reader' | 'errand' = 'reader') => ticketFrom('tg-1', profile);
-    return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, hold, handler, health, admission, topics, lapse, stopped, ticketFrom: origin => ticketFrom(origin) });
+    return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, hold, handler, health, admission, topics, lapse, stopped, flagged, ticketFrom: origin => ticketFrom(origin) });
   });
 
 describe('the task brain host', () => {
@@ -121,16 +126,17 @@ describe('the task brain host', () => {
     });
   });
 
-  // A worker has always read outside content, and it cannot raise a card or approve: a step the taint gate sends to the
-  // owner (a free-form browser step, a download) does not run, and the worker is told to stop there and hand the step back
-  // in its result's proposals, which the report's apply turn puts to the owner. It is never pointed at propose_action, which
-  // no worker profile holds.
+  // A worker has always read outside content, which alone holds no step back. In a flagged run it cannot raise a card or
+  // approve: a step the taint gate sends to the owner (a free-form browser step, a download) does not run, and the worker is
+  // told to stop there and hand the step back in its result's proposals, which the report's apply turn puts to the owner. It
+  // is never pointed at propose_action, which no worker profile holds.
   for (const [label, step] of [
     ['untyped browser step', UNTYPED_BROWSE],
     ['download', { call_id: 'c-download', name: 'browse_act', arguments: JSON.stringify({ url: 'https://example.com/book', task: 'Save the menu.', command: { operation: 'download', element_ref: 'e2' } }) }],
   ] as const) {
-    it(`an errand worker's ${label} stops for the owner: nothing runs, no intent is written, and the worker is told to finish with it as a proposal`, async () => {
-      await withHost(async ({ host, ticket, ran, book }) => {
+    it(`flagged, an errand worker's ${label} stops for the owner: nothing runs, no intent is written, and the worker is told to finish with it as a proposal`, async () => {
+      await withHost(async ({ host, ticket, ran, book, flagged }) => {
+        flagged.now = true;
         const t = ticket('errand');
         await host.claim(t);
         const refused = await host.tool(t, step, CANARIES);
@@ -142,6 +148,15 @@ describe('the task brain host', () => {
         expect(ran).toEqual([]);
         expect(book.get(t.jobId)!).toMatchObject({ status: 'running', inflight_json: null });
         expect(await host.tool(t, call('browse_act'), CANARIES)).toMatchObject({ ok: true });
+        expect(ran).toEqual(['browse_act', 'browse_act:done']);
+      });
+    });
+
+    it(`unflagged, an errand worker's ${label} runs`, async () => {
+      await withHost(async ({ host, ticket, ran }) => {
+        const t = ticket('errand');
+        await host.claim(t);
+        expect(await host.tool(t, step, CANARIES)).toMatchObject({ ok: true });
         expect(ran).toEqual(['browse_act', 'browse_act:done']);
       });
     });

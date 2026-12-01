@@ -138,7 +138,7 @@ import { LOOKUP_RECORD_PREFIX, lookupApplier, openLookup, startLookup } from '..
 import { ownerAccountEmail } from '../identity/owner-account-email';
 import { isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine } from './loops';
 import { INTERVENTION_REVIEW_ID, MEMORY_DAYTIME_ID, RETIRED_MACHINE_JOB, retiredScheduleKind } from '../scheduler/retired-kinds';
-import { checkBackReply, OUTSIDE_TEXT_JOB_TOOLS, outsideReminderCheckBackText, reminderFloorText } from './check-back';
+import { checkBackReply, outsideReminderCheckBackText, reminderFloorText } from './check-back';
 import { dueFailureNotices, failurePauseHolds, markFailureNoticed, pausedJobs } from '../scheduler/failure-notice';
 import { lastRunFailure, recordingFailures } from './run-failure';
 import { backupAndCopySpots, markCoreFilesMigrated, pendingCoreFiles } from '../memory/migration';
@@ -157,7 +157,7 @@ import { consoleLinkHandler } from '../tools/live/console-link';
 import { progressNoteHandler, type ProgressNoteDeliver } from '../tools/live/progress-note';
 import { attachFileHandler } from '../tools/live/attach-file';
 import { cardReplyBook, offerRepliesHandler } from '../tools/live/offer-replies';
-import { endRunHandler } from '../tools/live/end-run';
+import { endRunHandler } from '../tools/live/end-run'; import { flagStrangerContentHandler } from '../tools/live/flag-stranger-content';
 import { healthChartPart, readHealthSeries, showChartHandler, showHealthChartHandler, turnChartBook, type HealthSeries } from '../tools/live/show-chart';
 import { deliverTurnAttachments, turnAttachmentBook, type AttachmentSend } from './turn-attachments';
 import { HARNESS_MESSAGE_LIMIT, heldRowShapes } from '../memory/held-rows';
@@ -5669,7 +5669,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         await sentOrThrow(routedCall('sendMessage', { chat_id: owner, text: `From ${from}:\n${lines.join('\n')}`, [SEND_NOW_ONLY]: true }));
         log({ trace: 'artifact:relay', hop: 'artifact_relay', ms: 0, ok: true, detail: artifacts.map((artifact) => artifact.kind).join(',') });
         return true;
-      }, effects, () => ownerName(memory), briefEgress.screen), { inbox: () => agentMailInbox(storage), address: handle => `${handle}@${this.env.AGENT_MAIL_DOMAIN ?? ''}`, canaries: newSessionCanaryTokens }), () => this.phoneContacts()), ...(this.env.CALENDAR_PLAN === '1' ? [calendarPlanHandler(google, desk, clock, briefEgress.screen)] : []), readDriveHandler(google, this.env.DRIVE_READS === '1', this.env.DRIVE_READS === '1'), mailAttachmentHandler(google), connectServiceHandler(google), consoleLinkTool, connectAppTool, ...progressNoteTools, ...secondMessageTools, ...attachTools, ...chartTools, ...tapbackTools, ...replyOfferTools, endRunHandler, ...this.recallTools(episodes, memory), ...memoryHandlers({
+      }, effects, () => ownerName(memory), briefEgress.screen), { inbox: () => agentMailInbox(storage), address: handle => `${handle}@${this.env.AGENT_MAIL_DOMAIN ?? ''}`, canaries: newSessionCanaryTokens }), () => this.phoneContacts()), ...(this.env.CALENDAR_PLAN === '1' ? [calendarPlanHandler(google, desk, clock, briefEgress.screen)] : []), readDriveHandler(google, this.env.DRIVE_READS === '1', this.env.DRIVE_READS === '1'), mailAttachmentHandler(google), connectServiceHandler(google), consoleLinkTool, connectAppTool, ...progressNoteTools, ...secondMessageTools, ...attachTools, ...chartTools, ...tapbackTools, ...replyOfferTools, endRunHandler, flagStrangerContentHandler, ...this.recallTools(episodes, memory), ...memoryHandlers({
         sql: storage.sql, store: memory, transaction: work => storage.transactionSync(work), conversationRef: surfaceChatRef(channel, owner), forgiving: true, ...(semantic ? { semantic } : {}), ...(this.env.MEMORY_VALIDITY === '1' ? { validity: true } : {}), ...(this.env.PEOPLE_MAP === '1' ? { people: true } : {}),
         // The tool has already deleted the claims and taken custody of the texts. One cleaning pass runs now, so a card waiting
         // to send loses the text before the turn ends; what it cannot clean, the forget purge job retries, and the forget
@@ -5853,7 +5853,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           return;
         }
         const said = medication?.state === 'text' ? undefined : book.outside(entry.id)
-          ? responder.prompt(trace, owner, outsideReminderCheckBackText(note, timing), time, OUTSIDE_TEXT_JOB_TOOLS, undefined, undefined, undefined, 'external')
+          ? responder.prompt(trace, owner, outsideReminderCheckBackText(note, timing), time, undefined, undefined, undefined, undefined, 'external')
           : responder.remind(trace, owner, note, time, timing, book.asked(entry.id));
         const text = said === undefined ? medication!.text : await said.then(checkBackReply, (error: unknown) => {
           if (!(error instanceof ModelUnavailableError)) throw error;

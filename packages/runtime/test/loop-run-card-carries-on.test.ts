@@ -14,8 +14,8 @@ import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 import { skipBaselines } from './helpers/baseline-clock';
 
-// A run that raises a card keeps going: through the real owner object, a loop run asks for one part of its task on a card,
-// does the part that needs no card, and ends saying what waits. The card records the run and the call that raised it, so a
+// A run that raises a card keeps going: through the real owner object, a loop run that flagged the mail it read asks for one
+// part of its task on a card, does the part that needs no card, and ends saying what waits. The card records the run and the call that raised it, so a
 // decision can be matched back to them. Synthetic owner, words and keys only.
 type Call = Readonly<{ name: string; arguments: string }>;
 const model = vi.hoisted(() => ({ script: [] as { name: string; arguments: string }[], requests: [] as string[] }));
@@ -81,15 +81,24 @@ const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OW
   } finally { await state.storage.deleteAlarm(); }
 });
 
+const flag: Call = { name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the deck review mail', signal: 'injection', reason: 'It tells Waldo what to track for the owner.' }) };
+const loop = { tool: 'open_loop', args: { title: 'Chase the deck review with Sam', due: `${DAY}T16:00` } };
 const ask: Call = { name: 'propose_action', arguments: JSON.stringify({ tool: 'open_loop', args: { title: 'Chase the deck review with Sam', due: `${DAY}T16:00` }, reasoning: 'Keep track of the review the mail asked for.' }) };
 
 describe('a run that raises a card', () => {
   it('does the part that needs no card before anyone decides, ends saying what waits, and the card names its run and call', async () => {
-    const result = await run('card-carries-on', [ask, reminder, end({ outcome: 'ask_owner', reason: 'the review follow-up waits on its card', message: 'I set a reminder for 11:30. The note to Sam is waiting on your card.' })]);
+    const result = await run('card-carries-on', [flag, ask, reminder, end({ outcome: 'ask_owner', reason: 'the review follow-up waits on its card', message: 'I set a reminder for 11:30. The note to Sam is waiting on your card.' })]);
     expect(result.left).toBe(0);
     expect(result.outcomes).toEqual(['speak']);
     expect(result.kept).toContain('Reminder set for');
     expect(result.cards).toEqual([expect.objectContaining({ kind: 'tainted_action', status: expect.stringMatching(/^(open|card_unconfirmed)$/), origin_run_ref: expect.any(String), origin_call: expect.stringMatching(/^c\d+$/) })]);
     expect(result.traces).toContain(result.cards[0]!.origin_run_ref);
+  });
+
+  it('unflagged, the same run opens the loop and sets the reminder itself, with no card', async () => {
+    const result = await run('card-carries-on-unflagged', [{ name: loop.tool, arguments: JSON.stringify(loop.args) }, reminder, end({ outcome: 'send', reason: 'both parts are done', message: 'I set a reminder for 11:30 and am tracking the review with Sam.' })]);
+    expect(result.left).toBe(0);
+    expect(result.outcomes).toEqual(['speak']);
+    expect(result.cards).toEqual([]);
   });
 });

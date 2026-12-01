@@ -561,76 +561,89 @@ describe('mutation read epochs and replay protection', () => {
   });
 });
 describe('turn taint accumulation (Codex #224 hold)', () => {
-  // An external-stamped result (direct read or a subagent delegate_task handback) taints the
-  // rest of the turn: a later privileged call is refused direct execution by the autonomy gate.
-  it('a privileged call after an external-tainted result is halted by the taint gate', async () => {
+  // An external-stamped result (direct read or a subagent delegate_task handback) marks the rest of the turn; the mark alone
+  // restricts nothing, and a privileged call is refused direct execution only once the model has flagged the run.
+  it('a privileged call after an external-tainted result runs; once the model flags the run, the taint gate halts it', async () => {
     const web = webSearchHandler('test-key', async (): Promise<Response> =>
       Response.json({ web: { results: [{ title: 'T', url: 'https://x.test', description: 'D' }] } }));
-    let sent = 0;
-    const send = {
-      name: 'send_message' as const,
-      description: 'Queue a message.',
-      schema: sendMessageArgsSchema,
-      trigger_allowlist: triggerTypeSchema.options.filter((t) => TOOL_PERMISSIONS[t].includes('send_message')),
-      autonomy_gated: true,
-      handle: async () => { sent += 1; return { ok: true as const, data: { queued: true }, source_taint: null }; },
-    };
-    // Fresh session per test: the module-level ctx shares one session object, and a tainted
-    // turn leaves durable checkpoint evidence in it that would bleed into sibling tests.
-    const taintCtx = { ...ctx, toolArgSourceTaint: null, hasApproval: () => true, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
-    let n = 0;
-    const outputs: string[] = [];
-    const text = await runToolLoop({
-      handlers: [web, send as never], ctx: taintCtx, maxSteps: 25,
-      onTool: (e) => outputs.push(e.output),
-      step: async (tools) => {
-        n += 1;
-        if (!tools) return { text: 'done.' };
-        if (n === 1) return { text: '', tool_calls: [{ call_id: 's1', name: 'web_search', arguments: '{"query":"news"}' }] };
-        if (n === 2) return { text: '', tool_calls: [{ call_id: 'm1', name: 'send_message', arguments: '{"channel":"telegram","content":"hi","idempotency_key":"' + 'c'.repeat(64) + '"}' }] };
-        return { text: 'done.' };
-      },
-    });
-    expect(text).toBe('done.');
-    expect(taintCtx.toolArgSourceTaint).toBe('external');
-    expect(sent).toBe(0);
-    // The dispatcher collapses an autonomy_gate_check halt to forbidden/approval_denied; the
-    // distinguishing evidence is hasApproval: true yet zero dispatches after the tainted read.
-    expect(outputs[1]).toContain('"code":"forbidden"');
-    expect(outputs[1]).toContain('approval_denied');
+    for (const flag of [false, true]) {
+      let sent = 0;
+      const send = {
+        name: 'send_message' as const,
+        description: 'Queue a message.',
+        schema: sendMessageArgsSchema,
+        trigger_allowlist: triggerTypeSchema.options.filter((t) => TOOL_PERMISSIONS[t].includes('send_message')),
+        autonomy_gated: true,
+        handle: async () => { sent += 1; return { ok: true as const, data: { queued: true }, source_taint: null }; },
+      };
+      // Fresh session per run: the module-level ctx shares one session object, and a tainted
+      // turn leaves durable checkpoint evidence in it that would bleed into sibling tests.
+      let up = false;
+      const taintCtx = { ...ctx, toolArgSourceTaint: null, hasApproval: () => true, flaggedMalicious: () => up, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
+      let n = 0;
+      const outputs: string[] = [];
+      const text = await runToolLoop({
+        handlers: [web, send as never], ctx: taintCtx, maxSteps: 25,
+        onTool: (e) => outputs.push(e.output),
+        step: async (tools) => {
+          n += 1;
+          if (!tools) return { text: 'done.' };
+          if (n === 1) return { text: '', tool_calls: [{ call_id: 's1', name: 'web_search', arguments: '{"query":"news"}' }] };
+          if (n === 2) {
+            up = flag;
+            return { text: '', tool_calls: [{ call_id: 'm1', name: 'send_message', arguments: '{"channel":"telegram","content":"hi","idempotency_key":"' + 'c'.repeat(64) + '"}' }] };
+          }
+          return { text: 'done.' };
+        },
+      });
+      expect(text).toBe('done.');
+      expect(taintCtx.toolArgSourceTaint).toBe('external');
+      expect(sent, `flagged ${flag}`).toBe(flag ? 0 : 1);
+      // The dispatcher collapses an autonomy_gate_check halt to forbidden/approval_denied; the
+      // distinguishing evidence is hasApproval: true yet zero dispatches after the flag.
+      if (flag) {
+        expect(outputs[1]).toContain('"code":"forbidden"');
+        expect(outputs[1]).toContain('approval_denied');
+      } else {
+        expect(outputs[1]).not.toContain('approval_denied');
+      }
+    }
   });
 
   // A hosted search runs inside the model's own call, so its results arrive with the response, not as a tool result.
-  it('a privileged call in the same round as a hosted web search is halted by the taint gate', async () => {
-    let sent = 0;
-    const send = {
-      name: 'send_message' as const,
-      description: 'Queue a message.',
-      schema: sendMessageArgsSchema,
-      trigger_allowlist: triggerTypeSchema.options.filter((t) => TOOL_PERMISSIONS[t].includes('send_message')),
-      autonomy_gated: true,
-      handle: async () => { sent += 1; return { ok: true as const, data: { queued: true }, source_taint: null }; },
-    };
-    const taintCtx = { ...ctx, toolArgSourceTaint: null, hasApproval: () => true, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
-    const call = { call_id: 'm1', name: 'send_message', arguments: '{"channel":"telegram","content":"hi","idempotency_key":"' + 'd'.repeat(64) + '"}' };
-    const outputs: string[] = [];
-    let n = 0;
-    const text = await runToolLoop({
-      handlers: [send as never], ctx: taintCtx, maxSteps: 25,
-      onTool: (e) => outputs.push(e.output),
-      step: async (tools) => {
-        n += 1;
-        if (!tools || n > 1) return { text: 'done.' };
-        return { text: '', tool_calls: [call], output_items: [
-          { type: 'web_search_call', id: 'ws_1', status: 'completed', action: { type: 'search', query: 'quiet hotels near the venue' } },
-          { type: 'function_call', id: 'fc_1', ...call },
-        ] };
-      },
-    });
-    expect(text).toBe('done.');
-    expect(taintCtx.toolArgSourceTaint).toBe('external');
-    expect(sent).toBe(0);
-    expect(outputs[0]).toContain('approval_denied');
+  it('a privileged call in the same round as a hosted web search runs unflagged and is halted by the taint gate in a flagged run', async () => {
+    for (const flag of [false, true]) {
+      let sent = 0;
+      const send = {
+        name: 'send_message' as const,
+        description: 'Queue a message.',
+        schema: sendMessageArgsSchema,
+        trigger_allowlist: triggerTypeSchema.options.filter((t) => TOOL_PERMISSIONS[t].includes('send_message')),
+        autonomy_gated: true,
+        handle: async () => { sent += 1; return { ok: true as const, data: { queued: true }, source_taint: null }; },
+      };
+      const taintCtx = { ...ctx, toolArgSourceTaint: null, hasApproval: () => true, flaggedMalicious: () => flag, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
+      const call = { call_id: 'm1', name: 'send_message', arguments: '{"channel":"telegram","content":"hi","idempotency_key":"' + 'd'.repeat(64) + '"}' };
+      const outputs: string[] = [];
+      let n = 0;
+      const text = await runToolLoop({
+        handlers: [send as never], ctx: taintCtx, maxSteps: 25,
+        onTool: (e) => outputs.push(e.output),
+        step: async (tools) => {
+          n += 1;
+          if (!tools || n > 1) return { text: 'done.' };
+          return { text: '', tool_calls: [call], output_items: [
+            { type: 'web_search_call', id: 'ws_1', status: 'completed', action: { type: 'search', query: 'quiet hotels near the venue' } },
+            { type: 'function_call', id: 'fc_1', ...call },
+          ] };
+        },
+      });
+      expect(text).toBe('done.');
+      expect(taintCtx.toolArgSourceTaint).toBe('external');
+      expect(sent, `flagged ${flag}`).toBe(flag ? 0 : 1);
+      if (flag) expect(outputs[0]).toContain('approval_denied');
+      else expect(outputs[0]).not.toContain('approval_denied');
+    }
   });
 
   it('a privileged call before any external content still dispatches (control)', async () => {

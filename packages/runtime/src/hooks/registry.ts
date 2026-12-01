@@ -73,6 +73,7 @@ import {
   reactToMessageArgsSchema,
   offerRepliesArgsSchema,
   endRunArgsSchema,
+  flagStrangerContentArgsSchema,
   showChartArgsSchema,
   showHealthChartArgsSchema,
   attachFileArgsSchema,
@@ -248,6 +249,7 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   react_to_message: reactToMessageArgsSchema,
   offer_replies: offerRepliesArgsSchema,
   end_run: endRunArgsSchema,
+  flag_stranger_content: flagStrangerContentArgsSchema,
   show_chart: showChartArgsSchema,
   show_health_chart: showHealthChartArgsSchema,
   query_calendar: queryCalendarArgsSchema,
@@ -519,8 +521,8 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
     if (!tool.parsed) return tool.result;
     const parsedTaint = sourceTaintSchema.safeParse(ctx.toolArgSourceTaint);
     if (!parsedTaint.success) return halt('tool argument taint invalid', 'invalid_args');
-    // A run held as if it had read outside content has its arguments checked as one that has (no health reading leaves in them).
-    const sourceTaint = { data: actsOnOutside(ctx) ? 'external' as const : parsedTaint.data };
+    // A run the model flagged for stranger content has its arguments checked as one that read outside content (no health reading leaves in them).
+    const sourceTaint = { data: actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) ? 'external' as const : parsedTaint.data };
     const destination = preToolUseDestination(tool.data);
     // draft_email/send_email/send_agent_mail args are executable: the recipient addresses ARE the call.
     // Redaction would corrupt them (the 2026-09-25 halt - [REDACTED_EMAIL] fails zod), so they
@@ -611,6 +613,7 @@ export const recordNeedsOwnerCard = async (
 };
 
 const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task']);
+const MEDICINE_TOOLS: ReadonlySet<ToolName> = new Set(['track_medication', 'log_medication', 'stop_medication']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
 // brief may carry instructions to read the inbox and fetch a URL with it, so only the owner's card starts it.
@@ -688,8 +691,11 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('tool argument taint invalid', 'invalid_args');
     }
 
-    // A run held as if it had read outside content meets the gate as one that has, whatever its mark says so far.
-    const gateTaint = actsOnOutside(ctx) ? 'external' as const : sourceTaint.data;
+    // The gate holds in a run the model flagged for stranger content's malicious intent. The mark alone holds it only for two
+    // fences on the closed list: a medicine (the dosing fence trusts stored labels as the owner's words) and a removal of
+    // everything of a kind (a deletion no receipt can name).
+    const fenceByMark = isExternalSourceTaint(sourceTaint.data) && (MEDICINE_TOOLS.has(tool.data) || clearsEverything(tool.data, payload.args));
+    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) || fenceByMark ? 'external' as const : null;
     if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only

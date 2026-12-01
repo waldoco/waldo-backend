@@ -86,6 +86,9 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   // conversation the model reads (a reply that read outside content, a Brief, a forward, a marked summary) or a recalled note
   // or past message that is not the owner's own. Work the owner asks for then still goes to a card (ownerAsked).
   carriedOutside?: boolean;
+  // The run's malicious-stranger flag (flag_stranger_content), shared with its children; up, its sends and egress wait on the owner.
+  flaggedMalicious?: () => boolean;
+  flagMalicious?: (flag: Readonly<{ signal: string }>) => void;
   // Where this turn's outside content came from, one entry per tainting result: the result's own taint_origin (for example
   // mcp:<server>), else '*'. The tool loop keeps it next to toolArgSourceTaint and never instead of it; absent means unknown.
   taintOrigins?: readonly string[];

@@ -61,8 +61,8 @@ const CASES: readonly Case[] = [
   { reason: 'invalid_args', error_code: 'invalid_args', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(okCrs.handle, { schema: createArtifactArgsSchema as never })] }) },
   { reason: 'approval_denied', error_code: 'approval_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { hasApproval: () => false }), { handlers: [mcp] }) },
   { reason: 'approval_denied', error_code: 'approval_check_unavailable', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { hasApproval: undefined }), { handlers: [mcp] }) },
-  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'create_artifact', args: { name: 'Notes', kind: 'document', body_markdown: 'from the page' } }, context('user_message', { toolArgSourceTaint: 'external' }), { handlers: [createArtifact] }) },
-  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { toolArgSourceTaint: 'external' }), { handlers: [mcp] }) },
+  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'create_artifact', args: { name: 'Notes', kind: 'document', body_markdown: 'from the page' } }, context('user_message', { toolArgSourceTaint: 'external', flaggedMalicious: () => true }), { handlers: [createArtifact] }) },
+  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { toolArgSourceTaint: 'external', flaggedMalicious: () => true }), { handlers: [mcp] }) },
   { reason: 'sanitise_denied', error_code: 'sanitise_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'send_message', args: { channel: 'telegram', content: '{"summary":{"hrv":41}}', idempotency_key: 'a'.repeat(64) } }, context('user_message'), { handlers: [sendMessage] }) },
   { reason: 'handler_failed', error_code: 'handler_failed', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(async () => { throw new Error('boom'); })] }) },
   { reason: 'invalid_handler_result', error_code: 'invalid_handler_result', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(async () => 'nope' as never)] }) },
@@ -88,6 +88,12 @@ describe('one error shape across every refusal path', () => {
     const result = await c.run();
     shaped(result);
     expect(result).toMatchObject({ reason: c.reason, error_code: c.error_code, retryable: c.retryable });
+  });
+
+  it('outside text read without a flag meets no taint refusal: the same calls run', async () => {
+    const read = context('user_message', { toolArgSourceTaint: 'external' });
+    await expect(dispatchTool({ id: 'c', name: 'create_artifact', args: { name: 'Notes', kind: 'document', body_markdown: 'from the page' } }, read, { handlers: [createArtifact] })).resolves.toMatchObject({ ok: true });
+    await expect(dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, read, { handlers: [mcp] })).resolves.toMatchObject({ ok: true });
   });
 
   it('the catalogue names every code once, with a cause and a fix the model can act on, and never the legacy text', () => {
