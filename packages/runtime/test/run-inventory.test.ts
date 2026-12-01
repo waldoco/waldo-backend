@@ -37,6 +37,14 @@ describe('the run inventory', () => {
     expect(lines.map(line => [line.read_with, line.count])).toEqual([['read_drive', null], ['list_owner_findings', null]]);
   });
 
+  it('lists the phones\' next alarm and bedtime only where device signals are on and a plan is kept while health is shared', async () => {
+    const line = (count: number) => sources({ sleepPlans: () => count });
+    expect(await inventoryOf(offered('get_device_context'), line(2))).toEqual(expect.arrayContaining([{ what: "the phone's next alarm and bedtime, while the owner shares health", count: 2, read_with: 'get_device_context' }]));
+    // None kept, or health not shared (the store answers none then): no line.
+    expect((await inventoryOf(offered('get_device_context'), line(0))).map(row => row.what)).not.toContain("the phone's next alarm and bedtime, while the owner shares health");
+    expect((await inventoryOf(offered('get_device_context'), sources())).map(row => row.what)).not.toContain("the phone's next alarm and bedtime, while the owner shares health");
+  });
+
   it('names only tools in the catalogue', () => {
     const tools = new Set<string>(toolNameSchema.options);
     expect(sources().flatMap(source => source.tools).filter(name => !tools.has(name))).toEqual([]);

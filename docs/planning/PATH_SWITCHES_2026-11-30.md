@@ -113,6 +113,7 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `OWNER_SURFACE_DEFAULT` | 0 | 1 | `src/channels/owner-do.ts:949` |
 | `PEOPLE_MAP` | 0 | 1 | `src/channels/owner-do.ts:2297`, `src/channels/owner-do.ts:6011`, `src/channels/owner-do.ts:6484` |
 | `PHONE_CONTEXT` | 0 | 0 | `src/channels/app-api.ts:56`, `src/channels/app-api.ts:344`, `src/channels/app-api.ts:353` |
+| `DEVICE_SIGNALS` | 0 | 1 | `src/channels/app-api.ts` (the device-signal forward) |
 | `PHONE_SMS_VERIFY` | 0 | 1 | `src/identity/phone-sms.ts:62` |
 | `PROACTIVE_BOTH_DEFAULT` | 0 | 1 | `src/channels/proactive-surface.ts:44` |
 | `PROACTIVE_OVER_TELEGRAM` | 0 | 1 | `src/channels/owner-do.ts:954` |
@@ -148,6 +149,8 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `WHATSAPP_REPLY_MERGE` | 0 | 1 | `src/channels/owner-do.ts:2888` |
 | `WHATSAPP_STOP` | 0 | 1 | `src/channels/owner-do.ts:2932` |
 | `WHY_TRAIL` | 0 | 1 | `src/channels/owner-do.ts:5989`, `src/channels/owner-do.ts:7367` |
+
+`DEVICE_SIGNALS` (added 1 December 2026, lane C): the device contract's power, app-open and sleep-plan routes (contracts `app/device-signals.ts`). On in staging when it deploys and off in production until the cohort, by the owner's standing rule. Remove it, leaving the routes on, by 31 January 2027, or when production opens to the cohort if that is sooner.
 
 ## 3. Tuning knobs: stay (13; the two spend ceilings went with the one 50 USD stop)
 

@@ -796,7 +796,7 @@ export const createOwnerResponder = (
       return runToolLoop({
         handlers: turnHandlers,
         // A fence on every turn: a reply flagged for self-harm or a medical emergency gets the country line, never the flag line.
-        finishWords: words => withChatSafety(words, clock.timezone, null),
+        finishWords: words => withChatSafety(words, clock.timezone, clock.locale?.() ?? null),
         replyFence: async words => { const dose = await dosing(words); if (!dose.blocked) return null; activeOwnerTurn?.replyStream?.withdraw(); return { reason: `${dose.reason} The sentence: ${dose.sentence}` }; },
         noteForModel: note => { fenceNote += `\n\n${note}`; },
         fencedReply: DOSE_WITHHELD_REPLY,

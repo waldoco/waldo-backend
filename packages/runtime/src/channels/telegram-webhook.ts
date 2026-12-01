@@ -171,6 +171,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" serves /app/v1/device/calendar (the owner's phone-calendar consent and each phone's latest snapshot), hands the
   // changes between snapshots to the update judge, and offers query_phone_calendar. Off unless "1".
   DEVICE_CALENDAR?: string;
+  // "1" serves the device signals (power, app-open, sleep plan) and gives get_device_context the phones' sleep plans. Off unless "1".
+  DEVICE_SIGNALS?: string;
   // "1" gives the Brief, the update triage and the intervention look the coverage facts (connected calendars and when each was
   // read, whether the phone calendar is shared, events per weekday over two weeks) and the judgment of whether that is the
   // owner's whole day. Off unless "1".

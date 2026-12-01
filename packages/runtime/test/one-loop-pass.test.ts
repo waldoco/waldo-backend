@@ -230,6 +230,16 @@ describe('one loop pass', () => {
       expect(h.scheduler.nextWake()).toBe(zonedMinute('2026-11-30', 13 * 60, ZONE));
     });
   });
+  it('a flagged message names the country the phone\'s locale gives when the zone names none', async () => {
+    for (const [locale, india] of [['en-IN', true], [null, false]] as const) await inObject(`pass-locale-${locale}`, async (sql, storage) => {
+      const h = harness(sql, storage, () => sends('I am here.\n{"safety":"self_harm"}'), { zone: () => 'Etc/GMT-5', locale: () => locale });
+      h.inbox.push({ id: 'f1', at: T0, kind: 'mail', source: 'gmail', summary: 'A synthetic note', read_with: 'read_mail' });
+      h.clock.now = zonedMinute('2026-11-30', 451, 'Etc/GMT-5');
+      await h.pass();
+      expect(h.outbox.sent.length).toBe(1);
+      expect(h.outbox.sent[0]!.words.includes('Tele-MANAS'), String(locale)).toBe(india);
+    });
+  });
   it('defers, sets follow-ups and skips a baseline as the model says', async () => {
     await inObject('pass-2', async (sql, storage) => {
       const h = harness(sql, storage, () => followsUp('tell them after work', '2026-11-30T18:00', { timers: [{ op: 'skip', id: 'baseline:check_in:2026-11-30', reason: 'in a workshop' }, { op: 'add', at: '2026-11-30T07:31', note: 'check the flight' }] }));
