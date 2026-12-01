@@ -15,8 +15,8 @@ import { FINISH_TASK } from '../src/tasks/profiles';
 import { runTaskAttempt, type TaskModel } from '../src/tasks/worker-loop';
 import { PARK_WORDS } from '../src/prompt/fixed-lines';
 
-// Ask and resume (WALDO_TASK_ASK): a worker that reaches a step only the owner can approve raises the card at once and the job
-// waits as awaiting_owner, with no lease or slot. The owner's answer resumes it: an approved step runs once in the resumed
+// Ask and resume (WALDO_TASK_ASK): in a run flagged for stranger content, a worker that reaches a step only the owner can approve
+// raises the card at once and the job waits as awaiting_owner, with no lease or slot. Unflagged, the step runs. The owner's answer resumes it: an approved step runs once in the resumed
 // attempt, under the job's own scope and admitted only as that approved call, and the worker reads it as a step already taken.
 // Real job book on Durable Object SQLite and the real dispatcher; the model, the card desk and the outbox are fakes. The trace is the job's
 // states, the hops it logged and what the resumed worker read.
@@ -24,7 +24,7 @@ const T0 = 1_800_000_000_000;
 const brief: TaskBrief = { title: 'Book a table', goal: 'Book a table for two tonight.', context: 'Near Bandra.', done_when: 'A booking.', effort: 'standard', timezone: 'UTC', started_at: T0 };
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 const CANARIES = ['a1b2c3d4e5f60718', '1a2b3c4d5e6f7081', 'f0e1d2c3b4a59687'];
-// A step with no typed command: the taint gate holds it for the owner's card.
+// A step with no typed command: in a flagged run the taint gate holds it for the owner's card.
 const BOOK = { url: 'https://example.com/book', task: 'Book a table for two at 8pm.' };
 const step = (id = 'c-book'): LLMToolCall => ({ call_id: id, name: 'browse_act', arguments: JSON.stringify(BOOK) });
 const done = (summary: string): TaskResult => ({ status: 'done', summary, findings: [], proposals: [], left: [] });
@@ -32,6 +32,8 @@ const done = (summary: string): TaskResult => ({ status: 'done', summary, findin
 type World = Readonly<{
   book: JobBook; clock: { at: number }; host: ReturnType<typeof taskHost>; log: TurnLogEntry[]; cards: { tool: string; runRef: string }[]; withdrawn: string[]; ran: string[];
   settled: { id: string; status: string }[]; ticket(): TaskTicket; ask: { on: boolean; during?: (row: JobRow) => void }; act: { throws: boolean };
+  // Whether the steps act for a run flagged for stranger content (flag_stranger_content); on unless a test turns it off.
+  flag: { on: boolean };
 }>;
 let seq = 0;
 const withWorld = <T,>(work: (world: World) => Promise<T>): Promise<T> =>
@@ -40,7 +42,7 @@ const withWorld = <T,>(work: (world: World) => Promise<T>): Promise<T> =>
     const clock = { at: T0 };
     const book = jobBook(state.storage.sql, { now: () => clock.at, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
     const log: TurnLogEntry[] = [], cards: World['cards'] = [], withdrawn: string[] = [], ran: string[] = [], settled: World['settled'] = [];
-    const ask: World['ask'] = { on: true }, act = { throws: false };
+    const ask: World['ask'] = { on: true }, act = { throws: false }, flag = { on: true };
     const handlers = [
       { name: 'browse_act', description: 'Act in the browser.', schema: z.object({ url: z.string(), task: z.string() }).loose(), trigger_allowlist: allowlist('browse_act'), autonomy_gated: false, mutates_state: true,
         async handle() { ran.push('browse_act'); if (act.throws) throw new Error('page closed mid-submit'); return { ok: true as const, data: { booked: '8pm' }, source_taint: 'external' as const }; } },
@@ -56,9 +58,12 @@ const withWorld = <T,>(work: (world: World) => Promise<T>): Promise<T> =>
     });
     const ticket = () => {
       const { job } = book.create({ kind: 'task', profile: 'errand', idempotencyKey: `k${n += 1}`, origin: 'app-1', surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
-      return book.startAttempt(job.id)!;
+      const started = book.startAttempt(job.id)!;
+      // The job's own flag, as a worker's flag_stranger_content call raises it (tasks/brain.ts jobFlag).
+      if (flag.on) book.flag(started);
+      return started;
     };
-    return work({ book, clock, host, log, cards, withdrawn, ran, settled, ticket, ask, act });
+    return work({ book, clock, host, log, cards, withdrawn, ran, settled, ticket, ask, act, flag });
   });
 
 // The worker's model: one tool call per round from the script, and every turn it was shown.
@@ -73,7 +78,7 @@ const scripted = (script: readonly Readonly<{ call: string; args: unknown }>[], 
 };
 const hops = (log: readonly TurnLogEntry[]) => log.map(entry => entry.hop).filter(hop => /^task_(awaiting_owner|resumed|parked|cancelled|ask_closed)$/.test(hop));
 
-describe('a task worker that needs the owner mid-task', () => {
+describe('a task worker in a flagged run that needs the owner mid-task', () => {
   it('blocks, raises the card, waits as awaiting_owner, and on approval resumes from its checkpoint to finish', async () => {
     await withWorld(async ({ book, host, log, cards, ran, settled, ticket }) => {
       const t = ticket(), seen: LLMToolTurn[][] = [];
@@ -198,6 +203,18 @@ describe('a task worker that needs the owner mid-task', () => {
       const refused = await host.tool(t, step(), CANARIES);
       expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval', retryable: false });
       expect(JSON.stringify(refused)).toContain(FINISH_TASK);
+      expect(cards).toEqual([]);
+      expect(book.get(t.jobId)!.status).toBe('running');
+    });
+  });
+
+  it('unflagged, the step runs at once: no card, no wait', async () => {
+    await withWorld(async ({ book, host, cards, ran, ticket, flag }) => {
+      flag.on = false;
+      const t = ticket();
+      await host.claim(t);
+      expect(await host.tool(t, step(), CANARIES)).toMatchObject({ ok: true, data: { booked: '8pm' } });
+      expect(ran).toEqual(['browse_act']);
       expect(cards).toEqual([]);
       expect(book.get(t.jobId)!.status).toBe('running');
     });

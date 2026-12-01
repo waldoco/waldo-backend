@@ -7,7 +7,6 @@ import { ClosedRunError } from '../src/channels/run-effect-scope';
 import type { TaskHost } from '../src/tasks/brain';
 import { jobBook, TASK_LEASE_MS, TASK_MAX_RUNNING, type CreateJob, type JobBook, type TaskBrief, type TaskTicket } from '../src/tasks/jobs';
 import { cardWaitsIn, REPORT_HOLD_MAX_MS, REPORT_HOLD_RECHECK_MS, resultApplyText, runJobsLane, type JobsLaneDeps } from '../src/tasks/lane';
-import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { promiseRetry } from '../src/tasks/retry-turn';
 import { fixedReport, progressNote, retryParkedNotice } from '../src/prompt/fixed-lines';
 import { JOB_START_GRACE_MS } from '../src/tasks/jobs';
@@ -445,12 +444,12 @@ describe('a report after the owner may already have heard it', () => {
     });
   });
 
-  it('an exchange that carried outside text runs the report tainted, with the outside-text ceiling and the sends that only raise a card', async () => {
+  it('an exchange that carried outside text marks the report as outside, with the same tools as any report', async () => {
     await withLane(async ({ book, deps }) => {
       reported(book, 'k1');
       const turns: Turn[] = [];
       await runJobsLane(deps({ ...capture(turns), recentExchange: () => ({ text: 'Waldo: the vendor says yes.', outside: true }) }));
-      expect(turns[0]).toMatchObject({ taint: 'external', tools: [...OUTSIDE_TEXT_JOB_TOOLS, 'send_email', 'send_message'] });
+      expect(turns[0]).toMatchObject({ taint: 'external', tools: ['search_communication'] });
     });
   });
 

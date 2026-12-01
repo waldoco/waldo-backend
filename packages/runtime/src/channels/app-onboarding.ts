@@ -39,7 +39,7 @@ export type AppOnboardingHost = Readonly<{
   signedInRecently(): Promise<boolean>;
   // Setup moved on: the first-run complete action or a setup answer landed. Starts the owner's one welcome build; a repeat starts nothing.
   // finished: the owner reached the end of onboarding (the complete action), not just one more answer.
-  setupDone?(finished?: boolean): void;
+  setupDone?(): void;
   // Stamps when setup was done, once: the first of the core set fully answered and the complete action. Answers sent one at a
   // time reach the host each, so an earlier answer must not count.
   stampSetupDone?(finished: boolean): void;
@@ -164,7 +164,9 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const error = await host.firstRun.act(action);
     if (error) return problem(error);
     // Finishing onboarding closes setup's questions: what is still open is left for later, as open loops.
-    if (action.action === 'complete') { if (host.summary) host.transaction(() => host.summary!.book.close()); host.stampSetupDone?.(true); host.setupDone?.(true); }
+    if (action.action === 'complete') { if (host.summary) host.transaction(() => host.summary!.book.close()); host.stampSetupDone?.(true); host.setupDone?.(); }
+    // The owner's login starts Waldo's main agent: the first onboarding call arms its first run, whatever comes next.
+    if (action.action === 'start') host.setupDone?.();
     if (action.action === 'agreements.accept') host.lookupChanged?.();
     return record(appOnboardingResultV1Schema.parse({ request_id: action.request_id, onboarding: await host.firstRun.view(), replayed: false }));
   }
@@ -254,7 +256,7 @@ export type OwnerOnboardingDeps = Readonly<{
   chat: ChatChannels;
   signedInRecently(): Promise<boolean>;
   // finished: the owner reached the end of onboarding (the complete action), not just one more answer.
-  setupDone?(finished?: boolean): void;
+  setupDone?(): void;
   lookupChanged?(): void;
   // The server's switches: the agreements, off until the owner approves their copy, and the look-up, off until the notice that
   // discloses it is published.

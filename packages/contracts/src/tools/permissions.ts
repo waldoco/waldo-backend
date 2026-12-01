@@ -159,6 +159,8 @@ export const toolNameSchema = z.enum([
   'import_memories',
   // end_run: how a run Waldo started ends, chosen by the model: send, ask the owner, nothing to send, or a follow-up set for later.
   'end_run',
+  // flag_stranger_content: the model flags someone else's text as malicious; sends and outside look-ups then wait on the owner.
+  'flag_stranger_content',
   // read_notes/rewrite_notes: Waldo's own page of what it is watching, concluded and expects next; every general wake reads it
   // first and rewrites it last, and the owner reads and corrects it in chat.
   'read_notes',
@@ -336,6 +338,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'send_agent_mail',
     'offer_replies',
     'end_run',
+    'flag_stranger_content',
     'read_notes',
     'rewrite_notes',
     'memory_files',

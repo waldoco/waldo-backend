@@ -247,10 +247,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   WALDO_ASYNC_TOOLS?: string;
   // "1": a background job's request row keeps only a key, never the job's prompt (conversation/job-outcome.ts).
   WALDO_JOB_OUTCOME_ROWS?: string;
-  // "1": a Waldo-first scheduled run (day card, check-back, update sweep, intervention) reads a lean view: its own event, the
-  // composed context and the last few rows of the owner's exchange instead of the chat replay, under one tool menu and a
-  // 1-hour cached head shared by every scheduled job kind (channels/owner-turn.ts).
-  WALDO_LEAN_SCHEDULED?: string;
   // "1": a run Waldo starts (a day card, a check-back, a sweep, an intervention) may leave itself a bounded follow-up with a
   // note to its future self, which wakes a later check-back and grants nothing (channels/loops.ts).
   MODEL_SET_WAKES?: string;

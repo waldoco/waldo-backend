@@ -213,9 +213,9 @@ export type Replacement = Readonly<{ approval_id: string; replaced: boolean; sta
 // outside: the proposing turn had read outside text (an email, a page, a tool's answer), so the card's words may carry it.
 // origin: what started the run proposing it, which a standing grant needs before it can act without a card.
 // why: the steps behind the card ("Why this changed"), kept beside its row and never in its payload.
-// asked: the owner asked for this in their own message, in a turn that has read nothing from outside (ownerAsked). With
+// asked: the owner asked for this in their own message, in a run with no stranger content flagged (ownerAsked). With
 // AUTONOMOUS_BY_DEFAULT on, such a request runs at once with no card, and the owner hears what was done, with Undo where one exists.
-// ownerTurn: the owner started this turn with their own message, whatever it read since (ownerStartedTurn). With the owner's
+// ownerTurn: the owner started this turn with their own message, whatever it read since, until a flag (askedBy). With the owner's
 // "Just do it" choice on and AUTONOMY_OWNER_TURNS, such a request runs with no card too, unless it reaches a party named only in
 // outside text (the recipient guard in runAsked).
 export type ProposeOptions = Readonly<{ call?: string; replaces?: string; outside?: boolean; origin?: RunOrigin; why?: readonly TrailStep[]; asked?: boolean; ownerTurn?: OwnerTurn }>;
@@ -252,7 +252,7 @@ export type OwnerTurn = Readonly<{ words: string; ref?: string }>;
 export const ownerStartedTurn = (ctx: Readonly<{ ownerMessage?: Readonly<{ words?: string; messageRef?: string }>; runOrigin?: unknown }> | undefined): OwnerTurn | undefined =>
   ctx?.runOrigin === 'owner' && ctx.ownerMessage ? { words: ctx.ownerMessage.words ?? '', ...(ctx.ownerMessage.messageRef ? { ref: ctx.ownerMessage.messageRef } : {}) } : undefined;
 export const askedBy = (ctx: Parameters<typeof ownerAsked>[0] & Parameters<typeof ownerStartedTurn>[0]): AskedOptions => {
-  const turn = ownerStartedTurn(ctx);
+  const turn = ctx?.flaggedMalicious?.() === true ? undefined : ownerStartedTurn(ctx);
   return { asked: ownerAsked(ctx), ...(turn ? { ownerTurn: turn } : {}) };
 };
 // The steps the host kept for the proposing call itself, never another call's.
@@ -1842,11 +1842,11 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     const account = (JSON.parse(entry.payload_json) as { account?: string }).account;
     return (await Promise.all(rest.map(address => knownInGoogle(turn, address, account)))).every(Boolean);
   };
-  // Which rule lets a proposal run with no card. asked (AUTONOMOUS_BY_DEFAULT): the owner's own words, nothing outside read or
-  // carried. owner (AUTONOMY_OWNER_TURNS): a turn the owner started, whatever it read since, behind the recipient guard. Both
-  // need the owner's "Just do it" choice, which autonomous() carries. An MCP call and a standing grant run only under
+  // Which rule lets a proposal run with no card. asked (AUTONOMOUS_BY_DEFAULT): the owner's own words, no stranger content
+  // flagged. owner (AUTONOMY_OWNER_TURNS): a turn the owner started, whatever it read since, with no flag, behind the recipient
+  // guard. Both need the owner's "Just do it" choice, which autonomous() carries. An MCP call and a standing grant run only under
   // AUTONOMY_OWNER_TURNS. A tool its server marks destructive keeps its card (a permanent deletion), and so does a standing
-  // grant asked for after an outside read.
+  // grant that is not asked.
   const WIDE_KINDS: readonly string[] = ['mcp_call', 'standing_grant'];
   const askedRule = async (entry: LedgerRow, how: AskedOptions, reach?: McpReach): Promise<'asked' | 'owner' | 'inward' | null> => {
     if (!autonomous()) return null;

@@ -52,13 +52,13 @@ const handler = (name: ToolName): ToolHandler<unknown, unknown, ToolDispatcherCo
   handle: async () => { ran.push(name); return { ok: true, data: { done: true }, source_taint: null }; },
 });
 const HANDLERS = [...FORMERLY_OWNER_TURN_ONLY, 'get_tasks' as const].map(handler);
-const context = (taint: 'external' | null): ToolDispatcherContext => ({
-  authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: taint, sanitise, hasApproval: () => false,
+const context = (taint: 'external' | null, flagged = false): ToolDispatcherContext => ({
+  authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: taint, sanitise, hasApproval: () => false, flaggedMalicious: () => flagged,
   runOrigin: 'waldo', turnId: 'loop-1', runTools: WALDO_RUN, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.parse('2030-11-04T09:00:00Z') }),
 } as ToolDispatcherContext);
 
 // Round one loads the tool's definition, round two calls it through use_tool, round three ends the run.
-const loopRun = async (tool: ToolName, taint: 'external' | null = null): Promise<Readonly<{ offered: string[]; found: ToolLoopEvent; used: ToolLoopEvent }>> => {
+const loopRun = async (tool: ToolName, taint: 'external' | null = null, flagged = false): Promise<Readonly<{ offered: string[]; found: ToolLoopEvent; used: ToolLoopEvent }>> => {
   ran.length = 0;
   const events: ToolLoopEvent[] = [];
   let offered: string[] = [];
@@ -67,7 +67,7 @@ const loopRun = async (tool: ToolName, taint: 'external' | null = null): Promise
     [{ call_id: 'u', name: USE_TOOL, arguments: JSON.stringify({ name: tool, arguments: ARGS[tool] }) }],
   ];
   let round = 0;
-  await runToolLoop({ handlers: HANDLERS, ctx: context(taint), maxSteps: 3, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
+  await runToolLoop({ handlers: HANDLERS, ctx: context(taint, flagged), maxSteps: 3, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
     step: async (tools) => { if (round === 0) offered = (tools ?? []).map((t) => t.name); const next = calls[round++]; return next ? { text: '', tool_calls: next } : { text: 'done' }; } });
   return { offered, found: events[0]!, used: events[1]! };
 };
@@ -98,17 +98,21 @@ describe('one catalogue: a run Waldo starts reaches what only the owner\'s turn 
     });
   }
 
-  it('after a stranger\'s text, still carded where a change needs the owner, still refused where only their word will do, and run where the record exempts it', async () => {
-    const quest = await loopRun('set_quest', 'external');
+  it('after a stranger\'s text, a change runs unflagged and is carded once flagged, is still refused where only the owner\'s word will do, and runs where the record exempts it', async () => {
+    await loopRun('set_quest', 'external');
+    expect(ran).toEqual(['set_quest']);
+    const quest = await loopRun('set_quest', 'external', true);
     expect(ran).toEqual([]);
     expect(parsed(quest.used)).toMatchObject({ ok: false, code: 'forbidden' });
     expect(String(parsed(quest.used).error)).toContain('needs the owner\'s approval');
-    const meds = await loopRun('track_medication', 'external');
-    expect(ran).toEqual([]);
-    expect(parsed(meds.used)).toMatchObject({ error_code: 'needs_owner_word' });
-    await loopRun('import_memories', 'external');
-    expect(ran).toEqual(['import_memories']);
-    await loopRun('search_history', 'external');
-    expect(ran).toEqual(['search_history']);
+    for (const flagged of [false, true]) {
+      const meds = await loopRun('track_medication', 'external', flagged);
+      expect(ran).toEqual([]);
+      expect(parsed(meds.used)).toMatchObject({ error_code: 'needs_owner_word' });
+      await loopRun('import_memories', 'external', flagged);
+      expect(ran).toEqual(['import_memories']);
+      await loopRun('search_history', 'external', flagged);
+      expect(ran).toEqual(['search_history']);
+    }
   });
 });

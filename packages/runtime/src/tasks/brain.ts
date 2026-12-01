@@ -17,6 +17,7 @@ import { type ProviderOutcome, type TaskClaim, type TaskOutcome, type TaskSpend 
 import type { NudgeCode } from './watchdog';
 import { LOOP_TRACE_PREFIX } from './one-loop';
 import { TASK_STEP_RUN } from '../tools/run-authority';
+import { carriesOut } from '../conversation/outside-fence';
 
 // The brain's side of the job protocol. Workers call in through four methods (claim, tool, checkpoint, report); each one
 // checks the attempt's ticket against the job book first, so a fenced attempt can neither read nor write. The jobs lane,
@@ -205,6 +206,14 @@ export const taskHost = (deps: TaskHostDeps) => {
     hop(row, 'task_cancelled', { ok: false, code });
     return true;
   };
+  // The job's malicious-intent flag (flag_stranger_content), kept in its checkpoint so it holds for every later step and attempt:
+  // once raised, the taint gate cards the job's changes and its calls that carry text out wait on the owner (the mid-task ask).
+  const jobFlagged = (id: string): boolean => jobCheckpoint(deps.book.get(id)!).flagged === true;
+  const heldForOwner = (): LoopToolResult => { const held = toolError('taint_needs_approval'); return { ok: false, error: held.cause, error_code: held.code, fix: held.fix, retryable: false, code: 'forbidden' }; };
+  const jobFlag = (ticket: TaskTicket, row: JobRow) => ({
+    flaggedMalicious: () => jobFlagged(row.id),
+    flagMalicious: ({ signal }: Readonly<{ signal: string }>) => { if (deps.book.flag(ticket)) hop(row, 'malicious_flag', { code: signal }); },
+  });
   // One worker tool call's work, once the call holds its attempt busy.
   const serve = async (ticket: TaskTicket, row: JobRow, call: LLMToolCall, canaries: readonly string[]): Promise<LoopToolResult | 'fenced'> => {
     const started = deps.now();
@@ -230,7 +239,7 @@ export const taskHost = (deps: TaskHostDeps) => {
       const handlers = await profileHandlers(row, outputs);
       const ctx: ToolDispatcherContext = {
         ...deps.context(row.surface), trigger: 'user_message', canaryTokens: [...canaries], sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN,
-        hasApproval: () => false, runScope: scope, turnId: traceOf(ticket), toolCallId: call.call_id,
+        ...jobFlag(ticket, row), hasApproval: () => false, runScope: scope, turnId: traceOf(ticket), toolCallId: call.call_id,
         session: buildSessionState({ trigger: 'user_message', canary_tokens: [...canaries], started_at: started }),
       };
       const effect = unreplayable(call.name);
@@ -246,7 +255,8 @@ export const taskHost = (deps: TaskHostDeps) => {
         return dispatchLoopTool(call, { handlers: reached, ctx, offload: outputs });
       };
       try {
-        result = BROWSER_TOOLS.has(call.name as never) ? await deps.serialBrowser(scope, run) : await run();
+        // A flagged job's call that carries text out waits on the owner, as a step the taint gate holds does (the mid-task ask below).
+        result = jobFlagged(row.id) && carriesOut(call) ? heldForOwner() : BROWSER_TOOLS.has(call.name as never) ? await deps.serialBrowser(scope, run) : await run();
       } catch (error) {
         if (error instanceof ClosedRunError) return 'fenced';
         const failed = toolError('handler_failed');
@@ -308,7 +318,7 @@ export const taskHost = (deps: TaskHostDeps) => {
       const digest = await argumentDigest(JSON.parse(asked.call.arguments || '{}')) ?? '';
       const canaries = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
       const ctx: ToolDispatcherContext = {
-        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', hasApproval: () => false, runTools: TASK_STEP_RUN,
+        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', hasApproval: () => false, runTools: TASK_STEP_RUN, ...jobFlag(ticket, row),
         approvedTaintedAction: { tool: asked.call.name as ToolName, args_digest: digest },
         runScope: scope, turnId: traceOf(ticket), toolCallId: asked.call.call_id, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: deps.now() }),
       };

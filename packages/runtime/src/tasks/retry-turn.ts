@@ -44,7 +44,7 @@ export const promiseRetry = (book: JobBook, turn: FloorTurn, timezone: string, n
   // The job stores the message so the retry can quote it, unless it carries health values, which a job never stores: then
   // the retry reads it from the conversation, where the owner's turn already put it.
   const text = numericHealthIn(turn.text) ? '' : turn.text;
-  const brief: RetryBrief = { message_ref: turn.messageRef ?? turn.traceId, text, conversation_ref: turn.conversationRef, said_at: turn.receivedAt, promised_by: promised };
+  const brief: RetryBrief = { message_ref: turn.messageRef ?? turn.traceId, text, conversation_ref: turn.conversationRef, said_at: turn.receivedAt, promised_by: promised, ...(turn.flagged ? { flagged: true as const } : {}) };
   const { job } = book.create({
     kind: 'retry_turn', profile: null, idempotencyKey: `retry:${turn.traceId}`, origin: turn.traceId, surface: turn.surface,
     brief, taint: turn.taint, dueAt: now + RETRY_FIRST_TRY_MS, deadlineAt: promised,

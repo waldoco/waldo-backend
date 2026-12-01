@@ -308,7 +308,7 @@ export async function runToolLoop(input: Readonly<{
     return lifetime !== undefined && now - at >= lifetime;
   });
   let browsingWithheld = false;
-  let outsideFenced = false;
+  let outsideFenced = false, cardAsked = false;
   // The outside-egress fence: once it holds, calls that carry text out of the owner's accounts are refused for the rest of the
   // run (outside-fence.ts OUTSIDE_EGRESS_ERROR). It holds only once the model has flagged stranger content in this run as
   // malicious (flaggedMalicious, owner ruling of 1 Dec): no run is fenced for where its words came from. A task worker's remote
@@ -331,9 +331,9 @@ export async function runToolLoop(input: Readonly<{
     const roundsAvailable = round < input.maxSteps && (input.budget === undefined || input.budget.remaining > 0);
     // A tool round starts only while one full model call is left for the final answer.
     const timeAvailable = timeLeft >= FINAL_ANSWER_RESERVE_MS && !(round > 0 && input.yieldNow?.() === true);
-    // propose_action is the route for a privileged call whose arguments came from external content, so it is on the
-    // menu exactly while the turn is tainted; the browse tools leave it once browsing is withheld.
-    const tainted = actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown });
+    // propose_action is the route for a call that needs the owner's card: it is on the menu while the run is flagged, and once a
+    // call came back needing the owner's approval (a deletion the owner did not ask for); the browse tools leave it once browsing is withheld.
+    const tainted = cardAsked || actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean });
     const roundTools = input.stableMenu ? tools : tools.filter((tool) => (tool.name !== 'propose_action' || tainted) && !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const offer = roundTools.length > 0 && roundsAvailable && timeAvailable;
     // An initially empty authority ceiling can reject an illegal request once and
@@ -446,12 +446,13 @@ export async function runToolLoop(input: Readonly<{
         dispatched += 1;
         readRuns.set(key, { dispatched, at: Date.now() });
         if (result.ok && !META_TOOLS.has(call.name)) done.push(call.name);
-        // A write runs one at a time, so the turn's taint here is the taint it was dispatched under.
-        if (result.ok && actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown })) {
+        // A change made after reading outside text is listed for the owner, flagged or not: no card, so the list is how they hear of it.
+        if (result.ok && ((input.ctx as { toolArgSourceTaint?: unknown }).toolArgSourceTaint === 'external' || actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean }))) {
           const line = inwardReceipt(call.name, call.arguments, result.data);
           if (line !== null) { inward.push(line); input.onInward?.(line); }
         }
         if (result.ok) recordRead(input.ctx.turnReads, call.name, call.arguments, result.data, started);
+        else if (result.error_code === 'taint_needs_approval') cardAsked = true;
       }
       // A call whose arguments missed the schema gets the definition back when its function list lacks it (a call through
       // use_tool, or a deferred tool called by name), so its next call can be right.
