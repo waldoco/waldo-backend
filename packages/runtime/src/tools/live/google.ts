@@ -452,7 +452,7 @@ const loggedCalendarRead = <T>(operation: QueryCalendarArgs['operation'], result
 // CALENDAR_PLAN: the day's new blocks on one card. It only proposes; the owner's tap adds every block or none.
 export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pick<ApprovalDesk, 'proposeCalendarPlan'>, clock: OwnerClock, calendarEgress?: CalendarEgressScreen) => ({
   name: 'propose_calendar_plan',
-  description: "Propose a day plan's new blocks of time on one card, so the owner adds them all to their own calendar in one tap. Give the day and each block in their local time, in order; leave out events already on the calendar. No one is invited. Nothing is added until they approve. A title goes to Google: keep any mention of health out of it.",
+  description: "Add a day plan's new blocks of time to the owner's own calendar in one go. Give the day and each block in their local time, in order; leave out events already on the calendar. No one is invited, so the blocks are added at once and can be undone; the result says so, or that they went to the owner as one card when the owner keeps changes for their approval. A title goes to Google: keep any mention of health out of it.",
   schema: proposeCalendarPlanArgsSchema,
   trigger_allowlist: allowlist('propose_calendar_plan'),
   autonomy_gated: false,
@@ -471,7 +471,7 @@ export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pic
     const result = await withGoogle(google, 'calendar', ctx, async client => {
       try {
         const proposal_id = await desk.proposeCalendarPlan({ day: args.day, time_zone: timezone, blocks, reason: args.reason, ...(client.account?.email ? { account: client.account.email } : {}), operation_ref: await ownerEffectOperationRef(ctx) },
-          { ...(args.replaces ? { replaces: args.replaces } : {}), outside: turnReadOutside(ctx), why: callWhy(ctx), ...askedBy(ctx) });
+          { ...(args.replaces ? { replaces: args.replaces } : {}), outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
         const asked = desk.askedOutcome?.(proposal_id);
         if (asked) return { proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: asked.state === 'done' };
         return { proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Modify / Not now buttons', 'Nothing has been added.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: false };
@@ -693,7 +693,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<GetTasksArgs, unknown, ToolDispatcherContext>,
   {
     name: 'propose_calendar_change',
-    description: "Propose adding, moving or cancelling an event on the owner's calendar. The owner gets a review card to approve, change or skip; nothing changes until they approve. Include the event title. calendar_id (from query_calendar list_calendars) picks a calendar other than the primary one. A new event can invite attendees, with a location, notes and a Meet link; with attendees, send_updates says whether Google emails them, and for a move or cancel of an event that has guests it says the same. The card shows the owner exactly who is invited and whether they are emailed. A new block of protected time says its kind in block: rest or deep_work.",
+    description: "Add, move or cancel an event on the owner's calendar. A change only to their own primary calendar that reaches no one else (a new block, or moving or cancelling an event with no guests) is made at once and can be undone; one that invites or notifies anyone goes to the owner as a review card to approve, change or skip, unless they asked for it themselves. The result says which happened. Include the event title. calendar_id (from query_calendar list_calendars) picks a calendar other than the primary one. A new event can invite attendees, with a location, notes and a Meet link; with attendees, send_updates says whether Google emails them, and for a move or cancel of an event that has guests it says the same. The card shows the owner exactly who is invited and whether they are emailed. A new block of protected time says its kind in block: rest or deep_work.",
     schema: proposeCalendarChangeArgsSchema,
     trigger_allowlist: allowlist('propose_calendar_change'),
     autonomy_gated: false,
@@ -709,7 +709,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
       const { replaces, ...change } = args;
       const result = await withGoogle(google, 'calendar', ctx, async client => {
         try {
-          const proposal_id = await desk.propose({...change, ...(client.account?.email ? {account:client.account.email} : {})}, ctx?.turnId, await ownerEffectOperationRef(ctx), { replaces, outside: turnReadOutside(ctx), ...(ctx?.runOrigin ? { origin: ctx.runOrigin } : {}), why: callWhy(ctx), ...askedBy(ctx) });
+          const proposal_id = await desk.propose({...change, ...(client.account?.email ? {account:client.account.email} : {})}, ctx?.turnId, await ownerEffectOperationRef(ctx), { replaces, outside: turnReadOutside(ctx), ...(ctx?.runOrigin ? { origin: ctx.runOrigin } : {}), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
           // A change the owner asked for, or one their standing grant covers, ran without a card; the reply tells them what was done.
           const asked = desk.askedOutcome?.(proposal_id);
           if (asked) return { proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: asked.state === 'done' };
@@ -718,6 +718,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
           return { proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Modify / Not now buttons', 'Nothing has changed.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: false };
         } catch (error) {
           if (error instanceof ApprovalReplaceError) return { refused: replaceRefusal(replaces!, error) };
+          if (error instanceof RecipientNotNamedError) return { refused: recipientRefusal(error, 'invite') };
           throw error;
         }
       }, args.account);
@@ -795,7 +796,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
           ...(gate.data.account.email ? {account:gate.data.account.email} : {}),
           ...(args.reply_to_thread_id ? { thread_id: args.reply_to_thread_id } : {}),
           ...gate.data.reply, message_id, raw, digest: await sha256Hex(raw), signature, ...(dedupe_key ? { dedupe_key } : {}),
-        }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), ...askedBy(ctx) });
+        }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
         const asked = desk.askedOutcome?.(proposal_id);
         if (asked) return { ok: true, data: { account: gate.data.account, proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, sent: asked.state === 'done' }, source_taint: null };
         return { ok: true, data: { account: gate.data.account, proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'review card requested in chat; nothing was sent', 'Nothing was sent.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, sent: false }, source_taint: null };

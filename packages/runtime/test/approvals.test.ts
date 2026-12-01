@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { approvalDesk, PROPOSAL_TTL_MS, UNDO_WINDOW_MS, withdrawRunCards } from '../src/channels/approvals';
-import { CARD_SHOWN_IN_FULL } from '../src/channels/approval-status';
+import { CARD_SHOWN_IN_FULL, CARRY_ON } from '../src/channels/approval-status';
 import { APP_REVIEW_MAX_CHARS } from '../src/channels/surfaces/app';
 import { GoogleError, type GoogleClient } from '../src/connectors/google';
 import { ProxyIntentError } from '../src/connectors/proxy-intent';
@@ -180,7 +180,7 @@ describe('approval desk', () => {
 
       // never undoable
       const undone = await desk.decide(id, 'u', 't');
-      expect(undone.toast).toBe("Can't be undone");
+      expect(undone.toast).toBe('Already sent');
 
       // ADR-0054: a second proposal with the same key approves onto the first send
       const id2 = await desk.proposeSendMessage({ channel: 'telegram', content: 'Running 10 late', idempotency_key: 'k'.repeat(64) });
@@ -716,7 +716,7 @@ describe('approval desk - email_send rail', () => {
       const out = await desk.decide(id, 'a', 't');
       expect(out.toast).toBe('Sent');
       expect(sentRaw).toEqual([proposal.raw]);
-      expect((await desk.decide(id, 'u', 't')).toast).toBe("Can't be undone");
+      expect((await desk.decide(id, 'u', 't')).toast).toBe('Already sent');
       expect(desk.pending(Date.now()).find((p) => p.id === id)?.undoable ?? false).toBe(false);
 
       const id2 = await desk.proposeSendEmail({ ...proposal, message_id: '<m2@waldo-send>', digest: await (await import('../src/connectors/google')).sha256Hex(proposal.raw) });
@@ -1082,9 +1082,9 @@ describe('app approval projection', () => {
   it('maps every desk status to one app state, shows the exact block per kind and the stored digest, and offers undo only with undo data', async () => {
     const { APP_APPROVAL_STATE } = await import('../src/channels/approvals');
     const { appApprovalStateV1Schema, appApprovalV1Schema } = await import('../../contracts/src/app/approvals');
-    expect(Object.keys(APP_APPROVAL_STATE).sort()).toEqual(['card_unconfirmed', 'changing', 'done', 'expired', 'failed', 'open', 'rejected', 'review_only', 'running', 'skipped', 'stale', 'uncertain', 'undone', 'unverified', 'withdrawn']);
+    expect(Object.keys(APP_APPROVAL_STATE).sort()).toEqual(['card_unconfirmed', 'changing', 'done', 'expired', 'failed', 'held', 'open', 'rejected', 'review_only', 'running', 'skipped', 'stale', 'uncertain', 'undone', 'unverified', 'withdrawn']);
     for (const state of Object.values(APP_APPROVAL_STATE)) expect(appApprovalStateV1Schema.safeParse(state).success).toBe(true);
-    expect(APP_APPROVAL_STATE).toMatchObject({ changing: 'edit_requested', rejected: 'not_done', failed: 'not_done', stale: 'not_done', running: 'outcome_unknown', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', card_unconfirmed: 'unconfirmed', withdrawn: 'superseded' });
+    expect(APP_APPROVAL_STATE).toMatchObject({ changing: 'edit_requested', rejected: 'not_done', failed: 'not_done', stale: 'not_done', running: 'outcome_unknown', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', card_unconfirmed: 'unconfirmed', withdrawn: 'superseded', held: 'sending' });
 
     const { appCaller } = await import('../src/channels/surfaces/app');
     const { appApprovalParts } = await import('../src/channels/approvals');
@@ -1292,21 +1292,21 @@ describe('decisions from any surface', () => {
         call: async (method: string) => method === 'sendMessage' ? (telegramUp ? { message_id: n, chat: { id: 42 } } : undefined) : true });
       const send = sendMessageHandler(desk), mcp = callMcpToolHandler(JSON.stringify([{ name: 'crm', url: 'https://mcp.test/rpc' }]), desk);
       const status = (result: unknown) => (result as { data: { status: string } }).data.status;
-      expect(status(await send.handle({ channel: 'telegram', content: 'Hi', idempotency_key: 'status-1' }, {} as never))).toBe(`sent to the owner with Send it / Modify / Not now buttons ${CARD_SHOWN_IN_FULL}`);
+      expect(status(await send.handle({ channel: 'telegram', content: 'Hi', idempotency_key: 'status-1' }, {} as never))).toBe(`sent to the owner with Send it / Modify / Not now buttons ${CARD_SHOWN_IN_FULL} ${CARRY_ON}`);
       telegramUp = false;
-      expect(status(await send.handle({ channel: 'telegram', content: 'Hi again', idempotency_key: 'status-2' }, {} as never))).toBe('The review card is in the Waldo app; it could not be shown here. Nothing was sent.');
-      expect(status(await mcp.handle({ server: 'crm', tool: 'lookup', args: { q: 'x' } }, {} as never))).toBe('The review card is in the Waldo app; it could not be shown here. Nothing has run.');
+      expect(status(await send.handle({ channel: 'telegram', content: 'Hi again', idempotency_key: 'status-2' }, {} as never))).toBe(`The review card is in the Waldo app; it could not be shown here. Nothing was sent. ${CARRY_ON}`);
+      expect(status(await mcp.handle({ server: 'crm', tool: 'lookup', args: { q: 'x' } }, {} as never))).toBe(`The review card is in the Waldo app; it could not be shown here. Nothing has run. ${CARRY_ON}`);
       const inApp = approvalDesk(state.storage.sql, { owner: 7_000_000_000_001, surface: 'app', call: async () => undefined, google: async () => null, newId: () => `tool${++n}`, now: () => NOW, timezone: 'UTC', log: () => {} });
       const tooLong = { q: 'x'.repeat(APP_REVIEW_MAX_CHARS) };
       const fromApp = status(await callMcpToolHandler(JSON.stringify([{ name: 'crm', url: 'https://mcp.test/rpc' }]), inApp).handle({ server: 'crm', tool: 'lookup', args: tooLong }, {} as never));
-      expect(fromApp).toBe('Only a summary card could be shown, so it cannot be approved yet. Nothing has run.');
+      expect(fromApp).toBe(`Only a summary card could be shown, so it cannot be approved yet. Nothing has run. ${CARRY_ON}`);
       expect(fromApp).not.toMatch(/Do it/);
       telegramUp = true;
       const { proposalStatus } = await import('../src/channels/approval-status');
       const { sha256Hex } = await import('../src/connectors/google');
       const long = await desk.proposeSendEmail(await emailProposal({ to: ['a@x.test'], subject: 'Long', body: 'x'.repeat(5000), message_id: '<status-long@waldo-send>' }));
       expect(desk.placement(long)).toEqual({ here: true, hereApprovable: false, app: true, appApprovable: true });
-      expect(proposalStatus(desk.placement(long), 'review card requested in chat; nothing was sent', 'Nothing was sent.')).toBe('The full review card is in the Waldo app; it could not be shown in full here. Nothing was sent.');
+      expect(proposalStatus(desk.placement(long), 'review card requested in chat; nothing was sent', 'Nothing was sent.')).toBe(`The full review card is in the Waldo app; it could not be shown in full here. Nothing was sent. ${CARRY_ON}`);
     });
   });
 });
@@ -1362,15 +1362,15 @@ describe('approval desk round two', () => {
         call: async (method: string) => method === 'sendMessage' ? (telegramUp ? { message_id: n, chat: { id: 42 } } : undefined) : true });
       const [task] = googleTaskHandlers(desk);
       const status = (result: unknown) => (result as { data: { status: string } }).data.status;
-      expect(status(await task!.handle(args, {} as never))).toBe(`awaiting_owner_approval ${CARD_SHOWN_IN_FULL}`);
+      expect(status(await task!.handle(args, {} as never))).toBe(`awaiting_owner_approval ${CARD_SHOWN_IN_FULL} ${CARRY_ON}`);
       telegramUp = false;
-      expect(status(await task!.handle(args, {} as never))).toBe('The review card is in the Waldo app; it could not be shown here. Nothing has changed.');
+      expect(status(await task!.handle(args, {} as never))).toBe(`The review card is in the Waldo app; it could not be shown here. Nothing has changed. ${CARRY_ON}`);
 
       const inApp = approvalDesk(state.storage.sql, { owner: 7_000_000_000_001, surface: 'app', call: appCaller(), google: async () => null, newId: () => `tools${++n}`, now: () => NOW, timezone: 'UTC', log: () => {} });
       const host = { taskRef: 'task-one', pageUrl: 'https://fixture.example/form', propose: async () => ({ id: 'prepared-one', url: 'https://fixture.example/form', actionRef: '#submit', scopeDigest: `sha256:${'a'.repeat(64)}`, binding: { value: 'synthetic' } }) };
       const browser = browserTaskHandler({ legacy: browseActHandler(undefined, undefined, undefined), host: async () => host as never, propose: payload => inApp.proposeBrowserSubmit(payload), placement: id => inApp.placement(id) });
       const prepared = await browser.handle(browseActArgsSchema.parse({ url: host.pageUrl, task: 'prepare', command: { operation: 'prepare_submit' } }), { authenticatedUserId: 'owner-a', assertTaskSourceCurrent: async () => {} } as never);
-      expect(prepared).toMatchObject({ ok: true, data: { stopped: 'approval_pending', status: `awaiting owner approval ${CARD_SHOWN_IN_FULL}` } });
+      expect(prepared).toMatchObject({ ok: true, data: { stopped: 'approval_pending', status: `awaiting owner approval ${CARD_SHOWN_IN_FULL} ${CARRY_ON}` } });
     });
   });
 

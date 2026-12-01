@@ -4,7 +4,7 @@ import { APP_APPROVALS_CONTRACT_REVISION } from './approvals';
 import { APP_AUTONOMY_CONTRACT_REVISION } from './autonomy';
 import { APP_CARDS_CONTRACT_REVISION } from './cards';
 import { PHONE_CONTEXT_REVISION_V2 } from './contacts-location';
-import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_HEALTH_CHART_REVISION } from './core';
+import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_LONG_TEXT_REVISION } from './core';
 import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION } from './controls';
 import { APP_DEVICE_CONTRACT_REVISION } from './device-signals';
@@ -18,7 +18,7 @@ import { APP_SYNC_CONTRACT_REVISION } from './sync';
 // each revision added, taken from the revision notes beside each
 // constant. A revision whose note was never written is null: the handshake says the shape is unknown rather than inventing it.
 export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
-  health: HEALTH_SELF_REPORT_REVISION_V1, chat: APP_CHAT_HEALTH_CHART_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
+  health: HEALTH_SELF_REPORT_REVISION_V1, chat: APP_CHAT_LONG_TEXT_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
   controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
@@ -42,6 +42,17 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     15: 'Hourly heart-rate bins split by workout cover, and a day load counting every observed minute.',
     16: 'The owner\'s own word in the app is a health source, app, with its own consent rows.',
   },
+  approvals: {
+    2: 'A calendar change shows its guests, place, calendar, account and time zone.',
+    3: 'A send carries its exact draft.',
+    4: 'A card the health trigger raised carries its reason.',
+    5: 'A send as Waldo, from the owner\'s Waldo address, with its sender.',
+    6: 'A card Waldo withdrew says why, and which card replaced it.',
+    7: 'A card that asks the owner to create a standing grant.',
+    8: 'A card carries the steps behind it.',
+    9: 'A day plan added in one tap.',
+    10: 'An approved send waits a few seconds before it goes: its state is sending, and undo stops it until undo_until.',
+  },
   device: {
     1: 'The phone\'s locale beside its time zone, charging and unplugged, app opens, and the next alarm and bedtime the owner set.',
   },
@@ -55,6 +66,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     9: 'A thread carries the cards its background tasks wait on.',
     10: 'A free-window offer carries a free_window part.',
     11: 'A chart of the owner\'s own readings is a chart_series part, drawn from live points.',
+    12: 'The owner\'s message may be up to 65,536 characters, with or without an attachment.',
   },
   phone_context: {
     2: 'A contact carries the owner\'s own label for the person, and a full book can be sent in pages that land together.',

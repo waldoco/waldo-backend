@@ -35,13 +35,19 @@
   // the system prompt's tool catalogue; it wins over WALDO_TOOL_SEARCH. "off" is the rollback.
   // WALDO_COMPACTION: "on" summarises the oldest part of a long app chat into one row the model reads first; "off" keeps
   // the plain window, and is the rollback.
+  // WALDO_STEPPED_WINDOW: "1" cuts a chat's history in steps once it outgrows the budget and holds the start between cuts,
+  // so the provider reads the same leading history from its cache turn after turn; "0" drops the oldest row every turn, and
+  // is the rollback.
+  // WALDO_CONTEXT_CAPS: "1" caps the standing orders and quests every turn reads (the rest named, or listed by title) and
+  // clears a turn's tool results down to the latest few past a size (the context budget below); "0" is the rollback.
   // WALDO_COMPACTION_WAKE: "1" runs a compaction in its own alarm pass after the one that ran the owner's turns; "0" runs
   // it at the end of that pass, and is the rollback.
+  // WALDO_CALL_CEILINGS: "1" clears a turn's earlier tool results once its tool turns would carry the call past the model's
+  // usable window, and logs each call against it; "0" is the rollback. Every chat's history is held to the history budget either way.
   // The context budget's settings (src/conversation/context-budget.ts): the history budget in tokens (a cost choice, held to
-  // half the model's usable window), the share of the budget a stepped cut keeps, and the tool results an owner turn keeps
-  // when it clears them. A chat's history is always cut in steps, and a turn's tool results always cleared past a size and
-  // near the ceiling, which comes from the active model's spec, not from here. Each is fixed per deploy so the cached
-  // prefix holds; a value that is not a valid size reads as its default.
+  // half the model's usable window), the share of the budget a stepped cut keeps, results kept when the caps clear, and
+  // standing-order and quest characters. The ceilings come from the active model's spec, not from here. Each is fixed per
+  // deploy so the cached prefix holds; a value that is not a valid size reads as its default.
   // WALDO_LEAN_SCHEDULED: "1" sends a Waldo-first scheduled run (a day card, a loop check-back, an update sweep, an
   // intervention) its own event, the composed context, the owner's exchange and the day's sends within the chat's history
   // budget instead of the chat replay, offers every such run one tool menu (each still calls only its own) so the cached head is shared, keeps that
@@ -120,10 +126,15 @@
       "WALDO_TOOL_SEARCH": "off",
       "WALDO_TOOL_LOADER": "off",
       "WALDO_COMPACTION": "off",
+      "WALDO_STEPPED_WINDOW": "0",
+      "WALDO_CONTEXT_CAPS": "0",
       "WALDO_COMPACTION_WAKE": "0",
+      "WALDO_CALL_CEILINGS": "0",
       "WALDO_HISTORY_BUDGET_TOKENS": "120000",
       "WALDO_STEPPED_WINDOW_TARGET": "0.5",
       "WALDO_TOOL_RESULTS_KEEP_LATEST": "3",
+      "WALDO_STANDING_ORDERS_CHARS": "3000",
+      "WALDO_QUESTS_CHARS": "3000",
       "WALDO_WHATS_NEW_CHARS": "1200",
       "WALDO_TIMEZONE_ASK": "0",
       "WALDO_STREAM_REPLIES": "off",
@@ -140,10 +151,11 @@
       "HEALTH_FORM_CURVE": "0",
       "HEALTH_COACHING": "0",
       "HEALTH_ACTIONS": "0",
-      "MEDICATIONS": "0",
+      "MEDICATIONS": "1",
       "SCREEN_TIME": "0",
       "PHONE_CONTEXT": "0",
       "DEVICE_SIGNALS": "0",
+      "UNDO_SEND_HOLD_MS": "0",
       "MEMORY_FILES": "0",
       "HEALTH_CHARTS": "0",
       "PEOPLE_MAP": "0",
@@ -332,7 +344,7 @@
           "IMESSAGE_STOP": "1",
           "LANGFUSE_RETENTION_SWEEP": "dry",
           "IMESSAGE_VOICE": "1",
-          "WALDO_IMESSAGE_PROGRESS": "0",
+          "WALDO_IMESSAGE_PROGRESS": "1",
           "WHATSAPP_REPLY_BUTTONS": "1",
           "WHATSAPP_LIST_CARDS": "1",
           "WHATSAPP_REPLY_MERGE": "1",
@@ -346,10 +358,15 @@
           "WALDO_TOOL_SEARCH": "off",
           "WALDO_TOOL_LOADER": "harness",
           "WALDO_COMPACTION": "on",
+          "WALDO_STEPPED_WINDOW": "1",
+          "WALDO_CONTEXT_CAPS": "1",
           "WALDO_COMPACTION_WAKE": "1",
+          "WALDO_CALL_CEILINGS": "1",
           "WALDO_HISTORY_BUDGET_TOKENS": "120000",
           "WALDO_STEPPED_WINDOW_TARGET": "0.5",
           "WALDO_TOOL_RESULTS_KEEP_LATEST": "3",
+          "WALDO_STANDING_ORDERS_CHARS": "3000",
+          "WALDO_QUESTS_CHARS": "3000",
           "WALDO_WHATS_NEW_CHARS": "1200",
           "WALDO_TIMEZONE_ASK": "1",
           "WALDO_STREAM_REPLIES": "on",
@@ -363,14 +380,15 @@
           "HEALTH_DAY_LOAD": "1",
           "HEALTH_PASSIVE_LOAD": "apple,health_connect",
           "HEALTH_STRESS_CURVE": "1",
-          "HEALTH_FORM_CURVE": "0",
+          "HEALTH_FORM_CURVE": "1",
           "HEALTH_COACHING": "1",
           "HEALTH_ACTIONS": "1",
           "MEDICATIONS": "1",
           "SCREEN_TIME": "1",
           "PHONE_CONTEXT": "0",
           "DEVICE_SIGNALS": "1",
-          "MEMORY_FILES": "0",
+          "UNDO_SEND_HOLD_MS": "0",
+          "MEMORY_FILES": "1",
           "HEALTH_CHARTS": "1",
           "PEOPLE_MAP": "1",
           "DEVICE_PLACE": "1",

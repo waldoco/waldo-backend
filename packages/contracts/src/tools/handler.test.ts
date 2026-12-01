@@ -162,25 +162,17 @@ describe('externalToolResultSchema — ADR-0049 taint stamp', () => {
 describe('privileged-action set — ADR-0049', () => {
   it('is exactly every direct external mutation or send, in tool-union order', () => {
     // ADR-0049: "a privileged action is any external mutation or send." The set is the full
-    // superset — the connector/copilot writes AND the MCP write bridge AND every thread/message
-    // mutation (create/delete/restore/archive/topics) — so tainted content can drive none of
-    // them straight to execution. Union order is contract (permissions.toolNameSchema).
+    // superset — the MCP write bridge AND every message mutation (delete/restore) — so tainted
+    // content can drive none of them straight to execution. Union order is contract
+    // (permissions.toolNameSchema).
     // draft_email is deliberately absent (owner decision 2026-09-25): a draft is a reviewable
     // artifact, not a send.
     expect(PRIVILEGED_ACTION_TOOLS).toEqual([
       'execute_action',
       'send_message',
       'call_mcp_tool',
-      'write_task',
-      'update_task',
-      'draft_document',
-      'propose_schedule',
-      'write_sheet_cell',
-      'create_thread',
       'delete_message',
       'restore_message',
-      'archive_thread',
-      'update_thread_topics',
       'skills_install',
       'skills_disable',
       'use_mac',
@@ -222,17 +214,14 @@ describe('taint gate — hostile path (ADR-0049)', () => {
     }
   });
 
-  it('blocks the message/thread-mutation and MCP-write tools — the §6.2 omissions this PR closes', () => {
+  it('blocks the message-mutation and MCP-write tools — the §6.2 omissions this PR closes', () => {
     // Named explicitly (not only via the set loop above) so a future narrowing of the set is a
-    // visible, deliberate test edit. A hostile web/MCP result asking Waldo to delete a message,
-    // rewrite thread topics, or drive an MCP write must route through propose_action or block.
+    // visible, deliberate test edit. A hostile web/MCP result asking Waldo to delete a message
+    // or drive an MCP write must route through propose_action or block.
     const newlyCovered = [
       'call_mcp_tool',
-      'create_thread',
       'delete_message',
       'restore_message',
-      'archive_thread',
-      'update_thread_topics',
     ] as const;
     for (const tool of newlyCovered) {
       expect(taintGateBlocksDirectExecution(tool, 'external')).toBe(true);
@@ -240,7 +229,7 @@ describe('taint gate — hostile path (ADR-0049)', () => {
   });
 
   it('leaves reads off tainted content executable — the gate guards mutations, not analysis', () => {
-    for (const tool of ['get_crs', 'read_memory', 'search_episodes', 'search_connector'] as const) {
+    for (const tool of ['get_crs', 'read_memory', 'search_episodes', 'read_drive'] as const) {
       expect(taintGateBlocksDirectExecution(tool, 'external')).toBe(false);
     }
   });
@@ -256,7 +245,7 @@ describe('taint gate — hostile path (ADR-0049)', () => {
   it('passes untainted privileged actions — the gate composes with autonomy (ADR-0018), not replaces it', () => {
     // Proves no authority blocks on taint === external alone: an untainted privileged tool is
     // never gated here, and a tainted read is never gated above — only tainted ∧ privileged trips.
-    expect(taintGateBlocksDirectExecution('update_task', null)).toBe(false);
+    expect(taintGateBlocksDirectExecution('send_message', null)).toBe(false);
     expect(taintGateBlocksDirectExecution('execute_action', null)).toBe(false);
     expect(taintGateBlocksDirectExecution('delete_message', null)).toBe(false);
   });
@@ -286,7 +275,6 @@ describe('external-origin tool classification — ADR-0049', () => {
       'read_mcp_tool',
       'search_mcp_tools',
       'read_drive',
-      'search_connector',
       'read_tool_output',
       'read_artifact',
       'workspace_list',

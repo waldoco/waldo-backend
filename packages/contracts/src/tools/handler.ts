@@ -122,7 +122,6 @@ export const EXTERNAL_ORIGIN_TOOLS: readonly ToolName[] = [
   // search_mcp_tools: tool names, titles and descriptions are the connected server's own text.
   'search_mcp_tools',
   'read_drive',
-  'search_connector',
   'read_tool_output',
   'read_artifact',
   // workspace files hold owner uploads and agent text that can quote provider content; names and bodies are data.
@@ -156,13 +155,13 @@ export const VARYING_ORIGIN_TOOLS: readonly ToolName[] = ['raise_approval', 'ext
 
 // A privileged action is any DIRECT external mutation or send (ADR-0049) — the conservative
 // superset the taint gate blocks, in tool-union order: the memory/Scribe write, execute_action,
-// external send_message, the MCP write bridge, the copilot writes, and every message/thread
-// mutation. Amendment (owner decision 2026-09-25): draft_email leaves the privileged class -
-// a Gmail draft is a reviewable artifact, not a send (the owner sends it himself in Gmail),
-// and the chat path never wired the approval door, so gating silently halted every chat draft.
+// external send_message, the MCP write bridge, and every message mutation. Amendment (owner
+// decision 2026-09-25): draft_email leaves the privileged class - a Gmail draft is a reviewable
+// artifact, not a send (the owner sends it himself in Gmail), and the chat path never wired the
+// approval door, so gating silently halted every chat draft.
 // ADR-0049 defines the class as "any external mutation or send" and requires a
 // tainted web/MCP result that asks Waldo to mutate a message/task/thread to route through
-// propose_action or block — never direct execution; the message/thread and MCP-write members
+// propose_action or block — never direct execution; the message and MCP-write members
 // are exactly what a narrower reading would have leaked.
 // propose_action is absent — it IS the human-confirm route the gate falls back to.
 // execute_code is absent because ADR-0050 gives it zero ACLs (undispatchable). That exclusion
@@ -172,16 +171,8 @@ export const PRIVILEGED_ACTION_TOOLS: readonly ToolName[] = [
   'execute_action',
   'send_message',
   'call_mcp_tool',
-  'write_task',
-  'update_task',
-  'draft_document',
-  'propose_schedule',
-  'write_sheet_cell',
-  'create_thread',
   'delete_message',
   'restore_message',
-  'archive_thread',
-  'update_thread_topics',
   // Changing durable procedure availability is owner-controlled, never provider-authorized.
   'skills_install',
   'skills_disable',

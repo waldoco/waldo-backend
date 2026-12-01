@@ -1485,7 +1485,7 @@ describe('RuntimeLLMProvider', () => {
     const key = `sk-proj-${'A1b2C3d4'.repeat(4)}`;
     const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model, `The key in that mail is ${key}; rotate it today.`) }));
     const result = await new RuntimeLLMProvider({ gateway }).complete(briefRequest(), runtimeCtx());
-    expect(result).toMatchObject({ ok: true, response: { text: `The key in that mail is ${CREDENTIAL_MARKER}; rotate it today.` } });
+    expect(result).toMatchObject({ ok: true, response: { text: `The key in that mail is ${CREDENTIAL_MARKER} rotate it today.` } });
     expect(JSON.stringify(result)).not.toContain(key);
   });
 

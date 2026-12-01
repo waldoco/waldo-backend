@@ -7,6 +7,7 @@ import { pinProxyIntentRoute } from '../src/connectors/proxy-intent-route';
 import { googleTaskHandlers } from '../src/tools/live/tasks';
 import { GoogleError } from '../src/connectors/google';
 import { approvalDesk } from '../src/channels/approvals';
+import { CARRY_ON } from '../src/channels/approval-status';
 
 const app = { clientId: 'fixture', clientSecret: 'fixture', redirectUri: 'https://example.test/callback' };
 const account = { connection_id: 'connection', email: 'owner@example.test' };
@@ -60,7 +61,7 @@ describe('Google Tasks approval and readback journey', () => {
     const f = fixture(); const first = f.open();
     const handler = googleTaskHandlers({ proposeGoogleTaskChange: first.desk.proposeGoogleTaskChange! })[0]!;
     const result = await handler.handle(handler.schema.parse(create), { authenticatedUserId: 'owner', turnId: 'turn', toolCallId: 'call' } as never) as any;
-    expect(result).toMatchObject({ ok: true, data: { applied: false, status: 'awaiting_owner_approval' } });
+    expect(result).toMatchObject({ ok: true, data: { applied: false, status: `awaiting_owner_approval ${CARRY_ON}` } });
     const id = result.data.approval_ref;
     expect(first.desk.pending(1000)[0]).toMatchObject({ id, kind: 'google_task_change', review: { account: account.email, proposal: { args: create }, proposal_digest: expect.stringMatching(/^[a-f0-9]{64}$/) } });
     expect(f.state.cards[0]).toContain('Exact body');

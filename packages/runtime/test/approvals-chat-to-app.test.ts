@@ -6,7 +6,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { approvalDesk, type ApprovalDesk } from '../src/channels/approvals';
-import { CARD_SHOWN_IN_FULL, proposalStatus } from '../src/channels/approval-status';
+import { CARD_SHOWN_IN_FULL, proposalStatus, CARRY_ON } from '../src/channels/approval-status';
 import { STEP_UP_APPROVALS, appApprovalStepUp } from '../src/channels/console-step-up';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
 import { APP_REVIEW_MAX_CHARS, appApprovalLink } from '../src/channels/surfaces/app';
@@ -105,7 +105,7 @@ describe('a send proposed in a chat surface is handed to the app', () => {
         expect(f.status(id)).toBe('open');
         expect(f.desk.placement(id)).toMatchObject({ here: true, hereApprovable: false, appApprovable: true, handsToApp: true, hereInFull: true });
         expect(proposalStatus(f.desk.placement(id), 'shown here', 'Nothing was sent.'))
-          .toBe(`The review is shown here, but it is approved only in the Waldo app; the card carries the link. Nothing was sent. ${CARD_SHOWN_IN_FULL}`);
+          .toBe(`The review is shown here, but it is approved only in the Waldo app; the card carries the link. Nothing was sent. ${CARD_SHOWN_IN_FULL} ${CARRY_ON}`);
 
         const [item] = await f.desk.approvals(NOW, { id });
         expect(item!.actions).toContain('approve');
@@ -252,7 +252,7 @@ describe('when the app cannot take the approval, the card says so and chat never
       expect(f.cards.at(-1)!.buttons).toEqual(['Not now', "Don't do this"]);
       expect(f.status(id)).toBe('review_only');
       expect(f.desk.placement(id)).toMatchObject({ hereApprovable: false, appApprovable: false, handsToApp: true });
-      expect(proposalStatus(f.desk.placement(id), 'shown here', 'Nothing was sent.')).toBe('It cannot be approved in chat, and the Waldo app cannot approve it either. Nothing was sent.');
+      expect(proposalStatus(f.desk.placement(id), 'shown here', 'Nothing was sent.')).toBe(`It cannot be approved in chat, and the Waldo app cannot approve it either. Nothing was sent. ${CARRY_ON}`);
       expect((await f.desk.decide(id, 's', 'trace', { surface: 'whatsapp' })).toast).toBe('Not now');
       expect(f.sent).toEqual([]);
     });

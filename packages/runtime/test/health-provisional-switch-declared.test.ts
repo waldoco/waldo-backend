@@ -33,9 +33,9 @@ describe('HEALTH_SOLO_NOTICE in the Worker config', () => {
 });
 
 describe('HEALTH_FORM_CURVE in the Worker config', () => {
-  it('is declared off for staging and production, until the privacy review ADR-0081 asks for has passed', () => {
+  it('is off in production and on in staging, where the privacy review ADR-0081 asks for has passed', () => {
     expect(parsed.vars.HEALTH_FORM_CURVE).toBe('0');
-    expect(parsed.env.staging.vars.HEALTH_FORM_CURVE).toBe('0');
+    expect(parsed.env.staging.vars.HEALTH_FORM_CURVE).toBe('1');
   });
 });
 
@@ -82,9 +82,9 @@ describe('HISTORY_ARCHIVE in the Worker config', () => {
 });
 
 describe('MEDICATIONS in the Worker config', () => {
-  // The owner turned it on for staging only; the staging deploy that carries it must have migration 20261101040000 applied.
-  it('is on in staging only, and off in production', () => {
-    expect(parsed.vars.MEDICATIONS).toBe('0');
+  // On in both; the production deploy that carries it must have migration 20261101040000 applied and the privacy notice updated.
+  it('is on in staging and production', () => {
+    expect(parsed.vars.MEDICATIONS).toBe('1');
     expect(parsed.env.staging.vars.MEDICATIONS).toBe('1');
   });
 });

@@ -1,33 +1,22 @@
-// Mutating tool arg schemas (ADR-0021; execute_code ADR-0023; destination ADR-0025; drafts
-// ADR-0027). Invariants under test: strictObject arg boundaries, single-owner vocabulary
-// reuse (channel, doc provider — identity-asserted, not re-declared), mandatory
-// `reasoning` on task mutations, 'r2_scratch' as the one representation of scratch space,
-// and the ADR-0023 sandbox caps. Failure mode caught: a mutating tool's arg surface
-// silently widening — extra keys, minted vocabulary, loosened caps — past the autonomy gate.
+// Mutating tool arg schemas (ADR-0021; execute_code ADR-0023; drafts ADR-0027). Invariants
+// under test: strictObject arg boundaries, single-owner vocabulary reuse (channel —
+// identity-asserted, not re-declared), and the ADR-0023 sandbox caps. Failure mode caught: a
+// mutating tool's arg surface silently widening — extra keys, minted vocabulary, loosened caps
+// — past the autonomy gate.
 import { describe, expect, it } from 'vitest';
 import { channelNameSchema } from '../../adapters/channel';
-import { docProviderSchema } from '../../adapters/doc';
 import {
   sendAgentMailArgsSchema,
-  draftDocumentArgsSchema,
   draftEmailArgsSchema,
   executeCodeArgsSchema,
-  formZonePreferenceSchema,
   proposeActionArgsSchema,
-  proposeScheduleArgsSchema,
   sendMessageArgsSchema,
-  sheetWriteModeSchema,
-  taskPrioritySchema,
-  taskStatusSchema,
-  updateTaskArgsSchema,
-  writeSheetCellArgsSchema,
-  writeTaskArgsSchema,
 } from './writes';
 
 const key = 'a'.repeat(64);
 
 describe('proposeActionArgs', () => {
-  const base = { tool: 'write_task', args: { title: 'Pay invoice 44', reasoning: 'asked by email' }, reasoning: 'the vendor email asks for it' } as const;
+  const base = { tool: 'set_reminder', args: { note: 'Pay invoice 44' }, reasoning: 'the vendor email asks for it' } as const;
 
   it('freezes a tool name, its arguments and the reasoning', () => {
     expect(proposeActionArgsSchema.parse(base)).toEqual(base);
@@ -85,115 +74,6 @@ describe('sendMessageArgs', () => {
   });
 });
 
-describe('taskPriority', () => {
-  it('is exactly low/medium/high, in order', () => {
-    expect(taskPrioritySchema.options).toEqual(['low', 'medium', 'high']);
-  });
-});
-
-describe('writeTaskArgs', () => {
-  const base = { title: 'prep board deck', reasoning: 'user asked during the 9am brief' } as const;
-
-  it('accepts a minimal task and a fully-specified one', () => {
-    expect(writeTaskArgsSchema.safeParse(base).success).toBe(true);
-    expect(
-      writeTaskArgsSchema.safeParse({
-        ...base,
-        due: '2030-01-05T09:00:00Z',
-        priority: 'high',
-        tags: ['board'],
-        parent_task_id: 'task-9',
-      }).success,
-    ).toBe(true);
-  });
-
-  it('rejects a missing reasoning — mandatory audit surface', () => {
-    expect(writeTaskArgsSchema.safeParse({ title: base.title }).success).toBe(false);
-  });
-
-  it('rejects a non-ISO-8601 due', () => {
-    expect(writeTaskArgsSchema.safeParse({ ...base, due: 'next tuesday' }).success).toBe(false);
-  });
-
-  it('rejects a title over 200 chars', () => {
-    expect(writeTaskArgsSchema.safeParse({ ...base, title: 'x'.repeat(201) }).success).toBe(false);
-  });
-
-  it('rejects a description-shaped extra key — titles only cross the privacy wall', () => {
-    expect(writeTaskArgsSchema.safeParse({ ...base, description: 'notes' }).success).toBe(false);
-  });
-});
-
-describe('taskStatus', () => {
-  it('is exactly the four mutation statuses, in order', () => {
-    expect(taskStatusSchema.options).toEqual(['todo', 'in_progress', 'done', 'cancelled']);
-  });
-});
-
-describe('updateTaskArgs', () => {
-  const base = {
-    task_id: 'task-1',
-    changes: { status: 'cancelled' },
-    reasoning: 'meeting moved, task obsolete',
-  } as const;
-
-  it('accepts a status change to cancelled', () => {
-    expect(updateTaskArgsSchema.safeParse(base).success).toBe(true);
-  });
-
-  it('rejects an out-of-domain status', () => {
-    expect(
-      updateTaskArgsSchema.safeParse({ ...base, changes: { status: 'archived' } }).success,
-    ).toBe(false);
-  });
-
-  it('rejects an unknown key inside changes (nested strictObject)', () => {
-    expect(
-      updateTaskArgsSchema.safeParse({ ...base, changes: { assignee: 'rohan' } }).success,
-    ).toBe(false);
-  });
-
-  it('rejects a missing reasoning — mandatory audit surface', () => {
-    const { reasoning: _reasoning, ...rest } = base;
-    expect(updateTaskArgsSchema.safeParse(rest).success).toBe(false);
-  });
-});
-
-describe('draftDocumentArgs', () => {
-  const base = { title: 'weekly plan', body_markdown: '# Plan', destination: 'r2_scratch' } as const;
-
-  it('reuses the DocProvider single owner — imported, never re-declared', () => {
-    expect(draftDocumentArgsSchema.shape.destination).toBe(docProviderSchema);
-  });
-
-  it("accepts destination 'r2_scratch' and external providers", () => {
-    expect(draftDocumentArgsSchema.safeParse(base).success).toBe(true);
-    expect(draftDocumentArgsSchema.safeParse({ ...base, destination: 'notion' }).success).toBe(
-      true,
-    );
-  });
-
-  it("rejects bare 'scratch' — one concept, one representation", () => {
-    expect(draftDocumentArgsSchema.safeParse({ ...base, destination: 'scratch' }).success).toBe(
-      false,
-    );
-  });
-
-  it('defaults shareable to false', () => {
-    expect(draftDocumentArgsSchema.parse(base).shareable).toBe(false);
-  });
-
-  it('rejects body_markdown over the 50_000-char cap', () => {
-    expect(
-      draftDocumentArgsSchema.safeParse({ ...base, body_markdown: 'x'.repeat(50_001) }).success,
-    ).toBe(false);
-  });
-
-  it('rejects an unknown extra key (strictObject)', () => {
-    expect(draftDocumentArgsSchema.safeParse({ ...base, publish: true }).success).toBe(false);
-  });
-});
-
 describe('draftEmailArgs', () => {
   const base = {
     to: ['sam@example.com'],
@@ -239,86 +119,6 @@ describe('draftEmailArgs', () => {
 
   it('rejects a send-shaped extra key — drafts only, never sends', () => {
     expect(draftEmailArgsSchema.safeParse({ ...base, send: true }).success).toBe(false);
-  });
-});
-
-describe('formZonePreference', () => {
-  it('is exactly energized/steady/avoid_trough, in order', () => {
-    expect(formZonePreferenceSchema.options).toEqual(['energized', 'steady', 'avoid_trough']);
-  });
-
-  it("rejects 'peak' — a load-zone word, not a form zone", () => {
-    expect(formZonePreferenceSchema.safeParse('peak').success).toBe(false);
-  });
-});
-
-describe('proposeScheduleArgs', () => {
-  const base = {
-    attendees: ['sam@example.com'],
-    duration_min: 30,
-    title: 'strategy sync',
-  } as const;
-
-  it('accepts a minimal proposal and a fully-specified one', () => {
-    expect(proposeScheduleArgsSchema.safeParse(base).success).toBe(true);
-    expect(
-      proposeScheduleArgsSchema.safeParse({
-        ...base,
-        description_markdown: 'agenda',
-        earliest: '2030-01-05T09:00:00Z',
-        latest: '2030-01-05T18:00:00Z',
-        prefer_user_form_zone: 'energized',
-      }).success,
-    ).toBe(true);
-  });
-
-  it('accepts the 15 and 480 minute bounds and rejects outside them', () => {
-    expect(proposeScheduleArgsSchema.safeParse({ ...base, duration_min: 15 }).success).toBe(true);
-    expect(proposeScheduleArgsSchema.safeParse({ ...base, duration_min: 480 }).success).toBe(true);
-    expect(proposeScheduleArgsSchema.safeParse({ ...base, duration_min: 10 }).success).toBe(false);
-    expect(proposeScheduleArgsSchema.safeParse({ ...base, duration_min: 500 }).success).toBe(false);
-  });
-
-  it('rejects an empty attendee list and a malformed address', () => {
-    expect(proposeScheduleArgsSchema.safeParse({ ...base, attendees: [] }).success).toBe(false);
-    expect(proposeScheduleArgsSchema.safeParse({ ...base, attendees: ['sam'] }).success).toBe(
-      false,
-    );
-  });
-
-  it("rejects prefer_user_form_zone 'peak'", () => {
-    expect(
-      proposeScheduleArgsSchema.safeParse({ ...base, prefer_user_form_zone: 'peak' }).success,
-    ).toBe(false);
-  });
-});
-
-describe('sheetWriteMode', () => {
-  it('is exactly overwrite/append, in order', () => {
-    expect(sheetWriteModeSchema.options).toEqual(['overwrite', 'append']);
-  });
-});
-
-describe('writeSheetCellArgs', () => {
-  const base = { sheet_id: 'sheet-1', range: 'Sheet1!A5', value: 'Q3' } as const;
-
-  it('accepts string and numeric values', () => {
-    expect(writeSheetCellArgsSchema.safeParse(base).success).toBe(true);
-    expect(writeSheetCellArgsSchema.safeParse({ ...base, value: 12 }).success).toBe(true);
-  });
-
-  it('rejects a boolean value', () => {
-    expect(writeSheetCellArgsSchema.safeParse({ ...base, value: true }).success).toBe(false);
-  });
-
-  it('defaults mode to overwrite', () => {
-    expect(writeSheetCellArgsSchema.parse(base).mode).toBe('overwrite');
-  });
-
-  it('rejects a range over 100 chars', () => {
-    expect(writeSheetCellArgsSchema.safeParse({ ...base, range: 'x'.repeat(101) }).success).toBe(
-      false,
-    );
   });
 });
 

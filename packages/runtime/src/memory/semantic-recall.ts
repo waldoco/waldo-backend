@@ -23,10 +23,10 @@ export const SWEEP_RETRY_KEY = 'memory_embed_retry_at_v1';
 // One embedding call per sweep batch; the backfill runs at most SYNC_ROUNDS batches per kick.
 export const SYNC_BATCH = 32;
 export const SYNC_ROUNDS = 8;
-// Candidates the vector leg offers per query, and the cosine floor below which a vector is not a match at all. The floor
-// is a starting value for bge-m3 [inference]; the paraphrase eval sets it.
+// Candidates the vector leg offers per query when the caller names no limit. No floor decides what counts as a match: every
+// hit carries its cosine similarity, and the reader judges a weak one.
 export const NEAR_LIMIT = 8;
-export const MIN_SIMILARITY = 0.5;
+export type NearHit = Readonly<{ id: number; similarity: number }>;
 // Reciprocal rank fusion constant (Cormack et al., 2009).
 const RRF_K = 60;
 // Workers AI returns no token count for an embedding, so the ledger prices an estimate: UTF-8 bytes over four, which
@@ -189,9 +189,9 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
     defer?.(running);
   };
 
-  // Claim ids nearest in meaning to the query, best first, within this owner's own vectors. Throws when the embedder does;
-  // the caller fails open to the words leg.
-  const near = async (query: string, limit = NEAR_LIMIT): Promise<readonly number[]> => {
+  // Claims nearest in meaning to the query, best first, each with its similarity, within this owner's own vectors. Throws
+  // when the embedder does; the caller fails open to the words leg.
+  const near = async (query: string, limit = NEAR_LIMIT): Promise<readonly NearHit[]> => {
     const input = embeddingText(query);
     if (!input?.trim()) return [];
     const { vectors: [target], sent } = await embed([input], 'query');
@@ -200,10 +200,10 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
     const rows = sql.exec<{ claim_id: number; vector: ArrayBuffer }>(`SELECT v.claim_id AS claim_id, v.vector AS vector FROM claim_vectors v JOIN claims c ON c.id = v.claim_id
       WHERE v.model = ? AND v.dims = ? AND v.vector IS NOT NULL AND ${RECALLABLE}`, model, target.length).toArray();
     const ranked = rows.map((row) => ({ id: row.claim_id, score: cosine(new Float32Array(row.vector), target) }))
-      .filter((row) => row.score >= MIN_SIMILARITY).sort((a, b) => b.score - a.score || a.id - b.id);
+      .filter((row) => Number.isFinite(row.score)).sort((a, b) => b.score - a.score || a.id - b.id);
     log?.({ ...sent, detail: `query rows=${rows.length} scan_ms=${Date.now() - scanning}` });
     kick();
-    return ranked.slice(0, limit).map((row) => row.id);
+    return ranked.slice(0, limit).map((row) => ({ id: row.id, similarity: row.score }));
   };
 
   return { sync, kick, near };

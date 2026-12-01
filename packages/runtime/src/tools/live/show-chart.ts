@@ -65,15 +65,16 @@ type HealthRead = Readonly<{ series: HealthSeries }> | Readonly<{ unavailable: E
 const dayStart = (day: string): number => Date.parse(`${day}T00:00:00Z`);
 // Only days with a value become points: nothing is invented for a day the store has none for.
 export const readHealthSeries = async (query: HealthChartQuery, read: HealthChartRead): Promise<HealthRead> => {
-  const answer = await read({ signals: [query.signal as GetHealthArgs['signals'][number]], from: query.from, to: query.to, aggregation: 'daily' });
+  const answer = await read({ signals: [query.signal as NonNullable<GetHealthArgs['signals']>[number]], from: query.from, to: query.to, aggregation: 'daily' });
   if (!answer.ok) return { refused: answer.error };
   if (answer.data.state === 'unavailable') return { unavailable: answer.data.reason };
+  if (!('signals' in answer.data)) return { unavailable: 'read_failed' };
   const [series] = answer.data.signals;
   const points = (series?.days ?? []).flatMap(day => day.value === null ? [] : [{ t: dayStart(day.day), v: day.value }]);
   return points.length && series ? { series: { unit: series.unit, points } } : { unavailable: 'no_readings' };
 };
 const SIGNAL_LABELS: Readonly<Record<string, string>> = {
-  sleep: 'Sleep', sleep_midpoint: 'Sleep midpoint', hrv: 'HRV', resting_hr: 'Resting heart rate', heart_rate: 'Heart rate', movement: 'Movement',
+  sleep: 'Sleep', sleep_midpoint: 'Sleep midpoint', hrv: 'HRV', resting_hr: 'Resting heart rate', heart_rate: 'Heart rate', heart_rate_peak: 'Heart rate peak', movement: 'Movement',
   daylight: 'Daylight', sleep_light: 'Light sleep', sleep_deep: 'Deep sleep', sleep_rem: 'REM sleep', sleep_awake: 'Awake in bed',
   sleep_efficiency: 'Sleep efficiency', respiratory_rate: 'Breathing rate', spo2: 'Blood oxygen', wrist_temperature: 'Wrist temperature',
   walking_hr: 'Walking heart rate', hr_recovery: 'Heart rate recovery', vo2_max: 'VO2 max', steps: 'Steps', active_energy: 'Active energy',

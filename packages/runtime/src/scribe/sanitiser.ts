@@ -1740,7 +1740,8 @@ function withoutCredentialSpans(payload: JsonValue, canaryTokens: readonly strin
   let count = 0;
   const patterns = [
     ...canaryTokens.filter((token) => token.length > 0).map((token) => new RegExp(escapedPattern(token), 'gi')),
-    ...SECRET_PATTERNS.map((pattern) => new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)),
+    // A match runs on to the end of its word: a secret's tail past a character its pattern stops at is still the secret.
+    ...SECRET_PATTERNS.map((pattern) => new RegExp(`(?:${pattern.source})\\S*`, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)),
   ];
   const transformed = transformJsonStrings(payload, (text, key) => {
     if (key !== undefined && text.trim().length >= 12 && SECRET_FIELD_KEY.test(key.trim())) { count += 1; return CREDENTIAL_MARKER; }

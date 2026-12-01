@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  archiveThreadArgsSchema,
   contextPinSpecSchema,
-  createThreadArgsSchema,
   deleteMessageArgsSchema,
   pinIncludePolicySchema,
   pinInheritanceSchema,
@@ -10,15 +8,13 @@ import {
   restoreMessageArgsSchema,
   subthreadRefSchema,
   threadReplayRefSchema,
-  updateThreadTopicsArgsSchema,
 } from './threading';
 
-// Owning ADRs: ADR-0039 (five threading tools, soft delete + recovery, topic grouping) and
-// ADR-0077 (subthreads anchored to messages, context pins as references + policy, replay
-// from the committed record). Invariants under test: all-optional thread creation, the
-// tag-set bounds, the ttl↔expires_at coupling, and half-anchored subthreads being
-// unrepresentable. Failure modes caught: pin-vocabulary enum drift, a loosened tag bound,
-// a hard-delete slipping in as an extra arg, and a card payload bypassing the ui/card owner.
+// Owning ADRs: ADR-0039 (soft delete + recovery) and ADR-0077 (subthreads anchored to
+// messages, context pins as references + policy, replay from the committed record).
+// Invariants under test: the ttl↔expires_at coupling and half-anchored subthreads being
+// unrepresentable. Failure modes caught: pin-vocabulary enum drift and a hard-delete
+// slipping in as an extra arg.
 
 describe('pin vocabulary (ADR-0077)', () => {
   it('source types are exactly the eight, in order', () => {
@@ -99,51 +95,6 @@ describe('subthreadRef', () => {
   });
 });
 
-describe('createThreadArgs', () => {
-  it('accepts an empty call — every field is optional', () => {
-    expect(createThreadArgsSchema.safeParse({}).success).toBe(true);
-  });
-
-  it('accepts a full deep-dive: tags, entry context, card, parent anchor, and pins', () => {
-    expect(
-      createThreadArgsSchema.safeParse({
-        topic_tags: ['recovery'],
-        entry_context: 'from the flipped recovery card',
-        initial_card: { kind: 'context_card', card_id: 'card-1', data: { source_refs: ['evt-1'] } },
-        parent: { parent_thread_id: 'thr-1', anchor_message_id: 'msg-1' },
-        context_pins: [
-          {
-            source_type: 'calendar',
-            source_ref: 'evt-1',
-            include_policy: 'next_turn',
-            inheritance: 'none',
-            expires_at: null,
-          },
-        ],
-      }).success,
-    ).toBe(true);
-  });
-
-  it('rejects a sixth topic tag and a tag over 50 chars', () => {
-    expect(
-      createThreadArgsSchema.safeParse({ topic_tags: ['a', 'b', 'c', 'd', 'e', 'f'] }).success,
-    ).toBe(false);
-    expect(createThreadArgsSchema.safeParse({ topic_tags: ['x'.repeat(51)] }).success).toBe(false);
-  });
-
-  it("rejects a card kind outside the ui/card owner union", () => {
-    expect(
-      createThreadArgsSchema.safeParse({
-        initial_card: { kind: 'confetti_card', card_id: 'card-1', data: { source_refs: [] } },
-      }).success,
-    ).toBe(false);
-  });
-
-  it('rejects a smuggled extra argument', () => {
-    expect(createThreadArgsSchema.safeParse({ pinned: true }).success).toBe(false);
-  });
-});
-
 describe('delete/restore message — the soft-delete + recovery pair (ADR-0039 rule 3)', () => {
   const ref = { message_id: 'msg-1', thread_id: 'thr-1' };
 
@@ -159,43 +110,6 @@ describe('delete/restore message — the soft-delete + recovery pair (ADR-0039 r
 
   it('rejects a hard-delete flag smuggled past the soft-delete contract', () => {
     expect(deleteMessageArgsSchema.safeParse({ ...ref, hard: true }).success).toBe(false);
-  });
-});
-
-describe('archiveThreadArgs', () => {
-  it('accepts a thread id and rejects an empty one', () => {
-    expect(archiveThreadArgsSchema.safeParse({ thread_id: 'thr-1' }).success).toBe(true);
-    expect(archiveThreadArgsSchema.safeParse({ thread_id: '' }).success).toBe(false);
-  });
-});
-
-describe('updateThreadTopicsArgs', () => {
-  it('accepts one to five tags', () => {
-    expect(
-      updateThreadTopicsArgsSchema.safeParse({ thread_id: 'thr-1', topic_tags: ['recovery'] })
-        .success,
-    ).toBe(true);
-    expect(
-      updateThreadTopicsArgsSchema.safeParse({
-        thread_id: 'thr-1',
-        topic_tags: ['a', 'b', 'c', 'd', 'e'],
-      }).success,
-    ).toBe(true);
-  });
-
-  it('rejects an empty tag set — re-categorising never strips the list grouping', () => {
-    expect(
-      updateThreadTopicsArgsSchema.safeParse({ thread_id: 'thr-1', topic_tags: [] }).success,
-    ).toBe(false);
-  });
-
-  it('rejects a sixth tag', () => {
-    expect(
-      updateThreadTopicsArgsSchema.safeParse({
-        thread_id: 'thr-1',
-        topic_tags: ['a', 'b', 'c', 'd', 'e', 'f'],
-      }).success,
-    ).toBe(false);
   });
 });
 

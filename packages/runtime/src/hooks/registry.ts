@@ -28,9 +28,7 @@ import {
   callMcpToolArgsSchema,
   searchMcpToolsArgsSchema,
   canaryTokensSchema,
-  createThreadArgsSchema,
   deleteMessageArgsSchema,
-  draftDocumentArgsSchema,
   draftEmailArgsSchema,
   sendEmailArgsSchema,
   sendAgentMailArgsSchema,
@@ -67,7 +65,6 @@ import {
   hookPayloadSchema,
   hookResultSchema,
   proposeActionArgsSchema,
-  proposeScheduleArgsSchema,
   connectServiceArgsSchema,
   sendConsoleLinkArgsSchema,
   connectAppArgsSchema,
@@ -145,12 +142,7 @@ import {
   triggerTypeSchema,
   rememberArgsSchema,
   forgetMemoryArgsSchema,
-  updateTaskArgsSchema,
-  updateThreadTopicsArgsSchema,
   webSearchArgsSchema,
-  writeSheetCellArgsSchema,
-  writeTaskArgsSchema,
-  archiveThreadArgsSchema,
   recordOwnerFindingArgsSchema,
   readImportArgsSchema,
   importMemoriesArgsSchema,
@@ -161,6 +153,7 @@ import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
 import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { actsOnOutside } from '../tools/run-authority';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
+import { keepOpaqueIds } from './opaque-ids';
 
 export type HookRegistry<Ctx> = readonly HookHandler<Ctx>[];
 
@@ -178,6 +171,8 @@ type ToolArgSchema = {
 
 export type HookRuntimeContext = {
   authenticatedUserId?: string | null;
+  // The turn or run the call belongs to, so a tripwire hit can be tied to it in the log.
+  turnId?: string;
   trigger: TriggerType;
   canaryTokens?: CanaryTokens;
   now?: () => number;
@@ -296,20 +291,12 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   read_mcp_tool: callMcpToolArgsSchema,
   search_mcp_tools: searchMcpToolsArgsSchema,
   read_drive: readDriveArgsSchema,
-  write_task: writeTaskArgsSchema,
-  update_task: updateTaskArgsSchema,
-  draft_document: draftDocumentArgsSchema,
   draft_email: draftEmailArgsSchema,
   send_email: sendEmailArgsSchema,
   send_agent_mail: sendAgentMailArgsSchema,
-  propose_schedule: proposeScheduleArgsSchema,
-  write_sheet_cell: writeSheetCellArgsSchema,
   execute_code: executeCodeArgsSchema,
-  create_thread: createThreadArgsSchema,
   delete_message: deleteMessageArgsSchema,
   restore_message: restoreMessageArgsSchema,
-  archive_thread: archiveThreadArgsSchema,
-  update_thread_topics: updateThreadTopicsArgsSchema,
   search_tools: searchToolsArgsSchema,
   // Chat tools shipped without these entries died at tool_arg_zod_validate ("tool args schema
   // unavailable") on every dispatch - silent live breakage the L1 scenario harness caught.
@@ -551,8 +538,9 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
       destination,
       sourceTaint.data,
     );
+    // An opaque id (a strict id pattern in the tool's schema) was checked with the call and goes on as written (hooks/opaque-ids).
     return sanitized.ok
-      ? { ok: true, payload: { ...payload, args: sanitized.payload } }
+      ? { ok: true, payload: { ...payload, args: keepOpaqueIds(TOOL_ARG_SCHEMAS[tool.data], payload.args, sanitized.payload) } }
       : sanitized.result;
   },
 };
@@ -785,8 +773,9 @@ export const canaryLeakCheckHook: HookHandler<HookRuntimeContext> = {
     }
 
     // A canary in a tool call refuses the response: an argument is executed as written and never rewritten. One in the text
-    // is a tripwire hit, logged by code only, and its span is replaced here, so the owner reads the rest of the reply; the
-    // scribe's own canary check after this still refuses anything left (a canary only a decoded view shows).
+    // is proof an injection is steering this response, so a response that also makes calls is refused whole. A text-only
+    // reply is a tripwire hit, logged with its turn, and its span is replaced here, so the owner reads the rest; the scribe's
+    // own canary check after this still refuses anything left (a canary only a decoded view shows).
     const response = payload.response;
     const record = response !== null && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
     const tokens = canaryTokens.data.map((token) => token.toLowerCase());
@@ -796,15 +785,17 @@ export const canaryLeakCheckHook: HookHandler<HookRuntimeContext> = {
     };
     if (record?.tool_calls !== undefined && leakedIn(record.tool_calls)) return halt('canary token leaked', 'forbidden');
     if (!leakedIn(response)) return ok();
-    console.log(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: 'span_replaced' }));
+    const calls = Array.isArray(record?.tool_calls) && record.tool_calls.length > 0;
+    console.log(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: calls ? 'halted_with_calls' : 'span_replaced', ...(ctx.turnId ? { trace: ctx.turnId } : {}) }));
+    if (calls) return halt('canary token in a response that makes calls', 'forbidden');
     const scrubbed = (value: unknown): unknown => {
       if (typeof value === 'string') return tokens.reduce((text, token) => text.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), CREDENTIAL_MARKER), value);
       if (Array.isArray(value)) return value.map(scrubbed);
       if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item)]));
       return value;
     };
-    const { tool_calls: calls, ...text } = record ?? {};
-    const cleared = record === undefined ? scrubbed(response) : { ...(scrubbed(text) as Record<string, unknown>), ...(calls === undefined ? {} : { tool_calls: calls }) };
+    const { tool_calls: none, ...text } = record ?? {};
+    const cleared = record === undefined ? scrubbed(response) : { ...(scrubbed(text) as Record<string, unknown>), ...(none === undefined ? {} : { tool_calls: none }) };
     return { ok: true, payload: { ...payload, response: cleared as typeof payload.response } };
   },
 };
@@ -1212,8 +1203,6 @@ function postToolUseDestination(tool: string): SanitiseDestination {
 
 function preToolUseDestination(tool: ToolName): SanitiseDestination {
   switch (tool) {
-    case 'draft_document':
-      return 'draft_document';
     case 'draft_email':
     case 'send_email':
     case 'send_agent_mail':
