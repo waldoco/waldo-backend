@@ -59,7 +59,7 @@ describe('get_health and the night\'s RMSSD from Waldo\'s watch app', () => {
   it('shows it with the switch on, labelled RMSSD', async () => {
     const { wearOn } = fake({ consent: consent('granted', 'granted', 'health_connect'), series: watch });
     const result = await wearOn.handle(args, ctx);
-    expect(result.ok && result.data.state === 'available' && result.data.signals[0]).toMatchObject({ signal: 'hrv', source: 'health_connect', method: 'rmssd', days: [{ day: '2026-10-11', value: null }, { day: '2026-10-12', value: 41.5 }] });
+    expect(result.ok && 'signals' in result.data && result.data.signals[0]).toMatchObject({ signal: 'hrv', source: 'health_connect', method: 'rmssd', days: [{ day: '2026-10-11', value: null }, { day: '2026-10-12', value: 41.5 }] });
   });
 });
 
@@ -87,7 +87,7 @@ describe('get_health and the all-day readings from Waldo\'s watch app', () => {
   };
   const signals = (result: unknown) => {
     const parsed = getHealthResultSchema.parse((result as { data: unknown }).data);
-    return parsed.state === 'available' ? Object.fromEntries(parsed.signals.map(entry => [entry.signal, entry])) : {};
+    return 'signals' in parsed ? Object.fromEntries(parsed.signals.map(entry => [entry.signal, entry])) : {};
   };
   const daily = { signals: ['steps' as const, 'heart_rate' as const, 'spo2' as const, 'hrv' as const, 'resting_hr' as const], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' as const };
 
@@ -136,7 +136,7 @@ describe('get_health and the all-day readings from Waldo\'s watch app', () => {
 
   it('tells the model heart rate carries its range, within the provider\'s description limit', () => {
     const { handler } = fake({});
-    expect(handler.description).toContain('heart_rate (with min and max)');
+    expect(handler.description).toContain('heart_rate carries its min and max');
     expect(handler.description.length).toBeLessThanOrEqual(1024);
   });
 });
@@ -170,7 +170,7 @@ describe('get_health', () => {
   it('counts only time asleep as sleep, and takes the source with the most readings', async () => {
     const { handler } = fake({});
     const result = await handler.handle({ signals: ['sleep'], from: '2026-10-11', to: '2026-10-12', aggregation: 'daily' }, ctx);
-    expect(result.ok && result.data.state === 'available' && result.data.signals[0]).toEqual({ signal: 'sleep', unit: 'minutes', source: 'apple', method: 'asleep', days: [{ day: '2026-10-11', value: 390 }, { day: '2026-10-12', value: 412 }] });
+    expect(result.ok && 'signals' in result.data && result.data.signals[0]).toEqual({ signal: 'sleep', unit: 'minutes', source: 'apple', method: 'asleep', days: [{ day: '2026-10-11', value: 390 }, { day: '2026-10-12', value: 412 }] });
   });
 
   it('summarises a day mean for heart rate and a day sum for movement', async () => {
@@ -222,11 +222,11 @@ describe('get_health', () => {
     // Apple withdrew model use at its epoch 2; Samsung granted both at its epoch 3. Apple has more readings, and none of them may be used.
     const mixed = both(consent('granted', 'withdrawn', 'apple', 2), consent('granted', 'granted', 'samsung', 3));
     const result = await fake({ consent: mixed }).handler.handle({ signals: ['sleep'], from: '2026-10-11', to: '2026-10-12', aggregation: 'daily' }, ctx);
-    expect(result.ok && result.data.state === 'available' && result.data.signals[0]).toEqual({ signal: 'sleep', unit: 'minutes', source: 'samsung', method: 'asleep', days: [{ day: '2026-10-11', value: null }, { day: '2026-10-12', value: 300 }] });
+    expect(result.ok && 'signals' in result.data && result.data.signals[0]).toEqual({ signal: 'sleep', unit: 'minutes', source: 'samsung', method: 'asleep', days: [{ day: '2026-10-11', value: null }, { day: '2026-10-12', value: 300 }] });
     // The other way round: Apple's withdrawal at a higher epoch does not hide Samsung's live consent.
     const later = both(consent('withdrawn', 'withdrawn', 'apple', 4), consent('granted', 'granted', 'samsung', 1));
     const live = await fake({ consent: later }).handler.handle({ signals: ['sleep'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
-    expect(live.ok && live.data.state === 'available' && live.data.signals[0]?.source).toBe('samsung');
+    expect(live.ok && 'signals' in live.data && live.data.signals[0]?.source).toBe('samsung');
     // Storage granted but model use never asked on the only source: not withdrawn, not granted.
     const asked = await fake({ consent: consent('granted', 'not_granted') }).handler.handle({ signals: ['sleep'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
     expect(asked).toMatchObject({ ok: true, data: { state: 'unavailable', reason: 'consent_required' }, source_taint: null });
@@ -234,7 +234,7 @@ describe('get_health', () => {
 
   it('summarises a signal with no reading in the range as nulls, never as zeros', async () => {
     const result = await fake({}).handler.handle({ signals: ['heart_rate', 'resting_hr'], from: '2026-10-12', to: '2026-10-12', aggregation: 'summary' }, ctx);
-    expect(result.ok && result.data.state === 'available' && result.data.signals.map(signal => signal.summary)).toEqual([
+    expect(result.ok && 'signals' in result.data && result.data.signals.map(signal => signal.summary)).toEqual([
       { mean: 70, min: 70, max: 70, days_with_value: 1 },
       { mean: null, min: null, max: null, days_with_value: 0 },
     ]);
@@ -250,7 +250,7 @@ describe('get_health', () => {
   it('ages the result from the newest reading it used', async () => {
     const old = { ...series, sources: [{ source: 'apple', consent_epoch: 3, samples: [reading('resting_heart_rate', '2026-10-05', 55)] }] };
     const result = await fake({ series: old }).handler.handle({ signals: ['resting_hr'], from: '2026-10-05', to: '2026-10-05', aggregation: 'daily' }, ctx);
-    expect(result.ok && result.data.state === 'available' && result.data.freshness).toBe('expired');
+    expect(result.ok && 'signals' in result.data && result.data.freshness).toBe('expired');
   });
 
   // A read at its row cap returns the newest rows, so the oldest day of that source may hold only part of its windows.
@@ -261,13 +261,13 @@ describe('get_health', () => {
     ] };
     const ask = (aggregation: 'daily' | 'summary') => fake({ series: capped }).handler.handle({ signals: ['steps'], from: '2026-10-10', to: '2026-10-12', aggregation }, ctx);
     const daily = await ask('daily');
-    expect(daily.ok && daily.data.state === 'available' && daily.data.signals[0]?.days).toEqual([{ day: '2026-10-10', value: null }, { day: '2026-10-11', value: 300 }, { day: '2026-10-12', value: 300 }]);
+    expect(daily.ok && 'signals' in daily.data && daily.data.signals[0]?.days).toEqual([{ day: '2026-10-10', value: null }, { day: '2026-10-11', value: 300 }, { day: '2026-10-12', value: 300 }]);
     const summary = await ask('summary');
-    expect(summary.ok && summary.data.state === 'available' && summary.data.signals[0]?.summary).toEqual({ mean: 300, min: 300, max: 300, days_with_value: 2 });
+    expect(summary.ok && 'signals' in summary.data && summary.data.signals[0]?.summary).toEqual({ mean: 300, min: 300, max: 300, days_with_value: 2 });
 
     const whole = { ...capped, sources: capped.sources.map(source => ({ ...source, truncated: false })) };
     const full = await fake({ series: whole }).handler.handle({ signals: ['steps'], from: '2026-10-10', to: '2026-10-12', aggregation: 'daily' }, ctx);
-    expect(full.ok && full.data.state === 'available' && full.data.signals[0]?.days?.[0]).toEqual({ day: '2026-10-10', value: 40 });
+    expect(full.ok && 'signals' in full.data && full.data.signals[0]?.days?.[0]).toEqual({ day: '2026-10-10', value: 40 });
   });
 
   describe('Watch signals', () => {
@@ -296,7 +296,7 @@ describe('get_health', () => {
     const one = async (signals: string[]) => {
       const { calls, handler } = fake({ series: watch });
       const result = await handler.handle({ signals: signals as never, from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
-      return { calls, signals: result.ok && result.data.state === 'available' ? getHealthResultSchema.parse(result.data).state === 'available' && result.data.signals : null };
+      return { calls, signals: result.ok && 'signals' in result.data ? getHealthResultSchema.parse(result.data).state === 'available' && result.data.signals : null };
     };
     const value = (entry: { days?: readonly { value: number | null }[] }) => entry.days?.[0]?.value;
 
@@ -314,7 +314,7 @@ describe('get_health', () => {
       ] }] };
       const { handler } = fake({ series: mixed });
       const result = await handler.handle({ signals: ['sleep_deep'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
-      expect(result.ok && result.data.state === 'available' && result.data.signals.map(entry => [entry.signal, value(entry)])).toEqual([['sleep_deep', 70]]);
+      expect(result.ok && 'signals' in result.data && result.data.signals.map(entry => [entry.signal, value(entry)])).toEqual([['sleep_deep', 70]]);
     });
     it('gives the night\'s means, a day\'s sums and the day\'s newest single readings in their own units', async () => {
       const { signals } = await one(['sleep_efficiency', 'respiratory_rate', 'spo2', 'walking_hr', 'hr_recovery', 'vo2_max', 'steps', 'active_energy', 'mindful']);
@@ -357,8 +357,8 @@ describe('get_health', () => {
     const ask = async (signals: string[], aggregation: 'daily' | 'summary' = 'daily', from = '2026-10-10') => {
       const { calls, handler } = fake({ series: coach });
       const result = await handler.handle({ signals: signals as never, from, to: '2026-10-12', aggregation }, ctx);
-      if (!result.ok || result.data.state !== 'available') throw new Error(JSON.stringify(result));
-      return { calls, data: getHealthResultSchema.parse(result.data) as Extract<ReturnType<typeof getHealthResultSchema.parse>, { state: 'available' }> };
+      if (!result.ok || !('signals' in result.data)) throw new Error(JSON.stringify(result));
+      return { calls, data: getHealthResultSchema.parse(result.data) as Extract<ReturnType<typeof getHealthResultSchema.parse>, { signals: unknown }> };
     };
 
     it('lists each workout session with what the watch measured, oldest first, beside the daily minutes', async () => {
@@ -388,8 +388,8 @@ describe('get_health', () => {
       });
       const { handler } = fake({ series: { ...series, sources: [{ source: 'apple', consent_epoch: 3, samples: many }] } });
       const result = await handler.handle({ signals: ['workouts'], from: '2026-10-10', to: '2026-10-12', aggregation: 'daily' }, ctx);
-      if (!result.ok || result.data.state !== 'available') throw new Error(JSON.stringify(result));
-      const data = getHealthResultSchema.parse(result.data) as Extract<ReturnType<typeof getHealthResultSchema.parse>, { state: 'available' }>;
+      if (!result.ok || !('signals' in result.data)) throw new Error(JSON.stringify(result));
+      const data = getHealthResultSchema.parse(result.data) as Extract<ReturnType<typeof getHealthResultSchema.parse>, { signals: unknown }>;
       // 34 sessions on the 10th, 34 on the 11th, 33 on the 12th: the one dropped is the oldest.
       expect(data.sessions).toHaveLength(HEALTH_READ_MAX_SESSIONS);
       expect(data.sessions?.filter(entry => entry.day === '2026-10-10')).toHaveLength(33);
@@ -413,7 +413,7 @@ describe('get_health at a finer grain than a day', () => {
   it('gives each hour of a signal read by the hour, by its local start', async () => {
     const { handler } = fake({});
     const result = await handler.handle({ signals: ['heart_rate', 'movement'], from: '2026-10-12', to: '2026-10-12', aggregation: 'hourly' }, ctx);
-    expect(result.ok && getHealthResultSchema.parse(result.data).state === 'available' && result.data.state === 'available' && result.data.signals).toEqual([
+    expect(result.ok && getHealthResultSchema.parse(result.data).state === 'available' && 'signals' in result.data && result.data.signals).toEqual([
       { signal: 'heart_rate', unit: 'bpm', source: 'apple', method: null, hours: [{ at: '2026-10-12T08:30', value: 62 }, { at: '2026-10-12T09:30', value: 70 }, { at: '2026-10-12T10:30', value: 78 }] },
       { signal: 'movement', unit: 'minutes', source: 'apple', method: null, hours: [{ at: '2026-10-12T08:30', value: 10 }, { at: '2026-10-12T10:30', value: 25 }] },
     ]);
@@ -422,7 +422,7 @@ describe('get_health at a finer grain than a day', () => {
   it('gives each night of a signal read once a night, with when it began and ended: for sleep, asleep and awake', async () => {
     const { handler } = fake({});
     const result = await handler.handle({ signals: ['sleep'], from: '2026-10-11', to: '2026-10-12', aggregation: 'nightly' }, ctx);
-    expect(result.ok && getHealthResultSchema.parse(result.data).state === 'available' && result.data.state === 'available' && result.data.signals).toEqual([
+    expect(result.ok && getHealthResultSchema.parse(result.data).state === 'available' && 'signals' in result.data && result.data.signals).toEqual([
       { signal: 'sleep', unit: 'minutes', source: 'apple', method: 'asleep', nights: [
         { day: '2026-10-11', from: '2026-10-10T23:30', to: '2026-10-11T06:00', value: 390 },
         { day: '2026-10-12', from: '2026-10-11T23:00', to: '2026-10-12T06:15', value: 412 },
@@ -447,10 +447,33 @@ describe('get_health daytime heart rate variability', () => {
     const hours = { ...series, sources: [{ source: 'apple', consent_epoch: 3, samples: [hour(3, 40, 'sdnn'), hour(4, 45, 'sdnn'), hour(5, 30, 'rmssd'), ...series.sources[0]!.samples] }] };
     const { calls, handler } = fake({ series: hours });
     const result = await handler.handle({ signals: ['daytime_hrv'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
-    expect(result.ok && result.data.state === 'available' && result.data.signals).toEqual([
+    expect(result.ok && 'signals' in result.data && result.data.signals).toEqual([
       { signal: 'daytime_hrv', unit: 'ms', source: 'apple', method: 'sdnn', days: [{ day: '2026-10-12', value: 42.5 }] },
     ]);
-    expect(JSON.parse(String(calls[1]!.args.p_payload)).signals).toEqual(['hrv_window']);
+    expect(JSON.parse(String(calls[1]!.args.p_payload)).signals).toEqual(['hrv_window', 'sleep_duration']);
+  });
+  it('leaves out every hour whose middle falls while the owner was asleep, by any consented source\'s time asleep, in the day and the hours', async () => {
+    const at = (start: string, value: number) => reading('hrv_window', '2026-10-12', value, { method: 'sdnn', start_at: start, end_at: new Date(Date.parse(start) + 3_600_000).toISOString() });
+    const nap = reading('sleep_duration', '2026-10-12', 80, { method: 'asleep_duration', start_at: '2026-10-12T08:00:00Z', end_at: '2026-10-12T09:20:00Z' });
+    const hours = { ...series, sources: [
+      { source: 'apple', consent_epoch: 3, samples: [hour(3, 40, 'sdnn'), hour(4, 45, 'sdnn'), at('2026-10-11T20:00:00Z', 90), at('2026-10-12T00:15:00Z', 80), at('2026-10-12T08:00:00Z', 70), ...series.sources[0]!.samples] },
+      { source: 'samsung', consent_epoch: 3, samples: [nap] },
+    ] };
+    const { handler } = fake({ series: hours, consent: both(consent('granted', 'granted'), consent('granted', 'granted', 'samsung')) });
+    const daily = await handler.handle({ signals: ['daytime_hrv'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
+    expect(daily.ok && 'signals' in daily.data && daily.data.signals[0]!.days).toEqual([{ day: '2026-10-12', value: 42.5 }]);
+    const hourly = await handler.handle({ signals: ['daytime_hrv'], from: '2026-10-12', to: '2026-10-12', aggregation: 'hourly' }, ctx);
+    expect(hourly.ok && 'signals' in hourly.data && hourly.data.signals[0]!.hours?.map(entry => entry.value)).toEqual([40, 45]);
+    const unshared = fake({ series: hours });
+    const apple = await unshared.handler.handle({ signals: ['daytime_hrv'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
+    expect(apple.ok && 'signals' in apple.data && apple.data.signals[0]!.days).toEqual([{ day: '2026-10-12', value: 51.7 }]);
+  });
+  it('keeps an hour beside time in bed that was not time asleep', async () => {
+    const lying = reading('hrv_window', '2026-10-12', 50, { method: 'sdnn', start_at: '2026-10-12T00:30:00Z', end_at: '2026-10-12T01:30:00Z' });
+    const hours = { ...series, sources: [{ source: 'apple', consent_epoch: 3, samples: [hour(3, 40, 'sdnn'), lying, ...series.sources[0]!.samples] }] };
+    const { handler } = fake({ series: hours });
+    const daily = await handler.handle({ signals: ['daytime_hrv'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
+    expect(daily.ok && 'signals' in daily.data && daily.data.signals[0]!.days).toEqual([{ day: '2026-10-12', value: 45 }]);
   });
 });
 
@@ -463,7 +486,7 @@ describe('get_health food from the owner\'s app', () => {
     ] }] };
     const { calls, handler } = fake({ series: meals });
     const result = await handler.handle({ signals: ['food_energy', 'protein', 'carbs', 'fat'], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' }, ctx);
-    if (!result.ok || result.data.state !== 'available') throw new Error(JSON.stringify(result));
+    if (!result.ok || !('signals' in result.data)) throw new Error(JSON.stringify(result));
     expect(getHealthResultSchema.parse(result.data).state).toBe('available');
     expect(result.data.signals.map(entry => [entry.signal, entry.unit, entry.days?.[0]?.value])).toEqual([
       ['food_energy', 'kcal', 1022], ['protein', 'g', 61], ['carbs', 'g', 94], ['fat', 'g', 30],
@@ -480,7 +503,7 @@ describe('get_health food from the owner\'s app', () => {
     ] }] };
     const { handler } = fake({ series: meals });
     const result = await handler.handle({ signals: ['food_energy', 'protein', 'carbs', 'fat'], from: '2026-10-11', to: '2026-10-12', aggregation: 'daily' }, ctx);
-    if (!result.ok || result.data.state !== 'available') throw new Error(JSON.stringify(result));
+    if (!result.ok || !('signals' in result.data)) throw new Error(JSON.stringify(result));
     const { signals } = result.data;
     const valueOn = (signal: string, date: string) => signals.find(entry => entry.signal === signal)?.days?.find(d => d.day === date)?.value ?? null;
     expect(['food_energy', 'protein', 'carbs', 'fat'].map(signal => [signal, valueOn(signal, '2026-10-11'), valueOn(signal, '2026-10-12')])).toEqual([

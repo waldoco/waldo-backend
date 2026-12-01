@@ -2,7 +2,7 @@ import type { Claim } from '../memory/claims';
 import { SETUP_REF } from '../memory/node-sources';
 import type { LoopJobs } from '../tasks/loop-jobs';
 
-// ONE_LOOP: the onboarding core set whose answers start the owner's first loop run (owner ruling, 29 Nov): the goal with its
+// The onboarding core set whose answers start the owner's first loop run (owner ruling, 29 Nov): the goal with its
 // date (the quest the goal became), what they want help with, their work rhythm, their training, and what breaks a day. Each
 // answer is the setup answer written under its ref; the goal is the quest. Which setup ref carries which item is this table.
 export const CORE_SETUP_REFS = {
@@ -34,15 +34,12 @@ export const coreSetAnswered = (claims: readonly SetupClaim[], goal: string | nu
 };
 
 export const FIRST_RUN_ID = 'onboarding:first';
-export const FIRST_RUN_NOTE = "The owner answered onboarding's core set. This is their first run: read what they told you and every fact that has landed, start the map of their life (spots and the patterns between them), and decide what to say. Later onboarding batches arrive as facts on later runs.";
+export const FIRST_RUN_NOTE = "The owner just created their login. This is your first run for them: work toward the standing goal in your notes, read whatever is already connected, and decide what to say. Answers, connections and history arrive as facts on later runs.";
 
-// Each onboarding answer or batch: before the core set is complete, nothing runs; the first complete set starts the first run
-// now; after that, every batch wakes a run through the merge window. Reaching the end of onboarding (finished: setup done or
-// the tour started) starts the first run whatever is missing: no dead end on partial answers (16 Nov ruling); the run reads
-// which answers are there and may ask about the rest. Safe to call on every answer.
-export const onboardingArrived = async (book: Pick<LoopJobs, 'get' | 'arm' | 'factsArrived'>, claims: readonly SetupClaim[], goal: string | null, now: number, finished = false): Promise<'waiting' | 'first_run' | 'woke'> => {
+// The owner's login starts the first run at once; every later onboarding answer or batch wakes a run through the merge window.
+// Nothing waits for answers or connections: the run reads what is there and asks about the rest. Safe to call on every arrival.
+export const onboardingArrived = async (book: Pick<LoopJobs, 'get' | 'arm' | 'factsArrived'>, now: number): Promise<'first_run' | 'woke'> => {
   if (book.get(FIRST_RUN_ID) !== null) { await book.factsArrived(); return 'woke'; }
-  if (!finished && !coreSetAnswered(claims, goal)) return 'waiting';
   await book.arm({ id: FIRST_RUN_ID, kind: 'facts', due_at: now, note: FIRST_RUN_NOTE, set_by: 'baseline' });
   return 'first_run';
 };

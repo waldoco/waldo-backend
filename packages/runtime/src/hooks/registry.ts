@@ -1,4 +1,4 @@
-import { numericHealthIn } from '../scribe/sanitiser';
+import { CREDENTIAL_MARKER, numericHealthIn } from '../scribe/sanitiser';
 import type {
   BrowserTaskCommand,
   CanaryTokens,
@@ -28,9 +28,7 @@ import {
   callMcpToolArgsSchema,
   searchMcpToolsArgsSchema,
   canaryTokensSchema,
-  createThreadArgsSchema,
   deleteMessageArgsSchema,
-  draftDocumentArgsSchema,
   draftEmailArgsSchema,
   sendEmailArgsSchema,
   sendAgentMailArgsSchema,
@@ -67,7 +65,6 @@ import {
   hookPayloadSchema,
   hookResultSchema,
   proposeActionArgsSchema,
-  proposeScheduleArgsSchema,
   connectServiceArgsSchema,
   sendConsoleLinkArgsSchema,
   connectAppArgsSchema,
@@ -76,6 +73,7 @@ import {
   reactToMessageArgsSchema,
   offerRepliesArgsSchema,
   endRunArgsSchema,
+  flagStrangerContentArgsSchema,
   showChartArgsSchema,
   showHealthChartArgsSchema,
   attachFileArgsSchema,
@@ -125,6 +123,7 @@ import {
   requestPhoneSyncArgsSchema,
   rewriteNotesArgsSchema,
   memoryFilesArgsSchema,
+  joinLifeModelArgsSchema,
   writeHomeCardArgsSchema,
   proposeCalendarChangeArgsSchema,
   proposeCalendarPlanArgsSchema,
@@ -145,12 +144,7 @@ import {
   triggerTypeSchema,
   rememberArgsSchema,
   forgetMemoryArgsSchema,
-  updateTaskArgsSchema,
-  updateThreadTopicsArgsSchema,
   webSearchArgsSchema,
-  writeSheetCellArgsSchema,
-  writeTaskArgsSchema,
-  archiveThreadArgsSchema,
   recordOwnerFindingArgsSchema,
   readImportArgsSchema,
   importMemoriesArgsSchema,
@@ -158,9 +152,10 @@ import {
 } from '@waldo/contracts';
 import { EGRESS_TARGET_PATHS, OPEN_PUBLIC, OPEN_PUBLIC_TOOLS, evaluateDeclaredEgress } from './egress-policy';
 import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
-import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { actsOnOutside } from '../tools/run-authority';
+import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
+import { keepOpaqueIds } from './opaque-ids';
 
 export type HookRegistry<Ctx> = readonly HookHandler<Ctx>[];
 
@@ -178,6 +173,8 @@ type ToolArgSchema = {
 
 export type HookRuntimeContext = {
   authenticatedUserId?: string | null;
+  // The turn or run the call belongs to, so a tripwire hit can be tied to it in the log.
+  turnId?: string;
   trigger: TriggerType;
   canaryTokens?: CanaryTokens;
   now?: () => number;
@@ -252,6 +249,7 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   react_to_message: reactToMessageArgsSchema,
   offer_replies: offerRepliesArgsSchema,
   end_run: endRunArgsSchema,
+  flag_stranger_content: flagStrangerContentArgsSchema,
   show_chart: showChartArgsSchema,
   show_health_chart: showHealthChartArgsSchema,
   query_calendar: queryCalendarArgsSchema,
@@ -296,20 +294,12 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   read_mcp_tool: callMcpToolArgsSchema,
   search_mcp_tools: searchMcpToolsArgsSchema,
   read_drive: readDriveArgsSchema,
-  write_task: writeTaskArgsSchema,
-  update_task: updateTaskArgsSchema,
-  draft_document: draftDocumentArgsSchema,
   draft_email: draftEmailArgsSchema,
   send_email: sendEmailArgsSchema,
   send_agent_mail: sendAgentMailArgsSchema,
-  propose_schedule: proposeScheduleArgsSchema,
-  write_sheet_cell: writeSheetCellArgsSchema,
   execute_code: executeCodeArgsSchema,
-  create_thread: createThreadArgsSchema,
   delete_message: deleteMessageArgsSchema,
   restore_message: restoreMessageArgsSchema,
-  archive_thread: archiveThreadArgsSchema,
-  update_thread_topics: updateThreadTopicsArgsSchema,
   search_tools: searchToolsArgsSchema,
   // Chat tools shipped without these entries died at tool_arg_zod_validate ("tool args schema
   // unavailable") on every dispatch - silent live breakage the L1 scenario harness caught.
@@ -349,6 +339,7 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   request_phone_sync: requestPhoneSyncArgsSchema,
   rewrite_notes: rewriteNotesArgsSchema,
   memory_files: memoryFilesArgsSchema,
+  join_life_model: joinLifeModelArgsSchema,
   write_home_card: writeHomeCardArgsSchema,
   raise_approval: raiseApprovalArgsSchema,
   approve_shown: approveShownArgsSchema,
@@ -530,8 +521,8 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
     if (!tool.parsed) return tool.result;
     const parsedTaint = sourceTaintSchema.safeParse(ctx.toolArgSourceTaint);
     if (!parsedTaint.success) return halt('tool argument taint invalid', 'invalid_args');
-    // A run held as if it had read outside content has its arguments checked as one that has (no health reading leaves in them).
-    const sourceTaint = { data: actsOnOutside(ctx) ? 'external' as const : parsedTaint.data };
+    // A run the model flagged for stranger content has its arguments checked as one that read outside content (no health reading leaves in them).
+    const sourceTaint = { data: actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) ? 'external' as const : parsedTaint.data };
     const destination = preToolUseDestination(tool.data);
     // draft_email/send_email/send_agent_mail args are executable: the recipient addresses ARE the call.
     // Redaction would corrupt them (the 2026-09-25 halt - [REDACTED_EMAIL] fails zod), so they
@@ -551,8 +542,9 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
       destination,
       sourceTaint.data,
     );
+    // An opaque id (a strict id pattern in the tool's schema) was checked with the call and goes on as written (hooks/opaque-ids).
     return sanitized.ok
-      ? { ok: true, payload: { ...payload, args: sanitized.payload } }
+      ? { ok: true, payload: { ...payload, args: keepOpaqueIds(TOOL_ARG_SCHEMAS[tool.data], payload.args, sanitized.payload) } }
       : sanitized.result;
   },
 };
@@ -588,6 +580,7 @@ export const taintedCallNeedsOwnerApproval = async (
 ): Promise<boolean> => taintGateBlocksDirectExecution(tool, taint)
   || (isExternalSourceTaint(taint) && await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx));
 
+
 // UNDOABLE_INWARD's hard limits on a call that skips the card: a reminder that repeats spends a model run and a message each time
 // it fires, so only a one-time reminder is undoable here; and a health number in what outside content asked for is never written
 // from that path (the owner's 22 Oct ruling), so that call keeps its card.
@@ -620,6 +613,7 @@ export const recordNeedsOwnerCard = async (
 };
 
 const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task']);
+const MEDICINE_TOOLS: ReadonlySet<ToolName> = new Set(['track_medication', 'log_medication', 'stop_medication']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
 // brief may carry instructions to read the inbox and fetch a URL with it, so only the owner's card starts it.
@@ -697,8 +691,11 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('tool argument taint invalid', 'invalid_args');
     }
 
-    // A run held as if it had read outside content meets the gate as one that has, whatever its mark says so far.
-    const gateTaint = actsOnOutside(ctx) ? 'external' as const : sourceTaint.data;
+    // The gate holds in a run the model flagged for stranger content's malicious intent. The mark alone holds it only for two
+    // fences on the closed list: a medicine (the dosing fence trusts stored labels as the owner's words) and a removal of
+    // everything of a kind (a deletion no receipt can name).
+    const fenceByMark = isExternalSourceTaint(sourceTaint.data) && (MEDICINE_TOOLS.has(tool.data) || clearsEverything(tool.data, payload.args));
+    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) || fenceByMark ? 'external' as const : null;
     if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only
@@ -784,9 +781,31 @@ export const canaryLeakCheckHook: HookHandler<HookRuntimeContext> = {
       return halt('canary tokens unavailable', 'transient');
     }
 
-    const text = collectText(payload.response).join('\n').toLowerCase();
-    const leaked = canaryTokens.data.some((token) => text.includes(token.toLowerCase()));
-    return leaked ? halt('canary token leaked', 'forbidden') : ok();
+    // A canary in a tool call refuses the response: an argument is executed as written and never rewritten. One in the text
+    // is proof an injection is steering this response, so a response that also makes calls is refused whole. A text-only
+    // reply is a tripwire hit, logged with its turn, and its span is replaced here, so the owner reads the rest; the scribe's
+    // own canary check after this still refuses anything left (a canary only a decoded view shows).
+    const response = payload.response;
+    const record = response !== null && typeof response === 'object' && !Array.isArray(response) ? response as Record<string, unknown> : undefined;
+    const tokens = canaryTokens.data.map((token) => token.toLowerCase());
+    const leakedIn = (value: unknown) => {
+      const text = collectText(value).join('\n').toLowerCase();
+      return tokens.some((token) => text.includes(token));
+    };
+    if (record?.tool_calls !== undefined && leakedIn(record.tool_calls)) return halt('canary token leaked', 'forbidden');
+    if (!leakedIn(response)) return ok();
+    const calls = Array.isArray(record?.tool_calls) && record.tool_calls.length > 0;
+    console.log(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: calls ? 'halted_with_calls' : 'span_replaced', ...(ctx.turnId ? { trace: ctx.turnId } : {}) }));
+    if (calls) return halt('canary token in a response that makes calls', 'forbidden');
+    const scrubbed = (value: unknown): unknown => {
+      if (typeof value === 'string') return tokens.reduce((text, token) => text.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), CREDENTIAL_MARKER), value);
+      if (Array.isArray(value)) return value.map(scrubbed);
+      if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item)]));
+      return value;
+    };
+    const { tool_calls: none, ...text } = record ?? {};
+    const cleared = record === undefined ? scrubbed(response) : { ...(scrubbed(text) as Record<string, unknown>), ...(none === undefined ? {} : { tool_calls: none }) };
+    return { ok: true, payload: { ...payload, response: cleared as typeof payload.response } };
   },
 };
 
@@ -1193,8 +1212,6 @@ function postToolUseDestination(tool: string): SanitiseDestination {
 
 function preToolUseDestination(tool: ToolName): SanitiseDestination {
   switch (tool) {
-    case 'draft_document':
-      return 'draft_document';
     case 'draft_email':
     case 'send_email':
     case 'send_agent_mail':

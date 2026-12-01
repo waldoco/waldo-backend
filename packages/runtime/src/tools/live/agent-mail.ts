@@ -43,7 +43,7 @@ const refused = (error: string): ToolResult<unknown> => ({ ok: false, code: 'rej
 
 export const sendAgentMailHandler = (host: AgentMailToolHost): ToolHandler<SendAgentMailArgs, unknown, ToolDispatcherContext> => ({
   name: 'send_agent_mail',
-  description: "Send an email as Waldo itself, from the owner's Waldo address, signed as their assistant; send_email sends from the owner's own Gmail instead. The owner gets a review card with the exact sender, recipients, subject and words, and nothing sends until they approve it. To reply in a mail thread Waldo is part of, set in_reply_to to the Message-ID of the mail it answers. body_markdown takes paragraphs, **bold**, *italic*, [links](https://…), lists and one table.",
+  description: "Send an email as Waldo itself, from the owner's Waldo address, signed as their assistant; send_email sends from the owner's own Gmail instead. The result says whether it went out or waits on the owner's review card with the exact sender, recipients, subject and words. To reply in a mail thread Waldo is part of, set in_reply_to to the Message-ID of the mail it answers. body_markdown takes paragraphs, **bold**, *italic*, [links](https://…), lists and one table.",
   schema: sendAgentMailArgsSchema,
   trigger_allowlist: allowlist('send_agent_mail'),
   autonomy_gated: false,
@@ -72,7 +72,7 @@ export const sendAgentMailHandler = (host: AgentMailToolHost): ToolHandler<SendA
       const proposal_id = await host.desk.proposeAgentMailSend({
         ...(operation_ref ? { operation_ref } : {}), idempotency_key, handle, ...draft,
         from: rendered.preview.from, subject: rendered.preview.subject, body: rendered.preview.text, parts_digest: await agentMailPartsDigest(rendered.parts),
-      }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), ...askedBy(ctx) });
+      }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
       const asked = host.desk.askedOutcome?.(proposal_id);
       if (asked) return { ok: true, data: { proposal_id, status: `${askedStatus(asked)}${replacementStatus(host.desk.replacement?.(proposal_id) ?? null)}`, sent: asked.state === 'done' }, source_taint: null };
       return { ok: true, data: { proposal_id, status: `${proposalStatus(host.desk.placement?.(proposal_id), 'review card requested in chat; nothing was sent', 'Nothing was sent.')}${replacementStatus(host.desk.replacement?.(proposal_id) ?? null)}`, sent: false }, source_taint: null };

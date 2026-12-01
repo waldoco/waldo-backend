@@ -452,7 +452,7 @@ const loggedCalendarRead = <T>(operation: QueryCalendarArgs['operation'], result
 // CALENDAR_PLAN: the day's new blocks on one card. It only proposes; the owner's tap adds every block or none.
 export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pick<ApprovalDesk, 'proposeCalendarPlan'>, clock: OwnerClock, calendarEgress?: CalendarEgressScreen) => ({
   name: 'propose_calendar_plan',
-  description: "Propose a day plan's new blocks of time on one card, so the owner adds them all to their own calendar in one tap. Give the day and each block in their local time, in order; leave out events already on the calendar. No one is invited. Nothing is added until they approve. A title goes to Google: keep any mention of health out of it.",
+  description: "Add a day plan's new blocks of time to the owner's own calendar in one go. Give the day and each block in their local time, in order; leave out events already on the calendar. No one is invited, so the blocks are added at once and can be undone; the result says so, or that they went to the owner as one card when the owner keeps changes for their approval. A title goes to Google: keep any mention of health out of it.",
   schema: proposeCalendarPlanArgsSchema,
   trigger_allowlist: allowlist('propose_calendar_plan'),
   autonomy_gated: false,
@@ -471,7 +471,7 @@ export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pic
     const result = await withGoogle(google, 'calendar', ctx, async client => {
       try {
         const proposal_id = await desk.proposeCalendarPlan({ day: args.day, time_zone: timezone, blocks, reason: args.reason, ...(client.account?.email ? { account: client.account.email } : {}), operation_ref: await ownerEffectOperationRef(ctx) },
-          { ...(args.replaces ? { replaces: args.replaces } : {}), outside: turnReadOutside(ctx), why: callWhy(ctx), ...askedBy(ctx) });
+          { ...(args.replaces ? { replaces: args.replaces } : {}), outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
         const asked = desk.askedOutcome?.(proposal_id);
         if (asked) return { proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: asked.state === 'done' };
         return { proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Modify / Not now buttons', 'Nothing has been added.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: false };
@@ -539,7 +539,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<QueryCalendarArgs, unknown, ToolDispatcherContext>,
   {
     name: 'get_communication',
-    description: "Read a page of the Gmail inbox, every tab (Primary, Updates, Promotions, Social, Forums; spam and trash left out), each mail with its Gmail labels. Defaults to a rolling 24-hour window, not today. A page with complete false and a next_page_token is a normal answer, not a failure: read it and summarise it. Say it is only part of the inbox when that could change the answer, such as an ask about everything from someone or a message that may sit on a later page. A message whose from differs from its account.email was sent by someone else, even when it is about the owner's own tasks. Pass that account and the same date_range with its page_token only when the owner needs older mail. Legacy adapters lack pagination; an empty legacy page does not prove no mail in the requested range.",
+    description: "Read a page of the Gmail inbox, every tab (Primary, Updates, Promotions, Social, Forums; spam and trash left out), each mail with its Gmail labels. Defaults to a rolling 24-hour window, not today. A page with complete false and a next_page_token is a normal answer, not a failure: read it and summarise it. Say it is only part of the inbox when that could change the answer, such as an ask about everything from someone or a message that may sit on a later page. A message whose from differs from its account.email was sent by someone else, even when it is about the owner's own tasks. Pass that account and the same date_range with its page_token to read older mail. Legacy adapters lack pagination; an empty legacy page does not prove no mail in the requested range.",
     schema: getCommunicationArgsSchema,
     trigger_allowlist: allowlist('get_communication'),
     autonomy_gated: false,
@@ -693,7 +693,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<GetTasksArgs, unknown, ToolDispatcherContext>,
   {
     name: 'propose_calendar_change',
-    description: "Propose adding, moving or cancelling an event on the owner's calendar. The owner gets a review card to approve, change or skip; nothing changes until they approve. Include the event title. calendar_id (from query_calendar list_calendars) picks a calendar other than the primary one. A new event can invite attendees, with a location, notes and a Meet link; with attendees, send_updates says whether Google emails them, and for a move or cancel of an event that has guests it says the same. The card shows the owner exactly who is invited and whether they are emailed. A new block of protected time says its kind in block: rest or deep_work.",
+    description: "Add, move or cancel an event on the owner's calendar. A change only to their own primary calendar that reaches no one else (a new block, or moving or cancelling an event with no guests) is made at once and can be undone; one that invites or notifies anyone goes to the owner as a review card to approve, change or skip, unless they asked for it themselves. The result says which happened. Include the event title. calendar_id (from query_calendar list_calendars) picks a calendar other than the primary one. A new event can invite attendees, with a location, notes and a Meet link; with attendees, send_updates says whether Google emails them, and for a move or cancel of an event that has guests it says the same. The card shows the owner exactly who is invited and whether they are emailed. A new block of protected time says its kind in block: rest or deep_work.",
     schema: proposeCalendarChangeArgsSchema,
     trigger_allowlist: allowlist('propose_calendar_change'),
     autonomy_gated: false,
@@ -709,7 +709,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
       const { replaces, ...change } = args;
       const result = await withGoogle(google, 'calendar', ctx, async client => {
         try {
-          const proposal_id = await desk.propose({...change, ...(client.account?.email ? {account:client.account.email} : {})}, ctx?.turnId, await ownerEffectOperationRef(ctx), { replaces, outside: turnReadOutside(ctx), ...(ctx?.runOrigin ? { origin: ctx.runOrigin } : {}), why: callWhy(ctx), ...askedBy(ctx) });
+          const proposal_id = await desk.propose({...change, ...(client.account?.email ? {account:client.account.email} : {})}, ctx?.turnId, await ownerEffectOperationRef(ctx), { replaces, outside: turnReadOutside(ctx), ...(ctx?.runOrigin ? { origin: ctx.runOrigin } : {}), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
           // A change the owner asked for, or one their standing grant covers, ran without a card; the reply tells them what was done.
           const asked = desk.askedOutcome?.(proposal_id);
           if (asked) return { proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: asked.state === 'done' };
@@ -718,6 +718,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
           return { proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Modify / Not now buttons', 'Nothing has changed.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, applied: false };
         } catch (error) {
           if (error instanceof ApprovalReplaceError) return { refused: replaceRefusal(replaces!, error) };
+          if (error instanceof RecipientNotNamedError) return { refused: recipientRefusal(error, 'invite') };
           throw error;
         }
       }, args.account);
@@ -758,7 +759,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<DraftEmailArgs, unknown, ToolDispatcherContext>,
   {
     name: 'send_email',
-    description: "Send an email from the owner's Gmail. The owner gets a review card with the exact recipients, subject and body; nothing sends until they approve. to, cc and bcc are lists. Write the body up to your closing word (\"Thanks,\"): Waldo's signature is added below it and shown on the card, so never sign it. A draft to send once they approve is this tool; use draft_email only for a Gmail draft they will edit themselves. A send of unknown outcome does not block a new one the owner asks for: the card says if an identical email may have gone out. To email the owner, read their address with connect_service. To reply to all, address reply_to (else the sender) and copy to and cc, leaving out the owner's own address (account.email in read_thread); a plain reply goes to reply_to or the sender only.",
+    description: "Send an email from the owner's Gmail. The result says whether it went out or waits on the owner's review card with the exact recipients, subject and body. to, cc and bcc are lists. Write the body up to your closing word (\"Thanks,\"): Waldo's signature is added below it, so never sign it. An email to send is this tool; use draft_email only for a Gmail draft they will edit themselves. A send of unknown outcome does not block a new one the owner asks for: the card says if an identical email may have gone out. To email the owner, read their address with connect_service. To reply to all, address reply_to (else the sender) and copy to and cc, leaving out the owner's own address (account.email in read_thread); a plain reply goes to reply_to or the sender only.",
     schema: sendEmailArgsSchema,
     trigger_allowlist: allowlist('send_email'),
     autonomy_gated: false,
@@ -795,7 +796,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
           ...(gate.data.account.email ? {account:gate.data.account.email} : {}),
           ...(args.reply_to_thread_id ? { thread_id: args.reply_to_thread_id } : {}),
           ...gate.data.reply, message_id, raw, digest: await sha256Hex(raw), signature, ...(dedupe_key ? { dedupe_key } : {}),
-        }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), ...askedBy(ctx) });
+        }, { replaces: args.replaces, outside: turnReadOutside(ctx), why: callWhy(ctx), call: ctx?.toolCallId, ...askedBy(ctx) });
         const asked = desk.askedOutcome?.(proposal_id);
         if (asked) return { ok: true, data: { account: gate.data.account, proposal_id, status: `${askedStatus(asked)}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, sent: asked.state === 'done' }, source_taint: null };
         return { ok: true, data: { account: gate.data.account, proposal_id, status: `${proposalStatus(desk.placement?.(proposal_id), 'review card requested in chat; nothing was sent', 'Nothing was sent.')}${replacementStatus(desk.replacement?.(proposal_id) ?? null)}`, sent: false }, source_taint: null };

@@ -6,12 +6,10 @@ import { handleApp } from '../src/channels/app-api';
 import { routerSignature } from '../src/identity/owner-directory';
 
 const proof = vi.hoisted(() => ({
-  outputs: [] as any[][], telegram: [] as { method: string; body: any }[], moved: 0, sentRaw: [] as string[], eventTag: 'etag-3pm', light: 0,
+  outputs: [] as any[][], telegram: [] as { method: string; body: any }[], moved: 0, sentRaw: [] as string[], eventTag: 'etag-3pm',
 }));
 vi.mock('openai', () => ({ default: class { responses = { create: async (input: any) => {
   const format = input.text?.format?.name;
-  // The light step (WALDO_LIGHT_CHAT) is the request that offers escalate; it hands the turn over.
-  if (input.tools?.some((tool: { name?: string }) => tool.name === 'escalate')) { proof.light += 1; return { id: 'approvals-light-step', output: [{ type: 'function_call', call_id: 'light-escalate', name: 'escalate', arguments: '{}' }], output_text: '', usage: { input_tokens: 1, output_tokens: 1 } }; }
   return { id: 'approvals-fixture-reply', output: format ? [] : proof.outputs.shift() ?? [], output_text: format === 'claim_ops' ? '{"add":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : format ? '{}' : 'I proposed moving it to 4.', usage: { input_tokens: 1, output_tokens: 1 } };
 } }; } }));
 vi.mock('../src/channels/telegram-api', async load => ({ ...await load<typeof import('../src/channels/telegram-api')>(), createTelegramCaller: () => async (method: string, body: any) => {
@@ -30,7 +28,7 @@ vi.mock('../src/connectors/google', async load => {
 
 // The autonomy routes as the app reaches them: through the worker's router, the session check and the owner object.
 it.each(['1', '0'])('reads and changes the owner\'s autonomy through the router (AUTONOMY_OWN_CALENDAR %s)', async (autonomy) => {
-  proof.outputs = []; proof.telegram = []; proof.moved = 0; proof.sentRaw = []; proof.eventTag = 'etag-3pm'; proof.light = 0;
+  proof.outputs = []; proof.telegram = []; proof.moved = 0; proof.sentRaw = []; proof.eventTag = 'etag-3pm';
   const name = `approvals-app-owner-${crypto.randomUUID()}`, stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   await runInDurableObject(stub, async (_unused, state) => {
     const SECRET = 'fictional-approvals-router-secret-0000000000', DIRECTORY = 'https://approvals.fixture.invalid', OWNER = '10000000-0000-0000-0000-0000000000a1', AUTH = '20000000-0000-0000-0000-0000000000a1', EMAIL = 'owner@example.test', TELEGRAM = 424242;

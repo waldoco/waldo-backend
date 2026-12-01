@@ -188,6 +188,8 @@ describe('the numeric health floor', () => {
     daytime_hrv: ['daytime HRV 42ms', 'HRV through the day 42 ms', 'daytime heart rate variability 42 ms', 'HRV during the day was 42'],
     resting_hr: ['resting heart rate 58 bpm', 'resting HR 58'],
     heart_rate: ['mean heart rate 72.4 bpm', 'average heart rate 72'],
+    heart_rate_peak: ['heart rate peak 142 bpm', 'peak heart rate 142', 'heart rate peaked at 142 bpm'],
+    heart_rate_bins: ['600 seconds at 120 to 125 bpm', '10 minutes at a heart rate of 120 bpm'],
     movement: ['movement 45 minutes', '45 minutes of movement', '45 movement minutes'],
     daylight: ['daylight 30 min', '30 minutes of daylight', '30 daylight minutes'],
     workouts: ['45 workout minutes', 'workouts: 45 min', '45 minutes of workouts'],
@@ -410,7 +412,8 @@ describe('trace redaction takes every value a reading carries', () => {
   });
 });
 
-// The egress floor over the same shapes: what leaves is refused, what reaches the model from outside is withheld.
+// The egress floor over the same shapes: what leaves is refused; what reaches the model from outside is read whole (owner
+// ruling, 1 December 2026).
 const CANARIES = ['a1b2c3d4e5f60718', '0f1e2d3c4b5a6978', '9a8b7c6d5e4f3021'];
 const egress = (text: string, destination: SanitiseDestination) =>
   sanitise({ payload: destination === 'send_message' ? text : { body: text }, destination, canary_tokens: [...CANARIES], source_taint: 'external' });
@@ -420,9 +423,9 @@ const passedUnchanged = (text: string, destination: SanitiseDestination): boolea
 };
 
 describe('a wrist temperature given as a whole number, with no unit', () => {
-  it.each(['wrist temp 36', 'wrist temperature 36', 'Wrist temperature: 36', 'wrist temp was 35', 'wrist temp 97'])('holds %s at every destination', (text) => {
+  it.each(['wrist temp 36', 'wrist temperature 36', 'Wrist temperature: 36', 'wrist temp was 35', 'wrist temp 97'])('holds %s wherever it would leave, and passes it whole to the model', (text) => {
     for (const destination of ['send_message', 'memory_block'] as const) expect(egress(text, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
-    expect(passedUnchanged(text, 'internal_context')).toBe(false);
+    expect(passedUnchanged(text, 'internal_context')).toBe(true);
     expect(numericHealthIn(text)).toBe(true);
     expect(redactNumericHealth(text, '[H]')).not.toMatch(/\d/);
   });

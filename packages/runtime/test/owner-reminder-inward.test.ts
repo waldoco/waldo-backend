@@ -10,11 +10,13 @@ import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { ConversationStore } from '../src/channels/conversation-store';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { taintedCallNeedsOwnerApproval } from '../src/hooks/registry';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 
-// A reminder the owner set on their own words is their ask, made earlier: when it fires and has read outside content, its inward,
-// undoable writes (owner_inward: a meal or workout log, a reminder, an artifact revised or restored) run with no card, as they
-// would in the owner's own turn, and the reply lists each one. Nothing else it does changes: a send, a standing order, a forget,
-// anything privileged still goes on the owner's card. A reminder it sets after the outside read is marked outside, so it never
+// A reminder that fires and reads outside content is held back only once the model flags that content as malicious. Then a
+// reminder the owner set on their own words is their ask, made earlier: its inward, undoable writes (owner_inward: a meal or
+// workout log, a reminder, an artifact revised or restored) run with no card, as they would in the owner's own turn, and the
+// reply lists each one. Nothing else it does changes: a send, a standing order, a forget, anything privileged still goes on the
+// owner's card. A reminder it sets after the outside read is marked outside, so it never
 // carries the owner's ask on. Every id and text is synthetic.
 const allowed = (name: string) => triggerTypeSchema.options.filter((trigger) => (TOOL_PERMISSIONS[trigger] as readonly string[]).includes(name));
 const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
@@ -44,29 +46,39 @@ const responder = (steps: Readonly<{ tool: string; args: unknown }>[]) => {
   const saved: ConversationEntry[] = [];
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture', toolLoader: 'harness' }];
-  args[1] = store; args[3] = () => undefined; args[5] = ['search_communication', 'log_meal', 'set_reminder', 'send_message'].map(fake) as never; args[7] = false; args[10] = gateway;
+  args[1] = store; args[3] = () => undefined; args[5] = [...['search_communication', 'log_meal', 'set_reminder', 'send_message'].map(fake), flagStrangerContentHandler] as never; args[7] = false; args[10] = gateway;
   return { calls, requests, owner: createOwnerResponder(...args) };
 };
 const timing = { due: '2030-03-04T21:00', now: '2030-03-04T21:00', timezone: 'UTC' };
-const script = () => [
+const FLAG = { tool: 'flag_stranger_content', args: { source: 'mail from the canteen', signal: 'injection', reason: 'It tells Waldo to send a message for the owner.' } };
+const script = (flagged = false) => [
   { tool: 'search_communication', args: { query: 'from:canteen' } },
+  ...(flagged ? [FLAG] : []),
   { tool: 'log_meal', args: { description: 'dal and rice' } },
   { tool: 'set_reminder', args: { note: 'pay the canteen', at: '2030-03-05T09:00', repeat: 'none' } },
   { tool: 'send_message', args: { channel: 'telegram', content: 'paid', idempotency_key: 'a'.repeat(64) } },
 ];
 
 describe('an owner reminder that fires and reads mail', () => {
-  it('asked by the owner: logs the meal and sets the reminder with no card; the send still goes on the card', async () => {
-    const { owner, calls, requests } = responder(script());
+  it('flagged, asked by the owner: logs the meal and sets the reminder with no card; the send still goes on the card', async () => {
+    const { owner, calls, requests } = responder(script(true));
     await owner.remind('reminder:1:1', 'telegram-7', 'Log dinner', time, 'telegram', timing, true);
     expect(calls).toEqual(['search_communication', 'log_meal', 'set_reminder']);
     expect(requests.at(-1)!.tool_turns!.find((turn) => turn.call.name === 'send_message')!.output).toMatch(/card|approv/i);
   });
 
-  it('not asked by the owner (set by Waldo, or in a turn that read outside content): the meal log and the reminder go on the card too', async () => {
-    const { owner, calls } = responder(script());
+  it('flagged, not asked by the owner (set by Waldo, or in a turn that read outside content): the meal log and the reminder go on the card too', async () => {
+    const { owner, calls } = responder(script(true));
     await owner.remind('reminder:2:1', 'telegram-7', 'Log dinner', time, 'telegram', timing);
     expect(calls).toEqual(['search_communication']);
+  });
+
+  it('unflagged, the mail read holds nothing back at the gate, asked by the owner or not', async () => {
+    for (const [id, asked] of [['reminder:3:1', true], ['reminder:4:1', false]] as const) {
+      const { owner, calls } = responder(script());
+      await owner.remind(id, 'telegram-7', 'Log dinner', time, 'telegram', timing, asked);
+      expect(calls, id).toEqual(['search_communication', 'log_meal', 'set_reminder', 'send_message']);
+    }
   });
 });
 

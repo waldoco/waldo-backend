@@ -1,6 +1,6 @@
-// A whole day of Waldo's own sends (PROACTIVE_OVER_TELEGRAM) for an owner still linked on Telegram and bound on the app and
+// A whole day of Waldo's own sends for an owner still linked on Telegram and bound on the app and
 // WhatsApp: a reminder, a task report and a Google reconnect notice each go where
-// the owner chose, and none reaches Telegram. With the switch off, the same scenario reaches Telegram, so each case discriminates.
+// the owner chose, and none reaches Telegram.
 // The model is scripted per kind, the directory answers from fixtures, WhatsApp's Graph API is the wire and Telegram's sends are
 // recorded; a task worker is stood in for: its start is recorded and its report is written to the job book as the worker's would be.
 import { env } from 'cloudflare:workers';
@@ -112,7 +112,7 @@ const ownerOn = (name: string, identity: Record<string, string | number | boolea
   });
 
 const TELEGRAM = { TELEGRAM_BOT_TOKEN: '7:synthetic-fixture' };
-const ON = { OWNER_SURFACE_DEFAULT: '1', PROACTIVE_OVER_TELEGRAM: '1', ...TELEGRAM }, OFF = { OWNER_SURFACE_DEFAULT: '1', ...TELEGRAM };
+const ON = { OWNER_SURFACE_DEFAULT: '1', ...TELEGRAM };
 const linked = (name: string, extra: Record<string, string | number | boolean> = {}) =>
   ({ telegram_subject: '7', app_subject: String(appSubjectFor(name)), timezone: 'UTC', timezone_confirmed: true, ...extra });
 const withWhatsApp = { whatsapp_subject: WA_SUBJECT, wa_last_inbound_ms: Date.now() - 60 * 60_000 };
@@ -214,25 +214,14 @@ describe('a day of Waldo\'s own sends for an owner still linked on Telegram, wit
   });
 });
 
-describe('the same day with the switch off', { timeout: 60_000 }, () => {
-  it.each(ALL)('%s still reaches Telegram', async kind => {
-    const name = `day-off-${kind}`;
-    await ownerOn(name, linked(name, { ...withWhatsApp, [PROACTIVE_SURFACE_KEY]: 'both' }), OFF, async (owner, state) => {
-      await KINDS[kind].run(owner, state);
-      expect(telegram.sends).toContain('sendMessage');
-      expect(telegram.texts.some(text => text.includes(KINDS[kind].text))).toBe(true);
-    });
-  });
-});
-
-describe('an owner with no Telegram, the switch off', { timeout: 60_000 }, () => {
-  it.each(['taskReport', 'reconnect'] as const)('%s reaches the app and is not copied to WhatsApp, as before the switch existed', async kind => {
+describe('an owner with no Telegram', { timeout: 60_000 }, () => {
+  it.each(['taskReport', 'reconnect'] as const)('%s reaches the app and, with choice both, is copied to WhatsApp as for an owner linked on Telegram', async kind => {
     const name = `day-off-app-${kind}`;
     const { telegram_subject: _none, ...appOnly } = linked(name, { ...withWhatsApp, [PROACTIVE_SURFACE_KEY]: 'both' });
-    await ownerOn(name, appOnly, OFF, async (owner, state) => {
+    await ownerOn(name, appOnly, ON, async (owner, state) => {
       await KINDS[kind].run(owner, state);
       expect(inApp(state, KINDS[kind].text)).toBe(true);
-      expect(onWhatsApp(KINDS[kind].text)).toBe(false);
+      expect(onWhatsApp(KINDS[kind].text)).toBe(COPIED.has(kind));
     });
   });
 });

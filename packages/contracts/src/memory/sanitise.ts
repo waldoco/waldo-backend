@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { canaryTokensSchema } from '../core/trigger';
 import { DERIVED_HEALTH_VIEW_BOUNDS } from '../health/crs';
 import { trustClassSchema } from './trust';
+import { BUDGET_CHARS_PER_TOKEN, usableContextTokens } from '../model/context-budget';
+import { modelNameSchema } from '../model/roster';
 
 // ADR-0024 canonical Scribe sanitiser contract: ONE seam every persistence and egress path
 // crosses (per-surface custom sanitisers are a rejected option), deterministic and rule-based
@@ -37,10 +39,10 @@ export const sanitiseDestinationPolicySchema = z.strictObject({
 });
 export type SanitiseDestinationPolicy = z.infer<typeof sanitiseDestinationPolicySchema>;
 
-// The one size the model's own context (system prompt and conversation window) may reach. It is
-// sized by the window budget: 400k chars at 4 chars/token is the 100k-token conversation window
-// (runtime conversation/window.ts derives its token ceiling from this constant).
-export const MODEL_CONTEXT_MAX_CHARS = 400_000;
+// The one size the model's own context (system prompt and conversation window) may reach on the wire: the largest usable
+// window on the roster. Each request is held to its own model's window, by deriveContextBudgetChars here and by the call
+// ceiling the runtime checks in tokens before it sends (runtime llm/call-ceiling.ts).
+export const MODEL_CONTEXT_MAX_CHARS = Math.max(...modelNameSchema.options.map(usableContextTokens)) * BUDGET_CHARS_PER_TOKEN;
 
 export const SANITISE_DESTINATION_POLICIES = {
   memory_block: {
@@ -220,6 +222,8 @@ export const redactionKindSchema = z.enum([
   'health_value',
   // External content still decodable past the scribe's decode limit, withheld in place on reads into the model.
   'deep_encoding',
+  // A canary or a written secret in model text headed to the owner, replaced in place.
+  'credential',
 ]);
 export type RedactionKind = z.infer<typeof redactionKindSchema>;
 

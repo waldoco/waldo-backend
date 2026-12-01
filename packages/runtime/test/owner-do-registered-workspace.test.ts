@@ -1,8 +1,9 @@
 // Actual deployed constructor, authenticated inbox and alarm, dispatcher, workspace host,
 // SQLite manifest and R2-shaped byte fixture. No private owner host or live provider exists.
 import { env, runInDurableObject } from 'cloudflare:test';
-import { beforeEach, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import type { WorkspaceState } from '@waldo/workspace';
+import { md5Hex } from '../src/channels/md5';
 import { OwnerDO } from '../src/channels/owner-do';
 import { routerSignature } from '../src/identity/owner-directory';
 import * as dispatcher from '../src/tools/dispatcher';
@@ -16,6 +17,10 @@ import { browserDownloadToWorkspace } from '../src/channels/browser-download-wor
 import { generalDigest } from '../src/channels/general-browser-observation';
 import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, armAlarm } from '../src/scheduler/alarm-slot';
 import { toolOutput } from './fixtures/tool-output';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 type InputItem = { type?: string; call_id?: string; name?: string; output?: string };
 type RequestBody = { tools?: { name: string }[]; input: string | InputItem[]; text?: { format?: { name?: string } }; instructions?: string };
@@ -119,6 +124,7 @@ async function proof(work: (h: {
           expect([args.p_provider, args.p_subject, args.p_do_name]).toEqual(['telegram', '81101', name]);
           expect(args.p_locator).toBe(JSON.stringify(['telegram', '81101', name]));
           message = `common.owner.${args.p_locator}`; break;
+        case 'owner_heartbeat': expect([args.p_do_name, args.p_payload]).toEqual([name, '{}']); message = `owner.heartbeat.${name}.${md5Hex('{}')}`; break;
         case 'health_context_read': expect(args.p_do_name).toBe(name); message = `healthctx.read.${name}`; break;
         case 'health_log_recent': expect(args.p_do_name).toBe(name); message = `health.recent.${name}.${args.p_limit}`; break;
         default: unexpected.push(url); throw new Error(`local fixture denies unexpected signed RPC: ${fn}`);
@@ -397,10 +403,11 @@ it('scheduled reminder cannot write through the registered workspace closure wit
     await schedule.schedule({ id, kind: 'reminder', occurrenceAt: now, dueAt: now, payloadRefs: { reminder_id: id } });
     model.reply = request => outputs(request).scheduled ? 'Scheduled write was refused.' : [call('workspace_write', writeArgs, 'scheduled')];
     for (let i = 0; i < 3 && !allOutputs().scheduled; i++) await h.alarm();
-    expect(allOutputs().scheduled).toMatchObject({ ok: false, code: 'not_found', reason: 'handler_unavailable' });
-    // A reminder runs a read-only check-back turn: the write handler is not even offered.
+    // One catalogue: the call reaches the dispatcher and is refused there, because no owner run holds the workspace.
+    expect(allOutputs().scheduled).toMatchObject({ ok: false, code: 'forbidden', reason: 'run_refused', error_code: 'workspace_closed' });
+    // The reminder's run is shown the same catalogue as any run; seeing the tool grants nothing.
     const scheduledRequest = replies().find(request => (Array.isArray(request.input) ? JSON.stringify(request.input) : request.input).includes('Scheduled fixture attempts workspace write.'))!;
-    expect(scheduledRequest.tools?.map(tool => tool.name)).not.toContain('workspace_write');
+    expect(scheduledRequest.tools?.map(tool => tool.name)).toContain('workspace_write');
     expect(h.puts).toEqual([]); expect(h.gets).toEqual([]); expect(h.rpc.filter(name => name === 'workspace_owner_binding')).toHaveLength(mappings); expect(h.manifest()).toEqual(retained);
     const scheduledContext = h.dispatches.mock.calls.find(([c]) => c.id === 'scheduled')![1];
     expect(scheduledContext.turnId).toBeTypeOf('string'); expect(scheduledContext.turnId!.length).toBeGreaterThan(0);

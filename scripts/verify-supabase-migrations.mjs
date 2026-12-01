@@ -144,6 +144,7 @@ const expectedMigrations = [
   '20261201020000_health_inventory_history.sql',
   '20261201030000_health_feel_tap.sql',
   '20261201040000_health_app_consent.sql',
+  '20261201050000_waldo_admin_check.sql',
   '20261201120000_health_wear_hrv_mark.sql',
   '20261201130000_health_wear_all_day_mark.sql',
 ];

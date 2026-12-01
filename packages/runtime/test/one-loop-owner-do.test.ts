@@ -34,6 +34,8 @@ const { runLease } = await import('../src/tasks/run-lease');
 
 const OWNER_ID = '5b2d7e10-4c3a-4f8e-9a61-7d0c2e4b6f13';
 const mailRoute = { doName: '' };
+// What the owner object sent to Langfuse, when a test gives it Langfuse keys.
+const traced: string[] = [];
 const SPEAK = JSON.stringify(sends('Morning. The deck is due at noon.'));
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
 // A fixed day years ahead: the scheduler's alarm runs on the real clock, so every time it arms is still to come, and the day
@@ -47,6 +49,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
+    if (url.startsWith('https://langfuse.fixture.invalid/')) { traced.push(String(init?.body)); return new Response(null, { status: 200 }); }
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
     if (fn === 'owner_runtime_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string }; return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: asked.p_do_name, state_version: 1, admission_revision: '5' }); }
     if (fn === 'assert_channel_presence') return Response.json(true);
@@ -60,7 +63,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const drive = (name: string, oneLoop: boolean, fenceMidRun = false, google = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const LANGFUSE = { LANGFUSE_PUBLIC_KEY: 'pk-fixture', LANGFUSE_SECRET_KEY: 'sk-fixture', LANGFUSE_BASE_URL: 'https://langfuse.fixture.invalid' };
+const drive = (name: string, fenceMidRun = false, google = false, traces = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   if (fenceMidRun) model.toolFirst = true;
   if (fenceMidRun) model.onCall = sent => { if (sent.includes('This run:')) runLease(state.storage.sql, Date.now).fenceForOwner(); };
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -72,7 +76,7 @@ const drive = (name: string, oneLoop: boolean, fenceMidRun = false, google = fal
   await scheduler.schedule({ id: 'brief-seed', kind: 'brief', payloadRefs: { id: 'brief-seed' }, occurrenceAt: NOW - 60 * 60_000, dueAt: NOW - 60 * 60_000 });
   const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
   await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
-  const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...(oneLoop ? { ONE_LOOP: '1' } : {}) });
+  const owner = new OwnerDO(state, { ...env, ...directory, ...(traces ? LANGFUSE : {}), OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
   try {
     await state.storage.deleteAlarm();
     await owner.alarm();
@@ -87,9 +91,9 @@ const drive = (name: string, oneLoop: boolean, fenceMidRun = false, google = fal
   } finally { await state.storage.deleteAlarm(); }
 });
 
-describe('ONE_LOOP through the owner object', () => {
+describe('the one loop through the owner object', () => {
   it('runs the due loop job once over the run context, drains a retired Brief row, and re-arms for the next job', async () => {
-    const outcome = await drive('one-loop-on', true);
+    const outcome = await drive('one-loop-on');
     const loopRuns = model.requests.filter(text => text.includes('This run: Check whether the deck went out.'));
     expect(loopRuns).toHaveLength(1);
     expect(loopRuns[0]).toContain('New since the last run');
@@ -106,33 +110,26 @@ describe('ONE_LOOP through the owner object', () => {
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse(`${DAY}T07:30:00Z`));
   });
   it('with a Google account connected, the run is told contacts exist and the tool that reads them', async () => {
-    await drive('one-loop-inventory-google', true, false, true);
+    await drive('one-loop-inventory-google', false, true);
     const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'));
     expect(run).toContain('- contacts and the people the owner has emailed: search_contacts');
   });
   it('an owner message that arrives mid-wake fences it at the next safe point: nothing goes out and the wake is placed again', async () => {
-    const outcome = await drive('one-loop-fenced', true, true);
+    const outcome = await drive('one-loop-fenced', true);
     // The first model call asked for a tool; the fence lands during it, so the run stops before its next model call.
     expect(model.requests.filter(text => text.includes('This run:'))).toHaveLength(1);
     expect(outcome.job).toMatchObject({ status: 'armed' });
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: expect.stringContaining('fenced') });
     expect(outcome.hops.some(row => row.hop === 'one_loop' && row.note === 'speak')).toBe(false);
   });
-  it('with the switch off, the loop book is never read', async () => {
-    const outcome = await drive('one-loop-off', false);
-    expect(model.requests.filter(text => text.includes('This run:'))).toHaveLength(0);
-    expect(outcome.job).toMatchObject({ status: 'armed' });
-    expect(outcome.nextBaseline).toBeNull();
-    expect(outcome.hops.filter(row => row.hop === 'one_loop')).toHaveLength(0);
-  });
 });
 
-describe('ONE_LOOP console lines', () => {
+describe('loop console lines', () => {
   const printed = async (name: string, failingTool: boolean) => {
     const lines: string[] = [];
     const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     if (failingTool) { model.toolFirst = true; model.toolName = 'no_such_tool'; }
-    try { await drive(name, true); } finally { spy.mockRestore(); }
+    try { await drive(name); } finally { spy.mockRestore(); }
     return lines.flatMap(line => { try { return [JSON.parse(line) as Record<string, unknown>]; } catch { return []; } });
   };
   it('a successful run prints one run_end line with its composer phases, and no hop that succeeded', async () => {
@@ -143,8 +140,20 @@ describe('ONE_LOOP console lines', () => {
     expect(lines.filter(line => line.event === 'loop_run_start')).toEqual([expect.objectContaining({ trace: run[0]!.trace, held: null })]);
     expect(lines.filter(line => line.event === 'model_served').length).toBeGreaterThan(0);
     expect(Object.keys(run[0]!.composer_phase as object).length).toBeGreaterThan(0);
+    // The model's reason is the run's record, not a log line.
+    expect(run[0]).toMatchObject({ code: 'send' });
+    expect(run[0]).not.toHaveProperty('detail');
+    expect(JSON.stringify(lines)).not.toContain('worth telling the owner now');
     expect(lines.filter(line => line.ok === true && line.hop !== 'run_end' && line.hop !== undefined && 'trace' in line && line.hop !== 'alarm')).toEqual([]);
     expect(lines.some(line => line.hop === 'alarm' && line.code === 'nothing_due')).toBe(false);
+  });
+  it('a loop run reaches Langfuse as one trace closed on its one_loop line, filed under the owner, not the app subject', async () => {
+    traced.length = 0;
+    await drive('one-loop-traced', false, false, true);
+    await vi.waitFor(() => expect(traced.some(body => body.includes('"app.loop"'))).toBe(true), { timeout: 5_000, interval: 20 });
+    const users = new Set([...traced.join('\n').matchAll(/"langfuse\.user\.id","value":\{"stringValue":"([^"]+)"/g)].map(match => match[1]));
+    expect(users.size).toBe(1);
+    expect([...users][0]).not.toMatch(/^app:/);
   });
   it('a failing hop prints with its error', async () => {
     const lines = await printed('one-loop-console-failed', true);
@@ -154,12 +163,12 @@ describe('ONE_LOOP console lines', () => {
   });
 });
 
-describe('ONE_LOOP inbox from lane A', () => {
+describe('the inbox from lane A', () => {
   it('appendFacts stores each fact once and wakes the loop through the merge window', async () => {
     const { inboundEmailFact } = await import('../src/ingress/email');
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-inbox')), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
       const fact = inboundEmailFact({ handle: 'waldo', rowId: 'mail-1', from: 'sam@example.com', admittedAt: NOW });
       expect(await owner.appendFacts([fact, fact])).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -169,11 +178,11 @@ describe('ONE_LOOP inbox from lane A', () => {
   });
 });
 
-describe('ONE_LOOP ingress queue delivery', () => {
+describe('ingress queue delivery', () => {
   it('a Gmail push becomes facts and one wake, and a redelivered push stores nothing twice', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-ingress')), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
       state.storage.kv.put('do_name', 'one-loop-ingress');
       state.storage.kv.put('inbox_mail_cursors_v1', { 'conn-1': { history_id: '100' } });
       const mail = { id: 'msg-1', thread_id: 't-1', from: 'Sam <sam@example.com>', subject: 'Offsite dates', snippet: 'Can you do the 12th?', at: new Date(NOW).toISOString(), labels: ['INBOX'], history_id: '101' };
@@ -191,11 +200,11 @@ describe('ONE_LOOP ingress queue delivery', () => {
   });
 });
 
-describe('ONE_LOOP calendar ingress', () => {
+describe('calendar ingress', () => {
   it('a Calendar push\'s new facts reach the calendar readers once; a redelivery reaches nothing', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-gcal')), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
       state.storage.kv.put('do_name', 'one-loop-gcal');
       state.storage.kv.put('calendar_channels_v1', { 'owner@example.test': { primary: { channelId: 'chan-1', resourceId: 'res-1', expiration: NOW + 86_400_000, connection: null, highest: 0 } } });
       state.storage.kv.put('inbox_calendar_tokens_v1', { 'owner@example.test|primary': 'sync-1' });
@@ -212,12 +221,12 @@ describe('ONE_LOOP calendar ingress', () => {
   });
 });
 
-describe('ONE_LOOP background task results', () => {
+describe('background task results', () => {
   it('a task the brain started comes back as one inbox fact and one wake, read with check_task', async () => {
     const { jobBook } = await import('../src/tasks/jobs');
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-task')), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
       let n = 0;
       const book = jobBook(state.storage.sql, { now: Date.now, newId: () => `job${(n += 1).toString().padStart(9, '0')}`, newToken: () => `tok-${n += 1}` });
       const { job } = book.create({ kind: 'task', profile: 'reader', idempotencyKey: 'loop-task-1', origin: 'loop', surface: 'app', brief: { title: 'Compare the two offsite venues', instructions: 'Read both quotes.' } as never, dueAt: Date.now(), deadlineAt: Date.now() + 3_600_000 });
@@ -235,11 +244,11 @@ describe('ONE_LOOP background task results', () => {
   });
 });
 
-describe('ONE_LOOP direct pushes', () => {
+describe('direct pushes', () => {
   it('a Gmail push that reaches the object directly becomes inbox facts, not a triage sweep', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-direct')), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
       state.storage.kv.put('do_name', 'one-loop-direct');
       state.storage.kv.put('inbox_mail_cursors_v1', { 'conn-1': { history_id: '100' } });
       const mail = { id: 'msg-9', thread_id: 't-9', from: 'Sam <sam@example.com>', subject: 'Agenda', snippet: 'See attached', at: new Date(NOW).toISOString(), labels: ['INBOX'], history_id: '101' };
@@ -258,7 +267,7 @@ describe('owner question answers', () => {
     const { jobBook, jobCheckpoint } = await import('../src/tasks/jobs');
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('question-resume')), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', ONE_LOOP: '1' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
       let n = 0;
       const book = jobBook(state.storage.sql, { now: Date.now, newId: () => `job${(n += 1).toString().padStart(9, '0')}`, newToken: () => `tok-${n += 1}` });
       const { job } = book.create({ kind: 'task', profile: 'reader', idempotencyKey: 'question-task', origin: 'loop', surface: 'app', brief: { title: 'Book the venue' } as never, dueAt: Date.now(), deadlineAt: Date.now() + 3_600_000 });
@@ -277,14 +286,14 @@ describe('owner question answers', () => {
 
 // Mail to the owner's Waldo address under the one loop: it runs no turn of its own. The alarm hands it to the loop as one
 // pointer fact; the loop's run reads it whole with read_thread and answers once.
-describe('ONE_LOOP mail to the Waldo address', () => {
-  const mailToWaldo = async (name: string, check: (state: DurableObjectState) => void = () => undefined) => {
+describe('mail to the Waldo address', () => {
+  const mailToWaldo = async (name: string, check: (state: DurableObjectState) => void = () => undefined, config: Record<string, string> = {}) => {
     mailRoute.doName = name;
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
       claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
       state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
       state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
-      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1', AGENT_MAIL_DOMAIN: 'mail.test.invalid' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, AGENT_MAIL_DOMAIN: 'mail.test.invalid', ...config });
       try {
         await state.storage.deleteAlarm();
         const raw = new TextEncoder().encode(['From: Owner <owner@owner.test>', 'To: priya@mail.test.invalid', 'Subject: Lunch plan', 'Message-ID: <m1@owner.test>', 'Content-Type: text/plain; charset=utf-8', '', 'Can we move lunch to 1pm on Friday?', ''].join('\r\n'));
@@ -315,6 +324,10 @@ describe('ONE_LOOP mail to the Waldo address', () => {
     });
   };
   it('one mail: no mail turn, one pointer fact, one loop run that reads it whole, and one reply', () => mailToWaldo('one-loop-agent-mail'));
+  // Production's config said ONE_LOOP "0" until the switch went: a deploy that still carries it, flat or among the switches,
+  // has no mail turn to fall back to, so the mail still reaches only the loop.
+  it('with the old switch still set to "0" in the config, mail still reaches only the loop', () =>
+    mailToWaldo('one-loop-agent-mail-old-switch', undefined, { ONE_LOOP: '0', WALDO_SWITCHES: JSON.stringify({ ONE_LOOP: '0' }) }));
   // The owner writing to Waldo in distress: the loop's answer to that mail carries the country line, never the flag line.
   it('a flagged answer to the owner\'s own mail reaches them with the country line', () => {
     model.end = JSON.stringify(sends('I read your mail. I am here with you.', { safety: 'self_harm' }));

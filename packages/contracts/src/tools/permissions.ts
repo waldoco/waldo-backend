@@ -2,12 +2,7 @@ import { z } from 'zod';
 import type { TriggerType } from '../core/trigger';
 
 // Canonical tool-name union — single owner of the tool surface. Never assert a tool count
-// in prose; derive it from this union (ADR-0021 amendment). Order is contract: reads 1-16,
-// copilot writes + reclassified search_connector + deferred execute_code 17-24 (ADR-0021),
-// threading 25-29 (ADR-0039), search_tools 30 (ADR-0034 first-class lazy discovery),
-// reminders 31-33 (owner queue slice 2), propose_calendar_change 34 (slice 3),
-// open loops and proactivity 35-37 (W6), tool-output offload read 38 (TE3).
-// browse_page 40 (B-tool-1 read-only browser slice). browse_act 41 (B-tool-2 bounded actions).
+// in prose; derive it from this union (ADR-0021 amendment).
 // 'query_calendar' is the ratified name (ADR-0040) — 'get_schedule' is drift.
 // 'execute_code' stays typed while dispatchable nowhere (ADR-0050): eligibility is a
 // TOOL_PERMISSIONS change, never a breaking type change.
@@ -37,9 +32,6 @@ export const toolNameSchema = z.enum([
   'read_mcp_tool',
   'search_mcp_tools',
   'read_drive',
-  'write_task',
-  'update_task',
-  'draft_document',
   'create_artifact',
   'revise_artifact',
   // restore_artifact: bring back a kept earlier revision as a new one, so a revise can be undone.
@@ -47,15 +39,9 @@ export const toolNameSchema = z.enum([
   'export_artifact',
   'draft_email',
   'send_email',
-  'search_connector',
-  'propose_schedule',
-  'write_sheet_cell',
   'execute_code',
-  'create_thread',
   'delete_message',
   'restore_message',
-  'archive_thread',
-  'update_thread_topics',
   'search_tools',
   'set_reminder',
   'list_reminders',
@@ -173,6 +159,8 @@ export const toolNameSchema = z.enum([
   'import_memories',
   // end_run: how a run Waldo started ends, chosen by the model: send, ask the owner, nothing to send, or a follow-up set for later.
   'end_run',
+  // flag_stranger_content: the model flags someone else's text as malicious; sends and outside look-ups then wait on the owner.
+  'flag_stranger_content',
   // read_notes/rewrite_notes: Waldo's own page of what it is watching, concluded and expects next; every general wake reads it
   // first and rewrites it last, and the owner reads and corrects it in chat.
   'read_notes',
@@ -180,6 +168,8 @@ export const toolNameSchema = z.enum([
   // memory_files: Waldo's memory files, the four core ones and the topic files it keeps (view, write, create, rename, retire),
   // every write a revision; owner lines are kept and only the owner's own turn adds one.
   'memory_files',
+  // join_life_model: the model starts the join of spots into constellations whenever it judges a pattern has formed.
+  'join_life_model',
   // write_home_card: the general wake writes the one card the owner sees first on Home (app.v1 home-card).
   'write_home_card',
   // Deep reads over the owner's inbox and health plane: everything new since a cursor, one person joined across contacts,
@@ -227,13 +217,12 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_availability',
     'read_memory',
     'search_episodes',
-    'search_connector',
     'propose_action',
     'send_message',
     'skills_load',
   ],
   fetch_alert: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'read_memory', 'propose_action', 'send_message', 'skills_load'],
-  patrol: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'read_memory', 'search_connector', 'propose_action', 'skills_load'],
+  patrol: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'read_memory', 'propose_action', 'skills_load'],
   pre_brief_sweep: [
     'get_crs',
     'get_health',
@@ -250,7 +239,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_availability',
     'read_memory',
     'search_episodes',
-    'search_connector',
     'skills_load',
   ],
   handoff_explore: [
@@ -270,7 +258,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_availability',
     'read_memory',
     'search_episodes',
-    'search_connector',
     'web_search',
     'browse_page',
     'read_document',
@@ -284,14 +271,9 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
   // explicit user approval through propose_action (ADR-0008).
   handoff_act: [
     'execute_action',
-    'write_task',
-    'update_task',
-    'draft_document',
     'create_artifact',
     'revise_artifact',
     'draft_email',
-    'propose_schedule',
-    'write_sheet_cell',
     'send_message',
     'skills_load',
   ],
@@ -302,11 +284,10 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_calendar',
     'connect_service',
     'get_tasks',
-    'update_task',
     'propose_action',
     'skills_load',
   ],
-  intervention: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'query_phone_calendar', 'read_memory', 'update_task', 'propose_action', 'skills_load'],
+  intervention: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'query_phone_calendar', 'read_memory', 'propose_action', 'skills_load'],
   // Everything except execute_code (ADR-0050) — no trigger ever gets the full surface.
   user_message: [
     'use_mac',
@@ -337,7 +318,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'remember',
     'forget_memory',
     'search_episodes',
-    'search_connector',
     'web_search',
     'browse_page',
     'browse_act',
@@ -349,9 +329,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'read_mcp_tool',
     'search_mcp_tools',
     'read_drive',
-    'write_task',
-    'update_task',
-    'draft_document',
     'create_artifact',
     'revise_artifact',
     'restore_artifact',
@@ -361,9 +338,11 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'send_agent_mail',
     'offer_replies',
     'end_run',
+    'flag_stranger_content',
     'read_notes',
     'rewrite_notes',
     'memory_files',
+    'join_life_model',
     'write_home_card',
     'whats_new_since',
     'weigh_mail',
@@ -375,16 +354,11 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'request_phone_sync',
     'show_chart',
     'show_health_chart',
-    'propose_schedule',
-    'write_sheet_cell',
     'propose_action',
     'execute_action',
     'send_message',
-    'create_thread',
     'delete_message',
     'restore_message',
-    'archive_thread',
-    'update_thread_topics',
     'search_tools',
     'set_reminder',
     'list_reminders',
@@ -445,7 +419,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_calendar',
     'connect_service',
     'read_memory',
-    'propose_schedule',
     'propose_action',
     'send_message',
     'skills_load',

@@ -2,8 +2,9 @@ import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-t
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
-import { deriveContextBudgetChars, MODEL_CONTEXT_SPECS, SANITISE_DESTINATION_POLICIES, type EndRunArgs, type ModelName, type RunTimer } from '@waldo/contracts';
-import { fitsPromptBudget } from '../prompt/fit-prompt';
+import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } from '@waldo/contracts';
+import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
+import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, type InventoryLine } from '../prompt/run-context';
 import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
@@ -12,15 +13,15 @@ import type { RunLease } from './run-lease';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 
-// ONE_LOOP: one alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
+// One alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
-// lease), the owner's own quiet hours (a message held until they end, never dropped), and a loop breaker on timers.
+// lease), the owner's own quiet hours (a message queued for when they end, never dropped; the run itself goes ahead), and a
+// loop breaker on timers.
 
 export const INBOX_PAGE = 50;
-// The job-prompt seam (owner-turn) cuts the middle of any job text over half the model's context budget. The run sizes its
-// page under the smallest such cap of any model, so new facts are paged, never cut.
-export const RUN_CONTEXT_CAP = Math.floor(Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as ModelName[])
-  .map(model => deriveContextBudgetChars(model, SANITISE_DESTINATION_POLICIES.internal_context.max_chars))) / 2);
+// The job-prompt seam (owner-turn) cuts the middle of any job text over jobPromptChars. A run sizes its page under that for
+// the model that runs it, so new facts are paged, never cut; a runner that names no model gets the smallest on the roster.
+export const RUN_CONTEXT_CAP = Math.min(...(Object.keys(MODEL_CONTEXT_SPECS) as ModelName[]).map(jobPromptChars));
 // A loop run's trace starts with this, and a task the run starts carries that trace as its origin (tasks/brain.ts).
 export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
@@ -29,6 +30,8 @@ const BRIEF_PREFIX = 'baseline:brief:';
 
 export type OneLoopDeps = Readonly<{
   jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
+  // The model the run goes to, which sizes its page of new facts.
+  model?: ModelName;
   now: () => number; zone: () => string; baseline?: () => BaselineTimes;
   // The owner's open loops, whose due times wake runs (loop-jobs.ts syncLoopDueWakes).
   openLoops?: () => readonly DueLoop[];
@@ -39,8 +42,9 @@ export type OneLoopDeps = Readonly<{
   files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
-  // The owner's own settings, fences in code: follow-ups on (their off switch), and their quiet hours (the epoch ms they
-  // end, or null when it is not quiet now). Both are read before the run and again before anything it decided goes out.
+  // The owner's own settings, fences in code on when Waldo speaks: follow-ups on (their no to unasked messages), read before
+  // anything a run decided goes out, and their quiet hours (the epoch ms they end, or null when it is not quiet now), read
+  // before anything goes out. Both hold only the message, never the run.
   consent: () => boolean;
   quietUntil: () => number | null;
   // The owner's daily_brief switch: off, the day's Brief is skipped with their reason. Check-in and Close still run.
@@ -69,7 +73,7 @@ export type OneLoopDeps = Readonly<{
   // (memory/review-timers.ts); absent, none is armed.
   lifeReview?: (which: MemoryReview) => Promise<void>;
 }>;
-export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'consent' | 'quiet' | null }>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | null }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
@@ -108,15 +112,11 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const trace = `${LOOP_TRACE_PREFIX}${deps.newId()}`;
   const at = deps.now(), zone = deps.zone();
   const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
-  const spent = deps.spendStop?.('loop_run') === true, consent = spent || deps.consent(), quietBefore = spent || !consent ? null : deps.quietUntil();
+  const spent = deps.spendStop?.('loop_run') === true;
   deps.started?.({ event: 'loop_run_start', trace, trigger: job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
-    held: spent ? 'spend' : !consent ? 'consent' : quietBefore !== null ? 'quiet' : null });
+    held: spent ? 'spend' : null });
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
-  // The owner's off switch: nothing Waldo starts on its own runs while follow-ups are off.
-  if (!consent) { deps.jobs.complete(job.id, 'follow-ups off'); deps.record(early('held_consent', 'follow-ups off')); return 'held_consent'; }
-  // Quiet hours hold the run itself until they end: no model run is spent on a message that could not go.
-  if (quietBefore !== null) { await deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
   const got = deps.lease.acquire('wake', trace);
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
@@ -130,7 +130,8 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
   let shown = page.facts, text = contextFor(shown);
-  while (shown.length > 0 && !fitsPromptBudget(text, RUN_CONTEXT_CAP)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
+  const cap = deps.model === undefined ? RUN_CONTEXT_CAP : jobPromptChars(deps.model);
+  while (shown.length > 0 && !fitsPromptBudget(text, cap)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
   let cursor = shown.at(-1)?.id ?? deps.lease.cursor();
   // A run that reads past its page (whats_new_since) moves the cursor over what it read, when the read starts at or before
   // where the cursor stands: a read that jumps ahead skipped facts, which stay unread. Released only with a completed run.
@@ -154,8 +155,17 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     throw error;
   };
   let end: EndRunArgs | null;
-  try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts }); }
-  catch (error) { return failed(error); }
+  // A call over its model's window is tried again on half the page; the facts left out, and any the failed attempt read past
+  // its page, are the next run's.
+  for (;;) {
+    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts }); break; }
+    catch (error) {
+      if (!(error instanceof OversizeError) || shown.length === 0) return failed(error);
+      shown = shown.slice(0, Math.floor(shown.length / 2));
+      text = contextFor(shown);
+      cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+    }
+  }
   const made = deps.madeLines?.(trace) ?? [];
   const { outcome, words, timers } = outcomeOfEnd(end);
   await applyTimers(deps, timers, job.id);
@@ -165,12 +175,8 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (outcome.outcome === 'defer') {
     await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: Math.max(deps.now() + MIN_TIMER_MS, epochOf(outcome.until, zone)), note: outcome.note, set_by: 'model' });
   } else if (outcome.outcome === 'speak') {
-    const quietEnds = deps.quietUntil();
     if (!deps.consent()) settled = row('held_consent', 'follow-ups off');
-    else if (quietEnds !== null) {
-      await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
-      settled = row('held_quiet', 'quiet hours');
-    } else if ((dose = await lazyDosingFence([], deps.medicineLabels)(words)).blocked) {
+    else if ((dose = await lazyDosingFence([], deps.medicineLabels)(words)).blocked) {
       // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');
@@ -179,7 +185,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       const lines = [...owed.map(entry => entry.line), ...made];
       const said = withCrisisLine(words, outcome.safety ?? deps.crisis?.crisisOf(trace) ?? null, zone, deps.locale?.() ?? null);
       const message = lines.length ? `${said}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : said;
-      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace }); }
+      // In the owner's quiet hours the message waits in the outbox until they end.
+      const quietEnds = deps.quietUntil();
+      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace, ...(quietEnds === null ? {} : { deliverAt: quietEnds }) }); }
       catch (error) { return failed(error, made); }
       told = true;
       const through = owed.at(-1)?.seq;

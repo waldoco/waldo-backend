@@ -211,7 +211,9 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
       mutates_state: true,
       async handle(args: ImportMemoriesArgs, ctx) {
         await ready(ctx);
-        if (!ctx.memoryTurn || ctx.memoryTurn.ownerId !== ctx.authenticatedUserId) return fail('forbidden', 'Importing runs only in the owner\'s own chat turn.', null);
+        // Any run of this owner's may import, a run Waldo started (onboarding's first) included: each claim must quote the owner's
+        // own words in their own uploaded export and stays Waldo's read until they confirm it. A turn held for another owner never does.
+        if (ctx.memoryTurn && ctx.memoryTurn.ownerId !== ctx.authenticatedUserId) return fail('forbidden', 'Importing runs only for the owner whose export it is.', null);
         const read = await load(args, ctx, null);
         if (!loaded(read)) return read;
         type Outcome = { status: 'stored' | 'duplicate'; id: number } | { status: 'refused'; reason: string };

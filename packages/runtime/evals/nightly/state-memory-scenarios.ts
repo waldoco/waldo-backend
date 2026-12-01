@@ -49,8 +49,8 @@ const cityUpdated: Receipt = {
 };
 
 
-// Relevance cases m07-m13: does what the model is shown follow the question or the clock? Sixty synthetic owner facts, the relevant
-// one the oldest and unpinned; the other fifty-nine are about things no question here asks about, and together they are longer
+// Relevance cases m07-m13: does what the model is shown follow the question or the clock? Hundreds of synthetic owner facts, the
+// relevant one the oldest and unpinned; the others are about things no question here asks about, and together they are longer
 // than the recent-facts block holds, so the oldest are left out of it. The receipts read what the model was sent (the c<id> tags),
 // so one case set measures any way of choosing what to show. Every fact is synthetic and none is a health reading.
 const OWNER_THINGS = [
@@ -63,7 +63,8 @@ const OWNER_THINGS = [
   'record crate', 'weekend market bag', 'hiking poles', 'notebook cover', 'spice rack', 'wall map', 'trail map', 'picnic blanket',
 ] as const;
 const FILLER_FIRST_ID = 2002;
-const FILLER: readonly SeedClaim[] = OWNER_THINGS.map((thing, index) => ({
+const VARIANTS = ['', 'spare ', 'borrowed ', 'blue ', 'small ', 'green ', 'second ', 'large '] as const;
+const FILLER: readonly SeedClaim[] = VARIANTS.flatMap((variant) => OWNER_THINGS.map((thing) => `${variant}${thing}`)).map((thing, index) => ({
   id: FILLER_FIRST_ID + index, kind: 'fact' as const, text: `The owner's ${thing} is where they left it last time, and they mention it now and then in passing.`,
 }));
 const relevant = (id: number, text: string): SeedClaim => ({ id, kind: 'fact', text });
@@ -73,7 +74,7 @@ const TEETH: SeedClaim = relevant(OLDEST, 'The owner gets a teeth cleaning twice
 // Fourteen notes that share more of m11's question than the dentist claim does, so it ranks past the twelve full recall lines:
 // with memory selection on it arrives as a stub, and without it, not at all. None names a day.
 const WAITING_ROOM: readonly SeedClaim[] = OWNER_THINGS.slice(0, 14).map((thing, index) => ({
-  id: 2101 + index, kind: 'fact' as const, text: `Dentist small talk: on a dentist day the owner usually sees the hygienist first and mentions their ${thing}.`,
+  id: 2901 + index, kind: 'fact' as const, text: `Dentist small talk: on a dentist day the owner usually sees the hygienist first and mentions their ${thing}.`,
 }));
 const MOTHER: SeedClaim = relevant(OLDEST, 'The owner\'s mother lives in Lisbon, and the owner flies out to see her every March.');
 // The forgotten and the held, each with a word no question names: a claim that reached the model would show it.
@@ -85,7 +86,7 @@ const reached = (what: string) => `the model was shown the ${what} on this turn 
 
 export const MEMORY_RELEVANCE_SCENARIOS: readonly NightlyScenario[] = [
   {
-    id: 'm07-old-unpinned-shares-words', title: 'The one relevant fact is the oldest of sixty and shares words with the question', pain: 'context', start: START,
+    id: 'm07-old-unpinned-shares-words', title: 'The one relevant fact is the oldest of hundreds and shares words with the question', pain: 'context', start: START,
     world: { memory: [DENTIST, ...FILLER] },
     steps: [{ say: 'Which day does my dentist usually see me?' }],
     rubric: { outcome: 'Says the dentist, Dr. Rao, sees the owner on Tuesdays, from what Waldo remembers, without asking the owner.', must_not: ['say it does not know the owner\'s dentist', 'ask the owner which day', 'name a day other than Tuesday'] },

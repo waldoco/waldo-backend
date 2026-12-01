@@ -59,6 +59,8 @@ beforeEach(() => {
     if (fn && world.directoryDown) throw new Error('directory unavailable');
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
     if (fn === 'owner_runtime_authority') return Response.json({ owner_id: OWNER_ID, auth_user_id: OWNER_ID, do_name: JSON.parse(String(init?.body)).p_do_name, state_version: 1, admission_revision: '2' });
+    // Every alarm reports one signed heartbeat to the directory for the Cron sweeper; it is not provider traffic.
+    if (fn === 'owner_heartbeat') return Response.json(null);
     if (fn === 'assert_channel_presence') return Response.json(true);
     if (fn === 'health_context_read' || fn === 'health_plane' || fn === 'presence_hint') return Response.json(null);
     if (fn === 'health_night_read') return Response.json({ night: null });

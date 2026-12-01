@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSessionState, type LLMRequest, type LLMToolTurn, type SanitiseInput } from '@waldo/contracts';
 import type { HookRuntimeContext } from '../src/hooks/registry';
 import { RuntimeLLMProvider, TurnSanitiseMemo, type LLMGatewayAdapter } from '../src/llm/provider';
-import { sanitise } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, sanitise } from '../src/scribe/sanitiser';
 
 // An owner turn re-sends its system prompt and history on every tool round. Within one turn the sanitiser result for an
 // exact input is reused; anything that changes the input (text, canaries, taint, budget) is scanned again.
@@ -59,14 +59,17 @@ describe('turn-scoped sanitisation memo', () => {
     expect(await send(new TurnSanitiseMemo())).toBe(await send());
   });
 
-  it('scans again when the canaries change mid-turn, and denies the text that now carries one', async () => {
+  // Owner ruling, 1 December 2026: a canary in what the model reads loses its span in place rather than refusing the request.
+  it('scans again when the canaries change mid-turn, and removes the canary the text now carries', async () => {
     const { calls, sanitise: sanitiseCounted } = counted();
-    const { gateway } = recordingGateway();
+    const { requests, gateway } = recordingGateway();
     const memo = new TurnSanitiseMemo();
     const carrying = [...history.slice(0, -1), { role: 'user' as const, content: `what is on today? ${otherCanaries[0]}` }];
     expect((await round(gateway, ctxWith({ sanitise: sanitiseCounted }), [], carrying, memo)).ok).toBe(true);
     const rotated = await round(gateway, ctxWith({ sanitise: sanitiseCounted }, otherCanaries), [], carrying, memo);
-    expect(rotated.ok).toBe(false);
+    expect(rotated.ok).toBe(true);
+    expect(requests[1]!.messages.at(-1)).toEqual({ role: 'user', content: `what is on today? ${CREDENTIAL_MARKER}` });
+    expect(JSON.stringify(requests[1])).not.toContain(otherCanaries[0]);
     expect(scans(calls, SYSTEM)).toBe(2);
   });
 

@@ -8,6 +8,7 @@ import type { MachineEnqueued, MachineHandler } from '../tasks/machine';
 import type { MemoryReview } from './review-timers';
 import type { ClaimStore } from './claims';
 import { constellationJoinApplier, startConstellationJoin } from './constellation-join';
+export { joinLifeModelHandler } from './constellation-join';
 import { heldTopicsOf, holdsIn } from './forget-guard';
 import { memoryPassApplier, startMemoryPass } from './memory-pass';
 import { memorySourcesApplier, startMemorySources } from './memory-sources';
@@ -18,7 +19,7 @@ type Kv = Pick<SyncKvStorage, 'get' | 'put'>;
 type UpkeepLog = (entry: Readonly<{ trace: string; hop: string; ms: number; ok: boolean; code?: string; detail?: string; error?: string }>) => void;
 const WEEK_MS = 7 * 86_400_000;
 
-// ONE_LOOP memory upkeep: the brain starts each worker and applies what it proposes once. The night reads in order: the day's
+// Memory upkeep: the brain starts each worker and applies what it proposes once. The night reads in order: the day's
 // turns (memory_pass), then mail and calendar facts (memory_sources, behind its switch), then the join (constellation_join);
 // each applier starts the next step once its backlog is read, so a long backlog drains a bounded chunk at a time. The loop's
 // life_review timers call review('night' | 'week'); the model may move or skip them.
@@ -40,6 +41,7 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
       last: deps.kv.get<string>(CONSTELLATION_DIGEST_KEY) ?? null });
     deps.log({ trace: 'memory:join', hop: 'constellation', ms: 0, ok: true, code: made.code });
     await woke(made);
+    return made;
   };
   const startSources = async () => {
     if (!deps.flags.sources) return startJoin();
@@ -57,6 +59,8 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
   };
   const viewOf = () => ({ held: heldText, timezone: deps.zone(), visible, health: deps.memory.keepsHealth?.() !== false });
   return {
+    // The join on the model's call (join_life_model), outside the night's order.
+    join: startJoin,
     review: async (which: MemoryReview): Promise<void> => {
       if (which === 'night') return startNight();
       await woke(deps.transaction(() => startWeeklyReview({ book: deps.book(), now: deps.now(), surface: 'app', held: held(), told: deps.told(deps.now() - WEEK_MS), timezone: deps.zone() })));

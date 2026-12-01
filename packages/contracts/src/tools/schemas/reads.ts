@@ -35,31 +35,54 @@ export const healthReadSignalSchema = z.enum([
   'body_mass', 'body_fat', 'lean_body_mass', 'stand_hours',
   // Food the owner's own app logged to the phone's health store: energy and the three macros, each a day's sum.
   'food_energy', 'protein', 'carbs', 'fat',
-  // Heart rate variability through the waking day: the day's mean of the hourly readings, apart from the overnight one.
+  // Heart rate variability through the waking day: the day's mean of the hourly readings taken while the owner was
+  // awake by any source's time asleep. The overnight reading is `hrv`.
   'daytime_hrv',
+  // The highest heart rate of each hour, a day's being its highest hour; and, hourly only, the seconds in each 5 bpm band.
+  'heart_rate_peak', 'heart_rate_bins',
 ]);
 export type HealthReadSignal = z.infer<typeof healthReadSignalSchema>;
 const healthReadDaySchema = z.iso.date();
 export const HEALTH_READ_MAX_DAYS = 31;
 const dayOrdinal = (day: string): number => Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
+// One health read for every kind of health data (one tool, the `what` it reads). readings, the default, is the owner's signals
+// by local day; day, days and status are the derived scores row, the score history, and what exists. Each `what` takes only
+// its own arguments; one object, not a union, so the definition the model sees stays an object.
+export const HEALTH_READ_WHATS = ['readings', 'day', 'days', 'status'] as const;
+export const HEALTH_SCORE_WINDOWS = [7, 30, 90] as const;
+const ARGS_OF: Readonly<Record<(typeof HEALTH_READ_WHATS)[number], readonly string[]>> = {
+  readings: ['signals', 'from', 'to', 'aggregation'], day: ['day'], days: ['window'], status: [],
+};
 export const getHealthArgsSchema = z
   .strictObject({
-    signals: z.array(healthReadSignalSchema).min(1).max(healthReadSignalSchema.options.length),
-    from: healthReadDaySchema,
-    to: healthReadDaySchema,
-    // hourly: each hour's value of a signal read by the hour, over at most HEALTH_READ_MAX_HOURLY_DAYS days. nightly: each
-    // night's value of a signal read once a night, with when that night's reading began and ended (for sleep, falling asleep
-    // and waking).
-    aggregation: z.enum(['daily', 'summary', 'hourly', 'nightly']).default('daily'),
+    what: z.enum(HEALTH_READ_WHATS).default('readings'),
+    signals: z.array(healthReadSignalSchema).min(1).max(healthReadSignalSchema.options.length).optional(),
+    from: healthReadDaySchema.optional(),
+    to: healthReadDaySchema.optional(),
+    aggregation: z.enum(['daily', 'summary', 'hourly', 'nightly']).optional().describe(
+      'readings only, default daily. hourly: at most two days, for signals read by the hour. nightly: each night with its start and end. Means by day: heart_rate, daytime_hrv, respiratory_rate, spo2, hr_recovery.'),
+    day: healthReadDaySchema.optional().describe('day only'),
+    window: z.union(HEALTH_SCORE_WINDOWS.map(n => z.literal(n))).optional().describe('days only'),
   })
-  .refine((args) => dayOrdinal(args.from) <= dayOrdinal(args.to), { error: 'from must not be after to', path: ['to'] })
-  .refine((args) => dayOrdinal(args.to) - dayOrdinal(args.from) < HEALTH_READ_MAX_DAYS, { error: `at most ${HEALTH_READ_MAX_DAYS} days`, path: ['to'] });
-export type GetHealthArgs = z.infer<typeof getHealthArgsSchema>;
+  .superRefine((args, ctx) => {
+    const own = ARGS_OF[args.what];
+    for (const key of ['signals', 'from', 'to', 'aggregation', 'day', 'window'] as const) {
+      if (args[key] !== undefined && !own.includes(key)) ctx.addIssue({ code: 'custom', message: `${key} is not read by what=${args.what}`, path: [key] });
+    }
+    const required = args.what === 'readings' ? (['signals', 'from', 'to'] as const) : args.what === 'day' ? (['day'] as const) : args.what === 'days' ? (['window'] as const) : [];
+    for (const key of required) if (args[key] === undefined) ctx.addIssue({ code: 'custom', message: `what=${args.what} needs ${key}`, path: [key] });
+    if (args.from && args.to) {
+      if (dayOrdinal(args.from) > dayOrdinal(args.to)) ctx.addIssue({ code: 'custom', message: 'from must not be after to', path: ['to'] });
+      else if (dayOrdinal(args.to) - dayOrdinal(args.from) >= HEALTH_READ_MAX_DAYS) ctx.addIssue({ code: 'custom', message: `at most ${HEALTH_READ_MAX_DAYS} days`, path: ['to'] });
+    }
+  });
+// `what` defaults to readings, so a caller that reads signals may leave it out.
+export type GetHealthArgs = Omit<z.infer<typeof getHealthArgsSchema>, 'what'> & { what?: (typeof HEALTH_READ_WHATS)[number] };
 export const HEALTH_READ_MAX_HOURLY_DAYS = 2;
 // A wall-clock time in the owner's zone, to the minute, as the result's timezone reads it.
 const healthReadLocalTimeSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/);
 
-export const healthReadUnitSchema = z.enum(['minutes', 'ms', 'bpm', 'minute_of_day', 'ratio', 'percent', 'breaths_per_minute', 'celsius', 'ml_per_kg_min', 'count', 'kcal', 'kg', 'g']);
+export const healthReadUnitSchema = z.enum(['seconds', 'minutes', 'ms', 'bpm', 'minute_of_day', 'ratio', 'percent', 'breaths_per_minute', 'celsius', 'ml_per_kg_min', 'count', 'kcal', 'kg', 'g']);
 // One workout as the watch measured it, from the same source as the workouts signal. A part the store holds in a shape this
 // does not admit is left out, never the session. zone_minutes are minutes in heart-rate zones 1 to 5.
 const sport = <Shape extends z.ZodRawShape>(shape: Shape) => z.strictObject(shape).partial();
@@ -79,7 +102,7 @@ export const healthWorkoutSessionSchema = z.strictObject({
 }).refine(session => session.avg_hr_bpm === undefined || session.max_hr_bpm === undefined || session.avg_hr_bpm <= session.max_hr_bpm, 'average heart rate above the maximum');
 export const HEALTH_READ_MAX_SESSIONS = 100;
 export const healthReadUnavailableReasonSchema = z.enum(['consent_required', 'consent_withdrawn', 'not_linked', 'no_readings', 'read_failed']);
-export const getHealthResultSchema = z.discriminatedUnion('state', [
+export const healthReadingsResultSchema = z.discriminatedUnion('state', [
   z.strictObject({
     state: z.literal('available'),
     timezone: z.string().min(1),
@@ -102,6 +125,8 @@ export const getHealthResultSchema = z.discriminatedUnion('state', [
       hours: z.array(z.strictObject({ at: healthReadLocalTimeSchema, value: z.number(), min: z.number().optional(), max: z.number().optional() })).max(HEALTH_READ_MAX_HOURLY_DAYS * 25).optional(),
       // A nightly read: each night that has a value, oldest first, with its reading's local start and end.
       nights: z.array(z.strictObject({ day: healthReadDaySchema, from: healthReadLocalTimeSchema, to: healthReadLocalTimeSchema, value: z.number() })).max(HEALTH_READ_MAX_DAYS).optional(),
+      // heart_rate_bins, hourly: each hour's seconds in 5 bpm bands from from_bpm, outside and inside workouts.
+      bins: z.array(z.strictObject({ at: healthReadLocalTimeSchema, from_bpm: z.int().min(30).max(225), outside_workouts: z.array(z.int().nonnegative()).max(40), in_workouts: z.array(z.int().nonnegative()).max(40) })).max(HEALTH_READ_MAX_HOURLY_DAYS * 25).optional(),
     })).max(healthReadSignalSchema.options.length),
     // From the newest reading used: fresh within 36 hours, stale within 72, expired after (the source-data bounds of
     // ADR-0081 section 2).
@@ -114,7 +139,35 @@ export const getHealthResultSchema = z.discriminatedUnion('state', [
   // next: what is true and what can be done, in words; it never carries a reading.
   z.strictObject({ state: z.literal('unavailable'), reason: healthReadUnavailableReasonSchema, next: z.string().min(1).max(400).optional() }),
 ]);
+// A derived scores part as the health plane stored it (each part is checked by the plane's own validator when written). The
+// read passes it on whole; a part the row lacks is left out, never filled.
+const storedPart = z.record(z.string(), z.unknown());
+// what=day: one local day's scores row. training_load is read from the newest scored day only, and says so on any other day.
+export const healthDayResultSchema = z.strictObject({
+  state: z.literal('available'), what: z.literal('day'), day: healthReadDaySchema, timezone: z.string().min(1), compiled_at: z.iso.datetime(),
+  freshness: z.unknown().optional(),
+  form: storedPart.nullable(), recovery: storedPart.nullable(), weight: storedPart.nullable(),
+  parts: storedPart.optional(), usual: storedPart.optional(), day_load: storedPart.optional(), sleep_debt: storedPart.optional(),
+  drivers: z.unknown().optional(), energy_windows: z.unknown().optional(), stress_curve: storedPart.optional(),
+  training_load: z.union([storedPart, z.strictObject({ state: z.literal('unavailable'), reason: z.enum(['newest_day_only', 'not_computed']) })]),
+});
+// what=days: each day with a scores row, oldest first, with its parts.
+export const healthDaysResultSchema = z.strictObject({
+  state: z.literal('available'), what: z.literal('days'), from: healthReadDaySchema, to: healthReadDaySchema,
+  days: z.array(z.strictObject({ day: healthReadDaySchema, form: storedPart.nullable(), recovery: storedPart.nullable(), weight: storedPart.nullable(), parts: storedPart.optional(), backfilled: z.literal(true).optional() })).max(90),
+});
+// what=status: what exists, never a reading. Each part says on its own when it could not be read.
+const statusPart = <T extends z.ZodType>(part: T) => z.union([part, z.strictObject({ state: z.literal('unavailable'), reason: z.enum(['read_failed', 'not_linked']) })]);
+export const healthStatusResultSchema = z.strictObject({
+  state: z.literal('available'), what: z.literal('status'),
+  consent: statusPart(z.array(z.strictObject({ source: z.string().min(1), purpose: z.string().min(1), status: z.string().min(1) }))),
+  inventory: statusPart(z.array(z.strictObject({ source: z.string().min(1), kinds: z.array(z.strictObject({ signal: z.string().min(1), newest_at: z.string().nullable(), days: z.int().nonnegative(), first_day: z.string().nullable(), days_in_all: z.int().nonnegative() })) }))),
+  long_history: statusPart(z.strictObject({ granted: z.boolean(), horizon: healthReadDaySchema.nullable(), uploads: z.array(z.strictObject({ source: z.string(), kind: z.string(), chunks: z.int().nonnegative(), samples: z.int().nonnegative() })) })),
+  sleep_need_minutes: statusPart(z.number().nullable()),
+});
+export const getHealthResultSchema = z.union([healthReadingsResultSchema, healthDayResultSchema, healthDaysResultSchema, healthStatusResultSchema]);
 export type GetHealthResult = z.infer<typeof getHealthResultSchema>;
+export type HealthReadingsResult = z.infer<typeof healthReadingsResultSchema>;
 
 // The owner's screen time as their phone sent it: one summary per device and local day, at most 31 days ending no later than
 // today in the owner's zone. Stored summaries, not a live read of the phone: received_at says how fresh each one is.
@@ -394,8 +447,7 @@ export const weighMailArgsSchema = z.strictObject({
 });
 export type WeighMailArgs = z.infer<typeof weighMailArgsSchema>;
 
-// 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
-// with the update_task args.
+// 'all' is a read-filter sentinel, not a task state.
 export const taskStatusFilterSchema = z.enum(['todo', 'in_progress', 'done', 'all']);
 export type TaskStatusFilter = z.infer<typeof taskStatusFilterSchema>;
 

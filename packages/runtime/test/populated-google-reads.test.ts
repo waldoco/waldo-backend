@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSessionState, type TriggerType } from '@waldo/contracts';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
 import { googleHandlers, type GoogleAccess } from '../src/tools/live/google';
-import { sanitise } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, sanitise } from '../src/scribe/sanitiser';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 
 const canaryTokens = ['1111111111111111', '2222222222222222', '3333333333333333'] as const;
@@ -156,7 +156,8 @@ describe('Canary-guard false positives on provider id shapes (live failure tg-90
     }
   });
 
-  it('GUARD HELD: an actual session canary embedded in provider content is still denied at offload', async () => {
+  // Owner ruling, 1 December 2026: a canary loses its span in place; the rest of the result stays with the model.
+  it('GUARD HELD: an actual session canary embedded in provider content never reaches the store, and the rest of the result does', async () => {
     const events = [
       ...providerEvents.slice(0, 5),
       { ...providerEvents[0]!, id: 'evt-x', description: `${'z'.repeat(20_000)} ${canaryTokens[0]}` },
@@ -168,17 +169,13 @@ describe('Canary-guard false positives on provider id shapes (live failure tg-90
       ctx('user_message'),
       { handlers: [calendar!], offload: store },
     );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.code).toBe('forbidden');
-      expect(result.reason).toBe('sanitise_denied');
-      // the trace-visible error names the exact guard stage/reason as enums - no content
-      expect(result.error).toBe('tool result failed the offload guard: canary_token:canary_leak');
-      // ...and the same stage/reason rides as a typed enum-only diagnostic for capture-off sinks
-      expect(result.guard).toEqual({ check: 'canary_token', reason: 'canary_leak' });
-    }
-    expect(store.read('to-1', 0, 16)).toBeNull();
+    expect(result.ok).toBe(true);
+    const stored = (await store.read('to-1', 0, 1_000_000))!.text;
+    expect(stored.toLowerCase()).not.toContain(canaryTokens[0]!.toLowerCase());
+    expect(stored).toContain(CREDENTIAL_MARKER);
+    expect(stored).toContain('evt-x');
   });
+
 
   it('allows non-session mail IDs in agent-side send_message text', async () => {
     const denied = sanitise({
@@ -233,7 +230,7 @@ describe('Fix targets', () => {
     }
   });
 
-  it('ADVERSARIAL: a canary token in the tail (past the head) fails the offload guard; nothing raw is stored', async () => {
+  it('ADVERSARIAL: a canary token in the tail (past the head) is removed before storage; no read serves it raw', async () => {
     const events = [
       ...populatedEvents.slice(0, 5),
       { ...populatedEvents[0]!, id: 'evt-tail', description: `${'z'.repeat(20_000)} tail marker ${canaryTokens[0]}` },
@@ -245,11 +242,12 @@ describe('Fix targets', () => {
       ctx('user_message'),
       { handlers: [calendar!], offload: store },
     );
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe('forbidden');
-    // the guard ran before the store: no output was persisted at all
-    expect(store.read('to-1', 0, 16)).toBeNull();
+    expect(result.ok).toBe(true);
+    const stored = (await store.read('to-1', 0, 1_000_000))!.text;
+    expect(stored).toContain('tail marker');
+    expect(stored.toLowerCase()).not.toContain(canaryTokens[0]!.toLowerCase());
   });
+
 
   it('ADVERSARIAL: a secret near a read boundary is redacted before storage; no chunk ever serves it raw', async () => {
     // Pad so the address lands within a few chars of the 4000-char head/read boundary.
@@ -310,8 +308,8 @@ describe('Fix targets', () => {
     const puts = Math.ceil(MAX_STORED_OUTPUT_CHARS / 64_001) + 2;
     for (let i = 0; i < puts; i += 1) ids.push(store.put(`${chunk}${i}`).id);
     // oldest entries evicted beyond the budget; the newest is always kept
-    expect(store.read(ids[0]!, 0, 8)).toBeNull();
-    const latest = store.read(ids[puts - 1]!, 0, 8);
+    expect((await store.read(ids[0]!, 0, 8))).toBeNull();
+    const latest = (await store.read(ids[puts - 1]!, 0, 8));
     expect(latest).not.toBeNull();
     expect(latest!.total).toBe(64_001);
     // an evicted id is a typed not_found through actual dispatch, tainted external
@@ -339,7 +337,7 @@ describe('Fix targets', () => {
     const put = store.put('r'.repeat(MAX_STORED_ITEM_CHARS * 2));
     // no silent slice: the caller learns the stored length, the original length, and the flag
     expect(put).toEqual({ id: 'to-1', stored_chars: MAX_STORED_ITEM_CHARS, original_chars: MAX_STORED_ITEM_CHARS * 2, truncated: true });
-    const whole = store.read(put.id, 0, MAX_STORED_ITEM_CHARS * 2);
+    const whole = (await store.read(put.id, 0, MAX_STORED_ITEM_CHARS * 2));
     expect(whole).not.toBeNull();
     expect(whole!.total).toBe(MAX_STORED_ITEM_CHARS);
     expect(whole!.original_chars).toBe(MAX_STORED_ITEM_CHARS * 2);
@@ -348,7 +346,7 @@ describe('Fix targets', () => {
     // a small item is stored whole, unbounded reads return it intact and untruncated
     const small = store.put('short output');
     expect(small.truncated).toBe(false);
-    expect(store.read(small.id, 0, 4_000)!.text).toBe('short output');
+    expect((await store.read(small.id, 0, 4_000))!.text).toBe('short output');
   });
 
   it('DISPATCH-LEVEL: post-redaction output over the item cap gets a truthful receipt; only the stored part is ever served', async () => {

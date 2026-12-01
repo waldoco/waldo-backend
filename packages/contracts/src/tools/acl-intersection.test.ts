@@ -111,13 +111,13 @@ describe('tool ACL intersection: installed and granted operations stay reachable
   it('config and naming defects are reported as findings but do not remove a legitimate operation', () => {
     const r = intersectToolAcl(real({
       grants: { status: 'available', tools: [...installed, 'send_email'] },
-      connector_backed: [...backed, 'search_connector'],
+      connector_backed: [...backed, 'read_drive'],
     }));
     if (r.status !== 'admitted') throw new Error('expected admitted');
     expect(r.tools).toEqual(installed);
     expect(r.findings).toEqual([
       { code: 'granted_tool_not_registered', tool: 'send_email' },
-      { code: 'connector_backed_not_registered', tool: 'search_connector' },
+      { code: 'connector_backed_not_registered', tool: 'read_drive' },
     ]);
   });
 });
