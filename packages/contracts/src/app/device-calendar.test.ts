@@ -20,6 +20,15 @@ const snapshot = {
   calendars, events: [event, { device_event_id: '1043', calendar_id: '3', start: '2026-11-10', end: '2026-11-11', all_day: true, title: 'Holiday', availability: 'free' }],
 };
 
+const details = {
+  attendees: [{ name: 'Asha Example', email: 'asha@example.test', role: 'required', status: 'accepted' }, { email: 'owner@example.test', role: 'required', status: 'tentative', self: true }],
+  organizer: { name: 'Asha Example', email: 'asha@example.test' },
+  notes: 'Agenda:\n1. Plan review\n2. Next steps',
+  meeting_url: 'https://meet.example.test/abc-defg-hij',
+  my_status: 'tentative',
+  recurrence: 'FREQ=WEEKLY;BYDAY=MO',
+};
+
 describe('device calendar', () => {
   it('calendar is a device-context signal with its own consent', () => {
     expect(deviceContextSignalV1Schema.options).toEqual(['place', 'calendar']);
@@ -36,7 +45,7 @@ describe('device calendar', () => {
       { ...batch, purposes: [{ purpose: 'provider_lookup', expected_epoch: 0 }] },
       { ...batch, purposes: [batch.purposes[0], batch.purposes[0]] },
       { ...batch, purposes: [] },
-      { ...batch, version: 2 },
+      { ...batch, version: 3 },
     ]) expect(deviceCalendarConsentGrantBatchV1Schema.safeParse(bad).success).toBe(false);
     expect(deviceCalendarConsentWithdrawV1Schema.safeParse({ request_id: 'dcal-wd-0001', signal: 'calendar', purpose: 'model_processing', expected_epoch: 1 }).success).toBe(true);
     expect(deviceCalendarConsentWithdrawV1Schema.safeParse({ request_id: 'dcal-wd-0001', signal: 'calendar', purpose: 'provider_lookup', expected_epoch: 1 }).success).toBe(false);
@@ -94,5 +103,32 @@ describe('device calendar', () => {
       'GET /app/v1/device/calendar/consents', 'POST /app/v1/device/calendar/consents/batch', 'POST /app/v1/device/calendar/consents/withdraw',
       'POST /app/v1/device/calendar', 'GET /app/v1/device/calendar',
     ]);
+  });
+
+  it('revision 2: an event may carry its details, copy 2 may be granted, and a snapshot may count what the phone dropped', () => {
+    expect(deviceCalendarConsentGrantBatchV1Schema.safeParse({ request_id: 'dcal-grant-0002', signal: 'calendar', version: 2, purposes: [{ purpose: 'storage_compute', expected_epoch: 1 }] }).success).toBe(true);
+    const detailed = { ...snapshot, dropped: 2, events: [{ ...event, ...details }] };
+    expect(deviceCalendarSnapshotV1Schema.parse(detailed).events[0]).toMatchObject(details);
+    expect(deviceCalendarSnapshotV1Schema.parse(detailed).dropped).toBe(2);
+    for (const bad of [
+      { ...event, attendees: [{ role: 'required', status: 'accepted' }] },
+      { ...event, attendees: [{ email: 'a@example.test', role: 'host', status: 'accepted' }] },
+      { ...event, attendees: Array.from({ length: 101 }, (_, n) => ({ email: `p${n}@example.test`, role: 'optional', status: 'unknown' })) },
+      { ...event, organizer: {} },
+      { ...event, notes: 'x'.repeat(8_001) },
+      { ...event, meeting_url: 'javascript:alert(1)' },
+      { ...event, my_status: 'maybe' },
+      { ...event, recurrence: 'FREQ=DAILY\nCOUNT=2' },
+      { ...event, guests: [] },
+    ]) expect(deviceCalendarSnapshotV1Schema.safeParse({ ...snapshot, events: [bad] }).success).toBe(false);
+    expect(deviceCalendarSnapshotV1Schema.safeParse({ ...snapshot, dropped: -1 }).success).toBe(false);
+  });
+
+  it('times only carries no details either', () => {
+    const { title: _title, location: _location, ...bare } = event;
+    expect(deviceCalendarSnapshotV1Schema.safeParse({ ...snapshot, times_only: true, events: [bare] }).success).toBe(true);
+    for (const field of Object.keys(details)) {
+      expect(deviceCalendarSnapshotV1Schema.safeParse({ ...snapshot, times_only: true, events: [{ ...bare, [field]: details[field as keyof typeof details] }] }).success).toBe(false);
+    }
   });
 });
