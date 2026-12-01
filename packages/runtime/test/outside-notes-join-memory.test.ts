@@ -40,7 +40,7 @@ describe('notes learned from mail and calendar', () => {
     });
   });
 
-  it('may be pinned by Waldo, as Waldo\'s own reads may, and then show on every turn labelled; a read with a health number is never pinned', async () => {
+  it('may be pinned by Waldo, as Waldo\'s own reads may, and then show on every turn labelled, a read with a health number too', async () => {
     await withStore(store => {
       store.add({ kind: 'fact', text: 'Works with Juniper Labs on the Q1 launch', evidence: 'Kickoff invite', ...OUTSIDE }, AT);
       store.add({ kind: 'health', text: 'Sees a physio on Thursdays', evidence: 'Clinic reminder', ...OUTSIDE }, AT);
@@ -49,14 +49,14 @@ describe('notes learned from mail and calendar', () => {
       const [work, physio, reading, batch] = [...store.claims()].sort((a, b) => a.id - b.id);
       expect(store.pin(work!.id, 'facts', 0, 'waldo')).toBe(true);
       expect(store.pin(physio!.id, 'facts', 1, 'waldo')).toBe(true);
-      expect(store.pin(reading!.id, 'facts', 2, 'waldo')).toBe(false);
+      expect(store.pin(reading!.id, 'facts', 2, 'waldo')).toBe(true);
       expect(store.pin(batch!.id, 'facts', 3, 'waldo')).toBe(true);
       const turn = turnMemoryPrompt(store, '');
       expect(turn).toContain(`c${work!.id} · from outside content] Works with Juniper Labs on the Q1 launch`);
       expect(turn).toContain(`c${physio!.id} · from outside content] Sees a physio on Thursdays`);
       expect(turn).toContain(`c${batch!.id} · waldo's read] Answers mail in one batch after lunch`);
       expect(turn).toContain('neither is the owner\'s words');
-      expect(turn).not.toContain('52 bpm');
+      expect(turn).toContain(`c${reading!.id} · from outside content] Resting heart rate was 52 bpm on the clinic report`);
       expect(ownerProfilePrompt(store, '')).toContain('Works with Juniper Labs on the Q1 launch');
     });
   });
