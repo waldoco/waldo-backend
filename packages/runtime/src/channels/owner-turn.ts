@@ -810,7 +810,7 @@ export const createOwnerResponder = (
         resultRoomBytes: () => replyBaseTokens === undefined ? undefined : Math.max(0, contextBudget.ceilingTokens - replyBaseTokens) * BYTES_PER_TOKEN_EST,
         budget: turnBudget,
         ...(offloadStore === undefined ? {} : { offload: offloadStore }),
-        maxSteps: turnRounds,
+        maxSteps: turnRounds, ...(leanRun ? { cacheProfile: 'scheduled' as const } : {}),
         ...(machine ? { yieldNow: machine.yieldNow } : {}),
         // The owner's own turn shows what kind of work a starting tool is on, where its reply streams.
         onToolStart: (tool) => { if (ownerTurnActive) activeOwnerTurn?.replyStream?.activity(toolActivity(tool)); }, onClose: (reply) => { turnAnswer.reaction = reply; },

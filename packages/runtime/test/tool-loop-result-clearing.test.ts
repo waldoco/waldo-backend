@@ -153,17 +153,18 @@ it('a cleared write keeps its outcome and receipt link in the note, and is not o
 // Once the provider's prompt cache has expired since the chain's last call, the next request re-bills its whole prefix
 // anyway, so results older than the latest rounds are cleared then (context editing's tool result clearing, in memory):
 // a smaller prefix to re-bill and to cache again. Never before: clearing a warm prefix would re-bill everything after it.
+// A chat's rounds are cached for an hour, a lean scheduled run's for five minutes (llm/anthropic.ts).
 describe('clearing once the prompt cache is cold', () => {
   const small = { ...bigRead, handle: async (args: unknown) => ({ ok: true, data: { query: (args as { query: string }).query }, source_taint: null }) };
   // Six rounds; the model that served each call, and the wait before the sixth.
-  const coldRun = async (servedBy: (step: number) => ModelName | undefined, idleMs: number) => {
+  const coldRun = async (servedBy: (step: number) => ModelName | undefined, idleMs: number, scheduled = false) => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2030-11-04T09:00:00Z') });
     try {
       const sent: (readonly LLMToolTurn[])[] = [];
       const recorded: string[] = [];
       let step = 0;
       await runToolLoop({
-        handlers: [small] as never, ctx: ctx(), maxSteps: 10, budget: { remaining: 10, deadline: Date.now() + 3 * 60 * 60_000 },
+        handlers: [small] as never, ctx: ctx(), maxSteps: 10, ...(scheduled ? { cacheProfile: 'scheduled' as const } : {}), budget: { remaining: 10, deadline: Date.now() + 3 * 60 * 60_000 },
         step: async (_tools, turns) => {
           sent.push(turns.map((turn) => ({ ...turn })));
           step += 1;
@@ -178,8 +179,8 @@ describe('clearing once the prompt cache is cold', () => {
   };
   const cleared = (turns: readonly LLMToolTurn[]) => turns.map((turn) => isCleared(turn.output));
 
-  it('after the Anthropic cache lifetime, clears all but the latest three rounds, and holds that prefix while it is warm', async () => {
-    const sent = await coldRun(() => WALDO_CHAT_FALLBACK_MODEL, 5 * 60_000);
+  it.each([['a chat', false, 60 * 60_000], ['a scheduled run', true, 5 * 60_000]] as const)('after %s\'s Anthropic cache lifetime, clears all but the latest three rounds, and holds that prefix while it is warm', async (_name, scheduled, lifetime) => {
+    const sent = await coldRun(() => WALDO_CHAT_FALLBACK_MODEL, lifetime, scheduled);
     expect(sent).toHaveLength(7);
     for (const turns of sent.slice(0, 5)) expect(cleared(turns).some(Boolean)).toBe(false);
     expect(cleared(sent[5]!)).toEqual([true, true, false, false, false]);
@@ -192,8 +193,9 @@ describe('clearing once the prompt cache is cold', () => {
     expect(sent.recorded.some(isCleared)).toBe(false);
   });
 
-  it('a wait shorter than the cache lifetime clears nothing', async () => {
-    const sent = await coldRun(() => WALDO_CHAT_FALLBACK_MODEL, 5 * 60_000 - 1_000);
+  // A chat paused past five minutes but inside the hour its rounds are cached for still sees every result whole.
+  it.each([['a chat', false, 60 * 60_000 - 1_000], ['a chat', false, 5 * 60_000], ['a scheduled run', true, 5 * 60_000 - 1_000]] as const)('%s (scheduled: %s) waiting %i ms, inside its cache lifetime, clears nothing', async (_name, scheduled, idleMs) => {
+    const sent = await coldRun(() => WALDO_CHAT_FALLBACK_MODEL, idleMs, scheduled);
     expect(sent).toHaveLength(7);
     for (const turns of sent) expect(cleared(turns).some(Boolean)).toBe(false);
   });

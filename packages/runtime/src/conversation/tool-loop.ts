@@ -172,6 +172,8 @@ export async function runToolLoop(input: Readonly<{
   // repeatable: whether a resumed call may be offered to run again once its result is cleared. This loop never saw those
   // calls run, so the caller that knows their effect class answers it.
   resume?: Readonly<{ turns: readonly LLMToolTurn[]; repeatable(name: string): boolean }>;
+  // The cache profile the step's requests carry (cache_profile), which sets how long their rounds stay cached; a chat's by default.
+  cacheProfile?: 'scheduled';
   // Past atChars characters of results, every result but the latest `keep` is cleared at once, never into the newest round,
   // and nothing more is cleared until the results outgrow it again. In place of halving them past TOOL_RESULTS_KEEP_CHARS.
   clearToLatest?: Readonly<{ atChars: number; keep: number }>;
@@ -302,7 +304,7 @@ export async function runToolLoop(input: Readonly<{
   // the return is the latest it can have been refreshed.
   const answeredAt = new Map<Provider, number>();
   const cacheCold = (now: number): boolean => answeredAt.size > 0 && [...answeredAt].every(([provider, at]) => {
-    const lifetime = PROMPT_CACHE_TTL_MS[provider];
+    const lifetime = PROMPT_CACHE_TTL_MS[provider]?.[input.cacheProfile ?? 'chat'];
     return lifetime !== undefined && now - at >= lifetime;
   });
   let browsingWithheld = false;
