@@ -15,13 +15,17 @@ const world = vi.hoisted(() => ({
   order: [] as string[],
   // How long the producer's reads take, on the harness clock.
   produceMs: 0, clock: null as { at: number } | null,
+  // The days the producer reports it wrote anew or changed, and the days it saw move zone.
+  changedDays: [] as string[], zoneDays: [] as string[],
 }));
 vi.mock('../src/health/producer', () => ({
-  produceHealthScores: async () => {
+  produceHealthScores: async (deps: { onDayChanged?(day: string): void; onZoneChange?(day: string): Promise<void> }) => {
     world.order.push('produce');
     if (world.clock) world.clock.at += world.produceMs;
     if (world.produceFails) return 'failed';
     world.stage = 'after';
+    for (const day of world.changedDays) deps.onDayChanged?.(day);
+    for (const day of world.zoneDays) await deps.onZoneChange?.(day);
     return world.outcome;
   },
 }));
@@ -34,11 +38,11 @@ const row = (day: string, drivers: unknown = [], over: Record<string, unknown> =
 const debtRow = (day: string, minutes: number) => ({ scores: { day, sleep_debt: { state: 'available', debt_minutes: minutes, need_basis: 'own_average', algorithm_version: 'sleep-debt.v1', activation: 'candidate_unaccepted' } } });
 const NEW_DRIVER = ['wrist temperature above usual'];
 
-type Harness = Readonly<{ recompute: ReturnType<typeof healthRecompute>; woken: [string, readonly HealthWakeReason[]][]; contextReads: () => number; scoreReads: string[]; zone: { name: string }; clock: { at: number }; notedAt: number[] }>;
-const harness = (over: { enabled?: boolean; noted?: readonly HealthWakeReason[] } = {}): Harness => {
+type Harness = Readonly<{ recompute: ReturnType<typeof healthRecompute>; woken: [string, readonly HealthWakeReason[]][]; wokenAt: number[]; contextReads: () => number; scoreReads: string[]; zone: { name: string }; clock: { at: number }; notedAt: number[] }>;
+const harness = (over: { noted?: readonly HealthWakeReason[] } = {}): Harness => {
   const woken: [string, readonly HealthWakeReason[]][] = [], scoreReads: string[] = [], zone = { name: 'Asia/Kolkata' }, clock = { at: Date.parse('2026-10-21T08:00:00Z') };
   let reads = 0;
-  const notedAt: number[] = [];
+  const notedAt: number[] = [], wokenAt: number[] = [];
   const deps: HealthRecomputeDeps = {
     scheduler: { lookup: () => ({ state: 'absent' }), schedule: async () => null as never },
     now: () => clock.at, ownerZone: () => zone.name,
@@ -47,17 +51,17 @@ const harness = (over: { enabled?: boolean; noted?: readonly HealthWakeReason[] 
       readScores: async day => { scoreReads.push(day); return world.debts.get(day) ?? { unavailable: 'no_readings' }; },
     },
     wakes: {
-      enabled: () => over.enabled ?? true,
       readContext: async () => { reads += 1; world.order.push(`read:${world.stage}`); if (world.contextFails) throw new Error('read failed'); return world.context[world.stage]; },
-      woken: async (day, reasons) => { world.order.push('woken'); woken.push([day, reasons]); },
+      woken: async (day, reasons, runStartedAt) => { world.order.push('woken'); woken.push([day, reasons]); wokenAt.push(runStartedAt); },
       ...(over.noted ? { noted: (startedAt: number) => { notedAt.push(startedAt); return over.noted!; } } : {}),
     },
   };
-  return { recompute: healthRecompute(deps), woken, contextReads: () => reads, scoreReads, zone, clock, notedAt };
+  return { recompute: healthRecompute(deps), woken, wokenAt, contextReads: () => reads, scoreReads, zone, clock, notedAt };
 };
 
 beforeEach(() => {
   world.stage = 'before'; world.outcome = 'written'; world.produceFails = false; world.contextFails = false; world.debts = new Map(); world.order = []; world.produceMs = 0; world.clock = null;
+  world.changedDays = []; world.zoneDays = [];
   world.context = { before: row('2026-10-21'), after: row('2026-10-21') };
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -152,11 +156,20 @@ describe('the wake check after a recompute', () => {
     }
   });
 
-  it('reads nothing at all when health proposals are off', async () => {
-    world.context = { before: row('2026-10-21'), after: row('2026-10-21', NEW_DRIVER) };
-    const { recompute, woken, contextReads } = harness({ enabled: false });
+  it('wakes every day the run wrote anew or changed, with no reason needed, each named by the run that changed it', async () => {
+    world.changedDays = ['2026-10-20', '2026-10-21'];
+    const { recompute, woken, wokenAt, clock } = harness();
     expect(await recompute.run()).toBe('written');
-    expect([woken, contextReads()]).toEqual([[], 0]);
+    expect(woken).toEqual([['2026-10-20', []], ['2026-10-21', []]]);
+    expect(wokenAt).toEqual([clock.at, clock.at]);
+  });
+
+  it('wakes a changed day once, with the reasons the comparison and the producer named for it', async () => {
+    world.changedDays = ['2026-10-21']; world.zoneDays = ['2026-10-21'];
+    world.context = { before: row('2026-10-21'), after: row('2026-10-21', NEW_DRIVER) };
+    const { recompute, woken } = harness();
+    await recompute.run();
+    expect(woken).toEqual([['2026-10-21', ['zone_change', 'driver_appeared']]]);
   });
 
   it('never fails or retries the recompute because the wake check could not read', async () => {
@@ -172,7 +185,7 @@ describe('the wake check after a recompute', () => {
     const failing = healthRecompute({
       scheduler: { lookup: () => ({ state: 'absent' }), schedule: async () => null as never }, now: () => h.clock.at, ownerZone: () => h.zone.name,
       producer: { readSeries: async () => null, writeContext: async () => null, compute: null as never, readScores: async () => null },
-      wakes: { enabled: () => true, readContext: async () => world.context[world.stage], woken: async () => { throw new Error('storage failed'); } },
+      wakes: { readContext: async () => world.context[world.stage], woken: async () => { throw new Error('storage failed'); } },
     });
     expect(await failing.run()).toBe('written');
   });

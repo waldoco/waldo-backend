@@ -40,7 +40,7 @@ const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => bo
       summary: `Calendar ${body.change}${body.waldo_block ? ` (a ${body.waldo_block.replace('_', ' ')} block Waldo placed)` : ''}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}${body.change === 'moved' && body.previous_starts_at ? `, was ${body.previous_starts_at}` : ''}${body.change === 'cancelled' && !body.starts_at && body.previous_starts_at ? ` (was at ${body.previous_starts_at})` : ''}`,
       read_with: readEvent(body) };
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
-    case 'health_changed': return { id, at, kind: 'health', source: 'health', summary: `Health changed for ${body.day}: ${body.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ')}`, read_with: 'get_health' };
+    case 'health_changed': return { id, at, kind: 'health', source: 'health', summary: `Health scores changed for ${body.day}${body.reasons.length ? `: ${body.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ')}` : ''}`, read_with: 'get_health' };
     case 'device': return body.event === 'owner_woke'
       ? { id, at, kind: 'device', source: 'health', summary: `The owner woke${body.detail ? `: ${body.detail}` : ''}` }
       : { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };

@@ -6,8 +6,8 @@ import { detectHealthWakes, healthSnapshot, type HealthSnapshot, type HealthWake
 // The owner's derived rows are recomputed in the owner's own object, one recompute at a time. Every upload that changed a
 // reading, every wearable sync, and every calendar change on the owner's today asks for one; the asks inside one window
 // are one recompute, which reads the month once and writes through the database's read fence. The entry is
-// infrastructure work: no model turn and no message, so it is not held by quiet hours or an unconfirmed zone. Only the
-// health trigger it may arm decides whether to speak, and that keeps its own holds.
+// infrastructure work: no model turn and no message, so it is not held by quiet hours or an unconfirmed zone. A day it
+// changed reaches the loop as a fact, and whether to speak is the loop's call.
 export const HEALTH_RECOMPUTE_ID = 'health-recompute';
 // Long enough to take one sync's run of upload batches, short enough that a change reaches the trigger within a minute.
 export const HEALTH_RECOMPUTE_WINDOW_MS = 60_000;
@@ -20,13 +20,12 @@ export type HealthRecomputeDeps = Readonly<{
   producer: ProducerDeps;
   // Drops the cached calendar demand for one local day, so the next recompute reads that day's busy minutes again.
   forgetDemand?(day: string): void;
-  // After a run that wrote rows, the stored rows are read back and compared with the newest row before the run, so a wake
-  // beyond a zone change reaches the trigger. The read is the model-use consented one: with that consent withdrawn it
-  // returns nothing and nothing wakes. It is skipped while the owner has health proposals off.
+  // Every day whose stored row a run wrote anew or changed is woken once, for the loop's next run to read. Today's reasons
+  // come from comparing the newest model-use row before the run with the one after it, plus a zone change the producer saw;
+  // they describe the change and never decide whether there is one. runStartedAt names the run, so each run's wake is its own.
   wakes?: Readonly<{
-    enabled(): boolean;
     readContext(): Promise<unknown>;
-    woken(day: string, reasons: readonly HealthWakeReason[]): Promise<void>;
+    woken(day: string, reasons: readonly HealthWakeReason[], runStartedAt: number): Promise<void>;
     // Reasons an upload named rather than the rows (a workout that just ended), for a run that started at runStartedAt. They
     // go to the trigger with the run's own, once today's row is there to read, even when the run changed no row.
     noted?(runStartedAt: number): readonly HealthWakeReason[];
@@ -48,17 +47,16 @@ const record = (value: unknown): Record<string, unknown> | null => (value && typ
 const read = async (readContext: () => Promise<unknown>): Promise<HealthSnapshot | null> => healthSnapshot(await readContext());
 
 export const healthRecompute = (deps: HealthRecomputeDeps) => {
-  // A wake that cannot be read or noted never fails the recompute: a retry would only run the producer again.
-  const wake = async (wakes: NonNullable<HealthRecomputeDeps['wakes']>, before: HealthSnapshot | null, today: string, startedAt: number): Promise<void> => {
+  // Today's reasons. A read that fails names none, and never fails the recompute: a retry would only run the producer again.
+  const todayReasons = async (wakes: NonNullable<HealthRecomputeDeps['wakes']>, before: HealthSnapshot | null, today: string, startedAt: number): Promise<HealthWakeReason[]> => {
     try {
       const after = await read(wakes.readContext);
-      if (!after || after.day !== today) return;
+      if (!after || after.day !== today) return [];
       const { readSettings } = deps.producer;
       const stated = readSettings ? statedNeedOf(await readSettings().catch(() => null)) : null;
       const needChangedAt = readSettings ? stated?.changedAt ?? (stated ? null : 'unknown') : null;
-      const reasons = [...await detectHealthWakes({ before, after, today, readDebt: async day => deps.producer.readScores?.(day), needChangedAt }), ...(wakes.noted?.(startedAt) ?? [])];
-      if (reasons.length) await wakes.woken(today, reasons);
-    } catch { console.error('health wake check failed'); }
+      return [...await detectHealthWakes({ before, after, today, readDebt: async day => deps.producer.readScores?.(day), needChangedAt }), ...(wakes.noted?.(startedAt) ?? [])];
+    } catch { console.error('health wake check failed'); return []; }
   };
   const ask = async (): Promise<void> => {
     const now = deps.now(), found = deps.scheduler.lookup(HEALTH_RECOMPUTE_ID);
@@ -83,12 +81,19 @@ export const healthRecompute = (deps: HealthRecomputeDeps) => {
     },
     // A recompute that failed throws, so the scheduler retries it and then pauses it; the next upload asks again.
     async run(): Promise<ProducerOutcome> {
-      const now = deps.now(), timezone = deps.ownerZone(), today = localIso(now, timezone).slice(0, 10), wakes = deps.wakes?.enabled() ? deps.wakes : null;
+      const now = deps.now(), timezone = deps.ownerZone(), today = localIso(now, timezone).slice(0, 10), wakes = deps.wakes ?? null;
       const before = wakes ? await read(wakes.readContext).catch((): null => null) : null;
       const failures: ProducerFailure[] = [];
-      const outcome = await produceHealthScores({ ...deps.producer, onFailure: failure => failures.push(failure) }, { now, timezone });
+      const changed = new Map<string, Set<HealthWakeReason>>();
+      const tag = (day: string, reasons: readonly HealthWakeReason[]) => { const held = changed.get(day) ?? new Set(); for (const reason of reasons) held.add(reason); changed.set(day, held); };
+      const outcome = await produceHealthScores({ ...deps.producer, onFailure: failure => failures.push(failure),
+        ...(wakes ? { onDayChanged: (day: string) => tag(day, []), onZoneChange: async (day: string) => tag(day, ['zone_change']) } : {}) }, { now, timezone });
       if (outcome === 'failed') throw new HealthRecomputeFailed(failures[0]);
-      if (wakes && (outcome === 'written' || (wakes.noted?.(now).length ?? 0) > 0)) await wake(wakes, before, today, now);
+      if (!wakes) return outcome;
+      if (outcome === 'written' || (wakes.noted?.(now).length ?? 0) > 0) { const reasons = await todayReasons(wakes, before, today, now); if (reasons.length) tag(today, reasons); }
+      for (const [day, reasons] of changed) {
+        try { await wakes.woken(day, [...reasons], now); } catch { console.error('health wake failed'); }
+      }
       return outcome;
     },
   };
