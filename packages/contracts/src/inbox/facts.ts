@@ -6,7 +6,7 @@ import { appFindingCategoryV1Schema } from '../app/onboarding';
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding', 'approval'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'health_changed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding', 'approval'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
@@ -72,6 +72,15 @@ const healthLanded = z.object({
   source: z.enum(['healthkit', 'health_connect', 'whoop', 'oura', 'check_in']),
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   signals: z.array(z.string().regex(/^[a-z_]{1,40}$/)).min(1).max(64),
+}).strict();
+
+// What the health recompute saw change in the stored rows for a day: reason names only, no value and no free text; the run
+// reads what it means with get_health. day is the owner's local day, as health_landed's is.
+export const HEALTH_CHANGE_REASONS = ['zone_change', 'sleep_debt_building', 'driver_appeared', 'driver_far', 'load_jump', 'workout_ended'] as const;
+const healthChanged = z.object({
+  kind: z.literal('health_changed'),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reasons: z.array(z.enum(HEALTH_CHANGE_REASONS)).min(1).max(HEALTH_CHANGE_REASONS.length).refine(reasons => new Set(reasons).size === reasons.length, 'each reason once'),
 }).strict();
 
 const device = z.object({
@@ -141,7 +150,7 @@ const approval = z.object({ kind: z.literal('approval'), approval_id: id, card: 
 // so nothing here outlives the finding. The run reads it with list_owner_findings, whose answer is outside content.
 const finding = z.object({ kind: z.literal('finding'), finding_id: id, category: appFindingCategoryV1Schema }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, healthChanged, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -162,6 +171,7 @@ export const inboxDedupeKey = {
   mail: (account: string, messageId: string) => `mail:${account.toLowerCase()}:${messageId}`,
   calendar: (account: string, calendarId: string, eventId: string, etag: string) => `calendar:${account.toLowerCase()}:${calendarId}:${eventId}:${etag}`,
   health: (source: string, day: string, batchId: string) => `health:${source}:${day}:${batchId}`,
+  healthChanged: (day: string, reasons: readonly string[]) => `health_changed:${day}:${[...reasons].sort().join(',')}`,
   contact: (origin: string, contactRef: string, version: string) => `contact:${origin}:${contactRef}:${version}`,
   app: (deviceId: string, eventId: string) => `app:${deviceId}:${eventId}`,
   weather: (place: string, forHour: string) => `weather:${place.toLowerCase()}:${forHour}`,

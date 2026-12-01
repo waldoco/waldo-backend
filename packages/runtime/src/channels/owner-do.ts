@@ -6132,15 +6132,17 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const due = healthTriggerDueAt(Date.now(), healthBook.lastRunAt());
       await scheduler.schedule({ id: HEALTH_TRIGGER_ID, kind: 'patrol', occurrenceAt: due, dueAt: due, payloadRefs: { id: HEALTH_TRIGGER_ID } });
     };
+    // ONE_LOOP: what changed is a fact for the loop's next run, only while the owner lets Waldo use their health.
+    const healthFact = (day: string, reasons: readonly HealthWakeReason[]) => { if (this.env.ONE_LOOP === '1' && reasons.length && healthModelUse(storage.kv, Date.now()).readable) this.loopInbox().append({ dedupe_key: inboxDedupeKey.healthChanged(day, reasons), occurred_at: Date.now(), body: { kind: 'health_changed', day, reasons: [...reasons] } }); };
     const healthChanged = async (day: string) => {
-      healthBook.mark(day, Date.now());
+      healthBook.mark(day, Date.now()); healthFact(day, ['zone_change']);
       await armHealthTrigger();
     };
     // A wake the recompute found in the stored rows: noted once per reason per day, and armed only when one is new.
     const healthWoken = async (day: string, reasons: readonly HealthWakeReason[]) => {
       if (reasons.includes('workout_ended')) storage.kv.delete(WORKOUT_NOTED_KEY);
       const fresh = reasons.filter(reason => healthBook.markOnce(day, Date.now(), reason));
-      if (fresh.length) await armHealthTrigger();
+      healthFact(day, fresh); if (fresh.length) await armHealthTrigger();
     };
     const healthRpc = (operation: string, payload: string) => invokeHealth(signedRpc(this.env), identity.get<string>('do_name') ?? '', operation, payload);
     // The newest derived row under model-use consent: with that consent withdrawn it returns nothing.
