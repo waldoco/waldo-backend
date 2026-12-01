@@ -209,10 +209,8 @@ const SCOPED_FIELDS = {
   modelSetWakes: ['job'],
   // UNDOABLE_INWARD: an undoable inward change runs without a card in the owner's turn and in a run Waldo started alike.
   undoableInward: ['chat', 'job'],
-  // Its runaway backstop, read by the gate on every call.
-  undoableRoom: ['chat', 'job'],
-  // WALDO_LINK_FENCE: the link fence holds, or is off, in every run alike.
-  linkFenceOff: ['chat', 'job'],
+  // Its runaway backstop, read by the gate on every call; and WALDO_LINK_FENCE, which holds or is off in every run alike.
+  undoableRoom: ['chat', 'job'], linkFenceOff: ['chat', 'job'],
   // The general wake records one outcome row per run from how its run ended (channels/wake.ts).
   runEnded: ['job'], inwardMade: ['job'],
 } as const satisfies Record<keyof PrivateOwner, readonly ScopedKind[]>;
@@ -374,8 +372,7 @@ export const createOwnerResponder = (
     hasApproval: ownerToolApproval,
     ...(privateOwner?.loopIsSourceBound ? { loopIsSourceBound: privateOwner.loopIsSourceBound } : {}), ...(privateOwner?.loopHasPassed ? { loopHasPassed: privateOwner.loopHasPassed } : {}),
     waldoOwnFollowUp: () => waldoFirstRun && privateOwner?.modelSetWakes === true,
-    ...(privateOwner?.undoableInward === true ? { undoableInward: true, ...(privateOwner.undoableRoom ? { undoableRoom: privateOwner.undoableRoom } : {}) } : {}),
-    ...(privateOwner?.linkFenceOff === true ? { linkFenceOff: true } : {}),
+    ...(privateOwner?.undoableInward === true ? { undoableInward: true, ...(privateOwner.undoableRoom ? { undoableRoom: privateOwner.undoableRoom } : {}) } : {}), ...(privateOwner?.linkFenceOff === true ? { linkFenceOff: true } : {}),
     heldTool: (tool: string) => {
       if (changesHeld && changesSomething(tool)) {
         return { ...toolError('forbidden'), fix: 'This standing order is confirm-first: change nothing until the owner confirms. Read what you need, then put the change on the owner\'s card with propose_action.' };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { proposeGoogleTaskChangeArgsSchema, updateTaskArgsSchema, writeTaskArgsSchema } from './writes';
+import { proposeGoogleTaskChangeArgsSchema } from './writes';
 
 const create = { source: 'google_tasks', action: 'create', task_list_id: 'work', changes: { title: 'Send proposal', notes: 'Exact approved notes', due_date: '2026-10-11' }, reason: 'Track the agreed next step' };
 describe('explicit Google Tasks proposal contract', () => {
@@ -21,9 +21,5 @@ describe('explicit Google Tasks proposal contract', () => {
     { ...create, action: 'delete', task_id: 'task' },
   ])('rejects ambiguous, unsafe or unsupported target %j', args => {
     expect(proposeGoogleTaskChangeArgsSchema.safeParse(args).success).toBe(false);
-  });
-  it('preserves the local task contracts', () => {
-    expect(writeTaskArgsSchema.parse({ title: 'Local task', reasoning: 'Local audit' })).toEqual({ title: 'Local task', reasoning: 'Local audit' });
-    expect(updateTaskArgsSchema.parse({ task_id: 'local', changes: { status: 'done' }, reasoning: 'Local audit' })).toEqual({ task_id: 'local', changes: { status: 'done' }, reasoning: 'Local audit' });
   });
 });
