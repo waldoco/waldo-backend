@@ -8,6 +8,7 @@ import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_HEALTH_CHART_REVISION } from './co
 import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CARD_PAUSE_REASON_REVISION } from './controls';
 import { APP_DEVICE_CONTRACT_REVISION } from './device-signals';
+import { APP_DEVICE_CALENDAR_CONTRACT_REVISION } from './device-context';
 import { APP_ONBOARDING_MEMORY_FILES_REVISION_V1 } from './onboarding';
 import { APP_SCREENS_CONTRACT_REVISION } from './screens';
 import { appContractHeaderV1Schema } from './core';
@@ -22,7 +23,7 @@ export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
   controls: APP_CONTROLS_CARD_PAUSE_REASON_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
-  device: APP_DEVICE_CONTRACT_REVISION,
+  device: APP_DEVICE_CONTRACT_REVISION, device_calendar: APP_DEVICE_CALENDAR_CONTRACT_REVISION,
   phone_context: PHONE_CONTEXT_REVISION_V2,
 };
 
@@ -66,6 +67,9 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     9: 'A thread carries the cards its background tasks wait on.',
     10: 'A free-window offer carries a free_window part.',
     11: 'A chart of the owner\'s own readings is a chart_series part, drawn from live points.',
+  },
+  device_calendar: {
+    2: 'A phone calendar event may carry who is invited and their answers, the organizer, the notes, the meeting link, the owner\'s answer and its repeat rule, kept only under consent copy 2; a snapshot may say how many events the phone could not send.',
   },
   phone_context: {
     2: 'A contact carries the owner\'s own label for the person, and a full book can be sent in pages that land together.',

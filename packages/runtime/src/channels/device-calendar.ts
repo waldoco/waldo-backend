@@ -1,7 +1,7 @@
 import {
-  DEVICE_CALENDAR_PURPOSES_V1, DEVICE_CONTEXT_CONSENT_VERSION_V1, DEVICE_PLACE_MAX_DEVICES_V1,
+  DEVICE_CALENDAR_DETAIL_FIELDS_V1, DEVICE_CALENDAR_DETAILS_CONSENT_VERSION_V1, DEVICE_CALENDAR_PURPOSES_V1, DEVICE_CONTEXT_CONSENT_VERSION_V1, DEVICE_PLACE_MAX_DEVICES_V1,
   deviceCalendarConsentGrantBatchV1Schema, deviceCalendarConsentWithdrawV1Schema, deviceCalendarSnapshotV1Schema,
-  type DeviceCalendarSnapshotV1, type DeviceCalendarStoredV1, type DeviceContextConsentV1,
+  type DeviceCalendarEventV1, type DeviceCalendarSnapshotV1, type DeviceCalendarStoredV1, type DeviceContextConsentV1,
 } from '../../../contracts/src/app/device-context';
 import { isTimeZone, localDayWindow } from '../health/scores/time';
 import { md5Hex } from './md5';
@@ -25,12 +25,18 @@ const PENDING_KEPT_MS = 2 * DAY_MS;
 export type DeviceCalendarError = 'invalid_request' | 'consent_required' | 'consent_withdrawn' | 'epoch_conflict' | 'idempotency_conflict';
 type Purpose = (typeof DEVICE_CALENDAR_PURPOSES_V1)[number];
 type Sql = Pick<SqlStorage, 'exec'>;
-type ConsentRow = { purpose: Purpose; epoch: number; granted_at: number | null; withdrawn_at: number | null };
+type ConsentRow = { purpose: Purpose; epoch: number; granted_at: number | null; withdrawn_at: number | null; version: number };
 type StoredEvent = { device_id: string; device_event_id: string; calendar_id: string; start_at: string; end_at: string; all_day: number;
-  title: string | null; location: string | null; availability: string; ical_uid: string | null };
+  title: string | null; location: string | null; availability: string; ical_uid: string | null; details: string | null };
+type EventDetails = Pick<DeviceCalendarEventV1, (typeof DEVICE_CALENDAR_DETAIL_FIELDS_V1)[number]>;
+// An event's details as one JSON text in field order, or null when it carries none: the stored form and what a change compares.
+const detailsOf = (event: Partial<EventDetails>): string | null => {
+  const kept = Object.fromEntries(DEVICE_CALENDAR_DETAIL_FIELDS_V1.flatMap(field => event[field] === undefined ? [] : [[field, event[field]]]));
+  return Object.keys(kept).length ? JSON.stringify(kept) : null;
+};
 // A phone event as a read gives it, with its phone's number (1 is the phone heard from most recently) and its calendar.
 export type PhoneEvent = Readonly<{ phone: number; calendar: string | null; account_type: string; start: string; end: string; all_day: boolean;
-  title?: string; location?: string; availability: string; ical_uid?: string }>;
+  title?: string; location?: string; availability: string; ical_uid?: string } & Partial<EventDetails>>;
 export type PhoneCalendarRead = Readonly<{ phones: readonly Readonly<{ phone: number; observed_at: number; times_only: boolean; complete: boolean }>[]; events: readonly PhoneEvent[] }>;
 
 const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString());
@@ -50,13 +56,17 @@ export const deviceCalendarBook = (sql: Sql, now: () => number, inbox?: Pick<Inb
   sql.exec(`CREATE TABLE IF NOT EXISTS device_calendar_events (device_id TEXT NOT NULL, device_event_id TEXT NOT NULL, calendar_id TEXT NOT NULL,
     start_at TEXT NOT NULL, end_at TEXT NOT NULL, all_day INTEGER NOT NULL CHECK (all_day IN (0, 1)), title TEXT, location TEXT, availability TEXT NOT NULL,
     ical_uid TEXT, seen_at INTEGER NOT NULL, PRIMARY KEY (device_id, device_event_id))`);
+  // Calendar copy 2: the copy each purpose was granted on, and each event's details, kept only under copy 2.
+  const columns = (table: string) => new Set(sql.exec<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`).toArray().map(row => row.name));
+  if (!columns('device_calendar_consent').has('version')) sql.exec('ALTER TABLE device_calendar_consent ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+  if (!columns('device_calendar_events').has('details')) sql.exec('ALTER TABLE device_calendar_events ADD COLUMN details TEXT');
   sql.exec('CREATE TABLE IF NOT EXISTS device_calendar_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, change TEXT NOT NULL)');
 
-  const consent = (purpose: Purpose): ConsentRow | null => sql.exec<ConsentRow>('SELECT purpose, epoch, granted_at, withdrawn_at FROM device_calendar_consent WHERE purpose = ?', purpose).toArray()[0] ?? null;
+  const consent = (purpose: Purpose): ConsentRow | null => sql.exec<ConsentRow>('SELECT purpose, epoch, granted_at, withdrawn_at, version FROM device_calendar_consent WHERE purpose = ?', purpose).toArray()[0] ?? null;
   const live = (purpose: Purpose) => { const row = consent(purpose); return row !== null && row.granted_at !== null && row.withdrawn_at === null; };
   const view = (purpose: Purpose): DeviceContextConsentV1 => {
     const row = consent(purpose);
-    return { signal: 'calendar', purpose, version: DEVICE_CONTEXT_CONSENT_VERSION_V1, status: row === null || row.granted_at === null ? 'not_granted' : row.withdrawn_at === null ? 'granted' : 'withdrawn',
+    return { signal: 'calendar', purpose, version: row?.granted_at != null ? row.version : DEVICE_CONTEXT_CONSENT_VERSION_V1, status: row === null || row.granted_at === null ? 'not_granted' : row.withdrawn_at === null ? 'granted' : 'withdrawn',
       epoch: row?.epoch ?? 0, granted_at: iso(row?.granted_at ?? null), withdrawn_at: iso(row?.withdrawn_at ?? null) };
   };
   // A withdrawal beats "not asked yet", as for place.
@@ -101,16 +111,18 @@ export const deviceCalendarBook = (sql: Sql, now: () => number, inbox?: Pick<Inb
     consents: (): readonly DeviceContextConsentV1[] => DEVICE_CALENDAR_PURPOSES_V1.map(view),
     // Each purpose at the epoch the app last read for it, storage first, all or none. A purpose already granted, sent at its
     // current epoch, is answered as it stands. Model use sits on top of storage.
-    grant(body: Readonly<{ request_id: string; purposes: readonly Readonly<{ purpose: Purpose; expected_epoch: number }>[] }>, digest: string): object | DeviceCalendarError {
+    // A grant names the copy it was shown on (1 when absent); one standing on copy 1 sent again on copy 2 moves to copy 2.
+    grant(body: Readonly<{ request_id: string; version?: number; purposes: readonly Readonly<{ purpose: Purpose; expected_epoch: number }>[] }>, digest: string): object | DeviceCalendarError {
       const replay = prior(body.request_id, 'consent_grant_batch', digest);
       if (replay !== null) return replay;
       const ordered = [...body.purposes].sort((a, b) => DEVICE_CALENDAR_PURPOSES_V1.indexOf(a.purpose) - DEVICE_CALENDAR_PURPOSES_V1.indexOf(b.purpose));
       if (ordered.some(item => (consent(item.purpose)?.epoch ?? 0) !== item.expected_epoch)) return 'epoch_conflict';
       if (ordered.some(item => item.purpose === 'model_processing') && !live('storage_compute') && !ordered.some(item => item.purpose === 'storage_compute')) return 'consent_required';
+      const version = body.version ?? DEVICE_CONTEXT_CONSENT_VERSION_V1;
       for (const { purpose } of ordered) if (!live(purpose)) {
-        sql.exec(`INSERT INTO device_calendar_consent (purpose, epoch, granted_at, withdrawn_at) VALUES (?, 1, ?, NULL)
-          ON CONFLICT (purpose) DO UPDATE SET epoch = epoch + 1, granted_at = excluded.granted_at, withdrawn_at = NULL`, purpose, now());
-      }
+        sql.exec(`INSERT INTO device_calendar_consent (purpose, epoch, granted_at, withdrawn_at, version) VALUES (?, 1, ?, NULL, ?)
+          ON CONFLICT (purpose) DO UPDATE SET epoch = epoch + 1, granted_at = excluded.granted_at, withdrawn_at = NULL, version = excluded.version`, purpose, now(), version);
+      } else sql.exec('UPDATE device_calendar_consent SET version = ? WHERE purpose = ? AND version < ?', version, purpose, version);
       const response = { consents: ordered.map(item => view(item.purpose)), replayed: false };
       keep(body.request_id, 'consent_grant_batch', digest, response);
       return response;
@@ -151,24 +163,30 @@ export const deviceCalendarBook = (sql: Sql, now: () => number, inbox?: Pick<Inb
       }
       const before = new Map(sql.exec<StoredEvent>('SELECT * FROM device_calendar_events WHERE device_id = ?', snapshot.device_id).toArray().map(row => [row.device_event_id, row]));
       const names = new Map(snapshot.calendars.map(calendar => [calendar.calendar_id, calendar]));
-      if (phone && inbox) for (const fact of phoneCalendarFacts(snapshot, before, at)) inbox.append(fact);
+      // Details are kept only under a grant on copy 2; under copy 1 they are stripped here and the event kept.
+      const detailed = consent('storage_compute')!.version >= DEVICE_CALENDAR_DETAILS_CONSENT_VERSION_V1 && consent('model_processing')!.version >= DEVICE_CALENDAR_DETAILS_CONSENT_VERSION_V1;
+      // A snapshot the phone dropped events from is as unknown as one cut at its cap.
+      const complete = snapshot.complete && !snapshot.dropped;
+      const sent: DeviceCalendarSnapshotV1 = { ...snapshot, complete, events: detailed ? snapshot.events
+        : snapshot.events.map(event => Object.fromEntries(Object.entries(event).filter(([field]) => !(DEVICE_CALENDAR_DETAIL_FIELDS_V1 as readonly string[]).includes(field))) as typeof event) };
+      if (phone && inbox) for (const fact of phoneCalendarFacts(sent, before, at)) inbox.append(fact);
       // A complete snapshot replaces the phone's events. One cut at its cap replaces only what it sent and what sat on a calendar
       // no longer shared: the rest is unknown, so it stays as last seen.
-      if (snapshot.complete) sql.exec('DELETE FROM device_calendar_events WHERE device_id = ?', snapshot.device_id);
+      if (complete) sql.exec('DELETE FROM device_calendar_events WHERE device_id = ?', snapshot.device_id);
       else for (const was of before.values()) if (!names.has(was.calendar_id) || snapshot.events.some(event => event.device_event_id === was.device_event_id)) {
         sql.exec('DELETE FROM device_calendar_events WHERE device_id = ? AND device_event_id = ?', snapshot.device_id, was.device_event_id);
       }
-      for (const event of snapshot.events) {
+      for (const event of sent.events) {
         if (instantOf(event.end, snapshot.timezone) < at - ENDED_KEPT_MS) continue;
-        sql.exec(`INSERT INTO device_calendar_events (device_id, device_event_id, calendar_id, start_at, end_at, all_day, title, location, availability, ical_uid, seen_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshot.device_id, event.device_event_id, event.calendar_id, event.start, event.end, event.all_day ? 1 : 0,
-          event.title ?? null, event.location ?? null, event.availability, event.ical_uid ?? null, at);
+        sql.exec(`INSERT INTO device_calendar_events (device_id, device_event_id, calendar_id, start_at, end_at, all_day, title, location, availability, ical_uid, details, seen_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, snapshot.device_id, event.device_event_id, event.calendar_id, event.start, event.end, event.all_day ? 1 : 0,
+          event.title ?? null, event.location ?? null, event.availability, event.ical_uid ?? null, detailsOf(event), at);
       }
       sql.exec(`INSERT INTO device_calendar_phones (device_id, platform, timezone, times_only, complete, window_from, window_to, observed_at, received_at, calendars)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET platform = excluded.platform, timezone = excluded.timezone, times_only = excluded.times_only,
           complete = excluded.complete, window_from = excluded.window_from, window_to = excluded.window_to, observed_at = excluded.observed_at, received_at = excluded.received_at,
           calendars = excluded.calendars`,
-        snapshot.device_id, snapshot.platform, snapshot.timezone, snapshot.times_only ? 1 : 0, snapshot.complete ? 1 : 0, from, to, observed, at, JSON.stringify(snapshot.calendars));
+        snapshot.device_id, snapshot.platform, snapshot.timezone, snapshot.times_only ? 1 : 0, complete ? 1 : 0, from, to, observed, at, JSON.stringify(snapshot.calendars));
       return answer('accepted');
     },
     stored(): DeviceCalendarStoredV1 {
@@ -190,7 +208,7 @@ export const deviceCalendarBook = (sql: Sql, now: () => number, inbox?: Pick<Inb
           .filter(row => instantOf(row.start_at, phone.timezone) < to && instantOf(row.end_at, phone.timezone) > from)
           .map((row): PhoneEvent => ({ phone: index + 1, calendar: calendars.get(row.calendar_id)?.name ?? null, account_type: calendars.get(row.calendar_id)?.account_type ?? 'other',
             start: row.start_at, end: row.end_at, all_day: row.all_day === 1, ...(row.title ? { title: row.title } : {}), ...(row.location ? { location: row.location } : {}),
-            availability: row.availability, ...(row.ical_uid ? { ical_uid: row.ical_uid } : {}) }));
+            availability: row.availability, ...(row.ical_uid ? { ical_uid: row.ical_uid } : {}), ...(row.details ? JSON.parse(row.details) as EventDetails : {}) }));
       }).sort((a, b) => Date.parse(a.start.length === 10 ? `${a.start}T00:00:00Z` : a.start) - Date.parse(b.start.length === 10 ? `${b.start}T00:00:00Z` : b.start));
       return { phones: phones.map((phone, index) => ({ phone: index + 1, observed_at: phone.observed_at, times_only: phone.times_only === 1, complete: phone.complete === 1 })), events };
     },
@@ -206,14 +224,15 @@ export type DeviceCalendarBook = ReturnType<typeof deviceCalendarBook>;
 // event's stable ref (never the OS id). Keyed on the event's version, so a replayed or repeated snapshot writes nothing new.
 // The first snapshot from a phone is its baseline and writes none, as is the removal of a calendar the owner stopped sharing.
 export const PHONE_ACCOUNT = 'phone';
-type PhoneEventShape = Readonly<{ calendar_id: string; start: string; end: string; all_day: boolean; title?: string | null; location?: string | null; availability: string }>;
+type PhoneEventShape = Readonly<{ calendar_id: string; start: string; end: string; all_day: boolean; title?: string | null; location?: string | null; availability: string; details?: string | null }>;
 export const phoneCalendarFacts = (snapshot: DeviceCalendarSnapshotV1, before: ReadonlyMap<string, StoredEvent>, at: number): readonly InboxFactInput[] => {
   const from = Date.parse(snapshot.window.from), to = Date.parse(snapshot.window.to);
   const time = (value: string) => instantOf(value, snapshot.timezone);
   const names = new Set(snapshot.calendars.map(calendar => calendar.calendar_id));
   const fact = (eventId: string, event: PhoneEventShape, change: 'created' | 'updated' | 'moved' | 'cancelled', was?: StoredEvent): InboxFactInput => {
     const ref = phoneEventRef(snapshot.device_id, eventId);
-    const version = md5Hex(JSON.stringify([change, event.start, event.end, event.all_day, event.title ?? null, event.location ?? null, event.availability])).slice(0, 16);
+    // The details change the version (a hash) and never the body: a fact names no attendee, note or link.
+    const version = md5Hex(JSON.stringify([change, event.start, event.end, event.all_day, event.title ?? null, event.location ?? null, event.availability, ...(event.details ? [event.details] : [])])).slice(0, 16);
     const starts = time(event.start);
     return {
       dedupe_key: inboxDedupeKey.calendar(PHONE_ACCOUNT, event.calendar_id, ref, version),
@@ -228,13 +247,14 @@ export const phoneCalendarFacts = (snapshot: DeviceCalendarSnapshotV1, before: R
     seen.add(event.device_event_id);
     if (time(event.end) <= at) continue;
     const was = before.get(event.device_event_id);
-    if (!was) { facts.push(fact(event.device_event_id, event, 'created')); continue; }
+    const shaped = { ...event, details: detailsOf(event) };
+    if (!was) { facts.push(fact(event.device_event_id, shaped, 'created')); continue; }
     const moved = time(was.start_at) !== time(event.start) || time(was.end_at) !== time(event.end) || (was.all_day === 1) !== event.all_day;
     // A phone sharing times only sends no title or location: a text missing on either side is the sharing mode, not a change.
     const differs = (now: string | null, then: string | null) => now !== null && then !== null && now !== then;
-    const other = differs(event.title ?? null, was.title) || differs(event.location ?? null, was.location) || event.availability !== was.availability;
-    if (moved) facts.push(fact(event.device_event_id, event, 'moved', was));
-    else if (other) facts.push(fact(event.device_event_id, event, 'updated'));
+    const other = differs(event.title ?? null, was.title) || differs(event.location ?? null, was.location) || differs(shaped.details, was.details) || event.availability !== was.availability;
+    if (moved) facts.push(fact(event.device_event_id, shaped, 'moved', was));
+    else if (other) facts.push(fact(event.device_event_id, shaped, 'updated'));
   }
   if (snapshot.complete) for (const was of before.values()) {
     if (seen.has(was.device_event_id) || !names.has(was.calendar_id) || time(was.end_at) <= at || time(was.start_at) >= to || time(was.end_at) <= from) continue;

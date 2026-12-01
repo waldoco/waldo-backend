@@ -123,6 +123,7 @@ Everything in this section must exist before the cutover.
 - [x] C10. Cost per owner tracked (d24); the admin spend view shows each owner against the $15 target and $50 ceiling.
 - [x] C11. A pause the owner can reach: GET/POST `/app/v1/pause`, capped at one week (HEY-390).
 - [~] C12. The undo-send hold (1 December ruling): every approved send waits `UNDO_SEND_HOLD_MS` (0 in both until the app reads approvals 10, then 10 s in staging), and undo stops it from the app (approvals revision 10, `sending` with `undo_until`), the chat Undo button, or `raise_approval` undo in the owner's words. Goes to [x] once the app reads revision 10, staging is set to 10000, and the owner-turn time is measured against it.
+- [~] C14. Phone calendar details (HEY-473): device_calendar revision 2 carries invitees and their answers, organizer, notes, meeting link, the owner's answer and repeat rule, kept only under calendar consent copy 2 (stripped under copy 1), read by query_phone_calendar, never in a fact; a snapshot counts the events the phone dropped, and none of them reads as cancelled. Open: the app sends them under copy 2.
 
 ### 1.5 Health and Form (B)
 
