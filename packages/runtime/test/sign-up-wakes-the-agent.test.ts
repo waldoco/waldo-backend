@@ -24,7 +24,8 @@ vi.mock('../src/channels/telegram-turn', async load => {
     model.requests.push(sent);
     const reply = (text: string, call?: Call) => ({ ok: true as const, data: { model: request.request.model, text, ...(call ? { tool_calls: [{ call_id: `c${model.script.length}`, ...call }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } });
     if (request.request.response_format) return reply('{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}');
-    const next = sent.includes('This run:') && model.script[0] && request.request.tools?.some(tool => tool.name === model.script[0]!.name) ? model.script.shift() : undefined;
+    // A tool find_tools named is called by name, as the loop does; otherwise the script advances only on a tool the run offers.
+    const next = sent.includes('This run:') && model.script[0] && request.request.tools?.some(tool => tool.name === model.script[0]!.name || tool.name === 'find_tools') ? model.script.shift() : undefined;
     return next ? reply('', next) : reply('Done.');
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
@@ -55,7 +56,7 @@ const freshAccount = (work: (o: { state: DurableObjectState; owner: InstanceType
   return runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     ensureSchema(state.storage);
     state.storage.kv.put('do_name', name);
-    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_OWNER_TIMEZONE: 'UTC' });
+    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_OWNER_TIMEZONE: 'UTC', WALDO_TOOL_LOADER: 'harness' });
     const start = (id: string) => owner.fetch(new Request('https://telegram-owner/app/v1/onboarding/actions', {
       method: 'POST', headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' },
       body: JSON.stringify({ request_id: id, action: 'start' }),
@@ -69,8 +70,7 @@ const runDue = async (state: DurableObjectState, owner: InstanceType<typeof Owne
 describe('creating a login starts the main agent', () => {
   it('the first onboarding call arms one loop run, a repeat arms none, and the run carries the goal, reads and writes', async () => {
     await freshAccount(async ({ state, owner, start, runs }) => {
-      // Calendar and health connected, as they are once the owner links them; the reads themselves fail on this fixture. A loop run
-      // is not offered mail search yet (reported to the loop lane), so mail is not scripted here.
+      // Mail, calendar and health connected, as they are once the owner links them; the reads themselves fail on this fixture.
       setHealthModelUse(state.storage.kv, true);
       await state.storage.put('origin', 'https://fixture.invalid');
       await state.storage.put('google:accounts', [{ id: 'local:owner@example.test', email: 'owner@example.test', refresh_token: 'synthetic-offline-only',
@@ -80,7 +80,7 @@ describe('creating a login starts the main agent', () => {
       const book = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
       expect(book.get(FIRST_RUN_ID)).toMatchObject({ status: 'armed' });
       model.script = [
-        call('get_health', {}), call('query_calendar', {}),
+        call('find_tools', { names: ['search_communication'] }), call('search_communication', { query: 'newer_than:30d' }), call('get_health', {}), call('query_calendar', {}),
         call('remember', { kind: 'routine', text: 'Signs up late in the evening', evidence_quote: 'created the account at night' }),
         call('rewrite_notes', { text: `${KNOW_THE_OWNER}\n\nFirst pass: nothing connected yet; ask about mail and health.`, revision: 1 }),
         call('end_run', { outcome: 'silent', reason: 'first read done, nothing to say yet' }),
@@ -90,7 +90,7 @@ describe('creating a login starts the main agent', () => {
       const read = model.requests.filter(request => request.includes('This run:'));
       expect(read[0]).toContain('know the owner');
       expect(model.script).toEqual([]);
-      for (const tool of ['get_health', 'query_calendar']) expect(read.some(request => request.includes(`"name":"${tool}","arguments"`) && request.includes('"tool_turns"'))).toBe(true);
+      for (const tool of ['search_communication', 'get_health', 'query_calendar']) expect(read.some(request => request.includes(`"name":"${tool}","arguments"`) && request.includes('"tool_turns"'))).toBe(true);
       expect(claimStore(state.storage.sql).claims().some(claim => claim.text === 'Signs up late in the evening')).toBe(true);
       expect(book.get(FIRST_RUN_ID)?.status).not.toBe('armed');
 
