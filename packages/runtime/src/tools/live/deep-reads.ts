@@ -8,6 +8,8 @@ import type { InboxPort } from '../../inbox/store';
 import { deviceDay, personView, whatsNewSince } from '../../inbox/views';
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { OwnerClock } from './get-context';
+import { formCurveOf } from '../../health/form-curve';
+import { localDayWindow } from '../../health/scores/time';
 import { readHealthBaselines, type HealthReadBook } from './health';
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
@@ -58,11 +60,21 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
   };
   const query: ToolHandler<QueryHealthArgs, unknown, ToolDispatcherContext> = {
     name: 'query_health',
-    description: "Aggregates over the owner's health history (never readings). view aggregate: one metric by day (up to 400 days per call), week, day of week or hour (whole history), with stats, trend and a lagged comparison. view daily: per-day, per-source rows, up to 8 signals and 400 days. sleep_midpoint is by day only. Turn-only: never stored.",
+    description: "The owner's health history as aggregates, and their Form across a day. aggregate: one metric by day (up to 400 days), week, day of week or hour, with stats, trend and a lagged comparison. daily: per-day, per-source rows, up to 8 signals and 400 days. form: one day's Form curve, measured so far and, for today, projected. sleep_midpoint is by day only. Turn-only: never stored.",
     schema: queryHealthArgsSchema, trigger_allowlist: allowlist('query_health'), autonomy_gated: false, turn_only_output: true,
     async handle(args) {
       const consent = await health.consent();
       if (consent.kind !== 'granted') return { ok: true, data: { state: 'unavailable', reason: consent.kind }, source_taint: null };
+      if (args.view === 'form') {
+        const today = localDay(clock.now(), clock.timezone);
+        if (args.from > today) return { ok: false, code: 'invalid_args', error: `day must not be after today (${today}) in the owner's time zone` };
+        if (!health.scores) return { ok: true, data: { state: 'unavailable', reason: 'unsupported' }, source_taint: null };
+        const row = await health.scores(args.from).catch(() => undefined);
+        if (row === undefined) return { ok: false, code: 'transient', error: 'read_failed' };
+        // Read as the app reads it, so the model and the owner's calendar day see one curve; nothing is kept.
+        const end = localDayWindow(args.from, clock.timezone).end;
+        return { ok: true, data: { day: args.from, ...formCurveOf(row, args.from, clock.now().getTime(), end, true) }, source_taint: null };
+      }
       const read = args.view === 'aggregate' ? health.aggregate : health.daily;
       if (!read) return { ok: true, data: { state: 'unavailable', reason: 'unsupported' }, source_taint: null };
       if (args.view === 'daily') {

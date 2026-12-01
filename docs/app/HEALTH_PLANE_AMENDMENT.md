@@ -94,6 +94,18 @@ Status: written for the owner's review, not in force. Migration `20261201040000_
 - **First run.** With both grants live, the first run's health step counts as connected, as for a cloud source. Owner to confirm this is wanted for an owner with no wearable.
 - **Withdrawal.** Withdrawing its storage grant withdraws both purposes and deletes the owner's derived rows, as for any source. It does not yet delete the taps, or the meals and workouts, in `waldo.health_logs`; that is open and goes with the retention work in HEY-299. Account deletion removes them.
 
+## Addendum: the model sees the Form curve and every health item (owner ruling of 1 December 2026)
+The owner, 1 December 2026, verbatim: "leave the privacy review. Just start it… whatever the data, everything Waldo should be able to see it, the model should be able to see it, as simple as that." Asked to confirm the ruling as written here, the owner replied the same day: "yes, everything as I said".
+- **What it supersedes.** It supersedes ADR-0081 §4 ("Not shown: the model context", brain line 453) and §5 condition (c) of the 1 December review (calendar day only), for the Form curve and for every health item the model reads added under this ruling. FORM_SPEC C15 is resolved by it.
+- **What the model reads.** `query_health` view `form` returns one day's Form curve, live from the health plane (`health_scores_read`): the measured points that have passed and, for today only, the projected points, each labelled `measured` or `projected`. A day that is over shows no projection. Numbers are returned, under ruling 2 above.
+- **Consent.** Model-use consent is checked on every read. Once it is withdrawn, the next read returns `unavailable` with reason `consent_withdrawn` and no points (`test/deep-reads-tools.test.ts`).
+- **Where it goes.**
+  - The result is turn-only: it reaches the model in the run that read it and is never written to memory or a ledger.
+  - The owner's own channels (replies, the Brief, the owner's cards) are the model's call.
+  - Third-party sends and drafts stay blocked unless the owner asks to share a specific item (What stays blocked, above).
+  - Traces follow the ruling of 10 October: staging Langfuse captures text for testers who opted in, production captures none.
+  - Logs, audit records, R2 and metric labels never carry it.
+
 ## Addendum: health in the conversation the model reads and the stores that keep it (owner ruling of 1 December 2026)
 The owner's words, 1 December 2026: "we shoud have nothing to hide form model", and "whatever the data, everything Waldo should be able to see it", confirmed with "yes, everything as I said". On the same day the orchestrator ruled that this covers stored conversation text as well as what the model sees.
 Status: the offloaded result keeps readings with the context PR (#2306). The model path, the compaction summary, carried tool rounds, the approved-call result and their forget coverage follow with the context wiring PR.
