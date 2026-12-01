@@ -50,7 +50,7 @@ export const sendApproved = async (step: SendStep): Promise<ApprovalDecision | R
   if (entry.kind === 'email_send') {
     const ep = JSON.parse(entry.payload_json) as EmailSendProposal;
     if (action === 'u') {
-      out = { toast: "Can't be undone", message: 'A sent email cannot be undone. Nothing was reversed.' };
+      out = { toast: 'Already sent', message: "That email already went out, and a sent email can't be recalled. Nothing was reversed." };
     } else {
       const client = await deps.google({id:`approval:${id}:apply`},'mail',ep.account);
       if (client === null || (ep.account && client.account?.email?.toLowerCase() !== ep.account.toLowerCase())) {
@@ -166,7 +166,7 @@ export const sendApproved = async (step: SendStep): Promise<ApprovalDecision | R
   } else if (entry.kind === 'message_send') {
     const mp = JSON.parse(entry.payload_json) as MessageSendProposal;
     if (action === 'u') {
-      out = { toast: "Can't be undone", message: 'A sent message cannot be undone. Nothing was reversed.' };
+      out = { toast: 'Already sent', message: "That message already went out, and a sent message can't be recalled. Nothing was reversed." };
     } else if (!deps.sendMessage) {
       out = { toast: 'Messaging is not set up', message: 'I could not send that because messaging is not set up on this Waldo yet.' };
     } else if (deps.canSendMessage?.(mp.channel) === false) {
@@ -206,7 +206,7 @@ export const sendApproved = async (step: SendStep): Promise<ApprovalDecision | R
     // An earlier approval of this card may have sent it, so nothing found now turns it into "not sent".
     const unknownStill: ApprovalDecision = { toast: 'Outcome unknown', message: "The send outcome is unknown, and the mail service can't be asked afterwards. Check with the recipients before sending it again; nothing was sent again." };
     if (action === 'u') {
-      out = { toast: "Can't be undone", message: 'A sent email cannot be undone. Nothing was reversed.' };
+      out = { toast: 'Already sent', message: "That email already went out, and a sent email can't be recalled. Nothing was reversed." };
     } else if (!deps.agentMail) {
       out = recovering ? unknownStill : { toast: 'Not set up', message: 'Sending as Waldo is not set up on this Waldo yet, so nothing was sent.' };
     } else if (holder) {
