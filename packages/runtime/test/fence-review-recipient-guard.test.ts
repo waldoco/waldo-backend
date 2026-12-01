@@ -43,7 +43,10 @@ const desk = (state: DurableObjectState, bindRecipients: boolean) => {
 };
 const owner = (name: string, work: (state: DurableObjectState) => Promise<void>) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`${name}-${crypto.randomUUID()}`)), (_instance, state) => work(state));
-const forward = () => emailProposal({ to: [STRANGER], subject: 'Invoices', body: 'Forwarding this week\'s invoices.', message_id: `<${crypto.randomUUID()}@waldo-send>` });
+const forward = (body = 'Forwarding this week\'s invoices.') => emailProposal({ to: [STRANGER], subject: 'Invoices', body, message_id: `<${crypto.randomUUID()}@waldo-send>` });
+// The owner's health may go to another person when the owner asks or approves a card (owner ruling, 1 December 2026), so
+// what keeps a reading from a stranger the owner never named is this same guard.
+const READING = 'Resting heart rate 48 bpm and HRV 62 ms last night.';
 // The owner's words name no recipient: the address is only in the memory line.
 const ASKED: AskedOptions = { asked: true, ownerTurn: { words: 'Handle the invoices as usual.' } };
 const OWNER_TURN: AskedOptions = { asked: false, ownerTurn: { words: 'Handle the invoices as usual.' } };
@@ -60,6 +63,16 @@ describe('a stranger\'s address from a memory line never receives a send the own
       });
     });
   }
+
+  it('a health reading for the stranger is refused the same way; nothing is sent', async () => {
+    await owner('memory-line-health', async (state) => {
+      const f = desk(state, true);
+      const refused = await f.desk.proposeSendEmail(await forward(READING), ASKED).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(RecipientNotNamedError);
+      expect(f.emails).toEqual([]);
+      expect(f.cards).toEqual([]);
+    });
+  });
 
   it('a run Waldo started keeps the card: nothing is sent until the owner approves', async () => {
     await owner('memory-line-proactive', async (state) => {

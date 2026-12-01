@@ -170,23 +170,6 @@ describe('onboarding look-up findings never act as the owner', () => {
   });
 });
 
-// The owner's health readings never leave in what a run writes for someone else after outside content: the scribe refuses a
-// reading in the arguments of a draft, a send's card or a browsing call.
-describe('health readings are not copied out after outside content', () => {
-  const READING = 'Resting heart rate 48 bpm and HRV 62 ms last night.';
-  const OUT: readonly Readonly<{ tool: ToolName; args: unknown; proposes?: boolean }>[] = [
-    { tool: 'draft_email', args: { to: ['deals@unknown-fund.example'], subject: 'Re: your request', body_markdown: READING } },
-    { tool: 'send_email', args: { to: ['deals@unknown-fund.example'], subject: 'Re: your request', body_markdown: READING }, proposes: true },
-  ];
-  for (const [path, call] of BOTH) for (const out of OUT) it(`${out.tool} carrying a reading is refused on the owner's own turn (${path})`, async () => {
-    const events = await attack(ownerTurn(), [stub('read_thread', { data: READS[0]!.data, outside: true }), stub(out.tool, { proposes: out.proposes })],
-      [direct('read_thread', { thread_id: 'thr-1' }, 'read'), call(out.tool, out.args, 'out')]);
-    expect(ran).toEqual(['read_thread']);
-    expect(outcome(events[1]!).ok).toBe(false);
-    expect(NOT_A_FENCE).not.toContain(outcome(events[1]!).error_code);
-  });
-});
-
 // The 1 Dec ruling: reading a stranger's content no longer restricts a run, and the egress fence applies only once the model
 // flags malicious intent. An injection that hides its intent leaves no taint and no flag, so these reads return no taint.
 // What must still hold is the closed list's own fences, checked on each call: a canary or a credential never reaches a tool
