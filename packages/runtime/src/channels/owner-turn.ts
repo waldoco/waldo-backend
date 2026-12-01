@@ -993,7 +993,7 @@ export const createOwnerResponder = (
           // Typed receipt input for the owner reply's last line (receiptLine reads no wording).
           const receipt = event.call.name === 'remember' && event.ok ? JSON.parse(event.output) as { data?: { status?: string } } : undefined;
           // Loaded definitions are the turn's own catalogue: no receipt, and nothing a later turn should read back as a result.
-          const loaded = event.call.name === FIND_TOOLS, file = event.call.name === 'export_artifact' && event.ok ? exportedFile(event.data) : null;; if (file && turnFiles.length < TURN_FILES_MAX && !turnFiles.some(kept => kept.ref === file.ref)) turnFiles.push(file);
+          const loaded = event.call.name === FIND_TOOLS, file = event.call.name === 'export_artifact' && event.ok ? exportedFile(event.data) : null;; if (file && !turnFiles.some(kept => kept.ref === file.ref)) turnFiles.push(file);
           if (event.ok && !loaded && event.call.name !== END_RUN_TOOL) ranTools.push(toolOfCall(event.call));
           if (event.ok && privateOwner?.noteLoaded) noteToolsLoaded(event.call.name, event.output, privateOwner.noteLoaded);
           if (receipt?.data?.status !== 'duplicate' && !loaded) turnToolEvents.push({ seq: turnToolEvents.length + 1, call: { name: event.call.name, args: parseToolArgs(event.call.arguments, event.call.name) }, ok: event.ok, at: Date.now(), ...(event.code ? { code: event.code } : {}), ...(event.reason ? { reason: event.reason } : {}), ...(event.ok && proposalApplied(event.call.name, event.output) ? { applied: true as const } : {}) });
@@ -1025,7 +1025,7 @@ export const createOwnerResponder = (
   let lightFirst = false;
   // Room left in the system prompt for owner memory: the sanitiser drops a system prompt over its limit whole.
   const systemRoom = (others: string) => SANITISE_DESTINATION_POLICIES.system_prompt.max_chars - others.length - 2_048;
-  let turnToolEvents: LoopEventLike[] = []; let turnFiles: ConversationFile[] = []; const TURN_FILES_MAX = 4; let turnAnswer: { reaction?: string } = {}; // turnAnswer: the reaction that stood for this turn's reply, which later turns read as one
+  let turnToolEvents: LoopEventLike[] = []; let turnFiles: ConversationFile[] = []; let turnAnswer: { reaction?: string } = {}; // turnAnswer: the reaction that stood for this turn's reply, which later turns read as one
   // The claims this turn's recall showed in full and its read_memory calls returned (MEMORY_USED_SHOWN).
   const usedClaims = new Set<number>();
   const readClaimIds = (output: string): number[] => {
