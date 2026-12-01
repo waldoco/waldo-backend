@@ -192,9 +192,9 @@ describe('the brain tool surface', () => {
   // definitions: health tools among them. The scribe reads each tool turn whole, so it must pass them unchanged.
 });
 
-// Staging loads tools through the harness (find_tools/use_tool), the same on any provider; production keeps the full menu.
-it('staging loads tools through the harness and production does not', () => {
+// Both environments load tools through the harness (find_tools/use_tool), the same on any provider.
+it('staging and production load tools through the harness', () => {
   const parsed = flatConfig(parseJsonc(config)) as { vars: Record<string, string>; env: { staging: { vars: Record<string, string> } } };
   expect(parsed.env.staging.vars.WALDO_TOOL_LOADER).toBe('harness');
-  expect(parsed.vars.WALDO_TOOL_LOADER).toBe('off');
+  expect(parsed.vars.WALDO_TOOL_LOADER).toBe('harness');
 });
