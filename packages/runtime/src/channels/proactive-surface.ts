@@ -211,7 +211,7 @@ export const answersOwnerIn = (subject: string) => (record: FinalRecord): boolea
 export const ANSWERS_WHERE_ASKED: ReadonlySet<string> = new Set(['whatsapp']);
 
 // A message of Waldo's own, nothing of it sent yet, still addressed to a chat surface that no longer takes this owner's
-// proactive work (an old WhatsApp number, or Telegram once PROACTIVE_OVER_TELEGRAM decides): a scheduled one and, with
+// proactive work (an old WhatsApp number, or Telegram once surface routing takes it): a scheduled one and, with
 // `notices`, a notice a turn queued there.
 export const waldoFirstWaitingFor = (subjects: ReadonlySet<string>, notices = false) => (record: FinalRecord): boolean =>
   !!((notices && record.notice) || loopRecord(record) || record.reminder || record.heartbeat || record.mailFollowup || record.update || record.calendarPrep || record.scheduleNotice || record.dayCard || record.standingOrder || record.announcement)

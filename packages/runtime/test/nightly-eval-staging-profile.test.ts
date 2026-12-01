@@ -48,13 +48,10 @@ describe('the staging profile', () => {
     const profile = stagingProfile(STAGING);
     expect(profile).toMatchObject({ label: 'staging', model: OWNER_MODELS[modelProviderSetting(STAGING.WALDO_MODEL_PROVIDER)].chat, toolLoader: 'harness', forgetBarrier: 'items', semantic: true });
     expect(profile.compaction).toMatchObject({ enabled: true, steppedWindow: true });
-    expect(profile.toolSearch).toBeUndefined();
   });
 
   it('follows the owner object\'s precedence and defaults when the variables change', () => {
-    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'off', WALDO_TOOL_SEARCH: 'on' })).toMatchObject({ toolSearch: true });
-    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'harness', WALDO_TOOL_SEARCH: 'on' }).toolSearch).toBeUndefined();
-    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'off', WALDO_TOOL_SEARCH: 'off' }).toolLoader).toBeUndefined();
+    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'off' }).toolLoader).toBeUndefined();
     expect(stagingProfile({ ...STAGING, WALDO_FORGET_BARRIER: 'off' }).forgetBarrier).toBe('reads');
     expect(stagingProfile({ ...STAGING, WALDO_COMPACTION: 'off' }).compaction.enabled).toBe(false);
     // The history budget and the stepped target are the deploy's own, read as the Worker reads them.

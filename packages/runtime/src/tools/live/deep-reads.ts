@@ -54,13 +54,13 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
   };
   const baselines: ToolHandler<GetHealthBaselinesArgs, unknown, ToolDispatcherContext> = {
     name: 'get_health_baselines',
-    description: "The owner's own usual range for up to eight health signals, from their recent days, to judge whether today is unusual for them. Signals read out of another record (sleep stages) have no baseline. The numbers stay in this turn and are never stored or logged.",
+    description: "The owner's own usual range for up to eight health signals, from their recent days, to judge whether today is unusual for them. Signals read out of another record (sleep stages) have no baseline. The numbers are never logged.",
     schema: getHealthBaselinesArgsSchema, trigger_allowlist: allowlist('get_health_baselines'), autonomy_gated: false, turn_only_output: true,
     async handle(args) { return { ok: true, data: await readHealthBaselines(health, clock, args.signals), source_taint: null }; },
   };
   const query: ToolHandler<QueryHealthArgs, unknown, ToolDispatcherContext> = {
     name: 'query_health',
-    description: "The owner's health history as aggregates, and their Form across a day. aggregate: one metric by day (up to 400 days), week, day of week or hour, with stats, trend and a lagged comparison. daily: per-day, per-source rows, up to 8 signals and 400 days. form: one day's Form curve, measured so far and, for today, projected. sleep_midpoint is by day only. Turn-only: never stored.",
+    description: "The owner's health history as aggregates, and their Form across a day. aggregate: one metric by day (up to 400 days), week, day of week or hour, with stats, trend and a lagged comparison. daily: per-day, per-source rows, up to 8 signals and 400 days. form: one day's Form curve, measured so far and, for today, projected. sleep_midpoint is by day only.",
     schema: queryHealthArgsSchema, trigger_allowlist: allowlist('query_health'), autonomy_gated: false, turn_only_output: true,
     async handle(args) {
       const consent = await health.consent();
