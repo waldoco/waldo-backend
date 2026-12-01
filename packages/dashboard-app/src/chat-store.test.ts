@@ -290,16 +290,16 @@ describe('a chat attachment from the console', () => {
     expect(store.get().attached.get('app-1')).toEqual({ name: 'lease.pdf', bytes: 5, kind: 'file', preview: null, caption: '' });
   });
 
-  it('takes a caption up to the caption cap only, and a photo with a preview', async () => {
+  it('takes words beside a file up to the message bound only, and a photo with a preview', async () => {
     const up = uploads();
     const { store, state } = harness(up.over);
     store.open(); await settle();
     store.attach([file('shot.png', 'image/png')]);
     expect(store.get().attachment).toMatchObject({ kind: 'photo', preview: 'blob:shot.png' });
     up.calls[0]!.answer({ upload_id: UP, bytes: 5 }); await settle();
-    expect(store.send('x'.repeat(1025))).toBe(false);
-    expect(store.send(` ${'x'.repeat(1024)} `)).toBe(true); await settle();
-    expect(state.sends[0]).toEqual(['console-client-1', 'x'.repeat(1024), UP]);
+    expect(store.send('x'.repeat(65_537))).toBe(false);
+    expect(store.send(` ${'x'.repeat(5_000)} `)).toBe(true); await settle();
+    expect(state.sends[0]).toEqual(['console-client-1', 'x'.repeat(5_000), UP]);
   });
 
   it('refuses an empty or oversized file before sending any of it', async () => {
