@@ -190,6 +190,9 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // place of the owner's day for unasked messages: at night only what the model judged urgent goes. Off unless "1".
   // ONE_LOOP: the one agent loop (tasks/one-loop.ts) runs the owner's timed runs; absent or anything but "1", the old paths run.
   ONE_LOOP?: string;
+  // MEMORY_FILES: runs see Waldo's memory files (memory/memory-files-context) in place of the pinned profile and facts blocks
+  // and Waldo's notes page, and the brain gets memory_files; absent or anything but "1", as before. A migration switch.
+  MEMORY_FILES?: string;
   // "1" with DEVICE_PLACE "1" and the four WeatherKit secrets set offers get_weather: today's and tomorrow's weather where the
   // owner's phones last were, from WeatherKit asked with the cell's centre only. Off unless "1".
   DEVICE_WEATHER?: string;
