@@ -396,16 +396,6 @@ export const readingBeyondOwner = (text: string, owner: string | undefined): boo
   return numericHealthReadings(text).some((reading) => (reading.match(NUMBER) ?? []).some((number) => !said.has(number)));
 };
 
-// fence: health readings kept out of long-term memory. Text with every reading the owner's words do not vouch for withheld
-// as `marker`, the owner's own readings kept; null when the floor still finds one after that, so the caller keeps nothing.
-export const withoutReadingsBeyondOwner = (text: string, owner: string | undefined, marker: string): string | null => {
-  if (!readingBeyondOwner(text, owner)) return text;
-  const said = new Set(owner === undefined ? [] : asciiDigits(owner).match(NUMBER) ?? []);
-  const vouched = (reading: string) => (reading.match(NUMBER) ?? []).every((number) => said.has(number));
-  const kept = redactNumericHealth(text, marker, vouched, true);
-  return readingBeyondOwner(kept, owner) ? null : kept;
-};
-
 // The readings in the owner's words, as text: what vouches for a summary, which quotes no evidence of its own.
 export const ownerReadings = (owner: string | undefined): string | undefined => owner === undefined ? undefined : numericHealthReadings(owner).join('\n');
 
@@ -414,22 +404,19 @@ export const ownerReadings = (owner: string | undefined): string | undefined => 
 const ENDS_IN_HOURS = new RegExp(String.raw`\d\s*h(?:rs?|ours?)?$`, 'i');
 const STARTS_IN_MINUTES = new RegExp(String.raw`^${STAGE_MINUTES}`, 'i');
 const HOURS_BEFORE = new RegExp(String.raw`${STAGE_HOURS}$`, 'i');
-// Text with a reading is returned in ASCII digits; text with none is returned as it was. `keep`, when given, leaves a reading
-// it returns true for in place; `scores` also replaces the score readings the floor matches.
-export const redactNumericHealth = (written: string, marker: string, keep?: (reading: string) => boolean, scores = false): string => {
+// Text with a reading is returned in ASCII digits; text with none is returned as it was.
+export const redactNumericHealth = (written: string, marker: string): string => {
   const text = asciiDigits(written);
   const spans: Array<[number, number]> = [];
   const minutesAfter = new RegExp(String.raw`\s*${STAGE_MINUTES}`, 'iy');
   const tail = (end: number): number => { minutesAfter.lastIndex = end; return minutesAfter.exec(text)?.[0].length ?? 0; };
   const head = (start: number): number => HOURS_BEFORE.exec(text.slice(Math.max(0, start - 16), start))?.[0].length ?? 0;
   const span = ({ index, text: matched }: Found) => {
-    if (keep?.(matched)) return;
     const end = index + matched.length;
     spans.push([index - (STARTS_IN_MINUTES.test(matched) ? head(index) : 0), end + (ENDS_IN_HOURS.test(matched) ? tail(end) : 0)]);
   };
   proseReadings(text).forEach(span);
   for (const pattern of RAW_SENSOR_PATTERNS) found(pattern, text).filter((field) => SERIALIZED_FIELD.test(field.text)).forEach(span);
-  if (scores) for (const pattern of SCORE_READINGS) found(pattern, text).forEach(span);
   if (spans.length === 0) return written;
   spans.sort((a, b) => a[0] - b[0]);
   let out = '', at = 0;
@@ -1743,11 +1730,10 @@ function applyDestinationPolicy(
   };
 }
 
-// Offload store guard (release blocker, populated-reads slice): raw external tool output is
-// never stored. Storage is not a sanitise destination, so the destination size/structure caps
-// do not apply - but every content check does. Only guarded (redacted) text reaches the store,
-// so a read-back slice can never expose unguarded content, including a secret that would span
-// read chunks.
+// Offload store guard: what the store keeps is what a read-back returns to the model, so it gets the model's rules. A real
+// credential or canary loses its span in place (a match only a decoded view shows still refuses the copy); the rest, health
+// readings included, is kept whole (owner ruling, 1 December 2026). The store is the owner object's own, never R2, logs or
+// traces. Storage is not a sanitise destination, so the destination size and structure caps do not apply.
 export function guardForOffload(raw: SanitiseInput): SanitiseResult {
   const input = prepareInput(raw);
   if (!input) return denyInvalid({ stage: 'prepare' });
@@ -1755,19 +1741,19 @@ export function guardForOffload(raw: SanitiseInput): SanitiseResult {
   return withDeepEncodingWithheld(input, guardPrepared);
 }
 
-function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseResult {
+function guardPrepared(raw: PreparedInput, earlier: Redaction[]): SanitiseResult {
+  // fence: credentials and canaries never reach the model
+  const cleared = withoutCredentialSpans(raw.payload, raw.canary_tokens);
+  if (cleared.invalid) return denyInvalid({ stage: 'policy' });
+  const input = cleared.count === 0 ? raw : { ...raw, payload: cleared.payload };
+  const kept = cleared.count === 0 ? earlier : [...earlier, { kind: 'credential' as const, count: cleared.count }];
   const secret = containsCanaryOrSecret(input.payload, input);
   if (secret !== undefined) return secret;
 
-  // fence: health readings kept out of stored copies. A reading is withheld in place and the rest is kept; the copy is
-  // refused only when the floor still finds one after that (structured readings, or a span the rewrite cannot reach).
-  const kept = withoutHealthSpans(input, withheld); // fence: health readings kept out of long-term memory
-  if ('ok' in kept) return kept;
-
   // The offload store persists, so it never gets the model/owner readable seam: redact as memory_block.
-  const pii = redactPii(kept.payload, 'memory_block', input.source_taint, input.canary_tokens);
+  const pii = redactPii(input.payload, 'memory_block', input.source_taint, input.canary_tokens);
   if (pii.invalid) return denyInvalid({ stage: 'pii' });
-  pii.redactions.unshift(...kept.redactions);
+  pii.redactions.unshift(...kept);
 
   const instructions = inspectsInstructions(input) ? inspectInstructions(pii.payload, pii.redactions) : { payload: pii.payload, redactions: pii.redactions };
   if ('ok' in instructions) return instructions;
@@ -1794,18 +1780,6 @@ function withoutCredentialSpans(payload: JsonValue, canaryTokens: readonly strin
     return patterns.reduce((out, pattern) => out.replace(pattern, () => { count += 1; return CREDENTIAL_MARKER; }), text);
   });
   return transformed.invalid ? { invalid: true, payload, count: 0 } : { invalid: false, payload: transformed.payload, count };
-}
-
-function withoutHealthSpans(input: PreparedInput, redactions: Redaction[]): SanitiseResult | { payload: JsonValue; redactions: Redaction[] } {
-  const health = containsForbiddenHealth(input);
-  if (health.invalid !== undefined) return denyInvalid(health.invalid);
-  if (!health.matched) return { payload: input.payload, redactions };
-  const spans = redactExternalHealthSpans(input.payload, redactions, sparesPlainWords(input));
-  if (spans.invalid) return denyInvalid({ stage: 'external_health' });
-  const rescanned = containsForbiddenHealth({ ...input, payload: spans.payload });
-  if (rescanned.invalid !== undefined) return denyInvalid(rescanned.invalid);
-  if (rescanned.matched) return deny('health_value', 'health_value_leak');
-  return { payload: spans.payload, redactions: spans.redactions };
 }
 
 // Verify-only pass for the final assembled provider prompt (renderProviderPrompt). Every fragment
