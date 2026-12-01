@@ -8,6 +8,8 @@
 // 2. WALDO_SWITCHES holds string values only, shares no name with a flat var, and stays under Cloudflare's 5 KB
 //    per-variable cap.
 // 3. Flat vars plus the secrets the production runbook names stay at or under BINDING_BUDGET in every environment.
+// 5. A migration switch (one that only moves owners from an old path to a new one) carries a removal date; past it, the
+//    switch still standing in any environment fails, so it is removed with the old path rather than kept forever.
 // 4. Nothing below a seam reads an env that skipped it: every Durable Object or entrypoint class passes
 //    withSwitches(env) to super, the Worker's default export flattens in each handler, and no module imports env
 //    from cloudflare:workers or reads process.env.
@@ -64,6 +66,23 @@ export const runbookSecretNames = (runbook) => {
     for (const match of line.split('|')[1].matchAll(/`([A-Z][A-Z0-9_]*)`/g)) names.add(match[1]);
   }
   return [...names];
+};
+
+// Each migration switch, the day after which it must be gone, and what goes with it. The date is the one-loop clean week as
+// planned on 30 November 2026; move it here, with the owner's word, if the cutover moves.
+export const MIGRATION_SWITCHES = new Map([
+  ['MEMORY_FILES', { removeAfter: '2026-12-21', with: 'the pinned profile/facts blocks, waldo_notes reads and read_notes/rewrite_notes (ADR-0091)' }],
+]);
+export const checkMigrationSwitches = (cfg, today) => {
+  const bad = [];
+  const blocks = [['production', cfg?.vars], ...Object.entries(cfg?.env ?? {}).map(([name, block]) => [name, block?.vars]), ['previews', cfg?.previews?.vars]];
+  for (const [name, { removeAfter, with: goesWith }] of MIGRATION_SWITCHES) {
+    if (today <= removeAfter) continue;
+    for (const [label, vars] of blocks) {
+      if (vars?.WALDO_SWITCHES && Object.hasOwn(vars.WALDO_SWITCHES, name)) bad.push(`${label}: migration switch ${name} was due to be removed after ${removeAfter}, with ${goesWith}`);
+    }
+  }
+  return bad;
 };
 
 export const checkConfig = (cfg, secretNames) => {
@@ -171,7 +190,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cfg = parseJsonc(readFileSync(join(root, 'packages/runtime/wrangler.jsonc'), 'utf8'));
   const secrets = runbookSecretNames(readFileSync(join(root, 'docs/ops/PRODUCTION_ALPHA_RUNBOOK_2026-10-22.md'), 'utf8'));
   const { bad, counts } = checkConfig(cfg, secrets);
-  bad.push(...checkSources(sourceFiles(root)));
+  bad.push(...checkSources(sourceFiles(root)), ...checkMigrationSwitches(cfg, new Date().toISOString().slice(0, 10)));
   if (bad.length) {
     process.stderr.write(`${NAME}: ${bad.join('; ')}\n`);
     process.exit(1);

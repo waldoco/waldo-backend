@@ -18,6 +18,7 @@ const TABLES: Record<string, Row> = {
   // Memory and derived stores
   reminder_notes: purged('memory-forget-do-provider.test.ts'),
   waldo_notes: purged('forget-waldo-notes.test.ts'),
+  memory_files: purged('forget-memory-files.test.ts'),
   home_card: purged('forget-home-card.test.ts'),
   wake_untold: purged('forget-wake-untold.test.ts'),
   told_today: purged('forget-told-today.test.ts'),
@@ -120,7 +121,6 @@ const TABLES: Record<string, Row> = {
   phone_contacts_snapshots: exempt('a full-upload snapshot id, the phone id, a page count and a time; no contact content'),
   phone_contacts: gap('the owner\'s phone address book (other people\'s names, the owner\'s labels, numbers, addresses, organisations), replaced by each full upload and deleted with storage withdrawal; a forget reaches the contact facts in the inbox (contactFactsForgetStore) but does not edit the book, since the next upload would bring the entry back from the owner\'s phone'),
   phone_contacts_pages: gap('pages of a full upload held until the snapshot completes, then deleted; unfinished pages are dropped after a day and on withdrawal; a forget does not edit them'),
-  waldo_block_owner: exempt('Google event ids of Waldo\'s blocks the owner moved, renamed or deleted, and when; no title or time of the block; kept 30 days'),
   observed_mail: exempt('provider source/thread/message IDs, update-card row pointer, observation time and judged/attached flags; no sender/subject/snippet/body; unattached pointers expire after seven days'),
   announcements: exempt('the Waldo team\'s product copy for each announcement and this owner\'s decision code and times; no owner text or message'),
   loop_mail_sources: exempt('loop/source/message IDs, due/timezone, fixed delivery-state code and revisit time; source-derived title lives in loops and source text in update_cards'),

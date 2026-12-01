@@ -559,7 +559,9 @@ describe('the real owner turn carries the provenance the desk decides on', () =>
     const probe = { ...send, handle: async (args: never, ctx: ToolDispatcherContext) => { seen.push(askedBy(ctx)); return send.handle(args, ctx); } };
     const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [probe, mail] as never, undefined, false, undefined, undefined, gateway);
     const turn = (text: string) => ownerTyped({ traceId: `owner-${crypto.randomUUID()}`, conversationRef: 'owner', surface: 'whatsapp', text, messageRef: { id: `wamid.${crypto.randomUUID()}`, conversationRef: 'owner' } });
-    const sendCall = { name: 'send_message', arguments: JSON.stringify({ ...message(), idempotency_key: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('') }) };
+    // The key is hex letters only: random hex holds a check-digit-valid run of 13 to 19 digits about once in fifty keys, which
+    // the argument sanitiser redacts as a card number, so the send would be refused for its arguments.
+    const sendCall = { name: 'send_message', arguments: JSON.stringify({ ...message(), idempotency_key: Array.from(crypto.getRandomValues(new Uint8Array(64)), byte => 'abcdef'[byte % 6]).join('') }) };
     return { f, calls, seen, responder, turn, sendCall, gateway };
   };
 

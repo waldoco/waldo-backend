@@ -51,8 +51,10 @@ vi.mock('../src/channels/telegram-turn', async load => {
       : format === 'claim_ops' ? JSON.stringify({ add: [], corrections: [], seen: [], confirm: [], dismiss: [], forget_claims: [], forget_nodes: [], forget_topic: null })
       : content.includes('[Reminder due now') ? fixture.reminderText ?? REMINDER_TEXT
       : content.includes('[Standing order due now') ? ORDER_TEXT
-      : content.includes('This run: Check whether the invoice went out.') ? `${LOOP_TEXT}\n{"outcome":"speak"}` : 'SKIP';
-    return { ok: true, data: { model: request.request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+      : 'SKIP';
+    // The loop run ends by sending its words.
+    const ends = content.includes('This run: Check whether the invoice went out.') && request.request.tools?.some(tool => tool.name === 'end_run');
+    return { ok: true, data: { model: request.request.model, text: ends ? '' : text, ...(ends ? { tool_calls: [{ call_id: 'end', name: 'end_run', arguments: JSON.stringify({ outcome: 'send', reason: 'the invoice', message: LOOP_TEXT }) }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
