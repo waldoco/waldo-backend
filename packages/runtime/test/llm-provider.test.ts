@@ -2762,10 +2762,10 @@ describe('carried tool rounds through the provider', () => {
     expect(mine!.output).toContain('HRV 48 ms');
   });
 
-  it('a round the scribe refuses is shown as withheld, with no arguments, and the turn goes on', async () => {
+  it('a round the scribe refuses shows its tool with no arguments, and the turn goes on', async () => {
     const [kept] = await sent([{ ...outside, call: { ...outside.call, arguments: `{"q":"${btoa(canaryTokens[0]!)}"}` }, output: `{"ok":true,"data":"${btoa(canaryTokens[0]!)}"}` }]);
     expect(kept!.call.arguments).toBe('{}');
-    expect(kept!.output).toContain('withheld by the scribe');
+    expect(kept!.output).toContain('did not pass the scribe');
     expect(JSON.stringify(kept)).not.toContain(btoa(canaryTokens[0]!));
   });
 });

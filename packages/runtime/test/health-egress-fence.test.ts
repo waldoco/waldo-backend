@@ -136,9 +136,13 @@ describe('a reading in the request\'s own context', () => {
     expect(await healthInContext([...long.slice(0, 600), stated, ...long.slice(600)], ctx)).toBe(true);
   });
 
-  it('counts as one when nothing can read it', async () => {
-    expect(await healthInContext([said('Move my 4:30 to Friday.')], context({ sanitise: undefined }))).toBe(true);
-    expect(await healthInContext([said('Move my 4:30 to Friday.')], context({ sanitise: () => { throw new Error('down'); } }))).toBe(true);
+  // The fence reads with its own detector, not the scribe that shapes what the model sees, so it finds the same readings
+  // whatever the model's view keeps.
+  it('finds the same readings whether the scribe is missing, failing or present', async () => {
+    for (const ctx of [context({ sanitise: undefined }), context({ sanitise: () => { throw new Error('down'); } }), context()]) {
+      expect(await healthInContext([said('Move my 4:30 to Friday.')], ctx)).toBe(false);
+      expect(await healthInContext([said('Move my 4:30 to Friday.'), stated], ctx)).toBe(true);
+    }
   });
 });
 

@@ -1765,6 +1765,28 @@ function guardPrepared(raw: PreparedInput, earlier: Redaction[]): SanitiseResult
   };
 }
 
+// The Art. 9 egress fence's own detector (conversation/health-fence.ts): whether a payload holds a health reading, read as
+// outside content at internal_context by the scribe's outside-content health rules. It changes nothing and shows the model
+// nothing, so the fence trips on a reading whatever the model's own view keeps. 'span' is a reading those rules rewrite in
+// place; 'structured' one they cannot reach (a reading field, a reading across fields); 'too_big' a payload too large to
+// prepare. A check that cannot finish counts as a reading.
+export type HealthFound = 'structured' | 'span' | 'clean' | 'too_big';
+export function healthFound(payload: SanitiseInput['payload'], canaryTokens: SanitiseInput['canary_tokens']): HealthFound {
+  const input = prepareInput({ payload, destination: 'internal_context', source_taint: 'external', canary_tokens: canaryTokens });
+  if (!input) return 'structured';
+  if ('reason' in input) return 'too_big';
+  let span = false;
+  const found = withDeepEncodingWithheld(input, (prepared, deep) => {
+    const spans = redactExternalHealthSpans(prepared.payload, deep, sparesPlainWords(prepared));
+    if (spans.invalid) return denyInvalid({ stage: 'external_health' });
+    span = spans.redactions.some((redaction) => redaction.kind === 'health_value');
+    const health = containsForbiddenHealth({ ...prepared, payload: spans.payload });
+    if (health.invalid !== undefined) return denyInvalid(health.invalid);
+    return health.matched ? deny('health_value', 'health_value_leak') : { ok: true, payload: spans.payload, source_taint: prepared.source_taint, redactions: spans.redactions };
+  });
+  return found.ok ? (span ? 'span' : 'clean') : 'structured';
+}
+
 export const CREDENTIAL_MARKER = '[credential removed]';
 const escapedPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Each canary and each written secret replaced by the marker, in every string and key; a value under a secret-named field

@@ -1,7 +1,8 @@
-import { EXTERNAL_ORIGIN_TOOLS, sanitiseInputSchema, sanitiseResultSchema, toolError, type LLMToolCall, type LLMToolTurn, type ToolError, type ToolName } from '@waldo/contracts';
+import { EXTERNAL_ORIGIN_TOOLS, sanitiseInputSchema, toolError, type LLMToolCall, type LLMToolTurn, type ToolError, type ToolName } from '@waldo/contracts';
 import { EGRESS_READ_TOOLS } from '../tools/records';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { toolOfCall } from '../tools/loader';
+import { healthFound } from '../scribe/sanitiser';
 
 // The owner's health readings stay in the model's view beside outside content, so a plan can use them. What keeps them in the
 // account is this fence: once a request has shown the model both, no call it makes for the rest of the turn may carry
@@ -18,23 +19,18 @@ export const HEALTH_FENCE_ERROR: ToolError = toolError(
   'Answer with what you have. If the owner wants this looked up, they can ask again in a new message.',
 );
 
-// A request's own context (its system prompt and conversation) holds a reading when the scribe, reading it as outside content,
-// would withhold health from it: the provider sends that context at the turn's starting taint, so a number the owner stated in
-// memory or an earlier reply stays in view after outside text arrives. A context too long or too odd to read at once is
-// one the provider cuts before sending, so each item is then read on its own; an item still too long to read is cut too.
-// No scribe, or a check that cannot finish, counts as a reading.
-const SIZE_OR_SHAPE: ReadonlySet<string> = new Set(['oversize', 'invalid_payload']);
+// A request's own context (its system prompt and conversation) holds a reading when the fence's detector, reading it as
+// outside content, finds one (scribe/sanitiser healthFound): the provider sends that context at the turn's starting taint, so
+// a number the owner stated in memory or an earlier reply stays in view after outside text arrives. A context too large to
+// read at once is read item by item. A payload the schema refuses counts as a reading.
 type ContextRead = 'reading' | 'clean' | 'too_big';
-const readContext = async (payload: unknown, ctx: Pick<ToolDispatcherContext, 'sanitise' | 'session' | 'canaryTokens'>): Promise<ContextRead> => {
+const readContext = async (payload: unknown, ctx: Pick<ToolDispatcherContext, 'session' | 'canaryTokens'>): Promise<ContextRead> => {
   const input = sanitiseInputSchema.safeParse({ payload, destination: 'internal_context', source_taint: 'external', canary_tokens: ctx.session?.canary_tokens ?? ctx.canaryTokens });
-  if (!input.success || ctx.sanitise === undefined) return 'reading';
-  try {
-    const result = sanitiseResultSchema.parse(await ctx.sanitise(input.data));
-    if (result.ok) return result.redactions.some((redaction) => redaction.kind === 'health_value') ? 'reading' : 'clean';
-    return SIZE_OR_SHAPE.has(result.reason) ? 'too_big' : 'reading';
-  } catch { return 'reading'; }
+  if (!input.success) return 'reading';
+  const found = healthFound(input.data.payload, input.data.canary_tokens);
+  return found === 'too_big' ? 'too_big' : found === 'clean' ? 'clean' : 'reading';
 };
-export const healthInContext = async (items: readonly unknown[], ctx: Pick<ToolDispatcherContext, 'sanitise' | 'session' | 'canaryTokens'>): Promise<boolean> => {
+export const healthInContext = async (items: readonly unknown[], ctx: Pick<ToolDispatcherContext, 'session' | 'canaryTokens'>): Promise<boolean> => {
   const whole = await readContext(items, ctx);
   if (whole !== 'too_big') return whole === 'reading';
   for (const item of items) if (await readContext([item], ctx) === 'reading') return true;
@@ -64,19 +60,13 @@ export const fencedCall = (call: Pick<LLMToolCall, 'name' | 'arguments'>): boole
   } catch { return false; }
 };
 
-// An owner-side tool turn holds a reading when the scribe, which lets the owner's readings through on their own, denies the
-// same turn as outside content for health (llm/provider.ts makes the same call per turn). Without a scribe nothing can tell,
-// so every owner-side turn counts.
-export const ownerHealthTurn = async (turn: LLMToolTurn, ctx: Pick<ToolDispatcherContext, 'sanitise' | 'session' | 'canaryTokens'>): Promise<boolean> => {
+// An owner-side tool turn holds a reading when the detector finds one the outside-content rules cannot rewrite in place (a
+// structured reading, as a health read returns); llm/provider.ts makes the same call per turn.
+export const ownerHealthTurn = async (turn: LLMToolTurn, ctx: Pick<ToolDispatcherContext, 'session' | 'canaryTokens'>): Promise<boolean> => {
   if (turn.source_taint === 'external' || (EXTERNAL_ORIGIN_TOOLS as readonly string[]).includes(toolOfCall(turn.call))) return false;
-  if (ctx.sanitise === undefined) return true;
   const input = sanitiseInputSchema.safeParse({
     payload: [{ call: turn.call, output: turn.output }], destination: 'internal_context', source_taint: 'external',
     canary_tokens: ctx.session?.canary_tokens ?? ctx.canaryTokens,
   });
-  if (!input.success) return true;
-  try {
-    const result = sanitiseResultSchema.parse(await ctx.sanitise(input.data));
-    return !result.ok && result.reason === 'health_value_leak';
-  } catch { return true; }
+  return !input.success || healthFound(input.data.payload, input.data.canary_tokens) === 'structured';
 };
