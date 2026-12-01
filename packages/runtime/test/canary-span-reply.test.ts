@@ -1,0 +1,42 @@
+import { ownerTyped } from './helpers/owner-typed';
+import { env, runInDurableObject } from 'cloudflare:test';
+import { afterEach, expect, it, vi } from 'vitest';
+import { CREDENTIAL_MARKER } from '../src/scribe/sanitiser';
+
+// The owner's reply through a real owner turn: a canary or a written secret in the model's text loses its span, and the
+// owner reads the rest. Synthetic values only.
+const model = vi.hoisted(() => ({ text: '' }));
+vi.mock('openai', () => ({ default: class { responses = { create: async () =>
+  ({ id: 'fixture', output_text: model.text, output: [], usage: { input_tokens: 1, output_tokens: 1, input_tokens_details: { cached_tokens: 0 } } }) }; } }));
+const { createOwnerResponder } = await import('../src/channels/owner-turn');
+
+// The session's canaries come from crypto.randomUUID when the responder is made; fixed here so the model can repeat one.
+const UUID = '0123abcd-4567-4ef0-8123-456789abcdef' as const;
+const CANARY = UUID.replaceAll('-', '').slice(0, 16);
+afterEach(() => { vi.restoreAllMocks(); });
+
+const reply = async (name: string, text: string) => {
+  model.text = text;
+  const random = crypto.randomUUID.bind(crypto);
+  const uuid = vi.spyOn(crypto, 'randomUUID').mockImplementationOnce(() => UUID).mockImplementation(random);
+  const responder = createOwnerResponder('fixture');
+  uuid.mockRestore();
+  return runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), () =>
+    responder.respond(ownerTyped({ traceId: `${name}-1`, conversationRef: 'owner', surface: 'telegram', text: 'what did that mail say?' }), (_name, work) => work()));
+};
+const textOf = (sent: unknown) => typeof sent === 'string' ? sent : JSON.stringify(sent);
+
+it('a canary the model repeats is replaced in the reply the owner reads, and the rest of the reply arrives', async () => {
+  const sent = textOf(await reply('canary-span', `Your 3pm with Ana moved to 4pm. The mail also said ${CANARY.toUpperCase()}.`));
+  expect(sent).toContain('Your 3pm with Ana moved to 4pm.');
+  expect(sent).toContain(CREDENTIAL_MARKER);
+  expect(sent.toLowerCase()).not.toContain(CANARY);
+});
+
+it('a written secret the model repeats is replaced in the reply, and the rest arrives', async () => {
+  const key = `sk-proj-${'Q7w8E9r0'.repeat(4)}`;
+  const sent = textOf(await reply('secret-span', `The vendor pasted their key (${key}) into the thread; ask them to rotate it.`));
+  expect(sent).toContain('ask them to rotate it');
+  expect(sent).toContain(CREDENTIAL_MARKER);
+  expect(sent).not.toContain(key);
+});
