@@ -19,7 +19,9 @@ vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     model.requests.push(JSON.stringify(request));
-    return { ok: true as const, data: { model: request.request.model, text: '{"outcome":"silent","reason":"nothing to say"}', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    // A loop run ends with nothing to send.
+    const ends = JSON.stringify(request).includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
+    return { ok: true as const, data: { model: request.request.model, text: ends ? '' : 'Nothing to say.', ...(ends ? { tool_calls: [{ call_id: 'end', name: 'end_run', arguments: '{"outcome":"nothing_to_send","reason":"nothing to say"}' }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });

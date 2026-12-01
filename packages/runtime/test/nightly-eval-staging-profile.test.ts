@@ -62,14 +62,32 @@ describe('the staging profile', () => {
     expect([tuned.budgetTokens, tuned.steppedTarget]).toEqual([14_000, 0.7]);
   });
 
-  it('runs the chat model of the provider staging runs, and a live run refuses a Claude staging it cannot judge apart', () => {
+  // The judge must be a different model from the one under test, not a different provider: Opus judges staging's Sonnet,
+  // so a live run measures what staging runs.
+  it('runs the chat model of the provider staging runs, and a live run judges a Claude staging with another Claude model', () => {
     expect(stagingProfile(OPENAI_STAGING()).model).toBe(WALDO_CHAT_MODEL);
     for (const value of ['anthropic', '']) {
       const claude = () => ({ ...STAGING, WALDO_MODEL_PROVIDER: value });
       expect(stagingProfile(claude()).model, value).toBe(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL);
       expect(nightlyConfig({ WALDO_EVAL_MODE: 'recorded', WALDO_EVAL_PROFILE: 'staging' }, claude).candidate, value).toBe('recorded+staging+semantic');
-      expect(() => nightlyConfig({ ...LIVE, ...CLOUDFLARE }, claude), value).toThrow(/staging runs Claude/);
+      const live = nightlyConfig({ ...LIVE, ...CLOUDFLARE }, claude);
+      expect(live).toMatchObject({ model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, judgeModel: expect.stringContaining(ANTHROPIC_CLAUDE_OPUS_5_5_MODEL) });
+      expect(live.fallbackKey).toBe(LIVE.ANTHROPIC_API_KEY);
     }
+  });
+
+  it('refuses a live run whose judge is the model under test, or has no judge', () => {
+    const claude = () => ({ ...STAGING, WALDO_MODEL_PROVIDER: 'anthropic' });
+    expect(() => nightlyConfig({ ...LIVE, ...CLOUDFLARE, WALDO_EVAL_JUDGE_MODEL: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL }, claude)).toThrow(/judge must differ/);
+    expect(() => nightlyConfig({ ...LIVE, ...CLOUDFLARE, WALDO_EVAL_JUDGE_MODEL: undefined }, claude)).toThrow(/WALDO_EVAL_JUDGE_MODEL/);
+    expect(() => nightlyConfig({ ...LIVE, ...CLOUDFLARE, WALDO_EVAL_JUDGE_MODEL: WALDO_CHAT_MODEL }, OPENAI_STAGING)).toThrow(/judge must differ/);
+  });
+
+  it('runs a Claude candidate outside the profile on the Claude route, judged by another Claude model', () => {
+    const { WALDO_EVAL_PROFILE: _p, OPENAI_API_KEY: _k, ...plain } = LIVE;
+    const run = nightlyConfig({ ...plain, WALDO_EVAL_MODEL: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL });
+    expect(run).toMatchObject({ model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, fallbackKey: LIVE.ANTHROPIC_API_KEY });
+    expect(() => nightlyConfig({ ...plain, WALDO_EVAL_MODEL: ANTHROPIC_CLAUDE_OPUS_5_5_MODEL })).toThrow(/judge must differ/);
   });
 
   it('runs semantic recall when staging turns it on, and not otherwise', () => {

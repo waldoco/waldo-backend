@@ -302,4 +302,9 @@ describe('the recall chain\'s tool descriptions', () => {
       expect(llmToolSchema.safeParse({ name: handler.name, description: handler.description, parameters: {} }).success, `${handler.name}: ${handler.description.length} characters`).toBe(true);
     }
   });
+
+  // How to use each argument lives with the argument; the description says what the tool is and what it returns.
+  it('search_episodes says what it is in about 600 characters, chain on or off', () => {
+    for (const handler of [searchEpisodesHandler({} as never), searchEpisodesHandler({} as never, {} as never)]) expect(handler.description.length).toBeLessThanOrEqual(620);
+  });
 });

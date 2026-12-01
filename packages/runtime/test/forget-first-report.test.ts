@@ -43,7 +43,7 @@ describe('first_report: the dated snapshot at the end of onboarding', () => {
     await inDo('first-report-announce', async state => {
       const announce = vi.fn(async () => undefined);
       const out = ownerOutput({ ctx: state, now: () => T, wakeLoop: () => undefined, schedulePush: async () => undefined, announce,
-        push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
+        push: { accessToken: undefined, send: fetch, targets: async () => [], retire: async () => undefined, log: () => undefined },
         screens: { jobs: () => ({ open: () => [], cancel: () => false }), claims: () => [], skills: () => ownerSkills(state.storage.sql, () => T), onboarding: () => [], healthHistory: async () => null,
           form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => null }) } });
       expect(await out.takeFirstReport([claim(1, 'a')])).toBe(true);

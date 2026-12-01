@@ -57,12 +57,12 @@ describe('ONE_LOOP ingress: queue to admission to fact', () => {
     });
   });
 
-  it('inbound mail: the delivery is admitted with its raw bytes decoded, and a mail fact is stored', async () => {
+  it('inbound mail: the delivery is admitted with its raw bytes decoded; no fact yet, the owner\'s alarm writes it', async () => {
     await withOwner('ingress-mail', async (owner, seen, state) => {
       const delivery = { handle: 'priya', messageId: 'q1@owner.test', inReplyTo: [], references: [], from: ['sam@example.com'], ownerEmail: 'o@example.com', raw_b64: toBase64(new TextEncoder().encode('Subject: Hi\r\n\r\nBody')) };
-      expect(await owner.appendIngress([message('inbound_email', { handle: 'priya', message_id: 'q1@owner.test', from: 'sam@example.com', subject: 'Hi', first_lines: '', at: NOW, delivery }, 'mail-1')])).toEqual({ state: 'applied', facts: 1, handed: 1, skipped: 0 });
+      expect(await owner.appendIngress([message('inbound_email', { handle: 'priya', message_id: 'q1@owner.test', from: 'sam@example.com', subject: 'Hi', first_lines: '', at: NOW, delivery }, 'mail-1')])).toEqual({ state: 'applied', facts: 0, handed: 1, skipped: 0 });
       expect(seen.mail).toEqual([{ doName: 'ingress-admit', messageId: 'q1@owner.test', raw: 'Subject: Hi\r\n\r\nBody' }]);
-      expect(kinds(state)).toEqual(['mail']);
+      expect(kinds(state)).toEqual([]);
     });
   });
 

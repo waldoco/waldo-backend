@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { appJsonWireBytes } from './core';
 
 // Phone contacts and location sharing (rebuild decisions 8 and 22): the app sends, the backend stores and reads. Each source
 // has its own consent, asked in its own onboarding step (use, retention, on/off, delete), apart from health and screen time.
@@ -62,6 +63,47 @@ export const contactsUploadV1Schema = z.strictObject({
   removed: z.array(z.string().min(1).max(200)).max(CONTACTS_UPLOAD_MAX_V1),
 }).refine(body => body.mode === 'delta' || body.removed.length === 0, { error: 'a full upload lists no removals', path: ['removed'] });
 
+// Revision 2 (phone_context). Contacts live in the owner's own store, beside their calendar, under the contacts consent.
+// - label: the owner's own name for the person, as their phone holds it (a nickname, or a relation such as "Mum" from the
+//   contact's related names), never a phone or email type label ("mobile", "work").
+// - A full book may span pages. Each page is its own request, idempotent on request_id; the pages of one snapshot share
+//   snapshot_id and count up from 0, and the stored book is replaced once the final page and every page before it have
+//   landed, in any order. Until then the old book stays readable. A full replace covers only the sending device's
+//   contacts. A delta is one request, unpaged.
+// - A page is bounded by its count and by its bytes on the wire: the app splits by both.
+// - Storage and reads: the book is kept in the owner's object while storage consent stands; withdrawing storage deletes the
+//   book, any pending pages and the contact facts it wrote, in one write. Model use lets Waldo read it (search, the person
+//   view, the run inventory). A stored contact's addresses count as a known sender while storage stands, with model use on
+//   or off; a contact the phone removes stops counting.
+// - Egress: never in the backend's own log lines or trace hops. The model-text capture the staging trace project keeps for
+//   opted-in testers holds whatever contact details a run put in front of the model, as it holds any model text; production
+//   never captures model text.
+export const PHONE_CONTEXT_REVISION_V2 = 2;
+export const CONTACTS_PAGE_MAX_V2 = CONTACTS_UPLOAD_MAX_V1;
+export const CONTACTS_PAGE_MAX_BYTES_V2 = 262_144;
+export const CONTACTS_SNAPSHOT_MAX_PAGES_V2 = 200;
+
+export const phoneContactV2Schema = phoneContactV1Schema.extend({ label: z.string().min(1).max(100).optional() });
+export const contactsPageV2Schema = z.strictObject({
+  snapshot_id: requestId,
+  index: z.int().min(0).max(CONTACTS_SNAPSHOT_MAX_PAGES_V2 - 1),
+  final: z.boolean(),
+});
+export const contactsUploadV2Schema = z.strictObject({
+  request_id: requestId, device_id: deviceId, consent_epoch: epoch,
+  mode: z.enum(['full', 'delta']),
+  page: contactsPageV2Schema.optional(),
+  upserts: z.array(phoneContactV2Schema).max(CONTACTS_PAGE_MAX_V2),
+  removed: z.array(z.string().min(1).max(200)).max(CONTACTS_PAGE_MAX_V2),
+}).refine(body => body.mode === 'delta' || body.removed.length === 0, { error: 'a full upload lists no removals', path: ['removed'] })
+  .refine(body => body.mode === 'full' || body.page === undefined, { error: 'only a full upload is paged', path: ['page'] })
+  .refine(body => appJsonWireBytes(body) <= CONTACTS_PAGE_MAX_BYTES_V2, { error: 'a page is at most 256 KiB on the wire', path: ['upserts'] });
+export const contactsUploadResultV2Schema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('stored'), stored: z.int().min(0), removed: z.int().min(0), duplicate: z.boolean(),
+    snapshot: z.strictObject({ snapshot_id: requestId, pages_received: z.int().min(1).max(CONTACTS_SNAPSHOT_MAX_PAGES_V2), complete: z.boolean() }).optional() }),
+  z.strictObject({ status: z.literal('refused'), reason: z.enum(['consent_required', 'consent_withdrawn', 'stale_epoch', 'invalid_request', 'snapshot_conflict']) }),
+]);
+
 export const locationPointV1Schema = z.strictObject({
   at: instant,
   latitude: z.number().min(-90).max(90),
@@ -86,3 +128,6 @@ export type PhoneContactV1 = z.infer<typeof phoneContactV1Schema>;
 export type ContactsUploadV1 = z.infer<typeof contactsUploadV1Schema>;
 export type LocationUploadV1 = z.infer<typeof locationUploadV1Schema>;
 export type PhoneContextUploadResultV1 = z.infer<typeof phoneContextUploadResultV1Schema>;
+export type PhoneContactV2 = z.infer<typeof phoneContactV2Schema>;
+export type ContactsUploadV2 = z.infer<typeof contactsUploadV2Schema>;
+export type ContactsUploadResultV2 = z.infer<typeof contactsUploadResultV2Schema>;

@@ -7,7 +7,8 @@ import { SKIP_UPDATE } from '../prompt/skip-update';
 export type RunClosedReason = RunEndOutcome | 'replied' | 'no_reply' | 'budget_exhausted' | 'time_exhausted' | 'handed_off';
 // inward: the receipt lines for changes the run made with no card after outside content (conversation/inward-receipts), passed
 // beside the reply so a caller never reads them back out of text the model wrote.
-export type RunEnd = Readonly<{ reason: RunClosedReason; why?: string; inward?: readonly string[] }>;
+// chosen: the end_run call itself, so a caller that acts on the decision (the loop's runs) reads its fields, never the reply.
+export type RunEnd = Readonly<{ reason: RunClosedReason; why?: string; inward?: readonly string[]; chosen?: EndRunArgs }>;
 
 export const END_RUN_TOOL = 'end_run';
 
@@ -25,7 +26,9 @@ export const chosenEnd = (name: string, argumentsJson: string): EndRunArgs | nul
   } catch { return null; }
 };
 
-export const replyOfEnd = (end: EndRunArgs): string => end.message ?? NOTHING_TO_SEND;
+// A flagged message closes with the chat's flag line, which the reply's own safety pass turns into the country line.
+export const replyOfEnd = (end: EndRunArgs): string =>
+  end.message === undefined ? NOTHING_TO_SEND : end.safety ? `${end.message}\n${JSON.stringify({ safety: end.safety })}` : end.message;
 
 // A loop that returned without an end_run call. One its rounds or time closed is recorded as that, whether or not the model
 // had words for its closing step.

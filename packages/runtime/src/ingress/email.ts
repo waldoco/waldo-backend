@@ -1,12 +1,13 @@
 import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
 
-// Inbound email to Waldo arrives through the existing Email Worker (index.ts email() -> receiveAgentMail). This maps one
-// received message to an inbox fact so the brain sees it like any other mail; the body stays with the agent-mail store and
-// is read by tool. The dedupe key is the RFC 5322 Message-ID, falling back to the trace id.
-export const inboundEmailFact = (input: Readonly<{ handle: string; messageId: string | null; from: string; subject: string; firstLines: string; receivedAt: number; traceId: string }>): InboxFactInput => {
-  const id = (input.messageId ?? '').replace(/[\r\n\0<>]/g, '').slice(0, 250) || input.traceId;
+// Mail to the owner's Waldo address reaches the loop as a pointer: who sent it, when, and the handed-over inbox row the run
+// reads with read_thread (thread_id "inbound:<row>"), never its subject or words. The sender is taken from the From line,
+// which anyone can write. One fact per inbox row, so a redelivery is a duplicate.
+export const inboundEmailFact = (input: Readonly<{ handle: string; rowId: string; from: string; admittedAt: number }>): InboxFactInput => {
+  const id = `inbound:${input.rowId}`.slice(0, 256);
   return {
-    dedupe_key: inboxDedupeKey.mail(input.handle, `inbound:${id}`), occurred_at: input.receivedAt, trace_id: input.traceId,
-    body: { kind: 'mail', account: input.handle.toLowerCase().slice(0, 320), message_id: `inbound:${id}`.slice(0, 256), thread_id: `inbound:${id}`.slice(0, 256), history_id: '0', from: input.from.slice(0, 320), subject: input.subject.slice(0, 998), labels: ['WALDO_INBOUND'], first_lines: input.firstLines.slice(0, 500) },
+    dedupe_key: inboxDedupeKey.mail(input.handle, id), occurred_at: input.admittedAt,
+    body: { kind: 'mail', account: input.handle.toLowerCase().slice(0, 320), message_id: id, thread_id: id, history_id: '0', from: input.from.slice(0, 320), subject: '', labels: [INBOUND_LABEL], first_lines: '' },
   };
 };
+export const INBOUND_LABEL = 'WALDO_INBOUND';

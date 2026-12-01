@@ -16,15 +16,18 @@ import { ensureSchema } from '../src/tracer/schema';
 import { TASK_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot';
 import { jobBook } from '../src/tasks/jobs';
 import { MAIL_ONLY_GOOGLE } from './helpers/google-grant';
+import { sends } from './helpers/run-end';
 
 const CARD_TEXT = 'Your morning is clear until noon.';
-const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[], reply: '' }));
+const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[], reply: '', end: null as null | string }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     model.calls += 1;
     model.requests.push(JSON.stringify(request.request));
-    return { ok: true as const, data: { model: request.request.model, text: model.reply || CARD_TEXT, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    // A loop run ends with the scripted end_run call.
+    const ends = model.end !== null && JSON.stringify(request.request).includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
+    return { ok: true as const, data: { model: request.request.model, text: ends ? '' : model.reply || CARD_TEXT, ...(ends ? { tool_calls: [{ call_id: 'end', name: 'end_run', arguments: model.end! }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -37,7 +40,7 @@ const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', S
 const wire = { saved: [] as string[], telegramSent: 0, other: [] as string[], healthLogs: [] as unknown[] };
 
 beforeEach(() => {
-  model.calls = 0; model.requests = []; model.reply = ''; wire.saved = []; wire.telegramSent = 0; wire.other = []; wire.healthLogs = [];
+  model.calls = 0; model.requests = []; model.reply = ''; model.end = null; wire.saved = []; wire.telegramSent = 0; wire.other = []; wire.healthLogs = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
@@ -203,7 +206,7 @@ describe('proactive work for an owner who only uses the app', () => {
       await loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now)
         .arm({ id: 'follow_up:health:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check in on the owner\'s day.', set_by: 'model' });
       model.requests = [];
-      model.reply = `${CARD_TEXT}\n{"outcome":"speak"}`;
+      model.end = JSON.stringify(sends(CARD_TEXT));
       await owner.alarm();
       // The spoken run is queued for delivery a moment later; the next passes deliver it through the app route.
       await new Promise(resolve => setTimeout(resolve, 300));

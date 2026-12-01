@@ -607,7 +607,9 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
     trigger_allowlist: allowlist('search_contacts'),
     autonomy_gated: false,
     requires_connector: true,
-    handle: ({ query, limit, account }: SearchContactsArgs, ctx?: ToolDispatcherContext) => readAccounts(google, 'search_contacts', 'contacts', ctx, { account, limit }, 10, null, async (client, limit) => {
+    // Google matches a name or address; the phone's book is the one read with no query (tools/live/contacts.ts).
+    handle: ({ query, limit, account }: SearchContactsArgs, ctx?: ToolDispatcherContext) => !query ? Promise.resolve({ ok: false as const, code: 'invalid_args' as const, error: 'Google contacts need a name or an address to search for.', source_taint: null })
+      : readAccounts(google, 'search_contacts', 'contacts', ctx, { account, limit: Math.min(limit, 10) }, 10, null, async (client, limit) => {
       if (!client.searchContacts) throw connectorLacks('search contacts');
       // Only the contract's fields are picked, so a phone, organisation or photo can never ride along. The contract's
       // address check runs before an address is kept or counted: a refused address never takes one of a person's three
@@ -756,7 +758,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<DraftEmailArgs, unknown, ToolDispatcherContext>,
   {
     name: 'send_email',
-    description: "Send an email from the owner's Gmail. The owner gets a review card showing the exact recipients, subject and body; nothing sends until they approve. to, cc and bcc are lists, even for one address. Write the body up to your closing word (\"Thanks,\"): Waldo's signature is added below it and shown on the card, so never sign with your name or role. A draft to send once they approve is this tool: the card is that draft. Use draft_email only for a saved Gmail draft they will edit themselves. An earlier send of unknown outcome does not block a new one the owner asks for: the card says if an identical email may have gone out. To email the owner, read their address with connect_service rather than asking. To reply to all, address the replied-to message's reply_to (or its sender when there is none) and copy its to and cc, leaving out the owner's own address (account.email in read_thread); a plain reply goes to reply_to or the sender only.",
+    description: "Send an email from the owner's Gmail. The owner gets a review card with the exact recipients, subject and body; nothing sends until they approve. to, cc and bcc are lists. Write the body up to your closing word (\"Thanks,\"): Waldo's signature is added below it and shown on the card, so never sign it. A draft to send once they approve is this tool; use draft_email only for a Gmail draft they will edit themselves. A send of unknown outcome does not block a new one the owner asks for: the card says if an identical email may have gone out. To email the owner, read their address with connect_service. To reply to all, address reply_to (else the sender) and copy to and cc, leaving out the owner's own address (account.email in read_thread); a plain reply goes to reply_to or the sender only.",
     schema: sendEmailArgsSchema,
     trigger_allowlist: allowlist('send_email'),
     autonomy_gated: false,
