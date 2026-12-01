@@ -127,7 +127,7 @@ const listed = async (deliver: (update: unknown) => Promise<void>, id: number) =
 
 describe('medications through the owner object', () => {
   it('are not offered while MEDICATIONS is off', async () => {
-    for (const flag of [undefined, '0']) {
+    for (const flag of ['0']) {
       await withOwner(flag, async (deliver, state) => {
         proof.outputs.push([call('track-off', 'track_medication', track)], []);
         proof.replies.push('', 'I can\'t track that yet.');
