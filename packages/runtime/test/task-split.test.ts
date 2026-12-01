@@ -8,7 +8,7 @@ import { sanitise } from '../src/scribe/sanitiser';
 import { taskHost, type TaskHostDeps } from '../src/tasks/brain';
 import { jobBook, type JobBook, type TaskBrief } from '../src/tasks/jobs';
 import { EGRESS_READ_TOOLS, holdsPrivateAndEgress, jobTools, TASK_PROFILE_SPECS } from '../src/tasks/profiles';
-import { TAINT_COMBINED_TASK_CAUSE, taintedCallNeedsOwnerApproval } from '../src/hooks/registry';
+import { TAINT_WEB_TASK_CAUSE, taintedCallNeedsOwnerApproval } from '../src/hooks/registry';
 import { taskToolHandlers } from '../src/tasks/tools';
 import { runToolLoop } from '../src/conversation/tool-loop';
 import { INWARD_RECEIPTS_HEADER } from '../src/conversation/inward-receipts';
@@ -25,12 +25,12 @@ const CANARIES = ['a1b2c3d4e5f60718', '1a2b3c4d5e6f7081', 'f0e1d2c3b4a59687'];
 const research = (profile: TaskProfile) => ({ profile, title: 'Five new signups', goal: 'Find each signup on the public web.', context: 'Names: Asha Rao, Ben Ito.', done_when: 'A line on each.' });
 
 describe('the card split for background work after outside text', () => {
-  it('an owner turn starts web-only or private-only work at once; reader and errand go to the card; a machine turn is carded for all', async () => {
+  it('an owner turn starts private-only work at once; every profile that reaches the web goes to the card; a machine turn is carded for all', async () => {
+    expect(await taintedCallNeedsOwnerApproval('start_task', 'external', research('private'), { ownerInitiated: true })).toBe(false);
     for (const profile of ['web', 'private'] as const) {
-      expect(await taintedCallNeedsOwnerApproval('start_task', 'external', research(profile), { ownerInitiated: true }), profile).toBe(false);
       expect(await taintedCallNeedsOwnerApproval('start_task', 'external', research(profile), {}), `${profile} machine`).toBe(true);
     }
-    for (const profile of ['reader', 'errand'] as const) {
+    for (const profile of ['web', 'reader', 'errand'] as const) {
       expect(await taintedCallNeedsOwnerApproval('start_task', 'external', research(profile), { ownerInitiated: true }), profile).toBe(true);
     }
     // A call whose profile the schema would refuse is carded rather than guessed at.
@@ -80,14 +80,20 @@ const turn = async (book: JobBook, profile: TaskProfile, ctx = ownerTurn()) => {
 };
 
 describe('a tainted owner turn starting background work', () => {
-  it('web-only research starts with no card, is listed under the reply, and its brief is kept as outside text', () => withBook(async (book) => {
-    const { reply, events, jobs } = await turn(book, 'web');
+  it('private research starts with no card, is listed under the reply, and its brief is kept as outside text', () => withBook(async (book) => {
+    const { reply, events, jobs } = await turn(book, 'private');
     expect(events.map(({ name, ok }) => [name, ok])).toEqual([['search_communication', true], ['start_task', true]]);
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ profile: 'web', taint: 'external' });
+    expect(jobs[0]).toMatchObject({ profile: 'private', taint: 'external' });
     expect(JSON.parse(jobs[0]!.brief_json)).toMatchObject({ outside_text: true });
     expect(JSON.parse(jobs[0]!.brief_json).owner_approved).toBeUndefined();
-    expect(reply).toBe(`On it.\n\n${INWARD_RECEIPTS_HEADER}\n- Started background task "Five new signups" (public web only; you can stop it)`);
+    expect(reply).toBe(`On it.\n\n${INWARD_RECEIPTS_HEADER}\n- Started background task "Five new signups" (your own data, no web; you can stop it)`);
+  }));
+
+  it('web-only research gets one card: its brief was written after outside content and its worker reaches the web', () => withBook(async (book) => {
+    const { events, jobs } = await turn(book, 'web');
+    expect(jobs).toHaveLength(0);
+    expect(events.find((event) => event.name === 'start_task')).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
   }));
 
   it('mail plus web gets one card, and the model is told why in one line and how to split it', () => withBook(async (book) => {
@@ -95,16 +101,17 @@ describe('a tainted owner turn starting background work', () => {
     expect(jobs).toHaveLength(0);
     const refused = events.find((event) => event.name === 'start_task');
     expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
-    expect(refused!.output).toContain(TAINT_COMBINED_TASK_CAUSE);
-    expect(TAINT_COMBINED_TASK_CAUSE).toMatch(/^This task would read the owner's mail and the web together, after reading outside content/);
+    expect(refused!.output).toContain(TAINT_WEB_TASK_CAUSE);
+    expect(TAINT_WEB_TASK_CAUSE).toMatch(/^This turn read outside content, so a task whose worker can reach the web needs the owner's card/);
   }));
 
+  // A run no owner message started meets the loop's egress fence before any card: it starts no task that reaches out at all.
   it('a machine turn is never pointed at the narrower profile, which it could not start either', () => withBook(async (book) => {
     const { events, jobs } = await turn(book, 'reader', ownerTurn({ ownerInitiated: false }));
     expect(jobs).toHaveLength(0);
     const refused = events.find((event) => event.name === 'start_task');
-    expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
-    expect(refused!.output).not.toContain(TAINT_COMBINED_TASK_CAUSE);
+    expect(refused).toMatchObject({ ok: false, error_code: 'egress_denied' });
+    expect(refused!.output).not.toContain(TAINT_WEB_TASK_CAUSE);
   }));
 
   it('a steer written in a tainted owner turn takes the web from a reader task the owner started cleanly', () => withBook(async (book) => {
@@ -132,12 +139,12 @@ describe('a tainted owner turn starting background work', () => {
     expect(jobTools(book.get(job.id)!)).not.toContain('web_search');
   }));
 
-  it('a machine turn under outside text is carded even for web-only work', () => withBook(async (book) => {
+  it('a machine turn under outside text starts no web-only work: the egress fence refuses it', () => withBook(async (book) => {
     const { events, jobs } = await turn(book, 'web', ownerTurn({ ownerInitiated: false }));
     expect(jobs).toHaveLength(0);
     const refused = events.find((event) => event.name === 'start_task');
-    expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
-    expect(refused!.output).not.toContain(TAINT_COMBINED_TASK_CAUSE);
+    expect(refused).toMatchObject({ ok: false, error_code: 'egress_denied' });
+    expect(refused!.output).not.toContain(TAINT_WEB_TASK_CAUSE);
   }));
 
   it('the owner\'s card for a reader task starts it with both sides: the approved brief keeps the web', () => withBook(async (book) => {

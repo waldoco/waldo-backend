@@ -203,9 +203,12 @@ export async function runToolLoop(input: Readonly<{
   keepMenuToClose?: boolean;
   // Told how many calls a closing round made that were not run, with the menu kept.
   onCloseCalls?: (calls: number) => void;
-  // A run no owner message started: once a round's request showed outside content, its calls that carry text out of the
-  // owner's accounts are refused for the rest of the run (health-fence.ts OUTSIDE_EGRESS_ERROR).
+  // Holds the outside-egress fence on a run whatever its context says. Every local run no owner message started holds it
+  // anyway (the context's ownerInitiated), so no caller can leave it off.
   outsideEgressFence?: boolean;
+  // Text this run was given to work from (a child's brief): a link that stands in it opens after outside content, as one the
+  // run read does (hooks/registry.ts).
+  seen?: readonly string[];
 }>): Promise<string> {
   const loader = input.loader && !input.remote ? input.loader(toolDefinitions(input.handlers)) : undefined;
   const tools = input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers);
@@ -312,7 +315,17 @@ export async function runToolLoop(input: Readonly<{
   let healthShown = input.ctx.healthShown === true;
   let healthFenced = false;
   let outsideFenced = false;
+  // A run no owner message started: once a round's request showed outside content, its calls that carry text out of the
+  // owner's accounts are refused for the rest of the run (health-fence.ts OUTSIDE_EGRESS_ERROR). A task worker's remote loop
+  // is not one: its reach is its profile's, decided when its job started.
+  const noOwnerInRun = input.outsideEgressFence === true || (!input.remote && (input.ctx as { ownerInitiated?: unknown }).ownerInitiated !== true);
   const healthTurns = new Map<LLMToolTurn, Promise<boolean>>();
+  // What a link must stand in, word for word, to open after outside content (hooks/registry.ts): what this run has read and the
+  // owner's own message. A child loop adds its reads to its parent's: both are what the turn has read.
+  const reading = input.ctx as { inContext?: (text: string) => boolean; ownerMessage?: { words?: string }; memoryTurn?: { current?: { text?: string } } };
+  const outerReading = reading.inContext;
+  reading.inContext = (text) => text.length > 0 && ([reading.ownerMessage?.words, reading.memoryTurn?.current?.text, ...(input.seen ?? []), ...turns.map((turn) => turn.output)]
+    .some((held) => held?.includes(text) === true) || outerReading?.(text) === true);
   let exit: LoopExit = 'completed';
   let replyFenced = false;
   // Taint the turn started with came from somewhere this loop did not see.
@@ -386,7 +399,7 @@ export async function runToolLoop(input: Readonly<{
     if (response.healthInContext === true) { healthShown = true; input.ctx.healthShown = true; }
     const onOutside = actsOnOutside(input.ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown });
     healthFenced ||= healthShown && onOutside;
-    outsideFenced ||= input.outsideEgressFence === true && onOutside;
+    outsideFenced ||= noOwnerInRun && onOutside;
     let firstCall = true;
     roundStarts.push(turns.length);
     // The model's calls as it made them, which its history replays, and the calls the loop runs for them.

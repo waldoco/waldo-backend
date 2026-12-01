@@ -100,6 +100,9 @@ export const LLM_TOOL_TURNS_MAX = 64;
 export const llmRequestSchema = z.strictObject({
   model: modelNameSchema,
   system: z.string().min(1).optional(),
+  // Where the per-owner text starts in `system`, so a provider that caches by marked prefix (Anthropic) places its marker on
+  // the head every owner shares without searching the text. An offset outside the text leaves the system prompt one block.
+  system_owner_from: z.int().min(1).optional(),
   messages: z.array(llmMessageSchema).min(1),
   // Wire ceiling only (ego-audit S5): 128,000 matches the largest published output limit of
   // a roster provider. It is not a request default - surfaces pin their own (telegram chat

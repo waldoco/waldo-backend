@@ -79,7 +79,9 @@ it('in the tool loop, a refused address is not fetched again this turn while a d
   f.page.url = () => last;
   const handler = browsePageHandler(undefined, undefined, undefined, (async () => { throw Error('paid fallback'); }) as typeof fetch, { cloudflare: cloudflarePublicRead({ binding: {} as never, loadSdk: async () => f.sdk as never }), allowBrowserbase: false });
   const canaries = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
-  const ctx = { authenticatedUserId: 'owner-a', egressAllowlist: ['*'], assertTaskSourceCurrent: async () => {}, trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, sanitise, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
+  // The owner's own turn, naming both pages: after the first read, a page opens only as a link the turn read or the owner gave.
+  const ownerMessage = { messageRef: 'm1', receivedAt: 0, words: `Read ${args.url}, or failing that https://example.com/other` };
+  const ctx = { authenticatedUserId: 'owner-a', egressAllowlist: ['*'], assertTaskSourceCurrent: async () => {}, trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, ownerMessage, sanitise, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
   const calls = [args, args, { ...args, url: 'https://example.com/other' }].map(call => JSON.stringify(call));
   const outputs: string[] = []; let step = 0;
   await runToolLoop({ handlers: [handler as never], ctx, maxSteps: 5, onTool: event => outputs.push(event.output), step: async tools => tools && step < calls.length ? { text: '', tool_calls: [{ call_id: `call-${step}`, name: 'browse_page', arguments: calls[step++]! }] } : { text: 'Done' } });
