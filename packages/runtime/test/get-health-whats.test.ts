@@ -59,14 +59,6 @@ describe('get_health what=day', () => {
     expect(await late.read.handle({ what: 'day', day: '2026-11-30' }, {} as never)).toMatchObject({ ok: false, code: 'invalid_args' });
     expect(late.calls).toEqual([]);
   });
-
-  it('refuses while any source keeps storage without model use, and never reads the row', async () => {
-    const mixed = [...granted, consentRow('whoop', 'storage_compute', 'granted'), consentRow('whoop', 'model_processing', 'withdrawn')];
-    const { calls, read } = book({ health_scores_read: scores(today) }, mixed);
-    expect(await read.handle({ what: 'day', day: today }, {} as never)).toMatchObject({ ok: true, data: { state: 'unavailable', reason: 'consent_withdrawn' } });
-    expect(await read.handle({ what: 'days', window: 7 }, {} as never)).toMatchObject({ ok: true, data: { state: 'unavailable', reason: 'consent_withdrawn' } });
-    expect(calls.filter(fn => fn !== 'health_consent_list')).toEqual([]);
-  });
 });
 
 describe('get_health what=days', () => {

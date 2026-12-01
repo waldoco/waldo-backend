@@ -138,7 +138,6 @@ export const healthReadingsResultSchema = z.discriminatedUnion('state', [
 // A derived scores part as the health plane stored it (each part is checked by the plane's own validator when written). The
 // read passes it on whole; a part the row lacks is left out, never filled.
 const storedPart = z.record(z.string(), z.unknown());
-const healthUnavailableSchema = z.strictObject({ state: z.literal('unavailable'), reason: healthReadUnavailableReasonSchema, next: z.string().min(1).max(400).optional() });
 // what=day: one local day's scores row. training_load is read from the newest scored day only, and says so on any other day.
 export const healthDayResultSchema = z.strictObject({
   state: z.literal('available'), what: z.literal('day'), day: healthReadDaySchema, timezone: z.string().min(1), compiled_at: z.iso.datetime(),
@@ -162,7 +161,7 @@ export const healthStatusResultSchema = z.strictObject({
   long_history: statusPart(z.strictObject({ granted: z.boolean(), horizon: healthReadDaySchema.nullable(), uploads: z.array(z.strictObject({ source: z.string(), kind: z.string(), chunks: z.int().nonnegative(), samples: z.int().nonnegative() })) })),
   sleep_need_minutes: statusPart(z.number().nullable()),
 });
-export const getHealthResultSchema = z.union([healthReadingsResultSchema, healthDayResultSchema, healthDaysResultSchema, healthStatusResultSchema, healthUnavailableSchema]);
+export const getHealthResultSchema = z.union([healthReadingsResultSchema, healthDayResultSchema, healthDaysResultSchema, healthStatusResultSchema]);
 export type GetHealthResult = z.infer<typeof getHealthResultSchema>;
 export type HealthReadingsResult = z.infer<typeof healthReadingsResultSchema>;
 

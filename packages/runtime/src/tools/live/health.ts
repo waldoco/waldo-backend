@@ -299,10 +299,7 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock): ToolH
     }
     const consent = await book.consent();
     if (consent.kind !== 'granted') return unavailable(consent.kind);
-    // A scores row checks only storage consent on its sources and does not name them: while any source keeps storage without
-    // model use, a derived read refuses rather than show a row that may rest on it.
     if (what === 'day' || what === 'days') {
-      if (consent.unmixed) return unavailable(consent.unmixed);
       return what === 'day' ? readDay(book, input.day!, today) : readDays(book, input.window!);
     }
     let raw: unknown;
