@@ -161,6 +161,7 @@ import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
 import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { actsOnOutside } from '../tools/run-authority';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
+import { keepOpaqueIds } from './opaque-ids';
 
 export type HookRegistry<Ctx> = readonly HookHandler<Ctx>[];
 
@@ -551,8 +552,9 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
       destination,
       sourceTaint.data,
     );
+    // An opaque id (a strict id pattern in the tool's schema) was checked with the call and goes on as written (hooks/opaque-ids).
     return sanitized.ok
-      ? { ok: true, payload: { ...payload, args: sanitized.payload } }
+      ? { ok: true, payload: { ...payload, args: keepOpaqueIds(TOOL_ARG_SCHEMAS[tool.data], payload.args, sanitized.payload) } }
       : sanitized.result;
   },
 };
