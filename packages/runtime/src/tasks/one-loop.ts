@@ -131,7 +131,13 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
   let shown = page.facts, text = contextFor(shown);
   while (shown.length > 0 && !fitsPromptBudget(text, RUN_CONTEXT_CAP)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
-  const cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  let cursor = shown.at(-1)?.id ?? deps.lease.cursor();
+  // A run that reads past its page (whats_new_since) moves the cursor over what it read, when the read starts at or before
+  // where the cursor stands: a read that jumps ahead skipped facts, which stay unread. Released only with a completed run.
+  const readFacts = (from: number, through: number) => {
+    const stands = cursor === null ? 0 : Number(cursor);
+    if (Number.isSafeInteger(stands) && from <= stands && through > stands) cursor = String(through);
+  };
   const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
   // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
   // the alarm. A fenced run is placed again shortly instead.
@@ -148,7 +154,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     throw error;
   };
   let end: EndRunArgs | null;
-  try { end = await deps.run(trace, text, deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000))); }
+  try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts }); }
   catch (error) { return failed(error); }
   const made = deps.madeLines?.(trace) ?? [];
   const { outcome, words, timers } = outcomeOfEnd(end);
