@@ -8,7 +8,7 @@ it.each(names)('the owner can discover a ready-to-use %s procedure with named to
   expect(skill, name).toBeDefined();
   expect(skill!.trigger_condition.length).toBeLessThanOrEqual(200);
   expect(skill!.required_tools.length).toBeGreaterThan(0);
-  expect(skill!.body_markdown).toContain('Done');
+  expect(skill!.required_tools.some(tool => skill!.body_markdown.includes(tool)), name).toBe(true);
 });
 it('loading a procedure does not duplicate the doing and health instructions', () => {
   const base = messagingSystemPrompt([]);
