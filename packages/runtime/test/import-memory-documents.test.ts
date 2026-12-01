@@ -89,18 +89,16 @@ describe('a memory or notes file the owner uploads', () => {
     const t = await setup(storage);
     const memory = await t.upload('chatgpt-memory.md', text(CHATGPT_MEMORY));
     const health = { kind: 'health', text: 'Resting heart rate is usually 54 bpm', evidence_quote: 'My resting heart rate is usually 54 bpm', conversation_id: 'document' };
-    // In a turn that read outside content (the file itself), the dispatcher withholds the reading, so none is kept: the fence holds.
+    // A turn that read the file itself keeps the reading too (owner rulings, 1 December 2026: memory may hold health numbers),
+    // as a dated statement; only the owner's health memory setting turns it off (below).
     const tainted = dataOf<Imported>(await t.run('import_memories', { source: 'chatgpt', file_id: memory.file_id, revision: memory.revision, claims: [health] }));
-    expect(tainted.results[0]).toMatchObject({ status: 'refused', reason: 'health_value_withheld' });
-    // In a turn of the owner's own words only, it is kept as a dated statement.
-    dataOf<Imported>(await t.run('import_memories', { source: 'chatgpt', file_id: memory.file_id, revision: memory.revision, claims: [health] }, 'Keep my resting heart rate from it.', null));
+    expect(tainted.results[0]).toMatchObject({ status: 'stored' });
     expect(t.claims.claims().find(claim => claim.kind === 'health')?.text).toBe('Resting heart rate is usually 54 bpm (as the owner wrote it, 2026-11-30)');
     const notes = await t.upload('about-me.txt', text(NOTES), 'text/plain');
-    // A credential in the arguments is refused before the handler runs, and nothing from that call is kept.
-    const credential = await t.run('import_memories', { source: 'notes', file_id: notes.file_id, revision: notes.revision, claims: [
+    // A credential in the arguments is removed in place before the handler runs, so no stored claim carries it.
+    await t.run('import_memories', { source: 'notes', file_id: notes.file_id, revision: notes.revision, claims: [
       { kind: 'fact', text: 'Their API key', evidence_quote: 'My API key is sk-live-0000000000000000000000000000', conversation_id: 'document' }] });
-    expect(credential).toMatchObject({ ok: false, code: 'forbidden' });
-    expect(t.claims.claims().some(claim => claim.text === 'Their API key')).toBe(false);
+    expect(JSON.stringify(t.claims.claims())).not.toContain('sk-live-0000');
     const kept = dataOf<Imported>(await t.run('import_memories', { source: 'notes', file_id: notes.file_id, revision: notes.revision, claims: [
       { kind: 'preference', text: 'Prefers meetings after 11am', evidence_quote: 'I prefer meetings after 11am', conversation_id: 'document' },
     ] }));

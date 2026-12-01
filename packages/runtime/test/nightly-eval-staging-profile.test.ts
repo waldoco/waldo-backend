@@ -47,7 +47,7 @@ describe('the staging profile', () => {
   it('reads staging as it is deployed: the harness loader, compaction on, the items forget barrier, semantic recall, the chat model', () => {
     const profile = stagingProfile(STAGING);
     expect(profile).toMatchObject({ label: 'staging', model: OWNER_MODELS[modelProviderSetting(STAGING.WALDO_MODEL_PROVIDER)].chat, toolLoader: 'harness', forgetBarrier: 'items', semantic: true });
-    expect(profile.compaction.enabled).toBe(true);
+    expect(profile.compaction).toMatchObject({ enabled: true, steppedWindow: true });
     expect(profile.toolSearch).toBeUndefined();
   });
 
@@ -58,7 +58,7 @@ describe('the staging profile', () => {
     expect(stagingProfile({ ...STAGING, WALDO_FORGET_BARRIER: 'off' }).forgetBarrier).toBe('reads');
     expect(stagingProfile({ ...STAGING, WALDO_COMPACTION: 'off' }).compaction.enabled).toBe(false);
     // The history budget and the stepped target are the deploy's own, read as the Worker reads them.
-    const tuned = stagingProfile({ ...STAGING, WALDO_CALL_CEILINGS: '1', WALDO_HISTORY_BUDGET_TOKENS: '14000', WALDO_STEPPED_WINDOW_TARGET: '0.7' }).compaction;
+    const tuned = stagingProfile({ ...STAGING, WALDO_HISTORY_BUDGET_TOKENS: '14000', WALDO_STEPPED_WINDOW_TARGET: '0.7' }).compaction;
     expect([tuned.budgetTokens, tuned.steppedTarget]).toEqual([14_000, 0.7]);
   });
 

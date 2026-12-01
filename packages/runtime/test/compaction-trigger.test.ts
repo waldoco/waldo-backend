@@ -67,8 +67,8 @@ const say = (responder: ReturnType<typeof createOwnerResponder>, n: number, text
   responder.respond(ownerTyped({ traceId: `app-${n}`, conversationRef: 'owner', surface: 'app', text }), (_name, work) => work());
 
 describe('the deploy switch', () => {
-  it('is on only for the exact value "on", and leaves every other setting at its default', () => {
-    expect(compactionSettings({ WALDO_COMPACTION: 'on' })).toEqual({ ...COMPACTION, enabled: true });
+  it('is on only for the exact value "on", and leaves every other setting at its default, the window cut in steps', () => {
+    expect(compactionSettings({ WALDO_COMPACTION: 'on' })).toEqual({ ...COMPACTION, enabled: true, steppedWindow: true });
     for (const value of [undefined, '', 'off', 'ON', 'true', '1', ' on']) expect(compactionSettings({ WALDO_COMPACTION: value }).enabled).toBe(false);
     expect(COMPACTION.enabled).toBe(false);
   });

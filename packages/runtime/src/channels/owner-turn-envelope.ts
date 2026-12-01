@@ -92,8 +92,10 @@ export type OwnerResponder = Readonly<{
   // ran near its budget. Never throws; a failure is one content-free `compaction` hop. Inert while the switch is off.
   compactIfDue?(conversationRef: string): Promise<void>;
   // The same compaction as a post-run job, once the turn's run has settled: its own scope (deadline and fence) and an
-  // admitted context naming the chain, so it never holds a turn open. Reads the chain from the store the context names.
-  compactChain?(trace: string, context: OwnerContextCapability, scope: RunEffectScope): Promise<void>;
+  // admitted context naming the chain, so it never holds a turn open. Reads the chain from the store the context names. A
+  // chain named by its ref alone is a chat's own chain off the one timeline, read from the store its turns ran on, under
+  // the same authority as those turns: no context.
+  compactChain?(trace: string, chain: OwnerContextCapability | string, scope: RunEffectScope): Promise<void>;
   // The model's raw answer naming a thread from its first exchange; the caller checks it against the contract. The scope
   // is the call's own: its deadline bounds every attempt and its signal aborts the request in flight.
   threadTitle(trace: string, exchange: string, scope: RunEffectScope): Promise<string>;

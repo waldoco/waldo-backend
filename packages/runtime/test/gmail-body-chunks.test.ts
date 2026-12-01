@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildSessionState, MODEL_CONTEXT_MAX_CHARS, readThreadArgsSchema } from '@waldo/contracts';
+import { buildSessionState, readThreadArgsSchema } from '@waldo/contracts';
 import { b64url, googleClient } from '../src/connectors/google';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { sanitise } from '../src/scribe/sanitiser';
@@ -133,16 +133,18 @@ describe('read_thread body chunks', () => {
     expect(relays).toEqual([[{ kind: 'otp', value: '654321' }], [{ kind: 'password_reset', value: reset }]]);
   });
 
-  it('withholds a health reading split across a chunk boundary, which the per-result scribe would pass', async () => {
-    const read = reader(thread([plain('m1', `${words(11_987)} Asha slept 5 hours last night. ${words(5_000)}`)]));
+  it('keeps a health reading split across a chunk boundary as written once the chunks are joined (owner ruling, 1 December 2026)', async () => {
+    const body = `${words(11_987)} Asha slept 5 hours last night. ${words(5_000)}`;
+    const read = reader(thread([plain('m1', body)]));
     const chunks = await readAll(read, shown(await read.handle({ thread_id: 't', limit: 10 } as never))[0]!);
+    expect(chunks).toHaveLength(2);
     // Each chunk as the model receives it: one tool result through the scribe.
-    const scribed = chunks.map(body => {
-      const result = sanitise({ payload: { body }, destination: 'internal_context', source_taint: 'external', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'] });
+    const scribed = chunks.map(chunk => {
+      const result = sanitise({ payload: { body: chunk }, destination: 'internal_context', source_taint: 'external', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'] });
       return result.ok ? (result.payload as { body: string }).body : '';
     }).join('');
-    expect(scribed).toContain('Asha [health value withheld] last night.');
-    expect(scribed).not.toContain('slept 5');
+    expect(scribed).toBe(body);
+    expect(scribed).toContain('Asha slept 5 hours last night.');
   });
 
   it('reads a body past 200,000 characters whole, never cut, and still quarantines a code or link far into it', async () => {
@@ -231,18 +233,20 @@ describe('read_thread arguments', () => {
   });
 });
 
-// Health readings are replaced by markers, so a dense body can grow past the scribe's limit (the largest model window; each
-// "steps: 3 " grows by about 18 characters). That one message is withheld;
-// the rest of the thread reads, and a retry cannot help, so it is not reported as transient.
+// Readings no longer refuse a body (owner ruling, 1 December 2026), and a written secret loses its span in place; a secret
+// only a decoded view shows still refuses it. That one message is withheld; the rest of the thread reads, and a retry cannot
+// help, so it is not reported as transient.
 describe('a body the scribe refuses', () => {
-  const dense = 'steps: 3 '.repeat(Math.ceil(MODEL_CONTEXT_MAX_CHARS / 18));
+  const encoded = btoa(`token ghp_${'A'.repeat(30)} end`);
+  const hidden = `Quarterly figures attached. Ref ${encoded} thanks.`;
   it('is withheld on its own, and the other messages in the thread are still read', async () => {
-    const result = await reader(thread([plain('m1', dense), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10 } as never);
+    const result = await reader(thread([plain('m1', hidden), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10 } as never);
     expect(result).toMatchObject({ ok: true });
     const [first, second] = shown(result) as (Shown & { body_withheld?: string })[];
     expect(first!.body_withheld).toBe('scribe_refused');
     expect(first!.body).toContain('withheld');
-    expect(first!.body).not.toContain('steps');
+    expect(first!.body).not.toMatch(/Quarterly figures|ghp_/);
+    expect(first!.body).not.toContain(encoded);
     expect(second).toMatchObject({ id: 'm2', body: 'short note' });
     expect(second).not.toHaveProperty('body_withheld');
   });
@@ -250,16 +254,18 @@ describe('a body the scribe refuses', () => {
   it('is logged once with the scribe\'s check and reason, and nothing of the message', async () => {
     const lines: string[] = [];
     const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
-    try { await reader(thread([plain('m1', dense, 'Quarterly steps')])).handle({ thread_id: 't', limit: 10 } as never); } finally { log.mockRestore(); }
+    try { await reader(thread([plain('m1', hidden, 'Quarterly keys')])).handle({ thread_id: 't', limit: 10 } as never); } finally { log.mockRestore(); }
     const withheld = lines.filter(line => line.includes('mail_body_withheld'));
     expect(withheld).toHaveLength(1);
-    expect(JSON.parse(withheld[0]!)).toEqual({ hop: 'mail_body_withheld', ok: false, code: expect.stringMatching(/^[a-z_]+:[a-z_]+$/) });
-    expect(withheld[0]).not.toMatch(/steps|Quarterly|sender@/);
+    expect(JSON.parse(withheld[0]!)).toEqual({ hop: 'mail_body_withheld', ok: false, code: 'canary_token:secret_leak' });
+    expect(withheld[0]).not.toMatch(/Quarterly|figures|sender@|ghp_/);
+    expect(withheld[0]).not.toContain(encoded);
   });
 
   it('is refused, not retried as transient, when its continuation is asked for', async () => {
-    const result = await reader(thread([plain('m1', dense), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10, body_message_id: 'm1', body_offset: 0 } as never);
+    const result = await reader(thread([plain('m1', hidden), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10, body_message_id: 'm1', body_offset: 0 } as never);
     expect(result).toMatchObject({ ok: false, code: 'rejected' });
-    expect(JSON.stringify(result)).not.toContain('steps');
+    expect(JSON.stringify(result)).not.toMatch(/Quarterly figures|ghp_/);
+    expect(JSON.stringify(result)).not.toContain(encoded);
   });
 });

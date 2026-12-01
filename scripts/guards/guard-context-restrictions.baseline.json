@@ -254,9 +254,6 @@
   "packages/runtime/src/context-composer/types.ts": {
     "withholding": 1
   },
-  "packages/runtime/src/conversation/health-fence.ts": {
-    "withholding": 1
-  },
   "packages/runtime/src/conversation/inward-receipts.ts": {
     "text_cut": 1
   },

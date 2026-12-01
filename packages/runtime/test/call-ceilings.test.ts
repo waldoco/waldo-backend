@@ -1,5 +1,5 @@
 // A chat call has a ceiling on its whole input. Its history is held to the conversation layer's budget, and within a turn,
-// once the tool turns would carry the request past the hard ceiling, every result but the newest round's is cleared. The
+// once the tool turns would carry the request past the ceiling, every result but the newest round's is cleared. The
 // owner's words are never what gives way.
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -10,11 +10,11 @@ import { runToolLoop, TOOL_OUTPUT_LIMIT } from '../src/conversation/tool-loop';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
 
-it('every chat chain is held to the conversation layer budget, and the rest of the settings stay as they were', () => {
-  expect(compactionSettings({})).toEqual({ ...COMPACTION, budgetTokens: CONTEXT_BUDGET.historyTokens });
+it('every chat chain is held to the conversation layer budget in steps, and the rest of the settings stay as they were', () => {
+  expect(compactionSettings({})).toEqual({ ...COMPACTION, steppedWindow: true, budgetTokens: CONTEXT_BUDGET.historyTokens });
   expect(CONTEXT_BUDGET.historyTokens).toBe(CONVERSATION_INPUT_BUDGET_TOKENS);
   expect(compactionSettings({}).summaryInputTokens).toBe(Math.floor(usableContextTokens(WALDO_CHAT_MODEL) / 2));
-  expect(compactionSettings({ WALDO_COMPACTION: 'on', WALDO_STEPPED_WINDOW: '1' }))
+  expect(compactionSettings({ WALDO_COMPACTION: 'on' }))
     .toEqual({ ...COMPACTION, enabled: true, steppedWindow: true, budgetTokens: CONTEXT_BUDGET.historyTokens });
 });
 

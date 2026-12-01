@@ -237,14 +237,21 @@ describe('a value encoded past the decode limit is withheld, not the whole page'
     const inline = (payload: Record<string, unknown>) => sanitise({ payload: payload as never, destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' });
     const offload = (payload: Record<string, unknown>) => guardForOffload({ payload: JSON.stringify(payload), destination: 'internal_context', canary_tokens: [...canaryTokens], source_taint: 'external' });
 
-    it('a plain canary in another task refuses the page, inline and offloaded', () => {
+    // Owner ruling, 1 December 2026: a canary the rewrite reaches loses its span in place on the inline path. The offloaded copy
+    // still refuses the page, because the deep-value pass reads the page before the rewrite and the copy's strings are
+    // serialized there; on its own (no deep value) the same canary loses its span in the copy too.
+    it('a plain canary in another task loses its span inline; the offloaded page is refused', () => {
       const page = { tasks: [{ notes: deep }, { notes: `ref ${canaryTokens[1]}` }] };
-      for (const scribed of [inline(page), offload(page)]) expect(scribed).toMatchObject({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      expect(inline(page)).toEqual({ ok: true, source_taint: 'external', redactions: [{ kind: 'deep_encoding', count: 1 }, { kind: 'credential', count: 1 }], payload: { tasks: [{ notes: DEEP_ENCODING_MARKER }, { notes: `ref ${CREDENTIAL_MARKER}` }] } });
+      expect(offload(page)).toEqual({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      expect(offload({ tasks: [{ notes: `ref ${canaryTokens[1]}` }] })).toMatchObject({ ok: true, payload: JSON.stringify({ tasks: [{ notes: `ref ${CREDENTIAL_MARKER}` }] }), redactions: [{ kind: 'credential', count: 1 }] });
     });
 
     it('a plain canary glued to a deep token refuses the page rather than going with the widened span', () => {
       const page = { tasks: [{ notes: `ref ${canaryTokens[1]}${deep} y` }] };
-      for (const scribed of [inline(page), offload(page)]) expect(scribed).toMatchObject({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      // Inline it is refused as a decode, not a canary: the deep-value pass does not withhold this token in place.
+      expect(inline(page)).toEqual({ ok: false, check: 'size_cap', reason: 'invalid_payload', diagnostic: { stage: 'decode', decode: { cause: 'nesting', kind: 'base64', depth: 3 } } });
+      expect(offload(page)).toEqual({ ok: false, check: 'canary_token', reason: 'canary_leak' });
     });
 
     it('a deep key beside a deep value refuses the page as a decode, inline and offloaded', () => {

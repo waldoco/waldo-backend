@@ -103,8 +103,6 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   // "Why this changed": the turn's successful reads, which the tool loop records while the trail is on, and the steps a
   // proposing call claimed (its `why`, taken off its arguments).
   turnReads?: TrailRead[];
-  // Set by the tool loop once a request has shown the model the owner's health readings (conversation/health-fence).
-  healthShown?: boolean;
   claimedWhy?: unknown;
   whySteps?: readonly TrailStep[];
   // Where the owner asked: the surface and conversation of the owner's own turn, or of the turn whose card an approved replay

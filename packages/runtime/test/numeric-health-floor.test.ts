@@ -412,7 +412,8 @@ describe('trace redaction takes every value a reading carries', () => {
   });
 });
 
-// The egress floor over the same shapes: what leaves is refused, what reaches the model from outside is withheld.
+// The egress floor over the same shapes: what leaves is refused; what reaches the model from outside is read whole (owner
+// ruling, 1 December 2026).
 const CANARIES = ['a1b2c3d4e5f60718', '0f1e2d3c4b5a6978', '9a8b7c6d5e4f3021'];
 const egress = (text: string, destination: SanitiseDestination) =>
   sanitise({ payload: destination === 'send_message' ? text : { body: text }, destination, canary_tokens: [...CANARIES], source_taint: 'external' });
@@ -422,9 +423,9 @@ const passedUnchanged = (text: string, destination: SanitiseDestination): boolea
 };
 
 describe('a wrist temperature given as a whole number, with no unit', () => {
-  it.each(['wrist temp 36', 'wrist temperature 36', 'Wrist temperature: 36', 'wrist temp was 35', 'wrist temp 97'])('holds %s at every destination', (text) => {
+  it.each(['wrist temp 36', 'wrist temperature 36', 'Wrist temperature: 36', 'wrist temp was 35', 'wrist temp 97'])('holds %s wherever it would leave, and passes it whole to the model', (text) => {
     for (const destination of ['send_message', 'memory_block'] as const) expect(egress(text, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
-    expect(passedUnchanged(text, 'internal_context')).toBe(false);
+    expect(passedUnchanged(text, 'internal_context')).toBe(true);
     expect(numericHealthIn(text)).toBe(true);
     expect(redactNumericHealth(text, '[H]')).not.toMatch(/\d/);
   });
