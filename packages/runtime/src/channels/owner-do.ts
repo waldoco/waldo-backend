@@ -35,7 +35,7 @@ import { iMessageApprovalCaller, iMessageCardIsLatest } from './imessage/approva
 import { redactIMessageEntries } from './imessage/forget';
 import { CONSOLE_IMESSAGE_PATH, CONSOLE_PHOTON_START_PATH, iMessageConsoleAction, iMessageConsolePage, isIMessageConsoleAction } from './imessage/console';
 import { photonStart } from './imessage/photon-routes';
-import { IMESSAGE_TURN_DEADLINE_MS, IMessageOwnerInbox, type IMessageInboxRecord } from './imessage/owner-inbox';
+import { IMESSAGE_TURN_DEADLINE_MS, IMessageOwnerInbox, type IMessageInboxRecord } from './imessage/owner-inbox'; import { compactIMessageChain, iMessageCompaction, type IMessageCompaction } from './imessage/compaction'; import { compactionJob } from './compaction-job';
 import { admitIMessageHandoff, currentIMessageAuthority, drainIMessageOutbox, handOffIMessageProgress, handOffIMessageStopAnswer, iMessageOwnerContext, iMessageTapbacks, iMessageTurnParts, iMessageTurnText, noteIMessageReactionHandoff, openIMessageTurnMedia, openedForTurn, type OwnerHost } from './imessage/owner-runtime';
 import { reactToMessageHandler } from '../tools/live/react-to-message'; import { whatsAppReactions, type WhatsAppTurnReaction } from './whatsapp-reaction';
 import { PROGRESS_WRITE_MAX_MS, ProgressPacer, progressInput, type ProgressTiming } from './progress-pacer';
@@ -595,7 +595,7 @@ const WORKOUT_NOTED_KEY = 'health_workout_noted_v1';
 // What an app chain's compaction needs from the turn that made it due, and the chains a drain asked to compact in a later
 // pass, each with when it was asked.
 type AppCompaction = Pick<AppInboxRecord, 'id' | 'owner' | 'sessionHash' | 'conversationRef' | 'threadRevision'>;
-type CompactionPending = Readonly<{ app: readonly (AppCompaction & Readonly<{ at: number }>)[]; chats: readonly Readonly<{ chat: TimelineChat; at: number }>[] }>;
+type CompactionPending = Readonly<{ app: readonly (AppCompaction & Readonly<{ at: number }>)[]; chats: readonly Readonly<{ chat: TimelineChat; at: number }>[]; imessage?: IMessageCompaction & Readonly<{ at: number }> }>;
 const COMPACTION_PENDING_KEY = 'compaction_pending_v1';
 // The wake for pending compactions lands this long after it is armed, so the pass that asked for one finishes without
 // counting it as due, and the next pass takes it.
@@ -1347,7 +1347,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   async admitIMessageTurn(input: IMessageTurnHandoff): Promise<'admitted' | 'duplicate' | 'conflict' | 'capacity' | 'refused'> {
     const outcome = await admitIMessageHandoff(this.imessageHost, input);
     if (outcome === 'admitted') {
-      this.fenceWakeForOwner();
+      this.fenceWakeForOwner(); this.compactionAbort?.abort();
       const subject = String(appSubjectFor(input.ownerDoName));
       if (this.ctx.storage.kv.get<string>('imessage_subject') !== subject) { this.ctx.storage.kv.put('imessage_subject', subject); this.runtimes = {}; }
       this.ctx.waitUntil(this.serial(() => this.drainIMessage()).catch(() => { console.error('imessage inbox drain deferred'); }));
@@ -1399,7 +1399,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (!composition) return;
     const inbox = new IMessageOwnerInbox(this.ctx.storage);
     inbox.recover(this.imessageAttempts, this.iMessageFailureNotice);
-    for (const row of inbox.records()) this.iMessageStop(row);
+    for (const row of inbox.records()) this.iMessageStop(row); let ran: IMessageCompaction | undefined; // the last turn's chain, compacted once every reply is handed off
     for (const pending of inbox.records().filter(row => row.state === 'admitted')) {
       let current = false;
       try { await currentIMessageAuthority(this.imessageHost.env, pending); current = true; }
@@ -1417,7 +1417,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           this.iMessageOpened = parts && { ...parts, runId: scope.runId };
           this.iMessageProgress = this.startIMessageProgress(record, scope);
           const subject = appSubjectFor(record.ownerDoName);
-          await this.turn({ update_id: record.updateId, message: { message_id: record.updateId, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: iMessageTurnText(record) } }, 'imessage', true, scope);
+          await this.turn({ update_id: record.updateId, message: { message_id: record.updateId, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: iMessageTurnText(record) } }, 'imessage', true, scope); ran = iMessageCompaction(record);
         }
         completed = true;
       } catch { console.error('imessage execution outcome unconfirmed'); }
@@ -1426,7 +1426,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await drainIMessageOutbox(this.imessageHost, composition.policy.replyHandoffMaxAgeMs);
     }
     await drainIMessageOutbox(this.imessageHost, composition.policy.replyHandoffMaxAgeMs);
-    await this.rearmEveryWake();
+    if (ran) await this.compactIMessage(ran, alarmEnd); await this.rearmEveryWake();
   }
   // A turn that closes without its reply (a model or tool error, its deadline, an empty reply, an eviction) gets the app's
   // fixed notice, frozen in the transaction that closes it: never the error, never the owner's words. A notice that cannot
@@ -2625,25 +2625,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     }
     await this.rearmWithSchedule();
   }
-  // A chain's compaction job, after the turn that made it due. Its own scope and deadline, the owner admitted again through
-  // the session the turn ran under, and the thread's fence; off unless WALDO_COMPACTION=on. Anything that ends it early
-  // writes no summary, and the chain's next eligible reply asks again; one the alarm pass has no room for says so.
+  // A chain's compaction job (compaction-job.ts), the owner admitted again through the session the turn ran under and inside
+  // the thread's fence; off unless WALDO_COMPACTION=on.
   private async compactApp(record: AppCompaction, alarmEnd?: number): Promise<'no_time' | undefined> {
-    if(!compactionSettings(this.env).enabled)return;
-    const started=Date.now(),deadline=started+COMPACTION_BUDGET_MS;
-    if(alarmEnd!==undefined&&alarmEnd<deadline)return 'no_time';
-    const runtime=this.setup('app'),trace=`compaction:${record.id}`,abort=new AbortController(),timer=setTimeout(()=>abort.abort(),COMPACTION_BUDGET_MS);
-    const admit=()=>{if(abort.signal.aborted||Date.now()>=deadline)throw new ClosedRunError();};
-    this.compactionAbort=abort;
-    const scope=this.threadFenced({runId:trace,attempt:trace,deadline,signal:abort.signal,admit,commit:work=>this.ctx.storage.transactionSync(()=>{admit();return work();})},threadOfChain(record.conversationRef),record.threadRevision);
-    try{
-      await runtime.ready;
-      const context=await this.appContext(record.owner,record.sessionHash,'Compact this conversation.',trace,started,scope,{conversationRef:record.conversationRef});
-      const principal=context.invocation.verified_authority.principal_ref,thread=threadOfChain(record.conversationRef);
-      if(context.conversationRef!==(thread?threadChainRef(principal,thread):ownerChainRef('app',principal)))throw new ClosedRunError();
-      await runtime.compactChain(trace,context,scope);
-    }catch(error){runtime.log({trace,hop:'compaction',ms:Date.now()-started,ok:false,code:error instanceof ClosedRunError?'closed':'unavailable'});}
-    finally{clearTimeout(timer);abort.abort();if(this.compactionAbort===abort)this.compactionAbort=undefined;}
+    if(!compactionSettings(this.env).enabled)return; const abort=this.compactionAbort=new AbortController(),thread=threadOfChain(record.conversationRef);
+    try{return await compactionJob({runtime:this.setup('app'),trace:`compaction:${record.id}`,abort,...(alarmEnd===undefined?{}:{alarmEnd}),commit:work=>this.ctx.storage.transactionSync(work),fence:scope=>this.threadFenced(scope,thread,record.threadRevision),
+      contextOf:async(scope,started)=>{const context=await this.appContext(record.owner,record.sessionHash,'Compact this conversation.',`compaction:${record.id}`,started,scope,{conversationRef:record.conversationRef}),principal=context.invocation.verified_authority.principal_ref;
+        if(context.conversationRef!==(thread?threadChainRef(principal,thread):ownerChainRef('app',principal)))throw new ClosedRunError();return context;}});}
+    finally{if(this.compactionAbort===abort)this.compactionAbort=undefined;}
   }
   // The chat's chain after the owner's turns on it: the owner's own chain while the chat is on the timeline, else the chat's
   // own. An app, WhatsApp or Telegram message admitted meanwhile stops it, as it stops the app's own compaction.
@@ -2658,12 +2647,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // WALDO_COMPACTION_WAKE: a drain that makes chains due leaves their compaction to a later alarm pass of its own, so the pass
   // that ran the owner's turns never also waits on a summary call.
   private compactionWake(): boolean { return this.env.WALDO_COMPACTION_WAKE === '1'; }
+  // The iMessage chain after the owner's turns on it, admitted again through the binding the last turn ran under.
+  private async compactIMessage(chain: IMessageCompaction, alarmEnd?: number, inline = !this.compactionWake()): Promise<'no_time' | undefined> { if (!compactionSettings(this.env).enabled) return; if (!inline) { await this.askCompaction({ imessage: chain }); return; }
+    const abort = this.compactionAbort = new AbortController(); try { return await compactIMessageChain(this.imessageHost, this.setup('imessage'), chain, abort, alarmEnd); } finally { if (this.compactionAbort === abort) this.compactionAbort = undefined; } }
   // A chain asked for again replaces its earlier ask, so it waits for the pass after the turn that asked last.
-  private async askCompaction(asked: Readonly<{ app?: AppCompaction; chat?: TimelineChat }>): Promise<void> {
+  private async askCompaction(asked: Readonly<{ app?: AppCompaction; chat?: TimelineChat; imessage?: IMessageCompaction }>): Promise<void> {
     const kv = this.ctx.storage.kv, pending = kv.get<CompactionPending>(COMPACTION_PENDING_KEY) ?? { app: [], chats: [] }, at = Date.now();
     kv.put(COMPACTION_PENDING_KEY, {
       app: asked.app ? [...pending.app.filter(record => record.conversationRef !== asked.app!.conversationRef), { ...asked.app, at }] : pending.app,
-      chats: asked.chat ? [...pending.chats.filter(entry => entry.chat !== asked.chat), { chat: asked.chat, at }] : pending.chats,
+      chats: asked.chat ? [...pending.chats.filter(entry => entry.chat !== asked.chat), { chat: asked.chat, at }] : pending.chats, ...(asked.imessage ? { imessage: { ...asked.imessage, at } } : pending.imessage ? { imessage: pending.imessage } : {}),
     } satisfies CompactionPending);
     await armCompactionWake(this.ctx.storage, at + COMPACTION_WAKE_DELAY_MS);
   }
@@ -2674,7 +2666,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private async compactDue(passStart: number, alarmEnd?: number): Promise<void> {
     const kv = this.ctx.storage.kv, pending = kv.get<CompactionPending>(COMPACTION_PENDING_KEY);
     if (!pending) { kv.delete(COMPACTION_DUE_KEY); return; }
-    const left = { app: pending.app.filter(entry => entry.at >= passStart), chats: pending.chats.filter(entry => entry.at >= passStart) };
+    const left: { app: (typeof pending.app)[number][]; chats: (typeof pending.chats)[number][]; imessage?: typeof pending.imessage } = { app: pending.app.filter(entry => entry.at >= passStart), chats: pending.chats.filter(entry => entry.at >= passStart), ...(pending.imessage && pending.imessage.at >= passStart ? { imessage: pending.imessage } : {}) };
     // A compaction the pass has no room for does nothing and says so; it waits for the next pass.
     for (const record of pending.app.filter(entry => entry.at < passStart)) {
       if (this.appInbox.records().some(row => row.state === 'admitted') || await this.compactApp(record, alarmEnd) === 'no_time') left.app.push(record);
@@ -2683,9 +2675,10 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if ((await this.inbox.records()).some(record => record.state === 'admitted') || this.whatsappInbox().records().some(record => record.state === 'admitted')
         || await this.compactTimeline(entry.chat, alarmEnd, true) === 'no_time') left.chats.push(entry);
     }
+    const imessage = pending.imessage && pending.imessage.at < passStart ? pending.imessage : undefined; if (imessage && (new IMessageOwnerInbox(this.ctx.storage).records().some(record => record.state === 'admitted') || await this.compactIMessage(imessage, alarmEnd, true) === 'no_time')) left.imessage = imessage;
     // Written only once the work is done: a pass cut off before here leaves every request for the next one.
     kv.delete(COMPACTION_DUE_KEY);
-    if (!left.app.length && !left.chats.length) { kv.delete(COMPACTION_PENDING_KEY); return; }
+    if (!left.app.length && !left.chats.length && !left.imessage) { kv.delete(COMPACTION_PENDING_KEY); return; }
     kv.put(COMPACTION_PENDING_KEY, left satisfies CompactionPending);
     console.log(JSON.stringify({ hop: 'compaction', ok: true, code: 'deferred', detail: `app=${left.app.length} chats=${left.chats.length}` }));
     await armCompactionWake(this.ctx.storage, Date.now() + COMPACTION_WAKE_DELAY_MS);
@@ -5737,7 +5730,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const record=this.activeIMessage;
         if(!record||record.id!==scope.runId||record.attempt!==scope.attempt||turn.text!==iMessageTurnText(record))throw new ClosedRunError();
         let health:ReturnType<typeof healthContext.latest>|undefined; return iMessageOwnerContext(this.imessageHost,record,scope,{health:()=>health??=healthContext.latest(turn.traceId),ownerProfile:google.nameLine});
-      }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,{...compactionSettings(this.env),enabled:false}),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
+      }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,compactionSettings(this.env)),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
       // Scheduled jobs for an owner whose only surface is iMessage run as the owner the pass admitted.
       jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
     );
