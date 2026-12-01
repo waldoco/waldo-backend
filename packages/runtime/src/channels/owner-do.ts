@@ -809,7 +809,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private activeAbort: AbortController | undefined;
   // The chain compaction running in the serial queue, if any; an owner's new app message stops it so its turn starts now.
   private compactionAbort: AbortController | undefined;
-  private compactingChat: TimelineChat | undefined; // the chat whose own chain (off the one timeline) is being summarised
+  private compactingChat: TimelineChat | undefined; private compacting = (chat: TimelineChat) => this.compactingChat === chat; // the chat whose own chain (off the one timeline) is being summarised
 
   // Background task jobs (task_jobs): this object writes every row and is their only retry owner. The book is built per
   // use, so an owner storage erase leaves no handle to a dropped table.
@@ -1144,7 +1144,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       if (text === '/stop') await this.stopOwnerWork();
       // On the timeline a message that runs as the owner's Telegram turn shares the chain a compaction in flight is
       // summarising: it ends that one. A button tap or a command does not write the chain.
-      if (admitted === 'admitted' && !telegramDirect(raw) && ((oneTimelineEnabled(this.env) && this.chatsOnTimeline()) || this.compactingChat === 'telegram')) this.compactionAbort?.abort();
+      if (admitted === 'admitted' && !telegramDirect(raw) && ((oneTimelineEnabled(this.env) && this.chatsOnTimeline()) || this.compacting('telegram'))) this.compactionAbort?.abort();
       const origin = request.headers.get('x-waldo-origin'); if (origin) this.ctx.storage.kv.put('origin', origin);
       const timezone = request.headers.get('x-waldo-timezone'); if (timezone) this.ctx.storage.kv.put('timezone', timezone);
       if (admitted === 'admitted' && control && this.activeInbox?.runId === control.targetRun) {
@@ -2964,7 +2964,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (changed) return new Response('unavailable', { status: 503 });
     // A WhatsApp turn that shares the chain a compaction in flight is summarising (the owner's on the timeline, else the chat's
     // own) ends that compaction, which writes nothing, as an app message does.
-    if (claimed.some(whatsappTurnMessage) && ((oneTimelineEnabled(this.env) && this.chatsOnTimeline()) || this.compactingChat === 'whatsapp')) this.compactionAbort?.abort();
+    if (claimed.some(whatsappTurnMessage) && ((oneTimelineEnabled(this.env) && this.chatsOnTimeline()) || this.compacting('whatsapp'))) this.compactionAbort?.abort();
     if (stopped) await this.whatsappStopped(stopped);
     // Settling boots the runtime, so it waits until after the ack, in the serial queue ahead of this message's turn.
     if (rebound) { this.runtimes = {}; if (retired.length) this.ctx.waitUntil(this.serial(() => this.settleRetiredWhatsApp(retired, 'whatsapp'))); }
