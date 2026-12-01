@@ -7,6 +7,7 @@ import { handleWhatsAppWebhook } from '../src/channels/whatsapp-webhook';
 import type { OwnerDirectory } from '../src/identity/owner-directory';
 import { drainWhatsAppTurns } from './helpers/whatsapp-drain';
 import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
+import { usableContextTokens, WALDO_CHAT_MODEL } from '@waldo/contracts';
 
 type Body = { instructions?: string; tools?: unknown; input?: readonly unknown[]; prompt_cache_key?: string };
 const { calls } = vi.hoisted(() => ({ calls: [] as Body[] }));
@@ -34,8 +35,10 @@ const deliver = async (instance: OwnerDO, id: string, text: string, doName: stri
   expect((await handleWhatsAppWebhook(request, { OWNER_DO: owners, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' }, () => undefined, directory)).status).toBe(200);
   await drainWhatsAppTurns(instance);
 };
-// With WALDO_CALL_CEILINGS on, a WhatsApp chat's history is held to the conversation layer's budget, and every reply call
-// reports the ceiling its class has and whether the whole call went over it.
+// A WhatsApp chat's history is held to the conversation layer's budget whether or not WALDO_CALL_CEILINGS is on; with it on,
+// every reply call reports the model's ceiling and whether the whole call went over it. The budget is set small here so a
+// short chat outgrows it.
+const HISTORY = 20_000;
 type ReplyShape = { history_tokens_est?: number; tools_tokens_est?: number; system_tokens_est?: number; current_tokens_est?: number; ceiling_tokens?: number; over_ceiling?: boolean };
 // A successful hop prints nothing to the console, so the reply call's context shape is read from the trace export.
 const CONTEXT_PREFIX = 'langfuse.observation.metadata.context_';
@@ -56,7 +59,7 @@ it.each([['1'], [undefined]] as const)('a long WhatsApp chat with WALDO_CALL_CEI
       if (String(input instanceof Request ? input.url : input).startsWith('https://langfuse.test')) { exported.push(String(init?.body)); return Response.json({}); }
       return Response.json({ messages: [{ id: 'wamid.out' }] });
     });
-    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', ...(ceilings ? { WALDO_CALL_CEILINGS: ceilings } : {}), OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
+    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', ...(ceilings ? { WALDO_CALL_CEILINGS: ceilings } : {}), WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       const said = Array.from({ length: 36 }, (_, index) => `Note ${index}: ${'the venue changed again and the caterer needs the final count by Thursday. '.repeat(51)}`);
       for (const [index, text] of said.entries()) await deliver(instance, `wamid.ceiling.${index}`, text, doName);
@@ -65,16 +68,15 @@ it.each([['1'], [undefined]] as const)('a long WhatsApp chat with WALDO_CALL_CEI
       const last = shapes.at(-1)!;
       // The newest message always goes whole: what gives way is the oldest history.
       expect(JSON.stringify(calls.at(-1)!.input!.at(-1))).toContain(said.at(-1)!.slice(0, 200));
+      for (const shape of shapes) expect(shape.history_tokens_est!).toBeLessThanOrEqual(HISTORY * 1.1);
+      expect(last.history_tokens_est!).toBeGreaterThan(HISTORY * 0.6);
       if (ceilings) {
         for (const shape of shapes) {
-          expect(shape.history_tokens_est!).toBeLessThanOrEqual(CONTEXT_BUDGET.historyTokens * 1.1);
           expect(shape.ceiling_tokens).toBe(CONTEXT_BUDGET.chatCeilingTokens);
           const whole = shape.tools_tokens_est! + shape.system_tokens_est! + shape.history_tokens_est! + shape.current_tokens_est!;
           expect(shape.over_ceiling).toBe(whole > CONTEXT_BUDGET.chatCeilingTokens);
         }
-        expect(last.history_tokens_est!).toBeGreaterThan(CONTEXT_BUDGET.historyTokens * 0.6);
       } else {
-        expect(last.history_tokens_est!).toBeGreaterThan(CONTEXT_BUDGET.historyTokens * 1.2);
         expect(shapes.every((shape) => shape.ceiling_tokens === undefined && shape.over_ceiling === undefined)).toBe(true);
       }
     } finally { net.mockRestore(); await state.storage.deleteAlarm(); }
@@ -83,7 +85,7 @@ it.each([['1'], [undefined]] as const)('a long WhatsApp chat with WALDO_CALL_CEI
 
 // The budget's sizes are deploy settings. With the stepped window on as well, each cut keeps the latest exchanges whole:
 // what gives way is always the oldest history, never part of a recent message.
-it('the history budget and chat ceiling come from their settings, and a stepped cut keeps the latest exchanges whole', async () => {
+it('the history budget comes from its setting and the chat ceiling from the model, and a stepped cut keeps the latest exchanges whole', async () => {
   const doName = 'call-ceilings-settings-stepped';
   calls.length = 0;
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_instance, state) => {
@@ -92,7 +94,7 @@ it('the history budget and chat ceiling come from their settings, and a stepped 
       if (String(input instanceof Request ? input.url : input).startsWith('https://langfuse.test')) { exported.push(String(init?.body)); return Response.json({}); }
       return Response.json({ messages: [{ id: 'wamid.out' }] });
     });
-    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_CALL_CEILINGS: '1', WALDO_STEPPED_WINDOW: '1', WALDO_HISTORY_BUDGET_TOKENS: '11429', WALDO_CHAT_CEILING_TOKENS: '51429',
+    const instance = new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_CALL_CEILINGS: '1', WALDO_STEPPED_WINDOW: '1', WALDO_HISTORY_BUDGET_TOKENS: '11429',
       OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       const said = Array.from({ length: 12 }, (_, index) => `Note ${index}: ${'the venue changed again and the caterer needs the final count by Thursday. '.repeat(51).trim()}`);
@@ -101,7 +103,7 @@ it('the history budget and chat ceiling come from their settings, and a stepped 
       expect(shapes).toHaveLength(said.length);
       for (const shape of shapes) {
         expect(shape.history_tokens_est!).toBeLessThanOrEqual(11_429 * 1.1);
-        expect(shape.ceiling_tokens).toBe(51_429);
+        expect(shape.ceiling_tokens).toBe(usableContextTokens(WALDO_CHAT_MODEL));
       }
       expect(shapes.at(-1)!.history_tokens_est!).toBeGreaterThan(11_429 * 0.3);
       const replies = calls.filter((body) => JSON.stringify(body.input).includes('Note '));

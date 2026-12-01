@@ -1,6 +1,6 @@
 import type { SanitiseDestination, SanitiseInput } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import { sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
 
 const CANARIES = ['1111111111111111', '2222222222222222', '3333333333333333'] as const;
 const run = (payload: SanitiseInput['payload'], destination: SanitiseDestination, source_taint: 'external' | null) =>
@@ -30,8 +30,13 @@ describe('owner health readings reach the owner-bound model destinations', () =>
     expect(run(structured, 'internal_context', 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
   });
 
-  it('secrets and canaries still deny at the owner-bound destinations', () => {
-    expect(run('HRV 58 ms 1111111111111111', 'owner_reply', null)).toMatchObject({ ok: false, check: 'canary_token' });
+  it('a canary or a secret never reaches the owner: its span is withheld and the reading beside it is kept', () => {
+    const reply = run('HRV 58 ms 1111111111111111', 'owner_reply', null);
+    expect(reply).toMatchObject({ ok: true, payload: `HRV 58 ms ${CREDENTIAL_MARKER}`, redactions: [{ kind: 'credential', count: 1 }] });
+    expect(run(`HRV 58 ms ${btoa('1111111111111111')}`, 'owner_reply', null)).toMatchObject({ ok: false, check: 'canary_token' });
+    for (const destination of ['internal_context', 'send_message', 'memory_block'] as const) {
+      expect(run('HRV 58 ms 1111111111111111', destination, null)).toMatchObject({ ok: false, check: 'canary_token' });
+    }
   });
 });
 

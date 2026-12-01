@@ -17,12 +17,10 @@ import type { ModelName } from './roster';
 // stay as hard wire ceilings; a derived budget may only TIGHTEN below them, never loosen above -
 // fail-closed semantics preserved, and current models keep today's effective behavior.
 
-// Chars-per-token estimate for budget arithmetic. 4 chars/token is the standard English
-// approximation ONLY: non-English or token-heavy text can run denser than 4 chars/token, in
-// which case a char-derived budget can exceed the real token window. This estimate is
-// therefore NOT a proven bound - it is acceptable while derived budgets stay at or below
-// today's fixed ceilings, but any RAISED wire ceiling must switch to actual token counting
-// or a proven bound (owner review on #211).
+// Chars-per-token estimate for char budgets. 4 chars/token is the English approximation only: denser text can carry more
+// tokens than a char budget implies, so a char budget is not a token bound. The token bound is the runtime's call ceiling,
+// which counts every request's bytes at a measured, denser rate before it is sent; the provider's own refusal of an
+// oversize request is the last fence, and it fails the call rather than cutting it.
 export const BUDGET_CHARS_PER_TOKEN = 4 as const;
 
 export const modelContextSpecSchema = z.strictObject({
@@ -88,15 +86,15 @@ const _specCoverage: Readonly<Record<ModelName, ModelContextSpec>> = MODEL_CONTE
 void _specCoverage;
 void modelNameSchema;
 
+// The tokens a request to this model may carry: its window less the output it may write and the spec's safety margin.
+export const usableContextTokens = (model: ModelName): number => {
+  const spec = MODEL_CONTEXT_SPECS[model];
+  return Math.max(spec.context_window_tokens - spec.output_reserve_tokens - spec.safety_margin_tokens, 0);
+};
+
 // Effective char budget for one sanitise destination on one request model. TIGHTEN-ONLY by
 // construction: the result never exceeds the destination's pinned wire ceiling. A model whose
 // usable window exceeds the ceiling keeps today's behavior exactly; a smaller-window model gets
 // a proportionally tighter budget instead of a fixed number invented once for the biggest model.
-export const deriveContextBudgetChars = (model: ModelName, wireCeilingChars: number): number => {
-  const spec = MODEL_CONTEXT_SPECS[model];
-  const usableTokens = Math.max(
-    spec.context_window_tokens - spec.output_reserve_tokens - spec.safety_margin_tokens,
-    0,
-  );
-  return Math.min(usableTokens * BUDGET_CHARS_PER_TOKEN, wireCeilingChars);
-};
+export const deriveContextBudgetChars = (model: ModelName, wireCeilingChars: number): number =>
+  Math.min(usableContextTokens(model) * BUDGET_CHARS_PER_TOKEN, wireCeilingChars);

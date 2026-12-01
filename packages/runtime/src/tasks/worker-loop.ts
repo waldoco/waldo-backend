@@ -1,5 +1,5 @@
 import {
-  buildSessionState, LLM_TOOL_TURNS_MAX, MODEL_REASONING, taskResultSchema, toolParameters,
+  buildSessionState, LLM_TOOL_TURNS_MAX, MODEL_REASONING, PLANNING_EFFORT, taskResultSchema, toolParameters,
   type LLMTool, type LLMToolCall, type LLMToolTurn, type ModelName, type Provider, type TaskProfile, type TaskResult,
 } from '@waldo/contracts';
 import { DROPPED_STEPS_NOTE, leadingNote, NOTE_END, runToolLoop, type LoopExit, type LoopToolResult, type ToolLoopStep } from '../conversation/tool-loop';
@@ -258,7 +258,9 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
       trigger: 'user_message',
       policy: ownerRoutePolicy(model, chat, access),
       renderRequest: ({ step }) => {
-        const { effort, outputTokens } = MODEL_REASONING[step.model] ?? {};
+        // A deep brief plans on the chat model; a call that falls over to another provider's model keeps that model's own effort.
+        const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
+        const effort = claim.brief.effort === 'deep' && step.model === chat ? PLANNING_EFFORT : modelEffort;
         return {
           cache_key: `waldo-task:${claim.ownerRef}:${claim.profile}`, system, messages: [{ role: 'user' as const, content }],
           max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,

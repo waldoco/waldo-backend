@@ -6,13 +6,16 @@ import { readThreadArgsSchema, triggerTypeSchema, TOOL_PERMISSIONS, type LLMTool
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import { TOOL_OUTPUT_LIMIT } from '../src/conversation/tool-loop';
-import { CONTEXT_BUDGET, type ContextBudget } from '../src/conversation/context-budget';
+import { contextBudget, type ContextBudget } from '../src/conversation/context-budget';
+import { WORKERS_AI_GEMMA_4_26B_MODEL } from '@waldo/contracts';
 
 // An owner turn whose message is long reads one long thread after another, through the real responder. With
-// WALDO_CALL_CEILINGS, once the results would carry the call past its hard ceiling, every result but the newest is cleared;
-// without it the turn halves its results as before, later and less.
+// WALDO_CALL_CEILINGS, once the results would carry the call past the model's usable window, every result but the newest is
+// cleared; without it the turn halves its results as before, later and less. The model here has a small window, so a dozen
+// long reads reach it.
 const allowed = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 const ROUNDS = 12;
+const SMALL = contextBudget({}, WORKERS_AI_GEMMA_4_26B_MODEL);
 
 const clearingIn = (callCeilings: ContextBudget | undefined) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`call-ceilings-results-${callCeilings?.hardCeilingTokens}`)), async () => {
   const sent: (readonly LLMToolTurn[])[] = [];
@@ -33,14 +36,14 @@ const clearingIn = (callCeilings: ContextBudget | undefined) => runInDurableObje
   return { firstCleared: firstCleared && kept(firstCleared), at: firstCleared?.length };
 });
 
-it('with WALDO_CALL_CEILINGS a long owner turn clears every tool result but the newest at the hard ceiling', async () => {
-  const ceiling = await clearingIn(CONTEXT_BUDGET);
+it('with WALDO_CALL_CEILINGS a long owner turn clears every tool result but the newest at the model\'s window', async () => {
+  const ceiling = await clearingIn(SMALL);
   const plain = await clearingIn(undefined);
   expect(ceiling.firstCleared).toBe(1);
   expect(plain.firstCleared).toBeGreaterThan(1);
   expect(ceiling.at!).toBeLessThan(plain.at!);
-  // The hard ceiling is a setting: a lower one clears sooner.
-  const lower = await clearingIn({ ...CONTEXT_BUDGET, hardCeilingTokens: CONTEXT_BUDGET.hardCeilingTokens - 28_571 });
+  // A smaller window clears sooner.
+  const lower = await clearingIn({ ...SMALL, hardCeilingTokens: SMALL.hardCeilingTokens - 28_571 });
   expect(lower.firstCleared).toBe(1);
   expect(lower.at!).toBeLessThan(ceiling.at!);
 });

@@ -10,7 +10,6 @@ import { canonicalOwnerConversationStore } from '../src/conversation/canonical-o
 import { COMPACTION_INSTRUCTION } from '../src/conversation/compaction';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
-import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
 
 const OWNER_ID = '3b8d0f4e-61a2-4c7b-9e05-8d2a6c1f3b97';
 const BASE = 'https://directory.fixture.invalid';
@@ -67,7 +66,8 @@ const directory = () => vi.stubGlobal('fetch', async (input: RequestInfo | URL, 
 
 // Sixteen rounds that together run to nearly three of the chat's budgets, so compaction is due after the first turn.
 const ROUNDS = 16;
-const filler = (n: number, side: string) => `${side} ${n}: ${'harbour '.repeat(Math.ceil((CONTEXT_BUDGET.historyTokens * 4 * 2.7) / ROUNDS / 2 / 8))}`;
+const HISTORY = 30_000;
+const filler = (n: number, side: string) => `${side} ${n}: ${'harbour '.repeat(Math.ceil((HISTORY * 4 * 2.7) / ROUNDS / 2 / 8))}`;
 const row = (id: string, parentId: string | null, role: 'user' | 'assistant', text: string, at: number): ConversationEntry => ({
   id, ownerId: PRINCIPAL, chatId: CHAT, parentId, threadAnchorId: null, surface: 'app', modelPayload: text, appPayload: text,
   modelProjection: { mode: 'include' }, role, ...(role === 'user' ? { inputOrigin: 'owner' as const } : {}), createdAt: at,
@@ -87,7 +87,7 @@ const ownerFor = async (name: string, state: DurableObjectState) => {
   ensureSchema(state.storage);
   state.storage.kv.put('do_name', name);
   await state.storage.put('origin', 'https://fixture.invalid');
-  return new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_COMPACTION: 'on', WALDO_CALL_CEILINGS: '1', SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+  return new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_COMPACTION: 'on', WALDO_CALL_CEILINGS: '1', WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
 };
 // One app turn, run until its inbox record settles and the serial work queued behind it (the compaction) has finished.
 const turn = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, name: string, text: string) => {
@@ -111,10 +111,10 @@ it('an app chat is held to the conversation layer, and its summary reads past it
       for (const text of ['What is on today?', 'And tomorrow?']) await turn(owner, state, name, text);
       const histories = historyTokens();
       expect(histories).toHaveLength(2);
-      for (const history of histories) expect(history).toBeLessThanOrEqual(CONTEXT_BUDGET.historyTokens * 1.1);
+      for (const history of histories) expect(history).toBeLessThanOrEqual(HISTORY * 1.1);
       const summaries = model.requests.filter(request => request.system === COMPACTION_INSTRUCTION);
       expect(summaries).toHaveLength(1);
-      expect(tokens(summaries[0]!)).toBeGreaterThan(CONTEXT_BUDGET.historyTokens * 1.5);
+      expect(tokens(summaries[0]!)).toBeGreaterThan(HISTORY * 1.5);
       const compacted = [...state.storage.kv.list<ConversationEntry>({ prefix: `${PREFIX}conv:` })].map(([, entry]) => entry).filter(entry => entry.role === 'compaction');
       expect(compacted).toHaveLength(1);
     } finally { await state.storage.deleteAlarm(); await state.storage.deleteAll(); }
