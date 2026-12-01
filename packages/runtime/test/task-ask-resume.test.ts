@@ -49,9 +49,7 @@ const withWorld = <T,>(work: (world: World) => Promise<T>): Promise<T> =>
     ] as unknown as ReturnType<TaskHostDeps['handlers']>;
     let queue: Promise<unknown> = Promise.resolve();
     const host = taskHost({
-      // Production's task context (owner-do taskContext) carries no flag yet, so a worker cannot raise one; this injects it to
-      // exercise the mid-task ask the flag leads to.
-      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'], flaggedMalicious: () => flag.on }),
+      book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'] }),
       serialBrowser: (_scope: RunEffectScope, run) => { const next = queue.then(run); queue = next.catch(() => undefined); return next; },
       releaseBrowser: () => undefined, log: entry => { log.push(entry); }, wake: async () => undefined, withdrawCards: runRef => { withdrawn.push(runRef); }, endAsks: jobId => { withdrawn.push(`ask:${jobId}`); },
       replayApproval: async () => { throw new Error('a task runs its own approved step, never as a replay job'); },
@@ -60,7 +58,10 @@ const withWorld = <T,>(work: (world: World) => Promise<T>): Promise<T> =>
     });
     const ticket = () => {
       const { job } = book.create({ kind: 'task', profile: 'errand', idempotencyKey: `k${n += 1}`, origin: 'app-1', surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
-      return book.startAttempt(job.id)!;
+      const started = book.startAttempt(job.id)!;
+      // The job's own flag, as a worker's flag_stranger_content call raises it (tasks/brain.ts jobFlag).
+      if (flag.on) book.flag(started);
+      return started;
     };
     return work({ book, clock, host, log, cards, withdrawn, ran, settled, ticket, ask, act, flag });
   });

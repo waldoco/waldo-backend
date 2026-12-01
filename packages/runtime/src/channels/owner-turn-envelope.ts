@@ -51,7 +51,7 @@ export type ReminderTiming = Readonly<{ due: string; now: string; timezone: stri
 // The owner's own message a job answers late (a retry after every provider failed): the run holds what that owner turn would
 // have held, the owner-only tools and memory grounded in these words, under the taint the message carried. text is empty when
 // the message held health details and was not kept.
-export type LateOwnerMessage = Readonly<{ text: string; messageRef: string; conversationRef: string; surface: string; receivedAt: number }>;
+export type LateOwnerMessage = Readonly<{ text: string; messageRef: string; conversationRef: string; surface: string; receivedAt: number; flagged?: true }>;
 // What a background job runs on (OwnerResponder.prompt's ownerModel).
 export type OwnerJobModel = boolean | 'decides' | 'plans';
 export type JobSourceTaint = 'external' | 'as_read';

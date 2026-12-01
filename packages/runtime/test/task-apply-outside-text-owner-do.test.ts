@@ -173,6 +173,20 @@ it('a retried turn holds the owner\'s tools, and the taint its message carried r
   });
 }, 60_000);
 
+it('a retry of a turn whose model flagged stranger content starts flagged: the owner\'s card is open to it, and not to an unflagged retry', async () => {
+  const retry = (flagged: boolean) => (book: JobBook, now: number) => {
+    promiseRetry(book, { traceId: 'tg-10', conversationRef: 'telegram:7', surface: 'telegram', text: 'Move my standup reminder, the mail says it moved', taint: 'external', ...(flagged ? { flagged: true as const } : {}), receivedAt: now - 5 * 60_000 }, 'UTC', now - 5 * 60_000);
+  };
+  const propose = ({ reminder }: Seeded) => [[call('card', 'propose_action', { tool: 'cancel_reminder', args: { id: reminder }, reasoning: 'The mail says the standup moved.' })]];
+  await lanePass(RETRY, retry(true), propose, (owned) => {
+    expect(JSON.parse(toolOutput('card') ?? '{}')).toMatchObject({ ok: true });
+    expect(owned.reminders().map(r => r.id)).toEqual([owned.reminder]);
+  });
+  await lanePass(RETRY, retry(false), propose, () => {
+    expect(toolOutput('card')).toContain('You have not flagged stranger content');
+  });
+}, 60_000);
+
 it('a jobs wake armed while the lane runs (a worker reporting mid-pass) is kept when the lane leaves its own next due time', async () => {
   await lanePass(APPLY, reportedTask(null), () => [], async ({ storage, now }) => {
     expect(await storage.get<number>(TASK_JOBS_DUE_KEY)).toBe(now + 45_000);

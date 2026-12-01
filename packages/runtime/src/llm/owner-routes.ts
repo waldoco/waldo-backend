@@ -27,8 +27,9 @@ import type { ContextBudget } from '../conversation/context-budget';
 // `health` is the owner's provider breaker, kept by the owner's Durable Object so misses count across turns and channels;
 // without it each responder starts with every provider closed.
 // `text` is the message as the model read it, with any words someone else wrote in their labelled blocks; `taint` is
-// 'external' when the turn carried such words, so a retry of it runs under the same taint.
-export type FloorTurn = Readonly<{ traceId: string; conversationRef: string; surface: string; text: string; taint: 'external' | null; messageRef?: string; receivedAt: number }>;
+// 'external' when the turn carried such words, so a retry of it runs under the same taint; `flagged` when the model had
+// flagged stranger content in it as malicious, so the retry starts under the same flag.
+export type FloorTurn = Readonly<{ traceId: string; conversationRef: string; surface: string; text: string; taint: 'external' | null; flagged?: true; messageRef?: string; receivedAt: number }>;
 export type FloorPromise = Readonly<{ promise(turn: FloorTurn): string }>;
 // toolSearch: the brain's reply loads core tools up front and the rest through the provider's tool search, with strict
 // schemas where the provider allows them. Off by default until a staging smoke shows both providers take the request.
