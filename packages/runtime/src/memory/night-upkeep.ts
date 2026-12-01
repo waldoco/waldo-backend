@@ -8,6 +8,7 @@ import type { MachineEnqueued, MachineHandler } from '../tasks/machine';
 import type { MemoryReview } from './review-timers';
 import type { ClaimStore } from './claims';
 import { constellationJoinApplier, startConstellationJoin } from './constellation-join';
+export { joinLifeModelHandler } from './constellation-join';
 import { heldTopicsOf, holdsIn } from './forget-guard';
 import { memoryPassApplier, startMemoryPass } from './memory-pass';
 import { memorySourcesApplier, startMemorySources } from './memory-sources';
@@ -40,6 +41,7 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
       last: deps.kv.get<string>(CONSTELLATION_DIGEST_KEY) ?? null });
     deps.log({ trace: 'memory:join', hop: 'constellation', ms: 0, ok: true, code: made.code });
     await woke(made);
+    return made;
   };
   const startSources = async () => {
     if (!deps.flags.sources) return startJoin();
@@ -57,6 +59,8 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
   };
   const viewOf = () => ({ held: heldText, timezone: deps.zone(), visible, health: deps.memory.keepsHealth?.() !== false });
   return {
+    // The join on the model's call (join_life_model), outside the night's order.
+    join: startJoin,
     review: async (which: MemoryReview): Promise<void> => {
       if (which === 'night') return startNight();
       await woke(deps.transaction(() => startWeeklyReview({ book: deps.book(), now: deps.now(), surface: 'app', held: held(), told: deps.told(deps.now() - WEEK_MS), timezone: deps.zone() })));

@@ -27,7 +27,7 @@ describe('confidence in words and evidence pointers', () => {
       expect(store.setConfidence(read, 'low', '   ')).toBe(false);
     });
   });
-  it('keeps the evidence pointers an add proposal carries, deduped, of known kinds and free of readings', async () => {
+  it('keeps the evidence pointers an add proposal carries, deduped, of known kinds, a reading kept as Waldo saw it', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('claim-evidence')), async (_i, state) => {
       const store = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
       const refs = [{ kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }, { kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' }, { kind: 'mail', ref: 'msg-9', label: 'Club newsletter' },
@@ -37,6 +37,7 @@ describe('confidence in words and evidence pointers', () => {
       expect(evidenceRefsOf(added)).toEqual([
         { kind: 'calendar', ref: 'evt-1', label: 'Morning run, Tuesday' },
         { kind: 'mail', ref: 'msg-9', label: 'Club newsletter' },
+        { kind: 'health', ref: 'day-1', label: 'resting heart rate 52' },
       ]);
     });
   });

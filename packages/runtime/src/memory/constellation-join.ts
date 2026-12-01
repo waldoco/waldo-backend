@@ -1,4 +1,6 @@
+import { joinLifeModelArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type JoinLifeModelArgs, type ToolHandler } from '@waldo/contracts';
 import { sha256Hex } from '../connectors/google';
+import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
 import type { JobBook } from '../tasks/jobs';
 import { applyPromotion, JOIN_INSTRUCTION, PROMOTION_SCHEMA, promotionInput, type ClaimStore, type PromotionEvidenceReceipt } from './claims';
@@ -8,8 +10,9 @@ import { applyPromotion, JOIN_INSTRUCTION, PROMOTION_SCHEMA, promotionInput, typ
 // with read_memory, then proposes the constellations, links and promotions. The brain applies the proposal once through
 // applyPromotion, whose fences hold: a constellation rests on two or more eligible spots that exist; a wording the owner
 // confirmed stays theirs; a pattern the owner took away is not built again on its spots; nothing numeric about the body, no
-// forgotten words, the length limits; only the owner's repeated words are promoted. A job is written only when what it would
-// read changed since the last join, so a night with nothing new spends no model call.
+// forgotten words, the length limits; only the owner's repeated words are promoted. The night runs it, and so does the model
+// through join_life_model whenever it judges a pattern has formed. A job is written only when what it would read changed
+// since the last join, so a pass with nothing new spends no model call.
 export const JOIN_PROPOSAL = 'propose_constellations';
 const DEADLINE_MS = 30 * 60_000;
 const MAX_ROUNDS = 20;
@@ -67,5 +70,23 @@ export const constellationJoinApplier = (deps: JoinApplierDeps): MachineHandler 
     deps.joined(await joinDigest(deps.visible(), deps.setup?.()));
     deps.log(detail);
     return 'skipped';
+  },
+});
+
+// join_life_model: the model starts the join itself, mid-day or at the end of onboarding, instead of waiting for the night.
+const allowlist = triggerTypeSchema.options.filter(trigger => (TOOL_PERMISSIONS[trigger] as readonly string[]).includes('join_life_model'));
+type JoinStarted = Readonly<{ started: true; job_id: string } | { started: false; reason: string }>;
+export const joinLifeModelHandler = (start: () => Promise<MachineEnqueued | Readonly<{ code: string }>>): ToolHandler<JoinLifeModelArgs, JoinStarted, ToolDispatcherContext> => ({
+  name: 'join_life_model',
+  description: 'Join what Waldo knows into the owner\'s map now: a worker reads the spots beside the constellations and proposes new or revised ones, applied once. Call it when you see a pattern has formed (the end of onboarding, the same reading across a week); the night runs it too.',
+  schema: joinLifeModelArgsSchema,
+  trigger_allowlist: allowlist,
+  autonomy_gated: false,
+  mutates_state: true,
+  async handle() {
+    const made = await start();
+    // unchanged: the map already reads these spots; no_spots: nothing to join; held_open_job: a join is already running.
+    if ((made.code === 'enqueued' || made.code === 'existing') && 'job' in made) return { ok: true, data: { started: true, job_id: made.job.id }, source_taint: null };
+    return { ok: true, data: { started: false, reason: made.code }, source_taint: null };
   },
 });

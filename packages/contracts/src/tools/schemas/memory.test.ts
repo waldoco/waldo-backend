@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rememberArgsSchema, forgetMemoryArgsSchema } from './memory';
+import { joinLifeModelArgsSchema, rememberArgsSchema, forgetMemoryArgsSchema } from './memory';
 import { ALWAYS_ON_TOOLS, TOOL_PERMISSIONS } from '../permissions';
 import { EXTERNAL_ORIGIN_TOOLS, PRIVILEGED_ACTION_TOOLS } from '../handler';
 describe('owner memory tool contracts', () => {
@@ -32,5 +32,9 @@ describe('owner memory tool contracts', () => {
       expect(EXTERNAL_ORIGIN_TOOLS).not.toContain(tool);
       expect(PRIVILEGED_ACTION_TOOLS).not.toContain(tool);
     }
+  });
+  it('join_life_model takes a short reason and nothing else', () => {
+    expect(joinLifeModelArgsSchema.safeParse({ reason: 'a week of low HRV after late calls' }).success).toBe(true);
+    for (const args of [{}, { reason: '' }, { reason: 'x'.repeat(201) }, { reason: 'ok', now: true }]) expect(joinLifeModelArgsSchema.safeParse(args).success, JSON.stringify(args)).toBe(false);
   });
 });
