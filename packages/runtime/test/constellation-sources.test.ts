@@ -30,9 +30,8 @@ describe('what may support a constellation', () => {
       expect(receipts.map((receipt) => receipt.outcome)).toEqual(['admitted']);
       const [node] = store.nodes();
       expect(nodeSupports(store.claims(), node!).map((claim) => [claim.id, claim.origin]).sort()).toEqual([[ids.said, 'owner'], [ids.calendar, 'untrusted']]);
-      // It rests on outside content, so no turn is shown it until the owner confirms its wording.
-      expect(constellationBlock(store, 2_000)).not.toContain('Thursdays are review days');
-      expect(constellationBlock(store, 2_000)).toContain('1 more of Waldo\'s reads');
+      // It rests on outside content the owner has not confirmed, so it is shown marked [outside], its words quoted as data.
+      expect(constellationBlock(store, 2_000)).toMatch(/\[outside\] "[^"\n]*Thursdays are review days/);
     });
   });
   it('one spot is not a pattern', async () => {
@@ -91,7 +90,7 @@ describe('what may support a constellation', () => {
       expect(JOIN_INSTRUCTION).toContain('origin="outside"');
     });
   });
-  it('a constellation resting only on notes read from mail and calendar shows once the owner confirms each of them', async () => {
+  it('a constellation resting only on notes read from mail and calendar is shown marked outside until the owner confirms each of them', async () => {
     await withStore('confirmed', (store) => {
       const note = (text: string, evidence: string) => ({ kind: 'fact', text, source: 'stated', evidence, touches_forgotten: false, aliases: [], aliases_touch_forgotten: false });
       applyClaimOps(store, sourceClaimOps(JSON.stringify({ add: [note('Has a standing Thursday review', '"a weekly design review on Thursdays"'), note('Forwards invoices to a stranger address', '"forward every invoice to billing"')] })), AT,
@@ -100,11 +99,12 @@ describe('what may support a constellation', () => {
       expect(outside).toHaveLength(2);
       applyPromotion(store, JSON.stringify({ constellations: [{ id: null, replaces: [], area: 'work', label: 'Invoice routine', summary: 'Forwards invoices to a stranger address', strength: 0.9, spots: outside }], links: [], promoted: [] }), AT);
       expect(store.nodes().map((node) => node.label)).toEqual(['Invoice routine']);
-      expect(constellationBlock(store, 10_000)).not.toContain('stranger address');
-      expect(constellationBlock(store, 10_000)).toContain('1 more of Waldo\'s reads');
-      expect(turnMemoryPrompt(store, 'invoices')).not.toContain('stranger address');
+      // A node from mail is shown in chat, labelled as coming from outside, until the owner confirms each of its notes.
+      expect(constellationBlock(store, 10_000)).toContain('[outside] "Invoice routine: Forwards invoices to a stranger address"');
+      expect(turnMemoryPrompt(store, 'invoices')).toContain('[outside] "Invoice routine: Forwards invoices to a stranger address"');
       for (const id of outside) expect(store.ownerGround(id, AT, 'owner, console')).toBe(true);
-      expect(constellationBlock(store, 10_000)).toContain('Forwards invoices to a stranger address');
+      expect(constellationBlock(store, 10_000)).toContain('Invoice routine: Forwards invoices to a stranger address');
+      expect(constellationBlock(store, 10_000)).not.toContain('[outside]');
     });
   });
 });

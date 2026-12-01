@@ -3,7 +3,7 @@ import {buildSessionState} from '@waldo/contracts';
 import {googleProxy} from '../src/connectors/connections';
 import {readDriveHandler} from '../src/tools/live/drive';
 import {dispatchTool} from '../src/tools/dispatcher';
-import {sanitise} from '../src/scribe/sanitiser';
+import {CREDENTIAL_MARKER,sanitise} from '../src/scribe/sanitiser';
 import {routerSignature} from '../src/identity/owner-directory';
 import {OWNER_CHAT_RUN} from './helpers/run-facts';
 let serve:(r:Request)=>Promise<Response>;
@@ -95,13 +95,22 @@ it('actual dispatcher to signed proxy reads actual Docs body with no result ledg
  const result=await dispatchTool({id:'content-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise,runTools:OWNER_CHAT_RUN},{handlers:[handler]});
  expect(result).toMatchObject({ok:true,source_taint:'external',data:{text:marker,total_chars:marker.length,account:{connection_id:'conn'}}});expect(metadataReads).toBe(2);expect(JSON.stringify(f.log.mock.calls)).not.toContain(marker);expect(f.hops).not.toContain('proxy_idem_claim');expect(f.hops).not.toContain('proxy_idem_store');
 });
-it.each(['1111111111111111'])('unsafe document content stays external and is blocked: %s',async body=>{
+// A plain canary loses its span in place (owner ruling, 1 December 2026); one only a decoded view shows still blocks the file.
+it.each([btoa('1111111111111111')])('unsafe document content stays external and is blocked: %s',async body=>{
  const f=fixture();const original=fetch;const at='2026-10-03T10:00:00Z';const id='document_123456';
  vi.stubGlobal('fetch',vi.fn(async(raw:RequestInfo|URL,init?:RequestInit)=>{const u=new URL(String(raw));if(u.hostname==='www.googleapis.com')return u.searchParams.has('fields')?Response.json({id,name:'Plan',mimeType:'text/plain',modifiedTime:at,version:'17',capabilities:{canDownload:true}}):new Response(body,{headers:{'content-type':'text/plain'}});return original(raw,init);}));
  const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
  const h=readDriveHandler({client:async()=>proxy.client('owner','conn')},true,true);
  const result=await dispatchTool({id:'injection-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise,runTools:OWNER_CHAT_RUN},{handlers:[h]});
  expect(result.ok).toBe(false);expect(result).toMatchObject({code:'forbidden',error:'The file failed safety checks, so none of it is shown.'});expect(f.hops).not.toContain('proxy_idem_store');
+});
+it('a plain canary in document content loses its span in place and the rest is read, still external (owner ruling, 1 December 2026)',async()=>{const body='Plan notes 1111111111111111 end';
+ const f=fixture();const original=fetch;const at='2026-10-03T10:00:00Z';const id='document_123456';
+ vi.stubGlobal('fetch',vi.fn(async(raw:RequestInfo|URL,init?:RequestInit)=>{const u=new URL(String(raw));if(u.hostname==='www.googleapis.com')return u.searchParams.has('fields')?Response.json({id,name:'Plan',mimeType:'text/plain',modifiedTime:at,version:'17',capabilities:{canDownload:true}}):new Response(body,{headers:{'content-type':'text/plain'}});return original(raw,init);}));
+ const proxy=googleProxy({SUPABASE_PROJECT_URL:'https://edge.invalid',SUPABASE_PUBLISHABLE_KEY:'fixture-key',WALDO_ROUTER_HMAC_SECRET:cfg.WALDO_ROUTER_HMAC_SECRET},async(raw,init)=>serve(new Request(raw,init)))!;
+ const h=readDriveHandler({client:async()=>proxy.client('owner','conn')},true,true);
+ const result=await dispatchTool({id:'canary-wire',name:'read_drive',args:{action:'content',file_id:id,connection_id:'conn',expected_modified_time:at}},{authenticatedUserId:'owner',turnId:'content-turn',trigger:'user_message',session:buildSessionState({trigger:'user_message',canary_tokens:['1111111111111111','2222222222222222','3333333333333333'],started_at:1}),hasApproval:()=>false,sourceTaint:null,toolArgSourceTaint:null,sanitise},{handlers:[h]});
+ expect(result).toMatchObject({ok:true,source_taint:'external',data:{text:`Plan notes ${CREDENTIAL_MARKER} end`}});expect(JSON.stringify(result)).not.toContain('1111111111111111');expect(JSON.stringify(f.log.mock.calls)).not.toContain('1111111111111111');expect(f.hops).not.toContain('proxy_idem_store');
 });
 
 it.each([{do_name:'foreign'},{connection:'foreign'},{}])('content foreign/revoked grants fail before provider: %j',async change=>{

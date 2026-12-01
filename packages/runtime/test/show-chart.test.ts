@@ -30,10 +30,11 @@ describe('show_chart', () => {
     expect(TOOL_RECORDS.show_chart).toMatchObject({ claim: null });
   });
 
-  it('draws nothing once the turn has shown the model a health reading, since the chart is kept with the reply', async () => {
+  // Owner rulings, 1 December 2026: health stays in conversation context, and a chart is kept with the reply like its words.
+  it('draws in a turn that has shown the model a health reading', async () => {
     const book = turnChartBook(), tool = showChartHandler(book);
-    expect(dataOf(await tool.handle(CHART, { ...ownerTurn, healthShown: true } as ToolDispatcherContext))).toEqual({ shown: false, reason: 'health_in_turn' });
-    expect(book.take('turn-1')).toEqual([]);
+    expect(dataOf(await tool.handle(CHART, ownerTurn))).toMatchObject({ shown: true });
+    expect(book.take('turn-1')).toHaveLength(1);
   });
 
   it('removes a secret-bearing link from the chart\'s words before it is kept, like the reply\'s own', async () => {

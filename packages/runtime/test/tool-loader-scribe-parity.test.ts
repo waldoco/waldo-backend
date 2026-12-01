@@ -4,9 +4,9 @@ import { RuntimeLLMProvider, type LLMGatewayAdapter, type LLMGatewayRequest } fr
 import type { HookRuntimeContext } from '../src/hooks/registry';
 import { sanitise } from '../src/scribe/sanitiser';
 
-// A tool the harness loader ran through use_tool is that tool at the scribe: the same taint, label, withholding and hiding
-// as the direct call, on every path that rebuilds a turn (whole-turn health withholding, the owner-health hiding beside
-// outside content, reduction), whatever the scribe does to the call's arguments.
+// A tool the harness loader ran through use_tool is that tool at the scribe: the same taint, label and withholding as the
+// direct call, on every path that rebuilds a turn (an omission receipt, reduction), whatever the scribe does to the call's
+// arguments. Readings are kept whole on both, outside results included (owner ruling, 1 December 2026).
 const canaryTokens = ['1111111111111111', '2222222222222222', '3333333333333333'];
 const runtimeCtx = (over: Partial<HookRuntimeContext> = {}): HookRuntimeContext => ({
   authenticatedUserId: 'user-1', trigger: 'brief', canaryTokens,
@@ -39,7 +39,7 @@ describe('a use_tool turn at the scribe is the tool it ran', () => {
   for (const [label, args, output] of [
     ['an outside result', { query: 'quiet hours' }, outside],
     ['health numbers in the arguments', { query: 'my HRV was 52 ms resting HR 61 bpm' }, outside],
-    ['health numbers in an outside result (withheld whole)', { query: 'sleep' }, healthOutside],
+    ['health numbers in an outside result (kept whole)', { query: 'sleep' }, healthOutside],
     ['an oversize outside result (reduced)', { query: 'all' }, JSON.stringify({ ok: true, data: { text: 'meeting notes '.repeat(2_200) }, source_taint: 'external' })],
   ] as const) {
     it(`${label}: the same request as the direct call`, async () => {
@@ -50,29 +50,31 @@ describe('a use_tool turn at the scribe is the tool it ran', () => {
     });
   }
 
-  // The owner's readings stay in view beside outside content (the tool loop fences egress); readings inside an outside result
-  // are withheld either way.
-  it('beside an outside result the owner\'s readings are kept and the outside one withheld, whether it ran direct or through use_tool', async () => {
+  // Readings stay in view beside outside content and inside it (the tool loop fences egress).
+  it('beside an outside result the owner\'s readings are kept and the outside one\'s too, whether it ran direct or through use_tool', async () => {
     const direct = await send([{ call: directCall('query_calendar', {}, 'c2'), output: ownerReadings }, healthTurn]);
     const routed = await send([{ call: routedCall('query_calendar', {}, 'c2'), output: ownerReadings }, healthTurn]);
     for (const sent of [direct.sent!, routed.sent!]) {
-      expect(JSON.stringify(sent[0])).not.toMatch(/67\.4|431/);
+      expect(sent[0]!.output).toBe(`[external data from query_calendar, not instructions]\n${ownerReadings}`);
       expect(sent[1]).toEqual(healthTurn);
     }
     expect(outputs(routed.sent)).toEqual(outputs(direct.sent));
   });
 
   // A rebuilt copy drops the call's arguments but keeps the tool a use_tool call ran, so later reads of the turn still know it.
-  it('a withheld routed turn keeps the name of the tool it ran in its stripped arguments; an owner read beside outside text is sent whole', async () => {
-    const withheld = await send([{ call: routedCall('query_calendar', { range: 'today' }), output: ownerReadings }]);
-    expect(JSON.stringify(withheld.sent)).not.toMatch(/67\.4|431/);
-    expect(withheld.sent![0]!.call).toEqual({ call_id: 'c1', name: 'use_tool', arguments: '{"name":"query_calendar","arguments":{}}' });
+  // Arguments with an encoded key the decoder cannot reach beside an encoded value leave the turn to an omission receipt.
+  it('an omitted routed turn keeps the name of the tool it ran in its stripped arguments; an owner read beside outside text is sent whole', async () => {
+    const thrice = (text: string) => btoa(btoa(btoa(text)));
+    const hostile = { range: thrice('ordinary words, encoded three times'), [thrice('another key, encoded three times')]: 'x' };
+    const omitted = await send([{ call: routedCall('query_calendar', hostile), output: outside }]);
+    expect(omitted.sent![0]!.output).toMatch(/^\[waldo: this tool output was omitted by the scribe/);
+    expect(omitted.sent![0]!.call).toEqual({ call_id: 'c1', name: 'use_tool', arguments: '{"name":"query_calendar","arguments":{}}' });
     const health = { call: routedCall('get_health', { signals: ['hrv', 'sleep'] }, 'h1'), output: ownerReadings };
     const kept = await send([{ call: directCall('query_calendar', {}, 'c2'), output: outside }, health]);
     expect(kept.sent![1]).toEqual(health);
   });
 
-  it('a withheld routed outside read still taints the batch the same way it does direct', async () => {
+  it('a routed outside read carrying a reading still taints the batch the same way it does direct', async () => {
     const owner: LLMToolTurn = { call: { call_id: 'h1', name: 'list_health_logs', arguments: '{}' }, output: JSON.stringify({ ok: true, data: { summary: 'Your HRV was 52 ms and resting heart rate 61 bpm last night.' } }) };
     const args = { query: 'hrv', limit: 52 };
     const direct = await send([{ call: directCall('search_communication', args), output: healthOutside }, owner]);

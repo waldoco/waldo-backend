@@ -112,14 +112,18 @@ it('workspace revision arguments are checked without silently rewriting owner-su
  expect(state().files[0]!.revision).toBe(2);
 });
 
-it('exact edits retain mandatory newly introduced secret/health/card checks and preserve untouched private fields',async()=>{
+it('exact edits retain mandatory newly introduced secret/card checks, write a health reading, and preserve untouched private fields',async()=>{
  const {call,state,store}=await setup();
  const saved=await store.write({path:'private.md',bytes:new TextEncoder().encode('To: demo@example.test\nOwner note: blood pressure 160/100\nHeading'),mime:'text/markdown',expected_revision:0,operation_id:id(501),provenance:'owner_upload'});
  const write=async(after:string,callId:string)=>{const args={path:'private.md',edits:[{before:'Heading',after}],mime:'text/markdown',expected_revision:1};return call('workspace_write',args,callId,await approved(args));};
- for(const [value,name] of [['api_key: sk-abcdefghijklmnopqrstuvwxyz12345','secret'],['blood pressure 170/110','health'],['Card: 4242424242424242','card']] as const)expect(await write(value,name)).toMatchObject({ok:false});
+ for(const [value,name] of [['api_key: sk-abcdefghijklmnopqrstuvwxyz12345','secret'],['Card: 4242424242424242','card']] as const)expect(await write(value,name)).toMatchObject({ok:false});
  expect(state().files[0]!.revision).toBe(1);
  expect(await write('Updated heading','ordinary-heading')).toMatchObject({ok:true,data:{revision:2}});
  expect((await store.read(saved.file_id,2,0,8000)).text).toBe('To: demo@example.test\nOwner note: blood pressure 160/100\nUpdated heading');
+ // A health reading in the owner's own file is written (orchestrator ruling under the owner's rulings of 1 December 2026).
+ const health={path:'private.md',edits:[{before:'Updated heading',after:'blood pressure 170/110'}],mime:'text/markdown',expected_revision:2};
+ expect(await call('workspace_write',health,'health',await approved(health))).toMatchObject({ok:true,data:{revision:3}});
+ expect((await store.read(saved.file_id,3,0,8000)).text).toContain('blood pressure 170/110');
 });
 
 it.each([null, 'external'] as const)('full private writes preserve contact bytes at %s taint but model reads remain guarded', async taint => {
@@ -142,7 +146,7 @@ it.each([null, 'external'] as const)('full private writes preserve contact bytes
   expect(state().operations).toHaveLength(2);
 });
 
-it.each([null, 'external'] as const)('full private writes at %s taint refuse mandatory rewrites and hard denials before storing', async taint => {
+it.each([null, 'external'] as const)('full private writes at %s taint refuse mandatory rewrites and hard denials before storing, and write a health reading', async taint => {
   const { call, state } = await setup();
   const ctx = { ...context(), toolArgSourceTaint: taint };
   const as = (args: unknown) => taint === 'external' ? approved(args) : Promise.resolve(ctx);
@@ -158,10 +162,11 @@ it.each([null, 'external'] as const)('full private writes at %s taint refuse man
     ['Card: 4242424242424242', 'card'],
     ['1111111111111111', 'canary'],
   ] as const) await refused(text, name);
-  // Existing health policy rejects external payload values, while owner-authored values
-  // at null taint retain their existing admission policy.
-  if (taint === 'external') await refused('blood pressure 170/110', 'health');
   expect(state().files).toEqual([]);
   expect(state().bodies).toEqual([]);
   expect(state().operations).toEqual([]);
+  // The owner's own file is the owner's content: a health reading is written at either taint (orchestrator ruling under the
+  // owner's rulings of 1 December 2026; the closed fence list has no file fence).
+  const health = { path: 'guard.md', text: 'blood pressure 170/110', mime: 'text/markdown', expected_revision: 0 };
+  expect(await call('workspace_write', health, 'health', await as(health))).toMatchObject({ ok: true, data: { revision: 1 } });
 });
