@@ -314,7 +314,8 @@ describe('ToolDispatcher', () => {
     expect(observedSubject).toBe('user-1');
   });
 
-  it('denies nested health in send-message args before handler execution', async () => {
+  // A send to another person may carry a health item (owner ruling, 1 December 2026); a canary in its args still never runs.
+  it('denies a nested canary in send-message args before handler execution, and lets a health item through', async () => {
     let handled = 0;
     const handler: ToolHandler<
       SendMessageArgs,
@@ -335,11 +336,11 @@ describe('ToolDispatcher', () => {
     await expect(
       dispatchTool(
         {
-          id: 'call-health-args',
+          id: 'call-canary-args',
           name: 'send_message',
           args: {
             channel: 'telegram',
-            content: '{"summary":{"hrv":41}}',
+            content: `{"summary":{"note":"${canaryTokens[0]}"}}`,
             idempotency_key: 'a'.repeat(64),
           },
         },
@@ -348,13 +349,26 @@ describe('ToolDispatcher', () => {
       ),
     ).resolves.toEqual({
       ok: false,
-      call_id: 'call-health-args',
+      call_id: 'call-canary-args',
       tool: 'send_message',
       ...shaped('sanitise_denied'),
       code: 'forbidden',
       reason: 'sanitise_denied',
     });
     expect(handled).toBe(0);
+
+    await expect(
+      dispatchTool(
+        {
+          id: 'call-health-args',
+          name: 'send_message',
+          args: { channel: 'telegram', content: '{"summary":{"hrv":41}}', idempotency_key: 'b'.repeat(64) },
+        },
+        { ...dispatcherContext('user_message'), sanitise },
+        { handlers: [handler] },
+      ),
+    ).resolves.toMatchObject({ ok: true });
+    expect(handled).toBe(1);
   });
 
   it('passes owner-intent PII args to the handler unchanged (owner-readable seam)', async () => {
@@ -646,7 +660,7 @@ describe('ToolDispatcher', () => {
             ...payload,
             args: {
               channel: 'telegram',
-              content: 'hrv: 41 ms',
+              content: `note ${canaryTokens[0]}`,
               idempotency_key: 'd'.repeat(64),
             },
           },

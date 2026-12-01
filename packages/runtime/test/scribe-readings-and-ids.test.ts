@@ -32,7 +32,7 @@ describe('readings the free-text floor used to miss', () => {
   // Owner ruling, 1 December 2026: the model reads outside content whole.
   it.each(READINGS)('%s is refused where it would leave, and reaches the model whole', reading => {
     const text = `last night: ${reading}.`;
-    for (const destination of ['send_message', 'memory_block'] as const) {
+    for (const destination of ['outbox', 'memory_block'] as const) {
       expect(run(text, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
     }
     expect(bodyOf(run(text, 'internal_context'))).toBe(text);

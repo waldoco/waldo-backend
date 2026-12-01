@@ -86,3 +86,25 @@ describe('an email the owner asked for, to the person they named, goes out with 
     expect([w.emails, w.cards]).toEqual([[], []]);
   }));
 });
+
+// A health item to another person goes as any other send does: on the owner's own word it goes with no card, and from a run
+// Waldo started it waits on the owner's card, which shows the exact words. Nothing health-specific decides either.
+describe('the owner\'s sleep to their trainer', () => {
+  const SLEEP = { to: [PRIYA], subject: 'Last night', body_markdown: 'Last night I slept 6 h 40 min, with HRV 48 ms and a resting heart rate of 52 bpm.' };
+  it('the owner asked: the email with the figures is sent, and no card goes out', () => inDo('sleep-asked', async state => {
+    const w = world(state);
+    const result = await send(w.handlers, ownerAsked(`Email my sleep from last night to ${PRIYA}`), false, SLEEP);
+    expect(result).toMatchObject({ ok: true, data: { sent: true } });
+    expect(w.cards).toEqual([]);
+    expect(w.emails).toHaveLength(1);
+    expect(atob(w.emails[0]!.replace(/-/g, '+').replace(/_/g, '/'))).toContain('HRV 48 ms');
+  }));
+  it('Waldo started it: the same email waits on the owner\'s card, which carries the figures', () => inDo('sleep-waldo', async state => {
+    const w = world(state);
+    const result = await send(w.handlers, waldoRun(), false, SLEEP);
+    expect(result).toMatchObject({ ok: true, data: { sent: false } });
+    expect(w.emails).toEqual([]);
+    expect(w.cards).toHaveLength(1);
+    expect(w.cards[0]).toContain('HRV 48 ms');
+  }));
+});
