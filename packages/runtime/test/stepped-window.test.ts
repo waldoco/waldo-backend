@@ -135,6 +135,7 @@ describe('the stepped window', () => {
     const tree = grow(new ConversationTree(), 1, 12);
     const off = { ...stepped, steppedWindow: false };
     const plain = windowModelMessages(tree.modelContext('a12'), off.budgetTokens);
-    expect(turn(tree, 'a12', 'u6', off)).toEqual({ messages: plain.messages, stats: { ...plain.stats, compacted: 0 } });
+    const ids = Array.from({ length: 12 }, (_, index) => [`u${index + 1}`, `a${index + 1}`]).flat();
+    expect(turn(tree, 'a12', 'u6', off)).toEqual({ messages: plain.messages, entryIds: ids.slice(-plain.stats.kept), stats: { ...plain.stats, compacted: 0 } });
   });
 });

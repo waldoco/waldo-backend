@@ -7,11 +7,12 @@ import { productionDeps } from '../src/seams/deps';
 import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
-import { toolNameSchema } from '@waldo/contracts';
-import { fitsPromptBudget } from '../src/prompt/fit-prompt';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, toolNameSchema } from '@waldo/contracts';
+import { fitsPromptBudget, jobPromptChars } from '../src/prompt/fit-prompt';
 import { INBOX_PAGE, RUN_CONTEXT_CAP, quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { outcomeOfEnd } from '../src/tasks/outcome';
 import type { EndRunArgs } from '@waldo/contracts';
+import { OversizeError } from '../src/llm/call-ceiling';
 import { runLease } from '../src/tasks/run-lease';
 import { followsUp, nothingToSend, sends } from './helpers/run-end';
 
@@ -209,6 +210,44 @@ describe('one loop pass: a long backlog pages, never drops', () => {
       expect(prompt).toContain(`cursor f${shown.length}`);
       expect(h.deps.lease.cursor()).toBe(`f${shown.length}`);
       expect(h.rows[0]!.facts).toBe(shown.length);
+    });
+
+    await inObject('page-oversize', async (sql, storage) => {
+      // A call over its model's window comes back oversize: the run tries again on half the page, and the cursor moves only
+      // past what the run that answered was shown. What the attempt that failed read past its page stays unread.
+      const facts = (text: string) => [...text.matchAll(/mail (\d+) /g)].length;
+      const prompts: string[] = [];
+      const h = harness(sql, storage, () => nothingToSend(), {
+        run: async (_t, text, scope) => {
+          prompts.push(text);
+          if (facts(text) <= 12) return nothingToSend('nothing to say');
+          if (prompts.length === 1) scope.readFacts?.(INBOX_PAGE, INBOX_PAGE + 3);
+          throw new OversizeError();
+        },
+      });
+      for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: String(i), at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} short` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(prompts.map(facts)).toEqual([50, 25, 12]);
+      expect(h.rows).toHaveLength(1);
+      expect(h.rows[0]).toMatchObject({ outcome: 'silent', facts: 12 });
+      expect(h.deps.lease.cursor()).toBe('12');
+      expect(prompts.at(-1)).toContain('cursor 12');
+    });
+
+    await inObject('page-model', async (sql, storage) => {
+      // The page is sized from the model that runs it, so a large window sees more of the same facts.
+      const model = ANTHROPIC_CLAUDE_SONNET_5_5_MODEL;
+      expect(jobPromptChars(model)).toBeGreaterThan(RUN_CONTEXT_CAP * 2);
+      const h = harness(sql, storage, () => nothingToSend('nothing to say'), { model });
+      const wide = 'x'.repeat(Math.ceil(RUN_CONTEXT_CAP / 20));
+      for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} ${wide}` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      const prompt = h.prompts[0]!;
+      expect(fitsPromptBudget(prompt, jobPromptChars(model))).toBe(true);
+      expect(fitsPromptBudget(prompt, RUN_CONTEXT_CAP)).toBe(false);
+      expect(h.rows[0]!.facts).toBe(INBOX_PAGE);
     });
   });
 });
@@ -466,14 +505,6 @@ describe('loop breaker', () => {
   });
 });
 
-describe('ONE_LOOP switches', () => {
-  it('brings the second-message, async-task and task-pickup switches on with it, and only with it', async () => {
-    const { withSwitches } = await import('../src/switches');
-    expect(withSwitches({ ONE_LOOP: '1', WALDO_ASYNC_TOOLS: '0' })).toMatchObject({ WALDO_SECOND_MESSAGE: '1', WALDO_ASYNC_TOOLS: '1', WALDO_TASK_PICKUP: '1' });
-    expect(withSwitches({ WALDO_SWITCHES: '{"ONE_LOOP":"1"}' })).toMatchObject({ WALDO_TASK_PICKUP: '1' });
-    expect(withSwitches({ WALDO_ASYNC_TOOLS: '0' })).toEqual({ WALDO_ASYNC_TOOLS: '0' });
-  });
-});
 
 describe('merge window', () => {
   it('a burst of facts makes one wake', async () => {

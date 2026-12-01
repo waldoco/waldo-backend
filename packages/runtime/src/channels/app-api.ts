@@ -344,7 +344,7 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
       ...(env.WORKOUT_WAKE === '1' ? { workoutWake: true } : {}),
       ...(secret ? { readDemand: (range: { from: string; to: string; timezone: string }) => readOwnerDemand(owners, secret, doName, range),
         notifyZoneChange: (day: string) => notifyOwnerZoneChange(owners, secret, doName, day),
-        // ONE_LOOP with the ingress queue: the same notice through the queue; otherwise the signed call to the owner object.
+        // With the ingress queue: the same notice through the queue; otherwise the signed call to the owner object.
         ...(() => { const notify = healthNotifier(env, doName, { samples: (woke, workout) => notifyOwnerHealthSamples(owners, secret, doName, 'readings', woke, workout), settings: () => notifyOwnerHealthSamples(owners, secret, doName, 'settings') });
           return { notifySamples: notify.samples, notifySettings: notify.settings }; })() } : {}) });
   }

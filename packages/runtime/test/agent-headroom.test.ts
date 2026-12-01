@@ -242,7 +242,7 @@ describe('a tool error', () => {
     expect(shown.startsWith(error.slice(0, MAX_TOOL_ERROR_CHARS))).toBe(true);
     const id = /full error stored as (\S+?):/.exec(shown)?.[1];
     expect(id).toBeDefined();
-    expect(store.read(id!, 0, 30_000)?.text).toBe(error);
+    expect((await store.read(id!, 0, 30_000))?.text).toBe(error);
     expect(shown.length).toBeLessThan(MAX_TOOL_ERROR_CHARS + 300);
   });
 

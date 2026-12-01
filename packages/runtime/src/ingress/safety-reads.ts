@@ -6,7 +6,7 @@ import type { IngressMessage } from './queue';
 
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): unknown }>;
 
-// ONE_LOOP: the slow reads behind the pushes, from the owner object's alarm. The mail sweep reads every connected account;
+// The slow reads behind the pushes, from the owner object's alarm. The mail sweep reads every connected account;
 // the calendar poll reads every calendar the owner reads (the read set, not the channels book, so a calendar that never got
 // a channel is polled too). Each runs at most once per window, and one failing does not stop the other.
 export const safetyReads = async (deps: Readonly<{ kv: Kv; doName: string; accounts: readonly string[]; now: number; append(messages: readonly IngressMessage[]): Promise<unknown> }>): Promise<void> => {

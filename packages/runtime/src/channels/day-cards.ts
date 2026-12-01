@@ -187,7 +187,7 @@ export const heldCardsOn = (sql: Sql, day: string): readonly CardId[] =>
 // later today, so the change never drops it; a card already sent, being made, held, waiting or paused is left as it is.
 export type CardTimeToday = AppScheduleTimeTodayV1 | 'unreadable';
 
-// ONE_LOOP: the owner's card times are the loop's baseline. A pinned time (card_pins) is the slot's every-day time; the rest
+// The owner's card times are the loop's baseline. A pinned time (card_pins) is the slot's every-day time; the rest
 // keep the loop's defaults.
 const minuteOf = (time: string | undefined): number | null => time !== undefined && isClock(time) ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) : null;
 export const pinnedBaseline = (pins: Readonly<Record<string, string>>): BaselineTimes =>
@@ -196,7 +196,7 @@ export const pinnedBaseline = (pins: Readonly<Record<string, string>>): Baseline
 export const cardTimesView = (pins: Readonly<Record<string, string>>) => DAY_CARDS.map(card => ({
   id: card.id, name: card.name, defaultTime: card.defaultTime, time: pins[card.id] ?? card.defaultTime,
   reason: pins[card.id] ? 'pinned by you' : 'default time', sent: false, pin: pins[card.id] ?? null }));
-// The owner's Brief, Check-in or Close time under ONE_LOOP: pinned for every day, or for today only, on the loop's own rows.
+// The owner's Brief, Check-in or Close time: pinned for every day, or for today only, on the loop's own rows.
 // armable is false while an app owner's zone is unconfirmed: the loop's rows wait for it. With the daily Brief off, a Brief time
 // is kept for when it is back on and today's row is left to the run-time fence.
 export const loopCardTime = async (deps: Readonly<{ jobs: LoopJobs; book: DayPlanBook; timezone: string; now: number; armable?: boolean; briefOff?: boolean; quiet: (at: number) => boolean }>,

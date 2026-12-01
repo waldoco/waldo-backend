@@ -122,11 +122,42 @@ describe('get_device_context', () => {
   });
 });
 
+describe('getHealthArgsSchema: each what takes only its own arguments', () => {
+  it('readings needs signals, from and to, and takes no day or window', () => {
+    expect(getHealthArgsSchema.safeParse({ what: 'readings', signals: ['sleep'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(true);
+    expect(getHealthArgsSchema.safeParse({ what: 'readings', from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ signals: ['sleep'], from: '2026-10-01', to: '2026-10-07', window: 7 }).success).toBe(false);
+  });
+  it('day needs one local day and takes nothing else', () => {
+    expect(getHealthArgsSchema.safeParse({ what: 'day', day: '2026-10-07' }).success).toBe(true);
+    expect(getHealthArgsSchema.safeParse({ what: 'day' }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ what: 'day', day: '2026-10-07', signals: ['sleep'] }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ what: 'day', day: '2026-10-07T00:00:00Z' }).success).toBe(false);
+  });
+  it('days needs a window of 7, 30 or 90 and takes nothing else', () => {
+    expect(getHealthArgsSchema.safeParse({ what: 'days', window: 30 }).success).toBe(true);
+    expect(getHealthArgsSchema.safeParse({ what: 'days', window: 14 }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ what: 'days' }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ what: 'days', window: 7, day: '2026-10-07' }).success).toBe(false);
+  });
+  it('status takes no arguments, and an unknown what is refused', () => {
+    expect(getHealthArgsSchema.safeParse({ what: 'status' }).success).toBe(true);
+    expect(getHealthArgsSchema.safeParse({ what: 'status', window: 7 }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ what: 'cycle' }).success).toBe(false);
+  });
+  it('the definition the model sees is one object with what as an enum', () => {
+    const json = z.toJSONSchema(getHealthArgsSchema, { io: 'input' }) as { type?: string; properties?: Record<string, { enum?: string[] }> };
+    expect(json.type).toBe('object');
+    expect(json.properties?.what?.enum).toEqual(['readings', 'day', 'days', 'status']);
+  });
+});
+
 describe('getHealthArgsSchema', () => {
-  it('accepts local days, a signal list and an aggregation, and defaults the aggregation to daily', () => {
+  it('accepts local days, a signal list and an aggregation, and reads readings when what is left out', () => {
     const parsed = getHealthArgsSchema.safeParse({ signals: ['sleep', 'hrv'], from: '2026-10-01', to: '2026-10-07' });
     expect(parsed.success).toBe(true);
-    expect(parsed.success && parsed.data.aggregation).toBe('daily');
+    expect(parsed.success && parsed.data.what).toBe('readings');
+    expect(parsed.success && parsed.data.aggregation).toBeUndefined();
     expect(getHealthArgsSchema.safeParse({ signals: ['heart_rate'], from: '2026-09-07', to: '2026-10-07', aggregation: 'summary' }).success).toBe(true);
   });
 

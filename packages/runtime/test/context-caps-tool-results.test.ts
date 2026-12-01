@@ -6,7 +6,11 @@ import { readThreadArgsSchema, triggerTypeSchema, TOOL_PERMISSIONS, type LLMTool
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import { TOOL_OUTPUT_LIMIT } from '../src/conversation/tool-loop';
-import { CONTEXT_BUDGET, type ContextBudget } from '../src/conversation/context-budget';
+import { contextBudget, type ContextBudget } from '../src/conversation/context-budget';
+import { WORKERS_AI_GEMMA_4_26B_MODEL } from '@waldo/contracts';
+
+// A small window's budget, whose history, and so whose clear-at size, a dozen long reads reach.
+const SMALL = contextBudget({}, WORKERS_AI_GEMMA_4_26B_MODEL);
 
 // An owner turn that reads one long thread after another, through the real responder: with WALDO_CONTEXT_CAPS the first
 // clearing leaves only the latest three results; without it the turn halves its results as before.
@@ -33,12 +37,12 @@ const clearingIn = (contextCaps: ContextBudget | undefined) => runInDurableObjec
 });
 
 it('with WALDO_CONTEXT_CAPS an owner turn clears its tool results down to the latest three; without it, it halves them', async () => {
-  const capped = await clearingIn(CONTEXT_BUDGET);
+  const capped = await clearingIn(SMALL);
   const plain = await clearingIn(undefined);
   expect(capped.firstCleared).toBe(3);
   expect(plain.firstCleared).toBeGreaterThan(3);
   // Both sizes are settings: clearing sooner, down to the latest one.
-  const tuned = await clearingIn({ ...CONTEXT_BUDGET, clearAtChars: CONTEXT_BUDGET.clearAtChars / 2, keepLatest: 1 });
+  const tuned = await clearingIn({ ...SMALL, clearAtChars: SMALL.clearAtChars / 2, keepLatest: 1 });
   expect(tuned.firstCleared).toBe(1);
   expect(tuned.at!).toBeLessThan(capped.at!);
 });

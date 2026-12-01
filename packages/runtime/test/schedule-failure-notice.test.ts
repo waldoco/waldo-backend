@@ -64,10 +64,18 @@ const pass = async (w: World): Promise<number> => {
   return due!;
 };
 // Runs the armed alarm late, at `at`: each pass it stands for in between would have found the same state.
+// The loop's own runs and the notice's delivery share the alarm, a pass serving one lane at a time and re-arming a moment on,
+// so the late alarm runs again for each wake that follows it within seconds.
 const passAt = async (w: World, at: number) => {
   expect(await armed(w)).toBeLessThanOrEqual(at);
   vi.setSystemTime(at);
   expect(await runDurableObjectAlarm(w.stub)).toBe(true);
+  for (let n = 0; n < 6; n++) {
+    const next = await armed(w);
+    if (next === null || next > at + 5_000) break;
+    vi.setSystemTime(Math.max(next, Date.now()));
+    expect(await runDurableObjectAlarm(w.stub)).toBe(true);
+  }
 };
 const job = (w: World, id: string) => w.inObject(state => state.storage.sql
   .exec<{ status: string; attempts: number; until: number | null }>('SELECT status, attempts, quarantined_until AS until FROM schedule WHERE id = ?', id).toArray()[0]);
@@ -167,7 +175,7 @@ it('a job paused again the same day stays silent, and paused again on a later da
   await remind(w, 'reminder:cap', Date.now());
   await failThrice(w, 'reminder:cap');
   expect(await queued(w)).toHaveLength(1);
-  expect(await armed(w)).toBeGreaterThan(Date.now() + 60 * 60_000);
+  expect((await job(w, 'reminder:cap'))?.until).toBeGreaterThan(Date.now() + 60 * 60_000);
   // Saturday morning the owner moves it again; three more failures make Saturday's one notice.
   vi.setSystemTime(Date.parse('2030-11-02T13:05:00Z')); // Sat 09:05 EDT
   await remind(w, 'reminder:cap', Date.now());

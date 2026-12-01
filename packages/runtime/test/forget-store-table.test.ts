@@ -18,6 +18,7 @@ const TABLES: Record<string, Row> = {
   // Memory and derived stores
   reminder_notes: purged('memory-forget-do-provider.test.ts'),
   waldo_notes: purged('forget-waldo-notes.test.ts'),
+  turn_tool_rounds: gap('earlier tool calls and results kept beside their reply; redact and erase are written and tested (tool-rounds.test.ts) but join purge and erase only with the owner-turn writer, which nothing calls yet'),
   memory_files: purged('forget-memory-files.test.ts'),
   home_card: purged('forget-home-card.test.ts'),
   wake_untold: purged('forget-wake-untold.test.ts'),

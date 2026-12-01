@@ -226,7 +226,8 @@ it('a cleared read that can repeat dispatches again when called again', async ()
 
 it('with context caps, results past the clear-at size are cleared down to the latest three in one step, then held until the next', async () => {
   const sent: (readonly LLMToolTurn[])[] = [];
-  const rounds = 24;
+  // Enough long reads to pass the clear-at size about twice.
+  const rounds = Math.ceil(2.5 * CONTEXT_BUDGET.clearAtChars / TOOL_OUTPUT_LIMIT);
   let step = 0;
   await runToolLoop({
     handlers: [bigRead] as never, ctx: ctx(), maxSteps: rounds + 1, clearToLatest: { atChars: CONTEXT_BUDGET.clearAtChars, keep: CONTEXT_BUDGET.keepLatest },

@@ -10,7 +10,6 @@ import { canonicalOwnerConversationStore } from '../src/conversation/canonical-o
 import { COMPACTION_INSTRUCTION } from '../src/conversation/compaction';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
-import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
 
 const OWNER_ID = '3b8d0f4e-61a2-4c7b-9e05-8d2a6c1f3b97';
 const BASE = 'https://directory.fixture.invalid';
@@ -42,9 +41,20 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); model.requests = []; });
 
+// A successful hop prints nothing to the console, so the reply call's context shape is read from the trace export.
+const CONTEXT_PREFIX = 'langfuse.observation.metadata.context_';
+const exported: string[] = [];
+const replyShapes = (): Record<string, number | boolean>[] => exported.flatMap((body) => (JSON.parse(body) as { resourceSpans: { scopeSpans: { spans: { attributes: { key: string; value: { stringValue: string } }[] }[] }[] }[] })
+  .resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans)).flatMap(({ attributes }) => {
+    const at = new Map(attributes.map(({ key, value }) => [key, value.stringValue]));
+    if (at.get('langfuse.observation.metadata.hop') !== 'llm_reply') return [];
+    return [Object.fromEntries([...at].flatMap(([key, text]) => key.startsWith(CONTEXT_PREFIX) ? [[key.slice(CONTEXT_PREFIX.length), text === 'true' || text === 'false' ? text === 'true' : Number(text)]] : []))];
+  }));
+
 const directory = () => vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof globalThis.Request ? input.url : input);
   const raw = init?.body ? String(init.body) : '';
+  if (url.startsWith('https://langfuse.test')) { exported.push(raw); return Response.json({}); }
   const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
   const args = raw ? JSON.parse(raw) as Record<string, string> : {};
   if (fn === 'app_session_authority') return Response.json({ owner_id: OWNER_ID, do_name: args.p_do_name, session_hash: args.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
@@ -56,7 +66,8 @@ const directory = () => vi.stubGlobal('fetch', async (input: RequestInfo | URL, 
 
 // Sixteen rounds that together run to nearly three of the chat's budgets, so compaction is due after the first turn.
 const ROUNDS = 16;
-const filler = (n: number, side: string) => `${side} ${n}: ${'harbour '.repeat(Math.ceil((CONTEXT_BUDGET.historyTokens * 4 * 2.7) / ROUNDS / 2 / 8))}`;
+const HISTORY = 30_000;
+const filler = (n: number, side: string) => `${side} ${n}: ${'harbour '.repeat(Math.ceil((HISTORY * 4 * 2.7) / ROUNDS / 2 / 8))}`;
 const row = (id: string, parentId: string | null, role: 'user' | 'assistant', text: string, at: number): ConversationEntry => ({
   id, ownerId: PRINCIPAL, chatId: CHAT, parentId, threadAnchorId: null, surface: 'app', modelPayload: text, appPayload: text,
   modelProjection: { mode: 'include' }, role, ...(role === 'user' ? { inputOrigin: 'owner' as const } : {}), createdAt: at,
@@ -76,7 +87,7 @@ const ownerFor = async (name: string, state: DurableObjectState) => {
   ensureSchema(state.storage);
   state.storage.kv.put('do_name', name);
   await state.storage.put('origin', 'https://fixture.invalid');
-  return new OwnerDO(state, { ...env, WALDO_COMPACTION: 'on', WALDO_CALL_CEILINGS: '1', SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
+  return new OwnerDO(state, { ...env, LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://langfuse.test', WALDO_COMPACTION: 'on', WALDO_CALL_CEILINGS: '1', WALDO_HISTORY_BUDGET_TOKENS: String(HISTORY), SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined });
 };
 // One app turn, run until its inbox record settles and the serial work queued behind it (the compaction) has finished.
 const turn = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, name: string, text: string) => {
@@ -87,25 +98,23 @@ const turn = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectSta
   await (owner as unknown as { serial(work: () => Promise<void>): Promise<void> }).serial(async () => undefined);
 };
 const tokens = (request: LLMGatewayRequest['request']) => new TextEncoder().encode(JSON.stringify(request.messages)).byteLength / 4;
-const historyTokens = (logs: { mock: { calls: unknown[][] } }) => logs.mock.calls.flatMap(([raw]) => {
-  try { const line = JSON.parse(String(raw)) as { hop?: string; shape?: { context?: { history_tokens_est?: number } } }; return line.hop === 'llm_reply' && line.shape?.context?.history_tokens_est !== undefined ? [line.shape.context.history_tokens_est] : []; } catch { return []; }
-});
+const historyTokens = () => replyShapes().flatMap((shape) => (typeof shape.history_tokens_est === 'number' ? [shape.history_tokens_est] : []));
 
 it('an app chat is held to the conversation layer, and its summary reads past it', async () => {
   directory();
   const name = 'call-ceilings-app';
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
-    const logs = vi.spyOn(console, 'log');
+    exported.length = 0;
     try {
       const owner = await ownerFor(name, state);
       await seed(state);
       for (const text of ['What is on today?', 'And tomorrow?']) await turn(owner, state, name, text);
-      const histories = historyTokens(logs);
+      const histories = historyTokens();
       expect(histories).toHaveLength(2);
-      for (const history of histories) expect(history).toBeLessThanOrEqual(CONTEXT_BUDGET.historyTokens * 1.1);
+      for (const history of histories) expect(history).toBeLessThanOrEqual(HISTORY * 1.1);
       const summaries = model.requests.filter(request => request.system === COMPACTION_INSTRUCTION);
       expect(summaries).toHaveLength(1);
-      expect(tokens(summaries[0]!)).toBeGreaterThan(CONTEXT_BUDGET.historyTokens * 1.5);
+      expect(tokens(summaries[0]!)).toBeGreaterThan(HISTORY * 1.5);
       const compacted = [...state.storage.kv.list<ConversationEntry>({ prefix: `${PREFIX}conv:` })].map(([, entry]) => entry).filter(entry => entry.role === 'compaction');
       expect(compacted).toHaveLength(1);
     } finally { await state.storage.deleteAlarm(); await state.storage.deleteAll(); }

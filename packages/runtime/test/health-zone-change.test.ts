@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
-import { HEALTH_TRIGGER_FLOOR_MS, HEALTH_TRIGGER_ID } from '../src/health/trigger';
+import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { HEALTH_ZONE_CHANGE_PATH, notifyOwnerZoneChange, verifiedZoneChange } from '../src/health/zone-change-route';
 
 const SECRET = 'fictional-router-secret';
@@ -62,15 +62,12 @@ describe('the owner object on a zone change', () => {
   const entry = (state: DurableObjectState) => !has(state, 'schedule') ? [] : state.storage.sql.exec<{ id: string; kind: string; due_at: number }>('SELECT id, kind, due_at FROM schedule WHERE id = ?', HEALTH_TRIGGER_ID).toArray();
   const pending = (state: DurableObjectState) => !has(state, 'health_trigger_pending') ? [] : state.storage.sql.exec<{ day: string }>('SELECT day FROM health_trigger_pending').toArray();
 
-  it('marks the day and arms one evaluation, however many notices arrive', async () => {
+  it('marks the day once and arms no evaluation, however many notices arrive', async () => {
     await owner(async ({ instance, state, doName }) => {
-      const before = Date.now();
       for (let i = 0; i < 3; i += 1) expect((await instance.fetch(await signed(doName))).status).toBe(200);
       expect(pending(state)).toEqual([{ day: DAY }]);
-      const armed = entry(state);
-      expect(armed.map(row => [row.id, row.kind])).toEqual([[HEALTH_TRIGGER_ID, 'patrol']]);
-      expect(armed[0]!.due_at).toBeGreaterThanOrEqual(before);
-      expect(armed[0]!.due_at).toBeLessThan(before + HEALTH_TRIGGER_FLOOR_MS);
+      // A zone change is a fact for the loop now, not a health-trigger row.
+      expect(entry(state)).toEqual([]);
     });
   });
 

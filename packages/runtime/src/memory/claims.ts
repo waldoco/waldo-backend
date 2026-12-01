@@ -3,7 +3,7 @@ import { numericHealthIn, readingBeyondOwner } from '../scribe/sanitiser';
 type Sql = Pick<SqlStorage, 'exec'>;
 import { appKnowsHealthDepartmentV1Schema } from '../../../contracts/src/app/screens';
 export type HealthDepartment = (typeof appKnowsHealthDepartmentV1Schema.options)[number];
-import { LIFE_AREAS, PEOPLE_PER_CLAIM_MAX, PERSON_ADDRESSES_MAX, personLinkSchema, replaceLiteralText, type LifeArea, type PersonWrite } from '@waldo/contracts';
+import { BUDGET_CHARS_PER_TOKEN, LIFE_AREAS, PEOPLE_PER_CLAIM_MAX, PERSON_ADDRESSES_MAX, personLinkSchema, replaceLiteralText, type LifeArea, type PersonWrite } from '@waldo/contracts';
 import { outsideSafe } from './outside-view';
 import { carriesTopic, forgettableTopic, hidesTopic, holdsIn, startsTopic } from './forget-guard';
 import { PASS_HEALTH_MEMORY_RULES } from './health-rules';
@@ -86,14 +86,16 @@ export const claimConfidence = (claim: Pick<Claim, 'source' | 'origin' | 'seen_c
 
 // The two blocks Waldo shows on every turn, curated by pinning claims, and the room for their lines. A pin is a view over the
 // claim row (a block name and an order), never a copy of its text, so a forget or a correction reaches it with the row. The
-// facts block holds the setup answers it is pinned with at their longest, five of them in the owner's own words.
+// facts block holds the setup answers it is pinned with at their longest, five of them in the owner's own words. Together the
+// blocks take about 9,000 tokens: a third for who the owner is, the rest for what they decided and rely on. Past that, recall.
+const PINNED_MEMORY_TOKENS = 9_000;
 export const PIN_BLOCKS = ['profile', 'facts'] as const;
 export type PinBlock = (typeof PIN_BLOCKS)[number];
 export type PinSetter = 'owner' | 'waldo';
 // A pin whose setter was never recorded predates the record, and is treated as the owner's.
 export const ownersPin = (claim: Pick<Claim, 'pinned' | 'pinned_by'>): boolean => Boolean(claim.pinned) && claim.pinned_by !== 'waldo';
-export const PROFILE_BLOCK_MAX_CHARS = 1_500;
-export const FACTS_BLOCK_MAX_CHARS = 3_000;
+export const PROFILE_BLOCK_MAX_CHARS = (PINNED_MEMORY_TOKENS / 3) * BUDGET_CHARS_PER_TOKEN;
+export const FACTS_BLOCK_MAX_CHARS = ((PINNED_MEMORY_TOKENS * 2) / 3) * BUDGET_CHARS_PER_TOKEN;
 // What the owner profile may show, and so what may be pinned: the owner's own stated or confirmed words, grounded at admission.
 // A claim Waldo inferred or confirmed waits for the owner's own confirm.
 export const PROFILE_KINDS: readonly string[] = ['fact', 'preference', 'routine', 'health', 'goal'];

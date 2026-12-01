@@ -93,3 +93,34 @@ Status: written for the owner's review, not in force. Migration `20261201040000_
 - **App revision.** Health contract revision 16 shows `app` consent rows; a build below it is shown none, since it parses the list strictly.
 - **First run.** With both grants live, the first run's health step counts as connected, as for a cloud source. Owner to confirm this is wanted for an owner with no wearable.
 - **Withdrawal.** Withdrawing its storage grant withdraws both purposes and deletes the owner's derived rows, as for any source. It does not yet delete the taps, or the meals and workouts, in `waldo.health_logs`; that is open and goes with the retention work in HEY-299. Account deletion removes them.
+
+## Addendum: the model sees the Form curve and every health item (owner ruling of 1 December 2026)
+The owner, 1 December 2026, verbatim: "leave the privacy review. Just start it… whatever the data, everything Waldo should be able to see it, the model should be able to see it, as simple as that." Asked to confirm the ruling as written here, the owner replied the same day: "yes, everything as I said".
+- **What it supersedes.** It supersedes ADR-0081 §4 ("Not shown: the model context", brain line 453) and §5 condition (c) of the 1 December review (calendar day only), for the Form curve and for every health item the model reads added under this ruling. FORM_SPEC C15 is resolved by it.
+- **What the model reads.** `query_health` view `form` returns one day's Form curve, live from the health plane (`health_scores_read`): the measured points that have passed and, for today only, the projected points, each labelled `measured` or `projected`. A day that is over shows no projection. Numbers are returned, under ruling 2 above.
+- **Consent.** Model-use consent is checked on every read. Once it is withdrawn, the next read returns `unavailable` with reason `consent_withdrawn` and no points (`test/deep-reads-tools.test.ts`).
+- **Where it goes.**
+  - The result is turn-only: it reaches the model in the run that read it and is never written to memory or a ledger.
+  - The owner's own channels (replies, the Brief, the owner's cards) are the model's call.
+  - Third-party sends and drafts stay blocked unless the owner asks to share a specific item (What stays blocked, above).
+  - Traces follow the ruling of 10 October: staging Langfuse captures text for testers who opted in, production captures none.
+  - Logs, audit records, R2 and metric labels never carry it.
+
+## Addendum: health in the conversation the model reads and the stores that keep it (owner ruling of 1 December 2026)
+The owner's words, 1 December 2026: "we shoud have nothing to hide form model", and "whatever the data, everything Waldo should be able to see it", confirmed with "yes, everything as I said". On the same day the orchestrator ruled that this covers stored conversation text as well as what the model sees.
+Status: the offloaded result keeps readings with the context PR (#2306). The model path, the compaction summary, carried tool rounds, the approved-call result and their forget coverage follow with the context wiring PR.
+- **What changes.** Health readings reach the model whole at every taint, including readings in outside content such as the owner's mail, a connected app's result, or a web page. This replaces "Externally tainted content: redaction stays" above for model context (`internal_context`, `owner_reply`). The sanitiser still removes a credential or canary span in place, and still refuses one it can only see in a decoded view.
+- **Conversation context, not memory.** Four stores keep readings whole. They are conversation context within the owner's authorization (CLAUDE.md), the same class as the transcript rows that already hold those readings. They are not the memory store, which holds memory files, the life model and Waldo's notes; "no bulk readings" and "synced readings are never copied into memory" still bind it. All four live in the owner's Durable Object.
+
+| Store | Where | What it keeps | How long |
+|---|---|---|---|
+| Compaction summary | The chat's conversation store in the owner's Durable Object (SQLite, or the per-chat `conv:` store for a chat off the one timeline) | The model's summary of older turns, as written | As long as the chat's history: no age limit, until a forget or account deletion |
+| Offloaded tool result (`read_tool_output`) | The responder's memory (`tool-output-store.ts`); never written to storage | A large tool result, credential and canary spans removed | Until the object is evicted, bounded per item and in total |
+| Carried tool rounds (`turn_tool_rounds`) | The owner's Durable Object SQLite | Each reply's tool calls and results, for later turns. A synced health read keeps no arguments and no result: it is read again live | No age limit, until a forget or account deletion |
+| Approved call's result (`approved_call` inbox fact) | The owner's Durable Object SQLite (`inbox_facts`) | What an approved connected-app call returned, up to the row bound | No age limit, until a forget or account deletion |
+
+- **Forget.** A forget redacts the named text in all three durable stores (`conversation`, `turn_tool_rounds` and `approved_calls` in the owner object's forget list). The offloaded copy is the responder's memory and is never written to storage. Tests: `forget-offloaded-reading`, `forget-health-conversation-stores`, and the forget-reading test in `compaction-post-reply-owner-do`.
+- **Account deletion** erases the owner's Durable Object storage, all four stores included.
+- **Health consent withdrawal does not yet reach them.** Withdrawing `model_processing` stops new health reads, and withdrawing `storage_compute` deletes health-plane rows. Neither scrubs conversation text yet: not the transcript, compaction summaries, offloaded copies, carried rounds or approved-call results. The transcript already held readings before this ruling. That scrub is post-freeze work, and the owner decides whether and how it is built.
+- **Retention past 90 days.** The three durable stores have no age limit, so a reading in them can outlive the 90-day raw limit above. They hold it whether or not the owner granted `long_history`. **Owner to rule**, under the 29 November ruling on longer history with consent, whether conversation stores follow `long_history` or keep their own rule. This addendum must state that rule before longer retention is relied on.
+- **Egress unchanged.** None of the four goes to R2: the tool-output spill keeps its health floor (`tool-output-spill.ts`). None goes to logs, audit records, production traces, third-party sends or drafts. Staging trace text follows the 10 October tester opt-in above.

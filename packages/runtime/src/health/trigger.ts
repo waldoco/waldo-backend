@@ -247,7 +247,7 @@ export const comingItemsFrom = async (sources: Readonly<{
 
 // The delivery gate's admission for one proposed adjustment from this trigger. With per-class caps, cooldowns and the push
 // budget retired, a card is admitted unless its trigger may not emit it; whether to raise it is the run's judgment.
-export const healthCardBudget = (store: DeliveryGateStore, owner: string, timezone: string, now: () => number, _oneLoop?: boolean) => {
+export const healthCardBudget = (store: DeliveryGateStore, owner: string, timezone: string, now: () => number) => {
   const candidate = (eventId: string): DeliveryCandidate => ({ push_class: 'adjustment', sub_kind: 'proposed', trigger: 'patrol', event_id: eventId });
   const admission = (eventId: string) => {
     const at = now(), c = candidate(eventId);

@@ -1,6 +1,7 @@
 import {
   GATEWAY_CONSTANT_HEADERS,
   DREAMING_P6_ROUTE,
+  deriveContextBudgetChars,
   ROSTER,
   ROUTING_TABLE,
   SKILL_PROMPT_SERIALIZER_REVISION,
@@ -35,7 +36,7 @@ import { createUnavailableSkillBudget } from '../src/skills/budget';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import type { CountResult, ResolvedSkillBudget, SkillBudgetFactory } from '../src/skills/budget';
 import type { HookRegistry, HookRuntimeContext } from '../src/hooks/registry';
-import { DEEP_ENCODING_MARKER, sanitise } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, DEEP_ENCODING_MARKER, sanitise } from '../src/scribe/sanitiser';
 import { withCallDeadline } from '../src/llm/time-budget';
 import type { RunEffectScope } from '../src/channels/run-effect-scope';
 
@@ -128,14 +129,15 @@ class ScriptedGateway implements LLMGatewayAdapter {
   }
 }
 
-// The aggregate batch cap is the window-sized MODEL_CONTEXT_MAX_CHARS and one tool turn is capped at 32,768 by
-// the schema, so a batch only overflows with many turns. Padding turns (benign, no stored id) come AFTER the
+// The aggregate batch cap is the request model's window (deriveContextBudgetChars; these routes run on the roster primary)
+// and one tool turn is capped at 32,768 by the schema, so a batch only overflows with many turns. Padding turns (benign, no stored id) come AFTER the
 // scenario's own turns so their indices are unchanged, and each is smaller than the scenario's own turns so the
 // scribe compacts the scenario turn first.
+const BATCH_BUDGET = deriveContextBudgetChars(ROSTER.primary, MODEL_CONTEXT_MAX_CHARS);
 const PAD_TURN_CHARS = 19_000;
 const PAD_OVERSHOOT = 3_000;
 const withPad = <T extends { call: { call_id: string; name: string; arguments: string }; output: string }>(turns: T[]): T[] => {
-  let remaining = MODEL_CONTEXT_MAX_CHARS + PAD_OVERSHOOT - turns.reduce((n, t) => n + t.output.length, 0);
+  let remaining = BATCH_BUDGET + PAD_OVERSHOOT - turns.reduce((n, t) => n + t.output.length, 0);
   const pads: T[] = [];
   for (let i = 0; remaining > 0; i++) {
     const size = Math.min(PAD_TURN_CHARS, remaining);
@@ -962,7 +964,8 @@ describe('RuntimeLLMProvider', () => {
     });
 
     it('are kept when a reply is halted by the post-call hook, so a billed halt is not free', async () => {
-      const gateway = new ScriptedGateway((request) => ({ ok: true, data: { ...response(request.request.model, `leaked ${canaryTokens[0]}`), input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 20 } }));
+      // A canary only a decoded view shows cannot be cut out of the text, so the reply is refused.
+      const gateway = new ScriptedGateway((request) => ({ ok: true, data: { ...response(request.request.model, `leaked ${btoa(canaryTokens[0]!)}`), input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 20 } }));
       const result = await new RuntimeLLMProvider({ gateway }).complete(terraThenSonnet, ownerCtx());
       expect(result.ok).toBe(false);
       const halted = result.attempts.filter((attempt) => attempt.outcome === 'failure');
@@ -1471,10 +1474,25 @@ describe('RuntimeLLMProvider', () => {
     expect(result.tool_call_source).toEqual({ text: 'email user@example.com' });
   });
 
+  it('withholds a plainly leaked canary from the model text and returns the rest', async () => {
+    const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model, `Your 3pm moved. leaked ${canaryTokens[0]}`) }));
+    const result = await new RuntimeLLMProvider({ gateway }).complete(briefRequest(), runtimeCtx());
+    expect(result).toMatchObject({ ok: true, response: { text: `Your 3pm moved. leaked ${CREDENTIAL_MARKER}` } });
+    expect(JSON.stringify(result)).not.toContain(canaryTokens[0]);
+  });
+
+  it('withholds a written secret from the model text and returns the rest', async () => {
+    const key = `sk-proj-${'A1b2C3d4'.repeat(4)}`;
+    const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model, `The key in that mail is ${key}; rotate it today.`) }));
+    const result = await new RuntimeLLMProvider({ gateway }).complete(briefRequest(), runtimeCtx());
+    expect(result).toMatchObject({ ok: true, response: { text: `The key in that mail is ${CREDENTIAL_MARKER} rotate it today.` } });
+    expect(JSON.stringify(result)).not.toContain(key);
+  });
+
   it('halts through PostLLMCall hooks before returning unsafe model text', async () => {
     const gateway = new ScriptedGateway((request) => ({
       ok: true,
-      data: response(request.request.model, `leaked ${canaryTokens[0]}`),
+      data: response(request.request.model, `leaked ${btoa(canaryTokens[0]!)}`),
     }));
     const provider = new RuntimeLLMProvider({ gateway });
 
@@ -1540,8 +1558,13 @@ describe('RuntimeLLMProvider', () => {
       expect(result.response.output_items).toEqual(data.output_items);
     });
 
-    it('still halts forbidden on a canary token in the response text', async () => {
-      await expect(completeWith(withItems(`leaked ${canaryTokens[0]}`, 'plan'))).resolves.toMatchObject({
+    it('withholds a canary token in the response text and keeps the reply', async () => {
+      const result = await completeWith(withItems(`leaked ${canaryTokens[0]}`, 'plan'));
+      expect(result).toMatchObject({ ok: true, response: { text: `leaked ${CREDENTIAL_MARKER}` } });
+    });
+
+    it('still halts forbidden on a canary token only a decoded view of the text shows', async () => {
+      await expect(completeWith(withItems(`leaked ${btoa(canaryTokens[0]!)}`, 'plan'))).resolves.toMatchObject({
         ok: false,
         code: 'forbidden',
         reason: 'hook_halt',
@@ -2258,7 +2281,7 @@ describe('sanitiseRequest structural degradation', () => {
     expect(receipts.length).toBeGreaterThanOrEqual(1);
     for (const receipt of receipts) expect(receipt.output).toContain('do not report it as empty');
     const total = turns!.reduce((sum, t) => sum + t.output.length, 0);
-    expect(total).toBeLessThanOrEqual(MODEL_CONTEXT_MAX_CHARS);
+    expect(total).toBeLessThanOrEqual(BATCH_BUDGET);
   });
 
   // Compaction re-checks the turn it trims at that turn's own taint, not a neighbour's: Waldo's own result is never
@@ -2311,7 +2334,7 @@ describe('sanitiseRequest structural degradation', () => {
   });
 
   it('many small tool outputs that only overflow together are receipted, not failed, and the receipt says data came back', async () => {
-    const small = (n: number) => JSON.stringify({ messages: [{ id: `m${n}`, subject: 'z'.repeat(6_400) }] });
+    const small = (n: number) => JSON.stringify({ messages: [{ id: `m${n}`, subject: 'z'.repeat(Math.ceil(BATCH_BUDGET / 64)) }] });
     const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model) }));
     const provider = new RuntimeLLMProvider({ gateway });
     const result = await provider.complete(

@@ -205,7 +205,7 @@ describe('provenance: who started the turn', () => {
   });
 });
 
-describe('ONE_LOOP: an owner-asked send is bound to the recipient the owner named (HEY-391)', () => {
+describe('an owner-asked send is bound to the recipient the owner named (HEY-391)', () => {
   it('a send to the address the owner named goes out', async () => {
     await owner('bind-match', async state => {
       const f = harness(state, 'whatsapp', { bindRecipients: true });

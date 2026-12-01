@@ -8,7 +8,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { approvalDesk, endCardWaits, forgetWaitingCards, PROPOSAL_TTL_MS } from '../src/channels/approvals';
-import { proposalStatus } from '../src/channels/approval-status';
+import { proposalStatus, CARRY_ON } from '../src/channels/approval-status';
 import type { TurnLogEntry } from '../src/channels/telegram-listener';
 import { WhatsAppApiError } from '../src/channels/whatsapp-api';
 import { whatsappWindowCaller, whatsappWindowOpen } from '../src/channels/whatsapp-window';
@@ -89,7 +89,7 @@ describe('an approval card the surface cannot send now', () => {
       expect(f.status(id)).toBe('card_unconfirmed');
       expect(f.shown(id)).toEqual([]);
       expect(f.desk.placement(id)).toEqual({ here: false, hereApprovable: false, app: false, appApprovable: false, waitsHere: true });
-      expect(proposalStatus(f.desk.placement(id), SHOWN_HERE, 'Nothing was sent.')).toBe('The review card goes out here when the owner next writes, so it cannot be approved yet. Nothing was sent.');
+      expect(proposalStatus(f.desk.placement(id), SHOWN_HERE, 'Nothing was sent.')).toBe(`The review card goes out here when the owner next writes, so it cannot be approved yet. Nothing was sent. ${CARRY_ON}`);
       expect(f.desk.ledger([])).toContain('- Add "Weekly review"');
       expect(f.desk.ledger([])).toContain('(review card goes out when you next write; cannot approve yet)');
       // A replay of the same proposal finds the waiting card, instead of reading it as a card whose delivery is unknown.
@@ -129,7 +129,7 @@ describe('an approval card the surface cannot send now', () => {
       expect(f.status(id)).toBe('open');
       expect(f.shown(id)).toMatchObject([{ surface: 'app', approvable: 1 }]);
       expect(f.desk.placement(id)).toEqual({ here: false, hereApprovable: false, app: true, appApprovable: true, waitsHere: true, handsToApp: true });
-      expect(proposalStatus(f.desk.placement(id), 'sent to the owner with Do it / Not now buttons', 'Nothing ran.')).toBe('The review card is in the Waldo app; here it goes out when the owner next writes. Nothing ran.');
+      expect(proposalStatus(f.desk.placement(id), 'sent to the owner with Do it / Not now buttons', 'Nothing ran.')).toBe(`The review card is in the Waldo app; here it goes out when the owner next writes. Nothing ran. ${CARRY_ON}`);
       expect((await f.desk.decide(id, 'a', 'trace', { surface: 'whatsapp', messageRef: `${OWNER}:0` })).toast).toBe('Review it in the app');
       expect(f.ran).toEqual([]);
       expect(f.attempts).toEqual([]);
@@ -206,7 +206,7 @@ describe('an approval card the surface cannot send now', () => {
       expect(f.status(id)).toBe('open');
       expect(f.shown(id)).toMatchObject([{ surface: 'app', approvable: 1 }]);
       expect(f.desk.placement(id)).toEqual({ here: false, hereApprovable: false, app: true, appApprovable: true, waitsHere: true });
-      expect(proposalStatus(f.desk.placement(id), SHOWN_HERE, 'Nothing was sent.')).toBe('The review card is in the Waldo app; here it goes out when the owner next writes. Nothing was sent.');
+      expect(proposalStatus(f.desk.placement(id), SHOWN_HERE, 'Nothing was sent.')).toBe(`The review card is in the Waldo app; here it goes out when the owner next writes. Nothing was sent. ${CARRY_ON}`);
       // Before the chat card arrives, it cannot be approved from WhatsApp.
       expect((await f.desk.decide(id, 'a', 'trace', { surface: 'whatsapp', messageRef: `${OWNER}:0` })).toast).toBe('Not available here');
 
