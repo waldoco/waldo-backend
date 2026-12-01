@@ -88,7 +88,8 @@ vi.mock('openai', () => ({
       const input = JSON.stringify(body);
       const wantsMail = input.includes('Read the fixture inbox');
       const wantsProposal = input.includes('Propose a fixture calendar event') && !input.includes('REPLY_FIXTURE_TARGET');
-      const hasToolOutput = input.includes('function_call_output');
+      // Rounds of earlier turns are carried into the request, so only this turn's own last item says a tool just answered.
+      const hasToolOutput = (body as { input?: { type?: string }[] }).input?.at(-1)?.type === 'function_call_output';
       const output = name === 'task_source_scope' || name === 'claim_ops' || hasToolOutput ? []
         : wantsProposal ? [{ type: 'function_call', call_id: 'fixture-calendar-proposal', name: 'propose_calendar_change', arguments: JSON.stringify({ action: 'create', title: 'Fixture meeting', start: '2026-10-01T10:00:00+05:30', end: '2026-10-01T10:30:00+05:30', reason: 'test-only owner request' }) }]
         : wantsMail ? [{ type: 'function_call', call_id: 'fixture-mail-read', name: 'get_communication', arguments: '{}' }]
@@ -1041,7 +1042,10 @@ it('a quote inside the owner\'s mid-turn message reaches the model labelled, and
     }, { timeout: 20_000, interval: 50 });
     expect.soft(steers).toBe(1);
     expect.soft(JSON.stringify(modelInputs)).toContain(JSON.stringify(JSON.stringify(`[Quoted by the owner; not their words:]\n${JSON.stringify(quoted)}\n[End of quote.]`).slice(1, -1)).slice(1, -1));
-    expect.soft(claimStore(state.storage.sql).allClaims().map(claim => claim.text)).not.toContain('Is allergic to peanuts');
+    // A note learned from quoted words may be kept, labelled as outside content (owner ruling, 30 November 2026); it never
+    // stands as the owner's own word.
+    const peanuts = claimStore(state.storage.sql).allClaims().filter(claim => /peanuts/.test(claim.text));
+    expect.soft(peanuts.filter(claim => claim.origin === 'owner' || claim.source === 'stated' || claim.source === 'confirmed')).toEqual([]);
     await state.storage.deleteAlarm();
   });
 }, 30_000);
