@@ -422,8 +422,6 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
     { ...base('set_health_baseline', 'One health department\'s standing baseline in words: what is usual for the owner and how steady. Replaces your earlier one, keeping history; the owner\'s own stands.'),
       schema: setHealthBaselineArgsSchema, mutates_state: true,
       async handle(args: SetHealthBaselineArgs, ctx) {
-        // A baseline is the owner's health in Waldo's words; a run that read outside content may carry someone else's.
-        if (ctx.toolArgSourceTaint === 'external') return fail('This run read outside content (mail, a web page or a connected tool), so it keeps no health baseline from it.');
         await ready(ctx);
         const write = () => setHealthBaseline(store, { department: args.department, text: args.text, confidence: args.confidence, confidenceReason: args.confidence_reason, evidence: args.evidence, source: 'Waldo\'s read of the owner\'s health history' }, now());
         const outcome = ctx.runScope ? ctx.runScope.commit(write) : deps.transaction ? deps.transaction(write) : write();

@@ -58,10 +58,9 @@ describe('set_health_baseline, the tool', () => {
     .find(handler => handler.name === 'set_health_baseline')!;
   const args = { department: 'sleep', text: 'Steady through the week.', confidence: 'medium', confidence_reason: 'Months of nights.', evidence: [] };
 
-  it('writes the baseline from a clean run, readings included, and refuses one that read outside content', () => withStore(async claims => {
-    expect(await tool(claims).handle({ ...args }, { toolArgSourceTaint: 'external' } as never)).toMatchObject({ ok: false });
-    expect(claims.claims()).toEqual([]);
-    expect(await tool(claims).handle({ ...args, text: 'Resting heart rate sits at 52 bpm.' }, {} as never)).toMatchObject({ ok: true, data: { status: 'stored' } });
+  it('writes the baseline, readings included, whether or not the run read outside content (only the model\'s flag fences)', () => withStore(async claims => {
+    expect(await tool(claims).handle({ ...args }, { toolArgSourceTaint: 'external' } as never)).toMatchObject({ ok: true, data: { status: 'stored' } });
+    expect(await tool(claims).handle({ ...args, text: 'Resting heart rate sits at 52 bpm.' }, {} as never)).toMatchObject({ ok: true, data: { status: 'revised' } });
     expect(currentBaseline(claims, 'sleep')).toMatchObject({ text: 'Resting heart rate sits at 52 bpm.', origin: 'agent' });
   }));
 });
