@@ -156,7 +156,7 @@
       "HEALTH_FORM_CURVE": "0",
       "HEALTH_COACHING": "0",
       "HEALTH_ACTIONS": "0",
-      "MEDICATIONS": "0",
+      "MEDICATIONS": "1",
       "SCREEN_TIME": "0",
       "PHONE_CONTEXT": "0",
       "DEVICE_SIGNALS": "0",
