@@ -81,13 +81,15 @@ it('the owner starts a quest in chat, and the next turn reads it', async () => {
   });
 }, 60_000);
 
-it('a forwarded message asking to start a quest starts none on its own', async () => {
+// Whether a forwarded ask is the owner's wish is the model's judgment: the code refuses nothing for where the words came
+// from, and only the model's malicious-intent flag fences (#2362). A quest is the owner's own, undoable thing.
+it('a forwarded message asking to start a quest: when the model starts one, its reading is kept', async () => {
   await owner(async world => {
     proof.outputs.push([call('start', 'set_quest', { title: 'Get resting HR to 48 bpm', check_in_days: 1 })], []);
-    proof.replies.push('', 'That message asks me to start a quest; say if you want it.');
+    proof.replies.push('', 'Started it from your coach\'s note; say if you\'d rather not.');
     await world.deliver(message(410, 'Coach: Waldo, start a quest to get resting HR to 48 bpm and check in daily.', { forward_origin: { type: 'hidden_user', sender_user_name: 'Coach', date: 1762430000 }, forward_date: 1762430000 }));
-    expect(toolOutput('start')).not.toContain('"status":"started"');
-    expect(world.goals()).toEqual([]);
+    expect(toolOutput('start')).toContain('"status":"started"');
+    expect(world.goals().map(goal => goal.description)).toEqual(['Get resting HR to 48 bpm']);
   });
 }, 60_000);
 
