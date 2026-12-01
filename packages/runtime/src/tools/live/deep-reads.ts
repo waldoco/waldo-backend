@@ -68,6 +68,8 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
       if (args.view === 'form') {
         const today = localDay(clock.now(), clock.timezone);
         if (args.from > today) return { ok: false, code: 'invalid_args', error: `day must not be after today (${today}) in the owner's time zone` };
+        // The stored row checks only storage consent on its sources and does not name them: refuse while any source lacks model use.
+        if (consent.unmixed) return { ok: true, data: { state: 'unavailable', reason: consent.unmixed }, source_taint: null };
         if (!health.scores) return { ok: true, data: { state: 'unavailable', reason: 'unsupported' }, source_taint: null };
         const row = await health.scores(args.from).catch(() => undefined);
         if (row === undefined) return { ok: false, code: 'transient', error: 'read_failed' };
