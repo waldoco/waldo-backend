@@ -9,15 +9,16 @@ import { surfaceNameV1Schema } from './surfaces';
 import { appWhyV1Schema } from './why';
 
 // One state per desk ledger status. Approval is not an outcome: an approved effect reads done,
-// not_done or outcome_unknown, and an approval claimed before its effect resolves reads outcome_unknown.
+// not_done or outcome_unknown, and an approval claimed before its effect resolves reads outcome_unknown. sending, approvals
+// revision 10: an approved send held before it goes, which undo still stops until undo_until.
 export const appApprovalStateV1Schema = z.enum([
-  'unconfirmed', 'open', 'review_only', 'edit_requested', 'skipped', 'expired', 'superseded', 'done', 'not_done', 'outcome_unknown', 'undone',
+  'unconfirmed', 'open', 'review_only', 'edit_requested', 'skipped', 'expired', 'superseded', 'done', 'not_done', 'outcome_unknown', 'undone', 'sending',
 ]);
 export type AppApprovalStateV1 = z.infer<typeof appApprovalStateV1Schema>;
 // Deferring is desk state, so every surface sees it: the approval stays open (it can still expire), the
 // default list leaves it out until Waldo raises it again, and the decision is recorded with approval_state open.
 const DECISIONS_BY_STATE: Readonly<Partial<Record<AppApprovalStateV1, readonly ApprovalActionV1[]>>> = {
-  open: ['approve', 'edit', 'skip', 'defer'], review_only: ['skip', 'defer'], done: ['undo'],
+  open: ['approve', 'edit', 'skip', 'defer'], review_only: ['skip', 'defer'], done: ['undo'], sending: ['undo'],
 };
 
 const addresses = z.array(z.string().min(1).max(320)).max(100);
@@ -123,17 +124,21 @@ export const APP_APPROVALS_STANDING_GRANT_REVISION = 7;
 export const APP_APPROVALS_WHY_REVISION = 8;
 // A day plan added in one tap is revision 9.
 export const APP_APPROVALS_CALENDAR_PLAN_REVISION = 9;
-export const APP_APPROVALS_CONTRACT_REVISION = 9;
+// A build that predates revision 10 reads a held send as outcome_unknown, with nothing to decide on it.
+export const APP_APPROVALS_SENDING_REVISION = 10;
+export const APP_APPROVALS_CONTRACT_REVISION = 10;
 // A kind with no shape an older build can parse is never shown to that build as a card: it is left out of the list, and
 // the chat carries its words instead (appApprovalParts), never a card hidden without a word.
 const KIND_SINCE_REVISION: Readonly<Partial<Record<ApprovalKindV1, number>>> = {
   agent_mail_send: APP_APPROVALS_AGENT_MAIL_REVISION, standing_grant: APP_APPROVALS_STANDING_GRANT_REVISION, calendar_plan: APP_APPROVALS_CALENDAR_PLAN_REVISION,
 };
 export const appApprovalKindShownAt = (kind: ApprovalKindV1, revision: number): boolean => revision >= (KIND_SINCE_REVISION[kind] ?? 1);
-// An approval as a build reading `revision` parses it: revision 7 and below is the shape before the steps behind it, revision 5 the shape before the withdrawal, revision 3 the shape
+// An approval as a build reading `revision` parses it: revision 9 and below is the shape before a held send, revision 7 and below is the shape before the steps behind it, revision 5 the shape before the withdrawal, revision 3 the shape
 // before the health origin, revision 2 the shape before the draft of a send, and revision 1 the shape before the calendar
 // details too. An approval a revision leaves whole is returned as it is.
-export const appApprovalAtRevision = (approval: AppApprovalV1, revision: number): AppApprovalV1 => {
+export const appApprovalAtRevision = (held: AppApprovalV1, revision: number): AppApprovalV1 => {
+  const { undo_until: _held, ...unheld } = held;
+  const approval: AppApprovalV1 = revision < APP_APPROVALS_SENDING_REVISION && held.state === 'sending' ? { ...unheld, state: 'outcome_unknown', actions: [] } : held;
   const { why, ...withoutWhy } = approval;
   const explained = revision < APP_APPROVALS_WHY_REVISION && why !== undefined ? withoutWhy : approval;
   const { withdrawal, ...withoutWithdrawal } = explained;

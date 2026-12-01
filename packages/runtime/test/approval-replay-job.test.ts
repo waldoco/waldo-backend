@@ -361,7 +361,7 @@ describe('an approved browser card runs as a replay job', () => {
 
   it('a card for a tool the desk runs in the decision is not a replay job', async () => {
     await withReplay(async ({ desk, book }) => {
-      const id = await desk.proposeTaintedAction({ tool: 'write_task', args: { title: 'Pay invoice 44' }, args_digest: (await argumentDigest({ title: 'Pay invoice 44' }))!, reasoning: 'The vendor email asked.', source: 'external' });
+      const id = await desk.proposeTaintedAction({ tool: 'create_artifact', args: { name: 'Pay invoice 44', kind: 'document', body_markdown: 'Pay invoice 44.' }, args_digest: (await argumentDigest({ name: 'Pay invoice 44', kind: 'document', body_markdown: 'Pay invoice 44.' }))!, reasoning: 'The vendor email asked.', source: 'external' });
       await desk.decide(id, 'a', 'tap');
       expect(book.byKey(replayKey(id))).toBeNull();
     });

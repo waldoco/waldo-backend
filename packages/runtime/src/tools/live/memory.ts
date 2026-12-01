@@ -8,7 +8,7 @@ import { jobsCarry } from '../../tasks/jobs';
 import { archiveCarries } from '../../history/archive';
 import { HEALTH_SPAN_MARKER, numericHealthIn } from '../../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../dispatcher';
-import { fuseRanked, type SemanticRecall } from '../../memory/semantic-recall';
+import { fuseRanked, type NearHit, type SemanticRecall } from '../../memory/semantic-recall';
 import { outsideSafe } from '../../memory/outside-view';
 import { personCard, StalePersonRef, type Person } from '../../memory/people';
 import { ownerParts, type MemoryOwnerTurn } from '../owner-words';
@@ -284,14 +284,21 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         const match = query === undefined ? null : ftsQuery(query);
         if (query !== undefined && match === null) return success({ claims: [], omitted_claim_ids: [], complete: true, authority: 'context_only_not_action_approval' });
         // The meaning leg fails open to the words; its ids are read back through recall's own filter before they are fused.
-        let near: readonly number[] = [];
-        if (query !== undefined && deps.semantic) { near = await deps.semantic.near(query).catch(() => []); await ready(ctx); }
+        let near: readonly NearHit[] = [];
+        if (query !== undefined && deps.semantic) { near = await deps.semantic.near(query, limit).catch(() => []); await ready(ctx); }
         const lexical = match === null ? store.claims().concat(store.claims('promoted')) : sql.exec<Claim>(`SELECT claims.* FROM claim_recall JOIN claims ON claims.id = claim_recall.rowid WHERE claim_recall MATCH ? AND claims.status IN ('active','promoted') AND COALESCE(claims.origin, '') != 'untrusted' AND claims.kind != '${NODE_STATEMENT}' ORDER BY bm25(claim_recall), claims.last_seen_at DESC, claims.id DESC`, match).toArray();
         // By id, a claim is found the way the meaning leg's ids are, through recall's own filter, so an id it may not show reads as missing.
-        const rows = ids ? store.recall('', ids.length, ids) : near.length ? fuseRanked([lexical, store.recall('', near.length, near)], (claim) => claim.id) : lexical;
+        const rows = ids ? store.recall('', ids.length, ids) : near.length ? fuseRanked([lexical, store.recall('', near.length, near.map((hit) => hit.id))], (claim) => claim.id) : lexical;
+        // How a query found each claim, so a weak match reads as weak rather than being dropped: its ranks and similarity.
+        const wordsRank = match === null ? undefined : new Map(lexical.map((claim, index) => [claim.id, index + 1]));
+        const meaning = new Map(near.map((hit, index) => [hit.id, { meaning_rank: index + 1, similarity: Math.max(-1, Math.min(1, Math.round(hit.similarity * 1000) / 1000)) }]));
+        const matchOf = (id: number) => {
+          const words = wordsRank?.get(id), meant = meaning.get(id);
+          return words === undefined && meant === undefined ? {} : { match: { ...(words === undefined ? {} : { words_rank: words }), ...meant } };
+        };
         // What used to be true joins only when the model asks for it, and only where this deployment offers it.
         const past = include_replaced === true && deps.validity === true && !ids ? (query === undefined ? store.replacedClaims(limit) : store.recallReplaced(query, limit)) : [];
-        const selected = [...rows.filter(claim => !claim.valid_to), ...past].filter(claim => readable(claim) && (!hall || (hallKinds[hall] as readonly string[]).includes(claim.kind)) && (!area || (claim.area ?? 'unsorted') === area)).slice(0, ids ? ids.length : limit).map(claim => provenance(claim, deps.validity === true));
+        const selected = [...rows.filter(claim => !claim.valid_to), ...past].filter(claim => readable(claim) && (!hall || (hallKinds[hall] as readonly string[]).includes(claim.kind)) && (!area || (claim.area ?? 'unsorted') === area)).slice(0, ids ? ids.length : limit).map(claim => ({ ...provenance(claim, deps.validity === true), ...matchOf(claim.id) }));
         // Whole claims only: one that would push the result past the budget is named, never cut into partial words.
         const claims: typeof selected = []; const omitted_claim_ids: number[] = []; let bytes = 0;
         for (const claim of selected) { const size = new TextEncoder().encode(JSON.stringify(claim)).byteLength; if (bytes + size > READ_BUDGET_BYTES) omitted_claim_ids.push(claim.id); else { claims.push(claim); bytes += size; } }

@@ -28,9 +28,7 @@ import {
   callMcpToolArgsSchema,
   searchMcpToolsArgsSchema,
   canaryTokensSchema,
-  createThreadArgsSchema,
   deleteMessageArgsSchema,
-  draftDocumentArgsSchema,
   draftEmailArgsSchema,
   sendEmailArgsSchema,
   sendAgentMailArgsSchema,
@@ -67,7 +65,6 @@ import {
   hookPayloadSchema,
   hookResultSchema,
   proposeActionArgsSchema,
-  proposeScheduleArgsSchema,
   connectServiceArgsSchema,
   sendConsoleLinkArgsSchema,
   connectAppArgsSchema,
@@ -145,12 +142,7 @@ import {
   triggerTypeSchema,
   rememberArgsSchema,
   forgetMemoryArgsSchema,
-  updateTaskArgsSchema,
-  updateThreadTopicsArgsSchema,
   webSearchArgsSchema,
-  writeSheetCellArgsSchema,
-  writeTaskArgsSchema,
-  archiveThreadArgsSchema,
   recordOwnerFindingArgsSchema,
   readImportArgsSchema,
   importMemoriesArgsSchema,
@@ -161,6 +153,7 @@ import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
 import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { actsOnOutside } from '../tools/run-authority';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
+import { keepOpaqueIds } from './opaque-ids';
 
 export type HookRegistry<Ctx> = readonly HookHandler<Ctx>[];
 
@@ -298,20 +291,12 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   read_mcp_tool: callMcpToolArgsSchema,
   search_mcp_tools: searchMcpToolsArgsSchema,
   read_drive: readDriveArgsSchema,
-  write_task: writeTaskArgsSchema,
-  update_task: updateTaskArgsSchema,
-  draft_document: draftDocumentArgsSchema,
   draft_email: draftEmailArgsSchema,
   send_email: sendEmailArgsSchema,
   send_agent_mail: sendAgentMailArgsSchema,
-  propose_schedule: proposeScheduleArgsSchema,
-  write_sheet_cell: writeSheetCellArgsSchema,
   execute_code: executeCodeArgsSchema,
-  create_thread: createThreadArgsSchema,
   delete_message: deleteMessageArgsSchema,
   restore_message: restoreMessageArgsSchema,
-  archive_thread: archiveThreadArgsSchema,
-  update_thread_topics: updateThreadTopicsArgsSchema,
   search_tools: searchToolsArgsSchema,
   // Chat tools shipped without these entries died at tool_arg_zod_validate ("tool args schema
   // unavailable") on every dispatch - silent live breakage the L1 scenario harness caught.
@@ -553,8 +538,9 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
       destination,
       sourceTaint.data,
     );
+    // An opaque id (a strict id pattern in the tool's schema) was checked with the call and goes on as written (hooks/opaque-ids).
     return sanitized.ok
-      ? { ok: true, payload: { ...payload, args: sanitized.payload } }
+      ? { ok: true, payload: { ...payload, args: keepOpaqueIds(TOOL_ARG_SCHEMAS[tool.data], payload.args, sanitized.payload) } }
       : sanitized.result;
   },
 };
@@ -1217,8 +1203,6 @@ function postToolUseDestination(tool: string): SanitiseDestination {
 
 function preToolUseDestination(tool: ToolName): SanitiseDestination {
   switch (tool) {
-    case 'draft_document':
-      return 'draft_document';
     case 'draft_email':
     case 'send_email':
     case 'send_agent_mail':

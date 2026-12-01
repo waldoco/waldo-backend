@@ -132,7 +132,7 @@ describe('a send as Waldo on the approval desk', () => {
       expect(f.threads()).toEqual([{ message_id: 'sent-1@mail.example.test', direction: 'out', thread: 'sent-1@mail.example.test' }]);
 
       expect((await f.approve(id)).toast).toBe('Already handled.');
-      expect(await f.desk.decide(id, 'u', 'trace', { surface: 'app' })).toEqual({ toast: "Can't be undone", message: 'A sent email cannot be undone. Nothing was reversed.' });
+      expect(await f.desk.decide(id, 'u', 'trace', { surface: 'app' })).toEqual({ toast: 'Already sent', message: "That email already went out, and a sent email can't be recalled. Nothing was reversed." });
       expect(f.fake.attempts).toHaveLength(1);
     });
   });

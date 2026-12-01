@@ -4,7 +4,7 @@
 // archived rows and refuses any turn but the owner's. Every row is synthetic.
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
-import { buildSessionState, type SearchHistoryResult } from '@waldo/contracts';
+import { buildSessionState, searchHistoryArgsSchema, type SearchHistoryResult } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
 import { appApprovalLink, appCaller } from '../src/channels/surfaces/app';
 import { forgetBarrier, resultOrigin } from '../src/context-composer/forget-barrier';
@@ -226,6 +226,37 @@ describe('search_history', () => {
       ['background_runs:bg:r0001', 'run', 'reminder', 'completed', 'reminder sent: dentist', true],
     ]);
     expect(result.next_cursor).toBeNull();
+  });
+
+  // A query ranks: any one of its words is enough, more of them ranks higher, newest first among equals, and every word counts.
+  it('finds a natural query that not every word matches, as the issue\'s own example does', async () => {
+    const result = await runInDurableObject(stub(), (_instance, state) => seeded(state).search({ query: 'dentist thing last week' }));
+    expect(result.entries.map(entry => entry.ref)).toEqual(['ledger:a1', 'background_runs:bg:r0001']);
+    expect(result.total).toBe(2);
+  });
+
+  it('ranks an entry that matches more of the words above a newer one that matches fewer', async () => {
+    const result = await runInDurableObject(stub(), (_instance, state) => seeded(state).search({ query: 'reminder sent dentist' }));
+    expect(result.entries.slice(0, 2).map(entry => entry.ref)).toEqual(['background_runs:bg:r0001', 'ledger:a1']);
+  });
+
+  it('reads every word of the query, not only the first eight', async () => {
+    const result = await runInDurableObject(stub(), (_instance, state) => seeded(state).search({ query: 'one two three four five six seven eight Friday' }));
+    expect(result.entries.map(entry => entry.ref)).toEqual(['ledger:a1']);
+  });
+
+  it('pages a ranked query with a cursor that neither repeats nor skips, in the cursor shape the tool takes', async () => {
+    const result = await runInDurableObject(stub(), (_instance, state) => {
+      const { search } = seeded(state);
+      const first = search({ query: 'reminder sent dentist', limit: 1 });
+      const second = search({ query: 'reminder sent dentist', limit: 1, cursor: first.next_cursor! });
+      const third = search({ query: 'reminder sent dentist', limit: 1, cursor: second.next_cursor ?? first.next_cursor! });
+      return { first, second, third };
+    });
+    expect(searchHistoryArgsSchema.safeParse({ query: 'x', cursor: result.first.next_cursor }).success).toBe(true);
+    const seen = [...result.first.entries, ...result.second.entries, ...(result.second.next_cursor ? result.third.entries : [])].map(entry => entry.ref);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen.slice(0, 2)).toEqual(['background_runs:bg:r0001', 'ledger:a1']);
   });
 
   it('pages newest first with a cursor that neither repeats nor skips a row moved between pages', async () => {

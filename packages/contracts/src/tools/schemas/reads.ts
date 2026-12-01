@@ -391,8 +391,7 @@ export const weighMailArgsSchema = z.strictObject({
 });
 export type WeighMailArgs = z.infer<typeof weighMailArgsSchema>;
 
-// 'all' is a read-filter sentinel, not a task state — write-side status vocabulary lives
-// with the update_task args.
+// 'all' is a read-filter sentinel, not a task state.
 export const taskStatusFilterSchema = z.enum(['todo', 'in_progress', 'done', 'all']);
 export type TaskStatusFilter = z.infer<typeof taskStatusFilterSchema>;
 
@@ -486,6 +485,13 @@ export const readMemoryClaimSchema = z.strictObject({
   // read with their tools; never a reading).
   confidence: z.strictObject({ level: z.enum(['high', 'medium', 'low']), reason: z.string().min(1) }).optional(),
   learned_from: z.array(z.strictObject({ kind: z.string().min(1), ref: z.string().min(1), label: z.string().min(1) })).optional(),
+  // On a query read, how the claim was found: its rank in the words search, its rank in the meaning search and its similarity
+  // there (cosine, -1 to 1). A weak match is shown as weak, never dropped; the reader judges it.
+  match: z.strictObject({
+    words_rank: z.int().positive().optional(),
+    meaning_rank: z.int().positive().optional(),
+    similarity: z.number().min(-1).max(1).optional(),
+  }).optional(),
 });
 export const readMemoryResultSchema = z.strictObject({
   claims: z.array(readMemoryClaimSchema),

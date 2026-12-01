@@ -169,6 +169,7 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   DEVICE_CALENDAR?: string;
   // "1" serves the device signals (power, app-open, sleep plan) and gives get_device_context the phones' sleep plans. Off unless "1".
   DEVICE_SIGNALS?: string;
+  UNDO_SEND_HOLD_MS?: string;
   // "1" gives the Brief, the update triage and the intervention look the coverage facts (connected calendars and when each was
   // read, whether the phone calendar is shared, events per weekday over two weeks) and the judgment of whether that is the
   // owner's whole day. Off unless "1".

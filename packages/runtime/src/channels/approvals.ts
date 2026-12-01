@@ -25,12 +25,13 @@ import { APP_CHAT_FREE_WINDOW_REVISION } from '../../../contracts/src/app/core';
 import { replyFreeWindowPartV1Schema } from '../../../contracts/src/app/parts';
 import { APP_APPROVALS_CONTRACT_REVISION, appApprovalExactV1Schema, appApprovalHealthV1Schema, appApprovalKindShownAt, appApprovalMessageV1Schema, appApprovalV1Schema, type AppApprovalStateV1, type AppApprovalV1 } from '../../../contracts/src/app/approvals';
 import { addPlan, planOnCalendar, planReview, planSummary, undoPlan, type PlanUndo, type StoredPlan } from './calendar-plan';
+import { calendarUndoUntil, ownCalendarOnly, GRANT_UNDO_MAX_MS, UNDO_WINDOW_MS } from './own-calendar';
 import { appApprovalStepUp } from './approval-step-up';
 import { appWhy, storedWhy, whyJson, type TrailStep } from '../tools/why-trail';
 import type { ApprovalActionV1 } from '../../../contracts/src/app/parts';
 import { appAutonomyGrantTermsV1Schema, type AppAutonomyGrantTermsV1 } from '../../../contracts/src/app/autonomy';
 import { agentMailIntact, type AgentMailDeskDep, type AgentMailSendProposal } from './agent-mail/send';
-import { describeAgentMail, sendApproved } from './approval-sends';
+import { describeAgentMail, sendApproved } from './approval-sends'; import { sendHold } from './send-hold';
 
 export type TelegramCall = (method: string, body: object) => Promise<unknown>;
 export type CallbackQuery = Readonly<{ id: string; from: { id: number }; data?: string; message?: { message_id: number; chat: { id: number } } }>;
@@ -43,14 +44,14 @@ type Undo = ({ op: 'cancel'; id: string } | { op: 'restore'; id: string } | { op
 // Waldo withdrew a card, and the newer card that closed it when one did. chat_approval_json: the owner's message that
 // approved the card in words, where it did.
 type LedgerRow = { id: string; kind: string; status: string; summary: string; payload_json: string; undo_json: string | null; created_at: number; decided_at: number | null; proposal_digest?: string | null; origin_run_ref?: string | null; deferred_at?: number | null; card_waits_on?: string | null;
-  replaces?: string | null; withdrawn_reason?: string | null; replaced_by?: string | null; raised_outside?: number | null; withdrawn_outside?: number | null; grant_json?: string | null; settle_after?: number | null; settle_tries?: number | null; why_json?: string | null; chat_approval_json?: string | null };
+  replaces?: string | null; withdrawn_reason?: string | null; replaced_by?: string | null; raised_outside?: number | null; withdrawn_outside?: number | null; grant_json?: string | null; settle_after?: number | null; settle_tries?: number | null; why_json?: string | null; chat_approval_json?: string | null; hold_until?: number | null; held_on?: string | null };
 // running: approved, and its frozen call waits for or runs on the jobs lane. withdrawn: Waldo closed its own card while it
 // still waited on the owner; nothing ever moves a withdrawn card.
-type DeskStatus = 'card_unconfirmed' | 'open' | 'review_only' | 'changing' | 'skipped' | 'expired' | 'running' | 'done' | 'rejected' | 'failed' | 'stale' | 'uncertain' | 'unverified' | 'undone' | 'withdrawn';
+type DeskStatus = 'card_unconfirmed' | 'open' | 'review_only' | 'changing' | 'skipped' | 'expired' | 'running' | 'done' | 'rejected' | 'failed' | 'stale' | 'uncertain' | 'unverified' | 'undone' | 'withdrawn' | 'held';
 // One app state per desk status. An approval claimed before its effect resolves reads outcome_unknown, never done.
 export const APP_APPROVAL_STATE: Readonly<Record<DeskStatus, AppApprovalStateV1>> = {
   card_unconfirmed: 'unconfirmed', open: 'open', review_only: 'review_only', changing: 'edit_requested', skipped: 'skipped', expired: 'expired',
-  running: 'outcome_unknown', done: 'done', rejected: 'not_done', failed: 'not_done', stale: 'not_done', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', undone: 'undone',
+  running: 'outcome_unknown', done: 'done', rejected: 'not_done', failed: 'not_done', stale: 'not_done', uncertain: 'outcome_unknown', unverified: 'outcome_unknown', undone: 'undone', held: 'sending',
   withdrawn: 'superseded',
 };
 // The cards Waldo may withdraw or replace: still waiting on the owner (put off, or for its card to go out, included), or
@@ -74,10 +75,8 @@ export class ApprovalReplaceError extends Error {
 }
 
 
-export const UNDO_WINDOW_MS = 10 * 60_000;
+export { UNDO_WINDOW_MS, GRANT_UNDO_MAX_MS };
 export const PROPOSAL_TTL_MS = 12 * 60 * 60_000;
-// A standing grant's own block stays undoable until it would have started, and at most this long.
-export const GRANT_UNDO_MAX_MS = 24 * 60 * 60_000;
 // The first wait before a granted change still unknown is read back again, and the longest; each wait doubles the last.
 const SETTLE_RETRY_FIRST_MS = 5 * 60_000, SETTLE_RETRY_MAX_MS = 6 * 60 * 60_000;
 
@@ -171,7 +170,7 @@ export type DeskAction = 'a' | 's' | 'e' | 'u' | 'd';
 // a request the owner asked for runs with no card (AUTONOMOUS_BY_DEFAULT).
 export type ApprovalSurface = 'telegram' | 'whatsapp' | 'imessage' | 'app' | 'console' | 'asked';
 // Where a decision came from. messageRef names the tapped card when the surface reports one.
-export type ApprovalVia = Readonly<{ surface: ApprovalSurface; messageRef?: string }>;
+export type ApprovalVia = Readonly<{ surface: ApprovalSurface; messageRef?: string; noCard?: true }>;
 export type ApprovalReview =
   | Readonly<{ kind: 'email_send'; account?: string; to: readonly string[]; cc: readonly string[]; bcc: readonly string[]; subject: string; body: string; earlier_unknown_at?: string }>
   | Readonly<{ kind: 'message_send'; channel: string; content: string }>
@@ -196,8 +195,8 @@ export type ApprovalItem = Readonly<{ id: string; kind: string; summary: string;
 // A card of Waldo's the owner has not settled, with what tells it apart from another: when it was raised (owner's time), who a
 // send goes out from, the card's own words, and the cards it revised or that revised it.
 export type WaitingApproval = Readonly<{
-  approval_id: string; kind: string; summary: string; state: 'open' | 'review_only' | 'edit_requested' | 'unconfirmed'; put_off: boolean;
-  raised_at: string; from?: string; card: string; replaces?: string;
+  approval_id: string; kind: string; summary: string; state: 'open' | 'review_only' | 'edit_requested' | 'unconfirmed' | 'sending'; put_off: boolean;
+  raised_at: string; from?: string; card: string; replaces?: string; sends_at?: string; // sends_at: when a held send goes, in the owner's zone
   // The card's words may carry outside text: its kind is built from a page, a message or a server's answer, or the turn that
   // raised it had read outside text.
   outside_text?: true;
@@ -288,7 +287,7 @@ export type ApprovalDesk = Readonly<{
   pending(now: number): readonly ApprovalItem[];
   approvals(now: number, filter?: Readonly<{ state?: AppApprovalStateV1; id?: string }>): Promise<readonly AppApprovalV1[]>;
   // Settles the due granted changes of unknown outcome, as a list read does; answers when the next one still ahead is read back.
-  settleUnknownGrants(): Promise<number | null>;
+  settleUnknownGrants(): Promise<number | null>; releaseHeld(): Promise<number | null>; held(id: string): boolean;
   // Waldo's unexpired cards the owner has not settled, oldest first, with the ones they put off marked.
   waiting(): readonly WaitingApproval[];
   // The conversations where a card the owner can approve in words waits on this surface, as each card was shown (null where the
@@ -435,7 +434,7 @@ const expiresAt = (entry: LedgerRow) => {
 // A request closes at expires_at; one with no readable expiry is closed.
 const pastExpiry = (entry: LedgerRow, now: number) => !(expiresAt(entry) > now);
 const undoUntil = (entry: LedgerRow): number | null =>
-  entry.undo_json && entry.decided_at !== null ? (JSON.parse(entry.undo_json) as Undo | PlanUndo).until ?? entry.decided_at + UNDO_WINDOW_MS : null;
+  entry.status === 'held' ? entry.hold_until ?? null : entry.undo_json && entry.decided_at !== null ? (JSON.parse(entry.undo_json) as Undo | PlanUndo).until ?? entry.decided_at + UNDO_WINDOW_MS : null;
 const operationRefOf = (entry: LedgerRow) => (JSON.parse(entry.payload_json) as { operation_ref?: string }).operation_ref ?? `approval:${entry.id}`;
 // The statuses a request can still be decided or edited from, which its expiry closes.
 const EXPIRING: readonly DeskStatus[] = ['card_unconfirmed', 'open', 'review_only', 'changing'];
@@ -462,14 +461,12 @@ const TAINTED_PLAIN: Readonly<Partial<Record<string, (args: Record<string, unkno
   start_task: (args) => `Start a background task: "${said(args, 'title')}"`,
   steer_task: (args) => `Change a background task: "${said(args, 'instruction')}"`,
   set_reminder: (args) => `Set a reminder${said(args, 'at') ? ` for ${said(args, 'at').replace('T', ' ')}` : ''}: "${said(args, 'note')}"`,
-  write_task: (args) => `Add a task: "${said(args, 'title')}"`,
   log_meal: (args) => `Log a meal: "${said(args, 'description')}"`,
   open_loop: (args) => `Keep track of: "${said(args, 'title')}"`,
   track_responsibility: (args) => `Track: "${said(args, 'title')}"`,
   set_standing_order: (args) => `Set a standing order: "${said(args, 'scope')}"`,
   create_artifact: (args) => `Create "${said(args, 'name')}" in your artifacts`,
   workspace_write: (args) => `Write ${said(args, 'path')} in your workspace`,
-  draft_document: (args) => `Draft a document: "${said(args, 'title')}"`,
 };
 // The one plain reason a background task is on a card at all: its worker would hold the owner's data and the web together.
 const COMBINED_TASK_WHY = 'It would read your mail and the web together, after reading outside content.';
@@ -778,7 +775,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   appIdentity?: () => boolean;
   appLink?: (approvalId: string) => string;
   commit?: <T>(work: () => T) => T; inbox?: (windowMs?: number) => ApprovalInbox; // the loop inbox a card's states go to, armed by window
-  settleBy?: (at: number) => void; // when a granted change of unknown outcome is next read back, so the object wakes by then
+  settleBy?: (at: number) => void; holdMs?: () => number; holdBy?: (at: number) => void; // when a granted change of unknown outcome is next read back, and how long an approved send is held and when it is due, so the object wakes by then
   // Posts the desk's own fixed message to the owner's main chat under a key, once; best effort.
   notice?: (key: string, text: string) => Promise<void>;
   // Clears a messaging card's decision buttons once another surface decided; best effort.
@@ -822,10 +819,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   sql.exec(`CREATE TABLE IF NOT EXISTS ledger (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT NOT NULL,
     undo_json TEXT, created_at INTEGER NOT NULL, decided_at INTEGER)`);
-  for (const column of ['proposal_digest', 'origin_run_ref', 'card_waits_on', 'replaces', 'withdrawn_reason', 'replaced_by', 'grant_json', 'why_json', 'chat_approval_json']) {
+  for (const column of ['proposal_digest', 'origin_run_ref', 'card_waits_on', 'replaces', 'withdrawn_reason', 'replaced_by', 'grant_json', 'why_json', 'chat_approval_json', 'held_on']) {
     if (!sql.exec<{ name: string }>('PRAGMA table_info(ledger)').toArray().some(existing => existing.name === column)) sql.exec(`ALTER TABLE ledger ADD COLUMN ${column} TEXT`);
   }
-  for (const column of ['deferred_at', 'raised_outside', 'withdrawn_outside', 'settle_after', 'settle_tries']) {
+  for (const column of ['deferred_at', 'raised_outside', 'withdrawn_outside', 'settle_after', 'settle_tries', 'hold_until']) {
     if (!sql.exec<{ name: string }>('PRAGMA table_info(ledger)').toArray().some(existing => existing.name === column)) sql.exec(`ALTER TABLE ledger ADD COLUMN ${column} INTEGER`);
   }
   // Rows are never pruned, so every read by status, kind or recency goes through an index rather than a scan and sort.
@@ -848,7 +845,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   const surface = deps.surface ?? 'telegram';
   // Every surface but the app gets the desk's cards and receipts as messages; the app renders them from the ledger.
   const messages = surface !== 'app';
-  const commit = deps.commit ?? (<T>(work: () => T) => work());
+  const commit = deps.commit ?? (<T>(work: () => T) => work()); const holds = sendHold(sql, deps);
   const bindOrigin = (id: string, origin: string | undefined) => {
     if (origin === undefined) return;
     if (!origin || origin.length > 256 || /[\u0000-\u001f]/.test(origin)) throw new Error('invalid approval origin');
@@ -1136,7 +1133,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     const state = APP_APPROVAL_STATE[entry.status as DeskStatus];
     const actions = state === 'open' ? withDefer(entry, inApp?.approvable === 1 && inApp.retired_at === null && appShowsInFull(entry) ? approveActions(entry) : ['skip'])
       : state === 'review_only' ? withDefer(entry, ['skip'])
-        : state === 'done' && entry.undo_json && entry.decided_at !== null && now <= undoUntil(entry)! ? ['undo'] as const : [];
+        : state === 'sending' || state === 'done' && entry.undo_json && entry.decided_at !== null && now <= undoUntil(entry)! ? ['undo'] as const : [];
     const surfaces = [...new Set(shown.map(p => p.surface).filter(surface => !NOT_SHOWN.has(surface)))];
     return { approval_id: entry.id, kind: entry.kind as AppApprovalV1['kind'], state, review: appReview(entry).text,
       exact: exactFor(entry), payload_digest: `sha256:${await sha256Hex(entry.payload_json)}`, expires_at: expiresAt(entry), actions: [...actions],
@@ -1163,7 +1160,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // ADR-0054 exactly-once: a second approval of the same idempotency key collapses onto the
   // first send instead of double-delivering.
   const keyHolder = (key: string, selfId: string, kind: 'message_send' | 'agent_mail_send' = 'message_send') =>
-    sql.exec<{ id: string; status: string; payload_json: string }>("SELECT id, status, payload_json FROM ledger WHERE kind = ? AND status IN ('done', 'uncertain') AND id != ? AND json_extract(payload_json, '$.idempotency_key') = ? LIMIT 1", kind, selfId, key).toArray()[0];
+    sql.exec<{ id: string; status: string; payload_json: string }>("SELECT id, status, payload_json FROM ledger WHERE kind = ? AND status IN ('done', 'uncertain', 'held') AND id != ? AND json_extract(payload_json, '$.idempotency_key') = ? LIMIT 1", kind, selfId, key).toArray()[0];
   // Once the apply effect is on record the change may have happened, so expiry never closes that request. A plan's blocks
   // are each their own effect.
   const applyOnRecord = (entry: LedgerRow) => {
@@ -1261,7 +1258,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // Applies an approved calendar change, or one a standing grant covers, through the effect ledger. A granted change reaches
   // here unclaimed and is claimed in its reserve; an owner's approval claims nothing and keeps the row open. The client is
   // null only for a settle whose effect is already decided, which reaches neither the dispatch nor the readback.
-  const applyCalendar = async (id: string, proposal: Stored, operationRef: string, client: GoogleClient | null, trace: string, recovering: boolean, grant?: GrantUse): Promise<ApprovalDecision> => {
+  const applyCalendar = async (id: string, proposal: Stored, operationRef: string, client: GoogleClient | null, trace: string, recovering: boolean, grant?: GrantUse, noCard = false): Promise<ApprovalDecision> => {
     let out: ApprovalDecision;
       const eventId = proposal.action === 'create' ? await sha256Hex(`${operationRef}:apply`) : proposal.event_id!;
       const marker = await sha256Hex(`${operationRef}:apply`);
@@ -1300,7 +1297,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
         const name = proposal.title ? `"${proposal.title}"` : 'its old name';
         out = { toast: 'Not renamed', message: `Not renamed: the calendar kept the name ${name}, so ${moved ? `it only moved to ${span(proposal.start!, proposal.end!)}. Undo is available for 10 minutes.` : 'nothing changed.'}` };
       } else {
-        const until = grant && undo ? Math.min(Date.parse(proposal.seen_start ?? proposal.start!), deps.now() + GRANT_UNDO_MAX_MS) : undefined;
+        const until = undo ? calendarUndoUntil({ grant: !!grant, noCard }, proposal.seen_start ?? proposal.start, deps.now()) : undefined;
         setStatus(id, 'done', undo && until !== undefined ? { ...undo, until } : undo);
         // A settle can land after the block has started, when the time to undo it has already passed.
         const undoable = !!undo && (until === undefined || deps.now() < until);
@@ -1364,11 +1361,11 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (!present.length) { setStatus(id, 'failed'); return { toast: 'Not done', message: 'Nothing from the plan is on your calendar.' }; }
     return { toast: 'Outcome unknown', message: `${all ? `All ${present.length} blocks of the plan are on your calendar, though adding it failed partway` : `The plan was not added whole: ${still(present)}`}. Remove any you don't want; approving again won't add or remove anything.` };
   };
-  const decidePlan = async (id: string, entry: LedgerRow, action: DeskAction, operationRef: string, recovering: boolean, trace: string): Promise<ApprovalDecision> => {
+  const decidePlan = async (id: string, entry: LedgerRow, action: DeskAction, operationRef: string, recovering: boolean, trace: string, noCard = false): Promise<ApprovalDecision> => {
     const plan = JSON.parse(entry.payload_json) as StoredPlan;
     if (!deps.effects) return { toast: 'Not available', message: 'A day plan cannot be added here. Nothing was changed.' };
     if (action === 'u' && !(entry.undo_json && entry.decided_at !== null && (recovering || deps.now() <= undoUntil(entry)!)))
-      return entry.undo_json ? { toast: 'Too late to undo', message: 'The 10-minute undo window has passed, so I left the plan on your calendar.' } : { toast: "Can't be undone", message: 'This plan cannot be undone from here. Nothing was removed.' };
+      return entry.undo_json ? { toast: 'Too late to undo', message: 'The time to undo it has passed, so I left the plan on your calendar.' } : { toast: "Can't be undone", message: 'This plan cannot be undone from here. Nothing was removed.' };
     const client = await deps.google({ id: `approval:${id}:${action === 'u' ? 'undo' : 'apply'}`, requireRoute: action === 'u' }, 'calendar', plan.account);
     if (client === null || (plan.account && client.account?.email?.toLowerCase() !== plan.account.toLowerCase())) return { toast: 'Google is not connected', message: 'I could not do that because Google is not connected.' };
     if (action === 'a' && !recovering) {
@@ -1393,8 +1390,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     const outcome = await addPlan({ client, effect, operationRef, plan, made: deps.grants?.enabled() === true });
     deps.log({ trace, hop: 'calendar_plan', ms: deps.now() - started, ok: outcome.state === 'done', code: outcome.state });
     if (outcome.state === 'done') {
-      setStatus(id, 'done', outcome.undo);
-      return { toast: 'Done', message: `Done: added all ${plan.blocks.length} blocks to your calendar. Undo is available for 10 minutes.` };
+      const until = calendarUndoUntil({ grant: false, noCard }, plan.blocks[0]?.start, deps.now());
+      setStatus(id, 'done', until === undefined ? outcome.undo : { ...outcome.undo, until });
+      return { toast: 'Done', message: `Done: added all ${plan.blocks.length} blocks to your calendar. Undo is available ${until === undefined ? 'for 10 minutes' : `until ${when(new Date(until).toISOString())}`}.` };
     }
     if (outcome.state === 'not_done') {
       setStatus(id, 'failed');
@@ -1451,7 +1449,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   const CHANGED_SINCE_SHOWN: ApprovalDecision = { toast: 'Card changed', message: 'That card changed after you saw it, so nothing was done.' };
   const replayAccepted = (entry: LedgerRow): ApprovalDecision =>
     ({ toast: 'Approved', message: `Approved: ${describeAny(entry)}. It runs in the background, and I'll tell you how it went.` });
-  const decide = async (id: string, action: DeskAction, trace: string, via: ApprovalVia = { surface }, said?: OwnerSaid): Promise<ApprovalDecision> => {
+  const decide = async (id: string, action: DeskAction, trace: string, via: ApprovalVia = { surface }, said?: OwnerSaid, released = false): Promise<ApprovalDecision> => {
     const started = deps.now();
     expireDue(id);
     const entry = row(id);
@@ -1467,10 +1465,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       || entry.kind === 'calendar_plan' && !!deps.effects.get(`${operationRef}:undo:0`)) && !!entry.undo_json);
     // An approved card whose call waits for or runs on the jobs lane answers every later decision with its approval's
     // receipt; the owner hears how it ended when it ends.
-    if (entry?.status === 'running') return replayAccepted(entry);
+    if (entry?.status === 'running') return replayAccepted(entry); if (entry?.status === 'held' && !released) return action !== 'u' ? holds.sending(entry.hold_until ?? null, describeAny(entry)) : holds.undo(id) ? (announce(id), { toast: 'Undone', message: `Undone: nothing was sent. ${describeAny(entry)}.` }) : { toast: 'Already handled.', message: 'Already handled.' };
     if (entry?.status === 'uncertain' && entry.kind !== 'browser_submit' && action === 'a' && !recovering) return { toast: 'Outcome unknown', message: 'The outcome of that approval is unknown. Check the result before retrying; nothing was sent again.' };
     if (entry?.status === 'card_unconfirmed' && entry.card_waits_on != null) return { toast: 'Not out yet', message: `That card has not reached you on ${entry.card_waits_on} yet; it goes out there when you next write. Nothing was done.` };
-    if (!entry || (entry.status !== expected && !((action === 's' || action === 'd') && entry.status === 'review_only') && !recovering)) return { toast: 'Already handled.', message: 'Already handled.' };
+    if (!entry || (entry.status !== expected && !((action === 's' || action === 'd') && entry.status === 'review_only') && !recovering && !released)) return { toast: 'Already handled.', message: 'Already handled.' };
     if ((action === 'a' || action === 'e') && entry.status === 'open' && !presentedTo(entry, via, said)) return notPresented(entry, via, action);
     // In words, every kind runs only as its card showed it; a card changed since is asked about again rather than failed.
     if (action === 'a' && entry.status === 'open' && (said !== undefined || DRAFT_SEND_KINDS.includes(entry.kind)) && !await shownAsStored(entry, via, said)) {
@@ -1479,10 +1477,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       return changedSend(entry);
     }
     if (said !== undefined && action === 'a') sql.exec('UPDATE ledger SET chat_approval_json = ? WHERE id = ?', JSON.stringify({ surface: via.surface, message_ref: said.messageRef, at: deps.now() }), id);
-    const proposal = JSON.parse(entry.payload_json) as Stored; if (action === 'a' && entry.kind !== 'task_sources' && (applyOnRecord(entry) || !pastExpiry(entry, deps.now()))) announce(id, 'running');
+    const proposal = JSON.parse(entry.payload_json) as Stored; if (action === 'a' && !released && entry.kind !== 'task_sources' && (applyOnRecord(entry) || !pastExpiry(entry, deps.now()))) announce(id, 'running');
     try {
       let out: ApprovalDecision;
-      if (!applyOnRecord(entry) && action !== 'u' && action !== 's' && pastExpiry(entry, deps.now())) {
+      if (!applyOnRecord(entry) && !released && action !== 'u' && action !== 's' && pastExpiry(entry, deps.now())) {
         setStatus(id, 'expired');
         out = expiredReply(entry);
       } else if (action === 's') {
@@ -1612,7 +1610,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
           out = { toast: "Can't be undone", message: 'A browser submit cannot be undone from here. Nothing was reversed.' };
         }
       } else if (entry.kind === 'email_send' || entry.kind === 'message_send' || entry.kind === 'agent_mail_send') {
-        const sent = await sendApproved({ id, entry, action, recovering, operationRef, trace, started, deps, setStatus, claim: claimOpen, effect, keyHolder, changedSend, describeEmail, describeMessage });
+        const sent = await sendApproved({ id, entry, action, recovering, operationRef, trace, started, deps, effect, keyHolder, changedSend, describeEmail, describeMessage, ...(released ? { setStatus: (sid, status) => { if (row(sid)?.status !== 'undone') setStatus(sid, status); }, claim: sid => holds.claim(sid) ? null : noLongerOpen(sid) } : { setStatus, claim: sid => { const held = holds.hold(sid, surface, describeAny(entry)); return held === null ? claimOpen(sid) : held === 'lost' ? noLongerOpen(sid) : held; } }) });
         if ('early' in sent) return sent.early;
         out = sent;
       } else if (entry.kind === 'tainted_action') {
@@ -1717,13 +1715,13 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
           }
         }
       } else if (entry.kind === 'calendar_plan') {
-        out = await decidePlan(id, entry, action, operationRef, recovering, trace);
+        out = await decidePlan(id, entry, action, operationRef, recovering, trace, via.noCard === true);
       } else {
         const client = await deps.google({id:`approval:${id}:${action==='u'?'undo':'apply'}`,requireRoute:action==='u'||proposal.action!=='create'},'calendar',proposal.account);
         if (client === null || (proposal.account && client.account?.email?.toLowerCase() !== proposal.account.toLowerCase())) {
           out = { toast: 'Google is not connected', message: 'I could not do that because Google is not connected.' };
         } else if (action === 'a') {
-          out = await applyCalendar(id, proposal, operationRef, client, trace, recovering);
+          out = await applyCalendar(id, proposal, operationRef, client, trace, recovering, undefined, via.noCard === true);
         } else if (entry.undo_json && entry.decided_at !== null && (recovering || deps.now() <= undoUntil(entry)!)) {
           const undo = JSON.parse(entry.undo_json) as Undo;
           const marker = await sha256Hex(`${operationRef}:undo`);
@@ -1793,7 +1791,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   const earlierUnknown = (entry: LedgerRow): boolean => {
     const p = JSON.parse(entry.payload_json) as { earlier_unknown_at?: string; channel?: string; content?: string };
     if (p.earlier_unknown_at) return true;
-    const unknown = "status IN ('uncertain', 'running') AND id != ?";
+    const unknown = "status IN ('uncertain', 'running', 'held') AND id != ?";
     if (entry.kind === 'message_send') return sql.exec(`SELECT 1 FROM ledger WHERE kind = 'message_send' AND ${unknown} AND json_extract(payload_json, '$.channel') = ? AND json_extract(payload_json, '$.content') = ? LIMIT 1`, entry.id, p.channel ?? null, p.content ?? null).toArray().length > 0;
     if (entry.kind === 'agent_mail_send') return sql.exec(`SELECT 1 FROM ledger WHERE kind = 'agent_mail_send' AND ${unknown} AND proposal_digest = ? LIMIT 1`, entry.id, entry.proposal_digest ?? null).toArray().length > 0;
     return false;
@@ -1850,8 +1848,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   // AUTONOMY_OWNER_TURNS. A tool its server marks destructive keeps its card (a permanent deletion), and so does a standing
   // grant asked for after an outside read.
   const WIDE_KINDS: readonly string[] = ['mcp_call', 'standing_grant'];
-  const askedRule = async (entry: LedgerRow, how: AskedOptions, reach?: McpReach): Promise<'asked' | 'owner' | null> => {
+  const askedRule = async (entry: LedgerRow, how: AskedOptions, reach?: McpReach): Promise<'asked' | 'owner' | 'inward' | null> => {
     if (!autonomous()) return null;
+    if (ownCalendarOnly(entry.kind, entry.payload_json)) return 'inward';
     const wide = deps.ownerTurns?.() === true;
     if (WIDE_KINDS.includes(entry.kind) ? !wide : !ASKED_RUN_KINDS.includes(entry.kind)) return null;
     if (entry.kind === 'mcp_call' && reach?.destructive !== false) return null;
@@ -1859,10 +1858,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (wide && how.ownerTurn && entry.kind !== 'standing_grant' && await partiesKnown(entry, how.ownerTurn, reach)) return 'owner';
     return null;
   };
-  // The recipients an owner-asked send is bound to: every party is an address in the owner's own words, one Waldo reached on the
-  // owner's say before, or one in their contacts. Any other is refused, whatever the turn read since and however the draft was
-  // edited; a proactive send (no owner turn) keeps its card, where the owner sees who it reaches.
-  const BOUND_KINDS: readonly string[] = ['email_send', 'agent_mail_send'];
+  // An owner-asked send or invite (a new event's guests) is bound to addresses in the owner's own words, reached on their say
+  // before, or in their contacts; any other is refused, however the draft was edited. A proactive one keeps its card.
+  const BOUND_KINDS: readonly string[] = ['email_send', 'agent_mail_send', 'calendar_change'];
   const refuseUnnamed = async (entry: LedgerRow, how: AskedOptions): Promise<void> => {
     if (deps.bindRecipients?.() !== true || !BOUND_KINDS.includes(entry.kind) || !(how.asked || how.ownerTurn)) return;
     const turn = how.ownerTurn ?? { words: '' };
@@ -1902,7 +1900,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     if (!opened) return false;
     if (opened.replaced) await afterWithdrawn(entry.replaces!, opened.replaced);
     deps.log({ trace: id, hop: 'approval_asked_run', ms: 0, ok: true, code: entry.kind, detail: rule });
-    const decision = await decideOnce(id, 'a', `asked:${id}`, { surface: 'asked' });
+    const decision = await decideOnce(id, 'a', `asked:${id}`, { surface: 'asked', noCard: true });
     // A run that ended before it acted (an account not connected, a channel not set up) leaves no card behind: the owner never
     // saw one, so it is settled as not done here rather than left open for another surface to approve.
     commit(() => {
@@ -1915,9 +1913,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
   };
   const raising = new Set<string>();
   const waitingRow = (entry: LedgerRow) => PROPOSAL_KINDS.includes(entry.kind) && entry.id.startsWith('p') && (entry.status === 'open' || entry.status === 'review_only');
-  // A done change that can be undone gets the same Undo as a tapped one; iMessage shows no buttons.
+  // A done change that can be undone, or a held send, gets the same Undo as a tapped one; iMessage shows no buttons.
   const undoButton = (id: string, out: ApprovalDecision): [string, string][] | undefined =>
-    !NUMBERED.has(surface) && out.toast === 'Done' && out.message.includes('Undo is available') ? [['Undo', `u:${id}`]] : undefined;
+    !NUMBERED.has(surface) && (out.toast === 'Done' && out.message.includes('Undo is available') || out.toast === 'Sending') ? [['Undo', `u:${id}`]] : undefined;
   return {
     decide: (id, action, trace, via) => decideOnce(id, action, trace, via),
     async approveShown(id, said, trace) {
@@ -1981,13 +1979,13 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     },
     waiting() {
       expireDue();
-      return sql.exec<LedgerRow>(`SELECT * FROM ledger WHERE ${WITHDRAWABLE_SQL} ORDER BY created_at, id`).toArray()
+      return sql.exec<LedgerRow>(`SELECT * FROM ledger WHERE (${WITHDRAWABLE_SQL} OR status = 'held') ORDER BY created_at, id`).toArray()
         .filter(entry => PROPOSAL_KINDS.includes(entry.kind) && entry.id.startsWith('p'))
         .map(entry => {
           let card: string;
           try { card = reviewText(entry, false); } catch { card = summaryOf(entry); }
           return { approval_id: entry.id, kind: entry.kind, summary: summaryOf(entry), state: APP_APPROVAL_STATE[entry.status as DeskStatus] as WaitingApproval['state'],
-            put_off: entry.deferred_at != null, raised_at: when(new Date(entry.created_at).toISOString()), ...senderOf(entry), card, ...(entry.replaces ? { replaces: entry.replaces } : {}),
+            put_off: entry.deferred_at != null, raised_at: when(new Date(entry.created_at).toISOString()), ...senderOf(entry), card, ...(entry.replaces ? { replaces: entry.replaces } : {}), ...(entry.status === 'held' && entry.hold_until != null ? { sends_at: when(new Date(entry.hold_until).toISOString()) } : {}),
             ...(raisedOutside(entry) || OUTSIDE_TEXT_KINDS.includes(entry.kind) ? { outside_text: true as const } : {}) };
         });
     },
@@ -2359,7 +2357,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
       const chatApprovable = !!entry && shownInFullHere(entry).length > 0;
       return { here: on(surface), hereApprovable: on(surface, true), app: on('app'), appApprovable: on('app', true), ...(waitsHere ? { waitsHere } : {}), ...(handsToApp ? { handsToApp } : {}), ...(numbered ? { numbered } : {}), ...(hereInFull ? { hereInFull } : {}), ...(chatApprovable ? { chatApprovable } : {}) };
     },
-    settleUnknownGrants,
+    settleUnknownGrants, held: id => row(id)?.status === 'held', async releaseHeld() { for (const id of holds.due(surface)) { const out = await decide(id, 'a', `hold:${id}`, { surface }, undefined, true).catch(error => (deps.log({ trace: id, hop: 'send_hold_release', ms: 0, ok: false, error: String(error) }), null)); const closed = holds.close(id); if (closed) announce(id); if (out && messages && (closed || row(id)?.status !== 'undone')) await Promise.resolve(say(out.message)).catch(() => {}); } return holds.next(); },
     async approvals(now, filter = {}) {
       expireDue();
       const statuses = filter.state ? (Object.keys(APP_APPROVAL_STATE) as DeskStatus[]).filter(status => APP_APPROVAL_STATE[status] === filter.state) : null;
