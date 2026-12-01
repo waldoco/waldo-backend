@@ -80,8 +80,8 @@ describe('the WhatsApp knock templates on staging', () => {
 });
 
 describe('what stays off on staging', () => {
-  it('keeps iMessage progress notes off by owner ruling, and console Google sign-in off until the redirect is allowed', () => {
-    expect(STAGING.WALDO_IMESSAGE_PROGRESS).toBe('0');
+  it('turns iMessage progress notes on, and keeps console Google sign-in off until the redirect is allowed', () => {
+    expect(STAGING.WALDO_IMESSAGE_PROGRESS).toBe('1');
     expect(STAGING.CONSOLE_GOOGLE_SIGNIN).toBe('0');
   });
 });
