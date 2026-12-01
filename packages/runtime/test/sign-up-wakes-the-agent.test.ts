@@ -6,6 +6,7 @@ import { FIRST_RUN_ID } from '../src/onboarding/core-set';
 import { KNOW_THE_OWNER, KNOW_THE_OWNER_MARK } from '../src/onboarding/know-the-owner';
 import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { loopJobs } from '../src/tasks/loop-jobs';
+import { loopBook } from '../src/channels/loops';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
@@ -117,6 +118,7 @@ describe('creating a login starts the main agent', () => {
     vi.setSystemTime(Date.parse('2026-12-03T23:30:00Z'));
     try {
       await freshAccount(async ({ state, owner, start, runs }) => {
+        loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '22:00', quiet_end: '07:00', volume: 'high' });
         expect((await start('sign-up-night-1')).status).toBe(200);
         model.script = [call('end_run', { outcome: 'silent', reason: 'late; read in the morning' })];
         await runDue(state, owner);
