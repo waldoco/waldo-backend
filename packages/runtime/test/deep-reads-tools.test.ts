@@ -64,6 +64,20 @@ describe('deep read tools', () => {
     expect(await formRead(book({})).handle({ view: 'form', from: '2026-11-30', to: '2026-11-30' }, {})).toMatchObject({ ok: false, code: 'invalid_args' });
   });
 
+  it('the Form curve the model read is gone on the next read once the owner withdraws model use', async () => {
+    const day = '2026-11-29', now = new Date('2026-11-29T06:00:00Z');
+    const row = { scores: { day, timezone: 'Asia/Kolkata', compiled_at: '2026-11-29T05:50:00Z', form: { score: 64, zone: 'good', algorithm_version: 'form.v9', activation: 'accepted', confidence: 0.7 },
+      form_curve: { version: 'form-curve.v1', points: [{ at: '2026-11-29T05:45:00.000Z', score: 64, kind: 'measured' }, { at: '2026-11-29T08:30:00.000Z', score: 72, kind: 'projected' }] } } };
+    let consent: unknown = { kind: 'granted', sources: new Set(['apple']) };
+    const book = { consent: async () => consent, series: async () => null, scores: async () => row };
+    const read = deepReadHandlers(() => null as never, { timezone: 'Asia/Kolkata', now: () => now }, book as never).find(t => t.name === 'query_health') as never as { handle(a: unknown, c: unknown): Promise<unknown> };
+    expect(await read.handle({ view: 'form', from: day, to: day }, {})).toMatchObject({ ok: true, data: { state: 'available' } });
+    consent = { kind: 'consent_withdrawn' };
+    const after = await read.handle({ view: 'form', from: day, to: day }, {});
+    expect(after).toMatchObject({ ok: true, data: { state: 'unavailable', reason: 'consent_withdrawn' } });
+    expect(JSON.stringify(after)).not.toContain('"score"');
+  });
+
   // The owner asks "when will I have energy for the hard work today?": their turn reads the curve through the real dispatcher
   // (schema, allowlist, turn-only result), and the model gets the projected points to answer from.
   it('an owner turn reads today\'s Form curve through the dispatcher to answer when they will have energy', async () => {
