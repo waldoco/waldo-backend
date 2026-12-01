@@ -15,7 +15,8 @@ import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 
 // One alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
-// lease), the owner's own quiet hours (a message held until they end, never dropped), and a loop breaker on timers.
+// lease), the owner's own quiet hours (a message queued for when they end, never dropped; the run itself goes ahead), and a
+// loop breaker on timers.
 
 export const INBOX_PAGE = 50;
 // The job-prompt seam (owner-turn) cuts the middle of any job text over jobPromptChars. A run sizes its page under that for
@@ -43,7 +44,7 @@ export type OneLoopDeps = Readonly<{
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
   // The owner's own settings, fences in code on when Waldo speaks: follow-ups on (their no to unasked messages), read before
   // anything a run decided goes out, and their quiet hours (the epoch ms they end, or null when it is not quiet now), read
-  // before the run and again before anything goes out. Follow-ups off holds the message, never the run.
+  // before anything goes out. Both hold only the message, never the run.
   consent: () => boolean;
   quietUntil: () => number | null;
   // The owner's daily_brief switch: off, the day's Brief is skipped with their reason. Check-in and Close still run.
@@ -72,7 +73,7 @@ export type OneLoopDeps = Readonly<{
   // (memory/review-timers.ts); absent, none is armed.
   lifeReview?: (which: MemoryReview) => Promise<void>;
 }>;
-export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'quiet' | null }>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | null }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
@@ -111,13 +112,11 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const trace = `${LOOP_TRACE_PREFIX}${deps.newId()}`;
   const at = deps.now(), zone = deps.zone();
   const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
-  const spent = deps.spendStop?.('loop_run') === true, quietBefore = spent ? null : deps.quietUntil();
+  const spent = deps.spendStop?.('loop_run') === true;
   deps.started?.({ event: 'loop_run_start', trace, trigger: job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
-    held: spent ? 'spend' : quietBefore !== null ? 'quiet' : null });
+    held: spent ? 'spend' : null });
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
-  // Quiet hours hold the run itself until they end: no model run is spent on a message that could not go.
-  if (quietBefore !== null) { await deps.jobs.postpone(job.id, quietBefore); deps.record(early('held_quiet', 'quiet hours')); return 'held_quiet'; }
   const got = deps.lease.acquire('wake', trace);
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
@@ -176,12 +175,8 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (outcome.outcome === 'defer') {
     await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: Math.max(deps.now() + MIN_TIMER_MS, epochOf(outcome.until, zone)), note: outcome.note, set_by: 'model' });
   } else if (outcome.outcome === 'speak') {
-    const quietEnds = deps.quietUntil();
     if (!deps.consent()) settled = row('held_consent', 'follow-ups off');
-    else if (quietEnds !== null) {
-      await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: quietEnds, note: `Held for the owner's quiet hours. You had decided to say: ${words}`, set_by: 'owner' });
-      settled = row('held_quiet', 'quiet hours');
-    } else if ((dose = await lazyDosingFence([], deps.medicineLabels)(words)).blocked) {
+    else if ((dose = await lazyDosingFence([], deps.medicineLabels)(words)).blocked) {
       // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');
@@ -190,7 +185,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       const lines = [...owed.map(entry => entry.line), ...made];
       const said = withCrisisLine(words, outcome.safety ?? deps.crisis?.crisisOf(trace) ?? null, zone, deps.locale?.() ?? null);
       const message = lines.length ? `${said}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : said;
-      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace }); }
+      // In the owner's quiet hours the message waits in the outbox until they end.
+      const quietEnds = deps.quietUntil();
+      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace, ...(quietEnds === null ? {} : { deliverAt: quietEnds }) }); }
       catch (error) { return failed(error, made); }
       told = true;
       const through = owed.at(-1)?.seq;
