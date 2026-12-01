@@ -120,7 +120,8 @@ const worker = (host: Host, ticket: TaskTicket, access: Parameters<typeof taskMo
   model: taskModel(access, seen.gateway, strong), sliceEnd: Date.now() + 120_000,
 });
 const attemptOf = (state: DurableObjectState, id: string) => jobBook(state.storage.sql, { now: Date.now, newId: () => 'unused', newToken: () => crypto.randomUUID() }).startAttempt(id)!;
-const LONG_TOOLS = ['browse_page', 'browse_act', 'read_drive', 'delegate_task'];
+// The long tools these owners register (read_drive needs DRIVE_READS, delegate_task its own switch).
+const LONG_HELD = ['browse_page', 'browse_act'];
 // The owner path here runs on OpenAI: its auxiliary model is the light role, its chat model the strong role.
 const { auxiliary: LIGHT_ROLE, chat: STRONG_ROLE } = OWNER_MODELS[OPENAI_PROVIDER];
 
@@ -128,9 +129,10 @@ it('with WALDO_ASYNC_TOOLS on, the owner turn starts long work as a task and ans
   await withOwner({ WALDO_ASYNC_TOOLS: '1' }, async (owner, state, name) => {
     await send(owner, name, 'async-a-0001', 'Find me three hotels near the venue with prices');
     await completed(owner, name, 'async-a-0001');
-    // The owner's turn offered start_task and none of the long tools; the model chose to start the work.
+    // The owner's turn offered start_task and, as every run is, the long tools, which a call refuses to the task path; the model
+    // chose to start the work.
     expect(seen.state.ownerTools[0]).toContain('start_task');
-    for (const tool of LONG_TOOLS) expect(seen.state.ownerTools[0]).not.toContain(tool);
+    for (const tool of LONG_HELD) expect(seen.state.ownerTools[0]).toContain(tool);
     const [job] = jobs(state.storage.sql);
     expect(job).toMatchObject({ kind: 'task', profile: 'reader', status: 'queued', surface: 'app' });
     // The reply says what was started, by the task's title.
@@ -182,7 +184,7 @@ it.each([['1', 'errand']] as const)('with WALDO_ASYNC_TOOLS %s, a %s worker\'s b
   });
 }, 60_000);
 
-it('with the harness tool loader, the owner turn\'s catalogue names no long tool, so use_tool cannot reach one; the prompt sends long work to a task', async () => {
+it('with the harness tool loader, the owner turn is shown the long tools, in its function list or its catalogue, and the prompt sends long work to a task', async () => {
   await withOwner({ WALDO_ASYNC_TOOLS: '1', WALDO_TOOL_LOADER: 'harness' }, async (owner, _state, name) => {
     await send(owner, name, 'loader-a-0001', 'What time is it?');
     await completed(owner, name, 'loader-a-0001');
@@ -190,7 +192,7 @@ it('with the harness tool loader, the owner turn\'s catalogue names no long tool
     // The catalogue lists each group's tool names, then the group's description, which may name a tool held elsewhere.
     const catalogue = system.slice(system.indexOf('Tool catalogue:')).split('\n').slice(1).filter(line => line.startsWith('- ')).map(line => line.split('. ')[0]!);
     expect(catalogue.join('\n')).toContain('start_task');
-    for (const tool of LONG_TOOLS) { expect(seen.state.ownerTools[0]).not.toContain(tool); expect(catalogue.join('\n')).not.toContain(tool); }
+    for (const tool of LONG_HELD) expect([...seen.state.ownerTools[0]!, ...catalogue].join('\n')).toContain(tool);
     expect(system).toContain('Background work');
   });
 }, 60_000);

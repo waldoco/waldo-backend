@@ -22,13 +22,14 @@ import { evaluateTurnClaims, receiptsFromLoopEvents } from '../src/hooks/claim-h
 import { receiptLine } from '../src/hooks/receipt-line';
 import { sanitise } from '../src/scribe/sanitiser';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const ctx = {
   authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES,
   sourceTaint: null, toolArgSourceTaint: null,
-  sanitise: adapters.safety.sanitise,
+  sanitise: adapters.safety.sanitise, runTools: OWNER_CHAT_RUN,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 0 }),
 };
 
@@ -82,17 +83,25 @@ describe('delegate_task (subagent orchestration v1)', () => {
     expect(handback).toMatchObject({ ok: true, data: { status: 'completed', summary: 'found stuff about: research cursor pagination' } });
   });
 
-  // Each spawn is its own owner turn's call here: a child's report counts as outside content, so in one loop the next brief
-  // would go to the owner's card before the cap is reached.
   it('refuses a spawn past the per-turn cap as a normal failed round', async () => {
     const delegate = delegateTaskHandler(async () => ({ exit: 'completed' as const, text: 'done' }));
-    const results = [];
-    for (let n = 1; n <= SUBAGENT_MAX_SPAWNS_PER_TURN + 1; n += 1) {
-      results.push(await dispatchTool({ id: `d${n}`, name: 'delegate_task', args: { task: `task ${n}` } }, { ...ctx } as ToolDispatcherContext, { handlers: [delegate] as never }));
-    }
+    const outputs: string[] = [];
+    let n = 0;
+    await runToolLoop({
+      handlers: [delegate], ctx: { ...ctx, ownerInitiated: true }, maxSteps: 25,
+      onTool: (event) => outputs.push(event.output),
+      step: async (tools) => {
+        n += 1;
+        if (!tools) return { text: 'closed.' };
+        return { text: '', tool_calls: [{ call_id: `d${n}`, name: 'delegate_task', arguments: `{"task":"task ${n}"}` }] };
+      },
+    });
+    // Parse only the rounds under assertion: later rounds fall inside the warn-first window
+    // (WARN_WINDOW_ROUNDS) and their outputs carry the budget notice appended after the JSON.
+    const results = outputs.slice(0, SUBAGENT_MAX_SPAWNS_PER_TURN + 1).map((output) => JSON.parse(output));
     expect(results.slice(0, SUBAGENT_MAX_SPAWNS_PER_TURN).every((result) => result.ok)).toBe(true);
     expect(results[SUBAGENT_MAX_SPAWNS_PER_TURN]).toMatchObject({ ok: false, code: 'rejected' });
-    expect((results[SUBAGENT_MAX_SPAWNS_PER_TURN] as { error: string }).error).toContain('Subagent limit');
+    expect(results[SUBAGENT_MAX_SPAWNS_PER_TURN].error).toContain('Subagent limit');
   });
 
   it('a child that exhausts its slice hands back a failed round with the truthful reason', async () => {
@@ -175,6 +184,7 @@ describe('subagent dispatcher boundary (S1 taint)', () => {
       sourceTaint: null,
       toolArgSourceTaint: null,
       sanitise,
+      runTools: OWNER_CHAT_RUN,
     };
   }
 

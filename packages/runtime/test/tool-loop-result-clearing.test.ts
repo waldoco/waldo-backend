@@ -6,6 +6,7 @@ import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { readToolOutputHandler } from '../src/tools/read-tool-output';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // A long turn resends every earlier result each round. Old results are cleared first, before anything else gives way:
 // the newest round always reaches the model whole, the calls stay visible, what was cleared stays cleared, and a cleared
@@ -14,7 +15,7 @@ import { CONTEXT_BUDGET } from '../src/conversation/context-budget';
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const ctx = () => ({
-  authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true,
+  authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, runTools: OWNER_CHAT_RUN,
   sanitise: adapters.safety.sanitise, session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 0 }),
 });
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => (TOOL_PERMISSIONS[trigger] as readonly ToolName[]).includes(name));

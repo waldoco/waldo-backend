@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { sanitise } from '../src/scribe/sanitiser';
 import { argumentDigest, dispatchTool } from '../src/tools/dispatcher';
 import { workspaceToolHandlers } from '../src/tools/live/workspace';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // Ids carry hex letters: the argument sanitiser redacts all-digit runs shaped like card numbers.
 const id = (n: number) => `abcdefab-cdef-4abc-8abc-abcdefab${n.toString(16).padStart(4, '0').replace(/\d/g, (d) => 'ghijklmnop'[Number(d)] === undefined ? d : 'abcdefabcd'[Number(d)]!)}`;
@@ -15,7 +16,7 @@ const fresh = async () => {
 const context = (trigger: 'user_message' | 'handoff_explore' = 'user_message', withTurn = true) => ({
   authenticatedUserId: 'owner', trigger, ...(withTurn ? { turnId: 'turn-1' } : {}),
   session: buildSessionState({ trigger, canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
-  hasApproval: () => false, sourceTaint: null as 'external' | null, toolArgSourceTaint: null as 'external' | null, sanitise,
+  hasApproval: () => false, sourceTaint: null as 'external' | null, toolArgSourceTaint: null as 'external' | null, sanitise, runTools: OWNER_CHAT_RUN,
 });
 // A turn that has read outside text writes only through the owner's card: the approved replay carries the token for exactly
 // these arguments, and the write's argument checks run on that replay as on any call.

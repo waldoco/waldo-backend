@@ -229,7 +229,7 @@ export const taskHost = (deps: TaskHostDeps) => {
     } else {
       const handlers = await profileHandlers(row, outputs);
       const ctx: ToolDispatcherContext = {
-        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: [...canaries], sourceTaint: null, toolArgSourceTaint: 'external', taskWorker: true, runTools: TASK_STEP_RUN,
+        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: [...canaries], sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN,
         hasApproval: () => false, runScope: scope, turnId: traceOf(ticket), toolCallId: call.call_id,
         session: buildSessionState({ trigger: 'user_message', canary_tokens: [...canaries], started_at: started }),
       };
@@ -308,7 +308,7 @@ export const taskHost = (deps: TaskHostDeps) => {
       const digest = await argumentDigest(JSON.parse(asked.call.arguments || '{}')) ?? '';
       const canaries = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
       const ctx: ToolDispatcherContext = {
-        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', hasApproval: () => false, taskWorker: true, runTools: TASK_STEP_RUN,
+        ...deps.context(row.surface), trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', hasApproval: () => false, runTools: TASK_STEP_RUN,
         approvedTaintedAction: { tool: asked.call.name as ToolName, args_digest: digest },
         runScope: scope, turnId: traceOf(ticket), toolCallId: asked.call.call_id, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: deps.now() }),
       };

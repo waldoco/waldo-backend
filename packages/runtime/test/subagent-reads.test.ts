@@ -24,14 +24,20 @@ it('a child holds every read tool by default, page reads included, and nothing t
   expect(TOOL_RECORDS.browse_page.concurrent).toBe(false);
 });
 
-// The owner's turn with a scripted model: each step is one model response, the parent's and the child's in the order they
-// are asked. Returns the requests the model saw and the taint each stub read under.
-const ownerTurnWith = async (steps: ReadonlyArray<Readonly<{ tool: string; args: Record<string, unknown> }> | Readonly<{ text: string }>>) => {
+it('a child spawned after the parent read outside text starts tainted, reads pages, and its report taints the parent', async () => {
   const seen: Array<readonly [string, unknown]> = [];
   const stub = (tool: ToolName, data: unknown): ToolHandler<unknown, unknown, ToolDispatcherContext> => ({
     name: tool, description: tool, schema: TOOL_ARG_SCHEMAS[tool] as never, trigger_allowlist: allowlist(tool), autonomy_gated: false,
     handle: async (_args, ctx) => { seen.push([tool, ctx.toolArgSourceTaint]); return { ok: true, data, source_taint: EXTERNAL_ORIGIN_TOOLS.includes(tool) ? 'external' : null }; },
   });
+  const steps: ReadonlyArray<Readonly<{ tool: string; args: Record<string, unknown> }> | Readonly<{ text: string }>> = [
+    { tool: 'search_communication', args: { query: 'vendor' } },
+    { tool: 'delegate_task', args: { task: 'read the vendor page and report its opening hours' } },
+    { tool: 'read_memory', args: { query: 'vendor' } },
+    { tool: 'browse_page', args: { url: 'https://example.com/vendor', instruction: 'the opening hours' } },
+    { text: 'Open 9 to 5.' },
+    { text: 'They open at nine.' },
+  ];
   const requests: LLMGatewayRequest[] = [];
   let index = 0;
   const gateway: LLMGatewayAdapter = { complete: async (input) => {
@@ -46,34 +52,10 @@ const ownerTurnWith = async (steps: ReadonlyArray<Readonly<{ tool: string; args:
   args[5] = [getContextHandler(clock), stub('search_communication', { messages: [] }), stub('read_memory', { claims: [] }), stub('browse_page', { text: 'Open 9 to 5.' })] as never;
   args[10] = gateway; args[16] = ['example.com']; args[18] = ['👌'];
   await createOwnerResponder(...args).respond(ownerTyped({ traceId: 'child-reads', conversationRef: 'telegram-1', surface: 'telegram', text: 'when does the vendor open?', memoryWrites: false }), time);
-  return { seen, requests };
-};
-const toolsOf = (request: LLMGatewayRequest) => (request.request.tools ?? []).map((tool) => tool.name);
-const BRIEF = { tool: 'delegate_task', args: { task: 'read https://example.com/vendor and report its opening hours' } } as const;
-
-it('a child reads pages for the owner\'s turn, and its report taints the parent', async () => {
-  const { seen, requests } = await ownerTurnWith([
-    BRIEF,
-    { tool: 'read_memory', args: { query: 'vendor' } },
-    { tool: 'browse_page', args: { url: 'https://example.com/vendor', instruction: 'the opening hours' } },
-    { text: 'Open 9 to 5.' },
-    { text: 'They open at nine.' },
-  ]);
-  const child = requests.find((request) => !toolsOf(request).includes('delegate_task'))!;
-  expect(toolsOf(child)).toEqual(expect.arrayContaining(['browse_page', 'read_memory', 'search_communication']));
-  expect(seen).toEqual([['read_memory', null], ['browse_page', null]]);
+  const tools = (request: LLMGatewayRequest) => (request.request.tools ?? []).map((tool) => tool.name);
+  const child = requests.find((request) => !tools(request).includes('delegate_task'))!;
+  expect(tools(child)).toEqual(expect.arrayContaining(['browse_page', 'read_memory', 'search_communication']));
+  expect(seen).toEqual([['search_communication', null], ['read_memory', 'external'], ['browse_page', 'external']]);
   const parentAfter = requests.at(-1)!.request.tool_turns ?? [];
   expect(parentAfter.find((turn) => turn.call.name === 'delegate_task')).toMatchObject({ source_taint: 'external' });
-});
-
-it('after the parent read outside text, a child\'s brief goes to the owner\'s card and no child runs', async () => {
-  const { seen, requests } = await ownerTurnWith([
-    { tool: 'search_communication', args: { query: 'vendor' } },
-    BRIEF,
-    { text: 'I have put the lookup on your card.' },
-  ]);
-  expect(requests.every((request) => toolsOf(request).includes('delegate_task'))).toBe(true);
-  expect(seen).toEqual([['search_communication', null]]);
-  const delegated = (requests.at(-1)!.request.tool_turns ?? []).find((turn) => turn.call.name === 'delegate_task')!;
-  expect(delegated.output).toContain('"error_code":"taint_needs_approval"');
 });

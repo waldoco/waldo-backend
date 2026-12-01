@@ -3,8 +3,9 @@ import { browsePageArgsSchema, browseActArgsSchema, buildSessionState, TOOL_PERM
 import { runToolLoop } from '../src/conversation/tool-loop';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 const canaries = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
-const ctx = { authenticatedUserId: 'owner', trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, sanitise: resolveRunLoopAdapters({ WALDO_ENV: 'local' }).safety.sanitise, egressAllowlist: ['*'], session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
+const ctx = { authenticatedUserId: 'owner', trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, runTools: OWNER_CHAT_RUN, sanitise: resolveRunLoopAdapters({ WALDO_ENV: 'local' }).safety.sanitise, egressAllowlist: ['*'], session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
 beforeEach(()=>{ctx.session=buildSessionState({trigger:'user_message',canary_tokens:canaries,started_at:0});ctx.toolArgSourceTaint=null;});
 const args = JSON.stringify({ url: 'https://example.com/a', instruction: 'Read page' });
 for (const retained of [true, false]) it(`${retained ? 'retained host' : 'ordinary provider'} read keeps its correct duplicate and hard-budget behavior`, async () => {

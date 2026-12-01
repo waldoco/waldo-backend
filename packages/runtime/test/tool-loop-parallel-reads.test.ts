@@ -9,6 +9,7 @@ import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import { ownerTyped } from './helpers/owner-typed';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // Reads the model asks for together run together; everything they leave behind (results, receipts, taint, refusals,
 // tool events) lands in the model's order, as if each call had run alone. Writes stay barriers.
@@ -18,7 +19,7 @@ const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const freshCtx = () => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES,
   sourceTaint: null, toolArgSourceTaint: null as 'external' | null,
-  sanitise: adapters.safety.sanitise, hasApproval: async () => true,
+  sanitise: adapters.safety.sanitise, hasApproval: async () => true, runTools: OWNER_CHAT_RUN,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 0 }),
 });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

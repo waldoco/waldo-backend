@@ -41,11 +41,11 @@ const run = async (late: LateOwnerMessage | undefined, call?: Readonly<{ name: s
 };
 
 describe('a late answer to the owner\'s own message runs as that owner turn', () => {
-  it('holds the owner-only tools and memory writes the owner turn would have; a plain job does not', async () => {
+  it('holds the owner-only tools and memory writes the owner turn would have; a plain job is shown them too, and refused at the call', async () => {
     const late = await run(LATE);
     expect(late.offered).toEqual(expect.arrayContaining(['remember', 'forget_memory', 'track_medication', 'search_history']));
     const job = await run(undefined);
-    for (const name of ['forget_memory', 'track_medication']) expect(job.offered).not.toContain(name);
+    for (const name of ['forget_memory', 'track_medication']) expect(job.offered).toContain(name);
     expect(job.offered).toContain('search_history');
   });
 

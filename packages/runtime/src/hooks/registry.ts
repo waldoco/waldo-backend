@@ -19,6 +19,7 @@ import type {
 } from '@waldo/contracts';
 import {
   DEFAULT_HOOK_TIMEOUT_MS,
+  taskProfileSchema,
   toolError,
   POST_TOOL_USE_PRIORITIES,
   PRE_TOOL_USE_PRIORITIES,
@@ -150,7 +151,7 @@ import {
 import { EGRESS_TARGET_PATHS, OPEN_PUBLIC, OPEN_PUBLIC_TOOLS, evaluateDeclaredEgress } from './egress-policy';
 import { TOOL_RECORDS, type ToolRecord } from '../tools/records';
 import { actsOnOutside } from '../tools/run-authority';
-import { linkFenced, REACHES_OUT, strangerRunReachesOut, TAINT_OUTSIDE_LINK_CAUSE, TAINT_OUTSIDE_LINK_REASON, TAINT_WEB_TASK_CAUSE, TAINT_WEB_TASK_REASON, unseenLink, webTask } from './link-fence';
+import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from '../tasks/profile-tools';
 import { ownerStatedMinutes, type MemoryOwnerTurn } from '../tools/owner-words';
 import { keepOpaqueIds } from './opaque-ids';
 
@@ -208,16 +209,6 @@ export type HookRuntimeContext = {
   ownerInitiated?: boolean;
   // A reminder the owner set on their own words, firing: their ask, made earlier. Only the owner_inward exemption reads it.
   ownerAskedInward?: boolean;
-  // Set by the tool loop: whether a text stands word for word in what the run has read or in the owner's message. Unwired,
-  // nothing does, so every link counts as one Waldo put together.
-  inContext?: (text: string) => boolean;
-  // Set by the host: whether a stranger's words are anywhere in this run (hooks/link-fence). Read only by the link fence.
-  strangerContentInRun?: () => boolean;
-  // WALDO_LINK_FENCE "0": the link fence is off (hooks/link-fence).
-  linkFenceOff?: boolean;
-  // Set by the task brain on a worker's call. A worker's reach was settled when its job started (its profile, and the owner's
-  // card on a brief written after outside content), so the outside-link rule does not apply to its calls.
-  taskWorker?: boolean;
   egressAllowlist?: readonly string[];
   sanitise?: (input: SanitiseInput) => MaybePromise<SanitiseResult>;
   // Typed store provenance from the dispatcher/store boundary (owner review on #212): the
@@ -579,9 +570,9 @@ const ownerStatedFigure = (args: unknown, ctx: Pick<HookRuntimeContext, 'ownerIn
 // owner's card instead of running. A tool changes something when its receipt can back a claim, so the set is read from the
 // tool's record, and a record without an exemption is carded. Privileged actions are carded by their own law first.
 export const taintedCallNeedsOwnerApproval = async (
-  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom' | 'inContext' | 'taskWorker' | 'strangerContentInRun' | 'linkFenceOff'>,
+  tool: ToolName, taint: SourceTaint, args: unknown, ctx: Pick<HookRuntimeContext, 'loopIsSourceBound' | 'loopHasPassed' | 'ownerInitiated' | 'waldoOwnFollowUp' | 'ownerAskedInward' | 'undoableInward' | 'undoableRoom'>,
 ): Promise<boolean> => taintGateBlocksDirectExecution(tool, taint)
-  || (isExternalSourceTaint(taint) && (linkFenced(tool, args, ctx) || await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx)));
+  || (isExternalSourceTaint(taint) && await recordNeedsOwnerCard(tool, TOOL_RECORDS[tool], args, ctx));
 
 
 // UNDOABLE_INWARD's hard limits on a call that skips the card: a reminder that repeats spends a model run and a message each time
@@ -610,12 +601,22 @@ export const recordNeedsOwnerCard = async (
     case 'commits_on_card': return !typedBrowserStep(tool, args);
     // The owner's own turn, or a reminder they set on their own words firing (their ask, made earlier). That ask covers writes
     // into their own space only, never work handed to a background worker, which may reach the web.
-    case 'owner_inward': return !(ctx.ownerInitiated === true || (ctx.ownerAskedInward === true && !HANDS_WORK_ON.has(tool)));
+    case 'owner_inward': return !(ctx.ownerInitiated === true || (ctx.ownerAskedInward === true && !HANDS_WORK_ON.has(tool))) || combinedTask(tool, args);
     default: return true;
   }
 };
 
 const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task']);
+
+// A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
+// brief may carry instructions to read the inbox and fetch a URL with it, so only the owner's card starts it.
+const combinedTask = (tool: ToolName, args: unknown): boolean => {
+  if (tool !== 'start_task') return false;
+  const profile = taskProfileSchema.safeParse(typeof args === 'object' && args !== null ? (args as { profile?: unknown }).profile : undefined);
+  return !profile.success || holdsPrivateAndEgress(TASK_PROFILE_SPECS[profile.data].tools);
+};
+export const TAINT_COMBINED_TASK_REASON = 'external-tainted background task would read private data and the web together';
+export const TAINT_COMBINED_TASK_CAUSE = 'This task would read the owner\'s mail and the web together, after reading outside content in this conversation. Start it with profile web (public look-ups only) or private (the owner\'s data, no web) and it runs at once; for both, call propose_action with this exact call and the owner gets a card.';
 
 // A narrowing call that removes everything of its kind at once is carded: its receipt cannot name what it removed, so outside
 // text could wipe the owner's reminders with nothing to set them again from. One by one, each receipt quotes what went.
@@ -674,7 +675,7 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
       return tool.result;
     }
 
-    if (!PRIVILEGED_ACTION_TOOLS.includes(tool.data) && TOOL_RECORDS[tool.data].claim === null && !REACHES_OUT.has(tool.data)) {
+    if (!PRIVILEGED_ACTION_TOOLS.includes(tool.data) && TOOL_RECORDS[tool.data].claim === null) {
       return ok();
     }
 
@@ -684,7 +685,7 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
     }
 
     // A run held as if it had read outside content meets the gate as one that has, whatever its mark says so far.
-    const gateTaint = actsOnOutside(ctx) || strangerRunReachesOut(tool.data, payload.args, ctx) ? 'external' as const : sourceTaint.data;
+    const gateTaint = actsOnOutside(ctx) ? 'external' as const : sourceTaint.data;
     if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only
@@ -693,9 +694,8 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
       let needsOwner: boolean;
       try { needsOwner = await taintedCallNeedsOwnerApproval(tool.data, gateTaint, payload.args, ctx); }
       catch { return halt('loop lookup failed', 'transient'); }
-      // Only the owner's own turn can start a private task at once, so only there is the model pointed at it.
-      if (needsOwner) return halt(unseenLink(tool.data, payload.args, ctx) ? TAINT_OUTSIDE_LINK_REASON
-        : ctx.ownerInitiated === true && webTask(tool.data, payload.args) ? TAINT_WEB_TASK_REASON : TAINT_NEEDS_APPROVAL_REASON, 'forbidden');
+      // Only the owner's own turn can start the narrower task at once, so only there is the model pointed at it.
+      if (needsOwner) return halt(ctx.ownerInitiated === true && combinedTask(tool.data, payload.args) ? TAINT_COMBINED_TASK_REASON : TAINT_NEEDS_APPROVAL_REASON, 'forbidden');
     }
 
     // A write that is not privileged runs past the taint law on the owner's own turn as any tool does.
@@ -817,8 +817,7 @@ export type RunHooksOptions<Ctx> = {
 // sanitiser or approval reason never reaches the model, only a code and a fix it can act on.
 const hookToolError = (hook: string, reason: string, code: ErrorCode): ToolError => {
   if (reason === TAINT_NEEDS_APPROVAL_REASON) return toolError('taint_needs_approval');
-  if (reason === TAINT_OUTSIDE_LINK_REASON) return toolError('taint_needs_approval', TAINT_OUTSIDE_LINK_CAUSE);
-  if (reason === TAINT_WEB_TASK_REASON) return toolError('taint_needs_approval', TAINT_WEB_TASK_CAUSE);
+  if (reason === TAINT_COMBINED_TASK_REASON) return toolError('taint_needs_approval', TAINT_COMBINED_TASK_CAUSE);
   if (reason === TAINT_REFUSED_REASON) return toolError('hook_denied', TAINT_REFUSED_CAUSE);
   if (reason === 'privileged action lacks approval') return toolError('approval_denied');
   if (reason === 'approval check unavailable' || reason === 'approval check failed') return toolError('approval_check_unavailable');
