@@ -21,7 +21,7 @@ const metadata = (url: URL) => {
 };
 
 describe('mailDelta', () => {
-  it('reads inbox history from the cursor: new primary inbox mail with metadata, and label changes, then the new history id', async () => {
+  it('reads inbox history from the cursor: new inbox mail of every tab with metadata (not sent or drafts), and label changes, then the new history id', async () => {
     const { urls, client: google } = client((url) => {
       if (url.pathname.endsWith('/history')) {
         return url.searchParams.get('pageToken') === 'p2'
@@ -37,12 +37,13 @@ describe('mailDelta', () => {
     });
     const delta = await google.mailDelta!('110', 20);
     expect(delta).toEqual({ state: 'delta', history_id: '120', left_out: 0,
-      added: [{ id: 'm1', thread_id: 't-m1', from: 'Sender m1 <m1@example.test>', subject: 'Subject m1', snippet: 'snippet m1', at: new Date(1793000000000).toISOString() }],
+      added: [{ id: 'm1', thread_id: 't-m1', from: 'Sender m1 <m1@example.test>', subject: 'Subject m1', snippet: 'snippet m1', at: new Date(1793000000000).toISOString() },
+        { id: 'promo', thread_id: 't-promo', from: 'Sender promo <promo@example.test>', subject: 'Subject promo', snippet: 'snippet promo', at: new Date(1793000000000).toISOString() }],
       labels: [{ message_id: 'm0', thread_id: 't-m0', change: 'starred' }, { message_id: 'm9', thread_id: 't-m9', change: 'archived' }, { message_id: 'm1', thread_id: 't-m1', change: 'read' }] });
     const history = urls.find(url => url.pathname.endsWith('/history'))!;
     expect(history.searchParams.get('startHistoryId')).toBe('110');
     expect(history.searchParams.getAll('historyTypes').sort()).toEqual(['labelAdded', 'labelRemoved', 'messageAdded']);
-    expect(urls.filter(url => url.pathname.includes('/messages/')).map(url => url.pathname.split('/').pop())).toEqual(['m1']);
+    expect(urls.filter(url => url.pathname.includes('/messages/')).map(url => url.pathname.split('/').pop())).toEqual(['m1', 'promo']);
   });
 
   it('caps the messages it opens and says how many it left out, while still moving to the newest history id', async () => {
@@ -173,5 +174,28 @@ describe('mailFactsPage', () => {
   it('rebases a cursor Google no longer knows', async () => {
     const { client: google } = client((url) => url.pathname.endsWith('/history') ? Response.json({ error: { code: 404 } }, { status: 404 }) : url.pathname.endsWith('/profile') ? Response.json({ historyId: '900' }) : undefined);
     expect(await google.mailFactsPage!('1')).toEqual({ state: 'rebased', history_id: '900' });
+  });
+});
+
+// Owner ruling, 30 November 2026 (CONTEXT_SWEEP N28, N30): mail reads cover every inbox tab, each mail with its labels, and
+// an event's description reaches Waldo whole.
+describe('whole reads', () => {
+  it('new mail is every inbox tab but spam and trash, each with its Gmail labels', async () => {
+    const { urls, client: google } = client((url) => {
+      if (url.pathname.endsWith('/messages')) return Response.json({ messages: [{ id: 'bill' }] });
+      if (url.pathname.includes('/messages/')) return Response.json({ id: 'bill', threadId: 't-bill', snippet: 'Your bill', internalDate: '1793000000000', labelIds: ['INBOX', 'CATEGORY_UPDATES'], payload: { headers: [{ name: 'From', value: 'Power Co <bills@example.test>' }, { name: 'Subject', value: 'November bill' }] } });
+      return undefined;
+    });
+    expect(await google.newMail!(1_793_000_000_000, 10)).toMatchObject([{ id: 'bill', labels: ['INBOX', 'CATEGORY_UPDATES'] }]);
+    expect(urls.find(url => url.pathname.endsWith('/messages'))!.searchParams.get('q')).toBe('in:inbox -in:spam -in:trash after:1793000000');
+  });
+
+  it('an event description of any length comes back whole', async () => {
+    const agenda = `${'Agenda item with the dial-in and the pre-reads. '.repeat(120)}Last item.`;
+    const { client: google } = client((url) => url.pathname.endsWith('/events')
+      ? Response.json({ kind: 'calendar#events', items: [{ id: 'e1', status: 'confirmed', summary: 'Board meeting', description: agenda, start: { dateTime: '2026-12-02T09:00:00Z' }, end: { dateTime: '2026-12-02T10:00:00Z' } }] })
+      : undefined);
+    const page = await google.calendarPage!('primary', '2026-12-02T00:00:00Z', '2026-12-03T00:00:00Z', 10, false);
+    expect(page.events[0]!.description).toBe(agenda);
   });
 });

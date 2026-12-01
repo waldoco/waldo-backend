@@ -3,9 +3,9 @@ import { ownerControlsAction, ownerControlsRead, ownerControlsView, type OwnerCo
 const row = { email: 'recipient@example.com', created_at: '2026-10-01T00:00:00Z', expires_at: '2026-10-15T00:00:00Z', used_at: null as string | null, revoked_at: null as string | null };
 function setup() {
   const stored = new Map<string, unknown>();
-  const auth = { memberInvites: vi.fn(async () => [row]), memberInvite: vi.fn(async () => true), deleteOwner: vi.fn(async () => true) };
+  const auth = { memberInvites: vi.fn(async () => [row]), deleteOwner: vi.fn(async () => true) };
   const put = vi.fn(async (key: string, value: unknown) => { stored.set(key, JSON.parse(JSON.stringify(value))); });
-  const deps: OwnerControlsDeps = { owner: 'trusted-owner', csrf: 'current-csrf', expires: Date.now() + 43200000, auth, requestUrl: 'https://console.example/console/dashboard',
+  const deps: OwnerControlsDeps = { owner: 'trusted-owner', csrf: 'current-csrf', expires: Date.now() + 43200000, auth,
     sessions: async () => [{ csrf: 'current-csrf', expires: Date.now() + 43200000 }], store: { get: async <T>(key: string) => stored.get(key) as T | undefined, put }, purgeOwnerFiles: vi.fn(async () => true), eraseOwnerStorage: vi.fn(async () => { stored.clear(); }) };
   return { deps, auth, stored, put };
 }
@@ -38,47 +38,15 @@ describe('owner invites and account read contracts', () => {
     expect((await ownerControlsRead('account', deps)).status).toBe(503);
   });
 });
-describe('owner member-invite actions', () => {
-  it('binds CSRF, read revision and trusted owner before issuing', async () => {
-    const { deps, auth } = setup(), request = await form(deps);
-    request.set('csrf', 'wrong'); expect((await ownerControlsAction(request, deps)).status).toBe(403);
-    request.set('csrf', deps.csrf); request.set('revision', 'old'); expect((await ownerControlsAction(request, deps)).status).toBe(409);
-    request.set('owner', 'other'); expect((await ownerControlsAction(request, deps)).status).toBe(400);
-    expect(auth.memberInvite).not.toHaveBeenCalled();
-  });
-  it('shows code only in the first response, never persists it or the signup link, and does not reissue on replay', async () => {
-    const { deps, auth, stored } = setup(), request = await form(deps);
-    const first = await (await ownerControlsAction(request, deps)).json() as { invite: { code: string; link: string } };
-    expect(first.invite.code).toHaveLength(20);
-    expect(new URL(first.invite.link).pathname).toBe('/console/signup');
-    expect(new URL(first.invite.link).search).toBe('');
-    expect(new URL(first.invite.link).hash).toContain(first.invite.code);
-    expect(auth.memberInvite).toHaveBeenCalledWith('trusted-owner', 'recipient@example.com', first.invite.code);
-    expect(JSON.stringify([...stored])).not.toContain(first.invite.code);
-    expect(JSON.stringify([...stored])).not.toContain(first.invite.link);
-    const duplicate = await (await ownerControlsAction(request, deps)).json();
-    expect(duplicate).toMatchObject({ duplicate: true, receipt: { state: 'recorded' } });
-    expect(duplicate).not.toHaveProperty('invite');
-    expect(auth.memberInvite).toHaveBeenCalledTimes(1);
-  });
-  it('journals uncertainty before the effect and never blindly repeats a lost creation', async () => {
-    const { deps, auth } = setup(), request = await form(deps);
-    auth.memberInvite.mockRejectedValue(new Error('secret outcome'));
-    expect((await ownerControlsAction(request, deps)).status).toBe(503);
-    const duplicate = await ownerControlsAction(request, deps);
-    const body = await duplicate.json();
-    expect(body).toMatchObject({ duplicate: true, receipt: { state: 'unconfirmed' } });
-    expect(JSON.stringify(body)).not.toContain('secret outcome');
-    expect(auth.memberInvite).toHaveBeenCalledTimes(1);
-  });
-  it('refuses exhausted quota and rejects false executor results without creating a code response', async () => {
-    const { deps, auth } = setup();
-    auth.memberInvites.mockResolvedValue(Array.from({ length: 5 }, () => row));
-    expect((await ownerControlsAction(await form(deps), deps)).status).toBe(409);
-    expect(auth.memberInvite).not.toHaveBeenCalled();
-    auth.memberInvites.mockResolvedValue([row]); auth.memberInvite.mockResolvedValue(false);
-    const denied = await ownerControlsAction(await form(deps), deps);
-    expect(denied.status).toBe(409); expect(await denied.json()).not.toHaveProperty('invite');
+describe('owner invites view', () => {
+  it('is read only: a creation request is refused before any read, receipt or write', async () => {
+    const { deps, auth, put } = setup(), request = await form(deps);
+    auth.memberInvites.mockClear();
+    const refused = await ownerControlsAction(request, deps);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: 'invalid_action' });
+    expect(auth.memberInvites).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
   });
 });
 describe('owner account removal actions', () => {

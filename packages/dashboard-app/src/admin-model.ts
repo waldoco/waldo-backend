@@ -33,22 +33,16 @@ export async function fetchAdmin(signal?: AbortSignal): Promise<AdminRecord | nu
   if(!response.ok)throw new Error('Admin records are unavailable. Retry or open the existing admin controls.');
   return readAdmin(await response.json());
 }
-export async function submitInvite(data: AdminRecord, action: 'invite.create'|'invite.revoke', value: string) {
+export async function revokeInvite(data: AdminRecord, id: string) {
   let response: Response;
-  try { response=await fetch('/console/action',{method:'POST',headers:{accept:'application/json'},credentials:'same-origin',cache:'no-store',redirect:'error',body:new URLSearchParams({csrf:data.csrf,action,[action==='invite.create'?'value':'id']:value})}); }
-  catch { throw new Error('The action result is unavailable. Refresh records before retrying; a code cannot be recovered.'); }
+  try { response=await fetch('/console/action',{method:'POST',headers:{accept:'application/json'},credentials:'same-origin',cache:'no-store',redirect:'error',body:new URLSearchParams({csrf:data.csrf,action:'invite.revoke',id})}); }
+  catch { throw new Error('The action result is unavailable. Refresh records before retrying.'); }
   if(response.status===409)throw new Error('Not completed. Refresh records: the quota, recipient or invite state may have changed.');
   if(response.status===403){let body:unknown=null;try{body=await response.json();}catch{body=null;}if(isStepUpRefusal(403,body))throw new StepUpRequired();throw new Error('Not completed. Reload this page to renew the session before trying again.');}
-  if(!response.ok)throw new Error('The action result is unavailable. Refresh records before retrying; a code cannot be recovered.');
+  if(!response.ok)throw new Error('The action result is unavailable. Refresh records before retrying.');
   let receipt: unknown;
   try { receipt=await response.json(); }
-  catch { throw new Error('The receipt is unavailable. Refresh records before retrying; a code cannot be recovered.'); }
-  if(!obj(receipt)||typeof receipt.message!=='string'||(action==='invite.create'&&typeof receipt.code!=='string'))throw new Error('The receipt is unavailable. Refresh records before retrying; a code cannot be recovered.');
-  let link: string | null = null;
-  if (typeof receipt.link === 'string') {
-    const url = new URL(receipt.link, location.origin);
-    if (url.origin !== location.origin || url.pathname !== '/console/signup' || url.search || !url.hash) throw new Error('The invite link receipt is unavailable. Refresh before retrying.');
-    link = url.href;
-  }
-  return {message:receipt.message,code:typeof receipt.code==='string'?receipt.code:null,link};
+  catch { throw new Error('The receipt is unavailable. Refresh records before retrying.'); }
+  if(!obj(receipt)||typeof receipt.message!=='string')throw new Error('The receipt is unavailable. Refresh records before retrying.');
+  return {message:receipt.message};
 }

@@ -5,7 +5,7 @@ import { inboxDedupeKey } from '@waldo/contracts';
 import { inboxStore } from '../src/inbox/store';
 import { eventLog } from '../src/inbox/event-log';
 import { deviceDay, personView, whatsNewSince } from '../src/inbox/views';
-import { googleContactFacts, phoneContactFacts } from '../src/inbox/people-seed';
+import { googleContactFacts } from '../src/inbox/people-seed';
 import { eraseOwnerEverywhere } from '../src/inbox/erase';
 import { inboundEmailFact } from '../src/ingress/email';
 import { backlogAlert, consumeDeadLetters, enqueueIngress, ingressPayload, type IngressMessage } from '../src/ingress/queue';
@@ -20,21 +20,20 @@ describe('inbox views, people seed and event log', () => {
     const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('inbox-ops'));
     await runInDurableObject(stub, async (_i, state) => {
       const inbox = inboxStore(state.storage.sql);
-      for (const f of phoneContactFacts([{ contact_ref: 'c1', display_name: 'Ana Test', phones: ['+1 555 0100'], emails: ['Ana@Example.com'] }], [], 1)) inbox.append(f);
-      expect(googleContactFacts([{ resource_name: 'people/1', name: 'Ana Test', emails: ['ana@example.com'], phones: [] }], 1).map(f => inbox.append(f).state)).toEqual(['inserted']);
-      expect(phoneContactFacts([{ contact_ref: 'c1', display_name: 'Ana Test', phones: ['+1 555 0100'], emails: ['Ana@Example.com'] }], [], 2).map(f => inbox.append(f).state)).toEqual(['duplicate']);
+      expect(googleContactFacts([{ resource_name: 'people/1', name: 'Ana Test', emails: ['ana@example.com'], phones: ['+1 555 0100'] }], 1).map(f => inbox.append(f).state)).toEqual(['inserted']);
+      expect(googleContactFacts([{ resource_name: 'people/1', name: 'Ana Test', emails: ['ana@example.com'], phones: ['+1 555 0100'] }], 2).map(f => inbox.append(f).state)).toEqual(['duplicate']);
       inbox.append(mail(1, 'Ana <ana@example.com>', Date.parse('2026-11-29T09:00:00Z')));
       inbox.append(mail(2, 'Bo <bo@example.com>', Date.parse('2026-11-29T09:05:00Z')));
       inbox.append({ dedupe_key: inboxDedupeKey.weather('pune', '2026-11-29T10'), occurred_at: Date.parse('2026-11-29T04:00:00Z'), body: { kind: 'weather', place: 'Pune', summary: 'Clear, warm', for_hour: '2026-11-29T10' } });
       inbox.append({ dedupe_key: 'loc:1', occurred_at: Date.parse('2026-11-28T20:00:00Z'), body: { kind: 'location', place: 'Gym', change: 'arrived' } });
-      const ana = personView(inbox, { emails: ['ana@example.com'], name: 'Ana Test' });
-      expect([ana.contacts.length, ana.mail.map(f => f.body.kind === 'mail' && f.body.message_id)]).toEqual([2, ['m1']]);
+      const ana = personView(inbox, { emails: ['ana@example.com'], names: ['Ana Test'] });
+      expect([ana.contacts.length, ana.mail.map(f => f.body.kind === 'mail' && f.body.message_id)]).toEqual([1, ['m1']]);
       const day = deviceDay(inbox, '2026-11-29', 'Asia/Kolkata');
       expect([day.weather.length, day.places.length]).toEqual([1, 1]);
       expect(deviceDay(inbox, '2026-11-29', 'UTC').places.length).toBe(0);
       const first = whatsNewSince(inbox, 0, ['mail'], 1);
-      expect(first.facts.map(f => f.seq)).toEqual([3]);
-      expect(whatsNewSince(inbox, first.next!, ['mail'], 5).facts.map(f => f.seq)).toEqual([4]);
+      expect(first.facts.map(f => f.seq)).toEqual([2]);
+      expect(whatsNewSince(inbox, first.next!, ['mail'], 5).facts.map(f => f.seq)).toEqual([3]);
       const log = eventLog(state.storage.sql);
       log.record({ trace_id: 'trace-1', stage: 'webhook', source: 'gmail', ref: 'history:200' });
       log.record({ trace_id: 'trace-1', stage: 'fact', source: 'gmail', ref: 'fact:3' });
@@ -81,8 +80,9 @@ describe('ingress operations', () => {
     expect((await rateLimited({ limit: async () => { throw new Error('x'); } }, 'location_upload', 'o1'))!.status).toBe(429);
   });
 
-  it('maps inbound email to a mail fact keyed on Message-ID', () => {
-    const fact = inboundEmailFact({ handle: 'ana@waldo.test', messageId: '<abc@example.com>', from: 'x@example.com', subject: 'Hi', firstLines: 'Hello', receivedAt: 5, traceId: 'trace-0010' });
-    expect(fact).toMatchObject({ dedupe_key: 'mail:ana@waldo.test:inbound:abc@example.com', body: { labels: ['WALDO_INBOUND'] } });
+  it('maps mail to the Waldo address to a pointer fact: sender, time and its inbox row, never its subject or words', () => {
+    const fact = inboundEmailFact({ handle: 'ana', rowId: 'mail-1', from: 'x@example.com', admittedAt: 5 });
+    expect(fact).toEqual({ dedupe_key: 'mail:ana:inbound:mail-1', occurred_at: 5,
+      body: { kind: 'mail', account: 'ana', message_id: 'inbound:mail-1', thread_id: 'inbound:mail-1', history_id: '0', from: 'x@example.com', subject: '', labels: ['WALDO_INBOUND'], first_lines: '' } });
   });
 });

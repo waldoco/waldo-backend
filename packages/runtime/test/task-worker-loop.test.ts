@@ -228,12 +228,6 @@ describe('the production task model step', () => {
     const open = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
     await taskModel({ openaiApiKey: 'fixture-openai' }, open.gateway)(deep);
     expect(open.models()).toEqual([OPENAI_GPT_6_1_TERRA_MODEL]);
-    const capped = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
-    await taskModel({ openaiApiKey: 'fixture-openai' }, capped.gateway)({ ...deep, claim: { ...deep.claim, spend: { spentUsd: 26, ceilingUsd: 25 } } });
-    expect(capped.models()).toEqual([OPENAI_GPT_6_LUNA_MODEL]);
-    const under = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
-    await taskModel({ openaiApiKey: 'fixture-openai' }, under.gateway)({ ...deep, claim: { ...deep.claim, spend: { spentUsd: 3, ceilingUsd: 25 } } });
-    expect(under.models()).toEqual([OPENAI_GPT_6_1_TERRA_MODEL]);
   });
 
   // Reasoning tokens count against the output cap: a deep task on the chat model needs room for them, a standard task on the auxiliary model keeps its route cap.

@@ -15,7 +15,7 @@ import type { Absent, DayRecord, HrvMethod, MethodReading, RestingMethod, Unavai
 export const ALGORITHM = { recovery: 'recovery.candidate.v4', form: 'form.candidate.v8', weight: 'weight.candidate.v4', sleepDebt: 'sleep-debt.candidate.v1' } as const;
 // Provisional scores (recovery.v5 and the versions on it) read every component against the shared baseline from the
 // owner's first day; the versions above stay as they were for the switch that keeps them.
-export const PROVISIONAL_ALGORITHM = { recovery: 'recovery.v5', form: 'form.v10', weight: 'weight.v5', sleepDebt: 'sleep-debt.v2' } as const;
+export const PROVISIONAL_ALGORITHM = { recovery: 'recovery.v5', form: 'form.v10', weight: 'weight.v6', sleepDebt: 'sleep-debt.v2' } as const;
 // Shares of the Recovery score. Keys name the component's role, not a reading.
 export const RECOVERY_SHARES = { sleep: 0.5, variability: 0.3, pulse: 0.2 } as const;
 // RMSSD is the canonical HRV method and SDNN its labelled fallback. A nightly minimum is the closest resting measure, then a

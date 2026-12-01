@@ -302,13 +302,14 @@ describe('claims', () => {
       expect(store.recall('What coffee do I like on weekends?').map((claim) => claim.text)).toEqual(['Black coffee on weekdays; cappuccino on weekends']);
       expect(store.recall("What is my dog's name?")).toEqual([]);
       expect(store.recall('what like please')).toEqual([]);
-      expect(store.recall('coffee" OR "mumbai').map((claim) => claim.text)).toEqual(['Black coffee on weekdays; cappuccino on weekends']);
+      // Quotes cannot become FTS operators: each word is matched as itself, and a note learned from outside content is recalled.
+      expect(store.recall('coffee" OR "mumbai').map((claim) => claim.text).sort()).toEqual(['Black coffee on weekdays; cappuccino on weekends', 'Lives in Mumbai']);
       expect(store.recall('coffee', 0)).toEqual([]);
       const old = store.claims().find((claim) => claim.text === 'Lives in Pune')!;
       store.correct(old.id, { kind: 'fact', text: 'Lives in Jaipur', source: 'stated', evidence: 'owner quote', origin: 'owner', source_ref: 'owner, tg-jaipur' }, '2026-09-26T04:00:00Z');
       expect(store.recall('Pune')).toEqual([]);
       expect(store.recall('Jaipur').map((claim) => claim.text)).toEqual(['Lives in Jaipur']);
-      expect(store.recall('Where do I live?').map((claim) => claim.text)).toEqual(['Lives in Jaipur']);
+      expect(store.recall('Where do I live?').map((claim) => claim.text).sort()).toEqual(['Lives in Jaipur', 'Lives in Mumbai']);
       const coffee = store.claims().find((claim) => claim.kind === 'preference')!;
       store.setStatus(coffee.id, 'promoted');
       expect(store.recall('coffee').map((claim) => claim.text)).toEqual(['Black coffee on weekdays; cappuccino on weekends']);
@@ -333,7 +334,7 @@ describe('claims', () => {
     });
   });
 
-  it('claim recall is isolated to its owner DO, and rejected shared text stays out of the profile', async () => {
+  it('claim recall is isolated to its owner DO, and shared text stays out of the profile unless pinned', async () => {
     const first = await withSql((sql) => {
       const store = claimStore(sql);
       store.add({ kind: 'fact', text: 'Secret blue bicycle', source: 'stated', evidence: 'owner quote', origin: 'owner', source_ref: 'owner, tg-bike' }, AT);
@@ -342,7 +343,7 @@ describe('claims', () => {
       return store.recall('bicycle').map((claim) => claim.text);
     });
     const other = await withSql((sql) => claimStore(sql).recall('bicycle').map((claim) => claim.text));
-    expect(first).toEqual(['Secret blue bicycle']);
+    expect([...first].sort()).toEqual(['Likes red bicycles', 'Secret blue bicycle']);
     expect(other).toEqual([]);
   });
 
@@ -645,22 +646,21 @@ describe('claim origin classes (gate provenance)', () => {
     });
   });
 
-  it('a claim seen once can never promote - recurrence is enforced in code, not prompted', async () => {
+  it('promotion is the model\'s call under a constellation it admitted, from the first sighting; without one, nothing promotes', async () => {
     await withSql((sql) => {
       const store = claimStore(sql);
       store.add({ kind: 'observation', text: 'Single episode', source: 'stated', evidence: 'said once', origin: 'owner' }, AT);
-      const once = store.claims()[0]!;
-      const detail = applyPromotion(store, JSON.stringify({
-        constellations: [],
-        links: [],
-        promoted: [once.id],
-      }), AT);
-      expect(detail).toBe('nodes0 edges0 promoted0 rejected1');
-      expect(store.claims()[0]!.status).toBe('active');
-      store.seen(once.id, AT);
-      const second = applyPromotion(store, JSON.stringify({ constellations: [], links: [], promoted: [once.id] }), AT);
-      expect(second).toBe('nodes0 edges0 promoted0 rejected1');
+      store.add({ kind: 'pattern', text: 'Related pattern', source: 'stated', evidence: 'said too', origin: 'owner' }, '2026-09-25T04:00:00Z');
+      const [once, other] = [...store.claims()].sort((a, b) => a.id - b.id);
+      expect(once!.seen_count).toBe(1);
+      expect(applyPromotion(store, JSON.stringify({ constellations: [], links: [], promoted: [once!.id] }), AT)).toBe('nodes0 edges0 promoted0 rejected1');
       expect(store.claims('promoted')).toEqual([]);
+      const detail = applyPromotion(store, JSON.stringify({
+        constellations: [{ id: null, replaces: [], area: 'work', label: 'Episodes', summary: 'Two related notes', strength: 0.6, spots: [once!.id, other!.id] }],
+        links: [], promoted: [once!.id],
+      }), AT);
+      expect(detail).toBe('nodes1 edges0 promoted1');
+      expect(store.claims('promoted').map((claim) => claim.id)).toEqual([once!.id]);
     });
   });
 
@@ -718,7 +718,7 @@ describe('pinned blocks', () => {
   // The nightly pass is the one caller that curates the blocks.
   const nightly = (store: ReturnType<typeof claimStore>, raw: string) => applyClaimOps(store, raw, AT, undefined, undefined, undefined, undefined, undefined, true);
 
-  it('pins and unpins through claim ops, only for claims the profile can show', async () => {
+  it('pins and unpins through claim ops, for the owner\'s facts and Waldo\'s reads of a profile kind, each labelled', async () => {
     await withSql((sql, transaction) => {
       const store = claimStore(sql, transaction);
       owned(store, 'Lives in Pune');
@@ -729,17 +729,18 @@ describe('pinned blocks', () => {
       owned(store, 'Gym at eleven', 'routine');
       const [pune, short, mornings, bicycle, dentist, gym] = ['Lives in Pune', 'Prefers short replies', 'Seems to like mornings', 'Owns a red bicycle', 'Dentist on Friday', 'Gym at eleven'].map((text) => idOf(store, text));
       const result = nightly(store, ops({ pin: [{ id: pune, block: 'profile', order: 2 }, { id: short, block: 'profile', order: 1 }, { id: mornings, block: 'profile', order: 3 }, { id: bicycle, block: 'facts', order: 1 }, { id: dentist, block: 'facts', order: 2 }, { id: 9_999, block: 'facts', order: 3 }] }));
-      expect(result).toMatch(/ pinned2\b/);
+      // Waldo's own reads may be pinned (owner ruling, 30 November 2026), shown as Waldo's read; an event is not a profile kind.
+      expect(result).toMatch(/ pinned4\b/);
       const curated = turnMemoryPrompt(store, 'unrelated');
-      expect(shown(block(curated, 'owner_profile'))).toEqual([`- [c${short} · owner-grounded] Prefers short replies`, `- [c${pune} · owner-grounded] Lives in Pune`]);
-      expect(shown(block(curated, 'owner_facts'))).toEqual([]);
+      expect(shown(block(curated, 'owner_profile'))).toEqual([`- [c${short} · owner-grounded] Prefers short replies`, `- [c${pune} · owner-grounded] Lives in Pune`, `- [c${mornings} · waldo's read] Seems to like mornings`]);
+      expect(shown(block(curated, 'owner_facts'))).toEqual([`- [c${bicycle} · waldo's read] Owns a red bicycle`]);
       // Once anything is pinned, an unpinned owner fact is shown after the pins, in its own block, in the room they leave.
       expect(shown(block(curated, 'owner_recent'))).toEqual([`- [c${gym} · owner-grounded] Gym at eleven`]);
       // An unpin and a pin of the same claim in one reply is a move: the pin wins.
       expect(nightly(store, ops({ unpin: [short, pune, gym], pin: [{ id: pune, block: 'facts', order: 1 }] }))).toMatch(/ pinned1 unpinned2\b/);
       const moved = turnMemoryPrompt(store, 'unrelated');
-      expect(shown(block(moved, 'owner_profile'))).toEqual([]);
-      expect(shown(block(moved, 'owner_facts'))).toEqual([`- [c${pune} · owner-grounded] Lives in Pune`]);
+      expect(shown(block(moved, 'owner_profile'))).toEqual([`- [c${mornings} · waldo's read] Seems to like mornings`]);
+      expect(shown(block(moved, 'owner_facts'))).toEqual([`- [c${pune} · owner-grounded] Lives in Pune`, `- [c${bicycle} · waldo's read] Owns a red bicycle`]);
       expect(store.claims().find((claim) => claim.id === short)).toMatchObject({ pinned: null, pin_order: null });
       // Rendering re-applies the profile filter: a pinned row that no longer passes it is not shown.
       sql.exec("UPDATE claims SET source = 'inferred' WHERE id = ?", pune);
@@ -1096,7 +1097,7 @@ it('the nightly pass keeps what the owner said, dated, and holds a reading from 
     const responder = createOwnerResponder('fixture', undefined, store, (entry) => logs.push(entry), undefined, [], undefined, false, undefined, undefined, gateway);
     await responder.consolidate('night-health', day, { owner, shared, waldo: '', ownerMessages: [{ ref: 'app-1', text: owner }] }, { health: true });
     // The date is the model's to write, from its instruction.
-    expect(asked.at(-1)).toContain('write it with the day they said it');
+    expect(asked.at(-1)).toContain('date it in the claim');
     expect(store.claims().map((claim) => claim.text).sort()).toEqual([...ordinary, 'Aims for 7 hours of sleep', 'On 24 Sep said resting HR was 52'].sort());
     expect(store.claims().find((claim) => claim.kind === 'health')).toMatchObject({ origin: 'owner', source: 'stated', source_ref: 'owner, app-1' });
     expect(store.holds().map((hold) => [hold.kind, hold.reason])).toEqual([['health', 'numeric-health']]);

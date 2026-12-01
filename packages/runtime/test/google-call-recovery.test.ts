@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSessionState, TOOL_ERRORS, TOOL_SPILL_VIEW_MAX_CHARS, type ToolHandler, type ToolName } from '@waldo/contracts';
-import { b64url, googleClient } from '../src/connectors/google';
+import { b64url, googleClient, GoogleError } from '../src/connectors/google';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { sanitise } from '../src/scribe/sanitiser';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
@@ -49,6 +49,21 @@ describe('a Google call that cannot succeed on retry', () => {
     const result = await dispatch(thread([]), 'query_calendar', { account: 'someone@example.test', include_declined: false, limit: 20 });
     expect(result).toMatchObject({ ok: false, code: 'not_found', retryable: false });
     expect(result.ok ? '' : result.fix).toContain('connect_service');
+  });
+
+  it('a thread Google says does not exist is not found, never a transient failure to retry', async () => {
+    const missing = googleClient(app, { refresh_token: 'r' }, (async (input: RequestInfo | URL) =>
+      String(input).includes('oauth2') ? Response.json({ access_token: 'a' }) : Response.json({ error: { code: 404, message: 'Requested entity was not found.' } }, { status: 404 })) as typeof fetch);
+    const result = await dispatch(missing, 'read_thread', { thread_id: 'gone' });
+    expect(result).toMatchObject({ ok: false, code: 'not_found', retryable: false });
+    expect(result.ok ? '' : result.fix).toMatch(/do not retry/i);
+  });
+
+  it('a 404 from the connector itself is not a missing thread: the connector cannot serve the read', async () => {
+    const proxied = { ...thread([]), threadPage: async () => { throw new GoogleError(404, 'connector proxy is not configured'); } } as ReturnType<typeof thread>;
+    const result = await dispatch(proxied, 'read_thread', { thread_id: 't' });
+    expect(result).toMatchObject({ ok: false, code: 'rejected', retryable: false });
+    expect(result.ok ? '' : `${result.error} ${result.fix}`).not.toMatch(/not found|does not exist/i);
   });
 
   it('a passing provider failure stays transient with the generic retry step', async () => {

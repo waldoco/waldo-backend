@@ -3,8 +3,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { OPENAI_GPT_6_1_TERRA_MODEL } from '@waldo/contracts';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
-import { localIso } from '../src/channels/reminders';
-import { MONTHLY_HARD_STOP_USD, SPEND_STOP_TOLD, spendStop } from '../src/llm/cost-ledger';
+import { MONTHLY_HARD_STOP_USD, SPEND_STOP_TOLD, spendStop, spendUnlimited } from '../src/llm/cost-ledger';
 import { costRollup } from '../src/observability/cost-rollup';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
@@ -13,6 +12,7 @@ import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-po
 import { runLoopTimer, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { runLease } from '../src/tasks/run-lease';
 import { ensureSchema } from '../src/tracer/schema';
+import { sends } from './helpers/run-end';
 
 // The monthly hard stop (owner ruling, 28 November): at 50 USD this UTC month, work Waldo starts on its own does not start;
 // the owner's own asks run on. Amounts are synthetic.
@@ -25,11 +25,11 @@ const memoryKv = () => {
   const rows = new Map<string, unknown>();
   return { get: <T>(key: string) => rows.get(key) as T | undefined, put: <T>(key: string, value: T) => { rows.set(key, structuredClone(value)); }, delete: (key: string) => rows.delete(key) };
 };
-const harness = (monthUsd: (at: number) => number | undefined, clock = { at: T0 }) => {
+const harness = (monthUsd: (at: number) => number | undefined, clock = { at: T0 }, unlimited = false) => {
   const told = new Map<string, Readonly<{ id: string; text: string; reason: string }>>(), logs: Readonly<{ code: string; detail: string }>[] = [], alerts: Readonly<{ month: string; usd: number }>[] = [];
   const stop = spendStop({
-    kv: memoryKv(), now: () => clock.at, localDay: at => localIso(at, ZONE).slice(0, 10), monthUsd,
-    told: entry => { if (!told.has(entry.id)) told.set(entry.id, entry); }, log: line => { logs.push(line); }, alert: line => { alerts.push(line); },
+    kv: memoryKv(), now: () => clock.at, monthUsd,
+    told: entry => { if (!told.has(entry.id)) told.set(entry.id, entry); }, log: line => { logs.push(line); }, alert: line => { alerts.push(line); }, unlimited: () => unlimited,
   });
   return { stop, told, logs, alerts, clock };
 };
@@ -51,15 +51,21 @@ describe('the monthly hard stop', () => {
     expect(logs.map(line => [line.code, line.detail])).toEqual(WALDO_WORK.map(work => ['spend_hard_stop', work]));
   });
 
-  it('tells the owner\'s activity log once a local day, and the admin once a UTC month', () => {
+  it('tells the owner\'s activity log and the admin once a UTC month', () => {
     const { stop, told, alerts, clock } = harness(() => 61.237);
     for (let index = 0; index < 3; index += 1) stop('loop_run');
-    expect([...told.values()]).toEqual([{ id: 'spend-stop:2026-11-20', at: T0, surface: null, kind: 'declined', ...SPEND_STOP_TOLD }]);
+    expect([...told.values()]).toEqual([{ id: 'spend-stop:2026-11', at: T0, surface: null, kind: 'declined', ...SPEND_STOP_TOLD }]);
     expect(alerts).toEqual([{ event: 'spend_hard_stop', month: '2026-11', usd: 61.24 }]);
     clock.at += 86_400_000;
     stop('dreaming');
-    expect([...told.keys()]).toEqual(['spend-stop:2026-11-20', 'spend-stop:2026-11-21']);
+    expect([...told.keys()]).toEqual(['spend-stop:2026-11']);
     expect(alerts).toHaveLength(1);
+  });
+
+  it('an owner on the unlimited list is never stopped: past it every run starts, with nothing logged or told', () => {
+    const { stop, logs, told, alerts } = harness(() => 500, { at: T0 }, true);
+    for (const work of WALDO_WORK) expect(stop(work), work).toBe(false);
+    expect([logs, [...told.values()], alerts]).toEqual([[], [], []]);
   });
 
   it('counts the UTC month from the cost ledger\'s running total: past midnight in the owner\'s zone it is still November, and December starts clean', () => {
@@ -69,8 +75,8 @@ describe('the monthly hard stop', () => {
     expect(stop('loop_run')).toBe(false);
     while (costs.monthSpendUsd(lateNov) < MONTHLY_HARD_STOP_USD) costs.record(billed(lateNov), lateNov);
     expect(stop('loop_run')).toBe(true);
-    // 01:30 on 1 December in Kolkata: the activity log names the owner's day, the month is still the UTC one.
-    expect([...told.keys()]).toEqual(['spend-stop:2026-12-01']);
+    // 01:30 on 1 December in Kolkata: the month is still the UTC one.
+    expect([...told.keys()]).toEqual(['spend-stop:2026-11']);
     expect(alerts.map(alert => alert.month)).toEqual(['2026-11']);
     clock.at = december;
     expect(stop('loop_run')).toBe(false);
@@ -94,6 +100,21 @@ describe('the monthly hard stop', () => {
   });
 });
 
+describe('the unlimited list', () => {
+  const ID = '2f8a6c40-1b3d-4e5f-9a7b-6c5d4e3f2a1b', OTHER = '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
+  const ref = (id: string) => `prn_${id.replaceAll('-', '')}`;
+  it('names owners by id: a listed owner is unlimited, any other is not', () => {
+    expect(spendUnlimited(`${ID}, ${OTHER.toUpperCase()}`, ref(ID))).toBe(true);
+    expect(spendUnlimited(` ${OTHER} `, ref(OTHER))).toBe(true);
+    expect(spendUnlimited(OTHER, ref(ID))).toBe(false);
+    expect(spendUnlimited(undefined, ref(ID))).toBe(false);
+    expect(spendUnlimited(ID, undefined)).toBe(false);
+  });
+  it('a malformed list exempts nobody', () => {
+    for (const list of [`${ID},not-an-id`, `${ID};${OTHER}`, '*', '', ',', `${ID},`]) expect(spendUnlimited(list, ref(ID)), list).toBe(false);
+  });
+});
+
 describe('the hard stop on a loop run', () => {
   const T = zonedMinute('2026-11-20', 9 * 60, ZONE);
   const loop = async (name: string, stopped: boolean) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_i, state) => {
@@ -104,7 +125,7 @@ describe('the hard stop on a loop run', () => {
       jobs, lease: runLease(sql, () => T), inbox: memoryInbox(), told: memoryToldToday(), outbox,
       life: { summary: () => '', goals: () => '' }, now: () => T, zone: () => ZONE, localNow: () => '2026-11-20T09:00', notes: () => '',
       standingFacts: async () => [], inventory: () => [], consent: () => true, quietUntil: () => null,
-      run: async trace => { asked.push(trace); return 'Your 11:00 moved to 12:00.\n{"outcome":"speak"}'; }, record: row => { rows.push(row); }, newId: () => 's1',
+      run: async trace => { asked.push(trace); return sends('Your 11:00 moved to 12:00.'); }, record: row => { rows.push(row); }, newId: () => 's1',
       spendStop: () => stopped,
     };
     await jobs.arm({ id: 'f1', kind: 'follow_up', due_at: T, note: 'check the 11:00', set_by: 'model' });

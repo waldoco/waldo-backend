@@ -11,9 +11,9 @@ export const LIVE_SYNC_TAG = 'app-sync';
 const SEQ_KEY = 'live_sync_seq_v1';
 const PENDING_KEY = 'live_sync_pending_v1';
 const LAST_PUSH_KEY = 'live_sync_last_push_v1';
-// Apple throttles background pushes it thinks too frequent; one per this window, the topics in between coalesced into the next.
-export const SILENT_PUSH_MIN_INTERVAL_MS = 5 * 60_000;
-export const SILENT_PUSH_DAILY_MAX = 48;
+// Apple asks for no more than two or three background pushes an hour and throttles more: one per this window, the topics in
+// between coalesced into the next, so nothing is dropped and no daily count is needed.
+export const SILENT_PUSH_MIN_INTERVAL_MS = 20 * 60_000;
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): unknown }>;
@@ -96,31 +96,25 @@ export const liveSync = (host: LiveSyncHost) => {
   };
 };
 
-export type SilentPushResult = 'sent' | 'partial' | 'not_configured' | 'no_devices' | 'daily_max' | 'failed';
+export type SilentPushResult = 'sent' | 'partial' | 'not_configured' | 'no_devices' | 'failed';
 export type SilentPushDeps = Readonly<{
   accessToken: string | undefined;
   kv: Kv;
   targets(): Promise<unknown>;
   retire(target: Pick<PushTarget, 'installation_id' | 'device_epoch'>): Promise<unknown>;
   send: typeof fetch;
-  today(): string;
   log(code: string, count: number): void;
 }>;
-const DAILY_KEY = 'live_sync_push_day_v1';
 
 // A silent push through Expo: content-available on iOS (wakes the app's background task), data-only on Android, no title, body
-// or sound. It holds no owner content, so quiet hours do not apply; a daily maximum keeps a loop from draining the phone. A token
+// or sound. It holds no owner content, so quiet hours do not apply; the coalescing interval above paces it. A token
 // Expo says is dead retires its registration, fenced on its epoch.
 export const silentSyncPush = (deps: SilentPushDeps) => async (topics: readonly AppSyncTopicV1[], seq: number): Promise<SilentPushResult> => {
   if (!deps.accessToken) { deps.log('silent_not_configured', 0); return 'not_configured'; }
   const data = appSyncPushDataV1Schema.parse({ waldo_sync: 1, topics: [...topics], seq });
-  const day = deps.today(), spent = deps.kv.get<{ day: string; sent: number }>(DAILY_KEY);
-  const sent = spent?.day === day ? spent.sent : 0;
-  if (sent >= SILENT_PUSH_DAILY_MAX) { deps.log('silent_daily_max', 0); return 'daily_max'; }
   let devices: readonly PushTarget[];
   try { devices = readTargets(await deps.targets()); } catch { deps.log('silent_targets_unavailable', 0); return 'failed'; }
   if (!devices.length) return 'no_devices';
-  deps.kv.put(DAILY_KEY, { day, sent: sent + 1 });
   let tickets: unknown;
   try {
     const response = await withRequestTimeout(signal => deps.send(EXPO_PUSH_URL, { method: 'POST', signal,
@@ -136,7 +130,7 @@ export const silentSyncPush = (deps: SilentPushDeps) => async (topics: readonly 
     const failed = (await Promise.allSettled(gone.map(device => deps.retire(device)))).filter(outcome => outcome.status === 'rejected').length;
     deps.log(failed ? 'silent_retire_failed' : 'silent_retired', failed || gone.length);
   }
-  // A clean send is the common case, up to 48 a day per owner: only a partial send is logged.
+  // A clean send is the common case: only a partial send is logged.
   if (accepted !== devices.length) deps.log('silent_partial', accepted);
   return accepted === devices.length ? 'sent' : accepted ? 'partial' : 'failed';
 };

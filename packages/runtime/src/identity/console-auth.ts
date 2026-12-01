@@ -117,8 +117,6 @@ export type ConsoleAuth = Readonly<{
   announcementLive?(doName: string, id: string, environment: string): Promise<boolean>;
   /** Counts per outcome for one announcement; null unless the caller is an admin and the announcement exists. */
   announcementReport?(doName: string, id: string): Promise<AnnouncementReport | null>;
-  invite(doName: string, email: string, code: string): Promise<boolean>;
-  memberInvite(doName: string, email: string, code: string): Promise<boolean>;
   memberInvites(doName: string): Promise<readonly Readonly<{ email: string | null; created_at: string; expires_at: string | null; used_at: string | null; revoked_at: string | null }>[]>;
   revokeInvite(doName: string, invite: string): Promise<boolean>;
   unlinkTelegram(doName: string): Promise<boolean>;
@@ -470,16 +468,6 @@ export const consoleAuth = (env: OwnerDirectoryEnv, fetcher: typeof fetch = fetc
     announcementReport: async (doName, id) => {
       const report = await rpc('admin_announcement_report', `announcereport.${doName}.${id}`, { p_do_name: doName, p_id: id });
       return report === null ? null : announcementReportSchema.parse(report);
-    },
-    invite: async (doName, email, code) => {
-      const address = email.trim().toLowerCase();
-      const hash = await linkCodeHash(code);
-      return (await rpc('admin_invite', `invite.${doName}.${address}.${hash}`, { p_do_name: doName, p_email: address, p_code_hash: hash })) === true;
-    },
-    memberInvite: async (doName, email, code) => {
-      const address = email.trim().toLowerCase();
-      const hash = await linkCodeHash(code);
-      return (await rpc('issue_member_invite', `memberinvite.${doName}.${address}.${hash}`, { p_do_name: doName, p_email: address, p_code_hash: hash })) === true;
     },
     memberInvites: async (doName) => (await rpc('member_invites', `memberinvites.${doName}`, { p_do_name: doName })) as AdminOverview['invites'],
     revokeInvite: async (doName, invite) => (await rpc('admin_revoke', `revoke.${doName}.${invite}`, { p_do_name: doName, p_invite: invite })) === true,

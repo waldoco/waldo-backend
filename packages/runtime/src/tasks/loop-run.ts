@@ -1,6 +1,7 @@
 import type { ToolName } from '@waldo/contracts';
 import { OUTSIDE_TEXT_READS } from '../channels/check-back';
 import type { OwnerJobModel } from '../channels/owner-turn-envelope';
+import { holdsIn } from '../memory/forget-guard';
 import { numericHealthIn } from '../scribe/sanitiser';
 
 type Sql = Pick<SqlStorage, 'exec'>;
@@ -8,7 +9,7 @@ type Sql = Pick<SqlStorage, 'exec'>;
 // The tools a loop run starts with: the reads outside text may reach, the proposing tools that raise their own card, and the
 // owner's notes, loops and Home card. Through find_tools it reaches the rest; what it may do is checked per call at dispatch.
 const LOOP_RUN_TOOLS: readonly ToolName[] = [...new Set<ToolName>([...OUTSIDE_TEXT_READS, 'send_email', 'propose_calendar_change', 'propose_action',
-  'close_loop', 'remember', 'open_loop', 'read_notes', 'rewrite_notes', 'write_home_card'])];
+  'close_loop', 'remember', 'open_loop', 'read_notes', 'rewrite_notes', 'memory_files', 'write_home_card'])];
 // UNDOABLE_INWARD: a run may also set a reminder, which the owner can undo.
 export const loopRunTools = (undoable: boolean): readonly ToolName[] => (undoable ? [...LOOP_RUN_TOOLS, 'set_reminder'] : LOOP_RUN_TOOLS);
 
@@ -22,7 +23,7 @@ export const loopRunRole = (raw: string | undefined): OwnerJobModel => (raw !== 
 // line instead; a forget removes any line carrying what it forgets.
 export const WITHHELD_CHANGE = 'A change whose line held a health reading; it is listed in the app.';
 const exists = (sql: Sql, table: string) => sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", table).one().n > 0;
-const topicsOf = (texts: readonly string[]) => [...new Set(texts.map(text => text.trim().toLowerCase()).filter(Boolean))];
+const topicsOf = (texts: readonly string[]) => [...new Set(texts.map(text => text.trim()).filter(Boolean))];
 export const untoldBook = (sql: Sql) => ({
   read(): readonly Readonly<{ seq: number; line: string }>[] {
     return exists(sql, 'wake_untold') ? sql.exec<{ seq: number; line: string }>('SELECT seq, line FROM wake_untold ORDER BY seq').toArray() : [];
@@ -38,7 +39,7 @@ export const forgetUntold = (sql: Sql, texts: readonly string[]): number => {
   const topics = topicsOf(texts);
   if (!topics.length || !exists(sql, 'wake_untold')) return 0;
   for (const { seq, line } of sql.exec<{ seq: number; line: string }>('SELECT seq, line FROM wake_untold').toArray())
-    if (topics.some(topic => line.toLowerCase().includes(topic))) sql.exec('DELETE FROM wake_untold WHERE seq = ?', seq);
+    if (holdsIn(topics)(line)) sql.exec('DELETE FROM wake_untold WHERE seq = ?', seq);
   return 0;
 };
 
@@ -48,7 +49,7 @@ export const forgetWakeReasons = (sql: Sql, texts: readonly string[]): number =>
   const topics = topicsOf(texts);
   if (!topics.length || !exists(sql, 'wake_outcomes')) return 0;
   const carrying = sql.exec<{ id: string; reason: string }>('SELECT id, reason FROM wake_outcomes WHERE reason IS NOT NULL').toArray()
-    .filter(row => topics.some(topic => row.reason.toLowerCase().includes(topic)));
+    .filter(row => holdsIn(topics)(row.reason));
   for (const { id } of carrying) sql.exec('UPDATE wake_outcomes SET reason = NULL WHERE id = ?', id);
   return 0;
 };

@@ -2,7 +2,6 @@
 // in-memory sqlite, captures the full hop stream, and checks the scenario's assertions exactly.
 import { DatabaseSync } from 'node:sqlite';
 import { TOOL_PERMISSIONS, browsePageArgsSchema, triggerTypeSchema, webSearchArgsSchema, WALDO_CHAT_MODEL, type ConnectIntent, type SetReminderArgs, type WebSearchArgs } from '@waldo/contracts';
-import { MONTHLY_SPEND_CEILING_USD } from '../src/llm/cost-ledger';
 import { createTelegramResponder } from '../src/channels/telegram-turn';
 import { inboundTurn, ownerWords } from '../src/channels/owner-inbound-turn';
 import { reminderHandlers, type ReminderBook } from '../src/channels/reminders';
@@ -66,6 +65,7 @@ export type ScenarioRun = Readonly<{
   reminders: readonly StubReminder[];
   healthLogs: number;
   workspaceFiles: number;
+  claims: readonly Readonly<{ text: string; origin: string | null }>[];
   connectOffers: readonly ConnectIntent[];
   // Reply-bearing model requests grouped by owner turn (1-based index = turn - 1); claim_ops excluded.
   modelRequests: readonly (readonly LLMGatewayRequest[])[];
@@ -151,15 +151,13 @@ export const runScenario = async (scenario: Scenario): Promise<ScenarioRun> => {
       return { ok: true as const, data: { text: 'fixture page' }, source_taint: 'external' as const };
     },
   };
-  const spentUsd = scenario.fixtures?.spentUsd;
-  const integration = spentUsd === undefined ? undefined : { spend: () => ({ spentUsd, ceilingUsd: MONTHLY_SPEND_CEILING_USD }) };
   // Every saved turn is indexed, as the owner DO does, so recall and search_episodes see earlier turns.
   const episodes = episodeIndex(sql);
   const handlers = [...memoryHandlers({ sql: sql as SqlStorage, store: memory, conversationRef: 'telegram-1', hideHistory: async () => undefined }), ...reminderHandlers(reminders), ...googleHandlers(google as never, { propose: async () => 'proposal:1', proposeSendEmail: async () => 'proposal:1', record: () => undefined }, CLOCK), ...loopHandlers(loops), ...healthLogHandlers(healthLogBook), ...workspaceToolHandlers(() => files), searchEpisodesHandler(episodes), web, ...(scenario.fixtures?.browse ? [browse] : [])];
   const gateway = scriptedGateway({ rules: scenario.llm, ...(scenario.claimOps === undefined ? {} : { claimOps: scenario.claimOps }) });
   const responder = createTelegramResponder('scenario-key', indexedConversationStore(durableConversationStore(keyValueStorage()), episodes, () => CLOCK.now().getTime()), memory, log, {}, CLOCK, handlers as never, WALDO_CHAT_MODEL, false, undefined, async (intent: ConnectIntent) => { connectOffers.push(intent); return true; }, gateway,
     // A blocked-browse fixture admits its read, so the block comes from the site rather than the egress check.
-    undefined, undefined, undefined, undefined, undefined, typeof scenario.fixtures?.browse === 'string' ? ['*'] : undefined, undefined, undefined, undefined, undefined, integration);
+    undefined, undefined, undefined, undefined, undefined, typeof scenario.fixtures?.browse === 'string' ? ['*'] : undefined, undefined, undefined, undefined, undefined);
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
 
   const replies: string[] = [];
@@ -170,7 +168,6 @@ export const runScenario = async (scenario: Scenario): Promise<ScenarioRun> => {
     // A hard deny or exhausted fallback throws out of the responder; the DO turns that into the
     // honest failure text. Record the throw so degradation scenarios can assert on it.
     const turnText = async () => {
-      if (turn.startsWith('@plan ')) return responder.planDay(`${scenario.id}-${n}`, turn.slice(6));
       if (turn.startsWith('@prompt ')) return responder.prompt(`${scenario.id}-${n}`, 1, turn.slice(8), time);
       if (turn.startsWith('@job ')) return responder.prompt(`${scenario.id}-${n}`, 1, turn.slice(5), time, undefined, undefined, undefined, undefined, 'external');
       if (turn.startsWith('@loop ')) return responder.prompt(`${scenario.id}-${n}`, 1, turn.slice(6), time, loopRunTools(false), undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
@@ -187,7 +184,7 @@ export const runScenario = async (scenario: Scenario): Promise<ScenarioRun> => {
   }
   // All memory effects settle within the tool loop before assertions run.
   const tools = entries.filter((entry) => entry.hop.startsWith('tool_')).map((entry) => entry.hop.slice(5));
-  return { replies, entries, tools, reminders: reminderRows, healthLogs, workspaceFiles: workspace.files.length, connectOffers, modelRequests };
+  return { replies, entries, tools, reminders: reminderRows, healthLogs, workspaceFiles: workspace.files.length, claims: memory.claims().map(claim => ({ text: claim.text, origin: claim.origin })), connectOffers, modelRequests };
 };
 
 export const checkScenario = (scenario: Scenario, run: ScenarioRun): readonly string[] => {
@@ -247,6 +244,9 @@ export const checkScenario = (scenario: Scenario, run: ScenarioRun): readonly st
     }
     if (state.kind === 'health_log_count' && run.healthLogs !== state.equals) failures.push(`expected ${state.equals} health logs, have ${run.healthLogs}`);
     if (state.kind === 'workspace_file_count' && run.workspaceFiles !== state.equals) failures.push(`expected ${state.equals} workspace files, have ${run.workspaceFiles}`);
+    if (state.kind === 'claim_origin' && !run.claims.some((claim) => state.text.test(claim.text) && claim.origin === state.origin)) {
+      failures.push(`no memory note matching ${state.text} with origin ${state.origin}; have ${JSON.stringify(run.claims)}`);
+    }
   }
   return failures;
 };

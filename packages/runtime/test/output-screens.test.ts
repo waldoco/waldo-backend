@@ -19,14 +19,14 @@ const get = (path: string) => new Request(`https://owner${path}`);
 const post = (path: string, body: unknown) => new Request(`https://owner${path}`, { method: 'POST', body: JSON.stringify(body) });
 
 const setup = (state: DurableObjectState, overrides: { jobs?: JobRow[]; cancel?: (id: string) => boolean; claims?: Claim[]; schedulePush?: (at: number) => Promise<void> } = {}) => {
-  const wakeLoop = vi.fn(), cancel = vi.fn(overrides.cancel ?? (() => true));
-  const out = ownerOutput({ ctx: state, now: () => T, wakeLoop, schedulePush: overrides.schedulePush ?? (async () => undefined), announce: async () => undefined,
-    push: { accessToken: undefined, send: fetch, today: () => '2026-11-29', targets: async () => [], retire: async () => undefined, log: () => undefined },
+  const wakeLoop = vi.fn(), cancel = vi.fn(overrides.cancel ?? (() => true)), log = vi.fn();
+  const out = ownerOutput({ ctx: state, now: () => T, wakeLoop, log, schedulePush: overrides.schedulePush ?? (async () => undefined), announce: async () => undefined,
+    push: { accessToken: undefined, send: fetch, targets: async () => [], retire: async () => undefined, log: () => undefined },
     screens: { jobs: () => ({ open: () => overrides.jobs ?? [], cancel }), claims: () => overrides.claims ?? [], skills: () => ownerSkills(state.storage.sql, () => T),
       form: () => ({ timezone: 'UTC', busy: async () => null, readSeries: async () => ({ access: 'granted', read_at: '2026-11-29T09:00:00Z', sources: [] }) }),
       healthHistory: async () => null,
       onboarding: () => [{ source: 'mail', state: 'reading', events: 3, items: 120 }, { source: 'setup', state: 'done', events: 1, items: 1 }, { source: 'lookup', state: 'skipped', events: 0, items: 0 }] } });
-  return { out, wakeLoop, cancel };
+  return { out, wakeLoop, cancel, log };
 };
 const inDo = (name: string, work: (state: DurableObjectState) => Promise<void>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_i, state) => work(state));
@@ -84,13 +84,16 @@ describe('screen routes', () => {
 describe('reaction facts and the scheduled push', () => {
   it('a reaction fact appended to the inbox becomes feedback on the message it names, once', async () => {
     await inDo('screens-reaction-fact', async state => {
-      const { out } = setup(state);
+      const { out, log } = setup(state);
       toldToday(state.storage.sql).recordWaldo({ id: 'outbox:1', at: T, surface: 'whatsapp', kind: 'said', text: 'Brief', providerIds: ['wamid.1'] });
       const inbox = out.observed(inboxStore(state.storage.sql, () => T));
       const fact = { dedupe_key: inboxDedupeKey.reaction('whatsapp', 'r1'), occurred_at: T + 1, body: { kind: 'reaction' as const, surface: 'whatsapp' as const, target_id: 'wamid.1', emoji: '👍' } };
       inbox.append(fact); inbox.append(fact);
       const rows = toldToday(state.storage.sql).since(T).filter(r => r.kind === 'reaction');
       expect(rows.map(r => [r.text, r.refersTo])).toEqual([['👍', 'outbox:1']]);
+      // Each append is an ingress span on the turn log, the redelivery marked a duplicate; the emoji is not in it.
+      expect(log.mock.calls.map(([entry]) => [entry.hop, entry.fact_kind, entry.duplicate])).toEqual([['ingress', 'reaction', false], ['ingress', 'reaction', true]]);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('👍');
     });
   });
   it('a coalesced push puts one schedule row at its due time', async () => {
@@ -98,7 +101,8 @@ describe('reaction facts and the scheduled push', () => {
       const schedulePush = vi.fn(async () => undefined), { out } = setup(state, { schedulePush });
       expect(await out.requestSync(['chat'])).toBe('none');
       expect(await out.requestSync(['form'])).toBe('coalesced');
-      expect(schedulePush).toHaveBeenCalledWith(T + 5 * 60_000);
+      const { SILENT_PUSH_MIN_INTERVAL_MS } = await import('../src/output/live-sync');
+      expect(schedulePush).toHaveBeenCalledWith(T + SILENT_PUSH_MIN_INTERVAL_MS);
     });
   });
 });

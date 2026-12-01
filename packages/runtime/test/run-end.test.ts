@@ -7,7 +7,6 @@ import { CHILD_READ_TOOLS } from '../src/conversation/subagent';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { reminderCheckBackText, loopCheckBackText } from '../src/channels/check-back';
-import { dayCardPrompt, DAY_CARDS } from '../src/prompt/day-cards';
 import { resultApplyText } from '../src/tasks/lane';
 import { retryTurnText } from '../src/tasks/retry-turn';
 import { createOwnerResponder } from '../src/channels/owner-turn';
@@ -51,22 +50,27 @@ describe('a run the model ends with end_run', () => {
     const result = await run([[{ name: 'get_context', arguments: '{}' }], [end({ outcome: 'nothing_to_send', reason: 'meeting already moved' })]]);
     expect(sendsNothing(result.reply)).toBe(true);
     expect(result.rounds).toBe(2);
-    expect(result.ends).toEqual([{ reason: 'nothing_to_send', why: 'meeting already moved' }]);
+    expect(result.ends).toEqual([{ reason: 'nothing_to_send', why: 'meeting already moved', chosen: { outcome: 'nothing_to_send', reason: 'meeting already moved' } }]);
   });
 
   it('sends the chosen words for send and ask_owner, and records which', async () => {
     const sent = await run([[end({ outcome: 'send', reason: 'moved', message: 'Your 3pm moved to 4.' })]]);
     expect(sent.reply).toBe('Your 3pm moved to 4.');
-    expect(sent.ends).toEqual([{ reason: 'send', why: 'moved' }]);
+    expect(sent.ends).toEqual([{ reason: 'send', why: 'moved', chosen: { outcome: 'send', reason: 'moved', message: 'Your 3pm moved to 4.' } }]);
     const asked = await run([[end({ outcome: 'ask_owner', reason: 'two slots fit', message: 'Gym at 6 or 7?' })]]);
     expect(asked.reply).toBe('Gym at 6 or 7?');
-    expect(asked.ends).toEqual([{ reason: 'ask_owner', why: 'two slots fit' }]);
+    expect(asked.ends).toEqual([{ reason: 'ask_owner', why: 'two slots fit', chosen: { outcome: 'ask_owner', reason: 'two slots fit', message: 'Gym at 6 or 7?' } }]);
+  });
+
+  it('a flagged message ends with the chat\'s flag line, for the reply\'s safety pass to turn into the country line', async () => {
+    const flagged = await run([[end({ outcome: 'send', reason: 'they are in danger', message: 'I am here with you.', safety: 'self_harm' })]]);
+    expect(flagged.reply).toBe('I am here with you.\n{"safety":"self_harm"}');
   });
 
   it('records a follow-up as an end that sends nothing now', async () => {
     const result = await run([[end({ outcome: 'follow_up', reason: 'reply not in; reminder at 5pm' })]]);
     expect(sendsNothing(result.reply)).toBe(true);
-    expect(result.ends).toEqual([{ reason: 'follow_up', why: 'reply not in; reminder at 5pm' }]);
+    expect(result.ends).toEqual([{ reason: 'follow_up', why: 'reply not in; reminder at 5pm', chosen: { outcome: 'follow_up', reason: 'reply not in; reminder at 5pm' } }]);
   });
 
   it('does not end on a malformed end: the model hears the schema error and the run goes on', async () => {
@@ -104,17 +108,14 @@ const taskRow = {
 describe('prompts for runs Waldo starts', () => {
   it('ask for end_run and never for an exact word', () => {
     const now = Date.parse('2026-11-23T09:00:00Z');
-    const cardContext = { calendar: '', ledger: '', today: '', updates: '' };
     const texts = [
       reminderCheckBackText('call the bank'),
       loopCheckBackText([{ id: 'l1', title: 'reply to Sam', due: null } as never], now, 'UTC'),
-      ...[false, true].map((dayShape) => dayCardPrompt(DAY_CARDS.find((card) => card.id === 'card:midday')!, '2026-11-23T14:00', cardContext, false, dayShape)),
       retryTurnText({ message_ref: 'm', text: 'hi', conversation_ref: 'c', said_at: now, promised_by: now } as never, 'UTC'),
       resultApplyText(taskRow),
       resultApplyText(taskRow, 'Waldo: the summary is ready.'),
     ].filter((text): text is string => typeof text === 'string');
-    expect(texts.length).toBeGreaterThan(5);
-    for (const card of DAY_CARDS) expect(dayCardPrompt(card, '2026-11-23T09:00', cardContext)).not.toMatch(/exactly SKIP/);
+    expect(texts).toHaveLength(5);
     for (const text of texts) {
       expect(text).not.toMatch(/exactly SKIP/);
       expect(text).toContain('end_run');

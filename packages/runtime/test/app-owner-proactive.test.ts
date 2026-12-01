@@ -2,29 +2,32 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
-import { dayPlanBook } from '../src/channels/day-cards';
 import { NIGHTLY_ID } from '../src/channels/episodes';
 import { traceBook } from '../src/channels/harness';
-import { localIso, localToEpoch } from '../src/channels/reminders';
+import { localIso } from '../src/channels/reminders';
 import { DAY_CARDS } from '../src/prompt/day-cards';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
+import { loopJobs } from '../src/tasks/loop-jobs';
 import { readOwnerDemand } from '../src/health/calendar-demand-route';
 import { shiftDay } from '../src/health/scores/time';
 import { ensureSchema } from '../src/tracer/schema';
 import { TASK_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot';
 import { jobBook } from '../src/tasks/jobs';
 import { MAIL_ONLY_GOOGLE } from './helpers/google-grant';
+import { sends } from './helpers/run-end';
 
 const CARD_TEXT = 'Your morning is clear until noon.';
-const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[] }));
+const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[], reply: '', end: null as null | string }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     model.calls += 1;
     model.requests.push(JSON.stringify(request.request));
-    return { ok: true as const, data: { model: request.request.model, text: CARD_TEXT, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    // A loop run ends with the scripted end_run call.
+    const ends = model.end !== null && JSON.stringify(request.request).includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
+    return { ok: true as const, data: { model: request.request.model, text: ends ? '' : model.reply || CARD_TEXT, ...(ends ? { tool_calls: [{ call_id: 'end', name: 'end_run', arguments: model.end! }] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -37,7 +40,7 @@ const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', S
 const wire = { saved: [] as string[], telegramSent: 0, other: [] as string[], healthLogs: [] as unknown[] };
 
 beforeEach(() => {
-  model.calls = 0; model.requests = []; wire.saved = []; wire.telegramSent = 0; wire.other = []; wire.healthLogs = [];
+  model.calls = 0; model.requests = []; model.reply = ''; model.end = null; wire.saved = []; wire.telegramSent = 0; wire.other = []; wire.healthLogs = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1];
@@ -47,6 +50,7 @@ beforeEach(() => {
     if (fn === 'set_owner_settings') { wire.saved.push(asked.p_timezone!); return Response.json(true); }
     if (fn === 'health_log_recent') return Response.json(wire.healthLogs);
     if (fn === 'health_context_read' || fn === 'assert_channel_presence') return Response.json(fn === 'assert_channel_presence' ? true : null);
+    if (fn === 'health_night_read') return Response.json({ night: null });
     if (url.startsWith('https://api.telegram.org/')) { wire.telegramSent += 1; return Response.json({ ok: true, result: { message_id: 1, chat: { id: 7 } } }); }
     wire.other.push(url);
     return new Response('unexpected', { status: 500 });
@@ -56,7 +60,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 type Runtime = Readonly<{ ready: Promise<unknown>; timezone: string; view(session: { token: string; csrf: string; expires: number }, notice: null): Promise<{ timezoneConfirmed: boolean }>; act(action: { action: string; id?: string; value?: string }): Promise<boolean | string> }>;
 type Owner = Readonly<{ setup(channel: string): Runtime; fetch(request: Request): Promise<Response>; alarm(): Promise<void> }>;
-type Stored = Readonly<{ zone?: string; confirmed?: boolean; pins?: Record<string, string>; capture?: boolean }>;
+type Stored = Readonly<{ zone?: string; confirmed?: boolean; capture?: boolean; oneLoop?: boolean }>;
 
 const withAppOwner = async <T>(name: string, stored: Stored, run: (owner: Owner, state: DurableObjectState) => Promise<T>): Promise<T> => {
   const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
@@ -69,8 +73,7 @@ const withAppOwner = async <T>(name: string, stored: Stored, run: (owner: Owner,
     if (stored.zone) state.storage.kv.put('timezone', stored.zone);
     if (stored.confirmed) state.storage.kv.put('timezone_confirmed', true);
     await state.storage.put('google:accounts', MAIL_ONLY_GOOGLE);
-    for (const [card, time] of Object.entries(stored.pins ?? {})) dayPlanBook(state.storage.sql).pin(card as never, time);
-    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: FALLBACK, WALDO_OWNER_TELEGRAM_ID: undefined, ...(stored.capture ? { LANGFUSE_CAPTURE_TEXT: 'true', WALDO_ENVIRONMENT: 'staging' } : {}) }) as unknown as Owner;
+    const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: FALLBACK, WALDO_OWNER_TELEGRAM_ID: undefined, ...(stored.capture ? { LANGFUSE_CAPTURE_TEXT: 'true', WALDO_ENVIRONMENT: 'staging' } : {}), ...(stored.oneLoop ? { ONE_LOOP: '1' } : {}) }) as unknown as Owner;
     try { return await run(owner, state); } finally { await state.storage.deleteAlarm(); poolAlarm.mockRestore(); }
   });
 };
@@ -82,11 +85,8 @@ const schedule = (state: DurableObjectState) => Object.fromEntries(state.storage
 const OLD_BRIEF_SWEEP_ID = 'event-brief-sweep';
 const OWN_JOBS = [NIGHTLY_ID, OLD_BRIEF_SWEEP_ID, ...DAY_CARDS.map(card => card.id)];
 const ownJobs = (state: DurableObjectState) => Object.keys(schedule(state)).filter(id => OWN_JOBS.includes(id)).sort();
-// Today's cards in `zone` that are still ahead, at their pinned or default local time.
-const cardsAhead = (zone: string, pins: Record<string, string> = {}) => {
-  const now = Date.now(), day = localIso(now, zone).slice(0, 10);
-  return Object.fromEntries(DAY_CARDS.map(card => [card.id, localToEpoch(`${day}T${pins[card.id] ?? card.defaultTime}`, zone)]).filter(([, at]) => (at as number) > now + 5_000));
-};
+// The retired day cards' rows: nothing arms them now.
+const cardRows = (state: DurableObjectState) => DAY_CARDS.map(card => card.id).filter(id => id in schedule(state));
 const appChat = async (owner: Owner, name: string) => {
   const response = await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main', { headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64) } }));
   expect(response.status).toBe(200);
@@ -104,13 +104,13 @@ describe('proactive work for an owner who only uses the app', () => {
     expect(model.calls).toBe(0);
   });
 
-  it('arms nightly and today\'s day cards in a confirmed zone on first app use, and no event-brief sweep', async () => {
+  it('arms nightly in a confirmed zone on first app use, and no event-brief sweep or day card', async () => {
     await withAppOwner('proactive-confirmed-boot', { zone: 'Europe/London', confirmed: true }, async (owner, state) => {
       await owner.setup('app').ready;
       const rows = schedule(state);
       expect(JSON.parse(rows[NIGHTLY_ID]!.recurrence!)).toMatchObject({ type: 'daily_local', timezone: 'Europe/London' });
       expect(rows[OLD_BRIEF_SWEEP_ID]).toBeUndefined();
-      for (const [card, at] of Object.entries(cardsAhead('Europe/London'))) expect(rows[card]?.due_at).toBe(at);
+      expect(cardRows(state)).toEqual([]);
     });
     expect(model.calls).toBe(0);
   });
@@ -126,37 +126,9 @@ describe('proactive work for an owner who only uses the app', () => {
       const rows = schedule(state);
       expect(JSON.parse(rows[NIGHTLY_ID]!.recurrence!)).toMatchObject({ timezone: 'Asia/Kolkata' });
       expect(rows[OLD_BRIEF_SWEEP_ID]).toBeUndefined();
-      for (const [card, at] of Object.entries(cardsAhead('Asia/Kolkata'))) expect(rows[card]?.due_at).toBe(at);
+      expect(cardRows(state)).toEqual([]);
       expect(owner.setup('app').timezone).toBe('Asia/Kolkata');
     });
-  });
-
-  // The test clock is pinned: whether two zones share a date depends on the instant.
-  it.each([
-    ['on the same date in both zones', '2026-10-11T12:00:00Z', 'Europe/London', 'America/New_York', false],
-    ['to a zone still on the previous date', '2026-10-11T23:30:00Z', 'Europe/London', 'America/New_York', false],
-    ['to a zone already on the next date', '2026-10-11T23:30:00Z', 'America/New_York', 'Europe/London', false],
-    ['after a card already went out today in the new zone', '2026-10-11T12:00:00Z', 'Europe/London', 'America/New_York', true],
-  ] as const)('a zone change %s re-plans every day card for today in the new zone, keeps pins and planned times, and leaves no entry from the old zone', async (_case, instant, from, to, closeSent) => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.parse(instant));
-    try {
-      const pins = { 'card:close': '23:45' }, planned = { 'card:midday': '23:30' };
-      await withAppOwner(`proactive-zone-change-${from}-${to}-${closeSent}-${instant}`, { zone: from, confirmed: true, pins }, async (owner, state) => {
-        await owner.setup('app').ready;
-        const book = dayPlanBook(state.storage.sql), today = localIso(Date.now(), to).slice(0, 10);
-        // A time already planned for the new zone's today, as nightly planning or the owner sets it.
-        book.save(today, { card: 'card:midday', time: planned['card:midday'], reason: 'planned' });
-        if (closeSent) book.sent(today, 'card:close');
-        expect(await owner.setup('app').act({ action: 'timezone.set', value: to })).toBe(true);
-        const rows = schedule(state), ahead = cardsAhead(to, { ...pins, ...planned });
-        if (closeSent) delete ahead['card:close'];
-        expect(Object.keys(ahead).length).toBeGreaterThan(0);
-        for (const [card, at] of Object.entries(ahead)) expect(rows[card]?.due_at).toBe(at);
-        for (const card of DAY_CARDS.map(c => c.id).filter(id => !(id in ahead))) expect(rows[card]).toBeUndefined();
-        expect(owner.setup('app').timezone).toBe(to);
-      });
-    } finally { vi.useRealTimers(); }
   });
 
   it('saving quiet hours never writes the time-zone fallback to the directory', async () => {
@@ -169,20 +141,6 @@ describe('proactive work for an owner who only uses the app', () => {
     expect(wire.saved).toEqual(['UTC', 'Europe/London']);
   });
 
-  it.each([false, true])('while no zone is confirmed, a due day card delivers nothing (text capture %s)', async capture => {
-    await withAppOwner(`proactive-held-fire-${capture}`, { capture }, async (owner, state) => {
-      const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-      await scheduler.schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: null });
-      await owner.alarm(); await owner.alarm();
-      expect(model.calls).toBe(0);
-      expect(await appChat(owner, `proactive-held-fire-${capture}`)).toEqual([]);
-      // Each hold leaves one fixed code naming the kind and the reason, never an id or text.
-      expect(state.storage.sql.exec<{ hop: string; note: string; ok: number }>("SELECT DISTINCT hop, note, ok FROM trace_log WHERE hop = 'scheduled_hold' ORDER BY note").toArray())
-        .toEqual([{ hop: 'scheduled_hold', note: 'daily_brief_timezone_unconfirmed', ok: 1 }]);
-    });
-    expect(wire.telegramSent).toBe(0);
-  });
-
   it.each([false, true])('while no zone is confirmed, an event-brief sweep row an older release left on the app is deleted the first time the alarm meets it, with no hold (text capture %s)', async capture => {
     await withAppOwner(`proactive-brief-drop-${capture}`, { zone: 'UTC', capture }, async (owner, state) => {
       const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
@@ -191,45 +149,6 @@ describe('proactive work for an owner who only uses the app', () => {
       expect(model.calls).toBe(0);
       expect(schedule(state)[OLD_BRIEF_SWEEP_ID]).toBeUndefined();
       expect(state.storage.sql.exec<{ hop: string; note: string }>("SELECT hop, note FROM trace_log WHERE hop IN ('scheduled_drop', 'scheduled_hold')").toArray()).toEqual([]);
-    });
-    expect(wire.telegramSent).toBe(0);
-  });
-
-  it('a day card is a machine turn: it is never offered raise_approval', async () => {
-    await withAppOwner('proactive-no-raise', { zone: 'UTC', confirmed: true }, async (owner, state) => {
-      dayPlanBook(state.storage.sql).save(localIso(Date.now(), 'UTC').slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
-      const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-      await scheduler.schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: null });
-      model.requests = [];
-      await owner.alarm();
-      const offered = model.requests.map(request => (JSON.parse(request) as { tools?: { name?: string }[] }).tools?.map(tool => tool.name) ?? []);
-      expect(offered.some(names => names.length > 0)).toBe(true);
-      expect(offered.flat()).not.toContain('raise_approval');
-    });
-  });
-
-  // A day card reads the owner's calendar and mail, text other people wrote, so the turn is tainted from its first round:
-  // a standing change or an action it wants goes to the owner's card, which propose_action, offered only then, raises.
-  it('a day card runs as a turn that has read outside text', async () => {
-    await withAppOwner('proactive-tainted', { zone: 'UTC', confirmed: true }, async (owner, state) => {
-      dayPlanBook(state.storage.sql).save(localIso(Date.now(), 'UTC').slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await new Scheduler(state.storage.sql, state.storage, productionDeps())
-        .schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: null });
-      model.requests = [];
-      await owner.alarm();
-      const first = model.requests.map(request => (JSON.parse(request) as { tools?: { name?: string }[] }).tools?.map(tool => tool.name) ?? []).find(names => names.length > 0);
-      expect(first).toContain('propose_action');
-    });
-  });
-
-  it('with a confirmed zone, a due day card reaches the app chat and nothing goes to Telegram', async () => {
-    await withAppOwner('proactive-confirmed-fire', { zone: 'UTC', confirmed: true }, async (owner, state) => {
-      // Today's plan already exists, as it does once nightly or the first arming has planned the day.
-      dayPlanBook(state.storage.sql).save(localIso(Date.now(), 'UTC').slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await new Scheduler(state.storage.sql, state.storage, productionDeps())
-        .schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: null });
-      await owner.alarm();
-      expect(await appChat(owner, 'proactive-confirmed-fire')).toContainEqual({ role: 'assistant', text: CARD_TEXT });
     });
     expect(wire.telegramSent).toBe(0);
   });
@@ -261,22 +180,41 @@ describe('proactive work for an owner who only uses the app', () => {
     return [...kv, ...tables.flatMap(table => state.storage.sql.exec(`SELECT * FROM "${table}"`).toArray().map(row => JSON.stringify(row)))].join('\n');
   };
 
-  it('a day card is written with the owner\'s health logs, but no stored copy of its prompt carries their numbers', async () => {
+  // A run Waldo starts is a machine turn: it raises an action through propose_action, never the owner's own raise_approval.
+  it('a loop run is a machine turn: it is never offered raise_approval', async () => {
+    await withAppOwner('proactive-no-raise', { zone: 'UTC', confirmed: true, oneLoop: true }, async (owner, state) => {
+      await owner.setup('app').ready;
+      await loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now)
+        .arm({ id: 'follow_up:raise:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check in on the owner\'s day.', set_by: 'model' });
+      model.requests = [];
+      await owner.alarm();
+      const offered = model.requests.map(request => (JSON.parse(request) as { tools?: { name?: string }[] }).tools?.map(tool => tool.name) ?? []);
+      expect(offered.some(names => names.length > 0)).toBe(true);
+      expect(offered.flat()).not.toContain('raise_approval');
+    });
+  });
+
+  it('a loop run is written with the owner\'s health logs, but no stored copy of its prompt carries their numbers', async () => {
     const name = 'proactive-health-strip';
     const at = new Date(Date.now() - 3_600_000).toISOString();
     wire.healthLogs = [
       { id: 1, kind: 'meal', logged_at: at, payload: { description: 'oat bowl', calories_estimate: 640 } },
       { id: 2, kind: 'workout', logged_at: at, payload: { type: 'run', duration_minutes: 37 } },
     ];
-    await withAppOwner(name, { zone: 'UTC', confirmed: true }, async (owner, state) => {
-      dayPlanBook(state.storage.sql).save(localIso(Date.now(), 'UTC').slice(0, 10), { card: 'card:brief', time: '00:00', reason: 'planned' });
-      await new Scheduler(state.storage.sql, state.storage, productionDeps())
-        .schedule({ id: 'card:brief', kind: 'brief', payloadRefs: { id: 'card:brief' }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: null });
+    await withAppOwner(name, { zone: 'UTC', confirmed: true, oneLoop: true }, async (owner, state) => {
+      await owner.setup('app').ready;
+      await loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now)
+        .arm({ id: 'follow_up:health:0', kind: 'follow_up', due_at: Date.now() - 1_000, note: 'Check in on the owner\'s day.', set_by: 'model' });
+      model.requests = [];
+      model.end = JSON.stringify(sends(CARD_TEXT));
       await owner.alarm();
+      // The spoken run is queued for delivery a moment later; the next passes deliver it through the app route.
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await owner.alarm(); await owner.alarm();
       expect(await appChat(owner, name)).toContainEqual({ role: 'assistant', text: CARD_TEXT });
-      const reply = model.requests.find(request => request.includes('oat bowl'));
-      expect(reply).toContain('~640 kcal, estimate');
-      expect(reply).toContain('run, 37 min');
+      const run = model.requests.find(request => request.includes('oat bowl'));
+      expect(run).toContain('~640 kcal, estimate');
+      expect(run).toContain('run, 37 min');
       const stored = storedText(state);
       expect(stored).toContain(CARD_TEXT);
       expect(stored).not.toContain('640 kcal');

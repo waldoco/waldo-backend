@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { factAge, liveSync, SILENT_PUSH_DAILY_MAX, SILENT_PUSH_MIN_INTERVAL_MS, silentSyncPush, type LiveSyncHost, type SilentPushResult } from '../src/output/live-sync';
+import { factAge, liveSync, SILENT_PUSH_MIN_INTERVAL_MS, silentSyncPush, type LiveSyncHost, type SilentPushResult } from '../src/output/live-sync';
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
 const memoryKv = () => { const data = new Map<string, unknown>(); return { get: <V,>(k: string) => data.get(k) as V | undefined, put: (k: string, v: unknown) => { data.set(k, v); }, delete: (k: string) => data.delete(k) }; };
@@ -62,7 +62,7 @@ describe('live sync', () => {
     client.accept();
     const message = JSON.parse(await hello);
     expect(message.type).toBe('hello');
-    expect(message.handshake.contracts.find((c: { contract: string }) => c.contract === 'health')).toMatchObject({ state: 'behind', app: 5, server: 15 });
+    expect(message.handshake.contracts.find((c: { contract: string }) => c.contract === 'health')).toMatchObject({ state: 'behind', app: 5, server: 16 });
   });
   it('fact age counts from when the source observed it, else from the sync', () => {
     expect(factAge(T - 60_000, T - 1_000, T)).toEqual({ observed_at: T - 60_000, synced_at: T - 1_000, age_ms: 60_000 });
@@ -74,7 +74,7 @@ describe('silent push through Expo', () => {
   const device = (n: number) => ({ installation_id: `0000000${n}-0000-4000-8000-000000000000`, device_epoch: 1, token: `ExponentPushToken[${n}]` });
   const deps = (tickets: unknown[], devices = [device(1), device(2)]) => {
     const send = vi.fn(async (..._args: Parameters<typeof fetch>) => new Response(JSON.stringify({ data: tickets })));
-    return { accessToken: 'synthetic', kv: memoryKv(), targets: async () => devices, retire: vi.fn(async () => undefined), send: send as unknown as typeof fetch, sendMock: send, today: () => '2026-11-29', log: vi.fn() };
+    return { accessToken: 'synthetic', kv: memoryKv(), targets: async () => devices, retire: vi.fn(async () => undefined), send: send as unknown as typeof fetch, sendMock: send, log: vi.fn() };
   };
   it('sends content-available data with no text, and retires a dead token', async () => {
     const d = deps([{ status: 'ok', id: 'a' }, { status: 'error', details: { error: 'DeviceNotRegistered' } }]);
@@ -84,10 +84,12 @@ describe('silent push through Expo', () => {
     expect(body[0]).not.toHaveProperty('body');
     expect(d.retire).toHaveBeenCalledWith(device(2));
   });
-  it('stops at the daily maximum, and without a token or devices sends nothing', async () => {
+  it('keeps no daily maximum (the coalescing interval paces it), and without a token or devices sends nothing', async () => {
     const d = deps([{ status: 'ok' }, { status: 'ok' }]);
-    d.kv.put('live_sync_push_day_v1', { day: '2026-11-29', sent: SILENT_PUSH_DAILY_MAX });
-    expect(await silentSyncPush(d)(['chat'], 1)).toBe('daily_max');
+    d.kv.put('live_sync_push_day_v1', { day: '2026-11-29', sent: 48 });
+    expect(await silentSyncPush(d)(['chat'], 1)).toBe('sent');
+    // Apple asks for no more than two or three background pushes an hour.
+    expect(SILENT_PUSH_MIN_INTERVAL_MS).toBeGreaterThanOrEqual(20 * 60_000);
     expect(await silentSyncPush({ ...deps([]), accessToken: undefined })(['chat'], 1)).toBe('not_configured');
     expect(await silentSyncPush(deps([], []))(['chat'], 1)).toBe('no_devices');
   });

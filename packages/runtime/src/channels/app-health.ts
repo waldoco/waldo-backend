@@ -2,7 +2,7 @@ import { fromRowZone } from '@waldo/contracts';
 import { sleepJustEnded, workoutJustEnded } from '../health/wake-notice';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import {
-  checkHealthChangeV1, HEALTH_BASELINE_REVISION_V1, HEALTH_INGEST_MAX_REQUEST_BYTES_V1, HEALTH_PER_SAMPLE_REVISION_V1, healthConsentListAtRevisionV1, isHealthProviderSourceV1,
+  checkHealthChangeV1, HEALTH_BASELINE_REVISION_V1, HEALTH_INGEST_MAX_REQUEST_BYTES_V1, HEALTH_PER_SAMPLE_REVISION_V1, healthConsentListAtRevisionV1, isHealthProviderSourceV1, isHealthUploadSourceV1,
   healthApiErrorV1Schema, healthConsentChangeV1Schema, healthConsentGrantV1Schema, healthConsentListV1Schema, healthConsentWithdrawV1Schema,
   healthIngestEnvelopeV1Schema, healthIngestReceiptV1Schema, healthIngestV1Schema, healthScoresQueryV1Schema, healthScoresResponseV1Schema,
   healthBaselineV1Schema, healthScoresUnavailableV1Schema, healthScoresV1Schema, healthSleepDebtV1Schema, HEALTH_SLEEP_DEBT_REVISION_V1, HEALTH_SCORES_HISTORY_REVISION_V1,
@@ -15,6 +15,7 @@ import type { InboxFactInput } from '@waldo/contracts';
 import { rowFreshness } from './health-context';
 import { md5Hex } from './md5';
 import { produceHealthScores, type ProducerDeps } from '../health/producer';
+import { feelBook } from '../health/feel';
 
 // The app's health routes. The Worker validates request shape against the app contract and signs a call that binds the
 // operation, the owner and the digest of the exact payload it sends; the database owns consent, epochs, idempotency,
@@ -30,6 +31,9 @@ export type AppHealthInput = Readonly<{
   // The owner object's copy of health model use (ingress/health-consent.ts), fed from this plane's consents, the only record
   // of them. Off is written before a model-use withdrawal reaches the database and must land; on is copied after, best effort.
   healthModelUse?: (on: boolean) => Promise<void>;
+  // A health source's storage consent was withdrawn: the owner object drops what it keeps under health consent (the phones'
+  // sleep plans). Best effort after the plane has withdrawn; a failure is logged as a code.
+  healthStorageWithdrawn?: () => Promise<void>;
   // A provider whose storage consent was withdrawn is disconnected (its tokens revoked) by the owner object; its sync already
   // stops on the missing consent. Best effort after the database answers: the owner can disconnect again from the app.
   providerConsentWithdrawn?: (source: string) => Promise<void>;
@@ -284,6 +288,7 @@ const recompute = ({ rpc, doName, defer, notifySamples, compute, readDemand, not
     writeContext: payload => invokeHealth(rpc, doName, 'context_write', payload),
     readScores: day => invokeHealth(rpc, doName, 'scores_read', JSON.stringify({ day })),
     readHistory: days => invokeHealth(rpc, doName, 'scores_history', JSON.stringify({ days })),
+    readFeel: day => feelBook((operation, payload) => invokeHealth(rpc, doName, operation, payload)).read(day),
     compute,
     ...(trainingLoad ? { trainingLoad } : {}),
     ...(scoreParts ? { scoreParts } : {}),
@@ -349,7 +354,7 @@ const history = async (input: AppHealthInput, route: string): Promise<Response> 
   if (route !== '/history/chunk') return refuse('unavailable', 404);
   const body = await readJson(request, healthHistoryChunkV1Schema, readBody);
   if ('response' in body) return logRefusal(input, body.response);
-  if (!knownZone(body.data.timezone) || isHealthProviderSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
+  if (!knownZone(body.data.timezone) || !isHealthUploadSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
   const { kind, cursor, last: _last, ...rest } = body.data;
   const payload = JSON.stringify({ ...rest, history: { kind, cursor }, ...perSamplePayload({ samples: rest.samples, deletions: [] }) });
   if (new TextEncoder().encode(payload).byteLength > HEALTH_INGEST_MAX_REQUEST_BYTES_V1) return logRefusal(input, refuse('invalid_request', 413));
@@ -418,7 +423,10 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     const result = await invokeHealth(rpc, doName, operation, JSON.stringify(body.data));
     // Model use is owner-wide while consent is per source: the copy follows the whole list after any model-use change.
     const changed = healthConsentChangeV1Schema.safeParse(result);
-    if (modelUse && changed.success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    const storageWithdrawn = operation === 'consent_withdraw' && changed.success && changed.data.consent.purpose === 'storage_compute';
+    // A storage withdrawal may take model use with it in the plane, so the copy re-reads the list after either.
+    if ((modelUse || storageWithdrawn) && changed.success) await copyModelUse(input, await invokeHealth(rpc, doName, 'consent_list', '{}'));
+    if (storageWithdrawn && input.healthStorageWithdrawn) await input.healthStorageWithdrawn().catch(() => { console.error(JSON.stringify({ event: 'health_storage_withdrawn_copy_failed' })); });
     if (operation === 'consent_withdraw' && changed.success && changed.data.consent.purpose === 'storage_compute' && isHealthProviderSourceV1(changed.data.consent.source) && input.providerConsentWithdrawn) {
       await input.providerConsentWithdrawn(changed.data.consent.source).catch(() => { console.error(JSON.stringify({ event: 'provider_disconnect_failed', source: changed.data.consent.source })); });
     }
@@ -429,8 +437,9 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
   const body = await readJson(request, perSample ? healthIngestEnvelopeV1Schema : healthIngestV1Schema, readBody);
   if ('response' in body) return logRefusal(input, body.response);
   if (!knownZone(body.data.timezone)) return logRefusal(input, refuse('invalid_request'));
-  // A provider's readings come from Waldo's own sync of that provider, never from an app upload that claims its name.
-  if (isHealthProviderSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
+  // A provider's readings come from Waldo's own sync of that provider, and the app source's from the owner's taps, never from
+  // an app upload that claims either name.
+  if (!isHealthUploadSourceV1(body.data.source)) return logRefusal(input, refuse('invalid_request'));
   const payload = JSON.stringify(perSample ? perSamplePayload(body.data) : body.data);
   // The per-sample mode marker and the rejection stand-ins can take a body at the cap just past it, which the database
   // would refuse whole as invalid; this answers as the oversize body it is.

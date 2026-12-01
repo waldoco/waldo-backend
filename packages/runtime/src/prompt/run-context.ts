@@ -15,6 +15,9 @@ export type RunContextInput = Readonly<{
   now: number; zone: string; localNow: string;
   why: string;
   goals: string; notes: string; lifeSummary: string;
+  // MEMORY_FILES: the memory files section (memory/memory-files-context). Given, it stands first and replaces "Your notes"
+  // (notes.md holds them); '' when the host already put the files in the cached system text. Absent, the text is as before.
+  files?: string;
   told: readonly ToldEntry[];
   facts: readonly InboxFact[];
   // Where the shown page ended when more facts wait; null when this run shows every new fact.
@@ -28,12 +31,10 @@ const time = (at: number, zone: string) => new Intl.DateTimeFormat('en-GB', { ti
 
 export const OUTCOME_INSTRUCTION = [
   'Long work (research, reading many mails, drafting) goes to start_task; end the run at once and say what you started. A finished task arrives as a fact on a later run.',
-  'End the run with exactly one outcome line, a JSON object on its own last line:',
-  '{"outcome":"speak"} to send the words above it; {"outcome":"act"} when you changed things and have nothing to add;',
-  '{"outcome":"defer","until":"YYYY-MM-DDTHH:MM","note":"..."} to run again then (local time) and decide what to say;',
-  '{"outcome":"silent","reason":"..."} to say nothing, with why.',
-  'Add "timers":[{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] to set follow-ups or move or skip the Brief, Check-in or Close.',
-  'Add "safety":"self_harm" or "safety":"medical_emergency" when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
+  'End the run with end_run; nothing you write outside it is sent. send (message: what the owner hears now) or ask_owner (message: the one question only they can answer);',
+  'follow_up with until ("YYYY-MM-DDTHH:MM", local time) to run again then and decide what to say, or without until when you changed things and have nothing to add; nothing_to_send to say nothing. The reason is for the record.',
+  'timers: [{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] set follow-ups or move or skip the Brief, Check-in or Close.',
+  'safety: "self_harm" or "medical_emergency" on a message when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
 ].join('\n');
 
 export const runContextText = (input: RunContextInput): string => {
@@ -47,12 +48,13 @@ export const runContextText = (input: RunContextInput): string => {
     ? input.timers.map(job => `- ${job.id} at ${job.due_at === null ? "unset" : time(job.due_at, input.zone)} (${job.set_by}): ${job.note}`).join('\n')
     : '- none';
   return [
+    input.files ?? '',
     `Now: ${input.localNow} (${input.zone}). This run: ${input.why}`,
     input.standingFacts.length ? `Facts:\n${input.standingFacts.map(line => `- ${line}`).join('\n')}` : '',
     `Goals:\n${input.goals || '- none set'}`,
-    `Your notes:\n${input.notes || '- none'}`,
+    input.files === undefined ? `Your notes:\n${input.notes || '- none'}` : '',
     input.lifeSummary,
-    `Told today:\n${told}`,
+    `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
     `New since the last run:\n${facts}${input.nextCursor !== null ? `\n- (more facts wait: call whats_new_since with cursor ${input.nextCursor} to read them now; any you leave come back on the next run)` : ''}`,
     `Timers:\n${timers}`,
     `What exists:\n${input.inventory.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}`,

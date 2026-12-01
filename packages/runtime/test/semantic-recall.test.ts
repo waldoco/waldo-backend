@@ -1,8 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { claimStore, withOutsideNotes, type ClaimStore } from '../src/memory/claims';
-import { outsideView } from '../src/memory/outside-view';
+import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { barrierMemory } from '../src/context-composer/forget-barrier';
 import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 import { WORKERS_AI_BGE_M3_EMBEDDING_MODEL } from '@waldo/contracts';
@@ -14,7 +13,7 @@ import { EMBED_TIMEOUT_MS, estimatedTokens, fuseRanked, semanticRecall, semantic
 // What read_memory finds for a question: the words and meaning legs through the view's own recall filter. A meaning leg that
 // fails leaves the words leg working.
 const found = async (claims: Pick<ClaimStore, 'recall'>, question: string, semantic?: Pick<SemanticRecall, 'near'>) =>
-  claims.recall(question, 20, semantic ? await semantic.near(question).catch(() => []) : []).map((claim) => claim.text).join('\n');
+  claims.recall(question, 20, semantic ? (await semantic.near(question).catch(() => [])).map((hit) => hit.id) : []).map((claim) => claim.text).join('\n');
 import { fakeEmbeddings, type FakeEmbeddings } from '../src/testing/fake-embeddings';
 
 // Synthetic fixtures only: no owner text, and the one health reading is made up.
@@ -158,8 +157,22 @@ describe('semantic recall read path', () => {
       expect(await found(store, 'when is my dentist appointment again')).not.toContain('Dr Rao');
       const hybrid = await found(store, 'when is my dentist appointment again', semantic);
       expect(hybrid).toContain('Dr Rao does the teeth');
-      expect(hybrid).not.toContain('blue door');
       expect((await found(store, 'my teeth need a dentist', semantic)).split('Dr Rao does the teeth')).toHaveLength(2);
+    });
+  });
+
+  // No floor decides what is a match: every vector comes back ranked, each with its similarity, and the reader judges.
+  it('returns every claim ranked by meaning with its similarity, a weak one included, up to the limit asked', async () => {
+    await inOwner(async ({ store, semantic }) => {
+      owned(store, DENTIST);
+      owned(store, GYM);
+      owned(store, 'Espresso at the corner cafe on Fridays');
+      await semantic.sync();
+      const hits = await semantic.near('my dentist');
+      expect(hits.map((hit) => hit.id)).toEqual([1, 2, 3]);
+      expect(hits[0]!.similarity).toBeGreaterThan(hits[1]!.similarity);
+      expect(hits.every((hit) => Number.isFinite(hit.similarity))).toBe(true);
+      expect(await semantic.near('my dentist', 2)).toHaveLength(2);
     });
   });
 
@@ -172,32 +185,26 @@ describe('semantic recall read path', () => {
     });
   });
 
-  it('with outside notes on, a note learned from outside content is embedded and found by meaning, but only by a store that recalls such notes', async () => {
+  it('a note learned from outside content is embedded and found by meaning by every store', async () => {
     await inOwner(async ({ sql, store, ai }) => {
       owned(store, 'Cafe on 4th Cross has the best latte', 'fact', 'untrusted');
-      const semantic = semanticRecallFromEnv({ MEMORY_SEMANTIC_RECALL: '1', MEMORY_OUTSIDE_NOTES: '1', AI: ai }, { sql, transaction: (fn) => fn() })!;
+      const semantic = semanticRecallFromEnv({ MEMORY_SEMANTIC_RECALL: '1', AI: ai }, { sql, transaction: (fn) => fn() })!;
       expect(await semantic.sync()).toEqual({ embedded: 1, withheld: 0 });
-      expect(await found(store, 'an espresso somewhere', semantic)).toBe('');
-      expect(await found(outsideView(withOutsideNotes(store)), 'an espresso somewhere', semantic)).toContain('best latte');
-      // Off, the same note is neither embedded nor ranked.
-      const off = semanticRecallFromEnv({ MEMORY_SEMANTIC_RECALL: '1', AI: ai }, { sql, transaction: (fn) => fn() })!;
-      expect(await off.near('an espresso somewhere')).toEqual([]);
+      expect(await found(store, 'an espresso somewhere', semantic)).toContain('best latte');
     });
   });
-  it('cannot bring back what a view filters: health for an outside-content job, untrusted rows, held topics', async () => {
+  it('cannot bring back what a view filters: health for an outside-content job, held topics', async () => {
     await inOwner(async ({ store, semantic }) => {
       owned(store, 'Pulse runs high after cardio', 'health');
-      owned(store, 'Cafe on 4th Cross has the best latte', 'fact', 'untrusted');
       owned(store, 'Coffee with Meera every Friday');
       await semantic.sync();
       const external: Pick<ClaimStore, 'recall'> = { recall: (query, limit, near) => store.recall(query, limit, near).filter((claim) => claim.kind !== 'health') };
-      expect(await found(external, 'how is my heart doing', semantic)).toBe('');
+      expect(await found(external, 'how is my heart doing', semantic)).not.toContain('Pulse runs high');
       expect(await found(store, 'how is my heart doing', semantic)).toContain('Pulse runs high');
       const coffee = await found(store, 'an espresso somewhere', semantic);
       expect(coffee).toContain('Coffee with Meera');
-      expect(coffee).not.toContain('best latte');
       // A forget still settling withholds what carries its topic, whichever leg found it.
-      expect(await found(barrierMemory(store, () => ['Meera']), 'an espresso somewhere', semantic)).toBe('');
+      expect(await found(barrierMemory(store, () => ['Meera']), 'an espresso somewhere', semantic)).not.toContain('Meera');
     });
   });
 
@@ -207,10 +214,10 @@ describe('semantic recall read path', () => {
     await inOwner(async ({ store, semantic }) => {
       owned(store, GYM);
       await semantic.sync();
-      expect(await semantic.near('my dentist')).toEqual([]);
-      expect(await found(store, 'when is my dentist appointment', semantic)).toBe('');
+      expect((await semantic.near('my dentist')).map((hit) => hit.id)).toEqual([1]);
+      expect(await found(store, 'when is my dentist appointment', semantic)).not.toContain('Dr Rao');
     }, b);
-    await inOwner(async ({ semantic }) => { expect(await semantic.near('my dentist')).toEqual([1]); }, a);
+    await inOwner(async ({ semantic }) => { expect((await semantic.near('my dentist')).map((hit) => hit.id)).toEqual([1]); }, a);
   });
 });
 

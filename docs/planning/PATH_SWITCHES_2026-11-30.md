@@ -47,7 +47,7 @@ The rulings doc's "57 path switches" has no list behind it. This file is the lis
 | `WHATS_NEW` | 0 | 1 | `src/channels/owner-do.ts:3974`, `src/channels/owner-do.ts:7214`, `src/channels/owner-do.ts:7229` | What's-new block. Already off under ONE_LOOP. Replaced by `whats_new_since` and the new-events section. |
 | `WORKOUT_WAKE` | 0 | 1 | `src/channels/app-api.ts:56`, `src/channels/app-api.ts:326`, `src/channels/owner-do.ts:2202`, `src/channels/owner-do.ts:6597` +1 | Workout-landed wake. Replaced by health_landed facts waking the loop. |
 
-## 2. Capability switches: stay (96)
+## 2. Capability switches: stay (95; MEMORY_OUTSIDE_NOTES went when outside notes became the default)
 
 Each turns one capability on in either path (a tool, a surface, an app feature, a delivery detail). The one loop does not replace them; they are cleaned up only by their own owners. [inference] Where a capability is used only by an old-path run (for example a push named for the update sweep), it is listed in section 1 instead.
 
@@ -102,7 +102,6 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `MEMORY_CLAIM_CONTROLS` | 0 | 1 | `src/channels/owner-do.ts:2297` |
 | `MEMORY_NIGHTLY_SOURCE_UPDATES` | 0 | 1 | `src/channels/owner-do.ts` (the nightly pass) |
 | `MEMORY_OUTCOME_LEARNING` | 0 | 1 | `src/channels/owner-do.ts:6047`, `src/channels/owner-do.ts:6079`, `src/channels/owner-do.ts:6490` |
-| `MEMORY_OUTSIDE_NOTES` | 0 | 1 | `src/channels/owner-do.ts:5510`, `src/memory/semantic-recall.ts:216`, `src/memory/semantic-recall.ts:217` |
 | `MEMORY_USED_SHOWN` | 0 | 1 | `src/channels/owner-do.ts:2342`, `src/channels/owner-do.ts:5981` |
 | `MEMORY_VALIDITY` | 0 | 1 | `src/channels/owner-do.ts:5981`, `src/channels/owner-do.ts:6011` |
 | `NEXT_DUE_ALARM` | 0 | 1 | `src/channels/owner-do.ts:2780`, `src/channels/owner-do.ts:2801`, `src/channels/owner-do.ts:3727`, `src/channels/owner-do.ts:3970` |
@@ -114,6 +113,7 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `OWNER_SURFACE_DEFAULT` | 0 | 1 | `src/channels/owner-do.ts:949` |
 | `PEOPLE_MAP` | 0 | 1 | `src/channels/owner-do.ts:2297`, `src/channels/owner-do.ts:6011`, `src/channels/owner-do.ts:6484` |
 | `PHONE_CONTEXT` | 0 | 0 | `src/channels/app-api.ts:56`, `src/channels/app-api.ts:344`, `src/channels/app-api.ts:353` |
+| `DEVICE_SIGNALS` | 0 | 1 | `src/channels/app-api.ts` (the device-signal forward) |
 | `PHONE_SMS_VERIFY` | 0 | 1 | `src/identity/phone-sms.ts:62` |
 | `PROACTIVE_BOTH_DEFAULT` | 0 | 1 | `src/channels/proactive-surface.ts:44` |
 | `PROACTIVE_OVER_TELEGRAM` | 0 | 1 | `src/channels/owner-do.ts:954` |
@@ -150,12 +150,12 @@ Each turns one capability on in either path (a tool, a surface, an app feature, 
 | `WHATSAPP_STOP` | 0 | 1 | `src/channels/owner-do.ts:2932` |
 | `WHY_TRAIL` | 0 | 1 | `src/channels/owner-do.ts:5989`, `src/channels/owner-do.ts:7367` |
 
-## 3. Tuning knobs: stay (15)
+`DEVICE_SIGNALS` (added 1 December 2026, lane C): the device contract's power, app-open and sleep-plan routes (contracts `app/device-signals.ts`). On in staging when it deploys and off in production until the cohort, by the owner's standing rule. Remove it, leaving the routes on, by 31 January 2027, or when production opens to the cohort if that is sooner.
+
+## 3. Tuning knobs: stay (13; the two spend ceilings went with the one 50 USD stop)
 
 | Switch | Prod | Staging | Readers |
 |---|---|---|---|
-| `OPEN_SIGNUP_SPEND_CEILING_USD` | 5 | 50 | `src/identity/open-signup.ts:35` |
-| `OWNER_SPEND_CEILING_USD` | 25 | 50 | `src/llm/cost-ledger.ts:14`, `src/llm/cost-ledger.ts:15` |
 | `PHONE_SMS_COUNTRIES` | +91 | +91 | `src/identity/phone-sms.ts:58` |
 | `PHONE_SMS_DAILY_LIMIT` | 20 | 20 | `src/identity/phone-sms.ts:59` |
 | `WALDO_CHAT_CEILING_TOKENS` | 57143 | 57143 | `src/conversation/context-budget.ts:31` |

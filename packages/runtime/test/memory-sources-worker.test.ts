@@ -9,7 +9,7 @@ import { memoryBriefFor } from '../src/memory/worker-brief';
 import { onboardingFact } from '../src/inbox/onboarding';
 import { inboxStore } from '../src/inbox/store';
 import { jobBook } from '../src/tasks/jobs';
-import { jobTools, MEMORY_SOURCES_ORIGIN, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
+import { jobTools, MEMORY_SOURCES_ORIGIN, MEMORY_READER } from '../src/tasks/profiles';
 
 // Synthetic mail and calendar: made-up people, addresses and times.
 const NOW = Date.parse('2026-11-30T03:00:00Z');
@@ -57,7 +57,7 @@ describe('the night reads mail and calendar as a worker\'s add-only job', () => 
       if (made.code !== 'enqueued') throw new Error(made.code);
       const row = book.get(made.job.id)!;
       expect(row.origin).toBe(MEMORY_SOURCES_ORIGIN);
-      expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
+      expect(jobTools(row)).toEqual(MEMORY_READER);
       expect(row.brief_json).not.toContain('Book club');
       const text = brief(row);
       expect(text).toContain('Book club moves to Tuesdays');
@@ -205,5 +205,45 @@ describe('the night reads mail and calendar as a worker\'s add-only job', () => 
     // @ts-expect-error vite-only API
     const raw = Object.values(import.meta.glob('../wrangler.jsonc', { query: '?raw', import: 'default', eager: true }))[0] as string;
     expect(raw.match(/"MEMORY_NIGHTLY_SOURCE_UPDATES": "([^"]*)"/g)).toEqual(['"MEMORY_NIGHTLY_SOURCE_UPDATES": "0"', '"MEMORY_NIGHTLY_SOURCE_UPDATES": "1"']);
+  });
+});
+
+// Owner ruling, 30 November 2026: the night's source pass may add, revise and retire Waldo's own entries; the owner's win.
+describe('the night\'s source pass keeps Waldo\'s own entries current', () => {
+  it('revises and retires Waldo\'s entries on what the mail shows, keeps each version, and never touches the owner\'s', async () => {
+    await inDo(async state => {
+      const { clock, inbox, claims, book, applier, start } = setup(state);
+      claims.add({ kind: 'fact', text: 'Book club meets on Mondays', source: 'inferred', evidence: 'Book club this Monday', origin: 'untrusted', source_ref: 'outside: mail from Dana, 2026-11-20' }, '2026-11-20T09:00:00Z');
+      claims.add({ kind: 'routine', text: 'Plays squash with Ravi on Thursdays', source: 'inferred', evidence: 'Squash Thursday?', origin: 'untrusted', source_ref: 'outside: mail from Ravi, 2026-11-21' }, '2026-11-21T09:00:00Z');
+      claims.add({ kind: 'fact', text: 'Works at Juniper Labs', source: 'stated', evidence: 'I work at Juniper Labs', origin: 'owner', source_ref: 'owner, app-1' }, '2026-11-21T09:00:00Z');
+      claims.add({ kind: 'fact', text: 'Leads the design guild', source: 'confirmed', evidence: 'owner agreed', origin: 'agent' }, '2026-11-21T09:00:00Z');
+      const [club, squash, job, guild] = [...claims.claims()].sort((a, b) => a.id - b.id);
+      clock.at = NOW - HOUR;
+      inbox.append(mail('m1', 'Dana Okoye <dana@bookclub.example>', 'Book club moves to Tuesdays', NOW - HOUR));
+      inbox.append(mail('m2', 'Ravi Menon <ravi@example.com>', 'Squash is over for me, knee surgery next week', NOW - HOUR));
+      inbox.append(mail('m3', 'HR <hr@example.com>', 'Your last day at Juniper Labs and the design guild', NOW - HOUR));
+      const made = start();
+      if (made.code !== 'enqueued') throw new Error(made.code);
+      await applier.apply(book.get(made.job.id)!, done({ add: [],
+        revise: [
+          { id: club!.id, kind: 'fact', text: 'Book club meets on Tuesdays', evidence: 'Book club moves to Tuesdays' },
+          { id: job!.id, kind: 'fact', text: 'Left Juniper Labs', evidence: 'Your last day at Juniper Labs' },
+          { id: squash!.id, kind: 'routine', text: 'Squash with Ravi moved', evidence: 'words no fact carries' },
+        ],
+        retire: [
+          { id: squash!.id, evidence: 'Squash is over for me' },
+          { id: guild!.id, evidence: 'the design guild' },
+        ],
+      }), io);
+      const now = claims.claims();
+      const revised = now.find(claim => claim.text === 'Book club meets on Tuesdays');
+      expect(revised).toMatchObject({ origin: 'untrusted', source: 'inferred', supersedes_id: club!.id });
+      expect(claims.versions(revised!.id).map(claim => claim.text)).toEqual(['Book club meets on Mondays', 'Book club meets on Tuesdays']);
+      expect(now.map(claim => claim.id)).not.toContain(squash!.id);
+      expect(claims.claims('superseded').find(claim => claim.id === squash!.id)?.valid_to).toBeTruthy();
+      expect(now.map(claim => claim.text)).toEqual(expect.arrayContaining(['Works at Juniper Labs', 'Leads the design guild']));
+      expect(now.map(claim => claim.text)).not.toContain('Left Juniper Labs');
+      expect(now.map(claim => claim.text)).not.toContain('Squash with Ravi moved');
+    });
   });
 });

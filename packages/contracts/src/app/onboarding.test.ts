@@ -8,9 +8,12 @@ import {
   appSetupAnswersRequestV1Schema, appSetupAnswersResultV1Schema, appSetupAnswersFitRevision, appSetupAnswersResultAtRevision, appSetupSpotV1Schema,
   APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1, APP_ONBOARDING_SETUP_TRAINING_REVISION_V1, APP_ONBOARDING_SETUP_GOAL_REVISION_V1, APP_SETUP_TRAINING_SPOTS_V1,
   appOnboardingSummaryV1Schema, appOnboardingSummaryRequestV1Schema, appOnboardingSummaryResultV1Schema, appOnboardingQuestionActionV1Schema, appOnboardingQuestionResultV1Schema,
+  appOnboardingFollowUpsV1Schema, appOnboardingWayOutRequestV1Schema, appOnboardingWayOutResultV1Schema,
+  appOnboardingMemoryFileRequestV1Schema, appOnboardingMemoryFileResultV1Schema, APP_ONBOARDING_MEMORY_FILES_REVISION_V1, appOnboardingMemorySourceV1Schema, appOnboardingUploadIdV1Schema,
   APP_ONBOARDING_SUMMARY_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTION_ANSWER_MAX_CHARS_V1, APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1, APP_ONBOARDING_CONSENT_VERSION_REVISION_V1, appConsentListAtRevision,
 } from './onboarding';
-import { appJsonWireBytes } from './core';
+import { appChatUploadIdV1Schema, appJsonWireBytes } from './core';
+import { importSourceSchema } from '../tools/schemas/imports';
 import { healthPurposeV1Schema, healthSourceV1Schema } from './health-ingest';
 
 const rejected = (schema: { safeParse(input: unknown): { success: boolean } }, inputs: unknown[]) => inputs.forEach(input => expect(schema.safeParse(input).success, JSON.stringify(input)).toBe(false));
@@ -428,13 +431,29 @@ describe('setup answers, onboarding revision 5: the goal', () => {
     expect(appSetupAnswersResultAtRevision(result, 1)).toEqual({ ...result, held: { name: true, day: false, slips: false, wearable: true } });
     for (const revision of [5, 6]) expect(appSetupAnswersResultAtRevision(result, revision)).toBe(result);
   });
-  it('fits the longest answers, the goal among them, under the answers route cap', () => {
+  it('meals (revision 6): the owner\'s own words, set, cleared with null, and named only by a build that declares 6', () => {
+    const meals = { request_id: 'setup-answers-06', meals: { own_words: 'I log lunch in an app, nothing else' } };
+    accepted(appSetupAnswersRequestV1Schema, [meals, { request_id: 'setup-answers-06', meals: null }]);
+    rejected(appSetupAnswersRequestV1Schema, [{ ...meals, meals: { own_words: '' } }, { ...meals, meals: { own_words: '   ' } }, { ...meals, meals: { own_words: 'x'.repeat(281) } },
+      { ...meals, meals: 'I log lunch' }, { ...meals, meals: { own_words: 'I log lunch', picked: [] } }]);
+    const parsed = appSetupAnswersRequestV1Schema.parse(meals);
+    for (const revision of [1, 2, 3, 4, 5]) expect([revision, appSetupAnswersFitRevision(parsed, revision)]).toEqual([revision, false]);
+    expect(appSetupAnswersFitRevision(parsed, 6)).toBe(true);
+    const held = { name: true, day: false, slips: false, wearable: true, matters: true, spots: true, protect: false, rope: true, season: true, low: false, train: true, goal: true, meals: true };
+    const result = { request_id: 'setup-answers-06', held, replayed: false };
+    accepted(appSetupAnswersResultV1Schema, [result]);
+    rejected(appSetupAnswersResultV1Schema, [{ ...result, held: { ...held, meals: 'yes' } }]);
+    const { meals: _meals, ...five } = held;
+    expect(appSetupAnswersResultAtRevision(result, 5)).toEqual({ ...result, held: five });
+    expect(appSetupAnswersResultAtRevision(result, 6)).toBe(result);
+  });
+  it('fits the longest answers, the goal and meals among them, under the answers route cap', () => {
     const words = '\u0001'.repeat(280), longest = {
       request_id: 'x'.repeat(80), name: `a${'\u0001'.repeat(79)}`, day: { shape: 'varies', own_words: words }, slips: { picked: ['replies', 'overlaps', 'promises', 'breaks', 'evenings'], own_words: words },
       wearable: 'garmin', matters: { picked: ['sleep', 'energy', 'stress', 'schedule', 'mail', 'promises', 'training'], own_words: words }, spots: appSetupSpotV1Schema.options,
       protect: { picked: ['workouts', 'family', 'meals', 'mornings', 'focus'], own_words: words }, rope: 'suggest', season: { choice: 'none', own_words: words },
       low: { picked: ['focus', 'patience', 'sleep', 'push', 'cancel'], own_words: words }, train: { picked: ['early', 'lunch', 'evening', 'weekend', 'gap'], own_words: words },
-      goal: { own_words: words, by: '2027-03-14' },
+      goal: { own_words: words, by: '2027-03-14' }, meals: { own_words: words },
     };
     accepted(appSetupAnswersRequestV1Schema, [longest]);
     expect(appJsonWireBytes(longest)).toBeLessThanOrEqual(APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1);
@@ -479,5 +498,38 @@ describe('the summary before the last onboarding step, with open questions', () 
     expect(routes.map(route => `${route.method} ${route.path}`)).toEqual(['GET /app/v1/onboarding/summary', 'POST /app/v1/onboarding/summary', 'POST /app/v1/onboarding/summary/questions']);
     expect(routes.every(route => route.authenticated)).toBe(true);
     expect(routes.filter(route => route.method === 'POST').every(route => 'idempotency_field' in route && route.idempotency_field === 'request_id')).toBe(true);
+  });
+});
+
+describe('onboarding follow-ups, revision 6', () => {
+  const followUp = { id: 'oq_abcdefgh1', item: 'rhythm', text: 'Deep work in the mornings — do meetings ever land there?', basis: 'answers', written_at: 1 };
+  it('lists open follow-ups by core item with what they drew on, and whether the way-out is open', () => {
+    accepted(appOnboardingFollowUpsV1Schema, [{ follow_ups: [], way_out: false }, { follow_ups: [followUp, { ...followUp, id: 'oq_abcdefgh2', item: 'breaks', basis: 'mail' }], way_out: true }]);
+    rejected(appOnboardingFollowUpsV1Schema, [
+      { follow_ups: [{ ...followUp, item: 'season' }], way_out: true }, { follow_ups: [{ ...followUp, basis: 'web' }], way_out: true },
+      { follow_ups: [{ ...followUp, text: 'x'.repeat(APP_ONBOARDING_QUESTION_MAX_CHARS_V1 + 1) }], way_out: true }, { follow_ups: [{ ...followUp, state: 'open' }], way_out: true },
+      { follow_ups: Array.from({ length: 101 }, (_, i) => ({ ...followUp, id: `oq_abcdefgh${i}0` })), way_out: true }, { follow_ups: [] },
+    ]);
+  });
+  it('the way-out takes a request id and answers how many questions it left for later', () => {
+    accepted(appOnboardingWayOutRequestV1Schema, [{ request_id: 'way-out-0001' }]);
+    rejected(appOnboardingWayOutRequestV1Schema, [{}, { request_id: 'short' }, { request_id: 'way-out-0001', all: true }]);
+    accepted(appOnboardingWayOutResultV1Schema, [{ request_id: 'way-out-0001', deferred: 3, replayed: false }]);
+    rejected(appOnboardingWayOutResultV1Schema, [{ request_id: 'way-out-0001', deferred: -1, replayed: false }]);
+  });
+  it('a memory or notes file is named by the upload it was staged as, with what it is; the answer names the kept file', () => {
+    const upload = 'up_' + 'A'.repeat(22);
+    accepted(appOnboardingMemoryFileRequestV1Schema, [{ request_id: 'memory-0001', upload_id: upload }, { request_id: 'memory-0001', upload_id: upload, source: 'notes' },
+      { request_id: 'memory-0001', upload_id: upload, source: 'chatgpt' }, { request_id: 'memory-0001', upload_id: upload, source: 'claude' },
+      { request_id: 'memory-0001', upload_id: upload, source: 'gemini' }, { request_id: 'memory-0001', upload_id: upload, source: 'grok' }]);
+    rejected(appOnboardingMemoryFileRequestV1Schema, [{ request_id: 'memory-0001' }, { request_id: 'memory-0001', upload_id: 'up_short' },
+      { request_id: 'memory-0001', upload_id: upload, source: 'copilot' }, { request_id: 'memory-0001', upload_id: upload, text: 'the file itself' }, { request_id: 'short', upload_id: upload }]);
+    accepted(appOnboardingMemoryFileResultV1Schema, [{ request_id: 'memory-0001', file_id: 'f-1', revision: 1, replayed: false }]);
+    rejected(appOnboardingMemoryFileResultV1Schema, [{ request_id: 'memory-0001', file_id: '', revision: 1, replayed: false }, { request_id: 'memory-0001', file_id: 'f-1', revision: 0, replayed: false }]);
+    for (const error of ['unsupported_type', 'too_large', 'workspace_full']) accepted(appOnboardingErrorV1Schema, [{ error }]);
+    expect(APP_ONBOARDING_MEMORY_FILES_REVISION_V1).toBe(7);
+    expect(appOnboardingMemorySourceV1Schema.options).toEqual(importSourceSchema.options);
+    for (const id of [upload, 'up_short', 'up_' + 'A'.repeat(23)]) expect(appOnboardingUploadIdV1Schema.safeParse(id).success).toBe(appChatUploadIdV1Schema.safeParse(id).success);
+    expect(appOnboardingRoutesV1.find(route => route.path === '/app/v1/onboarding/memory-files')).toMatchObject({ method: 'POST', idempotency_field: 'request_id' });
   });
 });

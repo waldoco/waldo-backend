@@ -177,6 +177,9 @@ export const toolNameSchema = z.enum([
   // first and rewrites it last, and the owner reads and corrects it in chat.
   'read_notes',
   'rewrite_notes',
+  // memory_files: Waldo's memory files, the four core ones and the topic files it keeps (view, write, create, rename, retire),
+  // every write a revision; owner lines are kept and only the owner's own turn adds one.
+  'memory_files',
   // write_home_card: the general wake writes the one card the owner sees first on Home (app.v1 home-card).
   'write_home_card',
   // Deep reads over the owner's inbox and health plane: everything new since a cursor, one person joined across contacts,
@@ -193,6 +196,8 @@ export const toolNameSchema = z.enum([
   'request_phone_sync',
   // read_mail_attachment: one file attached to a mail, read as text in pages (a PDF, an office file, an image described).
   'read_mail_attachment',
+  // weigh_mail: Waldo's estimate, in minutes, of the work one mail asks of the owner; Weight sums these per day.
+  'weigh_mail',
 ]);
 export type ToolName = z.infer<typeof toolNameSchema>;
 
@@ -358,8 +363,10 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'end_run',
     'read_notes',
     'rewrite_notes',
+    'memory_files',
     'write_home_card',
     'whats_new_since',
+    'weigh_mail',
     'person_view',
     'device_day',
     'get_health_baselines',

@@ -1,4 +1,4 @@
-import { derivedSleepDebtTrendSchema, type DerivedSleepDebtTrend } from '@waldo/contracts';
+import { derivedSleepDebtTrendSchema, type DerivedSleepDebtTrend, type HEALTH_CHANGE_REASONS } from '@waldo/contracts';
 import { DRIVER_SUBJECTS } from './scores/drivers';
 import { shiftDay } from './scores/time';
 import { STEADY_SCORE_MOVE } from './scores/zones';
@@ -7,7 +7,7 @@ import { STEADY_SCORE_MOVE } from './scores/zones';
 // "did something change that is worth the model's look"; whether it is worth telling the owner stays the model's call.
 // Nothing here keeps a reading, a driver phrase or a figure: a result is a reason code.
 // workout_ended is the one reason not read from the rows: the upload said a workout just ended (WORKOUT_WAKE).
-export type HealthWakeReason = 'zone_change' | 'sleep_debt_building' | 'driver_appeared' | 'driver_far' | 'load_jump' | 'workout_ended';
+export type HealthWakeReason = (typeof HEALTH_CHANGE_REASONS)[number];
 export const HEALTH_WAKE_REASONS: readonly HealthWakeReason[] = ['zone_change', 'workout_ended', 'driver_appeared', 'driver_far', 'load_jump', 'sleep_debt_building'];
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null);

@@ -9,10 +9,12 @@ import { productionDeps } from '../src/seams/deps';
 import { loopJobs, zonedMinute } from '../src/tasks/loop-jobs';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
 import { runLoopTimer, seedLoop, type OneLoopDeps } from '../src/tasks/one-loop';
-import { readOutcome } from '../src/tasks/outcome';
+import { outcomeOfEnd } from '../src/tasks/outcome';
+import type { EndRunArgs } from '@waldo/contracts';
 import { runLease } from '../src/tasks/run-lease';
 import { ensureSchema } from '../src/tracer/schema';
 import { ownerTyped } from './helpers/owner-typed';
+import { sends } from './helpers/run-end';
 
 // The crisis signal is the model's structured flag, never a match on its words: a flagged reply carries the owner's
 // country line, and an unflagged one is delivered exactly as written.
@@ -28,15 +30,15 @@ describe('the safety flag', () => {
     const plain = 'You mentioned feeling low; want to talk it through?';
     expect(withChatSafety(plain, ZONE, null)).toBe(plain);
   });
-  it('is part of the outcome line', () => {
-    expect(readOutcome('Call now.\n{"outcome":"speak","safety":"medical_emergency"}').outcome).toEqual({ outcome: 'speak', safety: 'medical_emergency' });
+  it('is a field of end_run', () => {
+    expect(outcomeOfEnd(sends('Call now.', { safety: 'medical_emergency' })).outcome).toEqual({ outcome: 'speak', safety: 'medical_emergency' });
   });
 });
 
 const inObject = <T>(name: string, work: (sql: SqlStorage, storage: DurableObjectStorage) => Promise<T> | T) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), (_i, state) => { ensureSchema(state.storage); return work(state.storage.sql, state.storage); });
 
-const loopSaying = async (name: string, reply: string) => inObject(name, async (sql, storage) => {
+const loopSaying = async (name: string, reply: EndRunArgs) => inObject(name, async (sql, storage) => {
   let now = zonedMinute('2026-11-30', 7 * 60, ZONE);
   const scheduler = new Scheduler(sql, storage, { ...productionDeps(), now: () => now });
   const outbox = memoryOutbox();
@@ -55,12 +57,12 @@ const loopSaying = async (name: string, reply: string) => inObject(name, async (
 
 describe('a loop run the model flagged', () => {
   it('speaks its words with the country line under them', async () => {
-    const [said] = await loopSaying('crisis-loop-1', 'I saw your message from last night. I am here.\n{"outcome":"speak","safety":"self_harm"}');
+    const [said] = await loopSaying('crisis-loop-1', sends('I saw your message from last night. I am here.', { safety: 'self_harm' }));
     expect(said).toMatch(/^I saw your message from last night\. I am here\.\n\n/u);
     expect(said).toContain(IN_SELF_HARM);
   });
   it('an unflagged run speaks exactly its words', async () => {
-    expect(await loopSaying('crisis-loop-2', 'Morning. Two meetings today.\n{"outcome":"speak"}')).toEqual(['Morning. Two meetings today.']);
+    expect(await loopSaying('crisis-loop-2', sends('Morning. Two meetings today.'))).toEqual(['Morning. Two meetings today.']);
   });
 });
 

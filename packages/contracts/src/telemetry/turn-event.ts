@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { INBOX_FACT_KINDS } from '../inbox/facts';
 import { providerSchema } from '../model/roster';
 
 // One per-hop record of a brain or worker turn, as every sink (DO trace table, console JSON, OTLP) consumes it.
@@ -15,7 +16,7 @@ import { providerSchema } from '../model/roster';
 // v15: `shape.context` estimates the tokens of each cache layer (system prompt, history, the new message) and says whether
 // this reply call's history window moved since the chain's last turn; `context_sections.recall` sizes the recalled memory.
 // v16: a reply call's `shape.context` names the ceiling its class aims at and whether the whole call went over it.
-export const TURN_EVENT_SCHEMA_VERSION = '16';
+export const TURN_EVENT_SCHEMA_VERSION = '17';
 // A provider adapter's line is its status and at most two identifiers (error code, parameter path); a gateway failure is
 // one fixed token. Words, quotes and commas fail, so prose cannot ride this field even when a producer slips.
 export const toolSearchRejectionSchema = z.string().max(160).regex(
@@ -33,6 +34,10 @@ export type RungBlockedReason = z.infer<typeof rungBlockedReasonSchema>;
 
 export const turnOutcomeSchema = z.enum(['answered', 'completed', 'failed', 'dropped', 'delivery_pending', 'blocked']);
 export type TurnOutcome = z.infer<typeof turnOutcomeSchema>;
+
+// v17: how an outbox record ended, as recordSendEnded reads it.
+export const turnDeliverySchema = z.enum(['delivered', 'partly_delivered', 'failed', 'unknown']);
+export const turnSurfaceSchema = z.enum(['app', 'whatsapp', 'imessage', 'telegram', 'email']);
 
 export const costKindSchema = z.enum(['turn', 'background', 'worker', 'heartbeat', 'eval']);
 export type CostKind = z.infer<typeof costKindSchema>;
@@ -121,6 +126,17 @@ export const turnEventSchema = z.strictObject({
   ttft_ms: millis.optional(),
   // v9: how the turn ended, set on the root (turn / machine_turn) hop.
   outcome: turnOutcomeSchema.optional(),
+  // v17: the outbox span (one per record that ended) and the ingress span (one per fact appended). source_trace joins either to
+  // the run or webhook trace it came from; every field is a closed list, a count, a timing or an id.
+  delivery: turnDeliverySchema.optional(),
+  parts: count.optional(),
+  parts_reached: count.optional(),
+  surface: turnSurfaceSchema.optional(),
+  arrival_reported: z.boolean().optional(),
+  fact_kind: z.enum(INBOX_FACT_KINDS).optional(),
+  duplicate: z.boolean().optional(),
+  lag_ms: millis.optional(),
+  source_trace: turnIdentifierSchema.optional(),
 });
 export type TurnEvent = z.infer<typeof turnEventSchema>;
 

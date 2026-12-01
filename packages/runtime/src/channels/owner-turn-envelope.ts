@@ -82,15 +82,12 @@ export type OwnerResponder = Readonly<{
   // MEMORY_OUTCOME_LEARNING: the model's reply over what Waldo did on its own initiative and what became of it (memory/outcomes.ts),
   // applied by the caller. Absent on fakes.
   outcomeClaims?(trace: string, outcomes: string, policy: Readonly<{ health: boolean; body: boolean; outside: boolean }>): Promise<string>;
-  // CAPACITY_PLAN: the model's raw answer keeping the owner's capacity note, applied by the caller. Absent on fakes.
-  capacity?(trace: string, input: string): Promise<string>;
   migrate(trace: string, input: string, policy?: Readonly<{ health: boolean }>): Promise<string>;
   // With a gate, promote makes no model call when the memory it would read has the digest `last`, and hands the digest of
   // the memory it leaves to `promoted` once a promotion is applied.
   promote(trace: string, gate?: Readonly<{ last: string | undefined; promoted(digest: string): void }>, setup?: string): Promise<string>;
   // The onboarding summary with its open questions; its input and output never reach a trace.
   onboardingSummary?(trace: string, input: string): Promise<string>;
-  planDay(trace: string, input: string): Promise<string>;
   // After a reply is delivered: compact the chain's older rows into one summary row when the last window dropped rows or
   // ran near its budget. Never throws; a failure is one content-free `compaction` hop. Inert while the switch is off.
   compactIfDue?(conversationRef: string): Promise<void>;

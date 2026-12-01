@@ -48,7 +48,7 @@ export type AppControlsHost = Readonly<{
   quests?():readonly AppQuestV1[];
   // What Waldo sent first today and what became of each (controls revision 26).
   sentToday?():readonly SendRow[];
-  account:Pick<OwnerControlsDeps,'owner'|'auth'|'requestUrl'|'purgeOwnerFiles'|'eraseOwnerStorage'>;
+  account:Pick<OwnerControlsDeps,'owner'|'auth'|'purgeOwnerFiles'|'eraseOwnerStorage'>;
   phone:PhoneSmsEnv;
   // Clears the WhatsApp chat this owner DO holds, after the directory unlinked it.
   whatsappUnlinked():Promise<void>;

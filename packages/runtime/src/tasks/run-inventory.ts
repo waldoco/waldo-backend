@@ -1,0 +1,43 @@
+import type { ToolEligibility } from '@waldo/contracts';
+import type { InventoryLine } from '../prompt/run-context';
+
+type Offered = Readonly<{ name: string; eligible?(): ToolEligibility | Promise<ToolEligibility> }>;
+export type RunSource = Readonly<{ what: string; tools: readonly string[]; shows?: () => boolean | Promise<boolean>; count?: () => number | null }>;
+
+// The sources a run is told exist beyond mail, calendar, health, memory and open loops, each with the tools that read it
+// (ADR-0088 D2.4), so the first run knows what it can look at. A tool that reads a source is listed only while it is offered
+// and its own eligibility holds (a Google feature connected, an app server added). Where the owner object keeps a consent
+// (the look-up) or an account (contacts read every connected Google account), the line also waits for it. The phone's place
+// and screen time are consented on the health plane, which the tool asks on every call, so those lines show while the tool
+// is offered and the tool answers whether they are shared.
+// sleepPlans: the phones' kept sleep plans (DEVICE_SIGNALS), counting none while the owner does not share health; absent while off.
+export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () => number; google: () => Promise<boolean>; sleepPlans?: () => number }>): readonly RunSource[] => [
+  { what: 'Drive and Docs', tools: ['read_drive', 'read_document'] },
+  { what: 'look-up findings about the owner from the web (outside content)', tools: ['list_owner_findings'], shows: deps.lookup, count: deps.findings },
+  { what: 'memory the owner imported from another assistant', tools: ['read_import'] },
+  { what: 'apps the owner connected', tools: ['search_connector', 'search_mcp_tools'] },
+  { what: "the phone's place, time zone and weather, where the owner shares them", tools: ['get_device_context', 'get_weather'] },
+  { what: 'screen time, where the owner shares it', tools: ['get_screen_time'] },
+  { what: 'contacts and the people the owner has emailed', tools: ['search_contacts'], shows: deps.google },
+  ...(deps.sleepPlans ? [{ what: "the phone's next alarm and bedtime, while the owner shares health", tools: ['get_device_context'], count: deps.sleepPlans }] : []),
+];
+
+// A check that throws keeps its tool, as the turn's own eligibility pass does: the call itself is still gated. A source
+// that counts none is left out.
+export const inventoryOf = async (handlers: readonly Offered[], sources: readonly RunSource[]): Promise<InventoryLine[]> => {
+  const byName = new Map(handlers.map(handler => [handler.name, handler]));
+  const ready = async (name: string): Promise<boolean> => {
+    const handler = byName.get(name);
+    if (!handler) return false;
+    try { const verdict = handler.eligible ? await handler.eligible() : undefined; return !verdict || verdict.ok; } catch { return true; }
+  };
+  const lines = await Promise.all(sources.map(async (source): Promise<InventoryLine | null> => {
+    try { if (source.shows && !(await source.shows())) return null; } catch { return null; }
+    const tools = (await Promise.all(source.tools.map(async name => (await ready(name) ? name : null)))).filter((name): name is string => name !== null);
+    if (!tools.length) return null;
+    let count: number | null = null;
+    try { count = source.count?.() ?? null; } catch { count = null; }
+    return count === 0 ? null : { what: source.what, count, read_with: tools.join(' or ') };
+  }));
+  return lines.filter((line): line is InventoryLine => line !== null);
+};

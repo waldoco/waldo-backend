@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(15);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -51,10 +51,17 @@ select is(pg_temp.h('inventory_read','inventory-owner',pg_temp.window_(6)),'{"so
 select is(pg_temp.h('consent_grant','inventory-owner',pg_temp.grant_body('inv-grant-model','model_processing'))->'consent'->>'status','granted','the owner grants model use');
 select is(pg_temp.h('inventory_read','inventory-owner',pg_temp.window_(6)),
   jsonb_build_object('sources',jsonb_build_array(jsonb_build_object('source','health_connect','kinds',jsonb_build_array(
-    jsonb_build_object('signal','sleep_duration','newest_at',pg_temp.iso(date_trunc('day',now())),'days',1),
+    jsonb_build_object('signal','sleep_duration','newest_at',pg_temp.iso(date_trunc('day',now())),'days',1,
+      'first_day',to_char((now() at time zone 'UTC')::date-40,'YYYY-MM-DD'),'days_in_all',2),
     jsonb_build_object('signal','steps_window','newest_at',pg_temp.iso(pg_temp.hour_start(1)+interval '1 hour'),
-      'days',(select count(distinct d) from unnest(array[(pg_temp.hour_start(1) at time zone 'UTC')::date,(pg_temp.hour_start(2) at time zone 'UTC')::date,(pg_temp.hour_start(50) at time zone 'UTC')::date]) d)))))),
-  'each kind in the window: its newest reading time and its days, and nothing older than the window');
+      'days',(select count(distinct d) from unnest(array[(pg_temp.hour_start(1) at time zone 'UTC')::date,(pg_temp.hour_start(2) at time zone 'UTC')::date,(pg_temp.hour_start(50) at time zone 'UTC')::date]) d),
+      'first_day',to_char((pg_temp.hour_start(50) at time zone 'UTC')::date,'YYYY-MM-DD'),
+      'days_in_all',(select count(distinct d) from unnest(array[(pg_temp.hour_start(1) at time zone 'UTC')::date,(pg_temp.hour_start(2) at time zone 'UTC')::date,(pg_temp.hour_start(50) at time zone 'UTC')::date]) d)))))),
+  'each kind: its newest reading, its days in the window, and its first day and days across the whole history');
+select is(pg_temp.h('inventory_read','inventory-owner',jsonb_build_object('from',to_char((now() at time zone 'UTC')::date-20,'YYYY-MM-DD'),'to',to_char((now() at time zone 'UTC')::date-10,'YYYY-MM-DD')))->'sources'->0->'kinds',
+  jsonb_build_array(jsonb_build_object('signal','sleep_duration','newest_at',pg_temp.iso(date_trunc('day',now())-interval '40 days'),'days',0,
+    'first_day',to_char((now() at time zone 'UTC')::date-40,'YYYY-MM-DD'),'days_in_all',1)),
+  'a kind with readings only before the window is still listed, with no days in it, and nothing after the window is counted');
 select ok(pg_temp.h('inventory_read','inventory-owner',pg_temp.window_(6))::text !~ '410|377|912|431|402|inv-step|inv-sleep','no value and no sample id leaves');
 
 select is(pg_temp.h('consent_withdraw','inventory-owner',pg_temp.withdraw_body('inv-withdraw-model','model_processing',1))->'consent'->>'status','withdrawn','the owner withdraws model use');

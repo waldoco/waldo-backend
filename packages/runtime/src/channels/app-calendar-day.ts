@@ -81,7 +81,7 @@ export const toEvent = async (connection: string, item: CalendarItem): Promise<C
     title: clip(item.title, 300) || '(no title)',
     detail: clip(item.location, 300) || null,
     start: new Date(start).toISOString(), end: new Date(end).toISOString(),
-    category: guests > 0 ? 'meeting' : 'other',
+    category: item.event_type === 'focusTime' ? 'deep_work' : guests > 0 ? 'meeting' : 'other',
     attendees: guests > 0 ? { names, more: guests - names.length } : null,
     badges: [],
   };

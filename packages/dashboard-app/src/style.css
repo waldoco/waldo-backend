@@ -275,7 +275,7 @@ footer .quiet-link { font-size:12px; min-height:28px; }
 .controls-stack,.controls-card-list,.file-reference-list { display:grid; gap:0; }
 .control-form { display:grid; gap:12px; margin-top:10px; }
 .control-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
-.panel label,.tile label,.admin-issue label,.admin-filters label { display:grid; gap:6px; font-size:12.5px; color:var(--t3); min-width:0; }
+.panel label,.tile label,.admin-filters label { display:grid; gap:6px; font-size:12.5px; color:var(--t3); min-width:0; }
 .panel form { display:grid; gap:12px; }
 input,select { font:inherit; font-size:14.5px; color:var(--ink); min-height:38px; padding:7px 12px; border:0; border-radius:10px; background:var(--fill); box-shadow:inset 0 0 0 .5px var(--hair-strong); max-width:100%; min-width:0; }
 input:focus,select:focus { box-shadow:inset 0 0 0 1px var(--ink); }
@@ -327,8 +327,8 @@ input:focus,select:focus { box-shadow:inset 0 0 0 1px var(--ink); }
 .table-scroll td,.table-scroll th { padding:12px 10px; border-bottom:.5px solid var(--hair-strong); vertical-align:top; }
 .table-scroll td:first-child { overflow-wrap:anywhere; min-width:160px; }
 .issuer-quota { display:block; color:var(--t3); margin-top:6px; min-width:150px; }
-.admin-issue form,.admin-filters { display:flex; align-items:end; gap:12px; flex-wrap:wrap; margin:16px 0; }
-.owner-invite-list,.owner-invite-code { overflow-wrap:anywhere; }
+.admin-filters { display:flex; align-items:end; gap:12px; flex-wrap:wrap; margin:16px 0; }
+.owner-invite-list { overflow-wrap:anywhere; }
 .controls-stack>.tile,.controls-stack>.panel { margin-bottom:12px; }
 .file-reference-list>.panel { margin-bottom:12px; }
 

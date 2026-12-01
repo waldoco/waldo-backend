@@ -1,12 +1,10 @@
 import type { ConsoleAuth } from '../identity/console-auth';
-import { newInviteCode, inviteLink } from '../identity/invite-code';
 import { parseConsoleAction } from './console';
 import { DASHBOARD_OVERVIEW_HEADERS } from './dashboard-overview';
 import { adminSpendFor } from './admin-spend';
 import { announcementDraftSchema, ANNOUNCEMENT_ENVIRONMENTS } from './announcements';
 
 const reply = (value: object, status = 200) => Response.json(value, { status, headers: DASHBOARD_OVERVIEW_HEADERS });
-export const INVITE_HONESTY = 'Copy it now and send it yourself. Waldo did not email anyone.';
 
 // Called only after the existing owner DO session check. The signed RPC remains the admin authority.
 export async function adminRead(auth: ConsoleAuth | null, doName: string | undefined, csrf: string): Promise<Response> {
@@ -21,13 +19,12 @@ export async function adminAction(request: Request, csrf: string, auth: ConsoleA
   let action;
   try { action = parseConsoleAction(await request.formData(), csrf); }
   catch { return reply({ error: 'invalid_action' }, 400); }
-  if (!action || !['invite.create', 'invite.revoke', 'announcement.create', 'announcement.live', 'announcement.report'].includes(action.action)) return reply({ error: 'invalid_action' }, 403);
+  if (!action || !['invite.revoke', 'announcement.create', 'announcement.live', 'announcement.report'].includes(action.action)) return reply({ error: 'invalid_action' }, 403);
   if (action.action.startsWith('announcement.')) return announcementAction(action, auth, doName);
   try {
-    const code = action.action === 'invite.create' ? newInviteCode() : '';
-    const done = auth && doName && await (action.action === 'invite.create' ? auth.invite(doName, action.value, code) : auth.revokeInvite(doName, action.id));
+    const done = auth && doName && await auth.revokeInvite(doName, action.id);
     if (!done) return reply({ error: 'not_completed' }, 409);
-    return reply(code ? { code, link: inviteLink(request.url, action.value, code), message: `Invite for ${action.value} (expires in 14 days). ${INVITE_HONESTY}` } : { message: 'Invite revoked. Waldo did not email anyone.' });
+    return reply({ message: 'Invite revoked. Waldo did not email anyone.' });
   } catch { return reply({ error: 'outcome_unavailable' }, 503); }
 }
 
