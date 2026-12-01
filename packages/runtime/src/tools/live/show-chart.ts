@@ -46,9 +46,6 @@ export const showChartHandler = (book: TurnChartBook): ToolHandler<ShowChartArgs
   turn_bound: true,
   async handle(args, ctx) {
     if (ctx.trigger !== 'user_message' || ctx.ownerInitiated !== true || !ctx.turnId) return result({ shown: false, reason: 'not_owner_turn' });
-    // Raw readings never go into the transcript, and a chart's points are kept there: a turn whose model has seen a reading
-    // (from a tool or in its own context) draws none.
-    if (ctx.healthShown === true) return result({ shown: false, reason: 'health_in_turn' });
     // Chart text is stored like the reply's own, so a secret-bearing link in it is removed the same way.
     const kept = (text: string) => redactSecretUrls(text).text;
     const left = book.queue(ctx.turnId, { title: kept(args.title), unit: kept(args.unit), alt_text: kept(args.alt_text),

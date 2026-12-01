@@ -20,7 +20,6 @@ import { BUDGET_CHARS_PER_TOKEN, MODEL_CONTEXT_MAX_CHARS, PLANNING_EFFORT } from
 import { PROBE_STRIPPED_TOOLS } from './probe-turn';
 import { runToolLoop, type ToolLoopEvent } from '../conversation/tool-loop';
 import { END_RUN_TOOL } from '../conversation/run-end';
-import { healthInContext } from '../conversation/health-fence';
 import { proposalApplied, turnReceipt } from '../hooks/receipt-line';
 import { THREAD_TITLE_FORMAT, THREAD_TITLE_INSTRUCTION, threadOfChain } from './app-threads';
 import { PROGRESS_NOTE_FORMAT, PROGRESS_NOTE_INSTRUCTION } from './progress-pacer';
@@ -398,7 +397,7 @@ export const createOwnerResponder = (
   // The running turn's request sanitisation results, begun again when a forget lands (this turn's or the console's).
   let turnSanitise: Readonly<{ forgets: string; memo: TurnSanitiseMemo }> | undefined;
   // The tool loop's context for the turn in flight: the loop marks it external when a result or hosted search was.
-  let turnLoopCtx: Readonly<{ toolArgSourceTaint?: unknown; healthShown?: boolean }> | undefined, turnDosing: ((text: string) => Promise<DosingCheck>) | undefined;
+  let turnLoopCtx: Readonly<{ toolArgSourceTaint?: unknown }> | undefined, turnDosing: ((text: string) => Promise<DosingCheck>) | undefined;
   // The estimated tokens of the owner's reply call apart from its tool turns: tools, system prompt, history and message, as
   // the latest round sent them, so a tool loaded mid-turn narrows the room its results have under the hard ceiling.
   let replyBaseTokens: number | undefined;
@@ -425,7 +424,7 @@ export const createOwnerResponder = (
     recent: [...recentOwnerTurns.values()].filter(turn => !barrier().holds(turn.text)).concat(control.heard().map((steer, index) => ({ message_ref: `${traceId}-steer-${index}`, text: steer.text, sourceQuoteRanges: steer.foreignRanges, steer: true as const }))),
   } } : !ownerTurnActive ? { memoryRun: { ownerId: safety.authenticatedUserId, conversationRef: privateOwner?.memoryChat?.(windowingRef, safety.authenticatedUserId) ?? windowingRef, runId: traceId, ...(privateOwner?.promptOwnText?.(traceId) && !markFollowsReads ? { ownText: true } : {}) } } : {}) });
   let expectedProcedure: string | undefined;
-  const complete = async (trace: string, purpose: string, systemPrompt: string | SystemPrompt, content: string | readonly ConversationModelMessage[], format?: Readonly<{ name: string; schema: Record<string, unknown> }>, attachments?: readonly LLMAttachment[], tools?: readonly LLMTool[], turns?: readonly LLMToolTurn[], modelOverride?: ModelName, callScope?: RunEffectScope, light = false, hostedSearch = true) => {
+  const complete = async (trace: string, purpose: string, systemPrompt: string | SystemPrompt, content: string | readonly ConversationModelMessage[], format?: Readonly<{ name: string; schema: Record<string, unknown> }>, attachments?: readonly LLMAttachment[], tools?: readonly LLMTool[], turns?: readonly LLMToolTurn[], modelOverride?: ModelName, callScope?: RunEffectScope, light = false) => {
     await assertCurrent();
     if (await access.held?.()) throw new OwnerHeldError();
     const system = typeof systemPrompt === 'string' ? systemPrompt : systemPrompt.text;
@@ -485,7 +484,7 @@ export const createOwnerResponder = (
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(format ? { response_format: format } : {}), ...(attachments ? { attachments: [...attachments] } : {}),
           ...(tools ? brainTools(tools, providerSearch && purpose === 'reply' && !light) : {}), ...(turns?.length ? { tool_turns: [...turns] } : {}),
-          ...(tools && ownerTurnActive && purpose === 'reply' && !light && hostedSearch ? { web_search: searchLocation(clock.timezone) } : {}),
+          ...(tools && ownerTurnActive && purpose === 'reply' && !light ? { web_search: searchLocation(clock.timezone) } : {}),
         };
       },
       // Only the owner's own reply has a floor line; a side job that exhausts its route fails to its caller.
@@ -759,7 +758,7 @@ export const createOwnerResponder = (
           budget: turnBudget,
           // The child starts with whatever outside text the parent has read by now, so its reads write nothing on that text's say,
           // and a child whose task was written after the owner's readings were shown fences its egress once it is tainted.
-          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), ...(turnLoopCtx?.healthShown ? { healthShown: true } : {}), runOrigin: runOrigin(), turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
+          ctx: { ...safety, ...memoryContext(), ...ownerReminder(), ...(readOthersWords() || turnLoopCtx?.toolArgSourceTaint === 'external' ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) },
           controlRound: consumeRound,
           complete: async (content, tools, turns) => {
             await assertCurrent();
@@ -791,7 +790,6 @@ export const createOwnerResponder = (
       const turnReads: TrailRead[] | undefined = turnHandlers.some(handler => handler.takes_why) ? [] : undefined;
       const loopCtx = { ...safety, ...memoryContext(), ...ownerReminder(), ...ownerMessage(), ...(turnCarriedOutside ? { carriedOutside: true } : {}), ...(readOthersWords() ? { toolArgSourceTaint: 'external' as const } : {}), runOrigin: runOrigin(), turnId: trace, openFile: openedFiles.open, ...(privateRunScope ?? backgroundScope ? { runScope: privateRunScope ?? backgroundScope } : {}), ...(turnReads ? { turnReads } : {}), session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }) };
       turnLoopCtx = loopCtx;
-      let contextHealthCheck: Readonly<{ key: string; holds: Promise<boolean> }> | undefined;
       // The dosing fence on the streamed and final reply (dosing-fence.ts): a first dosed reply goes back with the reason, a second
       // is withheld. Amounts from the owner's own words this turn and their stored labels (read lazily) pass.
       let fenceNote = '';
@@ -806,7 +804,7 @@ export const createOwnerResponder = (
         showHandlerErrors: true,
         // The menu leads the provider's cache prefix, so the owner's turn offers the same one every round, with or without tool search.
         stableMenu: true,
-        // A run no owner message started sends nothing out once it has read outside content (health-fence.ts).
+        // A run no owner message started sends nothing out once it has read outside content (outside-fence.ts).
         ...(activeOwnerTurn === undefined ? { outsideEgressFence: true } : {}),
         ...(access.thinkingReplay ? { keepMenuToClose: true, onCloseCalls: (calls: number) => log({ trace, hop: 'close_calls_not_run', ms: 0, ok: false, detail: `calls=${calls}` }) } : {}),
         ...(harnessLoader ? { loader: (tools: readonly LLMTool[]) => harnessToolLoader(tools, turnDirect) } : {}),
@@ -990,15 +988,7 @@ export const createOwnerResponder = (
           }
           // The reply step serves machine turns too (reminders, jobs, cards, briefs); only the owner's own turn, and a late answer
           // to it, gets the chat model.
-          // A reading in this request's own context fences the turn's egress once it is tainted, and keeps a hosted search off it.
-          let contextHealth = false;
-          if (!view.healthShown && ((tools !== undefined && ownerTurnActive) || view.tainted)) {
-            const key = `${system.text}\u0000${JSON.stringify(entries)}`;
-            if (contextHealthCheck?.key !== key) contextHealthCheck = { key, holds: healthInContext([{ role: 'system', content: system.text }, ...entries], loopCtx) };
-            contextHealth = await contextHealthCheck.holds;
-          }
-          const answer = await complete(trace, 'reply', system, entries, undefined, files, tools, cut.turns, ownerTurnActive || backgroundOwnerModel ? undefined : auxiliaryModel, undefined, false, !view.healthShown && !contextHealth);
-          return contextHealth ? { ...answer, healthInContext: true } : answer;
+          return complete(trace, 'reply', system, entries, undefined, files, tools, cut.turns, ownerTurnActive || backgroundOwnerModel ? undefined : auxiliaryModel);
         },
         onTool: (event) => {
           // Typed receipt input for the owner reply's last line (receiptLine reads no wording).

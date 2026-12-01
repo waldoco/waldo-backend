@@ -16,7 +16,7 @@ const call = (n: number, name: string, args: object): LLMToolCall => ({ call_id:
 const READING = 'resting HR 52 bpm at the Lotus Hall gym';
 
 it.each([
-  ['without a forget, reading the copy back returns its text', false],
+  ['without a forget, reading the copy back returns the reading whole', false],
   ['a forget reaches a health reading in an offloaded copy: reading it back returns nothing of it', true],
 ] as const)('%s', async (_name, forget) => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`forget-offloaded-reading-${forget}`)), async (_instance, state) => {
@@ -53,7 +53,7 @@ it.each([
     expect(stored, 'the page was offloaded').toBeDefined();
     if (forget) expect(outputs[2], outputs[2]).toContain('"ok":true');
     expect(outputs[3]).toBeDefined();
-    if (!forget) { expect(outputs[3]).toContain('Latest check-in: resting'); expect(outputs[3]).toContain('at the Lotus Hall gym'); return; }
+    if (!forget) { expect(outputs[3]).toContain(`Latest check-in: ${READING}`); return; }
     expect(outputs[3]).not.toContain('52 bpm');
     expect(outputs[3]).not.toContain('Latest check-in');
     expect(outputs[3]).not.toContain('invalid_args');

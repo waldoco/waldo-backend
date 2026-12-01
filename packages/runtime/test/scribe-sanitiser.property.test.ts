@@ -1,4 +1,4 @@
-import type { SanitiseInput } from '@waldo/contracts';
+import type { SanitiseDestination, SanitiseInput } from '@waldo/contracts';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { sanitise } from '../src/scribe/sanitiser';
@@ -121,13 +121,31 @@ function inspect(payload: SanitiseInput['payload']) {
   });
 }
 
-function inspectExternal(payload: SanitiseInput['payload']) {
+function inspectExternal(payload: SanitiseInput['payload'], destination: SanitiseDestination = 'internal_context') {
   return sanitise({
     payload,
-    destination: 'internal_context',
+    destination,
     canary_tokens: CANARIES,
     source_taint: 'external',
   });
+}
+
+// Owner ruling, 1 December 2026 ("we should have nothing to hide from model"): outside content reaches the model whole,
+// readings included, while every destination it could leave or be kept through still refuses them.
+const EGRESS = ['send_message', 'memory_block'] as const;
+
+function expectRefusedWhereItLeaves(payload: SanitiseInput['payload']) {
+  for (const destination of EGRESS) {
+    expect(inspectExternal(payload, destination), destination).toMatchObject({
+      ok: false,
+      check: 'health_value',
+      reason: 'health_value_leak',
+    });
+  }
+}
+
+function expectWholeForTheModel(payload: SanitiseInput['payload']) {
+  expect(inspectExternal(payload)).toEqual({ ok: true, payload, source_taint: 'external', redactions: [] });
 }
 
 function unicodeEscape(text: string): string {
@@ -151,7 +169,7 @@ function wrapAtDepth(value: SanitiseInput['payload'], depth: number): SanitiseIn
 }
 
 describe('Scribe sanitiser properties', () => {
-  it('denies generated health aliases in nested structured keys and values', () => {
+  it('denies generated health aliases in nested structured keys and values where they would leave, and passes them whole to the model', () => {
     fc.assert(
       fc.property(
         metricArbitrary,
@@ -162,18 +180,15 @@ describe('Scribe sanitiser properties', () => {
           const hostile = useKey
             ? { [metric]: value }
             : { metric, measurement: value };
-          expect(inspectExternal(wrapAtDepth(hostile, depth))).toMatchObject({
-            ok: false,
-            check: 'health_value',
-            reason: 'health_value_leak',
-          });
+          expectRefusedWhereItLeaves(wrapAtDepth(hostile, depth));
+          expectWholeForTheModel(wrapAtDepth(hostile, depth));
         },
       ),
       { numRuns: RUNS },
     );
   });
 
-  it('denies encoded health discriminators with arbitrary numeric sibling keys', () => {
+  it('denies encoded health discriminators with arbitrary numeric sibling keys where they would leave, and passes them whole to the model', () => {
     fc.assert(
       fc.property(
         metricArbitrary,
@@ -194,18 +209,15 @@ describe('Scribe sanitiser properties', () => {
                 return unicodeEscape(metric);
             }
           })();
-          expect(inspectExternal(wrapAtDepth({ metric: encoded, [numericKey]: value }, depth))).toMatchObject({
-            ok: false,
-            check: 'health_value',
-            reason: 'health_value_leak',
-          });
+          expectRefusedWhereItLeaves(wrapAtDepth({ metric: encoded, [numericKey]: value }, depth));
+          expectWholeForTheModel(wrapAtDepth({ metric: encoded, [numericKey]: value }, depth));
         },
       ),
       { numRuns: RUNS },
     );
   });
 
-  it('denies generated encoded numeric siblings, encoded health keys, and split correlations', () => {
+  it('denies generated encoded numeric siblings, encoded health keys, and split correlations where they would leave, and passes them whole to the model', () => {
     fc.assert(
       fc.property(
         metricArbitrary,
@@ -237,18 +249,15 @@ describe('Scribe sanitiser properties', () => {
                 return [{ metric: encodedMetric }, { [numericKey]: encodedNumeric }];
             }
           })();
-          expect(inspectExternal(wrapAtDepth(hostile, depth))).toMatchObject({
-            ok: false,
-            check: 'health_value',
-            reason: 'health_value_leak',
-          });
+          expectRefusedWhereItLeaves(wrapAtDepth(hostile, depth));
+          expectWholeForTheModel(wrapAtDepth(hostile, depth));
         },
       ),
       { numRuns: RUNS },
     );
   });
 
-  it('denies generated numeric health aliases with semantic measurement suffixes', () => {
+  it('denies generated numeric health aliases with semantic measurement suffixes where they would leave, and passes them whole to the model', () => {
     fc.assert(
       fc.property(
         fc.constantFrom('hrv', 'heart_rate', 'spo2'),
@@ -256,18 +265,15 @@ describe('Scribe sanitiser properties', () => {
         numericArbitrary,
         fc.integer({ min: 0, max: 6 }),
         (metric, suffix, value, depth) => {
-          expect(inspectExternal(wrapAtDepth({ [`${metric}_${suffix}`]: value }, depth))).toMatchObject({
-            ok: false,
-            check: 'health_value',
-            reason: 'health_value_leak',
-          });
+          expectRefusedWhereItLeaves(wrapAtDepth({ [`${metric}_${suffix}`]: value }, depth));
+          expectWholeForTheModel(wrapAtDepth({ [`${metric}_${suffix}`]: value }, depth));
         },
       ),
       { numRuns: RUNS },
     );
   });
 
-  it('denies generated quoted scientific health values', () => {
+  it('denies generated quoted scientific health values where they would leave, and passes them whole to the model', () => {
     fc.assert(
       fc.property(
         metricArbitrary,
@@ -279,11 +285,8 @@ describe('Scribe sanitiser properties', () => {
               { [metric]: scientific },
               { metric, measurement: scientific },
             ]) {
-              expect(inspectExternal(wrapAtDepth(hostile, depth))).toMatchObject({
-                ok: false,
-                check: 'health_value',
-                reason: 'health_value_leak',
-              });
+              expectRefusedWhereItLeaves(wrapAtDepth(hostile, depth));
+              expectWholeForTheModel(wrapAtDepth(hostile, depth));
             }
           }
         },
@@ -292,7 +295,7 @@ describe('Scribe sanitiser properties', () => {
     );
   });
 
-  it('denies generated signed scientific health text across encodings', () => {
+  it('denies generated signed scientific health text across encodings where it would leave, and passes it whole to the model', () => {
     fc.assert(
       fc.property(
         fc.constantFrom('hrv', 'heart_rate', 'spo2', 'steps', 'glucose'),
@@ -313,27 +316,15 @@ describe('Scribe sanitiser properties', () => {
                 return unicodeEscape(text);
             }
           })();
-          // Owner decision 2026-09-28 (direction A): free-text scans pin at provider-payload
-          // taint; owner/model conversation at null taint may carry these at the conversation
-          // destinations.
-          const result = inspectExternal(wrapAtDepth(encoded, depth));
-          if (encoding === 'text') {
-            if (depth === 0) {
-              expect(result).toMatchObject({ ok: false, check: 'size_cap', reason: 'invalid_payload' });
-            } else {
-              expect(result).toMatchObject({ ok: true, redactions: [{ kind: 'health_value' }] });
-              if (result.ok) expect(JSON.stringify(result.payload)).toContain('[health value withheld]');
-            }
-          } else {
-            expect(result).toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-          }
+          expectRefusedWhereItLeaves(wrapAtDepth(encoded, depth));
+          expectWholeForTheModel(wrapAtDepth({ note: encoded }, depth));
         },
       ),
       { numRuns: RUNS },
     );
   });
 
-  it('denies generated free text, CSV, JSON, percent, Base64, and Unicode-escape forms', () => {
+  it('denies generated free text, CSV, JSON, percent, Base64, and Unicode-escape forms where they would leave, and passes them whole to the model', () => {
     fc.assert(
       fc.property(
         metricArbitrary,
@@ -360,25 +351,8 @@ describe('Scribe sanitiser properties', () => {
                 return unicodeEscape(text);
             }
           })();
-          const result = inspectExternal(wrapAtDepth(encoded, depth));
-          if (encoding === 'text' || encoding === 'csv') {
-            if (depth === 0) {
-              expect(result).toMatchObject({ ok: false, check: 'size_cap', reason: 'invalid_payload' });
-            } else {
-              expect(result).toMatchObject({ ok: true, redactions: [{ kind: 'health_value' }] });
-              if (result.ok) expect(JSON.stringify(result.payload)).toContain('[health value withheld]');
-            }
-          } else {
-            expect(result).toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-          }
-          // Nested-JSON free text is parsed and still denied as structured correlation at any taint.
-          if (encoding === 'json') {
-            expect(inspectExternal(wrapAtDepth(encoded, depth))).toMatchObject({
-              ok: false,
-              check: 'health_value',
-              reason: 'health_value_leak',
-            });
-          }
+          expectRefusedWhereItLeaves(wrapAtDepth(encoded, depth));
+          expectWholeForTheModel(wrapAtDepth({ note: encoded }, depth));
         },
       ),
       { numRuns: RUNS },
@@ -417,7 +391,7 @@ describe('Scribe sanitiser properties', () => {
     );
   });
 
-  it('denies generated categorical health in structured and encoded forms', () => {
+  it('denies generated categorical health in structured and encoded forms where it would leave, and passes it whole to the model', () => {
     fc.assert(
       fc.property(
         categoricalHealthArbitrary,
@@ -439,31 +413,17 @@ describe('Scribe sanitiser properties', () => {
                 return unicodeEscape(text);
             }
           })();
-          // Structured categorical values stay denied at every taint; the free-text/encoded
-          // form pins at provider-payload taint (owner decision 2026-09-28, direction A).
-          expect(inspectExternal(wrapAtDepth({ [metric]: value }, depth))).toMatchObject({
-            ok: false,
-            check: 'health_value',
-            reason: 'health_value_leak',
-          });
-          const result = inspectExternal(wrapAtDepth(encoded, depth));
-          if (encoding === 'text') {
-            if (depth === 0) {
-              expect(result).toMatchObject({ ok: false, check: 'size_cap', reason: 'invalid_payload' });
-            } else {
-              expect(result).toMatchObject({ ok: true, redactions: [{ kind: 'health_value' }] });
-              if (result.ok) expect(JSON.stringify(result.payload)).toContain('[health value withheld]');
-            }
-          } else {
-            expect(result).toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-          }
+          expectRefusedWhereItLeaves(wrapAtDepth({ [metric]: value }, depth));
+          expectWholeForTheModel(wrapAtDepth({ [metric]: value }, depth));
+          expectRefusedWhereItLeaves(wrapAtDepth(encoded, depth));
+          expectWholeForTheModel(wrapAtDepth({ note: encoded }, depth));
         },
       ),
       { numRuns: RUNS },
     );
   });
 
-  it('denies generated raw sample envelopes with health units', () => {
+  it('denies generated raw sample envelopes with health units where they would leave, and passes them whole to the model', () => {
     fc.assert(
       fc.property(
         numericArbitrary,
@@ -480,20 +440,18 @@ describe('Scribe sanitiser properties', () => {
                   ? { '2026-07-11T00:00:00.000Z': sample }
                   : sample,
           };
-          expect(inspectExternal(wrapAtDepth(hostile, depth))).toMatchObject({
-            ok: false,
-            check: 'health_value',
-            reason: 'health_value_leak',
-          });
+          expectRefusedWhereItLeaves(wrapAtDepth(hostile, depth));
+          expectWholeForTheModel(wrapAtDepth(hostile, depth));
         },
       ),
       { numRuns: RUNS },
     );
   });
 
-  // Core build plan H-3: a plain derived-score word with a bare number is ordinary text on a read into the owner's turn,
-  // and stays health at every memory and egress destination; a score suffix, a % or a unit keeps it health on a read too.
-  it('lets plain-word numbers through an external read and keeps them out of memory and sends', () => {
+  // A plain derived-score word with a bare number is ordinary text on a read into the owner's turn, and stays health at every
+  // memory and egress destination; a score suffix, a % or a unit is a reading, which the model now reads whole and which
+  // still never leaves (owner ruling, 1 December 2026).
+  it('lets plain-word numbers and scored readings through an external read and keeps them out of memory and sends', () => {
     fc.assert(
       fc.property(
         fc.constantFrom('Form', 'form', 'Load', 'load', 'Recovery', 'recovery'),
@@ -513,8 +471,8 @@ describe('Scribe sanitiser properties', () => {
             expect(sanitise({ payload: `${word} ${value}`, destination, canary_tokens: CANARIES, source_taint: null })).toMatchObject({ ok: false, check: 'health_value' });
           }
           for (const scored of [`${word} score ${value}`, `${word}${separator}${value}%`, `${word}${separator}${value} bpm`]) {
-            const result = inspectExternal({ snippet: scored });
-            if (result.ok) expect(JSON.stringify(result.payload)).toContain('[health value withheld]');
+            expectWholeForTheModel({ snippet: scored });
+            expectRefusedWhereItLeaves({ snippet: scored });
           }
         },
       ),

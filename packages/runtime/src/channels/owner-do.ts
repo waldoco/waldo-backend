@@ -6597,7 +6597,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           const text = (value ?? '').trim();
           if (text.length === 0 || text.length > APP_CLAIM_TEXT_MAX_V1) return 'spot.edit.failed';
           const checked = await sanitise({ payload: { text }, destination: 'internal_context', source_taint: null, canary_tokens: newSessionCanaryTokens() });
-          if (!checked.ok) return 'spot.edit.failed';
+          if (!checked.ok || checked.redactions.some(redaction => redaction.kind === 'credential')) return 'spot.edit.failed';
           const at = new Date(now).toISOString();
           const where = `owner, ${made ?? 'console:spot.edit'}`;
           if (!memory.correct(spotId, { kind: claim.kind, text, source: 'stated', origin: 'owner', evidence: where, source_ref: where }, at)) return 'spot.edit.failed';
@@ -6638,7 +6638,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           const name = (value ?? '').trim();
           if (name.length === 0 || name.length > APP_PERSON_NAME_MAX_V1) return 'person.rename.failed';
           const checked = await sanitise({ payload: { text: name }, destination: 'internal_context', source_taint: null, canary_tokens: newSessionCanaryTokens() });
-          if (!checked.ok) return 'person.rename.failed';
+          if (!checked.ok || checked.redactions.some(redaction => redaction.kind === 'credential')) return 'person.rename.failed';
           if (!memory.people.rename(spotId, name, new Date(now).toISOString())) return false;
         } else if (action === 'person.ring') {
           const ring = PERSON_RINGS.find((candidate) => candidate === value);
@@ -6658,7 +6658,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
           const text = (value ?? '').trim();
           if (text.length === 0 || text.length > APP_NODE_CORRECTION_MAX_V1) return 'node.correct.failed';
           const checked = await sanitise({ payload: { text }, destination: 'internal_context', source_taint: null, canary_tokens: newSessionCanaryTokens() });
-          if (!checked.ok) return 'node.correct.failed';
+          if (!checked.ok || checked.redactions.some(redaction => redaction.kind === 'credential')) return 'node.correct.failed';
           const corrected = storage.transactionSync(() => correctWelcomeNode(memory, spotId, text, new Date(now).toISOString(), `owner, ${made ?? 'console:node.correct'}`));
           if (!corrected) return false;
           if (corrected.purge.length) await this.forgetPurgeJob().track(memory.purge(corrected.purge, new Date(now).toISOString()).texts);

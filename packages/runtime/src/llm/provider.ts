@@ -1617,9 +1617,6 @@ export class TurnSanitiseMemo {
   }
 }
 
-// An outside tool result the health filter denies is replaced by this, so the model knows the page was read and why
-// it cannot see it.
-const HEALTH_WITHHELD_OUTPUT = JSON.stringify({ ok: false, code: 'withheld', error: "This page's text was withheld by the health-data filter. Try another source or a different page." });
 
 async function sanitiseRequest(
   request: LLMRequest,
@@ -1846,17 +1843,6 @@ async function sanitiseRequest(
         kept.push(single.payload[0] as LLMToolTurn);
         continue;
       }
-      // An outside result the health filter still denies after its spans are withheld is replaced whole, call arguments
-      // included, by a typed withheld result; none of its content reaches the model, and the turn goes on.
-      if (!single.ok && single.error.hook === 'scribe_sanitise' && single.error.reason === 'scribe:health_value_leak' && taintAt(index) === 'external') {
-        const withheld = await sanitiseValue([{ call: { ...turn.call, arguments: strippedArguments(index, turn) }, output: HEALTH_WITHHELD_OUTPUT }], 'internal_context', 'external');
-        if (!withheld.ok || !Array.isArray(withheld.payload) || withheld.payload.length !== 1) {
-          return { ok: false, error: withheld.ok ? new HookHaltError('llm_provider', 'withheld turn invalid', 'transient') : withheld.error, scribeDestination: 'internal_context' };
-        }
-        receipts.add(withheld.payload[0] as LLMToolTurn);
-        kept.push(withheld.payload[0] as LLMToolTurn);
-        continue;
-      }
       if (!single.ok && !softScribe(single.error)) {
         return { ...single, scribeDestination: 'internal_context' };
       }
@@ -1889,22 +1875,8 @@ async function sanitiseRequest(
     const batchTaint: SourceTaint = kept.some((_turn, index) => taintAt(index) === 'external')
       ? 'external'
       : sourceTaint.data;
-    // The owner's own readings stay in view beside outside content; the tool loop fences every call that could carry one out
-    // (conversation/health-fence). The batch pass reads them at their own taint: the outside-taint pass covers every other
-    // turn, and a second pass at the run's taint covers the whole batch, size included.
-    const ownerHealth = new Set<number>();
-    if (batchTaint === 'external') {
-      for (let i = 0; i < kept.length; i += 1) {
-        if (taintAt(i) === 'external' || receipts.has(kept[i]!)) continue;
-        const outside = await sanitiseValue([kept[i]!], 'internal_context', 'external');
-        if (!outside.ok && outside.error.reason === 'scribe:health_value_leak') ownerHealth.add(i);
-      }
-    }
-    const batchPass = async () => {
-      if (ownerHealth.size === 0) return sanitiseValue(kept, 'internal_context', batchTaint);
-      const outside = await sanitiseValue(kept.filter((_turn, i) => !ownerHealth.has(i)), 'internal_context', batchTaint);
-      return outside.ok ? sanitiseValue(kept, 'internal_context', sourceTaint.data) : outside;
-    };
+    // Readings stay in view beside outside content (owner rulings, 1 December 2026).
+    const batchPass = () => sanitiseValue(kept, 'internal_context', batchTaint);
     const COMPACT_HEAD = 4_000;
     const omittedTurns = new Set<number>();
     let batch = await batchPass();
