@@ -107,6 +107,9 @@ export type ToolDispatcherContext = HookRuntimeContext & {
   // "Why this changed": the turn's successful reads, which the tool loop records while the trail is on, and the steps a
   // proposing call claimed (its `why`, taken off its arguments).
   turnReads?: TrailRead[];
+  // Set by a local tool loop, through the dispatch options: a call that is the turn's whole answer (a reaction standing in for the reply) closes the turn
+  // with this as its reply once its round's calls have run, without another model call.
+  closeTurn?: (reply: string) => void;
   claimedWhy?: unknown;
   whySteps?: readonly TrailStep[];
   // Where the owner asked: the surface and conversation of the owner's own turn, or of the turn whose card an approved replay
@@ -197,6 +200,8 @@ export type DispatchToolOptions<Ctx extends ToolDispatcherContext> = {
   extraHooks?: HookRegistry<Ctx>;
   maxResultJsonChars?: number;
   offload?: ToolOutputStore;
+  // Handed to the handler as ctx.closeTurn, leaving the caller's ctx (and what hooks write back to it) as it is.
+  closeTurn?: (reply: string) => void;
   trustedEffect?: Readonly<{
     prepare(input: Readonly<{ tool: ToolName; args: unknown }>): Promise<TrustedToolEffect>;
   }>;
@@ -401,7 +406,7 @@ export async function dispatchTool<Ctx extends ToolDispatcherContext>(
       ctx.runScope?.admit();
       const store = options.offload;
       const limit = readLimitMs(tool.data, options.toolDeadline);
-      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, tool.data, text, ctx, store) } : {}) }), limit);
+      const settled = await withinLimit(() => handler.handle(args, { ...ctx, toolCallId: call.id, ...(claimedWhy === undefined ? {} : { claimedWhy }), ...(store ? { keepOutput: (text: string) => keepGuarded(call.id, tool.data, text, ctx, store) } : {}), ...(options.closeTurn ? { closeTurn: options.closeTurn } : {}) }), limit);
       if (settled === GIVEN_UP) return failDispatch(call.id, tool.data, readTimedOut(limit!), 'transient', 'timed_out');
       handlerResult = settled;
     }
