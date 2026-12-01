@@ -33,7 +33,7 @@ export const appJsonWireBytes = (value: unknown): number => {
   return bytes;
 };
 export const appSendWireFits = (value: unknown): boolean => appJsonWireBytes(value) <= APP_SEND_MAX_WIRE_BYTES;
-// The console invite code (runtime identity/invite-code.ts). Sign-in admits a new member only
+// An invite code the console issued (20 symbols, no I, O, 0 or 1). Sign-in admits a new member only
 // by its hash, so both the code request and the verify carry it; the app upper-cases first.
 const invite = z.string().regex(/^[A-HJ-NP-Z2-9]{20}$/);
 export const appCodeRequestSchema = z.strictObject({ email: z.email().max(254), invite: invite.optional() });
