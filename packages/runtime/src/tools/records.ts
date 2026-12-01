@@ -154,8 +154,6 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   read_mcp_tool: { brain: 'web', scope: 'deny', concurrent: false, probe: 'strip', ownerTurnOnly: false, long: false, claim: null, replay: read('deploy-configured Google MCP reads carry a host-derived read intent through the connector-proxy; reads on owner-connected servers run only for tools the owner allowed at their current definition digest (a read allowed by connecting from an official tile only in an untainted turn the owner started) and have no intent ledger, so a replay runs the read again (tools/live/mcp.ts); a tool that sends as the owner (mcp-catalogue sends_as_owner) is refused here and goes through call_mcp_tool; either way the remote server is trusted to be read-only') },
   search_mcp_tools: { brain: 'web', scope: 'deny', concurrent: false, probe: 'strip', ownerTurnOnly: false, long: false, claim: null, replay: read('searches stored tool definitions, refreshing a stale list with tools/list; runs no server tool') },
   read_drive: { brain: 'web', scope: 'deny', concurrent: true, probe: 'keep', ownerTurnOnly: false, long: true, claim: null, replay: read() },
-  search_connector: { brain: 'web', scope: 'deny', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER + ' (schema only)') },
-  propose_schedule: { brain: 'calendar', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER + ' (schema only)') },
   search_tools: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: read() },
   list_reminders: { brain: 'core', scope: 'allow', concurrent: true, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: read() },
   read_tool_output: { brain: 'memory', scope: 'deny', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: read() },
@@ -256,16 +254,9 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   forget_memory: { brain: 'memory', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: 'memory_forgotten', replay: unknown('local forget plus retained history cleanup; reconcile scope before retrying') },
   // No live handler in this tree, so the effect is unverified: give each a claim label when its handler ships.
   execute_action: { brain: 'actions', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
-  write_task: { brain: 'calendar', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
-  update_task: { brain: 'calendar', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
-  draft_document: { brain: 'artifacts', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
-  write_sheet_cell: { brain: 'artifacts', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
   execute_code: { brain: 'actions', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
-  create_thread: { brain: 'memory', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
   delete_message: { brain: 'mail', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
   restore_message: { brain: 'mail', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
-  archive_thread: { brain: 'mail', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
-  update_thread_topics: { brain: 'memory', scope: 'allow', concurrent: false, probe: 'keep', ownerTurnOnly: false, long: false, claim: null, replay: unknown(NO_HANDLER) },
 };
 
 // The tools whose record says yes to one fact, for the callers that hold a set.
@@ -306,18 +297,18 @@ export const brainTools = (tools: readonly LLMTool[], toolSearch: boolean): Pick
 // The kind of work the owner sees a running tool doing (app chat=3 `activity`). Not the brain placement: most of the
 // slow reads (mail search, calendar, web, health) sit in core. Every tool is named so a new one fails the build here too.
 const TOOL_ACTIVITY: Readonly<Record<ToolName, AppChatActivityKind>> = {
-  search_communication: 'mail', read_thread: 'mail', read_mail_attachment: 'mail', get_communication: 'mail', search_contacts: 'mail', send_email: 'mail', send_agent_mail: 'mail', draft_email: 'mail', archive_thread: 'mail', delete_message: 'mail', restore_message: 'mail',
-  query_calendar: 'calendar', query_phone_calendar: 'calendar', query_availability: 'calendar', propose_calendar_change: 'calendar', propose_calendar_plan: 'calendar', propose_schedule: 'calendar',
-  get_tasks: 'tasks', propose_google_task_change: 'tasks', write_task: 'tasks', update_task: 'tasks',
+  search_communication: 'mail', read_thread: 'mail', read_mail_attachment: 'mail', get_communication: 'mail', search_contacts: 'mail', send_email: 'mail', send_agent_mail: 'mail', draft_email: 'mail', delete_message: 'mail', restore_message: 'mail',
+  query_calendar: 'calendar', query_phone_calendar: 'calendar', query_availability: 'calendar', propose_calendar_change: 'calendar', propose_calendar_plan: 'calendar',
+  get_tasks: 'tasks', propose_google_task_change: 'tasks',
   web_search: 'web', browse_page: 'web', browse_act: 'web',
   // A connected MCP server can be mail, calendar or anything else, and the kind comes from the tool name alone.
-  read_mcp_tool: 'working', search_mcp_tools: 'working', call_mcp_tool: 'working', search_connector: 'working',
+  read_mcp_tool: 'working', search_mcp_tools: 'working', call_mcp_tool: 'working',
   read_drive: 'files', read_document: 'files', workspace_list: 'files', workspace_read: 'files', workspace_search: 'files', workspace_write: 'files', workspace_render: 'files', extract_archive: 'files',
   get_health: 'health', get_screen_time: 'health', get_device_context: 'working', get_weather: 'working', get_crs: 'health', get_master_metrics: 'health', list_health_logs: 'health', log_meal: 'health', log_workout: 'health', delete_health_log: 'health', set_sleep_need: 'health',
   track_medication: 'health', log_medication: 'health', list_medications: 'health', stop_medication: 'health',
-  read_memory: 'memory', remember: 'memory', read_notes: 'memory', whats_new_since: 'memory', weigh_mail: 'memory', person_view: 'memory', device_day: 'working', get_health_baselines: 'health', query_health: 'health', set_health_baseline: 'memory', request_phone_sync: 'health', rewrite_notes: 'memory', memory_files: 'memory', write_home_card: 'memory', search_episodes: 'memory', forget_memory: 'memory', list_owner_findings: 'memory', record_owner_finding: 'memory', read_import: 'memory', import_memories: 'memory', read_tool_output: 'memory', create_thread: 'memory', update_thread_topics: 'memory', search_history: 'memory',
+  read_memory: 'memory', remember: 'memory', read_notes: 'memory', whats_new_since: 'memory', weigh_mail: 'memory', person_view: 'memory', device_day: 'working', get_health_baselines: 'health', query_health: 'health', set_health_baseline: 'memory', request_phone_sync: 'health', rewrite_notes: 'memory', memory_files: 'memory', write_home_card: 'memory', search_episodes: 'memory', forget_memory: 'memory', list_owner_findings: 'memory', record_owner_finding: 'memory', read_import: 'memory', import_memories: 'memory', read_tool_output: 'memory', search_history: 'memory',
   set_reminder: 'reminders', list_reminders: 'reminders', cancel_reminder: 'reminders', open_loop: 'reminders', close_loop: 'reminders', track_responsibility: 'reminders', list_responsibilities: 'reminders', close_responsibility: 'reminders',
-  create_artifact: 'artifacts', revise_artifact: 'artifacts', restore_artifact: 'artifacts', export_artifact: 'artifacts', list_artifacts: 'artifacts', read_artifact: 'artifacts', draft_document: 'artifacts', write_sheet_cell: 'artifacts',
+  create_artifact: 'artifacts', revise_artifact: 'artifacts', restore_artifact: 'artifacts', export_artifact: 'artifacts', list_artifacts: 'artifacts', read_artifact: 'artifacts',
   set_proactivity: 'settings', set_schedule_preference: 'settings', set_quest: 'health', set_experiment: 'health', review_experiment: 'health', set_standing_order: 'settings', cancel_standing_order: 'settings', list_standing_orders: 'settings', propose_standing_grant: 'calendar', revoke_standing_grant: 'settings', pause_autonomy: 'settings', send_console_link: 'settings', connect_app: 'settings',
   search_tools: 'skills', skills_list: 'skills', skills_load: 'skills', skills_install: 'skills', skills_disable: 'skills',
   send_message: 'actions', propose_action: 'actions', raise_approval: 'actions', approve_shown: 'actions', send_progress_note: 'actions', owner_message_heard: 'working', attach_file: 'actions', react_to_message: 'actions', offer_replies: 'actions', end_run: 'working', show_chart: 'actions', show_health_chart: 'actions', use_mac: 'actions', update_todo: 'actions', execute_action: 'actions', execute_code: 'actions',

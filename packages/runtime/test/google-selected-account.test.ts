@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest';
 import { googleHandlers } from '../src/tools/live/google';
 import { readDriveHandler } from '../src/tools/live/drive';
-import { queryCalendarArgsSchema,getCommunicationArgsSchema,searchCommunicationArgsSchema,readThreadArgsSchema,getTasksArgsSchema,readDriveArgsSchema,queryAvailabilityArgsSchema,draftEmailArgsSchema,proposeCalendarChangeArgsSchema,proposeScheduleArgsSchema,writeSheetCellArgsSchema } from '@waldo/contracts';
+import { queryCalendarArgsSchema,getCommunicationArgsSchema,searchCommunicationArgsSchema,readThreadArgsSchema,getTasksArgsSchema,readDriveArgsSchema,queryAvailabilityArgsSchema,draftEmailArgsSchema,proposeCalendarChangeArgsSchema } from '@waldo/contracts';
 const account={connection_id:'work',email:'work@example.com'};
 const desk={propose:async()=>'',proposeSendEmail:async()=>'',record:()=>{}};
 const clock={timezone:'UTC',now:()=>new Date('2026-10-08T00:00:00Z')};
 it('Google schemas admit optional validated account email',()=>{
- const cases=[ [queryCalendarArgsSchema,{}],[getCommunicationArgsSchema,{}],[searchCommunicationArgsSchema,{query:'topic'}],[readThreadArgsSchema,{thread_id:'t'}],[getTasksArgsSchema,{}],[readDriveArgsSchema,{action:'recent'}],[queryAvailabilityArgsSchema,{date_range:{from:'2026-10-08T00:00:00Z',to:'2026-10-08T01:00:00Z'},duration_minutes:30}],[draftEmailArgsSchema,{to:['to@example.com'],subject:'s',body_markdown:'b'}],[proposeCalendarChangeArgsSchema,{action:'cancel',event_id:'e',reason:'r'}],[proposeScheduleArgsSchema,{attendees:['to@example.com'],duration_min:30,title:'t'}],[writeSheetCellArgsSchema,{sheet_id:'s',range:'A1',value:'x'}] ] as const;
+ const cases=[ [queryCalendarArgsSchema,{}],[getCommunicationArgsSchema,{}],[searchCommunicationArgsSchema,{query:'topic'}],[readThreadArgsSchema,{thread_id:'t'}],[getTasksArgsSchema,{}],[readDriveArgsSchema,{action:'recent'}],[queryAvailabilityArgsSchema,{date_range:{from:'2026-10-08T00:00:00Z',to:'2026-10-08T01:00:00Z'},duration_minutes:30}],[draftEmailArgsSchema,{to:['to@example.com'],subject:'s',body_markdown:'b'}],[proposeCalendarChangeArgsSchema,{action:'cancel',event_id:'e',reason:'r'}] ] as const;
  for(const [schema,args] of cases){expect(schema.safeParse({...args,account:account.email}).success).toBe(true);expect(schema.safeParse({...args,account:'invalid'}).success).toBe(false);}
 });
 it('routes selected mail account and stamps the actual selected account',async()=>{

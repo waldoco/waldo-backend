@@ -2,12 +2,7 @@ import { z } from 'zod';
 import type { TriggerType } from '../core/trigger';
 
 // Canonical tool-name union — single owner of the tool surface. Never assert a tool count
-// in prose; derive it from this union (ADR-0021 amendment). Order is contract: reads 1-16,
-// copilot writes + reclassified search_connector + deferred execute_code 17-24 (ADR-0021),
-// threading 25-29 (ADR-0039), search_tools 30 (ADR-0034 first-class lazy discovery),
-// reminders 31-33 (owner queue slice 2), propose_calendar_change 34 (slice 3),
-// open loops and proactivity 35-37 (W6), tool-output offload read 38 (TE3).
-// browse_page 40 (B-tool-1 read-only browser slice). browse_act 41 (B-tool-2 bounded actions).
+// in prose; derive it from this union (ADR-0021 amendment).
 // 'query_calendar' is the ratified name (ADR-0040) — 'get_schedule' is drift.
 // 'execute_code' stays typed while dispatchable nowhere (ADR-0050): eligibility is a
 // TOOL_PERMISSIONS change, never a breaking type change.
@@ -37,9 +32,6 @@ export const toolNameSchema = z.enum([
   'read_mcp_tool',
   'search_mcp_tools',
   'read_drive',
-  'write_task',
-  'update_task',
-  'draft_document',
   'create_artifact',
   'revise_artifact',
   // restore_artifact: bring back a kept earlier revision as a new one, so a revise can be undone.
@@ -47,15 +39,9 @@ export const toolNameSchema = z.enum([
   'export_artifact',
   'draft_email',
   'send_email',
-  'search_connector',
-  'propose_schedule',
-  'write_sheet_cell',
   'execute_code',
-  'create_thread',
   'delete_message',
   'restore_message',
-  'archive_thread',
-  'update_thread_topics',
   'search_tools',
   'set_reminder',
   'list_reminders',
@@ -227,13 +213,12 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_availability',
     'read_memory',
     'search_episodes',
-    'search_connector',
     'propose_action',
     'send_message',
     'skills_load',
   ],
   fetch_alert: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'read_memory', 'propose_action', 'send_message', 'skills_load'],
-  patrol: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'read_memory', 'search_connector', 'propose_action', 'skills_load'],
+  patrol: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'read_memory', 'propose_action', 'skills_load'],
   pre_brief_sweep: [
     'get_crs',
     'get_health',
@@ -250,7 +235,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_availability',
     'read_memory',
     'search_episodes',
-    'search_connector',
     'skills_load',
   ],
   handoff_explore: [
@@ -270,7 +254,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_availability',
     'read_memory',
     'search_episodes',
-    'search_connector',
     'web_search',
     'browse_page',
     'read_document',
@@ -284,14 +267,9 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
   // explicit user approval through propose_action (ADR-0008).
   handoff_act: [
     'execute_action',
-    'write_task',
-    'update_task',
-    'draft_document',
     'create_artifact',
     'revise_artifact',
     'draft_email',
-    'propose_schedule',
-    'write_sheet_cell',
     'send_message',
     'skills_load',
   ],
@@ -302,11 +280,10 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_calendar',
     'connect_service',
     'get_tasks',
-    'update_task',
     'propose_action',
     'skills_load',
   ],
-  intervention: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'query_phone_calendar', 'read_memory', 'update_task', 'propose_action', 'skills_load'],
+  intervention: ['get_crs', 'get_health', 'get_screen_time', 'get_device_context', 'get_weather', 'query_phone_calendar', 'read_memory', 'propose_action', 'skills_load'],
   // Everything except execute_code (ADR-0050) — no trigger ever gets the full surface.
   user_message: [
     'use_mac',
@@ -337,7 +314,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'remember',
     'forget_memory',
     'search_episodes',
-    'search_connector',
     'web_search',
     'browse_page',
     'browse_act',
@@ -349,9 +325,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'read_mcp_tool',
     'search_mcp_tools',
     'read_drive',
-    'write_task',
-    'update_task',
-    'draft_document',
     'create_artifact',
     'revise_artifact',
     'restore_artifact',
@@ -375,16 +348,11 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'request_phone_sync',
     'show_chart',
     'show_health_chart',
-    'propose_schedule',
-    'write_sheet_cell',
     'propose_action',
     'execute_action',
     'send_message',
-    'create_thread',
     'delete_message',
     'restore_message',
-    'archive_thread',
-    'update_thread_topics',
     'search_tools',
     'set_reminder',
     'list_reminders',
@@ -445,7 +413,6 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'query_calendar',
     'connect_service',
     'read_memory',
-    'propose_schedule',
     'propose_action',
     'send_message',
     'skills_load',
