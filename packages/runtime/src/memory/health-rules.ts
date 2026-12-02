@@ -6,7 +6,7 @@ export const HEALTH_MEMORY_RULES = [
   'Health: keep what the owner tells you about their own health, numbers included: how they feel, routines, goals and readings they state.',
   'A stated reading is a moment: date it in the claim ("On 22 Oct said resting HR was 52"); a newer one is a new claim and the old stays as history. A goal is a standing claim they can replace.',
   'Your own reads of their health may be kept too, numbers included, dated and marked as yours. Synced wearable series stay where get_health reads them live, not copied in whole.',
-  'Keep no inferred condition or diagnosis, no government or insurance id, and no one else\'s health unless the owner asks.',
+  'A condition the owner names in their own words is kept, dated, as theirs; your own read stays an observation marked as yours, never a diagnosis. Keep no government or insurance id, and no one else\'s health unless the owner asks.',
 ];
 // A stated sleep need is a dated moment like any stated reading; the health settings hold the current figure while coaching is on.
 // The background writers carry the rule with the others; in chat it is in the system prompt's Remembering section.
