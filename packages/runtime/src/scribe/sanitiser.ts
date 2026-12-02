@@ -438,6 +438,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[abceoprs]-[A-Za-z0-9-]{10,}/,
   /\bsb_secret_[A-Za-z0-9_-]{16,}\b/,
   /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|secret|password)\s*[:=]\s*["']?[A-Za-z0-9._~+\/-]{12,}["']?/i,
 ];
@@ -1734,18 +1735,37 @@ function guardPrepared(raw: PreparedInput, earlier: Redaction[]): SanitiseResult
 
 export const CREDENTIAL_MARKER = '[credential removed]';
 const escapedPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const credentialPatterns = (canaryTokens: readonly string[]): readonly RegExp[] => [
+  ...canaryTokens.filter((token) => token.length > 0).map((token) => new RegExp(escapedPattern(token), 'gi')),
+  // A match runs on to the end of its word: a secret's tail past a character its pattern stops at is still the secret.
+  ...SECRET_PATTERNS.map((pattern) => new RegExp(`(?:${pattern.source})\\S*`, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)),
+];
+// Every pattern reads the text as it came, and spans that overlap or touch join into one marker: a pattern run over text an
+// earlier one had rewritten would miss a key whose middle was already replaced (a canary inside it), and keep its tail.
+const joinedSpansOut = (text: string, patterns: readonly RegExp[]): { text: string; count: number } => {
+  const spans = patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => [match.index, match.index + match[0].length] as [number, number]))
+    .sort((a, b) => a[0] - b[0]);
+  const joined: [number, number][] = [];
+  for (const [start, end] of spans) {
+    const last = joined.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end); else joined.push([start, end]);
+  }
+  let out = '', at = 0;
+  for (const [start, end] of joined) { out += text.slice(at, start) + CREDENTIAL_MARKER; at = end; }
+  return { text: out + text.slice(at), count: joined.length };
+};
+// One string with each canary and written secret replaced, for a caller that clears a model's text before the scribe reads it.
+export const credentialSpansOut = (text: string, canaryTokens: readonly string[]): string => joinedSpansOut(text, credentialPatterns(canaryTokens)).text;
 // Each canary and each written secret replaced by the marker, in every string and key; a value under a secret-named field
 // is replaced whole, as the structured check reads it.
 function withoutCredentialSpans(payload: JsonValue, canaryTokens: readonly string[]): { invalid: boolean; payload: JsonValue; count: number } {
   let count = 0;
-  const patterns = [
-    ...canaryTokens.filter((token) => token.length > 0).map((token) => new RegExp(escapedPattern(token), 'gi')),
-    // A match runs on to the end of its word: a secret's tail past a character its pattern stops at is still the secret.
-    ...SECRET_PATTERNS.map((pattern) => new RegExp(`(?:${pattern.source})\\S*`, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)),
-  ];
+  const patterns = credentialPatterns(canaryTokens);
   const transformed = transformJsonStrings(payload, (text, key) => {
     if (key !== undefined && text.trim().length >= 12 && SECRET_FIELD_KEY.test(key.trim())) { count += 1; return CREDENTIAL_MARKER; }
-    return patterns.reduce((out, pattern) => out.replace(pattern, () => { count += 1; return CREDENTIAL_MARKER; }), text);
+    const cleared = joinedSpansOut(text, patterns);
+    count += cleared.count;
+    return cleared.text;
   });
   return transformed.invalid ? { invalid: true, payload, count: 0 } : { invalid: false, payload: transformed.payload, count };
 }
