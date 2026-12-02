@@ -69,13 +69,13 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
       .toArray().map(row => ({ ...row, attempts: row.attempts ?? 0 }));
   // New facts wake the brain once per burst: the first fact places a run a merge window out, and every fact until it runs
   // joins it. A shorter window (a fact the owner is waiting on, such as a card they just decided) pulls that run forward;
-  // nothing pushes it back.
+  // nothing pushes it back. A waiting run whose row is not armed (paused by an older release, or lost) is placed again.
   const factsArrived = async (windowMs = FACTS_MERGE_MS): Promise<LoopJob> => {
     const at = now();
     const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
     if (waiting) {
-      const due = get(waiting.id)!.due_at;
-      if (due !== null && due > at + windowMs) await postpone(waiting.id, at + windowMs);
+      const row = sql.exec<{ status: string; due_at: number }>('SELECT status, due_at FROM schedule WHERE id = ?', waiting.id).toArray()[0];
+      if (!row || row.status !== 'armed' || row.due_at > at + windowMs) await place(waiting.id, at + windowMs);
       return get(waiting.id)!;
     }
     return arm({ id: `facts:${at}`, kind: 'facts', due_at: at + windowMs, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
