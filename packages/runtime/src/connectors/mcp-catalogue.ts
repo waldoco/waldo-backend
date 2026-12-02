@@ -83,7 +83,7 @@ export const tileTarget = (id: string, serverUrl: string): McpCatalogueEntry | u
 // about is the whole tile text and ends with consent; consent is also sent on its own (null when connecting grants
 // nothing) so the console keeps it in view beside the Connect button.
 export type McpCatalogueTile = Readonly<{ id: string; label: string; about: string; consent: string | null; url: string; connected: boolean }>;
-const SENDS_AS_OWNER = 'Messages Waldo sends go out as you: one you ask for goes at once, and one Waldo starts, or one after it read a message or page from outside, asks you first. Every send is listed in Patrol.';
+const SENDS_AS_OWNER = 'Messages Waldo sends go out as you: one you ask for goes at once, and one Waldo starts, or any while it has flagged a message as suspicious, asks you first. Every send is listed in Patrol.';
 const RUNS = 'whenever it helps, with no card, and makes the changes you ask for at once. It asks you first before a deletion you did not ask for, anything while it has flagged a message as suspicious, and a tool that changed since it first saw it.';
 const tileConsent = (entry: McpCatalogueEntry): string | null => {
   if (isReviewedGranola(entry.url, entry.issuer)) return null;

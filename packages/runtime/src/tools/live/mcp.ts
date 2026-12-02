@@ -155,15 +155,11 @@ export type McpDesk = Readonly<{
 // The owner's own connected servers (connectors/mcp-connections), held by the owner object.
 export type McpOwnerServers = Pick<McpConnections, 'list' | 'search' | 'describe' | 'invoke' | 'checkAnswers'>;
 const ownerHas = (owner: McpOwnerServers | undefined, server: string) => owner?.list().some((connection) => connection.name === server) ?? false;
-// The recipient check for a send that speaks as the owner: the owner's own request whose only outside content is this
-// server's tool definitions, so nothing outside could have steered who it goes to. Anything a tool read counts, the same
-// server's included: on Slack it is other people's messages.
-const sendTurn = (ctx: ToolDispatcherContext | undefined) => (server: string): boolean => {
-  if (ctx?.ownerInitiated !== true || ctx.trigger !== 'user_message' || ctx.sourceTaint === 'external' || !ctx.turnId || !ctx.toolCallId) return false;
-  if (ctx.toolArgSourceTaint !== 'external') return true;
-  const origins = ctx.taintOrigins ?? [];
-  return origins.length > 0 && origins.every((origin) => origin === 'none' || origin === `mcptools:${server}`);
-};
+// The recipient check for a send that speaks as the owner: the owner's own message started this turn, and the call is bound
+// to it. What the turn read since (other people's messages, a page) restricts nothing; the model's flag on a stranger's
+// content holds the send (mcpCallNeedsCard).
+const sendTurn = (ctx: ToolDispatcherContext | undefined) => (_server: string): boolean =>
+  ctx?.ownerInitiated === true && ctx.trigger === 'user_message' && ctx.sourceTaint !== 'external' && !!ctx.turnId && !!ctx.toolCallId;
 // Where a search's outside content came from: one server's tool text, none at all, or unknown (several servers, failures).
 const searchOrigin = (found: Awaited<ReturnType<McpOwnerServers['search']>>): string | undefined => {
   if (found.failures.length) return undefined;

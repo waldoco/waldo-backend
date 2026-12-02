@@ -283,7 +283,7 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
   };
   const sendsAsOwner = (r: Row, def: McpToolDef) => catalogueEntry(r.server_url, r.issuer)?.sends_as_owner === true && !isRead(r, def);
   // Whether a tool runs with no owner card. Reads run on every run. A write takes the card only on the closed fence list: a
-  // send as the owner unless they asked for it in a turn whose recipients nothing outside could steer (sendTurn), and a
+  // send as the owner unless they asked for it in their own turn (sendTurn), and a
   // deletion the server marks destructive unless they asked (asked). A definition that moved since Waldo first saw it takes
   // the card whatever it is. A flagged run's writes are held by the caller (hooks/registry mcpCallNeedsCard).
   const runsWithoutAsking = (r: Row, def: McpToolDef, digest: string, asked: boolean, sendTurn: boolean) => {
@@ -759,7 +759,7 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
     },
 
     // The model's search over the owner's tools: words, or one server's full list, a page at a time. ownerTurn: whether the owner
-    // asked for this turn's work in their own words; sendTurn: whether, as well, nothing outside could steer a send's recipients.
+    // asked for this turn's work in their own words; sendTurn: whether, as well, the owner's own message started the turn.
     async search(input: Readonly<{ query?: string; server?: string; cursor?: string; ownerTurn?: (server: string) => boolean; sendTurn?: (server: string) => boolean }>): Promise<Readonly<{ tools: readonly McpToolCard[]; next_cursor?: string; servers: readonly Readonly<{ name: string; status: McpStatus; tools: number; tools_capped?: true; server_text?: Readonly<{ instructions: string }> }>[]; unmatched?: true; failures: readonly string[]; questions_waiting?: readonly McpWaiting[] }>> {
       const targets = input.server ? [live(input.server)] : rows().filter((r) => r.status === 'active');
       const failures: string[] = [];

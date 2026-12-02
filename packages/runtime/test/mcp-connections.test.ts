@@ -705,7 +705,7 @@ describe('Official servers from the catalogue', () => {
 
   it('keeps what Slack sends as the owner in its consent, beside what runs at once, and only the description in front', () => {
     const slack = catalogueTiles([]).find((tile) => tile.id === 'slack')!;
-    const sends = 'Messages Waldo sends go out as you: one you ask for goes at once, and one Waldo starts, or one after it read a message or page from outside, asks you first. Every send is listed in Patrol.';
+    const sends = 'Messages Waldo sends go out as you: one you ask for goes at once, and one Waldo starts, or any while it has flagged a message as suspicious, asks you first. Every send is listed in Patrol.';
     expect(slack.consent).toBe(`${sends} Waldo reads Slack whenever it helps, with no card, and makes the changes you ask for at once. It asks you first before a deletion you did not ask for, anything while it has flagged a message as suspicious, and a tool that changed since it first saw it.`);
     expect(slack.about).toBe(`Search messages and read channels and threads. ${slack.consent}`);
     expect(MCP_CATALOGUE.find((entry) => entry.id === 'slack')!.about).toBe('Search messages and read channels and threads.');
@@ -946,25 +946,32 @@ describe('Slack, an official server that signs in only with a pre-registered cli
     expect(posts(rig.world)).toBe(1);
   }));
 
-  it('cards the send after the turn read Slack messages, the web, or started from outside, when the owner did not start it, or in a flagged run', withRig('slack-loop-tainted', slack, async (rig) => {
+  it('sends the owner\'s own ask after the turn read Slack messages or the web; cards a send from a turn that started outside or one Waldo started; holds one in a flagged run', withRig('slack-loop-tainted', slack, async (rig) => {
     await linked(rig);
     const readThread = { name: 'read_mcp_tool', arguments: { server: 'slack', tool: 'slack_read_thread', args: { channel: 'C1' } } };
     for (const [calls, over] of [
-      [[readThread, sendCall], {}],
-      [[{ name: 'search_mcp_tools', arguments: { server: 'slack' } }, readThread, sendCall], {}],
-      [[{ name: 'web_search', arguments: { query: 'launch' } }, sendCall], {}],
-      [[sendCall], { sourceTaint: 'external' as const }],
-      [[sendCall], { toolArgSourceTaint: 'external' as const }],
-      [[sendCall], { ownerInitiated: false, runOrigin: 'waldo', ownerMessage: undefined }],
+      [[readThread, sendCall], { turnId: 'turn-read' }],
+      [[{ name: 'search_mcp_tools', arguments: { server: 'slack' } }, readThread, sendCall], { turnId: 'turn-search' }],
+      [[{ name: 'web_search', arguments: { query: 'launch' } }, sendCall], { turnId: 'turn-web' }],
+      [[sendCall], { turnId: 'turn-marked', toolArgSourceTaint: 'external' as const }],
     ] as const) {
       const { steps, proposals } = await slackTurn(rig, calls, over);
       expect(steps.at(-1), JSON.stringify(calls)).toEqual(['call_mcp_tool', 'ran']);
-      expect(proposals, JSON.stringify(calls)).toHaveLength(1);
+      expect(proposals, JSON.stringify(calls)).toEqual([]);
+    }
+    expect(posts(rig.world)).toBe(4);
+    for (const [calls, over] of [
+      [[sendCall], { sourceTaint: 'external' as const }],
+      [[sendCall], { ownerInitiated: false, runOrigin: 'waldo', ownerMessage: undefined }],
+    ] as const) {
+      const { steps, proposals } = await slackTurn(rig, calls, over);
+      expect(steps.at(-1), JSON.stringify(over)).toEqual(['call_mcp_tool', 'ran']);
+      expect(proposals, JSON.stringify(over)).toHaveLength(1);
     }
     // In a run the model flagged, the host holds the send before the tool runs, and the owner decides it on a card.
     expect((await slackTurn(rig, [sendCall], { flaggedMalicious: () => true })).steps).toEqual([['call_mcp_tool', 'forbidden']]);
-    expect(posts(rig.world)).toBe(0);
-    expect(sendRows(rig)).toEqual([]);
+    expect(posts(rig.world)).toBe(4);
+    expect(sendRows(rig).map((row) => row.via)).toEqual(['without_asking', 'without_asking', 'without_asking', 'without_asking']);
   }));
 
   it('sends a replayed tool call once, and logs a card-approved send with how it was allowed', withRig('slack-sends-once', slack, async (rig) => {
