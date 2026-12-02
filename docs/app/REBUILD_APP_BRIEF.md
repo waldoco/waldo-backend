@@ -93,7 +93,8 @@ Health is core to Waldo (owner ruling, 29 Nov). The onboarding steps, in order:
 6. The first report (`GET /app/v1/onboarding/first-report`): a dated snapshot of what Waldo knows at the end of onboarding. It returns 404 until Waldo has taken it.
 
 The first report:
-- The loop takes it once and sends one notice (the one-time first-report notice).
+- The loop takes it once per setup and sends one notice (the one-time first-report notice).
+- Setting up again (`start` on a finished account) has the redo's first run take it afresh: `taken_at` moves later. Key any cached copy by `taken_at`.
 - Only the owner's corrections change it, and each corrected entry shows "corrected by you".
 - "What Waldo knows" shows the live map, which keeps growing.
 
