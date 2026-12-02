@@ -5,8 +5,6 @@ import { z } from 'zod';
 export const PERSON_RINGS = ['inner', 'close', 'wider'] as const;
 export const personRingSchema = z.enum(PERSON_RINGS);
 export type PersonRing = z.infer<typeof personRingSchema>;
-export const PERSON_ADDRESSES_MAX = 5;
-export const PEOPLE_PER_CLAIM_MAX = 4;
 export const PERSON_NAME_MAX = 120;
 export const PERSON_RELATION_MAX = 60;
 
@@ -26,7 +24,7 @@ export const personLinkSchema = z.strictObject({
   relation: personText(PERSON_RELATION_MAX).optional(),
 }).refine((link) => (link.ref === undefined) !== (link.name === undefined), 'a person link names an existing ref or a new name, not both');
 export type PersonLink = z.infer<typeof personLinkSchema>;
-export const personAddressesSchema = z.array(z.email().max(320)).min(1).max(PERSON_ADDRESSES_MAX);
+export const personAddressesSchema = z.array(z.email().max(320)).min(1);
 // How close someone is stays the owner's to set (the app's person.ring); the model's link names who, not how close.
 export type PersonWrite = PersonLink & Readonly<{ ring?: PersonRing; addresses?: readonly string[] }>;
 
