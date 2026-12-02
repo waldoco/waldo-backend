@@ -562,7 +562,8 @@ describe('the Patrol through the app route', () => {
 // Home card, the open app is asked to re-read Home, and the app's read of the card returns the new text. Quiet hours and the
 // Brief turned off hold nothing here: a card on Home is not a message.
 describe('the owner opens the app', () => {
-  it('a run starts within seconds, writes the Home card, asks the app to re-read Home, and the card reads back', async () => {
+  // A facts run and Waldo's own timers carry their own moment, so a zone the phone has not confirmed yet holds neither.
+  it.each([['confirmed', true], ['not confirmed yet', false]] as const)('a run starts within seconds, writes the Home card, asks the app to re-read Home, and the card reads back (zone %s)', async (_zone, confirmed) => {
     const { PRESENT_WAKE_MS } = await import('../src/channels/device-signals');
     const { schedulePreferences } = await import('../src/channels/schedule-preferences');
     const pushes: { data?: { topics?: string[] } }[] = [];
@@ -573,9 +574,9 @@ describe('the owner opens the app', () => {
       if (url === 'https://exp.host/--/api/v2/push/send') { pushes.push(...[JSON.parse(String(init?.body))].flat()); return Response.json({ data: [{ status: 'ok', id: 'ticket-1' }] }); }
       return base(input, init);
     });
-    const headers = { 'x-waldo-do-name': 'app-open-home', 'x-waldo-app-session-hash': 'a'.repeat(64) };
+    const name = `app-open-home-${confirmed}`, headers = { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64) };
     const text = 'Deck due at noon. You slept short, so the 14:00 run can move.';
-    const result = await beating('app-open-home', async ({ alarmAt, book, owner, state }) => {
+    const result = await beating(name, async ({ alarmAt, book, owner, state }) => {
       await alarmAt(at('05:00'));
       model.requests = []; model.toolFirst = true; model.toolName = 'write_home_card'; model.toolArgs = JSON.stringify({ text });
       model.end = JSON.stringify({ outcome: 'nothing_to_send', reason: 'the card says it' });
@@ -593,6 +594,7 @@ describe('the owner opens the app', () => {
     }, state => {
       loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '04:00', quiet_end: '12:00', volume: 'high' });
       schedulePreferences(state.storage.sql, loopBook(state.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now })).set('daily_brief', false);
+      state.storage.kv.put('timezone_confirmed', confirmed);
     }, { EXPO_ACCESS_TOKEN: 'synthetic-expo-token' });
     expect(result.done).toMatchObject({ status: 'done' });
     expect(result.run).toContain('Owner opened the app on home');

@@ -18,6 +18,7 @@ import { screenRoute, type ScreenPorts } from './screen-routes';
 import { firstReport } from './first-report';
 import type { InboxPort } from '../inbox/store';
 import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
+import { BRIEF_OFF_REASON } from '../tasks/one-loop';
 
 // Lane C inside the owner object: the one place OwnerDO calls for told-today writes, the app's output routes and
 // the live sync. OwnerDO builds it per call from its own storage; every store here is OwnerDO's SQLite or KV.
@@ -107,7 +108,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       const entry = row.outcome === 'silent' ? { text: 'Stayed quiet', reason: why ?? 'nothing worth telling you' }
         : row.outcome === 'defer' ? { text: 'Kept something to tell you later', reason: why ?? 'later is a better time' }
           : row.outcome === 'held_quiet' ? { text: 'Held a message', reason: 'your quiet hours' }
-            : row.outcome === 'held_consent' ? { text: 'Held a message', reason: 'follow-ups are off' } : null;
+            : row.outcome === 'held_consent' ? { text: 'Held a message', reason: row.reason === BRIEF_OFF_REASON ? 'you turned the daily Brief off' : 'follow-ups are off' } : null;
       if (entry) told().recordWaldo({ id: `loop:${row.job}:${row.trace}`, at: row.at, surface: null, kind: 'declined', ...entry, runId: row.trace });
     },
     appRated(messageId: string, rating: 'up' | 'down' | null): void {
