@@ -651,7 +651,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       sql: this.ctx.storage.sql, transaction: (work) => this.ctx.storage.transactionSync(work),
       proxy: oauthProxy(this.env), doName: () => this.ctx.storage.kv.get<string>('do_name') ?? null,
       ...(stateSecret ? { stateSecret } : {}),
-      fetcher: (input, init) => fetch(input, init), now: () => Date.now(),
       reserved: () => mcpServers(this.env.WALDO_MCP_SERVERS).map((server) => server.name),
       log: (entry) => console.log(JSON.stringify({ trace: 'mcp', ...entry })),
     }), fact => { this.loopInbox().append(fact); }, Date.now);
