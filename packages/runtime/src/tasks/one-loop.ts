@@ -30,7 +30,7 @@ export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
 export const MIN_TIMER_MS = 5 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
-const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
+export const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
 const BRIEF_OFF_NOTE = 'The owner turned the daily Brief off: read and learn as usual; any message this run decides is held, not sent.';
 const CARRY_ON = 'You are carrying on an earlier run of yours whose card the owner has now decided. Its tool calls and their results follow, the card\'s call answered with what the owner decided and what came of it. Finish that work from there; do not do again what it already did.';
 

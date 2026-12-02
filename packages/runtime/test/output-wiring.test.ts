@@ -121,8 +121,12 @@ describe('the loop\'s choices reach the activity log', () => {
       out.loopOutcome({ trace: 't2', job: 'j2', at: T + 1, outcome: 'defer', reason: 'after the 3pm' });
       out.loopOutcome({ trace: 't3', job: 'j3', at: T + 2, outcome: 'held_quiet', reason: 'quiet hours' });
       out.loopOutcome({ trace: 't4', job: 'j4', at: T + 3, outcome: 'speak', reason: null });
+      out.loopOutcome({ trace: 't5', job: 'j5', at: T + 4, outcome: 'held_consent', reason: 'follow-ups off' });
+      out.loopOutcome({ trace: 't6', job: 'j6', at: T + 5, outcome: 'held_consent', reason: 'the owner turned the daily Brief off' });
       const page = await (await out.route(new Request(`https://owner${APP_ACTIVITY_PATH}`), APP_ACTIVITY_PATH))!.json() as { items: { kind: string; text: string; reason: string }[] };
       expect(page.items.map(i => [i.kind, i.text, i.reason])).toEqual([
+        ['declined', 'Held a message', 'you turned the daily Brief off'],
+        ['declined', 'Held a message', 'follow-ups are off'],
         ['declined', 'Held a message', 'your quiet hours'],
         ['declined', 'Kept something to tell you later', 'after the 3pm'],
         ['declined', 'Stayed quiet', 'the owner is in a meeting and nothing is urgent']]);
