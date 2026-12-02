@@ -228,6 +228,7 @@ const VOICE_DIGESTS: Readonly<Record<number, string>> = {
   15: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
   16: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
   17: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
+  18: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
 };
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), (byte) => byte.toString(16).padStart(2, '0')).join('');
 

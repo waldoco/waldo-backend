@@ -101,6 +101,8 @@ export const appSkillEditRequestV1Schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('edit'), name: z.string().min(1).max(64), body: z.string().min(1).max(20_000), request_id: z.uuid() }),
   z.strictObject({ action: z.literal('accept_proposal'), name: z.string().min(1).max(64), request_id: z.uuid() }),
   z.strictObject({ action: z.literal('reject_proposal'), name: z.string().min(1).max(64), request_id: z.uuid() }),
+  // Removes the skill from every run and from this list; its versions are kept, and only the owner's own edit brings it back.
+  z.strictObject({ action: z.literal('remove'), name: z.string().min(1).max(64), request_id: z.uuid() }),
 ]);
 
 // Progress over weeks (longevity): per week, a band and Waldo's words for Form, Recovery, Weight and each health department,

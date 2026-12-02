@@ -102,6 +102,7 @@ export const toolNameSchema = z.enum([
   'skills_install',
   'skills_disable',
   'skills_load',
+  'write_skill',
   'use_mac',
   // search_contacts: the owner's Google contacts and other contacts, by name or address prefix.
   'search_contacts',
@@ -404,6 +405,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'skills_install',
     'skills_disable',
     'skills_load',
+    'write_skill',
     'start_task',
     'cancel_task',
     'check_task',

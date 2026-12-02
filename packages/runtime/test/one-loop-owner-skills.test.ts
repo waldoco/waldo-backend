@@ -34,7 +34,7 @@ describe('owner skills', () => {
       expect(skills.write('Bad Name', 's', 'b', 'waldo')).toEqual({ ok: false, reason: 'invalid' });
       expect(skills.write('ok', 's', '  ', 'waldo')).toEqual({ ok: false, reason: 'invalid' });
       skills.write('training-week', 'Reading the training week', 'Long body text', 'waldo');
-      expect(skills.index()).toBe('- training-week: Reading the training week');
+      expect(skills.index()).toMatch(/^- training-week@\d+ \((yours|the owner's)\): Reading the training week$/);
     });
   });
 });
