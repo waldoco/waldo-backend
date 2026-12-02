@@ -1,6 +1,6 @@
 import { isLookupRef } from '../onboarding/findings';
 import { isSetupRef } from '../onboarding/first-run';
-import { claimTag, constellationBlock, FACTS_BLOCK_MAX_CHARS, fence, OUTSIDE_NOTE, PROFILE_BLOCK_MAX_CHARS, profileClaims, readingsLine, statedReading, type Claim, type ClaimStore } from './claims';
+import { claimTag, constellationBlock, FACTS_BLOCK_MAX_CHARS, fence, OUTSIDE_NOTE, PROFILE_BLOCK_MAX_CHARS, profileClaims, type Claim, type ClaimStore } from './claims';
 
 // The owner profile every turn reads, behind OWNER_PROFILE: what the owner said or confirmed about themselves, grouped by where
 // it came from in the trust order of the owner model (their own words, then what they kept from the look-up, then Waldo's reads
@@ -24,9 +24,7 @@ const NOTE_MAX_CHARS = 120;
 const line = (claim: Claim) => `- [${claimTag(claim)}] ${fence(claim.text)}`;
 
 export const ownerProfilePrompt = (store: ClaimStore, _question: string, maxChars = Number.POSITIVE_INFINITY): string => {
-  const eligible = profileClaims(store);
-  const readings = eligible.filter(statedReading).length;
-  const ranked = eligible.filter(claim => !statedReading(claim)).sort(byRank);
+  const ranked = [...profileClaims(store)].sort(byRank);
   const open = '<owner_profile>', close = '</owner_profile>';
   // The header line, the tags and room for both notes come first, so the whole prompt stays within maxChars.
   const budget = Math.min(PROFILE_BLOCK_MAX_CHARS + FACTS_BLOCK_MAX_CHARS, maxChars - HEADER.length - open.length - close.length - 3 - 2 * (NOTE_MAX_CHARS + 1));
@@ -42,7 +40,6 @@ export const ownerProfilePrompt = (store: ClaimStore, _question: string, maxChar
   const block = [open,
     ...SECTIONS.flatMap((title, index) => kept[index]!.length ? [`${title}:`, ...kept[index]!.map(line)] : []),
     ...(omitted > 0 ? [`(${omitted} more owner facts are not shown here; search memory to recall them.)`] : []),
-    ...(readings > 0 ? [readingsLine(readings)] : []),
     close].join('\n');
   const prompt = `${kept[3]!.length ? `${HEADER} ${OUTSIDE_NOTE}` : HEADER}\n${block}`;
   const constellation = constellationBlock(store, maxChars - prompt.length - 1);

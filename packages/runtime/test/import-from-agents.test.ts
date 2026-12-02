@@ -164,7 +164,7 @@ describe('importing memories from the export', () => {
     expect(memoryPrompt(t.claims)).toContain('quoted from the owner\'s side of a chat export they imported, which may hold text they pasted and may be out of date, so Waldo\'s read until the owner confirms it');
   }));
 
-  it('refuses a quote that is the other assistant\'s, a conversation the export lacks, a health reading and a forged file, claim by claim', () => withStorage(async storage => {
+  it('refuses a quote that is the other assistant\'s, a conversation the export lacks and a forged file, claim by claim, and keeps a reading dated as Waldo\'s read', () => withStorage(async storage => {
     const t = await setup(storage);
     const file = await t.upload('uploads/x/conversations.json', bytes(chatgptExport));
     const result = await t.run('import_memories', { source: 'chatgpt', file_id: file.file_id, revision: 1, claims: [
@@ -174,12 +174,13 @@ describe('importing memories from the export', () => {
       { kind: 'fact', text: 'Runs a small design studio in Pune', evidence_quote: 'I run a small design studio in Pune', conversation_id: 'gpt-me' },
     ] });
     const outcomes = dataOf<Imported>(result).results;
-    expect(outcomes.slice(0, 3).map(r => r.reason)).toEqual(['quote_not_in_owner_messages', 'quote_not_in_owner_messages', 'health_value']);
-    expect(outcomes[3]!.status).toBe('stored');
-    expect(t.claims.claims().map(c => c.text)).toEqual(['Runs a small design studio in Pune']);
+    expect(outcomes.slice(0, 2).map(r => r.reason)).toEqual(['quote_not_in_owner_messages', 'quote_not_in_owner_messages']);
+    expect(outcomes.slice(2).map(r => r.status)).toEqual(['stored', 'stored']);
+    // A reading in an old chat is what the owner said that day: kept with the conversation's date, as Waldo's read of it.
+    expect(t.claims.claims().map(c => [c.text, c.source]).sort()).toEqual([['Resting heart rate 52 bpm (as the owner wrote it, 2025-10-09)', 'inferred'], ['Runs a small design studio in Pune', 'inferred']]);
     const forged = await t.upload('notes/conversations.json', bytes(chatgptExport), 'agent_generated');
     expect(await t.run('import_memories', { source: 'chatgpt', file_id: forged.file_id, revision: 1, claims: [run] })).toMatchObject({ ok: false, code: 'forbidden' });
-    expect(t.claims.claims()).toHaveLength(1);
+    expect(t.claims.claims()).toHaveLength(2);
   }));
 
   it('is idempotent: the same export uploaded again adds nothing, and a claim the owner already holds is not copied', () => withStorage(async storage => {
@@ -301,17 +302,17 @@ describe('what a re-import, a pasted log, a pasted secret and loose quoting cann
     expect(data.messages.map(m => m.text)).toEqual(['[withheld: this message carries a secret]', 'I am moving my startup to Bengaluru next spring.']);
   }));
 
-  it('keeps a health condition as kind health, behind health\'s fence from outside content, and still refuses a reading', () => withStorage(async storage => {
+  it('keeps a health condition and a reading the owner wrote as kind health, the reading dated', () => withStorage(async storage => {
     const t = await setup(storage);
     const file = await t.upload('uploads/x/conversations.json', bytes([{ uuid: 'c', name: 'n', created_at: '2026-01-01T00:00:00Z', chat_messages: [{ sender: 'human', text: 'I have had asthma since I was a child and my resting heart rate was 52 bpm today.' }] }]));
     const results = dataOf<Imported>(await t.run('import_memories', { source: 'claude', file_id: file.file_id, revision: 1, claims: [
       { kind: 'health', text: 'Has had asthma since childhood', evidence_quote: 'I have had asthma since I was a child', conversation_id: 'c' },
       { kind: 'health', text: 'Resting heart rate was 52 bpm', evidence_quote: 'my resting heart rate was 52 bpm today', conversation_id: 'c' },
     ] })).results;
-    expect(results.map(r => r.status)).toEqual(['stored', 'refused']);
-    const kept = t.claims.claims()[0]!;
-    expect(kept.kind).toBe('health');
-    expect(healthNote(kept)).toBe(true);
+    expect(results.map(r => r.status)).toEqual(['stored', 'stored']);
+    expect(t.claims.claims().map(c => [c.kind, c.text, healthNote(c)]).sort()).toEqual([
+      ['health', 'Has had asthma since childhood', true], ['health', 'Resting heart rate was 52 bpm (as the owner wrote it, 2026-01-01)', true],
+    ]);
   }));
 
   it('takes a quote only as the owner wrote it, on word edges, and stores it that way', () => {

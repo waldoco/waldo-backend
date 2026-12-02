@@ -60,13 +60,13 @@ const turnProfile = async (name: string, flag: string | undefined) => runInDurab
   } finally { quiet.mockRestore(); await state.storage.deleteAlarm(); }
 });
 
-it('with OWNER_PROFILE=1 an app turn reads the profile view: setup answers, the owner\'s other words, no health reading', async () => {
+it('with OWNER_PROFILE=1 an app turn reads the profile view: setup answers and the owner\'s other words, a health reading included', async () => {
   const profile = await turnProfile('owner-profile-app-on', '1');
   expect(profile).toContain('In their own words:');
   for (const fact of ['Wants to be called Asha', 'Wears a Samsung Galaxy Watch.', 'Likes plans written as a short list', 'When Waldo spots something, wants simply to be told.',
     'Never to be moved or booked over: family time.', 'Where it is hardest for them: chasing others on mail.']) expect(profile).toContain(fact);
-  expect(profile).not.toContain('resting HR');
-  expect(profile).toContain('1 health readings the owner stated are left out here');
+  expect(profile).toContain('On 22 Oct said resting HR was 52');
+  expect(profile).not.toContain('left out here');
 });
 
 it('unset, an app turn reads the pinned blocks as before', async () => {
