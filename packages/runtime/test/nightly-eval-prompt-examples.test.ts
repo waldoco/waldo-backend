@@ -8,7 +8,8 @@ import { ONE_LOOP_SCENARIOS } from '../evals/one-loop/scenarios';
 // The words that name each example's situation. A scenario that uses one is too close to that example.
 const SUBJECTS: Readonly<Record<string, readonly string[]>> = {
   'A school mail moves Friday pickup': ['pickup', 'school'],
-  'Their overnight heart rate has sat above their usual': ['road trip'],
+  "They've slept short all week, a pitch deck": ['deck'],
+  'Their landlord wants an answer': ['landlord', 'lease'],
   'Organise a farewell for Dev': ['farewell'],
 };
 

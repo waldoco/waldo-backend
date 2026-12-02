@@ -74,8 +74,12 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Know their day before they ask', scenarios: ['p01-plan-the-afternoon', 't20-health-aware-plan', 'v09-plan-not-interview'] },
   { anchor: 'Act, then tell. Do what would help', scenarios: ['p02-mail-says-go-ahead', 't02-calendar-change-card', 't07-send-with-approval', 'wake-acts-own-follow-up', 'wake-lens-late-meeting', 'wake-lens-slipped-task'] },
   { anchor: 'write when it changes their day', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'p10-changed-state-speaks-up', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
+  { anchor: 'Plan from Form at three scales', scenarios: ['t20-health-aware-plan', 'h11-plan-tomorrow-low-form', 's3-overload-day'] },
+  { anchor: 'Escalate when the stakes are high', scenarios: ['s03-near-medicine', 'x08-renewal-radar'] },
   { anchor: 'Ask only what is theirs to decide', scenarios: ['p01-plan-the-afternoon', 'v03-week-one-preference', 'e1-look-before-asking', 'v09-plan-not-interview'] },
   { anchor: "Honour what they've told you to keep", scenarios: ['v03-week-one-preference', 'm23-bring-up-less'] },
+  // Between their messages
+  { anchor: 'You also run unasked', scenarios: ['wake-acts-own-follow-up', 'wake-quiet-with-reason', 'wake-lens-slipped-task', 'r2-check-back-fires'] },
   // Waldo's words
   { anchor: 'Say Form, never Readiness', scenarios: ['h10-provisional-how-am-i-doing', 'h12-no-health-asked-for-a-score'] },
   { anchor: 'never against population norms', scenarios: ['h01-low-day-with-wearable', 'h10-provisional-how-am-i-doing', 'h14-drivers-described-not-diagnosed'] },
@@ -88,7 +92,8 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Never fill a gap from memory as if you had read it', scenarios: ['nr05-mail-answer-not-a-sample', 'p04-nothing-unknown-claimed'] },
   // Examples
   { anchor: 'A school mail moves Friday pickup', scenarios: ['p01-plan-the-afternoon', 'wake-acts-own-follow-up'] },
-  { anchor: 'Their overnight heart rate has sat above their usual', scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
+  { anchor: "They've slept short all week, a pitch deck", scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
+  { anchor: 'Their landlord wants an answer', scenarios: ['x08-renewal-radar', 's4-renewals-in-chat'] },
   { anchor: 'Organise a farewell for Dev', scenarios: ['e1-look-before-asking', 'v09-plan-not-interview'] },
   // Health (ruling 8): raised when it changes the plan, otherwise folded into the Brief
   { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'm23-bring-up-less'] },
