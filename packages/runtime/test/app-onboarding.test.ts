@@ -444,14 +444,14 @@ describe('setup answers, onboarding revision 2', () => {
     expect(facts(storage).map(claim => claim.text)).toEqual(['When running low: sleep goes first.']);
   }, { agreementsOffered: false }));
 
-  it('keeps a reading in the owner\'s own words as they said it, dated, and out of the blocks every turn reads', () => owner(async ({ storage, send }) => {
+  it('keeps a reading in the owner\'s own words as they said it, dated, and shows it among the recent notes a turn reads', () => owner(async ({ storage, send }) => {
     const said = 'resting HR 52 by Friday';
     const saved = await send(ANSWERS, { request_id: `setup-more-${request++}`, name: 'Asha', low: { picked: ['sleep'], own_words: said } }, 'POST', REVISION_2);
     expect((await saved.json() as { held: { low: boolean } }).held.low).toBe(true);
     const claim = facts(storage).find(fact => fact.text.includes(said));
     expect(numericHealthIn(claim!.text)).toBe(true);
     expect([claim!.text, claim!.pinned]).toEqual([`What happens when they run low, in their own words at setup on 1970-01-01: "${said}"`, null]);
-    expect(turnMemoryPrompt(store(storage), 'anything')).not.toContain(said);
+    expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
     expect(ownerProfilePrompt(store(storage), 'anything')).not.toContain(said);
   }, { agreementsOffered: false }));
 
@@ -543,12 +543,12 @@ describe('setup answers, onboarding revision 4', () => {
     }
   }, { agreementsOffered: false }));
 
-  it('keeps a reading stated with when they train as health, dated, out of the blocks every turn reads', () => owner(async ({ storage, send }) => {
+  it('keeps a reading stated with when they train as health, dated, among the recent notes a turn reads', () => owner(async ({ storage, send }) => {
     const said = 'resting HR 52 after the long runs';
     await send(ANSWERS, { request_id: `setup-train-${request++}`, name: 'Asha', train: { picked: ['weekend'], own_words: said } }, 'POST', REVISION_4);
     const claim = facts(storage).find(fact => fact.text.includes(said));
     expect([claim!.text, claim!.kind, claim!.pinned]).toEqual([`Usually trains: at weekends. In their own words at setup on 1970-01-01: "${said}"`, 'health', null]);
-    expect(turnMemoryPrompt(store(storage), 'anything')).not.toContain(said);
+    expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
     expect(ownerProfilePrompt(store(storage), 'anything')).not.toContain(said);
   }, { agreementsOffered: false }));
 

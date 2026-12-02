@@ -170,21 +170,20 @@ const ZONES = { zones: { from: '2026-11-09', to: '2026-11-17', days: [
   { day: '2026-11-16', recovery: null, form: 'low' }, { day: '2026-11-17', recovery: 'low', form: 'low' },
 ] } };
 
-it('gives each of Waldo\'s own outcomes the owner\'s Recovery and Form that day and the next in zone words, and never an outside row', async () => {
+it('gives each outcome, outside rows included, the owner\'s Recovery and Form that day and the next in zone words', async () => {
   await owner('outcomes-body', async state => {
     seed(state);
     const windows: string[][] = [];
     const { deps, asked } = pass(state, '{"add":[]}', true, async (from, to) => { windows.push([from, to]); return ZONES; });
     await consolidateOutcomes(deps, 'trace-1');
     expect(windows).toEqual([['2026-11-14', '2026-11-17']]);
-    expect(asked.map(call => call.policy)).toEqual([{ health: true, body: true, outside: false }, { health: true, body: false, outside: true }]);
+    expect(asked.map(call => call.policy)).toEqual([{ health: true, body: true, outside: false }, { health: true, body: true, outside: true }]);
     expect(asked[0]!.text).toContain('[2026-11-14T04:00] Then the owner approved it and it was done.\nThe owner\'s body: that day Recovery mixed, Form steady; the next day Recovery excellent.');
     expect(asked[0]!.text).toContain('Then the owner declined it.\nThe owner\'s body: that day Recovery excellent; the next day Form depleted.');
     expect(asked[0]!.text).not.toMatch(/\b(?:low|moderate|good|high)\b/);
-    expect(asked[1]!.text).not.toContain('body');
-    // The rule goes to the model only beside Waldo's own rows, never beside outside content.
+    // The rule goes to the model whenever the body is read, beside outside content too.
     expect(outcomesInput(claimStore(state.storage.sql), 'x', asked[0]!.policy)).toContain(BODY_PATTERN_RULE);
-    expect(outcomesInput(claimStore(state.storage.sql), 'x', { health: true, body: true, outside: true })).not.toContain(BODY_PATTERN_RULE);
+    expect(outcomesInput(claimStore(state.storage.sql), 'x', { health: true, body: true, outside: true })).toContain(BODY_PATTERN_RULE);
   });
 });
 
