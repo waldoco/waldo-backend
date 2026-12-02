@@ -27,7 +27,7 @@ Rank order: whole-content drops and hidden tools first, then selection, then cap
 
 | # | file:line | What the model loses | Replacement | Lane |
 |---|---|---|---|---|
-| 1 | `packages/contracts/src/tools/permissions.ts:56-58,292` | `update_todo`, `list_responsibilities`, `close_responsibility` have handlers (`channels/responsibilities.ts:145-175`) but are in no trigger's list. The model can `track_responsibility` and never list, close or update one. | Add to the `user_message` list now; then delete the per-trigger tables, since every run is `user_message`. | unassigned |
+| 1 | `packages/contracts/src/tools/permissions.ts:56-58,292` | **Corrected 2 Dec: not a hidden tool, an unwired module.** `update_todo`, `list_responsibilities`, `close_responsibility` (and `track_responsibility`) are in the ACL tables but `responsibilityBook` and `responsibilityHandlers` (`channels/responsibilities.ts:28,132`) are never constructed or registered outside `test/responsibilities.test.ts`, so the model sees none of the four. `permissions.test.ts:421-427` pins the three as withheld from `user_message` on purpose, and the responsibility protocol was retired with the second brain (`retired-durable-objects.ts:5`). Wiring it would add a second work list beside `open_loop`/`close_loop` and tasks. | **Left for HEY-409 cleanup** (delete the unwired code with its tables, migration history and contract consumers). No change now. | unassigned |
 | 2 | `channels/owner-turn.ts:120,813-837` | Earlier tool results, receipts and the now-frame are dropped, not paged, when over 32 KB or when the sanitiser would alter them; the receipts line says the gate withheld workspace metadata. | Page or offload; the sanitiser's own refusals are the fence. | S1, **in flight** |
 | 3 | `tools/eligibility.ts:9`, `channels/owner-turn.ts:617` | Tools for features not connected or not configured are absent for the whole turn. The model cannot try them, and for non-Google tools gets no line saying why. | Keep every tool in the catalogue; the call answers with the existing `connect` result (the loop already offers it, `tool-loop.ts` `result.connect`). Delete `eligibleHandlers`. | S1 (call site), unassigned (`eligibility.ts`) |
 | 4 | `tools/live/google.ts:96,279-288,338-341`; `channels/agent-mail/turn.ts:25,73`; `memory/imports.ts:94,175-178` | The whole mail body (Gmail read, agent-mail inbound) or the whole imported message is replaced by a "withheld" line when the scribe refuses it. The comment blaming dense health markers is stale: health is allowed through (`sanitiser.ts:1766`). | Credentials stay a fence, but redact the span (the scribe already does this for deep encodings, `sanitiser.ts:936`) and keep the rest of the body. | S3 (`imports.ts`), unassigned (`google.ts`, `agent-mail/turn.ts`) |
@@ -123,9 +123,9 @@ All of these stay. Mark each with a `fence: <which>` comment so the baseline sto
 `MEDICATIONS` (1/1), `WALDO_TOOL_LOADER=harness` (both), `WAKE_MODEL_LOOK=plans` (both; `tasks/loop-run.ts:16` says `plans` and `chat` run on the chat model, so it selects nothing).
 Constants identical in both that are not switches: `WALDO_HISTORY_BUDGET_TOKENS`, `WALDO_STEPPED_WINDOW_TARGET`, `WALDO_TOOL_RESULTS_KEEP_LATEST`, `WALDO_WHATS_NEW_CHARS`, `WAKE_BRIEF_FRESH_MIN=180`, `WHATSAPP_QUIET_MS`, `PHONE_SMS_*`. Move them into code.
 
-**Off in both: 3.** `CONSOLE_GOOGLE_SIGNIN` (waiting on the owner's allowlist), `UNDO_SEND_HOLD_MS` (a ruling), `HEALTH_WEAR_HRV` (new in the 2 Dec back-merge). Not deletable without their owners' go: the first gates sign-in, the third a health source.
+**Off in both: 3.** `CONSOLE_GOOGLE_SIGNIN` (waiting on the owner's allowlist), `UNDO_SEND_HOLD_MS` (a ruling), `HEALTH_WEAR_HRV` (new in the 2 Dec back-merges). Not deletable without their owners' go: the first gates sign-in, the third a health source.
 
-**On in staging, off in production: 87.** Deletable when production flips to staging's value (the cutover) or when the top-level block is retired. Do not merge this list with the one above. They are two deletions with two different conditions.
+**On in staging, off in production: 88** (87 at `e5d943da7`, plus `HEALTH_WEAR_ALL_DAY`, added by the back-merge of #2226 at `fb36977fa`; a health source, so it gates what Waldo reads, unassigned). Deletable when production flips to staging's value (the cutover) or when the top-level block is retired. Do not merge this list with the one above. They are two deletions with two different conditions.
 
 Of those 87, the ones that **still gate whether Waldo thinks, sees, reads or learns** (rather than when or where it speaks), with owner:
 
@@ -147,7 +147,7 @@ The rest of the 87 (`APP_*`, `WHATSAPP_*`, `IMESSAGE_*`, `AGENT_MAIL_*`, `PROACT
 
 ## 9. Top 15, ranked, with owners
 
-1. `permissions.ts`: three live tools in no ACL (`update_todo`, `list_responsibilities`, `close_responsibility`). Unassigned.
+1. `permissions.ts`: three tools in no ACL (`update_todo`, `list_responsibilities`, `close_responsibility`). **Corrected: the whole responsibility domain is unwired; left for HEY-409.**
 2. `owner-turn.ts:120,813-837`: earlier results, receipts and now-frame dropped over 32 KB or when altered. S1, in flight.
 3. `tools/eligibility.ts` plus `owner-turn.ts:617`: tools hidden by connection state. S1 and unassigned.
 4. Whole-body credential drops: `tools/live/google.ts`, `agent-mail/turn.ts`, `memory/imports.ts`. S3 and unassigned.
