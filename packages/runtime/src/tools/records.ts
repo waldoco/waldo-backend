@@ -16,7 +16,7 @@ export const BRAIN_NAMESPACES = {
   medicines: "The owner's medicines: track_medication for reminder times and the count on hand, log_medication when they say taken or skipped, list_medications, and stop_medication.",
   quests: "Goals the owner chose to work toward with you (a training block, steadier sleep, coming back after illness): set_quest for its plan, check-in pace and state; set_experiment to try one change for a few weeks and record the keep or drop verdict they agree to; review_experiment compares its days with their usual in zone words.",
   reminders: 'Follow-ups and background work: start_task for long work that reports back later, check_task for how one stands, steer_task, where it is offered, to change one while it runs, close_loop when an open loop is done, tracked responsibilities, and cancel_task to stop a background task.',
-  settings: 'How Waldo works for the owner: set_proactivity for quiet hours and how often to reach out, set_schedule_preference for scheduled behaviours, standing orders, send_console_link for the console, and connect_app to connect one of the owner\'s apps.',
+  settings: 'How Waldo works for the owner: set_proactivity for quiet hours and whether mail and calendar follow-ups are on, set_schedule_preference for scheduled behaviours, standing orders, send_console_link for the console, and connect_app to connect one of the owner\'s apps.',
   skills: 'Reviewed skills: list, install or disable a skill, and search the tool catalog.',
   workspace: "The owner's workspace files: list, read, search, write and render them, and read_import and import_memories to bring in a ChatGPT or Claude chat export the owner uploaded.",
   artifacts: 'Documents Waldo makes: create, revise, export, list or read an artifact, restore_artifact to bring back an earlier revision, a drafted document or a sheet cell.',
@@ -63,10 +63,12 @@ export type ToolReplayRow = { readonly replay: ToolReplayClass; readonly basis: 
 //  claim   which effect the tool's receipt can back in a "done" claim; null = no claimable effect (a read, a lookup,
 //          or a proposal that changes nothing).
 //  replay  what a crash between its effect and the turn's persisted completion means, and why (`basis`).
-//  tainted why a tool with a claim needs no owner card in a turn that has read outside text. Absent, it needs one: the
-//          owner ruled that such a turn sends every change to their card (hooks/registry.ts taintedCallNeedsOwnerApproval),
-//          so a new write tool is carded until its record names a reason here. A record may instead name a refusal: such a
-//          turn never runs or cards the call, because a card keeps its arguments in the owner's ledger.
+//  tainted why a tool with a claim needs no owner card in a run the gate holds: one the model flagged for a stranger's
+//          malicious intent, or a call a closed-list fence holds (a deletion or speak-setting change the owner did not ask
+//          for, a medicine on the outside mark). Reading outside text alone holds nothing. Absent, a held call needs the
+//          card (hooks/registry.ts taintedCallNeedsOwnerApproval), so a new write tool is carded there until its record
+//          names a reason here. A record may instead name a refusal: such a run never runs or cards the call, because a
+//          card keeps its arguments in the owner's ledger.
 export type ToolRecord = Readonly<{
   brain: BrainPlacement; scope: 'deny' | 'allow'; concurrent: boolean; probe: 'strip' | 'keep'; long: boolean; ownerWord?: true;
   claim: string | null; replay: ToolReplayRow; tainted?: TaintedWriteExemption | TaintedWriteRefusal;

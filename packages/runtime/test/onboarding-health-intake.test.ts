@@ -3,7 +3,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { TaskResult } from '@waldo/contracts';
 import { claimStore, evidenceRefsOf } from '../src/memory/claims';
-import { HEALTH_INTAKE_PROPOSAL, healthIntakeApplier, healthIntakePending, startHealthIntake } from '../src/onboarding/health-intake';
+import { HEALTH_INTAKE_KEY, HEALTH_INTAKE_PROPOSAL, HEALTH_REREAD_KEY, healthIntakeApplier, healthIntakePending, healthIntakeProposalSchema, startHealthIntake } from '../src/onboarding/health-intake';
 import { jobBook, taskBrief, type JobRow } from '../src/tasks/jobs';
 import { HEALTH_INTAKE_READER, jobTools } from '../src/tasks/profiles';
 
@@ -38,6 +38,43 @@ describe('the health intake: when it starts', () => {
       jobs.cancel(made.job.id, 'owner');
       expect(healthIntakePending(jobs, started)).toBe(false);
     });
+  });
+});
+
+describe('the health intake: reading again when the owner sets up again', () => {
+  it('waits for a first read, then writes one re-read under a key of its own carrying the earlier entries, and stacks none while one is open', async () => {
+    await withSql((sql) => {
+      let at = T0;
+      const now = () => at, jobs = book(sql, now);
+      let started: number | null = null;
+      const deps = { book: jobs, now, surface: 'app', held: [], readable: () => true, started: () => started, markStarted: (when: number) => { started = when; } };
+      const earlier = { earlier: [{ id: 7, text: 'Sleeps longer on weekends.' }] };
+      expect(startHealthIntake(deps, earlier).code).toBe('not_started');
+      const first = startHealthIntake(deps);
+      expect(first.code).toBe('enqueued');
+      if (first.code !== 'enqueued') return;
+      expect(first.job.idempotency_key).toBe(HEALTH_INTAKE_KEY);
+      // While the first read is open, a re-read is held behind it.
+      expect(startHealthIntake(deps, earlier).code).toBe('held_open_job');
+      jobs.cancel(first.job.id, 'owner');
+      at = T0 + 60_000;
+      const again = startHealthIntake(deps, earlier);
+      expect(again.code).toBe('enqueued');
+      if (again.code !== 'enqueued') return;
+      expect(again.job.idempotency_key).toBe(`${HEALTH_REREAD_KEY}${T0 + 60_000}`);
+      const brief = taskBrief(again.job);
+      expect(brief.title).toBe('Reading your health history again');
+      expect(brief.context).toContain('[claim:7] Sleeps longer on weekends.');
+      expect(brief.goal).toContain('replaces');
+      at = T0 + 120_000;
+      expect(startHealthIntake(deps, earlier).code).toBe('held_open_job');
+    });
+  });
+
+  it('a proposal may name the earlier entry it replaces: valid as a claim id, invalid as anything else', () => {
+    const entry = { department: 'sleep', area: 'body', entry: 'pattern', text: 'Sleeps longer on Saturdays only.', confidence: 'medium', confidence_reason: 'A year of nights.' };
+    expect(healthIntakeProposalSchema.safeParse({ ...entry, replaces: 7 }).success).toBe(true);
+    for (const replaces of [0, -1, 1.5, '7']) expect(healthIntakeProposalSchema.safeParse({ ...entry, replaces }).success, String(replaces)).toBe(false);
   });
 });
 
@@ -80,6 +117,27 @@ describe('the health intake: what the brain writes', () => {
       await healthIntakeApplier({ claims, now: () => T0, transaction }).apply({} as JobRow, result([proposal(sleepBaseline), proposal(question)]), io(() => { settled += 1; }));
       expect(settled).toBe(1);
       expect(claims.claims()).toEqual([]);
+    });
+  });
+
+  it('a re-read\'s revision replaces an earlier read\'s entry and keeps it as history; it never replaces anything else', async () => {
+    await withSql(async (sql, transaction) => {
+      const claims = claimStore(sql, transaction), at = new Date(T0 - 86_400_000).toISOString();
+      claims.add({ kind: 'pattern', text: 'Sleeps longer on weekends.', source: 'inferred', evidence: 'first read of the owner\'s health history', origin: 'health_intake', area: 'body' }, at);
+      const earlier = claims.lastClaimId();
+      claims.add({ kind: 'preference', text: 'Likes a late breakfast on Sundays.', source: 'stated', evidence: 'The owner said so.', origin: 'owner' }, at);
+      const owners = claims.lastClaimId();
+      const pattern = { department: 'sleep', area: 'body', entry: 'pattern', confidence: 'medium', confidence_reason: 'A year of nights.' };
+      await healthIntakeApplier({ claims, now: () => T0, transaction }).apply({} as JobRow, result([
+        proposal({ ...pattern, text: 'Sleeps longer on Saturdays only, since the spring.', replaces: earlier }),
+        proposal({ ...pattern, text: 'Goes to bed later on Fridays.', replaces: owners }),
+      ]), io(() => undefined));
+      const all = claims.allClaims();
+      const revised = all.find(claim => claim.text === 'Sleeps longer on Saturdays only, since the spring.')!;
+      expect(all.find(claim => claim.id === earlier)).toMatchObject({ status: 'superseded' });
+      expect(revised).toMatchObject({ status: 'active', origin: 'health_intake' });
+      expect(all.find(claim => claim.id === owners)).toMatchObject({ status: 'active' });
+      expect(all.find(claim => claim.text === 'Goes to bed later on Fridays.')).toMatchObject({ status: 'active' });
     });
   });
 });

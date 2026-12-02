@@ -5,6 +5,7 @@ import {
 import { ClosedRunError, type RunEffectScope } from '../../channels/run-effect-scope';
 import { MCP_CATALOGUE, type McpCatalogueEntry } from '../../connectors/mcp-catalogue';
 import type { ToolDispatcherContext } from '../dispatcher';
+import { actsOnOutside } from '../run-authority';
 
 // The owner turn a connect answers: the host sends to that turn's own verified surface, and its confirmation later goes back
 // to the conversation the turn ran in. Nothing here names a destination.
@@ -22,7 +23,7 @@ const unsent = (reason: Extract<ConnectAppResult, { status: 'not_sent' }>['reaso
 // decided where the owner signs in, exactly as from the console.
 export const connectAppHandler = (send: ConnectAppSend): ToolHandler<ConnectAppArgs, ConnectAppResult, ToolDispatcherContext> => ({
   name: 'connect_app',
-  description: `Connect one of the owner's apps to Waldo (${MCP_CATALOGUE.map((entry) => entry.id).join(', ')}): the server sends a one-time sign-in link, or with method code a device code where the app offers one, to this chat, and says there when the app is connected; you never see either. Use it when the owner asks to connect, link or set up one of these. Never type a link. not_owner_typed or outside_content: ask them to ask again in their own message.`,
+  description: `Connect one of the owner's apps to Waldo (${MCP_CATALOGUE.map((entry) => entry.id).join(', ')}): the server sends a one-time sign-in link, or with method code a device code where the app offers one, to this chat, and says there when the app is connected; you never see either. Use it when the owner asks to connect, link or set up one of these. Never type a link. not_owner_typed: ask them to ask again in their own message; outside_content: this run flagged a message as suspicious, so ask them to ask again in a new message.`,
   schema: connectAppArgsSchema,
   trigger_allowlist: triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes('connect_app')),
   autonomy_gated: false,
@@ -30,7 +31,7 @@ export const connectAppHandler = (send: ConnectAppSend): ToolHandler<ConnectAppA
   async handle(args, ctx) {
     const current = (ctx as OwnerTurnContext).memoryTurn?.current;
     if (ctx.trigger !== 'user_message' || ctx.ownerInitiated !== true || !ctx.turnId || !current?.text.trim() || (current.sourceQuoteRanges?.length ?? 0) > 0) return unsent('not_owner_typed');
-    if (ctx.toolArgSourceTaint === 'external') return unsent('outside_content');
+    if (actsOnOutside(ctx)) return unsent('outside_content');
     const entry = MCP_CATALOGUE.find((candidate) => candidate.id === args.connector_id);
     if (!entry) return unsent('unknown_app');
     try {

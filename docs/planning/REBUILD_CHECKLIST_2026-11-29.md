@@ -66,7 +66,16 @@ Everything in this section must exist before the cutover.
 - [~] B9. Long work leaves `OwnerDO` (d1, d7):
   - done under `ONE_LOOP`: the nightly memory pass, the source read and the constellation join run as worker jobs from the loop's life_review timers (`722eb3532`);
   - stranger mail goes to a reader worker (in flight, local only).
-- [ ] B10. Rewrite the behaviour prompt (HEY-331, 332, 334–338, 424, 425):
+- [~] B10. Rewrite the behaviour prompt (HEY-331, 332, 334–338, 424, 425). Done by S7 on 2 Dec:
+  - the instructions review (#2403);
+  - the job, escalation and runs between messages (#2421);
+  - contradictions and stale lines removed (#2425);
+  - one map of where the person needs help, with owned commitments (#2429);
+  - tool descriptions and the night line (#2432);
+  - what's ahead (#2438);
+  - day-run purposes, plus `docs/planning/INSTRUCTION_TUNING_HANDOVER_2026-12-02.md`.
+
+  What's left is instruction tuning against traces:
   - a short cached base;
   - the lens, already in from #2263;
   - fences stated as facts, with dosing, credentials, egress and cards kept;
@@ -123,6 +132,8 @@ Everything in this section must exist before the cutover.
 - [x] C10. Cost per owner tracked (d24); the admin spend view shows each owner against the $15 target and $50 ceiling.
 - [x] C11. A pause the owner can reach: GET/POST `/app/v1/pause`, capped at one week (HEY-390).
 - [~] C12. The undo-send hold (1 December ruling): every approved send waits `UNDO_SEND_HOLD_MS` (0 in both until the app reads approvals 10, then 10 s in staging), and undo stops it from the app (approvals revision 10, `sending` with `undo_until`), the chat Undo button, or `raise_approval` undo in the owner's words. Goes to [x] once the app reads revision 10, staging is set to 10000, and the owner-turn time is measured against it.
+- [~] C13. What Waldo is keeping an eye on (HEY-318): GET `/app/v1/watching` lists everything Waldo plans to come back to: its own open follow-ups from the loops store (`kind: 'loop'`) and the check-backs its runs set through end_run timers or a deferred run (`kind: 'timer'`), with `next_look_at` for its rhythm, which is never an item. `/close` and `/move` change either; a move re-places the wake and a close cancels it. Open: app #294 takes the `kind` and `next_look_at` fields; shown in the app on staging.
+- [~] C14. Phone calendar details (HEY-473): device_calendar revision 2 carries invitees and their answers, organizer, notes, meeting link, the owner's answer and repeat rule, kept only under calendar consent copy 2 (stripped under copy 1), read by query_phone_calendar, never in a fact; a snapshot counts the events the phone dropped, and none of them reads as cancelled. Open: the app sends them under copy 2.
 
 ### 1.5 Health and Form (B)
 

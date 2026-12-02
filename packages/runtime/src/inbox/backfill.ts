@@ -84,11 +84,12 @@ const at = (iso: string): number => { const ms = Date.parse(iso); return Number.
 
 const mailFact = (params: BackfillParams, item: MailItem & Readonly<{ labels?: readonly string[] }>): InboxFactInput => ({
   dedupe_key: inboxDedupeKey.mail(params.account, item.id), occurred_at: at(item.at), trace_id: params.trace_id,
-  body: { kind: 'mail', account: params.account.toLowerCase(), message_id: item.id, thread_id: item.thread_id || item.id, history_id: '0', from: item.from.slice(0, 320), subject: item.subject.slice(0, 998), labels: [...(item.labels ?? [])].slice(0, 64), first_lines: item.snippet.slice(0, 500) },
+  body: { kind: 'mail', account: params.account.toLowerCase(), message_id: item.id, thread_id: item.thread_id || item.id, history_id: '0', from: item.from.slice(0, 320), subject: item.subject.slice(0, 998), labels: [...(item.labels ?? [])].slice(0, 64), first_lines: item.snippet },
 });
 const calendarFact = (params: BackfillParams, item: CalendarBackfillItem): InboxFactInput => ({
   dedupe_key: inboxDedupeKey.calendar(params.account, item.calendar_id, item.event_id, item.etag), occurred_at: item.starts_at ? at(item.starts_at) : params.connected_at, trace_id: params.trace_id,
-  body: { kind: 'calendar', account: params.account.toLowerCase(), calendar_id: item.calendar_id, event_id: item.event_id, change: item.cancelled ? 'cancelled' : 'created', title: item.title.slice(0, 1024), starts_at: item.starts_at, ends_at: item.ends_at },
+  body: { kind: 'calendar', account: params.account.toLowerCase(), calendar_id: item.calendar_id, event_id: item.event_id, change: item.cancelled ? 'cancelled' : 'created',
+    title: item.title.slice(0, 8_192), starts_at: item.starts_at, ends_at: item.ends_at }, // fence: schema (only a title past the fact's bound)
 });
 
 // One onboarding page fact per page, keyed on account and page so a replay is a duplicate.

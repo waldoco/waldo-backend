@@ -27,8 +27,6 @@ type ExperimentRow = {
 // An experiment as the owner turn and the Close read it: offered once a Close offering its verdict reached the owner.
 export type ExperimentNote = Readonly<{ experiment: Experiment; offered: boolean }>;
 
-// Every open quest rides each owner turn and the Brief and Close, so their number is bounded.
-export const QUESTS_OPEN_MAX = 12;
 const COMPLETED_SHOWN_MS = 30 * 86_400_000;
 
 export type QuestBook = Readonly<{
@@ -87,8 +85,6 @@ export const questBook = (sql: Sql, clock: OwnerClock, newId: () => string): Que
       const before = args.id === undefined ? undefined : sql.exec<Row>('SELECT * FROM goals WHERE id = ?', args.id).toArray()[0];
       if (args.id !== undefined && !before) return 'No quest has that id. Use an id from the quests list, or leave id out to start a new one.';
       const state = args.state ?? (before ? view(before).state : 'active');
-      if (state !== 'completed' && (!before || view(before).state === 'completed') && open().length >= QUESTS_OPEN_MAX)
-        return `The owner already has ${QUESTS_OPEN_MAX} open quests. Ask which one to complete or drop first.`;
       const text = (given: string | null | undefined, kept: string | null): string | null => given === undefined ? kept : given === null ? null : oneLine(given);
       // A deadline is the owner's calendar day, kept at UTC midnight so a move to another zone never shifts it.
       const deadline = args.deadline === undefined ? before?.deadline ?? null : args.deadline === null ? null : `${args.deadline}T00:00:00Z`;
@@ -105,7 +101,7 @@ export const questBook = (sql: Sql, clock: OwnerClock, newId: () => string): Que
       return { status: before ? 'changed' : 'started', quest: view(sql.exec<Row>('SELECT * FROM goals WHERE id = ?', id).one()) };
     },
     open,
-    // Every open quest fits (QUESTS_OPEN_MAX is below the app's cap), so recently completed ones only fill the room left.
+    // Open quests come first, and recently completed ones fill the room the app's page has left (APP_QUESTS_MAX_V1).
     shown: () => {
       const since = clock.now().getTime() - COMPLETED_SHOWN_MS;
       const done = quests().filter(quest => quest.state === 'completed' && Date.parse(updatedAt(quest.id)) >= since);

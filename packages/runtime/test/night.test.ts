@@ -72,12 +72,13 @@ describe('the phone\'s focus report', () => {
 });
 
 describe('the night line a run reads', () => {
-  it('says night, that only what cannot wait goes, and to give the reason in end_run; never a time', () => {
+  // Night is context the model weighs, not a rule on what may go (owner ruling, 29 November: night is a fact).
+  it('says night and why it matters, leaves the choice to the model with its reason in end_run; never a time', () => {
     for (const source of ['focus', 'sleep'] as const) {
       const line = nightLine({ night: true, source });
       expect(line).toContain('night for the owner');
-      expect(line).toContain('cannot wait for the morning');
-      expect(line).toContain('open_loop');
+      expect(line).toContain('may wake them');
+      expect(line).not.toContain('Only what cannot wait');
       expect(line).toContain('end_run');
       expect(line).not.toMatch(/\d/);
     }

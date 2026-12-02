@@ -23,7 +23,6 @@ export const onboardingGoal = (kv: Pick<SyncKvStorage, 'get' | 'put'>, quests: P
       const quest = open();
       if (goal === null) { if (quest) quests.set({ id: quest.id, state: 'completed' }, ownerRef()); return; }
       const result = quests.set(quest ? { id: quest.id, title: goal.own_words, deadline: goal.by } : { title: goal.own_words, deadline: goal.by, state: 'active' }, ownerRef());
-      // Refused only when the owner already has as many open quests as a turn can carry: the answer is then not held.
       if (typeof result !== 'string') kv.put(GOAL_QUEST_KEY, result.quest.id);
     },
     held: () => open() !== undefined,

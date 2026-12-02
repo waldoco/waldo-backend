@@ -1,5 +1,6 @@
 import { cloudflareTest } from '@cloudflare/vitest-pool-workers';
 import { defineConfig } from 'vitest/config';
+import { nightZone } from './test/helpers/night-zone';
 
 // iMessage with IMESSAGE_MEDIA and IMESSAGE_VOICE on: photos and files are fetched from Photon for the model, and a voice
 // note is fetched and transcribed. Same fictional fixtures as
@@ -12,7 +13,7 @@ export default defineConfig({
     main: './src/index.ts',
     miniflare: { bindings: {
       WALDO_ENV: 'test', RUN_LOOP_PROVIDER_MODE: 'fake', WALDO_ENVIRONMENT: 'test',
-      OPENAI_API_KEY: 'fictional-imessage-model-key', COMMON_OWNER_TASKS: '0', WALDO_TOOL_OFFLOAD: '0', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_EGRESS_ALLOWLIST: '',
+      OPENAI_API_KEY: 'fictional-imessage-model-key', COMMON_OWNER_TASKS: '0', WALDO_TOOL_OFFLOAD: '0', WALDO_OWNER_TIMEZONE: nightZone(), WALDO_EGRESS_ALLOWLIST: '',
       SUPABASE_PROJECT_URL: 'https://imessage-directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-imessage-publishable',
       WALDO_ROUTER_HMAC_SECRET: 'fictional-imessage-router-secret-0000000000',
       IMESSAGE_CONNECTOR_ENABLED: '1',

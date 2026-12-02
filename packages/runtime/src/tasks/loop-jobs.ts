@@ -8,6 +8,15 @@ import type { Scheduler } from '../scheduler/multiplexer';
 // holds no due time: seeding again never re-arms a slot the model skipped or a run that already ran.
 
 type Sql = Pick<SqlStorage, 'exec'>;
+// The heartbeat's rhythm holds numbers only; the reason Waldo gave stays in that run's own end_run record.
+export type Rhythm = Readonly<{ day_minutes: number; night_minutes: number }>;
+export const DEFAULT_RHYTHM: Rhythm = { day_minutes: 120, night_minutes: 360 };
+const RHYTHM = `CREATE TABLE IF NOT EXISTS loop_rhythm (
+  slot INTEGER PRIMARY KEY CHECK (slot = 1),
+  day_minutes INTEGER NOT NULL,
+  night_minutes INTEGER NOT NULL,
+  set_at INTEGER NOT NULL
+)`;
 export type LoopJobKind = 'baseline' | 'follow_up' | 'defer' | 'life_review' | 'facts';
 export type LoopJobStatus = 'armed' | 'done' | 'skipped';
 export type SetBy = 'baseline' | 'model' | 'owner';
@@ -69,20 +78,27 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
       .toArray().map(row => ({ ...row, attempts: row.attempts ?? 0 }));
   // New facts wake the brain once per burst: the first fact places a run a merge window out, and every fact until it runs
   // joins it. A shorter window (a fact the owner is waiting on, such as a card they just decided) pulls that run forward;
-  // nothing pushes it back.
+  // nothing pushes it back. A waiting run whose row is not armed (paused by an older release, or lost) is placed again.
   const factsArrived = async (windowMs = FACTS_MERGE_MS): Promise<LoopJob> => {
     const at = now();
     const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
     if (waiting) {
-      const due = get(waiting.id)!.due_at;
-      if (due !== null && due > at + windowMs) await postpone(waiting.id, at + windowMs);
+      const row = sql.exec<{ status: string; due_at: number }>('SELECT status, due_at FROM schedule WHERE id = ?', waiting.id).toArray()[0];
+      if (!row || row.status !== 'armed' || row.due_at > at + windowMs) await place(waiting.id, at + windowMs);
       return get(waiting.id)!;
     }
     return arm({ id: `facts:${at}`, kind: 'facts', due_at: at + windowMs, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
   };
   const armedWith = (prefix: string): readonly string[] =>
     sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE status = 'armed' AND substr(id, 1, ?) = ?", prefix.length, prefix).toArray().map(row => row.id);
-  return { arm, get, move, skip, postpone, complete, upcoming, factsArrived, armedWith };
+  // The heartbeat's rhythm, as Waldo last set it (end_run's rhythm op), or the default.
+  sql.exec(RHYTHM);
+  const rhythm = (): Rhythm => sql.exec<Rhythm>('SELECT day_minutes, night_minutes FROM loop_rhythm WHERE slot = 1').toArray()[0] ?? DEFAULT_RHYTHM;
+  const setRhythm = (next: Rhythm) => {
+    sql.exec('INSERT INTO loop_rhythm (slot, day_minutes, night_minutes, set_at) VALUES (1, ?, ?, ?) ON CONFLICT (slot) DO UPDATE SET day_minutes = excluded.day_minutes, night_minutes = excluded.night_minutes, set_at = excluded.set_at',
+      next.day_minutes, next.night_minutes, now());
+  };
+  return { arm, get, move, skip, postpone, complete, upcoming, factsArrived, armedWith, rhythm, setRhythm };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 
@@ -90,9 +106,9 @@ export type LoopJobs = ReturnType<typeof loopJobs>;
 export type BaselineTimes = Readonly<Record<BaselineSlot, number>>;
 export const DEFAULT_BASELINE: BaselineTimes = { brief: 7 * 60 + 30, check_in: 13 * 60, close: 21 * 60 };
 const BASELINE_NOTES: Readonly<Record<BaselineSlot, string>> = {
-  brief: 'Baseline Brief: the start of the owner\'s day. Decide what, if anything, to say.',
-  check_in: 'Baseline Check-in: midday. Decide whether anything is worth raising.',
-  close: 'Baseline Close: the end of the day. Decide whether to close anything out.',
+  brief: 'The Brief, at its usual time: set them up for the day ahead, with what you have already handled. If today\'s Brief already went when they woke, say only what has changed since.',
+  check_in: 'The Check-in, midday: see how the day is going against what it asks of them, and get the rest of it and tomorrow ready.',
+  close: 'The Close, at the end of the day: close what is done, carry what is not, and line up tomorrow.',
 };
 
 // Epoch ms of a wall-clock minute on a local calendar day in a zone, found by correcting the zone's offset at that moment.
@@ -164,4 +180,26 @@ export const ownerBaselineTime = async (jobs: LoopJobs, slot: BaselineSlot, minu
   }
   if (row?.status === 'armed') { await jobs.move(id, at, 'owner'); return 'now'; }
   return 'passed';
+};
+
+// The heartbeat: Waldo looks in on the owner's day at a rhythm it sets itself, between the fixed runs and the facts that wake
+// it. One beat is armed at a time (`beat:` rows of the baseline kind). Any run that finishes moves the armed beat out by the
+// rhythm from then, so a day full of runs makes few beats; a beat Waldo placed itself (timers move) stays where it put it. The
+// owner's day is the Brief to the Close; outside it the night rhythm applies. Seeded on every pass, so a beat is always armed.
+export const BEAT_PREFIX = 'beat:';
+export const BEAT_NOTE = 'Heartbeat: your own look in on the owner\'s day between the fixed runs, so nothing they need waits for them to ask. Keep the rhythm to what the person needs: slow it down when nothing needs them, quicken it on a day that does (timers op "rhythm").';
+const localMinute = (at: number, zone: string) => {
+  const [hour, minute] = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at).split(':').map(Number);
+  return hour! * 60 + minute!;
+};
+export const nextBeatAt = (at: number, zone: string, rhythm: Rhythm, times: BaselineTimes = DEFAULT_BASELINE): number => {
+  const minute = localMinute(at, zone);
+  return at + (minute >= times.brief && minute < times.close ? rhythm.day_minutes : rhythm.night_minutes) * 60_000;
+};
+export const placeBeat = async (jobs: LoopJobs, at: number, zone: string, times?: BaselineTimes, onlyIfNone = false): Promise<void> => {
+  const armed = jobs.armedWith(BEAT_PREFIX).map(id => jobs.get(id)!);
+  if (armed.length && (onlyIfNone || armed.some(beat => beat.set_by === 'model'))) return;
+  const due = nextBeatAt(at, zone, jobs.rhythm(), times);
+  if (armed.length) { await jobs.move(armed[0]!.id, due, 'baseline'); return; }
+  await jobs.arm({ id: `${BEAT_PREFIX}${at}`, kind: 'baseline', due_at: due, note: BEAT_NOTE, set_by: 'baseline' });
 };

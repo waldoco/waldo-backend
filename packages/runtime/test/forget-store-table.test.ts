@@ -59,6 +59,7 @@ const TABLES: Record<string, Row> = {
   brain_events: exempt('a stage enum, a source name, a trace id, a pointer ref matched against a strict pattern and a time; no owner text'),
   loop_runs: exempt('the one loop lease: run id, kind enum, lease and fence times and the inbox cursor (a seq number); no owner text'),
   loop_run_starts: exempt('the times loop runs started, kept an hour for the breaker; times only'),
+  loop_rhythm: exempt('the heartbeat\'s minutes between looks, day and night; numbers only'),
   mail_weight: gap('Waldo\'s minutes for a mail and its reason in words; deleted with its thread or account and after ninety days; mailWeightBook.forgetCarrying purges a forgotten topic but the forget path does not call it yet'),
   mail_weight_revisions: gap('every earlier figure and reason for a mail; goes with mail_weight on the same deletes, forgetCarrying included'),
   inbox_facts: gap('every fact the loop was told: mail senders, subjects and first lines, calendar titles, contact names, task titles; owner deletion clears it with storage, a literal forget does not reach it yet'),

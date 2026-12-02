@@ -293,7 +293,7 @@ export type AttachmentMeta = Readonly<{ filename: string; mime_type: string; siz
 export type MailAttachment = Readonly<{ filename: string; mime_type: string; size: number; data_base64: string }>;
 // to, cc and reply_to are bare addresses (no display names), so a reply or reply-all addresses exactly who is on the thread.
 // body_full_chars is set only when the whole body was longer than BODY_CAP and was cut there (a caller without bodyChunks).
-export type ThreadMessage = Readonly<{ id: string; from: string; subject: string; at: string; body: string; message_id?: string; references?: readonly string[]; to?: readonly string[]; cc?: readonly string[]; reply_to?: readonly string[]; recipients_capped?: true; body_source?: 'plain' | 'html' | 'snippet' | 'none'; artifact_scan?: string;
+export type ThreadMessage = Readonly<{ id: string; from: string; subject: string; at: string; body: string; message_id?: string; references?: readonly string[]; to?: readonly string[]; cc?: readonly string[]; reply_to?: readonly string[]; body_source?: 'plain' | 'html' | 'snippet' | 'none'; artifact_scan?: string;
   body_full_chars?: number; attachments?: readonly AttachmentMeta[] }>;
 
 // RFC 5322 address-list header to its addresses. Commas inside quotes, comments or angle brackets don't split; a
@@ -322,7 +322,6 @@ export const addressList = (header: string): string[] => {
     return true;
   });
 };
-const MAX_RECIPIENTS = 50;
 export type DraftInput = Readonly<{ to: readonly string[]; cc?: readonly string[]; bcc?: readonly string[]; subject: string; body: string; threadId?: string; messageId?: string; inReplyTo?: string; references?: readonly string[] }>;
 
 // Conservative wire Message-ID validation: never interpolate model/provider header text.
@@ -548,34 +547,26 @@ type GmailPayload = Readonly<{ partId?: string; mimeType?: string; filename?: st
 type GmailFullMessage = Readonly<{ id?: string; threadId?: string; snippet?: string; internalDate?: string; payload?: GmailPayload }>;
 const LINK_SCAN_CAP = 100;
 // Artifact extraction backtracks across an unbroken run, so its cost grows with the square of a link's
-// length. A longer target is left out of the scan, which feeds only the relay; the Links list below has
-// its own, tighter bound.
+// length. A longer target is left out of the scan, and of the Links list below, which runs the same
+// extraction on each target.
 const LINK_TARGET_MAX = 2_048;
-// Rendering keeps an anchor's text and drops its target, so the targets a reader could follow are listed
-// after the body. These are parsing bounds; which link matters is the model's call. Mail, image-only and
-// over-long links are left out, and so are verification artifacts, which go only to the relay.
-const LINK_LIST_MAX = 20;
-const LINK_LIST_CHARS = 2_000;
-const LINK_LISTED_TARGET_MAX = 300;
-const LINK_LABEL_MAX = 100;
+// Rendering keeps an anchor's text and drops its target, so every target a reader could follow is listed
+// after the body; which link matters is the model's call. Mail and image-only links are left out, a target
+// past the extraction bound too, and so are verification artifacts, which go only to the relay.
 const linkList = (anchors: readonly Readonly<{ target: string; label: string }>[]): string => {
   const listed: string[] = [];
   const seen = new Set<string>();
-  let chars = 0;
   for (const { target: raw, label } of anchors) {
-    if (!label || raw.length > LINK_LISTED_TARGET_MAX) continue;
+    if (!label || raw.length > LINK_TARGET_MAX) continue; // fence: loop backstop (extraction cost grows with the square of a target's length)
     // A link that carries a username or a password is a credential and is never listed. The URL parser also drops the line
     // breaks and tabs an href can hide, so a listed target cannot span lines.
     let url: URL;
     try { url = new URL(raw); } catch { continue; }
     const target = url.href;
-    if (url.username || url.password || target.length > LINK_LISTED_TARGET_MAX || seen.has(target) || extractArtifacts(raw).artifacts.length || extractArtifacts(target).artifacts.length) continue;
-    const text = label.slice(0, LINK_LABEL_MAX).trim();
-    const line = text === target ? `- ${target}` : `- ${text}: ${target}`;
-    if (listed.length === LINK_LIST_MAX || chars + line.length + 1 > LINK_LIST_CHARS) break;
-    listed.push(line);
+    if (url.username || url.password || target.length > LINK_TARGET_MAX || seen.has(target) || extractArtifacts(raw).artifacts.length || extractArtifacts(target).artifacts.length) continue;
+    const text = label.trim();
+    listed.push(text === target ? `- ${target}` : `- ${text}: ${target}`);
     seen.add(target);
-    chars += line.length + 1;
   }
   return listed.length ? `\n\nLinks:\n${listed.join('\n')}` : '';
 };
@@ -990,8 +981,7 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
           ...(attachments.length ? { attachments } : {}),
         };
         const [to, cc, replyTo] = ['To', 'Cc', 'Reply-To'].map((name) => addressList(header(name)));
-        const capped = [to!, cc!, replyTo!].some((list) => list.length > MAX_RECIPIENTS);
-        return { ...(validMessageId(messageId) ? {message_id:messageId} : {}), ...(references.length ? {references} : {}), to: to!.slice(0, MAX_RECIPIENTS), cc: cc!.slice(0, MAX_RECIPIENTS), ...(replyTo!.length ? { reply_to: replyTo!.slice(0, MAX_RECIPIENTS) } : {}), ...(capped ? { recipients_capped: true as const } : {}), id: message.id ?? '', from: header('From'), subject: header('Subject'), at: new Date(Number(message.internalDate ?? 0)).toISOString(), ...body };
+        return { ...(validMessageId(messageId) ? {message_id:messageId} : {}), ...(references.length ? {references} : {}), to: to!, cc: cc!, ...(replyTo!.length ? { reply_to: replyTo! } : {}), id: message.id ?? '', from: header('From'), subject: header('Subject'), at: new Date(Number(message.internalDate ?? 0)).toISOString(), ...body };
       }));
       if (read?.messageId !== undefined) return {messages, cursor: null};
       const next = offset + messages.length;
@@ -1105,17 +1095,23 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
       return {events: items.filter(e => e.status !== 'cancelled').filter(e => includeDeclined || e.attendees?.find(a => a.self)?.responseStatus !== 'declined').map(item).map(e=>({...e,title:e.title.slice(0,2000),...(e.location?{location:e.location.slice(0,2000)}:{})})), next_page_token: continuation, fetched_count: items.length, account, observed_at: new Date().toISOString()};
     },
     // One query finds the calendar's rest blocks by their private kind; only their own windows are read again, for the
-    // other events that keep that time busy (free, declined and cancelled ones do not). A listing that does not end is
-    // an error, never a partial answer.
+    // other events that keep that time busy (free, declined and cancelled ones do not). Every listing is read to its last
+    // page, so the answer is never partial.
     async restBlocks(calendarId, from, to) {
       if (typeof calendarId !== 'string' || !calendarId.trim() || calendarId.length > 254 || ![from, to].every(v => validCalendarInstant(v)) || Date.parse(from) >= Date.parse(to)) throw new Error('invalid Calendar block request');
       const listed = async (query: Readonly<Record<string, string>>): Promise<GoogleEvent[]> => {
-        const url = new URL(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`);
-        url.search = new URLSearchParams({ singleEvents: 'true', maxResults: String(REST_LISTING_MAX), ...query }).toString();
-        const data = await call(url.toString(), { signal: AbortSignal.timeout(30_000) });
-        if (data.kind !== 'calendar#events' || (data.items !== undefined && !Array.isArray(data.items)) || !((data.items ?? []) as unknown[]).every(validCalendarEvent)) throw new Error('invalid Calendar page response');
-        if (data.nextPageToken) throw new Error('Calendar listing did not end');
-        return ((data.items ?? []) as GoogleEvent[]).filter(event => event.status !== 'cancelled');
+        const events: GoogleEvent[] = [];
+        let pageToken: string | undefined;
+        do {
+          const url = new URL(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`);
+          url.search = new URLSearchParams({ singleEvents: 'true', maxResults: String(REST_LISTING_PAGE), ...query, ...(pageToken ? { pageToken } : {}) }).toString();
+          const data = await call(url.toString(), { signal: AbortSignal.timeout(30_000) });
+          if (data.kind !== 'calendar#events' || (data.items !== undefined && !Array.isArray(data.items)) || !((data.items ?? []) as unknown[]).every(validCalendarEvent)) throw new Error('invalid Calendar page response');
+          if (data.nextPageToken !== undefined && (typeof data.nextPageToken !== 'string' || data.nextPageToken === pageToken)) throw new Error('Calendar pagination made no progress');
+          events.push(...((data.items ?? []) as GoogleEvent[]).filter(event => event.status !== 'cancelled'));
+          pageToken = data.nextPageToken as string | undefined;
+        } while (pageToken);
+        return events;
       };
       const found = (await listed({ timeMin: from, timeMax: to, privateExtendedProperty: 'waldoBlock=rest' }))
         .filter(event => event.extendedProperties?.private?.waldoBlock === 'rest' && event.start?.dateTime !== undefined && event.end?.dateTime !== undefined);
@@ -1126,7 +1122,6 @@ export function googleClient(app: GoogleApp, tokens: GoogleTokens, fetcher: Fetc
         if (last && start <= last[1]) last[1] = Math.max(last[1], end);
         else windows.push([start, end]);
       }
-      if (windows.length > REST_WINDOWS_MAX) throw new Error('too many rest blocks to read');
       const ids = new Set(found.map(event => event.id));
       const others: { start: string; end: string; all_day: boolean }[] = [];
       for (const [start, end] of windows) {
@@ -1386,8 +1381,8 @@ const calendarSourceUrl = (value: string | undefined): string | undefined => {
       && value.length <= 2048 && url.href.length <= 2048 ? url.href : undefined;
   } catch { return undefined; }
 };
-const REST_LISTING_MAX = 250;
-const REST_WINDOWS_MAX = 20;
+// Google's largest page; a longer listing is read page by page.
+const REST_LISTING_PAGE = 2_500;
 const calendarMarker = (operationMarker?: string) => operationMarker ? { extendedProperties: { private: { waldoOperation: operationMarker } } } : {};
 // Only a create names the kind. A move or cancel patches the marker alone, and a patch leaves the keys it does not name.
 const calendarTags = (operationMarker?: string, block?: CalendarBlock, made?: boolean) => operationMarker || block || made

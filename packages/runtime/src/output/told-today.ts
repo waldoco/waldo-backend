@@ -25,7 +25,6 @@ export type ToldRow = Readonly<{
 }>;
 
 export const TOLD_KEPT_MS = 8 * 24 * 60 * 60_000;
-export const TOLD_TEXT_MAX = 8_000;
 // After this long with no owner row after it, a message Waldo sent first counts as ignored for the weekly review.
 export const IGNORED_AFTER_MS = 12 * 60 * 60_000;
 
@@ -57,7 +56,6 @@ type Raw = { seq: number; id: string; at: number; surface: ToldSurface | null; a
   provider_ids: string; reason: string | null; undo_ref: string | null; undo_until: number | null; run_id: string | null };
 const row = (raw: Raw): ToldRow => ({ seq: raw.seq, id: raw.id, at: raw.at, surface: raw.surface, actor: raw.actor, kind: raw.kind, text: raw.text, refersTo: raw.refers_to,
   providerIds: JSON.parse(raw.provider_ids) as string[], reason: raw.reason, undoRef: raw.undo_ref, undoUntil: raw.undo_until, runId: raw.run_id });
-const bounded = (text: string): string => text.length > TOLD_TEXT_MAX ? `${text.slice(0, TOLD_TEXT_MAX)}…` : text;
 
 export type WaldoEntry = Readonly<{ id: string; at: number; surface: ToldSurface | null; kind: 'said' | 'did' | 'declined'; text: string;
   providerIds?: readonly string[]; reason?: string; undoRef?: string; undoUntil?: number; runId?: string }>;
@@ -88,7 +86,7 @@ export const toldToday = (sql: Sql): ToldTodayStore => {
     if (sql.exec('SELECT 1 FROM told_today WHERE id = ?', entry.id).toArray().length) return false;
     sql.exec(`INSERT INTO told_today (id, at, surface, actor, kind, text, refers_to, provider_ids, reason, undo_ref, undo_until, run_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-    entry.id, entry.at, entry.surface, entry.actor, entry.kind, bounded(entry.text), entry.refersTo, JSON.stringify(entry.providerIds.filter(Boolean)),
+    entry.id, entry.at, entry.surface, entry.actor, entry.kind, entry.text, entry.refersTo, JSON.stringify(entry.providerIds.filter(Boolean)),
     entry.reason, entry.undoRef, entry.undoUntil, entry.runId);
     return true;
   };
