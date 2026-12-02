@@ -57,15 +57,17 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 let n = 0;
-const existingAccount = (files: '0' | '1', work: (o: { state: DurableObjectState; runDue(): Promise<void>; runs(): string[] }) => Promise<void>) => {
+const existingAccount = (files: '0' | '1', work: (o: { state: DurableObjectState; runDue(): Promise<void>; runs(): string[] }) => Promise<void>, fresh = false) => account(files, work, fresh);
+const account = (files: '0' | '1', work: (o: { state: DurableObjectState; runDue(): Promise<void>; runs(): string[] }) => Promise<void>, fresh: boolean) => {
   const name = `standing-goal-${n++}`;
   return runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     ensureSchema(state.storage);
     state.storage.kv.put('do_name', name);
     const owner = new OwnerDO(state, { ...env, ...directory, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_OWNER_TIMEZONE: 'UTC', WALDO_TOOL_LOADER: 'harness', MEMORY_FILES: files });
     const book = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
+    let due = 0;
     const runDue = async () => {
-      await book.arm({ id: `follow_up:${name}:0`, kind: 'follow_up', due_at: Date.now() - 1, note: 'Look again.', set_by: 'model' });
+      await book.arm({ id: `follow_up:${name}:${due++}`, kind: 'follow_up', due_at: Date.now() - 1, note: 'Look again.', set_by: 'model' });
       skipBaselines(state, 'UTC'); await state.storage.deleteAlarm(); await owner.alarm();
     };
     // The account already exists: it was opened through the app once, so the owner object knows it. Onboarding seeds nothing.
@@ -75,7 +77,7 @@ const existingAccount = (files: '0' | '1', work: (o: { state: DurableObjectState
     }));
     expect(opened.status).toBe(200);
     expect(waldoNotesBook(state.storage.sql).read().text).not.toContain(KNOW_THE_OWNER_MARK);
-    book.complete(FIRST_RUN_ID, 'ran before this test');
+    if (!fresh) book.complete(FIRST_RUN_ID, 'ran before this test');
     const runs = () => state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop'").toArray().map(row => row.note ?? '');
     try { await work({ state, runDue, runs }); } finally { await state.storage.deleteAlarm(); }
   });
@@ -122,6 +124,30 @@ describe('the standing goal reaches every owner', () => {
       expect(lines).toContainEqual({ text: 'Call mum on Sundays.', by: 'owner', outside: false });
       expect(model.requests.some(request => request.includes('question that conclusion'))).toBe(true);
     });
+  });
+});
+
+describe('how far back a run reads is the model\'s call', () => {
+  // The goal asks for a deep first read and reading by need after it; no window is set in code. The scripted calls prove that
+  // a first run may reach far back and that a later run is not made to: which one the model chooses is judged on traces.
+  it('a fresh account\'s first run carries the first-read principle and may search far back; a later run need not search', async () => {
+    await existingAccount('0', async ({ runDue, runs }) => {
+      model.script = [
+        call('find_tools', { names: ['search_communication'] }), call('search_communication', { query: 'newer_than:365d' }),
+        call('end_run', { outcome: 'nothing_to_send', reason: 'first read under way' }),
+      ];
+      await runDue();
+      const first = runPrompts();
+      expect(first[0]).toContain('until you have their whole picture');
+      expect(model.script).toEqual([]);
+      expect(first.some(request => request.includes('newer_than:365d') && request.includes('"tool_turns"'))).toBe(true);
+
+      model.requests = []; model.script = [call('end_run', { outcome: 'nothing_to_send', reason: 'nothing pending' })];
+      await runDue();
+      expect(model.script).toEqual([]);
+      expect(runPrompts().some(request => request.includes('"name":"search_communication","arguments"'))).toBe(false);
+      expect(runs().length).toBeGreaterThan(1);
+    }, true);
   });
 });
 

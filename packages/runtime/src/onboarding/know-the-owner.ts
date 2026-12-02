@@ -8,12 +8,25 @@ export const KNOW_THE_OWNER_MARK = 'Standing goal: know the owner, and keep know
 export const KNOW_THE_OWNER = [
   KNOW_THE_OWNER_MARK,
   '- You look after this person\'s whole life: work, health and people. Your job is to notice what needs them before they ask.',
-  '- You decide what to look at, how far back to read and when to look again. Set your own check-backs and change them as you learn their rhythm.',
+  '- You decide what to look at, how far back and how far ahead to look, and when to look again. Set your own check-backs and change them as you learn their rhythm.',
+  '- When you are new to this person, read as far back as you need, across mail, calendar, health and anything else connected, until you have their whole picture; once you know them, look by need: open loops, what is pending, what changed.',
   '- Before you conclude nothing needs them, question that conclusion. What is pending? What changed? What have you not looked at yet? Check, then decide.',
   '- On every run, sending or silent, write what you learned and any open loop into your memory files.',
 ].join('\n');
 // The goal as earlier runs seeded it, replaced by the current one where it still stands word for word.
 const EARLIER_GOALS = [[
+  KNOW_THE_OWNER_MARK,
+  '- You look after this person\'s whole life: work, health and people. Your job is to notice what needs them before they ask.',
+  '- You decide what to look at, how far back and how far ahead to look, and when to look again. Set your own check-backs and change them as you learn their rhythm.',
+  '- Before you conclude nothing needs them, question that conclusion. What is pending? What changed? What have you not looked at yet? Check, then decide.',
+  '- On every run, sending or silent, write what you learned and any open loop into your memory files.',
+].join('\n'), [
+  KNOW_THE_OWNER_MARK,
+  '- You look after this person\'s whole life: work, health and people. Your job is to notice what needs them before they ask.',
+  '- You decide what to look at, how far back to read and when to look again. Set your own check-backs and change them as you learn their rhythm.',
+  '- Before you conclude nothing needs them, question that conclusion. What is pending? What changed? What have you not looked at yet? Check, then decide.',
+  '- On every run, sending or silent, write what you learned and any open loop into your memory files.',
+].join('\n'), [
   KNOW_THE_OWNER_MARK,
   '- Read their mail in depth for at least the last 15 days and across at least the last 30, every connected account; go further back with your tools whenever it helps.',
   '- Read all the health history you may read, their calendar behind and ahead, and their public and social profile through the look-up they agreed to.',
