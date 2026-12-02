@@ -162,7 +162,7 @@ describe('getHealthArgsSchema', () => {
   });
 
   it('rejects an unknown signal, an empty list, a reversed range, a range over 31 days and a smuggled argument', () => {
-    expect(getHealthArgsSchema.safeParse({ signals: ['blood_glucose'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ signals: ['insulin_dose'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
     expect(getHealthArgsSchema.safeParse({ signals: [], from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
     expect(getHealthArgsSchema.safeParse({ signals: ['sleep'], from: '2026-10-08', to: '2026-10-07' }).success).toBe(false);
     expect(getHealthArgsSchema.safeParse({ signals: ['sleep'], from: '2026-09-06', to: '2026-10-07' }).success).toBe(false);
@@ -213,7 +213,7 @@ describe('getHealthArgsSchema', () => {
 
   it('asks for the food the owner\'s app logged, and types its energy in kcal and its macros in grams', () => {
     expect(getHealthArgsSchema.safeParse({ signals: ['food_energy', 'protein', 'carbs', 'fat'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(true);
-    expect(getHealthArgsSchema.safeParse({ signals: ['sodium'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
+    expect(getHealthArgsSchema.safeParse({ signals: ['insulin_dose'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
     const available = { state: 'available', timezone: 'Asia/Kolkata', from: '2026-10-01', to: '2026-10-01', read_at: '2026-10-02T03:00:00.000Z', freshness: 'fresh', coverage: 1,
       signals: [{ signal: 'protein', unit: 'g', source: 'apple', method: null, days: [{ day: '2026-10-01', value: 120 }] }] };
     expect(getHealthResultSchema.safeParse(available).success).toBe(true);
