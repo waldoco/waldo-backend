@@ -8,7 +8,7 @@ import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_LONG_TEXT_REVISION } from './core'
 import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CONSTELLATION_SPAN_REVISION } from './controls';
 import { APP_DEVICE_CONTRACT_REVISION } from './device-signals';
-import { APP_ONBOARDING_MEMORY_FILES_REVISION_V1 } from './onboarding';
+import { APP_MEMORY_IMPORT_REVISION_V1 } from './onboarding';
 import { APP_SCREENS_CONTRACT_REVISION } from './screens';
 import { appContractHeaderV1Schema } from './core';
 import type { AppContractStandingV1, AppSyncHandshakeV1 } from './sync';
@@ -20,7 +20,7 @@ import { APP_SYNC_CONTRACT_REVISION } from './sync';
 export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
   health: HEALTH_SELF_REPORT_REVISION_V1, chat: APP_CHAT_LONG_TEXT_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
-  controls: APP_CONTROLS_CONSTELLATION_SPAN_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
+  controls: APP_CONTROLS_CONSTELLATION_SPAN_REVISION, onboarding: APP_MEMORY_IMPORT_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
   device: APP_DEVICE_CONTRACT_REVISION,
   phone_context: PHONE_CONTEXT_REVISION_V2,
@@ -78,6 +78,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     5: 'The goal: what the owner is working toward, in their own words, and by when.',
     6: 'Waldo\'s follow-ups inside each core item, and a way out that leaves the rest for later. Send each answer as it is given, one per request; the day questions are folded into work rhythm (day is its answer). Adds the meals answer.',
     7: 'The owner\'s memory or notes file, the one import path in setup and Settings: stage it on the chat upload route, then name its upload here with its source (notes, ChatGPT, Claude, Gemini or Grok); pasted text goes as a .md upload. Waldo keeps it as their own file and reads it page by page.',
+    8: 'Memory pasted in place: POST /app/v1/memory/import with the text and its source answers received with an import id; what Waldo kept shows up later in What Waldo knows.',
   },
 });
 
