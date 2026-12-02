@@ -17,17 +17,26 @@ const sureness = (claim: Claim): string => {
   return `Waldo's reading, ${level}: ${reason}`;
 };
 
+const more = (hidden: number, what: string) => hidden > 0 ? [`- ${hidden} more ${what} not shown here: read_memory by search terms, area or ids reads them.`] : [];
+
 export const claimsLifeView = (store: Pick<ClaimStore, 'claims' | 'nodes'>): LifeView => ({
   summary: () => {
-    const spots = store.claims().filter(claim => claim.kind !== 'goal')
-      .sort((a, b) => Number(setByOwner(b)) - Number(setByOwner(a))).slice(0, MAX_SPOTS);
-    const nodes = store.nodes().filter(node => node.status === 'active').slice(0, MAX_NODES);
+    const every = store.claims().filter(claim => claim.kind !== 'goal')
+      .sort((a, b) => Number(setByOwner(b)) - Number(setByOwner(a)));
+    const spots = every.slice(0, MAX_SPOTS);
+    const active = store.nodes().filter(node => node.status === 'active');
+    const nodes = active.slice(0, MAX_NODES);
     if (!spots.length && !nodes.length) return 'Life model: nothing yet.';
     return [
-      'Life model (search_memory reads more):',
+      'Life model (read_memory reads more):',
       ...nodes.map(node => `- pattern [${node.domain}] ${node.label}: ${node.summary}`),
+      ...more(active.length - nodes.length, 'patterns'),
       ...spots.map(claim => `- [${claim.kind}${claim.area ? `/${claim.area}` : ''}] ${claim.text} (${sureness(claim)}; spot ${claim.id})`),
+      ...more(every.length - spots.length, 'spots'),
     ].join('\n');
   },
-  goals: () => store.claims().filter(claim => claim.kind === 'goal').slice(0, 12).map(claim => `- ${claim.text}`).join('\n'),
+  goals: () => {
+    const goals = store.claims().filter(claim => claim.kind === 'goal'), shown = goals.slice(0, 12);
+    return [...shown.map(claim => `- ${claim.text}`), ...more(goals.length - shown.length, 'goals')].join('\n');
+  },
 });
