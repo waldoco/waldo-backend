@@ -239,7 +239,7 @@ import { ownerGoogleSignin } from '../identity/owner-google-signin';
 import { ownerPush, pushReceipts, type PushTarget } from './expo-push';
 import { googleProxy } from '../connectors/connections';
 import { INTERRUPTED_NOTICES, NOTHING_RUNNING, STOPPED_BEFORE_START } from '../prompt/fixed-lines';
-import { googleNameLine } from '../prompt/messaging-behavior';
+import { googleNameLine, ZONE_UNCONFIRMED } from '../prompt/messaging-behavior';
 import { googleCircuit } from '../connectors/google-circuit';
 import { confirmGoogleReadback, GoogleReadbackError, readbackFeature, reauthNoticeTransition, reconnectNoticeText } from '../connectors/google-reconnect';
 import { connectServiceHandler, googleHandlers, calendarPlanHandler, mailAttachmentHandler } from '../tools/live/google';
@@ -3815,8 +3815,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       await lane('mail', () => this.drainAgentMail());
       await lane('jobs', () => this.drainJobs(channel, alarmEnd));
       // The day's baseline is seeded into the schedule; its loop_run rows run with the owner's other scheduled jobs.
-      // Like them, it waits for a confirmed zone: the baseline is wall-clock time there.
-      if (!(this.appBound() && !this.zoneSettled())) await lane('schedule', () => loop.seed());
+      // An unconfirmed zone is still the best one known: the day runs on it, and each run is told it is unconfirmed.
+      await lane('schedule', () => loop.seed());
       // Results the iMessage outbox already holds, including hand-offs that aged out there, reach the records waiting on them.
       observeIMessageReports(this.ctx.storage, this.ctx.storage.kv.get<string>('imessage_subject'), Date.now());
       await lane('transport', () => finalOutbox.maintain());
@@ -6130,7 +6130,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       now: Date.now, zone: () => clock.timezone, locale: () => clock.locale(), baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(),
       notes: () => notesSection(seedKnowTheOwner(storage.sql, Date.now())), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
-        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),
+        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED].filter(Boolean),
       inventory: async () => [
         { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
         { what: 'calendar', count: null, read_with: 'query_calendar, and query_phone_calendar for the phone' },
