@@ -246,12 +246,10 @@ describe('a tool error', () => {
     expect(shown.length).toBeLessThan(MAX_TOOL_ERROR_CHARS + 300);
   });
 
-  it('cuts an oversized error at the bound when nothing can store it', async () => {
+  it('keeps an oversized error whole when nothing can store it', async () => {
     const error = `trace ${'x'.repeat(20_000)}`;
     const result = await dispatchTool(call, ctx(), { handlers: [failing(error)] });
-    const shown = (result as { error: string }).error;
-    expect(shown.startsWith(error.slice(0, MAX_TOOL_ERROR_CHARS))).toBe(true);
-    expect(shown).toContain(`[cut: ${error.length - MAX_TOOL_ERROR_CHARS} more characters]`);
+    expect((result as { error: string }).error).toBe(error);
   });
 
   it('never shows an oversized error the offload guard refuses', async () => {

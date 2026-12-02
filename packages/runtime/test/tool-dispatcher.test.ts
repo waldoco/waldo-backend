@@ -1333,7 +1333,7 @@ describe('ToolDispatcher', () => {
     });
   });
 
-  it('bounds handler failure errors before returning them', async () => {
+  it('keeps a handler failure error whole when the call has no store to page it from', async () => {
     const handler: ToolHandler<
       GetCrsArgs,
       { summary: string },
@@ -1359,7 +1359,7 @@ describe('ToolDispatcher', () => {
       ok: false,
       call_id: 'call-error',
       tool: 'get_crs',
-      ...shaped('transient', `${'x'.repeat(MAX_TOOL_ERROR_CHARS)}\n[cut: ${20_000 - MAX_TOOL_ERROR_CHARS} more characters]`),
+      ...shaped('transient', 'x'.repeat(20_000)),
       code: 'transient',
       reason: 'tool_result_error',
     });
