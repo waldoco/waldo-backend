@@ -1,12 +1,13 @@
 import type { InboxFact } from '../tasks/loop-ports';
 import type { ToldEntry } from '../tasks/loop-ports';
-import type { LoopJob } from '../tasks/loop-jobs';
+import { localDay, zonedMinute, type DueLoop, type LoopJob } from '../tasks/loop-jobs';
 
 // What every run sees, and nothing chosen for it. The fixed base (instructions, catalogue) is cached and never
 // carries per-owner text; everything below is the run's own message, after the cache marker:
 //   standing files: goals, Waldo's notes and the life-model summary, the told-today record, the time and zone, facts such
 //   as night and the owner's quiet hours;
 //   every new inbox fact since the last run, in order, unfiltered (a long backlog is paged and says so, never dropped);
+//   what's ahead: the rest of today and the coming days as pointers to their reads;
 //   an inventory of what exists and the tool that reads it.
 // No relevance score, no health-tool window, no per-path "what changed" text: the model fetches what it needs.
 
@@ -25,9 +26,46 @@ export type RunContextInput = Readonly<{
   timers: readonly LoopJob[];
   standingFacts: readonly string[];
   inventory: readonly InventoryLine[];
+  // What's ahead: pointers to the rest of today and the coming days (whatsAhead), each with the read that shows it.
+  ahead?: readonly string[];
 }>;
 
 const time = (at: number, zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+
+// An instant as the owner's wall clock with its offset, e.g. 2026-12-02T23:59:59+05:30: the date_range the calendar reads take.
+const wallStamp = (at: number, zone: string) => {
+  const part = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'longOffset' })
+    .formatToParts(at).map(({ type, value }) => [type, value]));
+  return `${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}${part.timeZoneName === 'GMT' ? '+00:00' : part.timeZoneName!.slice(3)}`;
+};
+const AHEAD_DAYS = 7;
+const CALENDAR_READS = [['query_calendar', 'the connected accounts'], ['query_phone_calendar', "the phone's own calendars"]] as const;
+
+// The rest of today and the next days, as pointers: the calendar ranges to read (only with a calendar read this run has) and
+// how many open loops fall due, never their titles (they are listed, quoted as they should be, under "Open loops Waldo is on").
+// Nothing here is fetched; the run reads what its job needs.
+export const whatsAhead = (input: Readonly<{ now: number; zone: string; inventory: readonly InventoryLine[]; loops?: readonly DueLoop[]; extra?: readonly string[] }>): readonly string[] => {
+  const { now, zone } = input;
+  const today = localDay(now, zone);
+  const dayAfter = (day: string) => localDay(zonedMinute(day, 36 * 60, zone), zone);
+  let last = today;
+  for (let n = 0; n < AHEAD_DAYS; n += 1) last = dayAfter(last);
+  const tomorrow = dayAfter(today);
+  const endOf = (day: string) => wallStamp(zonedMinute(dayAfter(day), 0, zone) - 1_000, zone);
+  const range = (from: string, to: string) => `{"from":"${from}","to":"${to}"}`;
+  const reads = CALENDAR_READS.filter(([tool]) => input.inventory.some(line => new RegExp(`\\b${tool}\\b`).test(line.read_with)));
+  const calendar = reads.length
+    ? `Calendar: ${reads.map(([tool, what]) => `${tool} (${what})`).join(' and ')}, with date_range ${range(wallStamp(now, zone), endOf(today))} for the rest of today and ${range(wallStamp(zonedMinute(tomorrow, 0, zone), zone), endOf(last))} for the next ${AHEAD_DAYS} days.`
+    : '';
+  const localNow = wallStamp(now, zone).slice(0, 16);
+  const dated = (input.loops ?? []).flatMap(loop => loop.due === null ? [] : [loop.due]);
+  const past = dated.filter(due => (due.length === 10 ? due < today : due < localNow));
+  const coming = dated.filter(due => !past.includes(due) && due.slice(0, 10) <= last).sort();
+  const loops = coming.length || past.length
+    ? `Open loops: ${coming.length} due by ${last}${coming.length ? `, the first ${coming[0]!.replace('T', ' ')}` : ''}${past.length ? `; ${past.length} already past due` : ''}. Each is listed with its due under "Open loops Waldo is on".`
+    : '';
+  return [calendar, loops, ...(input.extra ?? [])].filter(Boolean);
+};
 
 export const OUTCOME_INSTRUCTION = [
   'Long work (research, reading many mails, drafting) can go to start_task, so this run need not wait for it; say what you started. A finished task arrives as a fact on a later run.',
@@ -57,6 +95,7 @@ export const runContextText = (input: RunContextInput): string => {
     `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
     `New since the last run:\n${facts}${input.nextCursor !== null ? `\n- (more facts wait: call whats_new_since with cursor ${input.nextCursor} to read them now; any you leave come back on the next run)` : ''}`,
     `Timers:\n${timers}`,
+    input.ahead?.length ? `What's ahead (the rest of today and the next ${AHEAD_DAYS} days; nothing here is read yet):\n${input.ahead.map(line => `- ${line}`).join('\n')}` : '',
     `What exists:\n${input.inventory.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}`,
     OUTCOME_INSTRUCTION,
   ].filter(Boolean).join('\n\n');
