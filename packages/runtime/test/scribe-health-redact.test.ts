@@ -101,8 +101,8 @@ describe('H-3: a read of the owner\'s own mail and calendar reaches the model wh
     }
   });
 
-  it('keeps derived health scores out of memory, documents and the outbox, plain words included', () => {
-    for (const destination of ['memory_block', 'draft_document', 'outbox'] as const) {
+  it('keeps derived health scores out of memory and the outbox, plain words included', () => {
+    for (const destination of ['memory_block', 'outbox'] as const) {
       for (const taint of [null, 'external'] as const) {
         for (const text of ['Form 72 today', 'recovery 45', 'load: 80', 'CRS 72', 'recovery score 45']) {
           expect(run(text, destination, taint)).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });

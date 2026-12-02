@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { numericHealthIn, numericHealthInValue } from '../scribe/sanitiser';
 import type { OwnerSkills } from '../skills/owner-skills';
 import { taskBrief, type JobBook, type JobRow } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
@@ -10,8 +9,7 @@ import type { ClaimStore } from './claims';
 // (read_memory) beside the week's feedback on Waldo's messages (reactions, edits, undos, replies, silence) and Waldo's
 // activity, and proposes to strengthen, revise, re-date or retire entries, and to turn a repeated reaction into a preference
 // or a skill note. The brain applies each proposal once, through the store's own writers: the owner's entries are never
-// changed (the proposal fence and correct/retire refuse them), every revision keeps its history, and a proposal that names a
-// health reading is dropped. It is timed by a life_review row the model may move or skip (memory/review-timers.ts).
+// changed (the proposal fence and correct/retire refuse them), and every revision keeps its history. It is timed by a life_review row the model may move or skip (memory/review-timers.ts).
 export const WEEKLY_REVIEW_PROPOSAL = 'propose_life_change';
 export const WEEKLY_REVIEW_DAYS = 7;
 export const WEEKLY_REVIEW_MAX_ROUNDS = 30;
@@ -22,7 +20,7 @@ const GOAL = [
   'Review what Waldo knows about the owner against the last week, the way a good chief of staff reviews their notes on a Sunday.',
   'Read the life model with read_memory (by area, by search, or by ids such as c12). The data below is the week: each of Waldo\'s messages with what the owner did about it (reactions, edits, undos, replies, or nothing), and what Waldo did or chose not to do.',
   `Propose with ${WEEKLY_REVIEW_PROPOSAL}, one change per proposal: strengthen an entry the week bore out, revise one it contradicted, re-date one whose date moved, retire one that is no longer true, and turn a reaction the owner repeated into a preference (how they like things) or a skill note (how Waldo should do a kind of work for them). Each says how sure you are and why, and points at the evidence (told ids, claim ids).`,
-  'Leave the owner\'s own entries alone: they outrank anything Waldo infers. Never write a health reading as a number. Propose nothing the week does not support; an empty list is a fine answer.',
+  'Leave the owner\'s own entries alone: they outrank anything Waldo infers. Numbers about their body are fine where the week shows them. Propose nothing the week does not support; an empty list is a fine answer.',
 ].join('\n');
 const DONE = `Finish with your proposals, the most telling first, each a ${WEEKLY_REVIEW_PROPOSAL} with args {op, id?, text?, on_date?, name?, summary?, body?, confidence, confidence_reason, evidence}. findings may stay empty.`;
 
@@ -78,7 +76,7 @@ export const weeklyReviewApplier = (deps: WeeklyReviewApplierDeps): MachineHandl
     const at = new Date(deps.now()).toISOString();
     const since = taskBrief(row).started_at;
     const proposals = result.proposals.filter(proposal => proposal.tool === WEEKLY_REVIEW_PROPOSAL)
-      .flatMap(proposal => { const parsed = weeklyReviewProposalSchema.safeParse(proposal.args); return parsed.success && !numericHealthInValue(parsed.data) ? [parsed.data] : []; });
+      .flatMap(proposal => { const parsed = weeklyReviewProposalSchema.safeParse(proposal.args); return parsed.success ? [parsed.data] : []; });
     const rejections: WeeklyReviewRejection[] = [];
     deps.transaction(() => {
       const { claims } = deps;
@@ -112,7 +110,6 @@ export const weeklyReviewApplier = (deps: WeeklyReviewApplierDeps): MachineHandl
           if (!claims.retire(held.id, at, 'waldo')) reject(proposal, 'unchanged');
         } else {
           const text = proposal.op === 'revise' ? proposal.text : held.text;
-          if (proposal.op === 'revise' && numericHealthIn(text)) { reject(proposal, 'health_reading'); continue; }
           if (proposal.op === 'redate' && held.on_date === proposal.on_date) { reject(proposal, 'unchanged'); continue; }
           const corrected = claims.correct(held.id, { kind: held.kind, text, source: 'inferred', evidence: why(proposal), origin: 'weekly_review', evidence_refs: refs(proposal),
             ...(proposal.op === 'redate' ? { on_date: proposal.on_date } : {}) }, at);

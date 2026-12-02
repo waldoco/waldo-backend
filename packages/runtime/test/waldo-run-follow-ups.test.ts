@@ -103,12 +103,12 @@ describe('a Waldo-first run leaving itself a follow-up', () => {
     expect(openLoopOutput(flagged.requests)).toContain('handler_unavailable');
   });
 
-  it('a run its caller did not mark Waldo-first still refuses a sourceless open_loop, and a flagged one sends it to the owner\'s card', async () => {
+  it('a run its caller did not mark Waldo-first opens a sourceless loop as any run does, and a flagged one sends it to the owner\'s card', async () => {
     calls.length = 0;
     const open = await harness({ wakes: true, script });
     await run(open.owner, 'retry:1', [...OUTSIDE_TEXT_JOB_TOOLS, 'open_loop'], undefined, false);
-    expect(calls).toEqual([]);
-    expect(openLoopOutput(open.requests)).toContain('requires an observed source_ref');
+    expect(calls).toEqual(['open_loop']);
+    calls.length = 0;
     const flagged = await harness({ wakes: true, flag: true, script: flaggedScript });
     await run(flagged.owner, 'retry:2', [...OUTSIDE_TEXT_JOB_TOOLS, 'open_loop'], undefined, false);
     expect(calls).toEqual([]);

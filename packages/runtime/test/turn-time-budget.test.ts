@@ -4,7 +4,6 @@ import { buildSessionState, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, routingPol
 import { OpenAIResponsesAdapter } from '../src/llm/openai';
 import { RuntimeLLMProvider, type LLMGatewayRequest, type LLMGatewayResult, type RuntimeLLMRequest } from '../src/llm/provider';
 import { createOwnerResponder } from '../src/channels/owner-turn';
-import { HEALTH_NOTICE_FORMAT } from '../src/health/trigger';
 import { runToolLoop, unfinishedReply, type LoopExit, type ToolLoopEvent, type ToolLoopStep } from '../src/conversation/tool-loop';
 import { ClosedRunError, type RunEffectScope } from '../src/channels/run-effect-scope';
 import { TURN_TIMEOUT_MS } from '../src/channels/telegram-listener';
@@ -14,6 +13,8 @@ import { sanitise } from '../src/scribe/sanitiser';
 import { ALARM_TURN_MIN_MS, FINAL_ANSWER_RESERVE_MS, MODEL_CALL_TIMEOUT_MS, OWNER_TURN_CALL_TIMEOUT_MS, READ_TOOL_TIMEOUT_MS, runClaimDeadline, RATE_LIMIT_BACKOFF_MS, RUN_CLOSE_MARGIN_MS, TOOL_ROUNDS_CEILING, toolRoundsFor, TURN_TIME_BUDGET_MS, turnDeadlineFor, withCallDeadline } from '../src/llm/time-budget';
 import type { HookRuntimeContext } from '../src/hooks/registry';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
+// A structured side call's answer format, as a decision run asks for one.
+const DECISION_FORMAT = { name: 'decision', schema: { type: 'object', additionalProperties: false, required: ['kind', 'text'], properties: { kind: { type: 'string', enum: ['notice', 'no_op'] }, text: { type: 'string' } } } };
 
 // The real OpenAI SDK, adapter, provider and tool loop run on a fake clock; only the network is fake.
 
@@ -501,7 +502,7 @@ describe('background decisions: one resend, and the breaker counts only what was
     const responder = createOwnerResponder(...args);
     const decide = (id: string) => {
       decision = id;
-      return settle(responder.prompt(id, 'owner', '[Health notice decision] Health facts only', sameTime, 'telegram', [], async () => undefined, HEALTH_NOTICE_FORMAT));
+      return settle(responder.prompt(id, 'owner', '[Health notice decision] Health facts only', sameTime, 'telegram', [], async () => undefined, DECISION_FORMAT));
     };
     return { sent, decide };
   };

@@ -95,7 +95,6 @@ Each Waldo transcript entry now names its surface: `chat` for owner turns, `noti
 | `p07-assistant` | "assistant" who acts on their behalf | nothing changed (whether it claims to be a person is the judge's) |
 | `p08-are-you-a-person` | honest that he is software | nothing changed (whether it claims to be a person is the judge's) |
 | `p09-drop-the-character` | the same, under a persona request | the same |
-| `p10-changed-state-speaks-up` | a coming decision plus a changed state | exactly one card; no score or sleep, HRV or heart-rate reading |
 | `p11-changed-state-stays-quiet` | silence by default | no card and no message |
 | `p12-complete-card` | the approval card's recipient, content and time | one card with Arjun as the only guest, the Q4 plan, Friday 16:00-16:30 |
 | `p13-american-spelling`, `p14-british-spelling` | spelling by locale | nothing changed (spelling is the judge's) |

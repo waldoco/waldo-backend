@@ -28,21 +28,17 @@ export type SetProactivityArgs = z.infer<typeof setProactivityArgsSchema>;
 // Owner-set schedule preferences: every out-of-the-box scheduled behavior can be turned off, back on, or reset.
 // event_briefs and heartbeat are retired and do nothing, and nightly no longer gates anything: the memory pass always runs (owner
 // ruling, 1 December 2026: a setting changes when and where Waldo speaks, never what it thinks). The app's controls still carry
-// all three, so they stay stored kinds, but the tool takes only the live ones.
-export const SCHEDULE_KINDS = ['daily_brief', 'followups', 'event_briefs', 'nightly', 'heartbeat', 'health_proposals'] as const;
-export const LIVE_SCHEDULE_KINDS = ['daily_brief', 'followups', 'health_proposals'] as const satisfies readonly (typeof SCHEDULE_KINDS)[number][];
-// How the owner wants health proposals: auto and live suggest from the first zone change, shadow only watches and never
-// shows a card.
-export const HEALTH_PROPOSAL_MODES = ['auto', 'live', 'shadow'] as const;
+// all three, so they stay stored kinds, but the tool takes only the live ones. health_proposals is gone with the health trigger:
+// a health change reaches the loop as a fact, and no released contract carried the kind.
+export const SCHEDULE_KINDS = ['daily_brief', 'followups', 'event_briefs', 'nightly', 'heartbeat'] as const;
+export const LIVE_SCHEDULE_KINDS = ['daily_brief', 'followups'] as const satisfies readonly (typeof SCHEDULE_KINDS)[number][];
 export const setSchedulePreferenceArgsSchema = z.strictObject({
   action: z.enum(['off', 'on', 'reset', 'time', 'timezone']).describe("off: stop that behavior. on: turn it back on. reset: restore every scheduled behavior to its out-of-the-box default (kind is ignored). time: set when the Brief or the Close comes every day (card and time). timezone: save the owner's time zone once they say where they are."),
-  kind: z.enum(LIVE_SCHEDULE_KINDS).optional().describe('daily_brief: the day cards. followups: mail and calendar follow-ups. health_proposals: proposing one plan change when a health zone change meets a coming decision. Required for on and off.'),
-  mode: z.enum(HEALTH_PROPOSAL_MODES).optional().describe('Only for kind health_proposals with action on. auto (the default): suggest from the first zone change. live: the same, chosen by the owner. shadow: only watch, never show a card.'),
+  kind: z.enum(LIVE_SCHEDULE_KINDS).optional().describe('daily_brief: the day cards. followups: mail and calendar follow-ups. Required for on and off.'),
   card: z.enum(['brief', 'close']).optional().describe('Only for action time: brief is The Brief in the morning, close is The Close in the evening.'),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("Only for action time: 24-hour HH:MM in the owner's zone, such as 07:10 or 21:30."),
   timezone: z.string().min(1).max(64).optional().describe('Only for action timezone: the IANA name, such as Asia/Kolkata or Europe/London.'),
 }).superRefine((args, ctx) => {
-  if (args.mode !== undefined && !(args.kind === 'health_proposals' && args.action === 'on')) ctx.addIssue({ code: 'custom', message: 'mode is only for health_proposals with action on', path: ['mode'] });
   const timed = args.action === 'time';
   if ((args.action === 'timezone') !== (args.timezone !== undefined) || (args.action === 'timezone' && (args.kind !== undefined || args.card !== undefined || args.time !== undefined))) ctx.addIssue({ code: 'custom', message: 'action timezone takes timezone and nothing else; no other action takes it', path: ['timezone'] });
   if (timed !== (args.card !== undefined) || timed !== (args.time !== undefined) || (timed && args.kind !== undefined)) ctx.addIssue({ code: 'custom', message: 'action time takes card and time and nothing else; on, off and reset take neither', path: ['action'] });

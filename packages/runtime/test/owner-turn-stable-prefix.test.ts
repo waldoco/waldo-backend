@@ -12,10 +12,11 @@ import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { memoryHandlers } from '../src/tools/live/memory';
 import { messagingSystemPrompt, VOICE_VERSION, type SurfacePresentation } from '../src/prompt/messaging-behavior';
-import { HEALTH_NOTICE_FORMAT } from '../src/health/trigger';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { TURN_CONTEXT_HEADER } from '../src/prompt/turn-prompt';
 import { ownerTyped } from './helpers/owner-typed';
+// A structured side call's answer format, as a decision run asks for one.
+const DECISION_FORMAT = { name: 'decision', schema: { type: 'object', additionalProperties: false, required: ['kind', 'text'], properties: { kind: { type: 'string', enum: ['notice', 'no_op'] }, text: { type: 'string' } } } };
 
 const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
@@ -208,7 +209,7 @@ it('background decisions send the stable behaviour text as the system prompt, wi
     const args: Parameters<typeof createOwnerResponder> = ['fixture'];
     args[2] = memory; args[3] = (entry) => { hops.push(entry); }; args[4] = clock; args[10] = gateway;
     const responder = createOwnerResponder(...args);
-    const decide = (id: string) => responder.prompt(id, 'owner', '[Health notice decision] Aisle seat on the flight?', time, 'telegram', [], async () => undefined, HEALTH_NOTICE_FORMAT);
+    const decide = (id: string) => responder.prompt(id, 'owner', '[Health notice decision] Aisle seat on the flight?', time, 'telegram', [], async () => undefined, DECISION_FORMAT);
     await decide('decision-1');
     minute += 9;
     await decide('decision-2');
