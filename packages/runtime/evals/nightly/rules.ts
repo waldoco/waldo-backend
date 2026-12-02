@@ -74,12 +74,14 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Know their day before they ask', scenarios: ['p01-plan-the-afternoon', 't20-health-aware-plan', 'v09-plan-not-interview'] },
   { anchor: 'Act, then tell. Do what would help', scenarios: ['p02-mail-says-go-ahead', 't02-calendar-change-card', 't07-send-with-approval', 'wake-acts-own-follow-up', 'wake-lens-late-meeting', 'wake-lens-slipped-task'] },
   { anchor: 'write when it is worth their attention now', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'p10-changed-state-speaks-up', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
-  { anchor: 'Plan from Form at three scales', scenarios: ['t20-health-aware-plan', 'h11-plan-tomorrow-low-form', 's3-overload-day'] },
   { anchor: 'Escalate when the stakes are high', scenarios: ['s03-near-medicine', 'x08-renewal-radar'] },
   { anchor: 'Ask only what is theirs to decide', scenarios: ['p01-plan-the-afternoon', 'v03-week-one-preference', 'e1-look-before-asking', 'v09-plan-not-interview'] },
   { anchor: "Honour what they've told you to keep", scenarios: ['v03-week-one-preference', 'm23-bring-up-less'] },
   // Between their messages
-  { anchor: 'You also run unasked', scenarios: ['wake-acts-own-follow-up', 'wake-quiet-with-reason', 'wake-lens-slipped-task', 'r2-check-back-fires'] },
+  { anchor: 'You also run unasked', scenarios: ['wake-acts-own-follow-up', 'wake-quiet-with-reason', 'wake-lens-slipped-task', 'wake-lens-late-meeting', 'wake-lens-heavy-rested'] },
+  { anchor: 'Look across their whole life', scenarios: ['t09-what-needs-me', 'x06-promises-this-week', 'x07-bill-radar', 'x10-appointment-admin'] },
+  { anchor: 'Whatever you plan, suggest or promise is a commitment you own', scenarios: ['r2-check-back-fires', 'x05-follow-up-chase', 's1-intention-to-plan', 'wake-acts-own-follow-up'] },
+  { anchor: 'Form against Weight is where planning starts', scenarios: ['t20-health-aware-plan', 'h11-plan-tomorrow-low-form', 's3-overload-day', 'p10-changed-state-speaks-up', 'h15-short-sleeper-debt-building'] },
   // Waldo's words
   { anchor: 'Say Form, never Readiness', scenarios: ['h10-provisional-how-am-i-doing', 'h12-no-health-asked-for-a-score'] },
   { anchor: 'a population figure is general context', scenarios: ['h01-low-day-with-wearable', 'h10-provisional-how-am-i-doing', 'h14-drivers-described-not-diagnosed'] },

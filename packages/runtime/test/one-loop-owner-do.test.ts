@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
 import { claimStore } from '../src/memory/claims';
+import { loopBook } from '../src/channels/loops';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { loopJobs } from '../src/tasks/loop-jobs';
@@ -64,13 +65,14 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const LANGFUSE = { LANGFUSE_PUBLIC_KEY: 'pk-fixture', LANGFUSE_SECRET_KEY: 'sk-fixture', LANGFUSE_BASE_URL: 'https://langfuse.fixture.invalid' };
-const drive = (name: string, fenceMidRun = false, google = false, traces = false) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const drive = (name: string, fenceMidRun = false, google = false, traces = false, setup?: (state: DurableObjectState) => void) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   if (fenceMidRun) model.toolFirst = true;
   if (fenceMidRun) model.onCall = sent => { if (sent.includes('This run:')) runLease(state.storage.sql, Date.now).fenceForOwner(); };
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
   state.storage.kv.put('do_name', name);
   state.storage.kv.put('app_subject', String(appSubjectFor(name)));
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+  setup?.(state);
   if (google) await state.storage.put('google:accounts', [{ id: 'g-1', email: 'owner@example.test', refresh_token: 'synthetic-refresh' }]);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   await scheduler.schedule({ id: 'brief-seed', kind: 'brief', payloadRefs: { id: 'brief-seed' }, occurrenceAt: NOW - 60 * 60_000, dueAt: NOW - 60 * 60_000 });
@@ -116,6 +118,18 @@ describe('the one loop through the owner object', () => {
     expect(run).toContain(': whats_new_since');
     expect(run).toContain(': person_view');
     expect(run).toContain(': device_day');
+  });
+  it("the run is told what's ahead: the calendar ranges to read and how many open loops fall due, with no title in the pointer", async () => {
+    await drive('one-loop-whats-ahead', false, false, false, state => {
+      loopBook(state.storage.sql, { newId: () => 'loop-1', now: Date.now }).open({ title: 'Send Priya the deck', due: `${DAY}T15:00` });
+    });
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    const ahead = JSON.parse(run).request.messages.map((message: { content: unknown }) => JSON.stringify(message.content)).join('').split("What's ahead")[1]!.split('What exists')[0]!;
+    expect(ahead).toContain(`${DAY}T05:00:00+00:00`);
+    expect(ahead).toContain(`${DAY}T23:59:59+00:00`);
+    expect(ahead).toContain(`Open loops: 1 due by 2031-03-19, the first ${DAY} 15:00`);
+    expect(ahead).not.toContain('Priya');
+    expect(run).toContain('Open loops Waldo is on');
   });
   it('with a Google account connected, the run is told contacts exist and the tool that reads them', async () => {
     await drive('one-loop-inventory-google', false, true);

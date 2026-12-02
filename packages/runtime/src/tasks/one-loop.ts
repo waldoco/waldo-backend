@@ -5,7 +5,7 @@ import type { LifeView } from '../memory/life-view';
 import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } from '@waldo/contracts';
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
-import { runContextText, type InventoryLine } from '../prompt/run-context';
+import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-context';
 import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
@@ -47,6 +47,8 @@ export type OneLoopDeps = Readonly<{
   files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
+  // More of what's ahead the host knows without a read (reminders set, cards waiting on the owner), one pointer per line.
+  ahead?: () => readonly string[] | Promise<readonly string[]>;
   // The owner's own settings, fences in code on when Waldo speaks: follow-ups on (their no to unasked messages), read before
   // anything a run decided goes out, and their quiet hours (the epoch ms they end, or null when it is not quiet now), read
   // before anything goes out. Both hold only the message, never the run.
@@ -130,12 +132,14 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (waits !== null) { await deps.jobs.postpone(job.id, waits); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
   const files = deps.files?.();
+  const inventory = await deps.inventory();
   const briefHeld = job.id.startsWith(BRIEF_PREFIX) && deps.briefOff?.() === true;
   const base = {
     now: at, zone, localNow: deps.localNow(at), why: briefHeld ? `${job.note} ${BRIEF_OFF_NOTE}` : job.note,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: await deps.told.today(zone, at),
-    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory: await deps.inventory(),
+    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory,
+    ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });

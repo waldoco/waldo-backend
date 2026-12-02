@@ -71,7 +71,7 @@ describe('the rules that pulled against each other are gone', () => {
     for (const [surface, prompt] of prompts()) {
       const on = messagingSystemPrompt(HOTEL_TURN_TOOLS, SURFACES.find((item) => item.surface === surface), { toolSearch: true });
       expect(bytes(on) - bytes(prompt), surface).toBe(bytes(TOOL_SEARCH_LINE) + 2);
-      expect(bytes(on), surface).toBeLessThanOrEqual(18_200 + bytes(TOOL_SEARCH_LINE) + 2);
+      expect(bytes(on), surface).toBeLessThanOrEqual(18_700 + bytes(TOOL_SEARCH_LINE) + 2);
     }
     expect(bytes(TOOL_SEARCH_LINE)).toBeLessThanOrEqual(400);
   });
@@ -111,9 +111,10 @@ describe('the behavior prompt', () => {
   // is the size of the behaviour text a turn sends (its trace's sections.behavior), with room for the surface lines and the
   // harness catalogue: it was 27,204 bytes before B10 and is about 15,700 after. The stranger-content line (flag_stranger_content)
   // added about 230 bytes. Version 13 added what a run between messages is, escalation, planning by week and month, and the
-  // job's breadth, about 1,250 bytes net; version 14's memory-files line about 100 more.
-  it('keeps every delivered text under 18,200 bytes', () => {
-    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(18_200);
+  // job's breadth, about 1,250 bytes net; version 14's memory-files line about 100 more; version 15's
+  // map of where a person needs help, owned commitments and Form against Weight about 400 more.
+  it('keeps every delivered text under 18,700 bytes', () => {
+    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(18_700);
   });
 
   // The owner's ten philosophies lead every prompt, word for word, once, right after who Waldo is, so they sit in the cached head.
@@ -220,6 +221,7 @@ const VOICE_DIGESTS: Readonly<Record<number, string>> = {
   12: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
   13: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
   14: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
+  15: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
 };
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
