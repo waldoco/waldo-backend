@@ -20,6 +20,9 @@ import { CHILD_READ_TOOLS } from '../src/conversation/subagent';
 import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { TOOL_RECORDS } from '../src/tools/records';
 import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
+import { gateTraceEntry } from '../src/observability/trace-privacy';
+import { gateHealthReads } from '../src/tools/health-gate';
+import type { HealthModelUse } from '../src/ingress/health-consent';
 
 // The brain's side of the job protocol over the real job book: every worker call is checked against its ticket, the
 // profile's tools are enforced here, and a cancel reaches a call that is already running.
@@ -27,7 +30,7 @@ const T0 = 1_800_000_000_000;
 const brief: TaskBrief = { title: 'Book a table', goal: 'Find a table for two tonight.', context: 'Near Bandra.', done_when: 'A shortlist.', effort: 'standard', timezone: 'UTC', started_at: T0 };
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 const CANARIES = ['a1b2c3d4e5f60718', '1a2b3c4d5e6f7081', 'f0e1d2c3b4a59687'];
-const VALID_ARGS: Record<string, unknown> = { search_communication: { query: 'from:client' }, browse_page: { url: 'https://example.com/menu', instruction: 'Read the menu.' }, browse_act: { url: 'https://example.com/book', task: 'Find a table for two at 8pm.', command: { operation: 'click', element_ref: 'e1', intent: 'read' } } };
+const VALID_ARGS: Record<string, unknown> = { get_health: { what: 'status' }, query_health: { view: 'form', from: '2026-12-01', to: '2026-12-01' }, search_communication: { query: 'from:client' }, browse_page: { url: 'https://example.com/menu', instruction: 'Read the menu.' }, browse_act: { url: 'https://example.com/book', task: 'Find a table for two at 8pm.', command: { operation: 'click', element_ref: 'e1', intent: 'read' } } };
 // An errand step that types nothing past Waldo's own page: the tainted-write law admits it from a worker. A step with no
 // typed command takes the legacy path and goes to the owner's card (below).
 const UNTYPED_BROWSE = { call_id: 'c-untyped', name: 'browse_act', arguments: JSON.stringify({ url: 'https://example.com/book', task: 'Book a table for two at 8pm.' }) };
@@ -53,6 +56,8 @@ type Harness = Readonly<{
   stopped: { now: boolean };
   // Whether the run the worker's steps act for holds a flag on stranger content (flag_stranger_content).
   flagged: { now: boolean };
+  // The owner's health model-use consent, as the owner object's gate reads it on every health call.
+  consent: { now: HealthModelUse };
   // A job started by `origin`, its attempt begun.
   ticketFrom(origin: string): TaskTicket;
 }>;
@@ -74,15 +79,20 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     const lapse = { now: false };
     const stopped = { now: false };
     const flagged = { now: false };
-    const handlers = [
+    const consent: Harness['consent'] = { now: { consent: 'on', readable: true } };
+    const handlers = gateHealthReads([
       { name: 'search_communication', description: 'Search mail.', schema: z.object({ query: z.string() }), trigger_allowlist: allowlist('search_communication'), autonomy_gated: false, mutates_state: false,
         async handle(_args: unknown, ctx: ToolDispatcherContext) { ran.push('search_communication'); return { ok: true as const, data: await (handler.search?.(ctx) ?? { hits: 2 }), source_taint: 'external' as const }; } },
       { name: 'browse_page', description: 'Read a page.', schema: z.object({ url: z.string(), instruction: z.string() }), trigger_allowlist: allowlist('browse_page'), autonomy_gated: false, mutates_state: false,
         async handle() { ran.push('browse_page'); return { ok: true as const, data: { text: 'A menu.' }, source_taint: 'external' as const }; } },
       { name: 'browse_act', description: 'Act in the browser.', schema: z.object({ url: z.string(), task: z.string() }).loose(), trigger_allowlist: allowlist('browse_act'), autonomy_gated: false, mutates_state: true,
         async handle() { ran.push('browse_act'); if (browse.ms) await new Promise(resolve => setTimeout(resolve, browse.ms)); if (browse.throws) throw new Error('vendor dropped the session'); ran.push('browse_act:done'); return { ok: true as const, data: { done: true }, source_taint: 'external' as const }; } },
+      { name: 'get_health', description: 'Read the owner\'s health.', schema: z.object({}).loose(), trigger_allowlist: allowlist('get_health'), autonomy_gated: false, mutates_state: false, turn_only_output: true,
+        async handle() { ran.push('get_health'); return { ok: true as const, data: { resting_hr: { value: 58, unit: 'bpm' } }, source_taint: null }; } },
+      { name: 'query_health', description: 'Aggregate the owner\'s health history.', schema: z.object({}).loose(), trigger_allowlist: allowlist('query_health'), autonomy_gated: false, mutates_state: false, turn_only_output: true,
+        async handle() { ran.push('query_health'); return { ok: true as const, data: { buckets: [{ key: 'mon', mean: 61.5 }] }, source_taint: null }; } },
       flagStrangerContentHandler,
-    ] as unknown as ReturnType<TaskHostDeps['handlers']>;
+    ] as never, () => consent.now) as unknown as ReturnType<TaskHostDeps['handlers']>;
     const host = taskHost({
       book, now: () => clock.at, handlers: () => handlers, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['example.com'] }),
       serialBrowser: (_scope, run) => serial(async () => { if (hold.waiting) await hold.waiting; return run(); }),
@@ -100,7 +110,7 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
       return started;
     };
     const ticket = (profile: 'reader' | 'errand' = 'reader') => ticketFrom('tg-1', profile);
-    return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, hold, handler, health, admission, topics, lapse, stopped, flagged, ticketFrom: origin => ticketFrom(origin) });
+    return work({ book, sql: state.storage.sql, clock, host, log, released, ran, withdrawn, serial, browse, ticket, hold, handler, health, admission, topics, lapse, stopped, flagged, consent, ticketFrom: origin => ticketFrom(origin) });
   });
 
 describe('the task brain host', () => {
@@ -109,7 +119,7 @@ describe('the task brain host', () => {
     await withHost(async ({ host, ticket, ran, released }) => {
       const t = ticket('reader');
       const claim = await host.claim(t);
-      expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(['search_communication', 'browse_page', 'flag_stranger_content', 'read_tool_output']);
+      expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(['search_communication', 'browse_page', 'get_health', 'query_health', 'flag_stranger_content', 'read_tool_output']);
       for (const name of ['browse_act', 'propose_action', 'send_message', 'send_email', 'start_task']) {
         expect(await host.tool(t, call(name), CANARIES), name).toMatchObject({ ok: false, error_code: 'acl_denied', code: 'rejected' });
       }
@@ -118,6 +128,41 @@ describe('the task brain host', () => {
       expect(await host.tool(t, call('browse_page'), CANARIES)).toMatchObject({ ok: true, source_taint: 'external' });
       expect(ran).toEqual(['search_communication', 'browse_page']);
       expect(released).toEqual([]);
+    });
+  });
+
+  // Owner ruling, 2 December 2026: a worker holds the health reads the brain holds. Authority is the per-call health consent, never
+  // a hidden tool, and what a worker reads stays whole in its checkpoint (the 1 December ruling).
+  it('a worker of every profile is offered get_health and query_health, and a call returns the reading whole', async () => {
+    await withHost(async ({ host, ticket, ran, log }) => {
+      for (const profile of ['reader', 'errand'] as const) {
+        const t = ticket(profile);
+        const claim = await host.claim(t);
+        const names = claim === 'fenced' ? [] : claim.tools.map(tool => tool.name);
+        expect(names, profile).toEqual(expect.arrayContaining(['get_health', 'query_health']));
+        expect(await host.tool(t, call('get_health'), CANARIES), profile).toMatchObject({ ok: true, data: { resting_hr: { value: 58, unit: 'bpm' } } });
+        expect(await host.tool(t, call('query_health'), CANARIES), profile).toMatchObject({ ok: true, data: { buckets: [{ key: 'mon', mean: 61.5 }] } });
+      }
+      expect(ran).toEqual(['get_health', 'query_health', 'get_health', 'query_health']);
+      // Health never reaches the log lines the brain writes for the calls: capture off, the sinks drop the text field and the gate
+      // keeps no detail; capture on, the health scrub withholds the text.
+      expect(log.some(entry => entry.hop === 'task_tool_get_health')).toBe(true);
+      for (const capture of [false, true]) expect(JSON.stringify(log.map(entry => ({ ...gateTraceEntry(entry, capture), ...(capture ? {} : { text: undefined }) })))).not.toMatch(/"value\\?":58|61\.5|resting_hr/);
+    });
+  });
+
+  it('a worker for an owner who has health off or never turned it on is refused on each call, and the tool stays offered', async () => {
+    await withHost(async ({ host, ticket, ran, consent }) => {
+      const t = ticket('reader');
+      const claim = await host.claim(t);
+      expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['get_health', 'query_health']));
+      consent.now = { consent: 'off', readable: false };
+      expect(await host.tool(t, call('get_health'), CANARIES)).toMatchObject({ ok: false, error_code: 'forbidden' });
+      consent.now = { consent: 'unasked', readable: false };
+      expect(await host.tool(t, call('query_health'), CANARIES)).toMatchObject({ ok: false, error_code: 'forbidden' });
+      expect(ran).toEqual([]);
+      consent.now = { consent: 'on', readable: true };
+      expect(await host.tool(t, call('get_health'), CANARIES)).toMatchObject({ ok: true });
     });
   });
 
@@ -1091,7 +1136,9 @@ describe('task profiles', () => {
     memory: [...names.filter(name => TOOL_RECORDS[name].brain === 'memory' && name !== 'read_tool_output'), 'remember'],
     delegation: ['delegate_task', 'use_mac'],
     tasks: ['start_task', 'cancel_task'],
-    health: [...names.filter(name => TOOL_RECORDS[name].brain === 'health' || TOOL_RECORDS[name].brain === 'phone'), 'get_health'],
+    // The health reads themselves (get_health, query_health, get_health_baselines) are the workers' (owner ruling, 2 December 2026); the
+    // health logs, scores and the phone's own signals stay the brain's.
+    health: names.filter(name => (TOOL_RECORDS[name].brain === 'health' || TOOL_RECORDS[name].brain === 'phone') && !['get_health', 'query_health', 'get_health_baselines'].includes(name)),
   };
 
   // Whatever list a tool is missing from, a profile can only read: every tool a worker holds is a safe read, except the
@@ -1101,7 +1148,7 @@ describe('task profiles', () => {
     expect(TASK_PROFILE_SPECS[profile].tools.filter(tool => !MAY_ACT.includes(tool) && TOOL_RECORDS[tool].replay.replay !== 'safe_read')).toEqual([]);
   });
 
-  it.each(Object.keys(TASK_PROFILE_SPECS) as (keyof typeof TASK_PROFILE_SPECS)[])('%s holds no send, approve, memory, delegation, task or health tool', (profile) => {
+  it.each(Object.keys(TASK_PROFILE_SPECS) as (keyof typeof TASK_PROFILE_SPECS)[])('%s holds no send, approve, memory, delegation, task, health log or phone tool', (profile) => {
     for (const [group, tools] of Object.entries(forbidden)) {
       expect(tools.length, group).toBeGreaterThan(0);
       expect(TASK_PROFILE_SPECS[profile].tools.filter(tool => tools.includes(tool)), `${profile} ∩ ${group}`).toEqual([]);
