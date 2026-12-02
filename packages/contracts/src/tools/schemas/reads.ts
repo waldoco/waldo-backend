@@ -193,7 +193,7 @@ export const screenTimeToolDaySchema = z.strictObject({
   late_night_window: z.string().min(1).max(11),
   first_use_at: screenTimeClock.optional(),
   last_use_at: screenTimeClock.optional(),
-  categories: z.array(z.strictObject({ category: z.string().min(1).max(32), minutes: screenTimeMinutes })).max(10).optional(),
+  categories: z.array(z.strictObject({ category: z.string().min(1).max(32), minutes: screenTimeMinutes })).max(18).optional(),
 });
 export const getScreenTimeResultSchema = z.discriminatedUnion('state', [
   z.strictObject({

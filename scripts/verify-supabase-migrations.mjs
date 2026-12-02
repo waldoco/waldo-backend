@@ -147,6 +147,7 @@ const expectedMigrations = [
   '20261201050000_waldo_admin_check.sql',
   '20261201120000_health_wear_hrv_mark.sql',
   '20261201130000_health_wear_all_day_mark.sql',
+  '20261202090000_screen_time_ios.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);
