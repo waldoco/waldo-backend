@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(15);
+select plan(18);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -55,5 +55,15 @@ select is((select count(*)::int from jsonb_array_elements(pg_temp.h('daily_read'
 
 select is(pg_temp.h('daily_read','daily-owner',jsonb_build_object('from',((now() - interval '3 years')::date)::text,'to',(now()::date)::text,'signals',jsonb_build_array('resting_heart_rate'))),
   '{"error":"invalid_request","reason":"window_over_400_days","max_days":400}'::jsonb,'a three-year range is refused whole with the paging guidance, never cut short');
+
+-- Health revision 22 kinds: the day's row carries the hourly windows' sum and the single reading's newest; a route is refused.
+select pg_temp.sample('f4000000-0000-0000-0000-0000000000f4','water_window','wa1',1,8,'{"value":300}'), pg_temp.sample('f4000000-0000-0000-0000-0000000000f4','water_window','wa2',1,9,'{"value":450}'),
+  pg_temp.sample('f4000000-0000-0000-0000-0000000000f4','blood_pressure','bp1',1,9,'{"value":128,"detail":{"systolic_mmhg":128,"diastolic_mmhg":82}}');
+select is((select jsonb_build_object('n',d->'n','sum',d->'sum') from jsonb_array_elements(pg_temp.h('daily_read','daily-owner',jsonb_build_object('from',((now() - interval '10 days')::date)::text,'to',(now()::date)::text,'signals',jsonb_build_array('water_window')))->'days') d),
+  '{"n":2,"sum":750}'::jsonb,'two hourly windows of water add up');
+select is((select d->'newest' from jsonb_array_elements(pg_temp.h('daily_read','daily-owner',jsonb_build_object('from',((now() - interval '10 days')::date)::text,'to',(now()::date)::text,'signals',jsonb_build_array('blood_pressure')))->'days') d),
+  '128'::jsonb,'a blood pressure reading is carried by its systolic value');
+select is(pg_temp.h('daily_read','daily-owner',jsonb_build_object('from',(now()::date)::text,'to',(now()::date)::text,'signals',jsonb_build_array('workout_route'))),
+  '{"error":"invalid_request"}'::jsonb,'a workout route is not read by the day');
 select * from finish();
 rollback;
