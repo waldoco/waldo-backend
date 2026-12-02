@@ -440,7 +440,7 @@ describe('the owner turned the daily Brief off', () => {
 // six outside it by default), any run that settles moves it out, quiet hours hold only its message, and the spend stop holds it.
 const HOUR = 3_600_000;
 const at = (hhmm: string) => Date.parse(`${DAY}T${hhmm}:00Z`);
-const beating = <T>(name: string, work: (h: Readonly<{ state: DurableObjectState; owner: InstanceType<typeof OwnerDO>; book: () => ReturnType<typeof loopJobs>; alarmAt: (when: number) => Promise<void>; beat: () => ReturnType<ReturnType<typeof loopJobs>['get']>[] }>) => Promise<T>, setup?: (state: DurableObjectState) => void) =>
+const beating = <T>(name: string, work: (h: Readonly<{ state: DurableObjectState; owner: InstanceType<typeof OwnerDO>; book: () => ReturnType<typeof loopJobs>; alarmAt: (when: number) => Promise<void>; beat: () => ReturnType<ReturnType<typeof loopJobs>['get']>[] }>) => Promise<T>, setup?: (state: DurableObjectState) => void, config: Record<string, unknown> = {}) =>
   runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
     state.storage.kv.put('do_name', name);
@@ -449,7 +449,7 @@ const beating = <T>(name: string, work: (h: Readonly<{ state: DurableObjectState
     setup?.(state);
     const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
     const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
-    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
+    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ...config });
     // A pass that delivers first (a message an earlier run left) re-arms a moment later for the schedule, as the real alarm would.
     const alarmAt = async (when: number) => {
       vi.setSystemTime(when);
@@ -555,5 +555,50 @@ describe('the Patrol through the app route', () => {
       ['loop', 'completed', 'Follow-up: told the owner'],
     ]);
     expect(loopRuns.every(run => run.started !== '' && run.ended !== null)).toBe(true);
+  });
+});
+
+// The owner opening the app wakes Waldo within seconds; the run sees what's ahead, what exists and the open itself, writes the
+// Home card, the open app is asked to re-read Home, and the app's read of the card returns the new text. Quiet hours and the
+// Brief turned off hold nothing here: a card on Home is not a message.
+describe('the owner opens the app', () => {
+  it('a run starts within seconds, writes the Home card, asks the app to re-read Home, and the card reads back', async () => {
+    const { PRESENT_WAKE_MS } = await import('../src/channels/device-signals');
+    const { schedulePreferences } = await import('../src/channels/schedule-preferences');
+    const pushes: { data?: { topics?: string[] } }[] = [];
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith('/rest/v1/rpc/app_push_targets')) return Response.json([{ installation_id: '0f1e2d3c-4b5a-4968-8776-655443322110', device_epoch: 1, token: 'ExponentPushToken[synthetic-fixture-token]' }]);
+      if (url === 'https://exp.host/--/api/v2/push/send') { pushes.push(...[JSON.parse(String(init?.body))].flat()); return Response.json({ data: [{ status: 'ok', id: 'ticket-1' }] }); }
+      return base(input, init);
+    });
+    const headers = { 'x-waldo-do-name': 'app-open-home', 'x-waldo-app-session-hash': 'a'.repeat(64) };
+    const text = 'Deck due at noon. You slept short, so the 14:00 run can move.';
+    const result = await beating('app-open-home', async ({ alarmAt, book, owner, state }) => {
+      await alarmAt(at('05:00'));
+      model.requests = []; model.toolFirst = true; model.toolName = 'write_home_card'; model.toolArgs = JSON.stringify({ text });
+      model.end = JSON.stringify({ outcome: 'nothing_to_send', reason: 'the card says it' });
+      vi.setSystemTime(at('06:00'));
+      const opened = await owner.fetch(new Request('https://telegram-owner/app/v1/device/app-open', { method: 'POST', headers,
+        body: JSON.stringify({ request_id: 'open-0001', device_id: '0f8fad5b-d9cb-469f-a165-70867728950e', screen: 'home', observed_at: new Date(at('06:00')).toISOString() }) }));
+      expect(await opened.json()).toMatchObject({ status: 'accepted' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const [facts] = book().upcoming().filter(job => job.kind === 'facts');
+      expect(facts?.due_at).toBeLessThanOrEqual(at('06:00') + PRESENT_WAKE_MS);
+      await alarmAt(facts!.due_at!);
+      const card = await owner.fetch(new Request('https://telegram-owner/app/v1/home-card', { headers }));
+      const tool = state.storage.sql.exec<{ ok: number }>("SELECT ok FROM trace_log WHERE hop = 'tool_write_home_card'").toArray();
+      return { card: await card.json(), run: model.requests.find(sent => sent.includes('This run:')) ?? '', tool, done: book().get(facts!.id) };
+    }, state => {
+      loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '04:00', quiet_end: '12:00', volume: 'high' });
+      schedulePreferences(state.storage.sql, loopBook(state.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now })).set('daily_brief', false);
+    }, { EXPO_ACCESS_TOKEN: 'synthetic-expo-token' });
+    expect(result.done).toMatchObject({ status: 'done' });
+    expect(result.run).toContain('Owner opened the app on home');
+    expect(result.run).toContain('What\'s ahead');
+    expect(result.run).toContain('What exists');
+    expect(result.card).toMatchObject({ state: 'written', text, day: DAY });
+    expect(pushes.some(push => push.data?.topics?.includes('today'))).toBe(true);
   });
 });
