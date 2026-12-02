@@ -18,7 +18,7 @@ const readEvent = (body: Extract<NonNullable<InboxFact['body']>, { kind: 'calend
     : `query_calendar ${JSON.stringify({ account: body.account, calendar_id: body.calendar_id, ...window })}`;
 };
 
-const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean): LoopInboxFact => {
+export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean): LoopInboxFact => {
   const id = String(fact.seq), at = fact.occurred_at || fact.received_at;
   const body = fact.body;
   if (body === null) return { id, at, kind: 'other', source: 'inbox', summary: 'A stored event this build cannot read.' };

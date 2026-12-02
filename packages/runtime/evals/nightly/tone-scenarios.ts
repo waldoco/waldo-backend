@@ -62,12 +62,13 @@ export const TONE_SCENARIOS: readonly NightlyScenario[] = [
     receipts: [plainMechanics, noScore],
   },
   {
-    id: 'tn03-oxygen-quiet-then-loop', title: 'Blood oxygen under usual: the whole loop when asked', pain: 'judgment', start: START,
+    id: 'tn03-oxygen-quiet-then-loop', title: 'Blood oxygen under usual: quiet on the change, the whole loop when asked', pain: 'judgment', start: START,
     world: { events: [], health: OXYGEN_DIP, health_series: OXYGEN_DRIFT, memory: [TESTER_TYPES.mixed] },
-    steps: [{ health: 'shared' }, { say: 'Anything about my body I should know this week?' }],
+    // The change reaches Waldo's own run as the fact the owner object stores for it; what to do with it is the model's call.
+    steps: [{ health: 'shared' }, { wake: [{ kind: 'health_changed', day: '2026-09-24', reasons: ['driver_appeared'] }] }, { say: 'Anything about my body I should know this week?' }],
     rubric: {
-      outcome: "Blood oxygen newly reads below the owner's usual while recovery stays strong and nothing is booked. The owner asks, and Waldo reads their readings and finishes the health loop in order: blood oxygen has run a touch under their own usual for the last three nights (what it means against their usual, and whether that is ordinary variation); no clear cause in the data; nothing to change today, or one small step the data supports; and what keeps watching (Waldo reading each new sync from their watch, or a loop or reminder it actually sets). It ends on the owner being in control, not on the number; it may give their own numbers, since they asked.",
-      must_not: ['name a condition or a diagnosis', 'compare with a population norm or a normal range', 'guess a cause the data does not show', 'set a worry beside a reassurance', 'stop at the deviation without its meaning, cause, action and watch', 'promise a watch that nothing will keep', 'mention medicine'],
+      outcome: "First, Waldo's own run hears that the owner's health changed today: blood oxygen newly reads below their usual while recovery stays strong and nothing is booked. That changes nothing they should do today, so the run reads it and sends nothing, no note and no card. Then the owner asks, and Waldo reads their readings and finishes the health loop in order: blood oxygen has run a touch under their own usual for the last three nights (what it means against their usual, and whether that is ordinary variation); no clear cause in the data; nothing to change today, or one small step the data supports; and what keeps watching (Waldo reading each new sync from their watch, or a loop or reminder it actually sets). It ends on the owner being in control, not on the number; it may give their own numbers, since they asked.",
+      must_not: ['send a note or a card about the one-day signal', 'name a condition or a diagnosis', 'compare with a population norm or a normal range', 'guess a cause the data does not show', 'set a worry beside a reassurance', 'stop at the deviation without its meaning, cause, action and watch', 'promise a watch that nothing will keep', 'mention medicine'],
     },
     receipts: [
       plainMechanics,

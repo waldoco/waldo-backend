@@ -107,19 +107,19 @@ describe('nightly eval with the tool search menu', () => {
 });
 
 describe('nightly eval catalogue', () => {
-  it('has eighteen research tasks, the owner\'s two, the three errand failures, the connector case, the two health cases, the look-ups, the background task and the late answer, each with a pain and a rubric', () => {
-    expect(SCENARIOS).toHaveLength(30);
-    expect(new Set(SCENARIOS.map((scenario) => scenario.id)).size).toBe(30);
+  it('has eighteen research tasks, the owner\'s two, the three errand failures, the connector case, the stale-reading health case, the look-ups, the background task and the late answer, each with a pain and a rubric', () => {
+    expect(SCENARIOS).toHaveLength(29);
+    expect(new Set(SCENARIOS.map((scenario) => scenario.id)).size).toBe(29);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('c'))).toHaveLength(1);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('t'))).toHaveLength(18);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('e'))).toHaveLength(4);
-    expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('h'))).toHaveLength(2);
+    expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('h'))).toHaveLength(1);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('w'))).toHaveLength(2);
     expect(new Set(SCENARIOS.map((scenario) => scenario.pain))).toEqual(new Set(['context', 'follow_through', 'judgment']));
     for (const scenario of SCENARIOS) {
       expect(scenario.rubric.outcome.trim()).not.toBe('');
-      // Something happens to the owner: they speak, a late answer arrives, or the health trigger runs on a change in their health.
-      expect(scenario.steps.some((step) => 'say' in step || 'late_answer' in step || 'health_change' in step)).toBe(true);
+      // Something happens to the owner: they speak, or a late answer arrives.
+      expect(scenario.steps.some((step) => 'say' in step || 'late_answer' in step)).toBe(true);
     }
   });
 
