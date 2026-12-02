@@ -75,7 +75,7 @@ test('every handler of the Worker\'s default export flattens its env', () => {
 // must then be absent from every environment.
 const BEFORE_MOVE = '1808c6ed83c9d84be2b4ae36ad05e9d27343b772';
 const CHANGED_SINCE = {
-  production: { MEDICATIONS: '1' },
+  production: { MEDICATIONS: '1', WALDO_TOOL_LOADER: 'harness' },
   staging: { OPEN_SIGNUP: '1', PHONE_SMS_VERIFY: '1', WHATSAPP_REENGAGE_TEMPLATE: 'waldo_update_ready', WHATSAPP_REENGAGE_TEMPLATE_LANGUAGE: 'en', MEDICATIONS: '1',
     WHATSAPP_PROACTIVE_TEMPLATE: 'waldo_proactive_update', WHATSAPP_PROACTIVE_TEMPLATE_LANGUAGE: 'en', WALDO_IMESSAGE_PROGRESS: '1', HEALTH_FORM_CURVE: '1' },
 };
@@ -102,7 +102,7 @@ test('the move kept every var the Worker reads, by name and value, in both envir
 
 test('switches added after the move and then removed stay absent in both environments', () => {
   const now = flatConfig(config);
-  for (const vars of [now.vars, now.env.staging.vars]) for (const name of ['EVENT_PUSH_PER_DAY', 'GENERAL_WAKE', 'WAKE_EVENT_GAP_MIN', 'HELD_RAISE', 'SEPARATE_TOGGLES', 'NIGHT_RULE', 'BRIEF_BODY_REVISION', 'OWNER_SPEND_CEILING_USD', 'MEMORY_OUTSIDE_NOTES', 'ONE_LOOP', 'WALDO_TASK_PICKUP', 'PROACTIVE_OVER_TELEGRAM', 'WALDO_LEAN_SCHEDULED']) assert.ok(!Object.hasOwn(vars, name), name);
+  for (const vars of [now.vars, now.env.staging.vars]) for (const name of ['EVENT_PUSH_PER_DAY', 'GENERAL_WAKE', 'WAKE_EVENT_GAP_MIN', 'HELD_RAISE', 'SEPARATE_TOGGLES', 'NIGHT_RULE', 'BRIEF_BODY_REVISION', 'OWNER_SPEND_CEILING_USD', 'MEMORY_OUTSIDE_NOTES', 'ONE_LOOP', 'WALDO_TASK_PICKUP', 'PROACTIVE_OVER_TELEGRAM', 'WALDO_LEAN_SCHEDULED', 'MODEL_SET_WAKES']) assert.ok(!Object.hasOwn(vars, name), name);
 });
 
 test('a migration switch past its removal date fails wherever it still stands; before it, or once removed, it passes', () => {

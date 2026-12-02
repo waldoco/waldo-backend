@@ -23,7 +23,11 @@ vi.mock('../src/channels/telegram-turn', async load => {
     // The owner's ask: first a proposed move, then the answer that asks in words. Every other turn is plain.
     if (model.planRounds === 0 && asked.includes(ASK)) {
       model.planRounds += 1;
-      model.planTools.push((request.tools ?? []).map(tool => tool.name));
+      // What the turn is shown: its function list and, under the harness loader, the catalogue's tool names (one group per line).
+      const after = (request.system ?? '').split('Tool catalogue:\n')[1]?.split('\n') ?? [];
+      const end = after.findIndex(line => !line.startsWith('- '));
+      const groups = (end === -1 ? after : after.slice(0, end)).map(line => line.slice(2).split('. ')[0]!);
+      model.planTools.push([...(request.tools ?? []).map(tool => tool.name), ...groups.flatMap(line => line.split(/[:,]\s*/)).map(name => name.trim()).filter(Boolean)]);
       return reply('', [{ call_id: 'move-sync', name: 'propose_calendar_change', arguments: JSON.stringify(MOVE) }]);
     }
     if (model.planRounds === 1) { model.planRounds += 1; return reply(ANSWER); }

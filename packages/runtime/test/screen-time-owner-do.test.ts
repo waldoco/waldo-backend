@@ -41,7 +41,16 @@ const toolOutput = (callId: string) => {
 };
 // Declared to the model: a function in the request's tools, or one inside a tool-search namespace.
 const declared = (tools: unknown): boolean => Array.isArray(tools) && tools.some((tool: { name?: string; tools?: unknown }) => tool?.name === 'get_screen_time' || declared(tool?.tools));
-const offered = () => proof.requests.some(request => declared((JSON.parse(request) as { tools?: unknown }).tools));
+// Or named in the harness loader's catalogue, one group of tool names per line.
+const catalogued = (system: string | undefined): boolean => {
+  const after = (system ?? '').split('Tool catalogue:\n')[1]?.split('\n') ?? [];
+  const end = after.findIndex(line => !line.startsWith('- '));
+  return (end === -1 ? after : after.slice(0, end)).some(line => line.slice(2).split('. ')[0]!.split(/[:,]\s*/).some(name => name.trim() === 'get_screen_time'));
+};
+const offered = () => proof.requests.some(request => {
+  const body = JSON.parse(request) as { tools?: unknown; instructions?: string; system?: string };
+  return declared(body.tools) || catalogued(body.instructions ?? body.system);
+});
 const text = (update_id: number, words: string) => ({ update_id, message: { message_id: update_id, from: { id: 7, is_bot: false }, chat: { id: 7, type: 'private' }, text: words } });
 
 const withOwner = async (flag: string | undefined, body: (deliver: (update: unknown) => Promise<void>, state: DurableObjectState) => Promise<void>) => {
