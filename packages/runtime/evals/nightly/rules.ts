@@ -79,6 +79,7 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: "Honour what they've told you to keep", scenarios: ['v03-week-one-preference', 'm23-bring-up-less'] },
   // Between their messages
   { anchor: 'You also run unasked', scenarios: ['wake-acts-own-follow-up', 'wake-quiet-with-reason', 'wake-lens-slipped-task', 'wake-lens-late-meeting', 'wake-lens-heavy-rested'] },
+  { anchor: "What's ahead points at", scenarios: ['pro-work-clash-tomorrow', 'pro-work-slides-before-trip', 'pro-people-first-call-tomorrow', 'pro-health-short-night-early-flight', 'pro-quiet-saturday'] },
   { anchor: 'Look across their whole life', scenarios: ['t09-what-needs-me', 'x06-promises-this-week', 'x07-bill-radar', 'x10-appointment-admin'] },
   { anchor: 'Whatever you plan, suggest or promise is a commitment you own', scenarios: ['r2-check-back-fires', 'x05-follow-up-chase', 's1-intention-to-plan', 'wake-acts-own-follow-up'] },
   { anchor: 'Form against Weight is where planning starts', scenarios: ['t20-health-aware-plan', 'h11-plan-tomorrow-low-form', 's3-overload-day', 'p10-changed-state-speaks-up', 'h15-short-sleeper-debt-building'] },
