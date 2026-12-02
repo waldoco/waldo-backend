@@ -19,12 +19,12 @@ describe('write-time claim aliases', () => {
     });
   });
 
-  it('aliases are bounded and cleaned: at most 5, 3 to 40 characters, letters digits spaces and hyphens only, no duplicates', async () => {
+  it('aliases are cleaned, every valid one kept: 3 to 40 characters, letters digits spaces and hyphens only, no duplicates', async () => {
     await runInDurableObject(owner('alias-bounds'), (_i, state) => {
       const store = claimStore(state.storage.sql, (work) => state.storage.transactionSync(work));
       store.add({ ...base, text: 'Fact one', aliases: ['alpha', 'ALPHA', 'be', 'x'.repeat(41), 'bad"quote', 'NEAR(a b)', 'one-two', 'three', 'four', 'five', 'six', 'seven'] }, AT);
       const row = state.storage.sql.exec<{ aliases: string | null }>('SELECT aliases FROM claims').one();
-      expect(row.aliases!.split(' / ')).toEqual(['alpha', 'one-two', 'three', 'four', 'five']);
+      expect(row.aliases!.split(' / ')).toEqual(['alpha', 'one-two', 'three', 'four', 'five', 'six', 'seven']);
     });
   });
 
