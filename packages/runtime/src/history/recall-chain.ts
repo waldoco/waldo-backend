@@ -1,7 +1,6 @@
 import type { RecallLink, RecallLinkRel } from '@waldo/contracts';
 import { surfaceOfTrace, traceSurfacePrefix } from '../channels/owner-turn-envelope';
 import type { Claim, ClaimStore } from '../memory/claims';
-import { outsideSafe } from '../memory/outside-view';
 import { redactNumericHealth } from '../scribe/sanitiser';
 import { storedWhy } from '../tools/why-trail';
 import { UNDECIDED_CARD_STATUSES } from './archive';
@@ -34,7 +33,7 @@ export type RecallRead = Readonly<{
   ofHistory(ref: string, limit: number, byRef: boolean): readonly RecallLink[];
 }>;
 export type RecallChain = Readonly<{
-  // outside: the call is part of a turn built from outside content, which reads memory without health (outsideSafe).
+  // outside: the call is part of a turn built from outside content; it reads memory whole, each note with its origin.
   // history: the turn has search_history, which reads the runs and tasks a message started; without it they are not linked.
   open(options?: Readonly<{ outside?: boolean; history?: boolean }>): RecallRead;
 }>;
@@ -70,7 +69,7 @@ export const recallChain = (deps: RecallChainDeps): RecallChain => ({ open: (opt
   const holds = deps.held();
   let claims: readonly Claim[] | undefined;
   const learnedFrom = (turn: string): readonly Claim[] => {
-    claims ??= deps.claims.claims().filter(claim => typeof claim.source_ref === 'string' && (!options.outside || outsideSafe(claim)));
+    claims ??= deps.claims.claims().filter(claim => typeof claim.source_ref === 'string');
     return claims.filter(claim => claim.source_ref === `owner, ${turn}`);
   };
   const episodes = () => tableExists(sql, 'episodes');

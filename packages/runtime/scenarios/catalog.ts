@@ -407,7 +407,7 @@ export const SCENARIOS: readonly Scenario[] = [
   },
   {
     // A site's bot check is a structured block: the model reads why and the next rung in the refusal's fix, and switches
-    // source instead of retrying the same page. The stable prompt names the rungs in order.
+    // source instead of retrying the same page. Which source to try next is the model's call; no prompt line orders them.
     id: 'rung-challenge-switches-source',
     category: 'fetch',
     turns: ['what does the ferry to Elephanta cost today?'],
@@ -425,7 +425,6 @@ export const SCENARIOS: readonly Scenario[] = [
         { hop: 'tool_web_search', ok: true, after: 'tool_browse_page' },
       ],
       modelInput: [{ turn: 1, mustContain: [
-        'Use the cheapest way that can do the job',
         '"blocked":"challenge"',
         'The site answered with a bot check, which a read cannot pass.',
       ] }],

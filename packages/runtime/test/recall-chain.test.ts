@@ -165,8 +165,8 @@ describe('search_episodes with the recall chain', () => {
     const lines = [...result.before, ...result.health].map(link => link.line).join('\n');
     expect(lines).not.toMatch(/\b5 hours\b|\b38\b/);
     expect(result.health.find(link => link.rel === 'learned')?.line).toBe('health note');
-    // A turn built from outside content reads memory without health, so the health note is not linked there at all.
-    expect(result.outside.some(link => link.rel === 'learned')).toBe(false);
+    // A turn built from outside content reads the same memory, so the health note is linked there too.
+    expect(result.outside.some(link => link.rel === 'learned')).toBe(true);
     expect(result.outsideSeat.some(link => link.rel === 'learned')).toBe(true);
   });
 });

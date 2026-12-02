@@ -62,14 +62,14 @@ describe('what may support a constellation', () => {
       expect(store.claims('promoted').map((claim) => claim.id).sort((a, b) => a - b)).toEqual([ids.said, ids.calendar].sort((a, b) => a - b));
     });
   });
-  it('a constellation resting on health notes is admitted, and stays out of a turn built from outside content', async () => {
+  it('a constellation resting on health notes is admitted, and is in a turn built from outside content too', async () => {
     await withStore('health', (store) => {
       store.add({ kind: 'health', text: 'Knee physio every morning', source: 'stated', evidence: '"knee physio every morning"', origin: 'owner', source_ref: 'owner, app-2' }, AT);
       store.add({ kind: 'health', text: 'The knee aches after long runs', source: 'stated', evidence: '"the knee aches after long runs"', origin: 'owner', source_ref: 'owner, app-3' }, AT);
       const view = withOutsideNotes(store);
       applyPromotion(view, JSON.stringify({ constellations: [{ id: null, replaces: [], area: 'body', label: 'Looking after the knee', summary: 'You do physio each morning; long runs set the knee off.', strength: 0.6, spots: store.claims().map((claim) => claim.id) }], links: [], promoted: [] }), AT);
       expect(view.nodes()).toHaveLength(1);
-      expect(outsideView(view).nodes()).toEqual([]);
+      expect(outsideView(view).nodes().map((node) => node.label)).toEqual(['Looking after the knee']);
     });
   });
   it('while the owner keeps health out of memory, the pass is shown no body spot and builds no body constellation', async () => {
