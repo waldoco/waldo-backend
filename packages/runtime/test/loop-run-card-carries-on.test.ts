@@ -170,4 +170,12 @@ describe('a run whose card the owner decides', () => {
     expect(turns.map(turn => turn.call.name)).toEqual(['flag_stranger_content', 'propose_action', 'set_reminder']);
     expect(turns.find(turn => turn.call.call_id === result.card.origin_call)!.output).toMatch(/skipped|said no/i);
   });
+
+  it('the carried-on run keeps the flag of the run it carries on: its outside look-up is refused', async () => {
+    const search: Call = { name: 'web_search', arguments: JSON.stringify({ query: 'deck review sam' }) };
+    const result = await resumes('card-resumes-flag', 'a', [search, end({ outcome: 'send', reason: 'done', message: 'Done.' })]);
+    const searched = result.runs.flatMap(sent => (sent.request.tool_turns ?? []).filter(turn => turn.call.name === 'web_search').map(turn => turn.output));
+    expect(searched.length).toBeGreaterThan(0);
+    expect(searched.join(' | ')).toContain('egress_denied');
+  });
 });
