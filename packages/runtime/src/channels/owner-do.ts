@@ -2214,7 +2214,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime).catch(()=>undefined));this.reconcileLookup(runtime);},
+            setupDone:(rerun)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,rerun===true).catch(()=>undefined));if(rerun)this.ctx.waitUntil(this.startHealthIntake(true));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -3604,12 +3604,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return added;
   }
   // The first read of the owner's health history (onboarding/health-intake.ts), once, when the history upload is
-  // done or skipped and the owner lets a model read their health.
-  private async startHealthIntake(): Promise<void> {
+  // done or skipped and the owner lets a model read their health. reread: the owner set up again after an earlier read, whose
+  // entries the new read may revise.
+  private async startHealthIntake(reread = false): Promise<void> {
     const storage = this.ctx.storage, memory = claimStore(storage.sql);
+    const earlier = reread ? { earlier: memory.claims().filter(claim => claim.origin === 'health_intake').map(claim => ({ id: claim.id, text: claim.text })) } : undefined;
     const made = storage.transactionSync(() => startHealthIntake({ book: this.jobs(), now: Date.now, surface: 'app', held: heldTopicsOf(memory),
       readable: () => healthModelUse(storage.kv, Date.now()).readable,
-      started: () => storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, markStarted: at => storage.kv.put(HEALTH_INTAKE_STARTED_KEY, at) }));
+      started: () => storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, markStarted: at => storage.kv.put(HEALTH_INTAKE_STARTED_KEY, at) }, earlier));
     console.log(JSON.stringify({ hop: 'health_intake_start', ok: true, code: made.code }));
     if (made.code === 'enqueued') await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
   }
@@ -4233,8 +4235,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private continueWelcome(runtime: OwnerRuntime): void {
     this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
   }
-  private async onboardingRun(runtime: OwnerRuntime): Promise<void> {
-    await onboardingArrived(loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now), Date.now());
+  private async onboardingRun(runtime: OwnerRuntime, rerun = false): Promise<void> {
+    await onboardingArrived(loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now), Date.now(), rerun);
   }
   // A fixed one-minute window per owner DO: 90 console reads, 20 console actions.
   private consoleRateLimited(kind: 'read' | 'action'): Response | null {
