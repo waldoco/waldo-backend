@@ -272,8 +272,8 @@ const dropCutTail = (text: string): string => {
   while (end > 0 && text.length - end < RELAY_RUN_MAX && !/\s/.test(text[end - 1]!)) end--;
   return text.slice(0, Math.max(0, end - CUT_GUARD));
 };
-// A body the scribe will not pass (health markers can grow a dense one past its size limit) is withheld whole. Retrying
-// reads the same body, so it is never reported as transient.
+// A payload the scribe will not pass is kept from the model; scribedBody narrows that to the part that fails. Retrying reads the same
+// body, so it is never reported as transient.
 export class BodyWithheld extends Error {}
 export const WITHHELD_BODY = "[This message's body was withheld: it could not be checked safely, so it is not shown.]";
 export const scribedExternal = <T extends Parameters<typeof sanitise>[0]['payload']>(payload: T, canaries: readonly string[]): T => {
@@ -285,7 +285,31 @@ export const scribedExternal = <T extends Parameters<typeof sanitise>[0]['payloa
   }
   return scribed.payload as T;
 };
-export const scribedBody = (text: string, canaries: readonly string[]): string => scribedExternal({ body: text }, canaries).body;
+// A body the scribe refuses as a whole is narrowed: its lines, then a failing line's words, are each checked again, and only a
+// piece that still fails (a secret or a canary in it) is left out, so one secret never hides the rest of the message. Every
+// narrowed part is checked again as a whole, and left out whole if that fails, so a secret split across pieces is still caught.
+export const WITHHELD_SPAN = '[withheld: this part carries a secret]'; // fence: credentials (a secret or canary in mail text)
+const scribe = (text: string, canaries: readonly string[]) => sanitise({ payload: { body: text }, destination: 'internal_context', source_taint: 'external', canary_tokens: [...canaries] });
+const passes = (text: string, canaries: readonly string[]): string | null => {
+  const scribed = scribe(text, canaries);
+  return scribed.ok ? (scribed.payload as { body: string }).body : null;
+};
+const narrowed = (text: string, canaries: readonly string[]): string => {
+  const whole = passes(text, canaries);
+  if (whole !== null) return whole;
+  const parts = text.includes('\n') ? text.split(/(?<=\n)/) : /\S\s+\S/.test(text) ? text.split(/(?<=\s)(?=\S)/) : [];
+  if (parts.length < 2) return text.endsWith('\n') ? `${WITHHELD_SPAN}\n` : text.endsWith(' ') ? `${WITHHELD_SPAN} ` : WITHHELD_SPAN; // fence: credentials (a secret or canary in mail text)
+  return passes(parts.map((part) => narrowed(part, canaries)).join(''), canaries) ?? WITHHELD_SPAN; // fence: credentials (a secret split across pieces)
+};
+export const scribedBody = (text: string, canaries: readonly string[]): string => {
+  const whole = scribe(text, canaries);
+  if (whole.ok) return (whole.payload as { body: string }).body;
+  // One line per body: which check refused it and why, nothing of the message.
+  console.log(JSON.stringify({ hop: 'mail_body_withheld', ok: false, code: `${whole.check}:${whole.reason}` })); // fence: credentials (the log names the check, never the text)
+  const kept = narrowed(text, canaries);
+  if (kept === WITHHELD_SPAN) throw new BodyWithheld('mail body refused by the scribe'); // fence: credentials (a body that is nothing but a secret)
+  return kept;
+};
 export const freshCanaries = () => Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
 type BodyRead = Readonly<{ relay?: ArtifactRelay; offset: number; first: boolean; canaries: readonly string[]; budget?: number }>;
 // A connector-proxy older than the messageId read ignores it and returns the thread's first message, so the

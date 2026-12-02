@@ -2,7 +2,7 @@ import PostalMime from 'postal-mime';
 import { LLM_ATTACHMENTS_MAX, type LLMAttachment, type ToolName } from '@waldo/contracts';
 import { htmlText } from '../../connectors/google';
 import { artifactMarker, extractArtifacts } from '../../security/artifact-hygiene';
-import { BodyWithheld, READ_BODY_BUDGET, scribedExternal } from '../../tools/live/google';
+import { BodyWithheld, READ_BODY_BUDGET, scribedBody, scribedExternal } from '../../tools/live/google';
 import { checkBackReply, OUTSIDE_TEXT_JOB_TOOLS } from '../check-back';
 import { ClosedRunError } from '../run-effect-scope';
 import { readableBytes } from '../readable-file';
@@ -66,7 +66,8 @@ export const mailForModel = async (raw: Uint8Array, row: Pick<AgentMailRow, 'id'
     view = scribedExternal({
       // Kept whole, so a reply can name it in in_reply_to.
       from: named(mail.from), to: named(mail.to), cc: named(mail.cc), date: mail.date ?? null, message_id: messageIds(mail.messageId ?? null).map(id => `<${id}>`)[0] ?? null,
-      subject: cleaned(mail.subject ?? ''), body: cleaned(text),
+      // The subject and body are checked piece by piece first, so a secret in one line hides that line alone.
+      subject: scribedBody(cleaned(mail.subject ?? ''), canaries), body: scribedBody(cleaned(text), canaries),
       attached_and_opened: opened.map(file => file.readable.filename), attached_not_opened: unopened,
     }, canaries);
   } catch (error) {
