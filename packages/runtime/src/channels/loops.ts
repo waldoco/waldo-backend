@@ -15,7 +15,7 @@ export type Proactivity = Readonly<{ quiet_start: string | null; quiet_end: stri
 export const DEFAULT_PROACTIVITY: Proactivity = { quiet_start: null, quiet_end: null, volume: 'high' };
 
 // Who a loop is for. 'owner': something Waldo took on for the owner (their turn, or a mail follow-up). 'waldo': Waldo's own
-// follow-up from a run it started (MODEL_SET_WAKES), a note to its future self that wakes a later check-back and grants
+// follow-up from a run it started, a note to its future self that wakes a later check-back and grants
 // nothing; it keeps the taint of the run that set it and its place in a chain of such follow-ups.
 export type LoopOrigin = 'owner' | 'waldo';
 export type LoopAuthor = Readonly<{ origin: 'owner' }> | Readonly<{ origin: 'waldo'; taint: 'external' | null; chainDepth: number }>;
@@ -23,9 +23,6 @@ export type LoopAuthor = Readonly<{ origin: 'owner' }> | Readonly<{ origin: 'wal
 // follow-up per half hour over a rolling day. Each costs at most one check-back run, and past the owner's monthly spend ceiling runs move to the auxiliary
 // model, so a runaway is bounded in money as well as in count.
 export const SELF_LOOPS_PER_DAY = 48;
-const SELF_LOOP_AHEAD_MS = 366 * 86_400_000;
-// The owner's local due is read as if it were UTC, so a day of slack covers any zone.
-const ZONE_SLACK_MS = 86_400_000;
 export class SelfLoopRefused extends Error {}
 const LOOP_COLUMNS: readonly (readonly [string, string])[] = [
   ['note', 'TEXT'], ['wake_at', 'INTEGER'], ['origin', "TEXT NOT NULL DEFAULT 'owner'"], ['taint', 'TEXT'], ['chain_depth', 'INTEGER NOT NULL DEFAULT 0'],
@@ -45,8 +42,6 @@ export const loopBook = (sql: Sql, deps: Readonly<{ newId(): string; now(): numb
     open(args: OpenLoopArgs, by: LoopAuthor = { origin: 'owner' }): Loop {
       const self = by.origin === 'waldo' && !args.source_ref ? by : null;
       if (self) {
-        if (args.due === null) throw new SelfLoopRefused('A follow-up of your own needs a due time.');
-        if (Date.parse(args.due.length === 10 ? `${args.due}T00:00Z` : `${args.due}Z`) - deps.now() > SELF_LOOP_AHEAD_MS + ZONE_SLACK_MS) throw new SelfLoopRefused('A follow-up of your own can be at most a year ahead.');
         const today = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM loops WHERE origin = 'waldo' AND created_at > ?", deps.now() - 86_400_000).one().n;
         if (today >= SELF_LOOPS_PER_DAY) throw new SelfLoopRefused(`You have set ${today} follow-ups of your own today, the most allowed: decide now, or tell the owner.`);
       }
@@ -204,9 +199,8 @@ export const openLoopsPrompt = (book: LoopBook, timezone: string, room: number, 
 
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes(name));
 
-// selfLoops (MODEL_SET_WAKES): a loop with no mail source opened by a run Waldo started is Waldo's own follow-up, under its
-// bounds.
-export const loopHandlers = (book: LoopBook, selfLoops = false) => [
+// A loop with no mail source opened by a run Waldo started is Waldo's own follow-up, under the runaway backstop.
+export const loopHandlers = (book: LoopBook) => [
   {
     name: 'open_loop',
     description: "Record something you took on for the owner (a check-back, a thing to find out, a follow-up); it stays in their ledger until closed. Use it whenever you say you will do something later, never to store information. A mail follow-up takes the observed source_ref and a due time.",
@@ -216,7 +210,7 @@ export const loopHandlers = (book: LoopBook, selfLoops = false) => [
     mutates_state: true,
     async handle(args, ctx) {
       const origin = ctx?.runOrigin;
-      if (!selfLoops || origin === undefined || origin === 'owner') return { ok: true, data: book.open(args), source_taint: null };
+      if (origin === undefined || origin === 'owner') return { ok: true, data: book.open(args), source_taint: null };
       let loop: Loop;
       try {
         // The follow-up carries what the run had read when it set it, not how the run started.

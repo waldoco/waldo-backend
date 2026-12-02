@@ -39,10 +39,6 @@
   // half the model's usable window), the share of the budget a stepped cut keeps, and results kept when the ceilings clear
   // older tool results. The ceilings come from the active model's spec, not from here. Each is fixed per
   // deploy so the cached prefix holds; a value that is not a valid size reads as its default.
-  // MODEL_SET_WAKES: "1" lets a run Waldo starts leave itself a follow-up (open_loop with no mail source): a due time and a
-  // note to its future self (what to check and why), which wakes a later check-back at its own minute and grants nothing. When
-  // and how often to look again is the model's call; code holds a due time up to a year ahead and one runaway backstop of 48
-  // a day. A check-back's message meets the owner's limits as any check-back does. "0" is the rollback.
   // UNDOABLE_INWARD: "1" applies the owner's 28 Nov rule: a change the owner can undo that stays in their own space runs without a
   // card even after outside content, in their own turn and in a run Waldo started, and is told with its way back. Today that is a
   // one-time reminder (set_reminder, undone by cancel_reminder). Sends, spending, deletion and anything that cannot be undone keep
@@ -172,7 +168,6 @@
       "WALDO_RECALL_CHAIN": "0",
       "WALDO_FILE_TOOLS": "0",
       "WALDO_JOB_OUTCOME_ROWS": "0",
-      "MODEL_SET_WAKES": "0",
       "UNDOABLE_INWARD": "0",
       "WALDO_ONE_TIMELINE": "0",
       "WALDO_THINKING_REPLAY": "0",
@@ -394,7 +389,6 @@
           "WALDO_RECALL_CHAIN": "1",
           "WALDO_FILE_TOOLS": "1",
           "WALDO_JOB_OUTCOME_ROWS": "1",
-          "MODEL_SET_WAKES": "1",
           "UNDOABLE_INWARD": "1",
           "WALDO_ONE_TIMELINE": "1",
           "WALDO_THINKING_REPLAY": "1",
