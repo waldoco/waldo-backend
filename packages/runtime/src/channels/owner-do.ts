@@ -2258,7 +2258,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
               :action.action==='session.revoke'?this.revokeOwnerSession(name,action.value.slice('sess_'.length))
               :runtime.act(action,current),
           };
-          if(path.startsWith(APP_WATCHING_PATH))return await appWatchingRequest(request,{loops:runtime.loops,timezone:runtime.timezone,now:Date.now,assertCurrent:current}); if(path.startsWith(APP_AUTONOMY_PATH))return await appAutonomyRequest(request,{...session,signedInAt:row.signed_in_at,storage:this.ctx.storage,assertCurrent:current,sessions:host.sessions,grants:runtime.autonomy.grants,usesToday:runtime.autonomy.usesToday,now:Date.now});
+          if(path.startsWith(APP_WATCHING_PATH))return await appWatchingRequest(request,{loops:runtime.loops,timers:loopJobs(this.ctx.storage.sql,runtime.scheduler,Date.now),timezone:runtime.timezone,now:Date.now,assertCurrent:current}); if(path.startsWith(APP_AUTONOMY_PATH))return await appAutonomyRequest(request,{...session,signedInAt:row.signed_in_at,storage:this.ctx.storage,assertCurrent:current,sessions:host.sessions,grants:runtime.autonomy.grants,usesToday:runtime.autonomy.usesToday,now:Date.now});
           return await (path.startsWith('/app/v1/approvals')?appApprovalsRequest(request,host):appControlsRequest(request,host));
         }catch(error){logAppReadFailure('app_controls_read',step,error);return fail(503);}
       });
