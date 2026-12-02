@@ -114,7 +114,7 @@ Everything in this section must exist before the cutover.
   - the WhatsApp window;
   - the breaker.
 - [x] C3. Live WebSocket with the version handshake, plus silent push (d8).
-- [x] C4. Cards and questions resume the same run (d20); a card edit is recorded in told-today as the owner's edit (ONE_LOOP, `5c46519aa`).
+- [x] C4. Cards and questions resume the same run (d20); a card edit is recorded in told-today as the owner's edit (ONE_LOOP, `5c46519aa`). A loop run that ends with a card waiting keeps its tool rounds as a checkpoint, keyed on the card's (origin_run_ref, origin_call); once the owner decides, the next loop run carries on from those rounds with the card's call answered by the decision (`tasks/loop-checkpoint.ts`).
 - [x] C5. Reactions, including WhatsApp and iMessage tapbacks, count as feedback on one message (d17).
 - [x] C6. Activity log route (d18); silent, defer and held outcomes go to the activity log with their reason (`5c46519aa`).
 - [x] C7. A consent screen per source: use, retention, on/off and delete (d22).
