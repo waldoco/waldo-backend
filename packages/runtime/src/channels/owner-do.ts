@@ -133,7 +133,7 @@ import { signupName } from '../identity/console-signup';
 import { ownerName, ownerNameGap, recordSignupName } from '../onboarding/first-run';
 import { LOOKUP_RECORD_PREFIX, lookupApplier, openLookup, startLookup } from '../onboarding/lookup';
 import { ownerAccountEmail } from '../identity/owner-account-email';
-import { isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine } from './loops';
+import { isQuiet, loopBook, loopHandlers, loopsSection, openLoopsPrompt, proactivityLine, type LoopBook } from './loops'; import { APP_WATCHING_PATH, appWatchingRequest } from './app-watching';
 import { INTERVENTION_REVIEW_ID, MEMORY_DAYTIME_ID, RETIRED_MACHINE_JOB, retiredScheduleKind } from '../scheduler/retired-kinds';
 import { checkBackReply, outsideReminderCheckBackText, reminderFloorText } from './check-back';
 import { dueFailureNotices, failurePauseHolds, markFailureNoticed, pausedJobs } from '../scheduler/failure-notice';
@@ -414,7 +414,7 @@ type OwnerRuntime = Readonly<{
   // What Waldo sent first today and what became of each (send-outcomes.ts).
   sentToday(): readonly SendRow[];
   updates: UpdateBook;
-  reminders: ReturnType<typeof reminderBook>;
+  reminders: ReturnType<typeof reminderBook>; loops: LoopBook;
   runs: ReturnType<typeof runBook>;
   fireOrder(entry: ScheduleEntry): Promise<void>;
   scheduler: Scheduler;
@@ -2214,7 +2214,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime).catch(()=>undefined));this.reconcileLookup(runtime);},
+            setupDone:(rerun)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,rerun===true).catch(()=>undefined));if(rerun)this.ctx.waitUntil(this.startHealthIntake(true));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -2225,7 +2225,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         }catch(error){logAppReadFailure('app_onboarding',path,error);return fail(503);}
       });
     }
-    if(path==='/app/v1/controls'||path==='/app/v1/actions'||path.startsWith('/app/v1/actions/')||path==='/app/v1/approvals'||path==='/app/v1/approvals/decisions'||path===APP_AUTONOMY_PATH||path.startsWith(APP_AUTONOMY_PATH+'/')){
+    if(path==='/app/v1/controls'||path==='/app/v1/actions'||path.startsWith('/app/v1/actions/')||path==='/app/v1/approvals'||path==='/app/v1/approvals/decisions'||path===APP_AUTONOMY_PATH||path.startsWith(APP_AUTONOMY_PATH+'/')||path===APP_WATCHING_PATH||path.startsWith(APP_WATCHING_PATH+'/')){
       return this.serial(async()=>{
         const auth=consoleAuth(this.env)!;
         const current=async()=>{await this.appAuthority(name,hash);};
@@ -2233,7 +2233,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         try{
           const rows=await auth.listSessions(name),row=rows.find(row=>row.session===hash);
           if(!row)return fail();
-          step=path.startsWith('/app/v1/approvals')?'approvals':path.startsWith(APP_AUTONOMY_PATH)?'autonomy':'controls';
+          step=path.startsWith('/app/v1/approvals')?'approvals':path.startsWith(APP_AUTONOMY_PATH)?'autonomy':path.startsWith(APP_WATCHING_PATH)?'watching':'controls';
           const expires=Date.parse(row.expires_at),session={token:hash,csrf:hash,expires};
           const runtime=this.setup('app');
           const host={...session,signedInAt:row.signed_in_at,storage:this.ctx.storage,assertCurrent:current,desk:runtime.desk,
@@ -2258,7 +2258,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
               :action.action==='session.revoke'?this.revokeOwnerSession(name,action.value.slice('sess_'.length))
               :runtime.act(action,current),
           };
-          if(path.startsWith(APP_AUTONOMY_PATH))return await appAutonomyRequest(request,{...session,signedInAt:row.signed_in_at,storage:this.ctx.storage,assertCurrent:current,sessions:host.sessions,grants:runtime.autonomy.grants,usesToday:runtime.autonomy.usesToday,now:Date.now});
+          if(path.startsWith(APP_WATCHING_PATH))return await appWatchingRequest(request,{loops:runtime.loops,timers:loopJobs(this.ctx.storage.sql,runtime.scheduler,Date.now),timezone:runtime.timezone,now:Date.now,assertCurrent:current}); if(path.startsWith(APP_AUTONOMY_PATH))return await appAutonomyRequest(request,{...session,signedInAt:row.signed_in_at,storage:this.ctx.storage,assertCurrent:current,sessions:host.sessions,grants:runtime.autonomy.grants,usesToday:runtime.autonomy.usesToday,now:Date.now});
           return await (path.startsWith('/app/v1/approvals')?appApprovalsRequest(request,host):appControlsRequest(request,host));
         }catch(error){logAppReadFailure('app_controls_read',step,error);return fail(503);}
       });
@@ -3604,12 +3604,14 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return added;
   }
   // The first read of the owner's health history (onboarding/health-intake.ts), once, when the history upload is
-  // done or skipped and the owner lets a model read their health.
-  private async startHealthIntake(): Promise<void> {
+  // done or skipped and the owner lets a model read their health. reread: the owner set up again after an earlier read, whose
+  // entries the new read may revise.
+  private async startHealthIntake(reread = false): Promise<void> {
     const storage = this.ctx.storage, memory = claimStore(storage.sql);
+    const earlier = reread ? { earlier: memory.claims().filter(claim => claim.origin === 'health_intake').map(claim => ({ id: claim.id, text: claim.text })) } : undefined;
     const made = storage.transactionSync(() => startHealthIntake({ book: this.jobs(), now: Date.now, surface: 'app', held: heldTopicsOf(memory),
       readable: () => healthModelUse(storage.kv, Date.now()).readable,
-      started: () => storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, markStarted: at => storage.kv.put(HEALTH_INTAKE_STARTED_KEY, at) }));
+      started: () => storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, markStarted: at => storage.kv.put(HEALTH_INTAKE_STARTED_KEY, at) }, earlier));
     console.log(JSON.stringify({ hop: 'health_intake_start', ok: true, code: made.code }));
     if (made.code === 'enqueued') await armTaskJobsWake(storage, made.job.due_at ?? Date.now());
   }
@@ -4233,8 +4235,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private continueWelcome(runtime: OwnerRuntime): void {
     this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
   }
-  private async onboardingRun(runtime: OwnerRuntime): Promise<void> {
-    await onboardingArrived(loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now), Date.now());
+  private async onboardingRun(runtime: OwnerRuntime, rerun = false): Promise<void> {
+    await onboardingArrived(loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now), Date.now(), rerun);
   }
   // A fixed one-minute window per owner DO: 90 console reads, 20 console actions.
   private consoleRateLimited(kind: 'read' | 'action'): Response | null {
@@ -6138,7 +6140,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         { what: 'memory and the life model', count: null, read_with: 'read_memory' },
         { what: 'open loops', count: null, read_with: 'listed in this run under "Open loops Waldo is on"; close_loop closes one' }, { what: 'reminders and routines', count: book.list().length, read_with: 'list_reminders' }, ...[phoneContactsInventory(this.phoneContacts())].filter((line): line is NonNullable<typeof line> => line !== null),
         ...await inventoryOf(replayHandlers, runSources({ lookup: () => lookupConsent().active('owner_lookup'), findings: () => findingStore(storage.sql, memory, lookupConsent(), Date.now).foundSince(0),
-          google: async () => ((await storage.get<GoogleAccount[]>('google:accounts')) ?? []).some(account => account.refresh_token), ...(this.env.DEVICE_SIGNALS === '1' ? { sleepPlans: () => this.deviceSignals().sleepPlans().length } : {}) })),
+          google: async () => ((await storage.get<GoogleAccount[]>('google:accounts')) ?? []).some(account => account.refresh_token), ...(this.env.DEVICE_SIGNALS === '1' ? { sleepPlans: () => this.deviceSignals().sleepPlans().length } : {}), approvals: () => desk.waiting().length })),
       ],
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
@@ -6379,7 +6381,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       return client?.mailFactsPage && client.calendarDelta ? client as never : null;
     };
     const runtime: OwnerRuntime = { loop, upkeep, setupFollowUps: followUps, backfill, ingressGoogle, onboardingGoal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), onboardingSummary, lookup, sentToday: () => sendsToday(sendsDeps()), machine: { heartbeat: RETIRED_MACHINE_JOB, update_sweep: RETIRED_MACHINE_JOB, meeting_prep: RETIRED_MACHINE_JOB, owner_lookup: lookupApply, setup_follow_ups: followUps.applier, intervention: RETIRED_MACHINE_JOB, get_to_know_you: RETIRED_MACHINE_JOB, health_intake: healthIntakeApplier({ claims: memory, now: Date.now, transaction: work => storage.transactionSync(work) }),
-      ...upkeep.appliers, weekly_review: weeklyReviewApplier({ claims: memory, skills: ownerSkills(storage.sql, Date.now), now: Date.now, transaction: work => storage.transactionSync(work), rejected: (row, list) => log({ trace: `task:${row.id}`, hop: 'proposal_rejected', ms: 0, ok: false, job_id: row.id, detail: list.map(r => `${r.op}:${r.id ?? '-'}:${r.reason}`).join(',') }) }) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, runs, scheduler, fire, fireOrder, noticeFailures, nightly, healthSamples, healthRecompute: healthRecomputeRun, healthChanged, announcementPass, calendarFactsLanded, watches, traces, log, google,
+      ...upkeep.appliers, weekly_review: weeklyReviewApplier({ claims: memory, skills: ownerSkills(storage.sql, Date.now), now: Date.now, transaction: work => storage.transactionSync(work), rejected: (row, list) => log({ trace: `task:${row.id}`, hop: 'proposal_rejected', ms: 0, ok: false, job_id: row.id, detail: list.map(r => `${r.op}:${r.id ?? '-'}:${r.reason}`).join(',') }) }) }, macFollowup:responder.prompt, finalOutbox, settleFinal, push, owner, listener, control: responder.control, api, call, probeCapture, probeGuard, desk, quests, autonomy: { grants, usesToday: grant => effects.count(grants.usage(grant, deps.now())) }, ledger, updates, reminders: book, loops, runs, scheduler, fire, fireOrder, noticeFailures, nightly, healthSamples, healthRecompute: healthRecomputeRun, healthChanged, announcementPass, calendarFactsLanded, watches, traces, log, google,
       toolHandlers: () => replayHandlers,
       lookupToolHandlers: () => {
         const unlocated = webSearchOffered(this.env.BRAVE_SEARCH_API_KEY, ownerModels(modelAccess).provider) ? observeReads(webSearchHandler(this.env.BRAVE_SEARCH_API_KEY, fetch), this.lookupPages) : null;

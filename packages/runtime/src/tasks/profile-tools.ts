@@ -3,15 +3,16 @@ import { EGRESS_READ_TOOLS } from '../tools/records';
 
 // What each worker profile may call. The brain enforces this on every call a worker sends; the worker never holds a
 // handler or a credential. No profile carries a memory write, send, approve, delegation or start_task (a worker cannot act for
-// the owner or spawn more work), and none carries a turn-only health tool: a worker's checkpoints persist, and the owner's
-// health values must never be stored. The exceptions are the health intake's and the memory workers' own origins
-// (profiles.ts), whose health reads are never kept in a checkpoint. A reader reads public pages (browse_page) as well as searching for them: research needs
+// the owner or spawn more work). Every profile carries the health reads the brain holds (owner ruling, 2 December 2026): the
+// owner's health consent is checked on each call (tools/health-gate.ts), so an owner who has health off is refused there and the
+// tool stays offered, and what a worker reads stays whole in its checkpoint (1 December 2026). A reader reads public pages
+// (browse_page) as well as searching for them: research needs
 // the page, not the snippet. Acting on a page (browse_act) is the errand's. A read too large for one result is stored for the
 // attempt and paged with read_tool_output, which reads that attempt's store and nothing else (brain.ts).
 const READER: readonly ToolName[] = [
   'get_context', 'query_calendar', 'query_availability', 'get_communication', 'search_communication', 'read_thread', 'search_contacts', 'get_tasks',
   'read_drive', 'read_mcp_tool', 'web_search', 'browse_page', 'workspace_list', 'workspace_read', 'workspace_search', 'list_artifacts', 'read_artifact',
-  'read_memory', 'read_tool_output',
+  'read_memory', 'get_health', 'query_health', 'get_health_baselines', 'read_tool_output',
 ];
 export const MACHINE_READER: readonly ToolName[] = READER.filter((name) => !EGRESS_READ_TOOLS.includes(name));
 // The two halves of a reader. Private data, instructions from outside text and a way out are what exfiltration needs, so a
@@ -37,5 +38,3 @@ export const TASK_PROFILE_SPECS: Readonly<Record<TaskProfile, ProfileSpec>> = {
 
 // Whether a profile holds both halves: a private read and a way out.
 export const holdsPrivateAndEgress = (tools: readonly ToolName[]): boolean => tools.some((name) => PRIVATE_READS.has(name)) && tools.some((name) => EGRESS.has(name));
-// The web tools a job loses when its instructions came after outside text and its profile holds both halves.
-export const withoutEgress = (tools: readonly ToolName[]): readonly ToolName[] => tools.filter((name) => !EGRESS.has(name));

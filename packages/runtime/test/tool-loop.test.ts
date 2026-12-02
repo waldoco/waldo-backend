@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildSessionState, getContextArgsSchema, listRemindersArgsSchema, searchCommunicationArgsSchema, sendMessageArgsSchema, TOOL_ERRORS, TOOL_PERMISSIONS, triggerTypeSchema, type LLMTool, type LLMToolTurn, type ToolHandler, type ToolName, type TriggerType } from '@waldo/contracts';
 import { capToolOutput, runToolLoop, TOOL_OUTPUT_LIMIT, WARN_WINDOW_ROUNDS } from '../src/conversation/tool-loop';
+import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { googleHandlers } from '../src/tools/live/google';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import { getContextHandler } from '../src/tools/live/get-context';
@@ -93,12 +94,14 @@ describe('runToolLoop', () => {
     expect(JSON.parse(outputs[0]!)).toEqual({ ok: false, error: 'Unknown tool launch_rocket.', error_code: 'unknown_tool', fix: TOOL_ERRORS.unknown_tool.fix, retryable: false, code: 'invalid_args', reason: 'unknown_tool' });
   });
 
-  it('caps an oversized tool result and says how much was cut', () => {
-    const big = 'x'.repeat(TOOL_OUTPUT_LIMIT + 500);
-    const capped = capToolOutput(big);
-    expect(capped.startsWith('x'.repeat(TOOL_OUTPUT_LIMIT))).toBe(true);
-    expect(capped).toContain('[cut: 500 more characters not shown; narrow the request]');
-    expect(capToolOutput('small')).toBe('small');
+  it('stores an oversized tool result whole and shows its head with the id that pages the rest; nothing is cut', () => {
+    const store = inMemoryToolOutputStore();
+    const big = `${'x'.repeat(TOOL_OUTPUT_LIMIT + 500)}-tail`;
+    const capped = capToolOutput(big, store);
+    expect(capped).toContain('[full output stored as to-1');
+    expect(capped).not.toContain('[cut:');
+    expect(store.stat('to-1')).toMatchObject({ stored_chars: big.length, truncated: false });
+    expect(capToolOutput('small', store)).toBe('small');
   });
 });
 

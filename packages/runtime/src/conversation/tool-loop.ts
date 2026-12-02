@@ -9,7 +9,8 @@ import { CONNECT_BUTTON_SENT, CONNECT_BUTTON_UNSENT } from '../tools/live/connec
 import { ClosedRunError } from '../channels/run-effect-scope';
 import { FINAL_ANSWER_RESERVE_MS, MODEL_CALL_TIMEOUT_MS, PROMPT_CACHE_TTL_MS, turnDeadlineFor, withCallDeadline } from '../llm/time-budget';
 import type { RunEffectScope } from '../channels/run-effect-scope';
-import type { StoredPut, ToolOutputStore } from './tool-output-store';
+import { inMemoryToolOutputStore, type StoredPut, type ToolOutputStore } from './tool-output-store';
+import { readToolOutputHandler } from '../tools/read-tool-output';
 import { numericHealthInJsonText } from '../scribe/sanitiser';
 import { chosenEnd, replyOfEnd, unchosenEnd, type RunEnd } from './run-end';
 import { META_TOOLS, toolOfCall, type RoutedCall, type ToolLoader } from '../tools/loader';
@@ -20,15 +21,16 @@ export const TOOL_OUTPUT_LIMIT = 16_000;
 
 export const TOOL_OUTPUT_HEAD = 4_000;
 
-export const capToolOutput = (output: string, offload?: ToolOutputStore, callId?: string): string => {
+// head: how much of a stored result the turn itself shows. A task worker's turns outlive its store (its checkpoint carries
+// them into the next attempt), so its loop shows the first TOOL_OUTPUT_LIMIT characters.
+export const capToolOutput = (output: string, offload: ToolOutputStore, callId?: string, head = TOOL_OUTPUT_HEAD): string => {
   if (output.length <= TOOL_OUTPUT_LIMIT) return output;
-  if (offload === undefined) return `${output.slice(0, TOOL_OUTPUT_LIMIT)}\n[cut: ${output.length - TOOL_OUTPUT_LIMIT} more characters not shown; narrow the request]`;
   // The call id is the provenance the store records (owner re-review on #212): receipts later
   // honor a marker only when the stored record belongs to the call whose text carries it.
   const stored = offload.put(output, callId === undefined ? undefined : { call_id: callId });
   return stored.truncated
-    ? `${output.slice(0, TOOL_OUTPUT_HEAD)}\n[partial output stored as ${stored.id}: first ${stored.stored_chars} of ${stored.original_chars} characters kept (store bound); the tail is NOT retrievable - re-run the tool with narrower arguments if you need it. call read_tool_output with this id, offset and length to read the stored part]`
-    : `${output.slice(0, TOOL_OUTPUT_HEAD)}\n[full output stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
+    ? `${output.slice(0, head)}\n[partial output stored as ${stored.id}: first ${stored.stored_chars} of ${stored.original_chars} characters kept (store bound); the tail is NOT retrievable - re-run the tool with narrower arguments if you need it. call read_tool_output with this id, offset and length to read the stored part]`
+    : `${output.slice(0, head)}\n[full output stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
 };
 
 // model: the model that answered, when one did; its provider's cache lifetime decides when old results may be cleared.
@@ -103,7 +105,7 @@ export const clearedToolResult = (name: string, result: ClearedResult): string =
   const head = clearedHead(name, result.ok);
   const receipt = result.receipt ? ` Its link: ${result.receipt}.` : '';
   const back = result.stored
-    ? ` Its full output is stored as ${result.stored.id}${result.stored.truncated ? ` (first ${result.stored.stored_chars} of ${result.stored.original_chars} characters)` : ''}; call read_tool_output with this id to read it again.`
+    ? ` Its full output is stored as ${result.stored.id}${result.stored.truncated ? ` (first ${result.stored.stored_chars} of ${result.stored.original_chars} characters)` : ''}; call read_tool_output with this id to read it again.${result.repeatable ? '' : ' Do not repeat the call.'}`
     : result.repeatable ? ' Run it again if you still need it.' : ' Do not repeat the call; answer from what you know of it.';
   return `${head}${receipt}${back}]`;
 };
@@ -191,7 +193,7 @@ export async function runToolLoop(input: Readonly<{
   noteForModel?: (note: string) => void;
   fencedReply?: string;
   // Offer the same tool list every round: the list leads the provider's cache prefix, so a change mid-turn re-bills the
-  // rest of the turn. propose_action refuses an untainted call and dispatch refuses withheld browsing instead.
+  // rest of the turn. Dispatch refuses withheld browsing instead of the menu dropping it.
   stableMenu?: boolean;
   // Builds the round's offered list from this loop's tools: the harness tool loader offers the core and its meta tools, and
   // routes a use_tool call to the call it names before anything below reads the call. Not for a task worker's remote loop.
@@ -206,9 +208,24 @@ export async function runToolLoop(input: Readonly<{
   // Told how many calls a closing round made that were not run, with the menu kept.
   onCloseCalls?: (calls: number) => void;
 }>): Promise<string> {
+  // A loop with no store of its own (a delegated child, a task worker, a memory-files flush) keeps one for the run, so a long
+  // result is paged through read_tool_output, never cut. Its reader joins the menu once the store holds something.
+  // Its ids are this run's own: a resumed worker's turns name an earlier attempt's ids, which must read as not found here.
+  const ownStore = input.offload === undefined ? inMemoryToolOutputStore({ idPrefix: `run-${crypto.randomUUID().slice(0, 8)}-` }) : undefined;
+  const reader = ownStore && !input.handlers.some((handler) => handler.name === 'read_tool_output') ? readToolOutputHandler(ownStore) : undefined;
+  if (ownStore) {
+    const offering: ToolOutputStore = { ...ownStore, put: (output, provenance) => { const stored = ownStore.put(output, provenance); offerReader(); return stored; } };
+    input = { ...input, offload: offering, ...(reader ? { handlers: [...input.handlers, reader] as typeof input.handlers } : {}) };
+  }
+  const offload = input.offload!;
   const loader = input.loader && !input.remote ? input.loader(toolDefinitions(input.handlers)) : undefined;
-  const tools = input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers);
+  const tools = (input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers)).filter((tool) => !reader || tool.name !== reader.name);
   const offeredNames = new Set(tools.map((tool) => tool.name));
+  function offerReader(): void {
+    if (!reader || offeredNames.has(reader.name)) return;
+    tools.push(...toolDefinitions([reader] as typeof input.handlers));
+    offeredNames.add(reader.name);
+  }
   const turns: LLMToolTurn[] = [...(input.resume?.turns ?? [])];
   // The turn's whole answer, once a call made it so; the round it came in still runs to its end.
   let closing: string | null = null;
@@ -331,10 +348,10 @@ export async function runToolLoop(input: Readonly<{
     const roundsAvailable = round < input.maxSteps && (input.budget === undefined || input.budget.remaining > 0);
     // A tool round starts only while one full model call is left for the final answer.
     const timeAvailable = timeLeft >= FINAL_ANSWER_RESERVE_MS && !(round > 0 && input.yieldNow?.() === true);
-    // propose_action is the route for a call that needs the owner's card: it is on the menu while the run is flagged, and once a
-    // call came back needing the owner's approval (a deletion the owner did not ask for); the browse tools leave it once browsing is withheld.
+    // propose_action is on every round of every run: the model puts an action on the owner's card whenever it judges the owner
+    // should decide. The browse tools leave the menu once browsing is withheld.
+    const roundTools = input.stableMenu ? tools : tools.filter((tool) => !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const tainted = cardAsked || actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean });
-    const roundTools = input.stableMenu ? tools : tools.filter((tool) => (tool.name !== 'propose_action' || tainted) && !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const offer = roundTools.length > 0 && roundsAvailable && timeAvailable;
     // An initially empty authority ceiling can reject an illegal request once and
     // give the model a final closing step. This consumes a round and performs no I/O.
@@ -395,7 +412,9 @@ export async function runToolLoop(input: Readonly<{
     const run = (index: number) => {
       const { call, answer } = routed[index]!;
       if (outsideFenced && (carriesOut(call) || carriesOut(calls[index]!))) return Promise.resolve(refusal(OUTSIDE_EGRESS_ERROR, 'forbidden', 'outside_egress_fence'));
-      return answer ? Promise.resolve(answer) : input.remote ? input.remote.dispatch(call) : dispatchLoopTool(call, { ...input, toolDeadline: deadline - FINAL_ANSWER_RESERVE_MS, closeTurn });
+      // A worker's own stored results are read here: the brain never held them.
+      const remote = input.remote && !(reader && call.name === reader.name) ? input.remote : undefined;
+      return answer ? Promise.resolve(answer) : remote ? remote.dispatch(call) : dispatchLoopTool(call, { ...input, toolDeadline: deadline - FINAL_ANSWER_RESERVE_MS, closeTurn });
     };
     let batchLead = true;
     for (const [index, made] of calls.entries()) {
@@ -535,7 +554,7 @@ export async function runToolLoop(input: Readonly<{
         unchangedRuns.set(key, { json, times });
         if (times > 1) unchangedNote = `\n[unchanged: this exact call has returned the same result ${times} times this turn]`;
       }
-      const output = capToolOutput(json, input.offload, call.call_id) + replayNote + unchangedNote + browsingNote + budgetNote;
+      const output = capToolOutput(json, offload, call.call_id, input.remote ? TOOL_OUTPUT_LIMIT : TOOL_OUTPUT_HEAD) + replayNote + unchangedNote + browsingNote + budgetNote;
       turns.push({ call: made, output, ...(result.source_taint === 'external' ? { source_taint: 'external' as const } : {}), ...(firstCall && response.output_items?.length ? { prior_items: [...response.output_items] } : {}) });
       results.push({ lead: '', full: json, ok: result.ok, receipt, key, repeatable: !mutation && !BROWSE_TOOLS.has(call.name) });
       firstCall = false;
