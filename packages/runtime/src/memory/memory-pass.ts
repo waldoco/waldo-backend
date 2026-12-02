@@ -10,7 +10,7 @@ import { applyClaimOps, CLAIM_OPS_SCHEMA, NIGHTLY_MEMORY_INSTRUCTION, nightlyInp
 // a topic a forget still holds, so no transcript is stored with the job and a forget between the two still holds. The owner's
 // side of the conversation, which grounds an entry as theirs, is rebuilt at the apply from those rows, never taken from what
 // the worker returns. Every entry an operation names passes the proposal fence first (claims.proposalRefusal), so the owner's
-// entries and stronger newer ones are left alone. The mark moves past the turns only once they are applied; a turn withheld
+// entries and stronger newer ones are left alone. The mark moves past the turns only once they are applied; a turn withheld (fence: forget)
 // for a forget waits for the next pass.
 export const MEMORY_PASS_PROPOSAL = 'propose_claim_ops';
 const DEADLINE_MS = 30 * 60_000;
@@ -119,7 +119,7 @@ export const memoryPassApplier = (deps: MemoryPassApplierDeps): MachineHandler =
         detail = applyClaimOps(deps.claims, deps.health() ? raw : withoutHealthClaims(raw), new Date(deps.now()).toISOString(), 'owner, the night\'s pass',
           undefined, consolidationSides(day), false, undefined, true, deps.validity);
       }
-      // The mark moves past the turns this job named, up to the first one withheld for a forget, which a later pass reads again.
+      // The mark moves past the turns this job named, up to the first one withheld for a forget, which a later pass reads again. (fence: forget)
       const firstHeld = rows.findIndex(episode => held(episode.text));
       const last = (firstHeld < 0 ? rows : rows.slice(0, firstHeld)).at(-1)?.at;
       if (last !== undefined && last > mark) deps.kv.put(NIGHTLY_THROUGH_KEY, last);

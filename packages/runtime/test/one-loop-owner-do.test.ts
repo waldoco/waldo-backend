@@ -5,6 +5,7 @@ import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
 import { claimStore } from '../src/memory/claims';
 import { loopBook } from '../src/channels/loops';
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { BEAT_NOTE, BEAT_PREFIX, loopJobs } from '../src/tasks/loop-jobs';
@@ -132,6 +133,17 @@ describe('the one loop through the owner object', () => {
     expect(ahead).toContain(`Open loops: 1 due by 2031-03-19, the first ${DAY} 15:00`);
     expect(ahead).not.toContain('Priya');
     expect(run).toContain('Open loops Waldo is on');
+  });
+  it('a run Waldo starts sees a mail follow-up, quoted as data, and with health on, the health history reads', async () => {
+    await drive('one-loop-mail-loop-health', false, false, false, state => {
+      setHealthModelUse(state.storage.kv, true);
+      const loops = loopBook(state.storage.sql, { newId: () => 'mail-1', now: Date.now });
+      state.storage.sql.exec('INSERT INTO observed_mail (source_ref, thread_id, observed_at, message_id, update_id) VALUES (?, ?, ?, ?, ?)', 'gmail:thread-1', 'thread-1', NOW, 'm-1', 1);
+      loops.open({ title: 'Confirm the venue with Priya', due: `${DAY}T16:00`, source_ref: 'gmail:thread-1' });
+    });
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    expect(run).toContain('mail follow-up, completion unknown: \\"Confirm the venue with Priya\\"');
+    expect(run).toContain(': query_health');
   });
   it('with a Google account connected, the run is told contacts exist and the tool that reads them', async () => {
     await drive('one-loop-inventory-google', false, true);

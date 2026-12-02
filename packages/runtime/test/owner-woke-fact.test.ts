@@ -29,6 +29,8 @@ describe('owner woke', () => {
       expect(armed[0]).toMatch(/^facts:/);
       const [fact] = loopInboxPort(inbox).since(null, 10).facts;
       expect(fact).toMatchObject({ kind: 'device', summary: 'The owner woke: the night ended, from their sleep readings' });
+      // When the night ended is one read away: the nightly sleep read gives each night's start and end.
+      expect(fact!.read_with).toBe('get_health with signals ["sleep"] and aggregation "nightly" (each night\'s from and to)');
       expect(fact!.summary).not.toMatch(/\d/);
       // A second signal the same local morning (a wearable after the phone) is the same fact: no second wake.
       now += 30 * 60_000;

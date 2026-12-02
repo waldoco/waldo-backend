@@ -351,6 +351,10 @@ describe('the phone reports its focus', () => {
     for (const state of ['sleeping', 'focused', 'off'] as const)
       expect(appDeviceFocusRequestV1Schema.safeParse({ state, at: '2026-11-28T23:10:00+05:30' }).success).toBe(true);
     expect(appDeviceFocusRequestV1Schema.safeParse({ state: 'off', at: '2026-11-28T17:40:00Z' }).success).toBe(true);
+    // The app sends the moment as epoch milliseconds; epoch seconds stay refused.
+    expect(appDeviceFocusRequestV1Schema.safeParse({ state: 'focused', at: 1_800_000_000_000 }).success).toBe(true);
+    for (const at of [1_800_000_000_000.5, -1, 99_999_999_999, 10_000_000_000_000])
+      expect(appDeviceFocusRequestV1Schema.safeParse({ state: 'focused', at }).success, String(at)).toBe(false);
     for (const invalid of [{}, { state: 'sleeping' }, { at: '2026-11-28T23:10:00Z' }, { state: 'asleep', at: '2026-11-28T23:10:00Z' },
       { state: 'sleeping', at: 'tonight' }, { state: 'sleeping', at: '2026-11-28T23:10:00' }, { state: 'sleeping', at: 1764351000 },
       { state: 'sleeping', at: '2026-11-28T23:10:00Z', hours: 7 }, { state: 'sleeping', at: `2026-11-28T23:10:00Z${' '.repeat(40)}` }])

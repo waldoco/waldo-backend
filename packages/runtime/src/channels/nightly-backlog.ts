@@ -2,9 +2,9 @@ import { consolidationDay, NIGHTLY_CHUNK_ATTEMPTS, NIGHTLY_CHUNK_CHARS, NIGHTLY_
 import type { TurnLogEntry } from './owner-turn-types';
 import { localIso } from './reminders';
 
-// Turns a pass withheld while a forget was finishing, retried once they no longer carry a held topic (the purge redacted them,
+// Turns a pass withheld while a forget was finishing, retried once they no longer carry a held topic (the purge redacted them, (fence: forget)
 // or the forget finished). Each names its index row and is checked against it, because a deleted row's id can be reused.
-const WITHHELD_KEY = 'nightly_withheld_v1';
+const WITHHELD_KEY = 'nightly_withheld_v1'; // fence: forget
 // The chunk that keeps failing, per lane: where it starts, how much it reads now, and since when it has failed.
 const FAILURES_KEY = 'nightly_failures_v1';
 // Consolidation calls made on the owner's local date, every attempt counted.
@@ -13,10 +13,10 @@ const CALLS_KEY = 'nightly_calls_v1';
 type Withheld = Readonly<{ row: number; at: number; entry: string }>;
 type Failure = Readonly<{ key: string; budget: number; attempts: number; failed: number; first: number }>;
 type Lane = Readonly<{
-  name: 'backlog' | 'withheld';
+  name: 'backlog' | 'withheld'; // fence: forget
   read(budget: number): readonly Episode[];
   key(rows: readonly Episode[]): string;
-  // The rows cannot be split further: one time group of the backlog, or a single withheld turn.
+  // The rows cannot be split further: one time group of the backlog, or a single withheld turn. (fence: forget)
   single(rows: readonly Episode[]): boolean;
   settle(rows: readonly Episode[]): void;
 }>;
@@ -39,17 +39,17 @@ const capped = (log: BacklogDeps['log'], trace: string) => {
 };
 
 // One pass over what is not yet consolidated, oldest first, at most NIGHTLY_CHUNKS calls: first the backlog behind the mark,
-// then withheld turns that no longer carry a held topic. A chunk that fails is halved for the next attempt, until it is one
-// time group (one turn alone, for the withheld list); that group is skipped, with a Patrol line, only after it has failed
+// then withheld turns that no longer carry a held topic. A chunk that fails is halved for the next attempt, until it is one (fence: forget)
+// time group (one turn alone, for the withheld list); that group is skipped, with a Patrol line, only after it has failed (fence: forget)
 // NIGHTLY_CHUNK_ATTEMPTS times over more than NIGHTLY_QUARANTINE_AFTER_MS, so an outage never drops a turn. A pass stops at its
 // first failure: the provider breaker is shared with the owner's turns, and the scheduler's retries and the next night carry
-// the halving on. A success reads whole chunks again. A failed withheld retry never holds the mark back.
+// the halving on. A success reads whole chunks again. A failed withheld retry never holds the mark back. (fence: forget)
 // 'more' asks for a catch-up soon; 'capped' means the local day's calls are spent and the next night resumes.
 export const consolidateBacklog = async (deps: BacklogDeps, trace: string, at: number): Promise<'done' | 'more' | 'failed' | 'capped'> => {
   const { kv, episodes, log } = deps;
   const dayMs = 24 * 60 * 60_000;
   let through = kv.get<number>(NIGHTLY_THROUGH_KEY) ?? at - dayMs;
-  const withheld = () => kv.get<Withheld[]>(WITHHELD_KEY) ?? [];
+  const withheld = () => kv.get<Withheld[]>(WITHHELD_KEY) ?? []; // fence: forget
   const backlog: Lane = {
     name: 'backlog',
     read: budget => episodes.after(through, budget),
@@ -58,23 +58,23 @@ export const consolidateBacklog = async (deps: BacklogDeps, trace: string, at: n
     settle: rows => { through = rows.at(-1)!.at; kv.put(NIGHTLY_THROUGH_KEY, through); },
   };
   const retries: Lane = {
-    name: 'withheld',
+    name: 'withheld', // fence: forget
     read: budget => {
       const held = deps.held(), kept: Withheld[] = [], ready: Episode[] = [];
       let total = 0;
-      for (const entry of withheld()) {
+      for (const entry of withheld()) { // fence: forget
         const row = episodes.get(String(entry.row));
         if (!row || row.at !== entry.at || row.entry_id !== entry.entry) continue;
         kept.push(entry);
         if (held(row.text) || (ready.length > 0 && total + row.text.length > budget)) continue;
         ready.push({ ...row, row: entry.row }); total += row.text.length;
       }
-      if (kept.length !== withheld().length) kv.put(WITHHELD_KEY, kept);
+      if (kept.length !== withheld().length) kv.put(WITHHELD_KEY, kept); // fence: forget
       return ready;
     },
     key: rows => String(rows[0]!.row),
     single: rows => rows.length === 1,
-    settle: rows => kv.put(WITHHELD_KEY, withheld().filter(entry => !rows.some(row => row.row === entry.row))),
+    settle: rows => kv.put(WITHHELD_KEY, withheld().filter(entry => !rows.some(row => row.row === entry.row))), // fence: forget
   };
   const today = () => localIso(deps.now(), deps.timezone).slice(0, 10);
   const spend = (): boolean => {
@@ -99,16 +99,16 @@ export const consolidateBacklog = async (deps: BacklogDeps, trace: string, at: n
     }
     const held = deps.held();
     const turns = consolidationDay(rows), day = turns.filter(episode => !held(episode.text)), kept = turns.length - day.length;
-    const withheldNote = kept ? `, ${kept} withheld while a forget finishes` : '';
-    // Moves past the rows; the turns this pass withheld wait on the retry list.
+    const withheldNote = kept ? `, ${kept} withheld while a forget finishes` : ''; // fence: forget
+    // Moves past the rows; the turns this pass withheld wait on the retry list. (fence: forget)
     const settle = () => {
       lane.settle(rows);
       const waiting = turns.filter(row => held(row.text) && row.row !== undefined).map(row => ({ row: row.row!, at: row.at, entry: row.entry_id }));
-      if (waiting.length) kv.put(WITHHELD_KEY, [...withheld(), ...waiting]);
+      if (waiting.length) kv.put(WITHHELD_KEY, [...withheld(), ...waiting]); // fence: forget
       record(undefined);
     };
     if (day.length === 0) {
-      if (kept) log({ trace, hop: 'nightly_memory', ms: 0, ok: true, detail: `0 turns${withheldNote}` });
+      if (kept) log({ trace, hop: 'nightly_memory', ms: 0, ok: true, detail: `0 turns${withheldNote}` }); // fence: forget
       settle();
       return 'consolidated';
     }
@@ -116,7 +116,7 @@ export const consolidateBacklog = async (deps: BacklogDeps, trace: string, at: n
     const started = deps.now();
     try {
       const { done, detail } = await deps.consolidate(day);
-      log({ trace, hop: 'nightly_memory', ms: deps.now() - started, ok: done, detail: `${day.length} turns${withheldNote}; ${detail}` });
+      log({ trace, hop: 'nightly_memory', ms: deps.now() - started, ok: done, detail: `${day.length} turns${withheldNote}; ${detail}` }); // fence: forget
       if (done) { settle(); return 'consolidated'; }
     } catch (error) {
       log({ trace, hop: 'nightly_memory', ms: deps.now() - started, ok: false, error: String(error), code: 'provider_error' });

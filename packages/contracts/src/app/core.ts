@@ -264,7 +264,8 @@ export const appDeviceTimezoneResultV1Schema = z.strictObject({ timezone: z.stri
 // 404; the app may stop sending for the session and try again on its next open, and Waldo keeps reading the owner's day.
 export const APP_DEVICE_FOCUS_PATH = '/app/v1/device/focus' as const;
 export const appDeviceFocusStateV1Schema = z.enum(['sleeping', 'focused', 'off']);
-export const appDeviceFocusRequestV1Schema = z.strictObject({ state: appDeviceFocusStateV1Schema, at: z.iso.datetime({ offset: true }) });
+// at: the moment the phone saw the state, as a time with its offset or as epoch milliseconds (what the app sends).
+export const appDeviceFocusRequestV1Schema = z.strictObject({ state: appDeviceFocusStateV1Schema, at: z.union([z.iso.datetime({ offset: true }), z.int().min(100_000_000_000).max(9_999_999_999_999)]) });
 export const appDeviceFocusResultV1Schema = z.strictObject({ state: appDeviceFocusStateV1Schema, changed: z.boolean() });
 export const appCoreRoutesV1 = [
   { method: 'GET', path: '/app/v1/auth/options', response: appAuthOptionsV1Schema, authenticated: false, success_status: 200 },

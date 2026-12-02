@@ -46,6 +46,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     19: 'The night\'s heart-rate variability from Waldo\'s own watch app, in the Health Connect batch.',
     20: null,
     21: 'The watch app\'s all-day heart rate, steps, blood oxygen and resting heart rate, in the same batch.',
+    22: 'More kinds from the phone\'s health store: hourly totals and means, single readings, blood pressure, alerts, ECG result, State of Mind and a coarse workout route.',
   },
   approvals: {
     2: 'A calendar change shows its guests, place, calendar, account and time zone.',
@@ -60,6 +61,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
   },
   device: {
     1: 'The phone\'s locale beside its time zone, charging and unplugged, app opens, and the next alarm and bedtime the owner set.',
+    2: 'The owner unlocking the phone, with how long it sat locked when the phone knows: POST /app/v1/device/unlock.',
   },
   chat: {
     2: 'A running message carries its draft so far.',

@@ -200,7 +200,7 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // '1': every owner upload is kept in the workspace, and extract_archive is offered.
   WALDO_FILE_TOOLS?: string;
   // 'on' cuts only the forgotten words and items from the model's view while a forget finishes; anything else keeps the
-  // earlier rule, which withholds a whole read that mentions the topic.
+  // earlier rule, which withholds a whole read that mentions the topic. (fence: forget)
   WALDO_FORGET_BARRIER?: string;
   SMALLEST_AI_API_KEY?: string;
   BRAVE_SEARCH_API_KEY?: string;

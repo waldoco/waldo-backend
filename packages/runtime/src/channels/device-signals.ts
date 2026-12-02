@@ -1,7 +1,7 @@
 import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
 import {
-  APP_DEVICE_APP_OPEN_COALESCE_MS_V1, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_POWER_PATH, APP_DEVICE_SLEEP_PLAN_PATH, deviceAppOpenV1Schema,
-  deviceLocaleV1Schema, devicePowerV1Schema, deviceSleepPlanV1Schema, type DeviceSignalReceiptV1,
+  APP_DEVICE_APP_OPEN_COALESCE_MS_V1, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_POWER_PATH, APP_DEVICE_SLEEP_PLAN_PATH, APP_DEVICE_UNLOCK_COALESCE_MS_V1,
+  APP_DEVICE_UNLOCK_PATH, deviceAppOpenV1Schema, deviceLocaleV1Schema, devicePowerV1Schema, deviceSleepPlanV1Schema, deviceUnlockV1Schema, type DeviceSignalReceiptV1,
 } from '../../../contracts/src/app/device-signals';
 import { md5Hex } from './md5';
 
@@ -12,12 +12,13 @@ const LOCALE_KEY = 'device_locale_v1';
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
 type Inbox = Readonly<{ append(fact: InboxFactInput): unknown }>;
 type Bedtime = Readonly<{ start: string; end: string }>;
-export const DEVICE_SIGNAL_PATHS: ReadonlySet<string> = new Set([APP_DEVICE_POWER_PATH, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_SLEEP_PLAN_PATH]);
+export const DEVICE_SIGNAL_PATHS: ReadonlySet<string> = new Set([APP_DEVICE_POWER_PATH, APP_DEVICE_APP_OPEN_PATH, APP_DEVICE_SLEEP_PLAN_PATH, APP_DEVICE_UNLOCK_PATH]);
 export type SleepPlan = Readonly<{ device_id: string; next_alarm_at: string | null; bedtime: Bedtime | null; observed_at: number }>;
 type Answer = DeviceSignalReceiptV1 | Readonly<{ error: 'idempotency_conflict' | 'health_consent_required' }>;
 export type DeviceSignals = Readonly<{
   power(body: unknown, digest: string): Answer | null;
   appOpen(body: unknown, digest: string): Answer | null;
+  unlock(body: unknown, digest: string): Answer | null;
   sleepPlan(body: unknown, digest: string): Answer | null;
   // The phones' sleep plans, while the owner lets Waldo read their health; none otherwise.
   sleepPlans(): readonly SleepPlan[];
@@ -28,6 +29,7 @@ export type DeviceSignals = Readonly<{
 export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => number; inbox?: Inbox; healthReadable: () => boolean }>): DeviceSignals => {
   sql.exec('CREATE TABLE IF NOT EXISTS device_signal_requests (request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL, at INTEGER NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS device_app_opens (device_id TEXT PRIMARY KEY, observed_at INTEGER NOT NULL)');
+  sql.exec('CREATE TABLE IF NOT EXISTS device_unlocks (device_id TEXT PRIMARY KEY, observed_at INTEGER NOT NULL)');
   sql.exec(`CREATE TABLE IF NOT EXISTS device_sleep_plans (device_id TEXT PRIMARY KEY, next_alarm_at TEXT, bedtime_start TEXT, bedtime_end TEXT,
     observed_at INTEGER NOT NULL)`);
   // A replay answers what the first call answered; the same id with another body is refused. Receipts are kept a day.
@@ -40,6 +42,13 @@ export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => numbe
     return answer;
   };
   const receipt = (request_id: string, status: DeviceSignalReceiptV1['status']): DeviceSignalReceiptV1 => ({ request_id, replayed: false, status });
+  // One phone's signals of a kind within the window are one fact: true when this one falls inside it; otherwise it is the new mark.
+  const coalesced = (table: 'device_app_opens' | 'device_unlocks', device: string, at: number, windowMs: number): boolean => {
+    const last = sql.exec<{ observed_at: number }>(`SELECT observed_at FROM ${table} WHERE device_id = ?`, device).toArray()[0]?.observed_at;
+    if (last !== undefined && Math.abs(at - last) < windowMs) return true;
+    sql.exec(`INSERT INTO ${table} (device_id, observed_at) VALUES (?, ?) ON CONFLICT (device_id) DO UPDATE SET observed_at = excluded.observed_at`, device, at);
+    return false;
+  };
   const fact = (device: string, event: string, at: number, body: InboxFactInput['body']) => deps.inbox?.append({ dedupe_key: inboxDedupeKey.app(device, event), occurred_at: at, body });
   return {
     power(raw, digest) {
@@ -55,14 +64,16 @@ export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => numbe
       const body = deviceAppOpenV1Schema.safeParse(raw);
       if (!body.success) return null;
       const { request_id, device_id, screen, observed_at } = body.data;
-      const at = Date.parse(observed_at);
-      return once(request_id, digest, () => {
-        const last = sql.exec<{ observed_at: number }>('SELECT observed_at FROM device_app_opens WHERE device_id = ?', device_id).toArray()[0]?.observed_at;
-        if (last !== undefined && Math.abs(at - last) < APP_DEVICE_APP_OPEN_COALESCE_MS_V1) return receipt(request_id, 'coalesced');
-        sql.exec('INSERT INTO device_app_opens (device_id, observed_at) VALUES (?, ?) ON CONFLICT (device_id) DO UPDATE SET observed_at = excluded.observed_at', device_id, at);
-        fact(device_id, `open:${request_id}`, at, { kind: 'app_open', device_id, ...(screen ? { screen } : {}) });
-        return receipt(request_id, 'accepted');
-      });
+      return once(request_id, digest, () => coalesced('device_app_opens', device_id, Date.parse(observed_at), APP_DEVICE_APP_OPEN_COALESCE_MS_V1) ? receipt(request_id, 'coalesced')
+        : (fact(device_id, `open:${request_id}`, Date.parse(observed_at), { kind: 'app_open', device_id, ...(screen ? { screen } : {}) }), receipt(request_id, 'accepted')));
+    },
+    unlock(raw, digest) {
+      const body = deviceUnlockV1Schema.safeParse(raw);
+      if (!body.success) return null;
+      const { request_id, device_id, locked_minutes, observed_at } = body.data;
+      return once(request_id, digest, () => coalesced('device_unlocks', device_id, Date.parse(observed_at), APP_DEVICE_UNLOCK_COALESCE_MS_V1) ? receipt(request_id, 'coalesced')
+        : (fact(device_id, `unlock:${request_id}`, Date.parse(observed_at), { kind: 'device', device_id, event: 'unlocked',
+          ...(locked_minutes === undefined ? {} : { detail: `after ${locked_minutes} minutes locked` }) }), receipt(request_id, 'accepted')));
     },
     sleepPlan(raw, digest) {
       const body = deviceSleepPlanV1Schema.safeParse(raw);
@@ -95,7 +106,7 @@ const answer = (body: object, status = 200) => Response.json(body, { status, hea
 // The app's device-signal calls, forwarded to the owner object at their own paths. The caller has checked the session.
 export const deviceSignalsRequest = async (request: Request, signals: DeviceSignals, transaction: <T>(work: () => T) => T): Promise<Response> => {
   const path = new URL(request.url).pathname;
-  const handle = path === APP_DEVICE_POWER_PATH ? signals.power : path === APP_DEVICE_APP_OPEN_PATH ? signals.appOpen : path === APP_DEVICE_SLEEP_PLAN_PATH ? signals.sleepPlan : null;
+  const handle = path === APP_DEVICE_POWER_PATH ? signals.power : path === APP_DEVICE_APP_OPEN_PATH ? signals.appOpen : path === APP_DEVICE_UNLOCK_PATH ? signals.unlock : path === APP_DEVICE_SLEEP_PLAN_PATH ? signals.sleepPlan : null;
   if (!handle) return answer({ error: 'invalid_request' }, 404);
   if (request.method !== 'POST') return answer({ error: 'invalid_request' }, 405);
   const text = await request.text();

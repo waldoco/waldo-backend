@@ -87,8 +87,9 @@ const healthChanged = z.object({
 const device = z.object({
   kind: z.literal('device'),
   device_id: id,
+  // unlocked: the owner unlocked the phone (detail: how long it sat locked, when known).
   // owner_woke: the owner's night ended (from their sleep readings); no time, duration or reading rides in it.
-  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed', 'owner_woke', 'sleep_plan_changed']),
+  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed', 'owner_woke', 'sleep_plan_changed', 'unlocked']),
   detail: text(200).optional(),
 }).strict();
 

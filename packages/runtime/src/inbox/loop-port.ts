@@ -5,6 +5,8 @@ import type { InboxPort, UnreadableFact } from './store';
 // Adapter from the inbox store to the port lane B's loop consumes (tasks/loop-ports.ts on B's branch): since(cursor, limit)
 // returning facts in arrival order with a string cursor, each fact with a summary in words. Summaries are pointers, never a
 // health reading; external marks content from outside the owner (mail, inbound email).
+// When the night ended stays in the health plane (ADR-0081): the fact points at the read that shows it.
+const WOKE_READ = 'get_health with signals ["sleep"] and aggregation "nightly" (each night\'s from and to)';
 export type LoopInboxFact = Readonly<{ id: string; at: number; kind: 'mail' | 'calendar' | 'health' | 'owner_message' | 'device' | 'other'; source: string; summary: string; read_with?: string; external?: boolean; trace_id?: string }>;
 
 // The read that opens a fact's source, as the tool and its arguments: the whole thread of a mail, the window around an event.
@@ -42,7 +44,7 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
     case 'health_changed': return { id, at, kind: 'health', source: 'health', summary: `Health scores changed for ${body.day}${body.reasons.length ? `: ${body.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ')}` : ''}`, read_with: 'get_health' };
     case 'device': return body.event === 'owner_woke'
-      ? { id, at, kind: 'device', source: 'health', summary: `The owner woke${body.detail ? `: ${body.detail}` : ''}` }
+      ? { id, at, kind: 'device', source: 'health', summary: `The owner woke${body.detail ? `: ${body.detail}` : ''}`, read_with: WOKE_READ }
       : { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
     case 'app_open': return { id, at, kind: 'device', source: 'app', summary: `Owner opened the app${body.screen ? ` on ${body.screen}` : ''}` };
     case 'location': return { id, at, kind: 'device', source: 'location', summary: `Location: ${body.change.replaceAll('_', ' ')} ${body.place}` };

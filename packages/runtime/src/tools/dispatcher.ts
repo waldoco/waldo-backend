@@ -977,7 +977,7 @@ function failParse(error: string, repaired: boolean): ParseToolCallsResult & { o
 
 
 type OffloadedResult =
-  | { ok: true; data: { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean; head?: string; inline?: unknown; read_with: 'read_tool_output'; withheld?: { count: number; note: string } } }
+  | { ok: true; data: { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean; head?: string; inline?: unknown; read_with: 'read_tool_output'; withheld?: { count: number; note: string } } } // fence: credentials
   | { ok: false; result: DispatchToolResult };
 
 // Raw external output is never stored: the offload guard runs the full sanitise pipeline minus
@@ -1041,13 +1041,13 @@ const offloadResult = (
   const stored = store.put(text, { call_id: callId, tool });
   // The view is built from the whole result, so it keeps every item's flags; read_tool_output pages the stored text to its end.
   const inline = view === undefined ? undefined : guardedView(view, ctx);
-  const withheld = guarded.redactions.find((redaction) => redaction.kind === 'deep_encoding')?.count;
+  const withheld = guarded.redactions.find((redaction) => redaction.kind === 'deep_encoding')?.count; // fence: credentials
   return {
     ok: true,
     // total_chars is the full guarded length; stored_chars + truncated say what is retrievable, which is all of it
     data: {
       stored_output: stored.id, total_chars: stored.original_chars, stored_chars: stored.stored_chars, truncated: stored.truncated, ...(inline === undefined ? { head: headOf(text) } : { inline }), read_with: 'read_tool_output',
-      ...(withheld === undefined ? {} : { withheld: { count: withheld, note: `${withheld === 1 ? 'One value was' : `${withheld} values were`} withheld in place as ${DEEP_ENCODING_MARKER}, because the content was encoded too deeply to check. Nothing else in the result was withheld for this.` } }),
+      ...(withheld === undefined ? {} : { withheld: { count: withheld, note: `${withheld === 1 ? 'One value was' : `${withheld} values were`} withheld in place as ${DEEP_ENCODING_MARKER}, because the content was encoded too deeply to check. Nothing else in the result was withheld for this.` } }), // fence: credentials
     },
   };
 };
