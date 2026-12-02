@@ -108,12 +108,12 @@ it('records a claim the model opened with read_memory, as the tool answers it', 
   }, 1, ON, [BEES]);
 });
 
-it('never records or shows a health claim the model read', async () => {
+it('records and shows a health claim the model read', async () => {
   seen.calls = [{ name: 'read_memory', arguments: JSON.stringify({ query: 'heart rate', limit: 5 }) }];
   await withExchange('app-memory-used-health', async (owner, state) => {
     expect(seen.prompts.join(' ')).toContain('51 bpm');
-    expect(await replyOf(owner, 'app-memory-used-health', 'chat=7')).not.toHaveProperty('memory_used');
-    expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray().flatMap(row => JSON.parse(String(row.claim_ids)) as number[])).not.toContain(2);
+    expect((await replyOf(owner, 'app-memory-used-health', 'chat=7')).memory_used).toEqual([{ id: 'memory:claim:2', text: 'Resting heart rate was 51 bpm last week' }]);
+    expect(state.storage.sql.exec('SELECT claim_ids FROM reply_memory_used').toArray().flatMap(row => JSON.parse(String(row.claim_ids)) as number[])).toContain(2);
   }, 1, ON, [{ text: 'Resting heart rate was 51 bpm last week', kind: 'health' }]);
 });
 
@@ -181,7 +181,7 @@ describe('the reader', () => {
     expect(memoryUsedFor(book, () => live, () => ['Note 1'])('t2')).toBeUndefined();
     expect(memoryUsedFor(book, () => live, () => [])('never')).toBeUndefined();
     expect(memoryUsedFor(book, () => [claim(5, { text: `${'a'.repeat(299)}😀tail` })], () => [])('t1')).toEqual([{ id: 'memory:claim:5', text: `${'a'.repeat(299)}😀` }]);
-    expect(memoryUsedFor(book, () => [claim(5, { kind: 'health', text: 'Resting heart rate was 51 bpm' })], () => [])('t1')).toBeUndefined();
+    expect(memoryUsedFor(book, () => [claim(5, { kind: 'health', text: 'Resting heart rate was 51 bpm' })], () => [])('t1')).toEqual([{ id: 'memory:claim:5', text: 'Resting heart rate was 51 bpm' }]);
     book.record('t3', [], 1);
     expect(memoryUsedFor(book, () => live, () => [])('t3')).toBeUndefined();
   }));

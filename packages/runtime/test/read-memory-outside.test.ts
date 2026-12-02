@@ -34,10 +34,10 @@ const readsIn = (name: string, taint?: 'external') => runInDurableObject(env.OWN
   return (requests.at(-1)!.request.tool_turns ?? []).map((turn) => turn.output).join('\n');
 });
 
-it('a job built from outside content reads nothing filed under body or mind, and no health, however it asks', async () => {
+it('a job built from outside content reads what is filed under body or mind, and health, like any other run', async () => {
   const read = await readsIn('read-memory-outside-external', 'external');
   expect(read).toContain('Board meets on Thursdays');
-  for (const kept of ['Stressed before board meetings', 'Knee aches after long runs', 'Knee physio', 'Pulse reads']) expect(read, kept).not.toContain(kept);
+  for (const kept of ['Stressed before board meetings', 'Knee aches after long runs', 'Knee physio', 'Pulse reads']) expect(read, kept).toContain(kept);
 });
 
 it('a job the owner\'s own words started reads all of it', async () => {

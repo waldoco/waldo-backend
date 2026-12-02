@@ -86,3 +86,57 @@ The lanes are desktop sessions on the owner's Mac. If they can't be resumed from
 - **Harness anatomy:** https://claude.ai/artifact/Y1Xi8jDDvMCvpJZrAWs2tk (loop, scorecard, what code no longer decides).
 - **Before and after:** https://claude.ai/artifact/3BWsCuChVhmbw25YVwFiH7 (what changed, and how the app builds on it). It is private, so the owner shares it.
 - **Memory on this Mac:** `~/.claude/projects/-Users-shivanshfulper-Developer-Pin4sf-waldo-backend/memory/MEMORY.md`, starting at the "Orchestrator handover" line.
+
+## Update, 2 December, about 06:40Z
+
+This section supersedes the lane table above wherever they differ.
+
+**Staging:**
+- Deploy 6 is live: `beta-mvp` `9eac446b0`, Worker `e3c70410`. Rollback is `37ce39c8`.
+- Deploy 7 is rolling out: `beta-mvp` `04a8fdbcb` (#2388), which is integration `2c855d66d`. It carries:
+  - #2378: the number bans are gone; a condition the owner names is kept as theirs.
+  - #2380: documents and calendar titles carry health.
+  - #2382: the code-chosen health trigger is retired.
+  - #2383: approval resume.
+  - #2384 and #2386: speak-settings changes need the owner's words or a card.
+  - #2385: test fixes.
+  - #2387: the `source_ref` gate is removed.
+
+**Lanes:**
+- **B** finished its queue: the flag, its follow-ups, approval resume and the `source_ref` gate. It is now removing the switch that gates `open_loop` on job menus (`owner-turn` `jobTools`, `modelSetWakes`).
+- **C** has the standing goal for every owner in flight (commit `0d96e0b34`). The goal is seeded into Waldo's notes on any loop run where it's missing, and is written as principles, not cases:
+  - notice what needs the person;
+  - decide what to read and how far back;
+  - set your own check-backs;
+  - question "nothing to do";
+  - learn on every run, silent ones included.
+
+  It answers the gap the owner showed with Claude Duet. Judge it on many real traces, never on that one example.
+- **Context** finished its queue.
+- **Tools** handed over. **#2381** is the production loader, and its body also lists `HEALTH_ACTIONS` retirement (that switch hides the health-protocols skill) and the scribe-redos timing test.
+- **A** handed over **#2377**: runs that read outside content see health claims, and the `claims.ts` number bans.
+
+**Still waiting on the owner:**
+- the production go;
+- whether memory may keep other people's health that the owner shares;
+- consent copy for #2319 and the 90-day wording;
+- EAS/APNs and the WhatsApp payment method;
+- closing superseded drafts #2194 and #2116.
+
+**Updated explainers:**
+- [harness anatomy](https://claude.ai/artifact/Y1Xi8jDDvMCvpJZrAWs2tk), version 3
+- [before and after](https://claude.ai/artifact/3BWsCuChVhmbw25YVwFiH7), version 2
+
+## Open restrictions for the next account (2 December)
+
+The [harness reading guide](HARNESS_READING_GUIDE_2026-12-02.md) (#2392) audits where code still decides for the model. The owner chose to leave these for the next account rather than route them now. None has an owner yet.
+
+1. **Earlier outside results dropped.** `packages/runtime/src/channels/owner-turn.ts` (`EXTERNAL_DATA_MAX_BYTES = 32_768`, `admitsExternal`) drops a carried tool result from outside content when it is over 32 KB or the sanitiser would change it, so the next turn loses what the model already read. Fix: carry it, paged or offloaded, never dropped. Needs a scenario test through the real loop.
+2. **Tool output cut with no offload.** `conversation/tool-loop.ts` `capToolOutput` cuts at 16,000 characters when no offload store is present, and the tail cannot be fetched. Check which runs lack the store; page or offload instead.
+3. **Worker checkpoint cuts.** `tasks/worker-loop.ts` `NOTE_MAX` (4,000) and `TOOL_OUTPUT_MAX` (32,768) cut what a resumed worker sees. Check whether a resume loses content it needs.
+4. **Quest count cap.** `onboarding/goal.ts` caps how many quests exist. Check it against the closed fence list; remove it if it is not a backstop.
+
+5. **`MODEL_SET_WAKES` switch: done.** B retired it in #2395 (`5b0ffaa0a`). Waldo's own follow-ups are on for every run, flagged runs included with no card, under the 48-a-day backstop alone. Ships in deploy 8.
+6. **Production on the one catalogue: merged** (#2381, `4ff16ff9f`), live at the production go. A run may start, cancel and steer tasks with no extra refusal (orchestrator ruling); the 30-an-hour start backstop holds it. **Still open from #2381's body:** retire `HEALTH_ACTIONS` (it hides the health-protocols skill) and fix the scribe-redos timing test. **Still a draft:** outside-content runs and the `claims.ts` number bans (#2377).
+
+The backstops (120 s turn, 14 min alarm, 200 task rounds, 48 self-set timers a day) are on the fence list and stay.

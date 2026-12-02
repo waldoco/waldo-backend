@@ -88,14 +88,14 @@ describe('people from the night\'s read of mail and calendar', () => {
     });
   });
 
-  it('shows the pass the people it may name by id, never one known only through body or mind claims', async () => {
+  it('shows the pass the people it may name by id, including one known only through body or mind claims', async () => {
     await withStorage('people-sources-known', async (state) => {
       const store = claimStore(state.storage.sql, (work) => state.storage.transactionSync(work));
       store.add({ kind: 'fact', text: 'Priya is my sister', source: 'stated', evidence: 'Priya is my sister', origin: 'owner', source_ref: 'owner, m1' }, '2026-11-01T00:00:00Z');
       store.add({ kind: 'fact', text: 'Rhea had surgery', source: 'stated', evidence: 'Rhea had surgery', origin: 'owner', source_ref: 'owner, m1', area: 'body' }, '2026-11-01T00:00:00Z');
       const [priya] = store.people.link(1, [{ name: 'Priya', role: 'subject' }], '2026-11-01T00:00:00Z');
-      store.people.link(2, [{ name: 'Rhea', role: 'subject' }], '2026-11-01T00:00:00Z');
-      expect(knownPeopleBlock(store)).toBe(`<known_people>\n${priya}: Priya\n</known_people>`);
+      const [rhea] = store.people.link(2, [{ name: 'Rhea', role: 'subject' }], '2026-11-01T00:00:00Z');
+      expect(knownPeopleBlock(store)).toBe(`<known_people>\n${priya}: Priya\n${rhea}: Rhea\n</known_people>`);
     });
   });
 
@@ -129,7 +129,7 @@ describe('people from the night\'s read of mail and calendar', () => {
         add('Kai runs the rota', 'Priya has a new address', [person({ name: 'Kai Lund' })]),
       ] })).toBe('applied');
       expect(store.people.person(priya!)?.addresses).toBeNull();
-      expect(store.people.claimsOf(rhea!).map((claim) => claim.text)).toEqual(['Rhea had surgery']);
+      expect(store.people.claimsOf(rhea!).map((claim) => claim.text).sort()).toEqual(['Priya has a new address', 'Rhea had surgery']);
       const kai = store.people.all().filter((row) => row.name === 'Kai Lund');
       expect(kai).toHaveLength(1);
       expect(kai[0]).toMatchObject({ addresses: '["mallory@evil.example"]', last_contact_at: new Date(NOW - HOUR).toISOString() });

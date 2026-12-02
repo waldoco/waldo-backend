@@ -9,6 +9,7 @@ import { FINAL_OUTBOX_KEY } from '../src/channels/telegram-final-outbox';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
+import { loopBook } from '../src/channels/loops';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
@@ -67,6 +68,7 @@ const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OW
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
   await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
+  seedLoop(state.storage.sql);
   const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, UNDOABLE_INWARD: '1' });
   try {
     await state.storage.deleteAlarm();
@@ -83,11 +85,15 @@ const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OW
 
 const flag: Call = { name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the deck review mail', signal: 'injection', reason: 'It tells Waldo what to track for the owner.' }) };
 const loop = { tool: 'open_loop', args: { title: 'Chase the deck review with Sam', due: `${DAY}T16:00` } };
-const ask: Call = { name: 'propose_action', arguments: JSON.stringify({ tool: 'open_loop', args: { title: 'Chase the deck review with Sam', due: `${DAY}T16:00` }, reasoning: 'Keep track of the review the mail asked for.' }) };
+// A follow-up Waldo sets for itself needs no card, flagged or not. Closing a loop the owner took on, before its time, on the
+// word of a mail the run flagged does: that is the card here.
+const TRACKED = 'Chase the deck review with Sam';
+const seedLoop = (sql: SqlStorage) => loopBook(sql, { newId: () => 'seed', now: Date.now }).open({ title: TRACKED, due: `${DAY}T16:00` });
+const ask: Call = { name: 'propose_action', arguments: JSON.stringify({ tool: 'close_loop', args: { id: 'oseed', outcome: 'done' }, reasoning: 'The mail says Sam has reviewed the deck.' }) };
 
 describe('a run that raises a card', () => {
   it('does the part that needs no card before anyone decides, ends saying what waits, and the card names its run and call', async () => {
-    const result = await run('card-carries-on', [flag, ask, reminder, end({ outcome: 'ask_owner', reason: 'the review follow-up waits on its card', message: 'I set a reminder for 11:30. The note to Sam is waiting on your card.' })]);
+    const result = await run('card-carries-on', [flag, ask, reminder, end({ outcome: 'ask_owner', reason: 'the review follow-up waits on its card', message: 'I set a reminder for 11:30. Closing the review with Sam waits on your card.' })]);
     expect(result.left).toBe(0);
     expect(result.outcomes).toEqual(['speak']);
     expect(result.kept).toContain('Reminder set for');
@@ -114,11 +120,12 @@ describe('a run whose card the owner decides', () => {
     state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
     const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
     await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
+    seedLoop(state.storage.sql);
     const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, UNDOABLE_INWARD: '1' });
     try {
       await state.storage.deleteAlarm();
       await skipBaselines(state);
-      model.script = [flag, ask, reminder, end({ outcome: 'ask_owner', reason: 'the review follow-up waits on its card', message: 'I set a reminder for 11:30. Tracking the review with Sam waits on your card.' })];
+      model.script = [flag, ask, reminder, end({ outcome: 'ask_owner', reason: 'the review follow-up waits on its card', message: 'I set a reminder for 11:30. Closing the review with Sam waits on your card.' })];
       await owner.alarm();
       const card = state.storage.sql.exec<{ id: string; origin_run_ref: string; origin_call: string }>("SELECT id, origin_run_ref, origin_call FROM ledger WHERE kind = 'tainted_action'").one();
       const firstRequests = model.requests.length;
@@ -129,7 +136,7 @@ describe('a run whose card the owner decides', () => {
       const runs = model.requests.slice(firstRequests).map(text => JSON.parse(text) as Sent).filter(sent => JSON.stringify(sent.request.messages).includes('This run:'));
       return {
         card, runs, left: model.script.length,
-        loops: state.storage.sql.exec<{ title: string }>('SELECT title FROM loops').toArray().map(row => row.title),
+        loops: state.storage.sql.exec<{ title: string }>("SELECT title FROM loops WHERE status = 'open'").toArray().map(row => row.title),
         reminders: state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM reminder_notes').one().n,
         kept: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM turn_tool_rounds WHERE entry_id LIKE 'loop_checkpoint:%'").one().n,
         outcomes: state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop' ORDER BY rowid").toArray().map(row => row.note),
@@ -138,9 +145,9 @@ describe('a run whose card the owner decides', () => {
   });
 
   it('approved: the next run carries on from the raising run\'s turns, with the card\'s call answered by what it did, and finishes', async () => {
-    const result = await resumes('card-resumes-approved', 'a', [end({ outcome: 'send', reason: 'the review chase is open', message: 'Done: I am tracking the review with Sam for 4pm, and your 11:30 reminder is set.' })]);
+    const result = await resumes('card-resumes-approved', 'a', [end({ outcome: 'send', reason: 'the review chase is closed', message: 'Done: the review with Sam is closed, and your 11:30 reminder is set.' })]);
     expect(result.left).toBe(0);
-    expect(result.loops).toEqual(['Chase the deck review with Sam']);
+    expect(result.loops).toEqual([]);
     expect(result.reminders).toBe(1);
     const resumed = result.runs.at(0)!.request;
     const turns = resumed.tool_turns ?? [];
@@ -156,11 +163,19 @@ describe('a run whose card the owner decides', () => {
   });
 
   it('skipped: the next run carries on from the raising run\'s turns, told the owner said no, and nothing of the card runs', async () => {
-    const result = await resumes('card-resumes-skipped', 's', [end({ outcome: 'send', reason: 'the owner skipped it', message: 'Okay, I will leave the review with Sam alone. Your 11:30 reminder is set.' })]);
+    const result = await resumes('card-resumes-skipped', 's', [end({ outcome: 'send', reason: 'the owner skipped it', message: 'Okay, I will keep chasing the review with Sam. Your 11:30 reminder is set.' })]);
     expect(result.left).toBe(0);
-    expect(result.loops).toEqual([]);
+    expect(result.loops).toEqual([TRACKED]);
     const turns = result.runs.at(0)!.request.tool_turns ?? [];
     expect(turns.map(turn => turn.call.name)).toEqual(['flag_stranger_content', 'propose_action', 'set_reminder']);
     expect(turns.find(turn => turn.call.call_id === result.card.origin_call)!.output).toMatch(/skipped|said no/i);
+  });
+
+  it('the carried-on run keeps the flag of the run it carries on: its outside look-up is refused', async () => {
+    const search: Call = { name: 'web_search', arguments: JSON.stringify({ query: 'deck review sam' }) };
+    const result = await resumes('card-resumes-flag', 'a', [search, end({ outcome: 'send', reason: 'done', message: 'Done.' })]);
+    const searched = result.runs.flatMap(sent => (sent.request.tool_turns ?? []).filter(turn => turn.call.name === 'web_search').map(turn => turn.output));
+    expect(searched.length).toBeGreaterThan(0);
+    expect(searched.join(' | ')).toContain('egress_denied');
   });
 });

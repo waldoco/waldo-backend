@@ -94,7 +94,8 @@ const whatsappOwner = (name: string, ageMs: number, check: (owner: Owner) => voi
 
 it('a WhatsApp owner asks for a file: the reply goes out, then the file as a document, with one effect record', async () => {
   await whatsappOwner('attach-file-whatsapp-e2e', 0, ({ graph, attachEffects }) => {
-    const turn = model.requests.find(request => request.tools?.some(tool => tool.name === 'attach_file'));
+    // The round that read the written file's result and called attach_file.
+    const turn = model.requests.find(request => Array.isArray(request.input) && request.input.some(item => item.type === 'function_call_output' && item.call_id === 'write'));
     expect(turn?.instructions).toContain('Attachment sending: available');
     expect(graph).toEqual([
       { type: 'text', text: expect.stringMatching(/^Here is the plan; the file follows\./) },

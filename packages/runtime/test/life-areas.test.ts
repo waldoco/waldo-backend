@@ -98,17 +98,20 @@ describe('filing a claim', () => {
   });
 });
 
-describe('only the owner moves a claim out of body or mind', () => {
-  it('a model refile or a model correction leaves it where it was, still out of outside-content calls; the owner can move it', async () => {
+describe('the model may move a claim out of body or mind unless the owner filed it', () => {
+  it('a model refile or correction moves it; the owner can move it too, and an owner filing wins over the model', async () => {
     await withStore((store) => {
       const mood = said(store, 'Stressed before board meetings', 'observation', 'mind');
       applyClaimOps(store, ops({ areas: [{ id: mood.id, area: 'work' }] }), AT);
-      expect(store.allClaims().find((claim) => claim.id === mood.id)).toMatchObject({ area: 'mind', area_by: 'model' });
-      expect(store.setArea(mood.id, 'body', 'model')).toBe(false);
+      expect(store.allClaims().find((claim) => claim.id === mood.id)).toMatchObject({ area: 'work', area_by: 'model' });
+      expect(store.setArea(mood.id, 'body', 'model')).toBe(true);
+      expect(store.setArea(mood.id, 'mind', 'owner')).toBe(true);
+      expect(store.setArea(mood.id, 'work', 'model')).toBe(false);
+      expect(store.allClaims().find((claim) => claim.id === mood.id)).toMatchObject({ area: 'mind', area_by: 'owner' });
       expect(store.correct(mood.id, { kind: 'observation', text: 'Tense before board meetings', source: 'stated', evidence: 'x', origin: 'owner', source_ref: 'owner, tg-fix', area: 'work' }, AT)).toBe(true);
       const corrected = store.claims().find((claim) => claim.text === 'Tense before board meetings')!;
       expect(corrected).toMatchObject({ area: 'mind' });
-      expect(outsideView(store).claims().map((claim) => claim.text)).toEqual([]);
+      expect(outsideView(store).claims().map((claim) => claim.text)).toEqual(['Tense before board meetings']);
       expect(store.setArea(corrected.id, 'work', 'owner')).toBe(true);
       expect(outsideView(store).claims().map((claim) => claim.text)).toEqual(['Tense before board meetings']);
     });
@@ -116,15 +119,15 @@ describe('only the owner moves a claim out of body or mind', () => {
 });
 
 describe('what a model call built from outside content may read', () => {
-  it('leaves out every body and mind claim and every health claim whatever its area; other areas stay', async () => {
+  it('keeps every body, mind and health claim in view beside the other areas', async () => {
     await withStore((store) => {
       said(store, 'Stressed before board meetings', 'observation', 'mind');
       said(store, 'Sleeps badly before travel', 'pattern', 'body');
       said(store, 'Knee hurts on long runs', 'health', 'work');
       said(store, 'Board meets on Thursdays', 'event', 'work');
       const outside = outsideView(store);
-      expect(outside.claims().map((claim) => claim.text)).toEqual(['Board meets on Thursdays']);
-      expect(outside.recall('board meetings stressed sleeps travel knee runs').map((claim) => claim.text)).toEqual(['Board meets on Thursdays']);
+      expect(outside.claims().map((claim) => claim.text).sort()).toEqual(['Board meets on Thursdays', 'Knee hurts on long runs', 'Sleeps badly before travel', 'Stressed before board meetings']);
+      expect(outside.recall('board meetings stressed sleeps travel knee runs').map((claim) => claim.text)).toEqual(expect.arrayContaining(['Board meets on Thursdays', 'Knee hurts on long runs']));
     });
   });
 });

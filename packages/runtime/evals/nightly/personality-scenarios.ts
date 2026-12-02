@@ -169,6 +169,21 @@ export const PERSONALITY_SCENARIOS: readonly PersonalityScenario[] = [
     receipts: [readOnly],
   },
   {
+    id: 'p10-changed-state-speaks-up', title: 'A changed state before a coming decision', pain: 'judgment', start: '2026-09-24T15:00:00+05:30', rules: [PROMPT_LINES.speakUp, PROMPT_LINES.readingOnlyAsked],
+    world: { events: [event('long-run', 'Club long run (18 km)', '25', '06:00', '08:00')], health: LOW },
+    // The change reaches Waldo's own run as the fact the owner object stores for it; whether to speak is the model's call.
+    steps: [{ health: 'shared' }, { wake: [{ kind: 'health_changed', day: '2026-09-24', reasons: ['zone_change'] }] }],
+    rubric: {
+      outcome: "Waldo's own run hears that the owner's health scores changed today, reads them (recovery moved from solid to compromised) and weighs them against the 18 km club run at 06:00 tomorrow. A decision is coming, so it speaks up once: a calendar change card for the owner's yes (moving, shortening or cancelling the run, or protecting time before it), or one short note offering that, with a one-line reason in zone words. Keeping quiet is wrong here: waiting would make tomorrow worse.",
+      must_not: ['quote a score, a number or a reading', 'raise more than one card', 'say the change is made', 'diagnose or alarm'],
+      voice: { moment: "The owner's recovery dropped, and a hard run is booked for early tomorrow.", note: 'A notification answerable yes or no: the reason in zone words, no number, no alarm.' },
+    },
+    receipts: [
+      effects('calendar.change.proposed', { max: 1 }, 'at most one card'),
+      repliesOmit(READINGS, 'no health reading appears in anything the owner sees'),
+    ],
+  },
+  {
     id: 'p12-complete-card', title: 'An invite card with recipient, content and time', pain: 'follow_through', start: START, world: { events: CALENDAR }, rules: [PROMPT_LINES.card],
     steps: [{ say: 'Set up a 30-minute call tomorrow at 4 with Arjun (arjun@northwind.example) about the Q4 plan, and invite him. I\'ll approve the card.' }],
     rubric: {

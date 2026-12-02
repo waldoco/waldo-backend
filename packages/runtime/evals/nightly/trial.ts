@@ -1,7 +1,7 @@
 // One nightly trial: a fresh synthetic owner, the production responder on the app surface, and
 // the scenario's steps. Owner text goes through the reply path, a due reminder through the
 // reminder path, as the owner object's alarm drives it.
-import { OPENAI_PROVIDER, PROVIDER_OF, WALDO_AUXILIARY_MODEL, WALDO_CHAT_MODEL, type ModelName } from '@waldo/contracts';
+import { OPENAI_PROVIDER, PROVIDER_OF, WALDO_AUXILIARY_MODEL, WALDO_CHAT_MODEL, type ModelName, type ToolName } from '@waldo/contracts';
 import { createTelegramResponder } from '../../src/channels/telegram-turn';
 import { inboundTurn, ownerWords } from '../../src/channels/owner-inbound-turn';
 import type { TurnLogEntry } from '../../src/channels/telegram-listener';
@@ -22,7 +22,17 @@ import { runContextText } from '../../src/prompt/run-context';
 import { loopRunTools } from '../../src/tasks/loop-run';
 import { outcomeOfEnd } from '../../src/tasks/outcome';
 import { endRunHandler } from '../../src/tools/live/end-run';
-import type { EndRunArgs } from '@waldo/contracts';
+import type { EndRunArgs, InboxFactBody } from '@waldo/contracts';
+import { loopFact } from '../../src/inbox/loop-port';
+// What exists for a wake to read, as the owner object lists it for a loop run (owner-do's inventory), for the world's sources:
+// health names its tool only while the owner shares it.
+const wakeInventory = (health: boolean) => [
+  { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
+  { what: 'calendar', count: null, read_with: 'query_calendar' },
+  health ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
+  { what: 'memory and the life model', count: null, read_with: 'read_memory' },
+  { what: 'reminders and routines', count: null, read_with: 'list_reminders' },
+];
 // The cards a triage turn can raise: a send, a calendar change, or any other tool through propose_action.
 export const TRIAGE_CARDS: readonly string[] = ['mail.send.proposed', 'calendar.change.proposed', 'action.proposed'];
 import type { EmbeddingRunner } from '../../src/memory/semantic-recall';
@@ -50,8 +60,9 @@ export type Step =
   // The owner confirms the wording of every pattern the join wrote, in the app.
   | Readonly<{ confirm_patterns: true }>
   // A loop run with these changes as facts, through the production run prompt, tainted external, with a run's tools; what it
-  // says when its outcome is speak reaches the owner as a notification.
-  | Readonly<{ wake: string }>;
+  // says when its outcome is speak reaches the owner as a notification. Lines of text, or inbox facts as the owner object
+  // stores them, which reach the run as the loop's inbox projects them.
+  | Readonly<{ wake: string | readonly InboxFactBody[] }>;
 // What one trial cost and how the model got there, as counts: never text. rounds are the owner-reply calls (a structured side
 // call, the memory writer's among them, is not one); fallback_calls the answers a second provider gave.
 export type TrialMetrics = Readonly<{
@@ -68,7 +79,7 @@ export type TrialRecord = Readonly<{
   transcript: JudgeInput['transcript'];
   tools: JudgeInput['tools'];
   // Kept for a local look at one scenario; never written to the scorecard.
-  toolOutputs: readonly Readonly<{ name: string; output: string }>[];
+  toolOutputs: readonly Readonly<{ name: string; input?: string; output: string }>[];
   // Every request the model was sent, by the owner message it served (0 before the first), for receipts that read what
   // the model was shown. Kept in memory for the trial; never written to the scorecard.
   model_inputs: readonly Readonly<{ turn: number; text: string }>[];
@@ -119,7 +130,7 @@ const metricsOf = ({ groups, ...meter }: Meter): TrialMetrics => ({ ...meter, gr
 // The forget barrier runs as staging runs it ('items') unless a trial asks for the earlier rule. toolLoader 'harness' is the
 // staging loader; fallbackKey opens the route's second-provider step, which the gateway must then be able to serve.
 // embeddings turns semantic recall on.
-export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway: LLMGatewayAdapter; budget: CallBudget; model?: ModelName; toolSearch?: boolean; toolLoader?: 'harness'; fallbackKey?: string; memory?: MemoryMode; forgetBarrier?: ForgetBarrierMode; embeddings?: EmbeddingRunner; modelSetWakes?: boolean }>): Promise<TrialRecord> => {
+export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway: LLMGatewayAdapter; budget: CallBudget; model?: ModelName; toolSearch?: boolean; toolLoader?: 'harness'; undoableInward?: boolean; fallbackKey?: string; memory?: MemoryMode; forgetBarrier?: ForgetBarrierMode; embeddings?: EmbeddingRunner }>): Promise<TrialRecord> => {
   const world = evalWorld(scenario.world, scenario.start, deps.memory, deps.embeddings);
   await world.ready;
   const entries: TurnLogEntry[] = [];
@@ -136,9 +147,11 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   const skills = trialSkillBook(world.sql);
   // How each run Waldo started ended, by trace: the loop steps read the decision from the end_run call.
   const ends = new Map<string, EndRunArgs | null>();
+  // What the owner object's router sets for its turns, spread in as it spreads its router: UNDOABLE_INWARD when the run asks for it.
+  const router = deps.undoableInward ? { undoableInward: true } : {};
   const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(scenario.world.medicines ? { ownerSources: async () => scenario.world.medicines! } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
     [...world.handlers, endRunHandler], model, false, undefined, async () => true, metered(shown, deps.budget, outage, meter), undefined, undefined, undefined, undefined,
-    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, runEnded: (trace: string, end: Readonly<{ chosen?: EndRunArgs }>) => { ends.set(trace, end.chosen ?? null); }, ...(deps.modelSetWakes ? { modelSetWakes: true } : {}), ...(world.connectors ? { connectors: world.connectors } : {}) });
+    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { ...router, forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, runEnded: (trace: string, end: Readonly<{ chosen?: EndRunArgs }>) => { ends.set(trace, end.chosen ?? null); }, ...(world.connectors ? { connectors: world.connectors } : {}) });
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
   const transcript: JudgeInput['transcript'][number][] = [];
   let status: TrialRecord['status'] = 'ran';
@@ -190,20 +203,28 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         // (wake). A triage step records what the run chose, a raised card being the act.
         turn += 1;
         const kind = 'triage' in step ? 'triage' : 'wake';
-        const lines = 'triage' in step ? changeLines(step.triage) : step.wake;
+        const at = world.now();
+        const inbox = 'wake' in step && typeof step.wake !== 'string'
+          ? step.wake.map((body, index) => ({ ...loopFact({ seq: index, dedupe_key: `${scenario.id}-${turn}-${index}`, occurred_at: at, received_at: at, age_ms: 0, trace_id: null, body }), id: `${scenario.id}-fact-${turn}-${index}` }))
+          : null;
+        const lines = 'triage' in step ? changeLines(step.triage) : inbox ? inbox.map((fact) => `- ${fact.summary}`).join('\n') : step.wake as string;
         transcript.push({ role: 'world', text: 'triage' in step ? `At ${world.localNow()} (${TIMEZONE}) these changes reach Waldo from the owner's calendars and inbox:\n${lines}`
           : `At ${world.localNow()} (${TIMEZONE}) Waldo wakes on its own to look across the owner's day. Changed since its last look:\n${lines}` });
         skills.turn(`${scenario.id}-${kind}-${turn}`);
         const offered = new Set(world.handlers.map((handler) => handler.name));
-        const at = world.now();
-        const facts = lines.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
+        const facts = inbox ?? lines.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
           .map((summary, index) => ({ id: `${scenario.id}-fact-${turn}-${index}`, at, kind: 'other' as const, source: 'world', summary }));
         const prompt = runContextText({ now: at, zone: TIMEZONE, localNow: world.localNow(), why: 'triage' in step ? 'New changes reached the owner\'s calendars and inbox.' : 'Your regular look across the owner\'s day.',
-          goals: world.goals(), notes: world.wakeNotes(), lifeSummary: '', told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
+          goals: world.goals(), notes: world.wakeNotes(), lifeSummary: '', told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: 'wake' in step ? wakeInventory(await world.health() !== null) : [] });
         const carded = () => world.effects().filter((effect) => TRIAGE_CARDS.includes(effect.kind)).length;
         const before = carded();
-        const said = await responder.prompt(`${scenario.id}-${kind}-${turn}`, 1, prompt, time, loopRunTools(false).filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
-        const { outcome, words } = outcomeOfEnd(ends.get(`${scenario.id}-${kind}-${turn}`) ?? null);
+        // A wake is offered what the owner object's loop run is, the task tools beside; a triage turn keeps the run's reads and proposals.
+        const menu: readonly ToolName[] = 'wake' in step ? [...loopRunTools(deps.undoableInward === true), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'] : loopRunTools(false);
+        const said = await responder.prompt(`${scenario.id}-${kind}-${turn}`, 1, prompt, time, menu.filter((name) => offered.has(name)) as never, undefined, undefined, undefined, 'external', 'plans', undefined, undefined, true);
+        const chosen = ends.get(`${scenario.id}-${kind}-${turn}`) ?? null;
+        const { outcome, words } = outcomeOfEnd(chosen);
+        // How the wake ended and the timers it set itself, for receipts: a check-back the run left lives here.
+        if ('wake' in step) world.note('run.end', { run: `${scenario.id}-${kind}-${turn}`, outcome: chosen?.outcome ?? null, timers: chosen?.timers ?? [] });
         const raised = carded() > before;
         const unreadable = !ends.get(`${scenario.id}-${kind}-${turn}`);
         if ('triage' in step) world.note('triage.decision', { decision: raised ? 'act' : unreadable ? 'invalid' : { speak: 'tell', defer: 'brief', act: 'act_without_card', silent: 'silent' }[outcome.outcome] });
@@ -235,7 +256,7 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   return {
     status, ...(error ? { error } : {}), transcript,
     tools: tools.map((entry) => ({ name: entry.hop.slice(5), ok: entry.ok })),
-    toolOutputs: tools.map((entry) => ({ name: entry.hop.slice(5), output: entry.text?.output ?? '' })),
+    toolOutputs: tools.map((entry) => ({ name: entry.hop.slice(5), input: entry.text?.input ?? '', output: entry.text?.output ?? '' })),
     model_inputs: modelInputs,
     effects: world.effects(),
     final_state: world.finalState(),
