@@ -597,7 +597,7 @@ export const createOwnerResponder = (
   const path = new JoinedConversationPath(composer, {
     complete: async (request) => {
       await assertCurrent();
-        const trace = traceId; const runFlag = { flaggedMalicious: () => maliciousFlag, flagMalicious: ({ signal }: Readonly<{ signal: string }>) => { maliciousFlag = true; log({ trace, hop: 'malicious_flag', ms: 0, ok: true, code: signal }); } };
+        const trace = traceId; const runFlag = { flaggedMalicious: () => maliciousFlag, flagMalicious: ({ signal }: Readonly<{ signal: string }>) => { maliciousFlag = true; backgroundScope?.flagged?.(); log({ trace, hop: 'malicious_flag', ms: 0, ok: true, code: signal }); } };
       noteHealthWithheld(trace, request.composition);
       // Capture-mode probe turns run on the stripped handler set; delegation wraps that
       // same set so probe confinement applies to children too (children are read-only by
@@ -959,7 +959,7 @@ export const createOwnerResponder = (
   let turnOwnWordsOnly = false;
   // Whether the conversation the model reads before this owner message may carry someone else's words (chainCarriesOutside).
   let turnCarriedOutside = false;
-  // Whether the model flagged stranger content in this run as malicious (flag_stranger_content); a delegated child shares it, and a retry of a flagged turn starts with it (flagCarried).
+  // Whether the model flagged stranger content in this run as malicious (flag_stranger_content); a delegated child shares it, and a retry of a flagged turn or a loop run carrying on a flagged one starts with it (flagCarried).
   let maliciousFlag = false, flagCarried = false;
   // Whether this turn starts out having read text someone else wrote: a job over outside data, a reply to another person's
   // message, or a quote or forward in the owner's own message (their own voice note is not). It sets the mark only.
@@ -1333,8 +1333,10 @@ export const createOwnerResponder = (
         if (lateOwner) {
           activeOwnerTurn = { traceId: id, conversationRef: lateOwner.conversationRef, surface: lateOwner.surface, text: lateOwner.text,
             parts: lateOwner.text ? [{ authorship: 'owner', text: lateOwner.text }] : [], messageRef: { id: lateOwner.messageRef, conversationRef: lateOwner.conversationRef }, memoryWrites: true };
-          ownerTurnStartedAt = lateOwner.receivedAt; flagCarried = lateOwner.flagged === true;
+          ownerTurnStartedAt = lateOwner.receivedAt;
         }
+        // A retried turn, or a loop run carrying on a run whose card the owner decided, starts as flagged as the run it continues.
+        flagCarried = lateOwner?.flagged === true || runScope?.resume?.flagged === true;
         return await converse(id, conversationRef, said, time, false, surface, jobTools);
       } finally {
         if (lateOwner) activeOwnerTurn = undefined; backgroundCurrent = undefined; backgroundScope = undefined; transientDecision = false; promptContext = ''; backgroundSourceTaint = null; markFollowsReads = false; maliciousFlag = false; flagCarried = false; backgroundOwnerModel = false; planningRun = false; pending = undefined; backgroundDirect = NO_DIRECT; waldoFirstRun = false; changesHeld = false; }

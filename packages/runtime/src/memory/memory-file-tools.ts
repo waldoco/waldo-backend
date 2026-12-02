@@ -3,6 +3,7 @@ import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { ground, type ClaimStore } from './claims';
 import { memoryFilesSection, memoryFileText, seedMemoryFiles } from './memory-files-context';
 import { budgetOf, isCoreFile, linesOf, MEMORY_FILE_NAMES, memoryFileBudgets, memoryFiles, tokensOf, writeAsWaldo, type MemoryFile, type MemoryFileBudgets, type MemoryFiles } from './memory-files';
+import { seedKnowTheOwnerFile } from '../onboarding/know-the-owner';
 
 // The brain's one tool over Waldo's memory files, modelled on Anthropic's memory tool: view (the index, or a file at any
 // revision), write, create, rename and retire, each with its own checks. Task workers are not given it: a worker proposes a
@@ -141,7 +142,7 @@ export const ownerMemoryFiles = (sql: SqlStorage, store: ClaimStore, notes: () =
   const files = memoryFiles(sql);
   return {
     section: (model: ModelName): string => {
-      seedMemoryFiles(files, store, notes(), Date.now());
+      seedMemoryFiles(files, store, notes(), Date.now()); seedKnowTheOwnerFile(files, Date.now());
       return memoryFilesSection(files, memoryFileBudgets(MODEL_CONTEXT_SPECS[model]));
     },
     handler: memoryFilesHandler({ files, budgets: () => memoryFileBudgets(MODEL_CONTEXT_SPECS[chatModel()]), now: Date.now }),

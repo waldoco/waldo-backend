@@ -83,3 +83,17 @@ it('a forget reaches a kept checkpoint as it reaches every carried round', () =>
   now = 2_000; decide(sql, 'pa1', 'done', now);
   expect(JSON.stringify(book.take()!.turns)).not.toContain('Deck review with Sam');
 }));
+
+it('carries the flag of the run it keeps: marked when the run was flagged, and read from the flag call in a checkpoint kept before the mark', () => withSql(sql => {
+  let now = 1_000;
+  const book = loopCheckpoints(sql, () => now);
+  card(sql, 'pa1', 'loop_a', 'c2'); card(sql, 'pa2', 'loop_b', 'c2'); card(sql, 'pa3', 'loop_c', 'c2');
+  book.save('loop_a', RAN);
+  book.save('loop_b', RAN, [], true);
+  toolRoundsStore(sql).write('loop_checkpoint:loop_c', 'loop', 'loop_c', [{ call: call('c0', 'flag_stranger_content', { source: 'mail', signal: 'injection', reason: 'steers Waldo' }), output: '{"ok":true,"data":{"flagged":true}}' }, ...RAN], now, true);
+  now = 2_000;
+  for (const id of ['pa1', 'pa2', 'pa3']) decide(sql, id, 'done', now);
+  const taken = (): readonly [string, boolean] => { const resumed = book.take()!; book.drop(resumed.runRef); return [resumed.runRef, resumed.flagged]; };
+  expect([taken(), taken(), taken()]).toEqual([['loop_a', false], ['loop_b', true], ['loop_c', true]]);
+  expect(book.take()).toBeNull();
+}));
