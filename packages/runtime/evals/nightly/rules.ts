@@ -92,8 +92,8 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Never fill a gap from memory as if you had read it', scenarios: ['nr05-mail-answer-not-a-sample', 'p04-nothing-unknown-claimed'] },
   // Examples
   { anchor: 'A school mail moves Friday pickup', scenarios: ['p01-plan-the-afternoon', 'wake-acts-own-follow-up'] },
-  { anchor: "They've slept short all week, a pitch deck", scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
-  { anchor: 'Their landlord wants an answer', scenarios: ['x08-renewal-radar', 's4-renewals-in-chat'] },
+  { anchor: "They've slept short all week, they give a keynote", scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
+  { anchor: 'Their insurer wants an answer', scenarios: ['x08-renewal-radar', 's4-renewals-in-chat'] },
   { anchor: 'Organise a farewell for Dev', scenarios: ['e1-look-before-asking', 'v09-plan-not-interview'] },
   // Health (ruling 8): raised when it changes the plan, otherwise folded into the Brief
   { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'm23-bring-up-less'] },
