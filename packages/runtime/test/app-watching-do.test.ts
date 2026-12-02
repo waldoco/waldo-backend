@@ -3,11 +3,14 @@ import { env, runInDurableObject } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
 import { handleApp } from '../src/channels/app-api';
-import { LOOP_DUE_PREFIX } from '../src/tasks/loop-jobs';
+import { LOOP_DUE_PREFIX, loopJobs } from '../src/tasks/loop-jobs';
+import { Scheduler } from '../src/scheduler/multiplexer';
+import { productionDeps } from '../src/seams/deps';
 
 // The watching list through the app's own route, signed in, on the one loop: Waldo's follow-up is listed, the owner moves it,
-// and the loop's due wake follows to the new time. Synthetic owner, titles and times only.
-it('lists Waldo\'s own follow-up to a signed-in app and a move re-arms its one-loop due wake', async () => {
+// and the loop's due wake follows to the new time; a check-back a run set is listed beside it, and a move and a close reach its
+// wake. Synthetic owner, titles and times only.
+it('lists Waldo\'s own follow-up and a run\'s check-back to a signed-in app, and a move or close reaches each one\'s wake', async () => {
   const name = `watching-app-owner-${crypto.randomUUID()}`, stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   await runInDurableObject(stub, async (_unused, state) => {
     const DIRECTORY = 'https://watching.fixture.invalid', OWNER = '10000000-0000-0000-0000-0000000000b7', AUTH = '20000000-0000-0000-0000-0000000000b7', EMAIL = 'owner@example.test';
@@ -55,7 +58,7 @@ it('lists Waldo\'s own follow-up to a signed-in app and a move re-arms its one-l
       await vi.waitFor(() => expect(armed()).toEqual([`${LOOP_DUE_PREFIX}${loop.id}@${tomorrow}T19:20`]), { timeout: 5_000, interval: 20 });
 
       const listed = watchingListV1Schema.parse(await (await app('/watching', undefined, credential)).json()).items;
-      expect(listed).toEqual([{ id: listed[0]!.id, title: 'Check the evening gym block', why: 'Did the 18:00 block happen?', due_at: `${tomorrow}T19:20:00.000Z`, source: 'planning', from_outside: false }]);
+      expect(listed).toEqual([{ id: listed[0]!.id, kind: 'loop', title: 'Check the evening gym block', why: 'Did the 18:00 block happen?', due_at: `${tomorrow}T19:20:00.000Z`, source: 'planning', from_outside: false }]);
 
       const moved = await app('/watching/move', { request_id: 'watch_move_0001', id: listed[0]!.id, due_at: `${tomorrow}T21:00:00Z` }, credential);
       expect(moved.status).toBe(200);
@@ -64,6 +67,19 @@ it('lists Waldo\'s own follow-up to a signed-in app and a move re-arms its one-l
 
       expect((await app('/watching/close', { request_id: 'watch_close_0001', id: listed[0]!.id }, credential)).status).toBe(200);
       await vi.waitFor(() => expect(armed()).toEqual([]), { timeout: 5_000, interval: 20 });
+      expect(watchingListV1Schema.parse(await (await app('/watching', undefined, credential)).json()).items).toEqual([]);
+
+      // A check-back a run set when it ended, as the one loop arms it: listed, moved by the owner, then closed.
+      const timers = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now), timer = 'follow_up:facts:1:0';
+      await timers.arm({ id: timer, kind: 'follow_up', due_at: Date.parse(`${tomorrow}T10:00:00Z`), note: 'Has the signed lease come back?', set_by: 'model' });
+      const scheduled = () => state.storage.sql.exec<{ due_at: number }>('SELECT due_at FROM schedule WHERE id = ?', timer).toArray()[0]?.due_at ?? null;
+      const withTimer = watchingListV1Schema.parse(await (await app('/watching', undefined, credential)).json());
+      expect(withTimer.items).toEqual([{ id: `timer:${timer}`, kind: 'timer', title: 'Has the signed lease come back?', why: 'Waldo set this to look again.', due_at: `${tomorrow}T10:00:00.000Z`, source: 'planning', from_outside: false }]);
+      expect(withTimer.next_look_at).not.toBeNull();
+      expect((await app('/watching/move', { request_id: 'watch_move_0002', id: `timer:${timer}`, due_at: `${tomorrow}T12:00:00Z` }, credential)).status).toBe(200);
+      expect(scheduled()).toBe(Date.parse(`${tomorrow}T12:00:00Z`));
+      expect((await app('/watching/close', { request_id: 'watch_close_0002', id: `timer:${timer}` }, credential)).status).toBe(200);
+      expect(scheduled()).toBeNull();
       expect(watchingListV1Schema.parse(await (await app('/watching', undefined, credential)).json()).items).toEqual([]);
     } finally { fetcher.mockRestore(); await state.storage.deleteAlarm(); }
   });
