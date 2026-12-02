@@ -260,8 +260,8 @@ export type ArtifactRelay = (from: string, artifacts: readonly ExtractedArtifact
 // message is cut silently; the rest of each body is read by offset.
 const BODY_CHUNK = 12_000;
 export const READ_BODY_BUDGET = 40_000;
-// One page of a read: a page whose headers are long (many recipients) gets less body, so a page stays one readable result.
-// The rest of each body follows by offset.
+// The size of one page of a read, headers included: a page whose headers are long (many recipients) gets less body.
+// Nothing is lost: the rest of each body follows by offset.
 const READ_RESULT_MAX_CHARS = 57_536;
 const pageBodyBudget = (messages: readonly ThreadMessage[]) => {
   const headers = JSON.stringify(messages.map(({ body: _body, artifact_scan: _scan, ...shown }) => shown)).length;
