@@ -39,10 +39,6 @@
   // half the model's usable window), the share of the budget a stepped cut keeps, and results kept when the ceilings clear
   // older tool results. The ceilings come from the active model's spec, not from here. Each is fixed per
   // deploy so the cached prefix holds; a value that is not a valid size reads as its default.
-  // WALDO_LEAN_SCHEDULED: "1" sends a Waldo-first scheduled run (a day card, a loop check-back, an update sweep, an
-  // intervention) its own event, the composed context, the owner's exchange and the day's sends within the chat's history
-  // budget instead of the chat replay, offers every such run one tool menu (each still calls only its own) so the cached head is shared, keeps that
-  // head an hour, and gives the day plan and wake decision the shared health block; "0" is the rollback.
   // MODEL_SET_WAKES: "1" lets a run Waldo starts leave itself a follow-up (open_loop with no mail source): a due time and a
   // note to its future self (what to check and why), which wakes a later check-back at its own minute and grants nothing. When
   // and how often to look again is the model's call; code holds a due time up to a year ahead and one runaway backstop of 48
@@ -124,7 +120,6 @@
       "WALDO_TIMEZONE_ASK": "0",
       "WALDO_STREAM_REPLIES": "off",
       "HEALTH_PROVISIONAL_SCORES": "0",
-      "HEALTH_SOLO_NOTICE": "0",
       "HEALTH_PARTIAL_CONTEXT": "0",
       "HEALTH_INVENTORY": "0",
       "HEALTH_TRAINING_LOAD": "0",
@@ -178,7 +173,6 @@
       "WALDO_RECALL_CHAIN": "0",
       "WALDO_FILE_TOOLS": "0",
       "WALDO_JOB_OUTCOME_ROWS": "0",
-      "WALDO_LEAN_SCHEDULED": "0",
       "MODEL_SET_WAKES": "0",
       "UNDOABLE_INWARD": "0",
       "WALDO_ONE_TIMELINE": "0",
@@ -349,7 +343,6 @@
           "WALDO_TIMEZONE_ASK": "1",
           "WALDO_STREAM_REPLIES": "on",
           "HEALTH_PROVISIONAL_SCORES": "1",
-          "HEALTH_SOLO_NOTICE": "1",
           "HEALTH_PARTIAL_CONTEXT": "1",
           "HEALTH_INVENTORY": "1",
           "HEALTH_TRAINING_LOAD": "1",
@@ -403,7 +396,6 @@
           "WALDO_RECALL_CHAIN": "1",
           "WALDO_FILE_TOOLS": "1",
           "WALDO_JOB_OUTCOME_ROWS": "1",
-          "WALDO_LEAN_SCHEDULED": "1",
           "MODEL_SET_WAKES": "1",
           "UNDOABLE_INWARD": "1",
           "WALDO_ONE_TIMELINE": "1",

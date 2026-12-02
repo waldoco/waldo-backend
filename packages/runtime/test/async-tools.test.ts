@@ -30,7 +30,7 @@ it('off, the prompt is the bytes it was before the switch existed', async () => 
 
 it('on, the ladder climbs to a background task and says what to tell the owner', () => {
   const router = messagingSystemPrompt(ROUTER, undefined, { background: true });
-  expect(router).toContain('mail, web_search, a background task, their Mac last.');
+  expect(router).toContain('mail, web_search, a background task or their Mac.');
   expect(router).toContain('call start_task with a brief that holds everything its worker needs');
   expect(router).toContain('say in this reply what you started');
   expect(router).not.toContain('browse_page, or browse_act');

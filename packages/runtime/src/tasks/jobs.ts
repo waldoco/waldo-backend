@@ -57,7 +57,8 @@ export type TaskBrief = Readonly<{
 }>;
 // A turn the brain retries after every provider failed: the owner's message, the chain it belongs to, and the time the
 // floor reply promised an answer by.
-export type RetryBrief = Readonly<{ message_ref: string; text: string; conversation_ref: string; said_at: number; promised_by: number }>;
+// flagged: the turn's model had flagged stranger content in it as malicious, so its retry starts flagged.
+export type RetryBrief = Readonly<{ message_ref: string; text: string; conversation_ref: string; said_at: number; promised_by: number; flagged?: true }>;
 // An approval card the owner said yes to, frozen at the decision: the call exactly as the card showed it and the digest
 // the card was approved under. The brain runs it once, later, under the job's own run scope.
 export type ReplayBrief = Readonly<{ approval_id: string; tool: string; args: Record<string, unknown>; args_digest: string; approved_at: number }>;
@@ -74,7 +75,8 @@ export type AskedStep = Readonly<{ approval_id: string; call: Readonly<{ call_id
 // change (tasks/profiles jobTools).
 export type Steer = Readonly<{ key: string; text: string; mode: 'interrupt' | 'enqueue'; at: number; shown?: number; outside_text?: true; owner_approved?: true }>;
 // draft: the result an attempt reported while a change waited for it, which the next attempt finishes from.
-export type Checkpoint = Readonly<{ turns: readonly LLMToolTurn[]; asked?: AskedStep; steers?: readonly Steer[]; draft?: TaskResult }>;
+// flagged: the worker flagged stranger content in this job as malicious (flag_stranger_content); kept by the brain, never sent to a worker.
+export type Checkpoint = Readonly<{ turns: readonly LLMToolTurn[]; asked?: AskedStep; steers?: readonly Steer[]; draft?: TaskResult; flagged?: true }>;
 
 export type JobRow = Readonly<{
   id: string; kind: JobKind; profile: TaskProfile | null; idempotency_key: string; origin: string; surface: string;
@@ -306,6 +308,11 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
     touch(ticket: TaskTicket, taint: 'external' | null): boolean {
       return taint === 'external' ? renew(ticket, ", taint = 'external'") : renew(ticket);
     },
+    // The worker flagged stranger content in this job: it holds for every later step and attempt of the job.
+    flag(ticket: TaskTicket): boolean {
+      const row = current(ticket);
+      return row !== null && renew(ticket, ', checkpoint_json = ?', JSON.stringify({ ...jobCheckpoint(row), flagged: true }));
+    },
     // A checkpoint lands only in order: a stale or repeated sequence number (a worker replaying its alarm) is a no-op.
     // The worker sends its turns; the changes and draft the job holds stay with them. A correction not yet shown to a worker
     // ends this attempt here, between rounds, where nothing is in flight: the job queues to resume from this checkpoint with it.
@@ -313,8 +320,8 @@ export const jobBook = (sql: Sql, deps: Readonly<{ now(): number; newId(): strin
       const row = current(ticket);
       if (!row) return 'fenced';
       if (seq <= row.checkpoint_seq) return renew(ticket) ? 'stale' : 'fenced';
-      const { steers, draft } = jobCheckpoint(row);
-      const kept = { ...checkpoint, ...(steers ? { steers } : {}), ...(draft ? { draft } : {}) };
+      const { steers, draft, flagged } = jobCheckpoint(row);
+      const kept = { ...checkpoint, ...(steers ? { steers } : {}), ...(draft ? { draft } : {}), ...(flagged ? { flagged } : {}) };
       if (!renew(ticket, ', checkpoint_seq = ?, checkpoint_json = ?, inflight_json = NULL, rounds = rounds + ?, cost_usd = cost_usd + ?', seq, JSON.stringify(kept), spend.rounds, spend.costUsd)) return 'fenced';
       return steers?.some(steer => steer.mode === 'interrupt' && steer.shown === undefined) ? requeue(ticket, NO_SPEND) : 'ok';
     },

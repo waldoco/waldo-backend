@@ -52,9 +52,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" scores from the owner's first day against the shared baseline and writes the provisional versions; anything else keeps
   // the earlier engine. Apply the derived-row migration that admits the new keys before turning it on.
   HEALTH_PROVISIONAL_SCORES?: string;
-  // "1" lets the health trigger, on a day with nothing coming, send one short note as an update card when the model judges
-  // it worth it; anything else keeps such a day silent.
-  HEALTH_SOLO_NOTICE?: string;
   // "1" gives the model a partial health block, in words, for a day whose body data made no Recovery score, and fills the
   // block's missing lists from the stored row; anything else leaves such a day with no health block.
   HEALTH_PARTIAL_CONTEXT?: string;
@@ -121,8 +118,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // (default 180). Off unless "1".
   WAKE_BRIEF?: string;
   WAKE_BRIEF_FRESH_MIN?: string;
-  // WORKOUT_WAKE: an upload with a workout that just ended wakes the health trigger once that day, which may propose one change
-  // to the rest of the day around recovery, or none. Off unless "1"; the owner's health proposals preference still governs it.
+  // WORKOUT_WAKE: an upload with a workout that just ended lands as one health fact that day for the loop, which may reshape
+  // the rest of the day around recovery, or not. Off unless "1".
   WORKOUT_WAKE?: string;
   // "1" offers propose_calendar_plan to owner turns: a day plan's new blocks on one card, added in one
   // tap (approvals revision 9). Off unless "1"; a card already raised stays decidable with it off.
@@ -251,10 +248,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   WALDO_ASYNC_TOOLS?: string;
   // "1": a background job's request row keeps only a key, never the job's prompt (conversation/job-outcome.ts).
   WALDO_JOB_OUTCOME_ROWS?: string;
-  // "1": a Waldo-first scheduled run (day card, check-back, update sweep, intervention) reads a lean view: its own event, the
-  // composed context and the last few rows of the owner's exchange instead of the chat replay, under one tool menu and a
-  // 1-hour cached head shared by every scheduled job kind (channels/owner-turn.ts).
-  WALDO_LEAN_SCHEDULED?: string;
   // "1": a run Waldo starts (a day card, a check-back, a sweep, an intervention) may leave itself a bounded follow-up with a
   // note to its future self, which wakes a later check-back and grants nothing (channels/loops.ts).
   MODEL_SET_WAKES?: string;

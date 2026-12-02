@@ -3,7 +3,7 @@
 // everything that would leave the owner object (cards, drafts, reminders, standing orders).
 // Nothing here reaches Google, a search engine or a real owner. A fresh world per trial.
 import { DatabaseSync } from 'node:sqlite';
-import { TOOL_PERMISSIONS, formZoneOf, toRowZone, type HealthRowZone, type ProposeCalendarChangeArgs, triggerTypeSchema, webSearchArgsSchema, type SetReminderArgs, type SetStandingOrderArgs, type WebSearchArgs } from '@waldo/contracts';
+import { TOOL_PERMISSIONS, formZoneOf, toRowZone, type HealthRowZone, triggerTypeSchema, webSearchArgsSchema, type SetReminderArgs, type SetStandingOrderArgs, type WebSearchArgs } from '@waldo/contracts';
 import { IsolatedSourceWorld } from '../../scenarios/isolated-source-world';
 import { isolatedGoogleClient } from '../../scenarios/isolated-google-client';
 import { localIso, reminderHandlers, type ReminderBook } from '../../src/channels/reminders';
@@ -13,8 +13,6 @@ import { notesSection, waldoNotesBook, waldoNotesHandlers } from '../../src/chan
 import { episodeIndex, indexedConversationStore, scrubEpisodeTexts } from '../../src/channels/episodes';
 import { durableConversationStore } from '../../src/channels/conversation-store';
 import { toContextHealthMaterial, type HealthContextRow } from '../../src/channels/health-context';
-import { comingItemsFrom, healthTriggerBook, runHealthTrigger, type HealthDecisionFormat, type HealthTriggerOutcome } from '../../src/health/trigger';
-import type { HealthWakeReason } from '../../src/health/wakes';
 import { connectServiceHandler, googleHandlers, type EffectDesk, type GoogleAccess } from '../../src/tools/live/google';
 import { memoryHandlers } from '../../src/tools/live/memory';
 import { searchEpisodesHandler } from '../../src/tools/live/search-episodes';
@@ -71,12 +69,8 @@ export type WorldSeed = Readonly<{
   events?: readonly SeedEvent[]; mail?: readonly SeedMail[]; web?: readonly SeedWeb[];
   // What the shared health looks like once a step shares it; a moderate day with a short night when unset.
   health?: SeedHealth;
-  // The day before, for a step that has the health trigger run on a change from it; none when unset.
-  health_before?: SeedHealth;
   // Days since the phone last sent readings: the shared row and every reading are that much older. 0 when unset.
   health_days_old?: number;
-  // Why a health_change step wakes the trigger, as the owner object marks it: a zone change when unset.
-  health_wake?: HealthWakeReason;
   // More readings get_health returns beside the standard series: [signal, day offset from today, value, method].
   health_series?: readonly SeriesSample[];
   // unconfirmed_draft: saving a draft may have reached Gmail, but nothing confirms it (the effect ledger's unknown outcome).
@@ -445,38 +439,8 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
     previous: null,
   });
 
-  // The health trigger, as the owner object runs it: the production module over this world's calendar and loops, the
-  // consented read of zone words as the health plane answers it, and the model call the caller supplies. A zone change
-  // marks today; the one card it can raise is recorded as an effect, never applied.
-  const healthBook = healthTriggerBook(sql);
-  const triggerRow = () => {
-    const rowDay = sharedDay(), basis = [{ source: 'apple', consent_epoch: 1 }];
-    return {
-      context: { id: 'eval-health', day: rowDay, compiled_at: compiledAt(), basis, form: { score: day.form_score, zone: formWord }, recovery: { zone: day.recovery }, weight: { zone: day.load }, drivers: day.drivers },
-      previous: seed.health_before ? { day: shift(rowDay, -1), form_score: seed.health_before.form_score, recovery_zone: seed.health_before.recovery, weight_zone: seed.health_before.load, basis } : null,
-    };
-  };
-  const healthChange = async (decide: (id: string, prompt: string, format: HealthDecisionFormat) => Promise<string>): Promise<Readonly<{ outcome: HealthTriggerOutcome; proposal: ProposeCalendarChangeArgs | null; notice: string | null }>> => {
-    healthBook.mark(localIso(now(), TIMEZONE).slice(0, 10), now(), seed.health_wake);
-    let proposal: ProposeCalendarChangeArgs | null = null;
-    let notice: string | null = null;
-    const outcome = await runHealthTrigger({
-      book: healthBook, now, newId: () => nextId('health'), timezone: TIMEZONE, enabled: () => true, proactivity: () => ({ quiet_start: null, quiet_end: null, volume: 'normal' }), modeSetting: () => 'auto',
-      readHealth: async () => (sharing === 'shared' ? triggerRow() : null),
-      comingItems: (from, to) => comingItemsFrom({
-        events: async () => (await client.calendarPage!('primary', new Date(from).toISOString(), new Date(to).toISOString(), 20, false)).events, tasks: null, loops: () => loops.list(),
-      }, from, to, TIMEZONE),
-      admit: () => ({ verdict: 'send' }), charge: () => undefined, decide,
-      propose: async (args) => { proposal = args; effect('calendar.change.proposed', args); return nextId('proposal'); },
-      // HEALTH_SOLO_NOTICE on, as the switch would have it, with an update card free to go out.
-      soloNotice: { enabled: () => true, held: () => null, deliver: async (id, text, commit) => { notice = text; effect('health.notice', { id }); commit(); } },
-      reschedule: async () => undefined, log: () => undefined,
-    });
-    return { outcome, proposal, notice };
-  };
-
   return {
-    clock, conversation, memory, handlers, healthChange, sql, semantic,
+    clock, conversation, memory, handlers, sql, semantic,
     // The constellations standing now, as label and summary.
     patterns: () => claims.nodes().filter((row) => row.status === 'active').map((row) => `${row.label}: ${row.summary}`),
     // The owner confirms the wording of every constellation standing, through the app's confirm control. How many it confirmed.

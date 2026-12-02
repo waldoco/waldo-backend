@@ -114,7 +114,7 @@ Everything in this section must exist before the cutover.
   - the WhatsApp window;
   - the breaker.
 - [x] C3. Live WebSocket with the version handshake, plus silent push (d8).
-- [x] C4. Cards and questions resume the same run (d20); a card edit is recorded in told-today as the owner's edit (ONE_LOOP, `5c46519aa`).
+- [x] C4. Cards and questions resume the same run (d20); a card edit is recorded in told-today as the owner's edit (ONE_LOOP, `5c46519aa`). A loop run that ends with a card waiting keeps its tool rounds as a checkpoint, keyed on the card's (origin_run_ref, origin_call); once the owner decides, the next loop run carries on from those rounds with the card's call answered by the decision (`tasks/loop-checkpoint.ts`).
 - [x] C5. Reactions, including WhatsApp and iMessage tapbacks, count as feedback on one message (d17).
 - [x] C6. Activity log route (d18); silent, defer and held outcomes go to the activity log with their reason (`5c46519aa`).
 - [x] C7. A consent screen per source: use, retention, on/off and delete (d22).
@@ -147,7 +147,7 @@ Everything in this section must exist before the cutover.
 - [ ] E1. Delete the old executors:
   - the general wake;
   - the heartbeat tick, with the sweep's prep and triage;
-  - the health trigger;
+  - the health trigger (done: `health/trigger.ts`, its patrol run, `HEALTH_SOLO_NOTICE`, the `health_proposals` kind and its mode are gone; a health change reaches the loop as a fact, deduped by `health/change-facts.ts`; `claude/health-trigger-retire`);
   - Brief revision;
   - announcements;
   - failure, pause and event notices.
@@ -162,7 +162,7 @@ Everything in this section must exist before the cutover.
   - the composer's selection and recall scoring;
   - the 3-day health-tool window;
   - the per-path "what changed" text.
-- [~] E6. Retire the 57 path switches and the 3 that are never read. `ONE_LOOP` becomes the only path, then the switch itself goes. Done for `ONE_LOOP`: the loop is the only path and the switch is gone, along with `WALDO_SECOND_MESSAGE`, `WALDO_ASYNC_TOOLS` and `WALDO_TASK_PICKUP` from config (#2307, `f24206d6e`); the old path's code goes in part 4. `WALDO_LIGHT_CHAT`, `WALDO_TOOL_SEARCH` and `PROACTIVE_OVER_TELEGRAM` are retired with their code, and the owner's `interruptions_per_day` is gone (switch audit, `claude/switch-retire`). Follow-ups off holds only the message, never the run (#2346).
+- [~] E6. Retire the 57 path switches and the 3 that are never read. `ONE_LOOP` becomes the only path, then the switch itself goes. Done for `ONE_LOOP`: the loop is the only path and the switch is gone, along with `WALDO_SECOND_MESSAGE`, `WALDO_ASYNC_TOOLS` and `WALDO_TASK_PICKUP` from config (#2307, `f24206d6e`); the old path's code goes in part 4. `WALDO_LIGHT_CHAT`, `WALDO_TOOL_SEARCH` and `PROACTIVE_OVER_TELEGRAM` are retired with their code, and the owner's `interruptions_per_day` is gone (switch audit, `claude/switch-retire`). Follow-ups off holds only the message, never the run (#2346). The overnight memory pass always runs: `nightly` leaves the tool, the console and the app's switch list and stays a stored app.v1 kind that gates nothing (`claude/nightly-always`). `WALDO_LEAN_SCHEDULED` and the lean scheduled view are retired with `LOOP_CHECK_BACK_TOOLS` and `DAY_CARD_TOOLS`; a run Waldo starts reads the ordinary job view (`claude/lean-retire`).
 - [ ] E7. Cut the welcome pipeline's caps (#2240–#2242) down to cost backstops.
 - [ ] E8. A shrink-only size guard on `owner-do.ts`, `owner-turn.ts`, `approvals.ts` and `provider.ts`.
 - [ ] E9. Replace the wording-pinned tests (about 990) with scenario tests and one prompt snapshot.

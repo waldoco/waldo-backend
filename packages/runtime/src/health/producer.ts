@@ -97,7 +97,7 @@ export const statedNeedOf = (raw: unknown): StatedNeed | null => {
   return { minutes: minutes.data, changedAt: Number.isFinite(changedAt) ? changedAt : null };
 };
 // A row compiled before the need last changed, or at that instant, may move zone only because the need moved, not the body,
-// so its move is not told to the health trigger. The next compile is on the new need on both sides.
+// so its move is not told to the loop as a change. The next compile is on the new need on both sides.
 const needMovedSince = (stated: StatedNeed, before: Record<string, unknown> | null): boolean => {
   const compiledAt = typeof before?.compiled_at === 'string' ? Date.parse(before.compiled_at) : NaN;
   return stated.changedAt !== null && Number.isFinite(compiledAt) && compiledAt <= stated.changedAt;

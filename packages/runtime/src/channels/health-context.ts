@@ -566,16 +566,6 @@ export function toContextHealthMaterial(
   }
 }
 
-// The zone words a rendered health block shows the model (renderHealth), for checks that keep them out of what leaves.
-export const healthZoneWords = (material: ContextHealthMaterial | null): readonly string[] => {
-  if (material === null) return [];
-  if (isPartialHealth(material)) return material.view.load_zone === undefined ? [] : [material.view.load_zone];
-  return [
-    'form_zone' in material.view ? material.view.form_zone : material.view.recovery_zone,
-    material.narrative.recovery_descriptor, ...(material.narrative.load_descriptor ? [material.narrative.load_descriptor] : []),
-  ];
-};
-
 export type HealthContextBook = Readonly<{
   linked(): boolean;
   // A read that failed or returned a row that is not valid is 'unreadable', never null: null is no row, or health not shared.

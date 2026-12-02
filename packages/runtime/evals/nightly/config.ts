@@ -74,7 +74,7 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
   const toolSearch = !profile && env.WALDO_EVAL_TOOL_SEARCH === 'on';
   const menu = {
     ...(profile ? { ...(profile.toolLoader ? { toolLoader: profile.toolLoader } : {}), forgetBarrier: profile.forgetBarrier, profile: profile.label,
-      ...(profile.leanScheduled ? { leanScheduled: true as const } : {}), ...(profile.modelSetWakes ? { modelSetWakes: true as const } : {}) }
+      ...(profile.modelSetWakes ? { modelSetWakes: true as const } : {}) }
       : toolSearch ? { toolSearch: true } : {}),
   };
   // WALDO_EVAL_COMPACTION=on runs every trial's chat on the canonical store with compaction on, as WALDO_COMPACTION=on does

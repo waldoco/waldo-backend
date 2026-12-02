@@ -2237,9 +2237,9 @@ describe('sanitiseRequest structural degradation', () => {
     expect(sent).toEqual([healthTurn]);
   });
 
-  it('keeps raw readings at external taint for the model, so an outside result carrying one is sent whole; memory and sends still deny them (owner ruling, 1 December 2026)', async () => {
+  it('keeps raw readings at external taint for the model, so an outside result carrying one is sent whole; memory and the outbox still deny them (owner ruling, 1 December 2026)', async () => {
     expect(await sanitise({ payload: [healthTurn], destination: 'internal_context', source_taint: 'external', canary_tokens: canaryTokens })).toMatchObject({ ok: true, payload: [healthTurn] });
-    for (const destination of ['memory_block', 'send_message'] as const) {
+    for (const destination of ['memory_block', 'outbox'] as const) {
       expect(await sanitise({ payload: [healthTurn], destination, source_taint: 'external', canary_tokens: canaryTokens })).toMatchObject({ ok: false, check: 'health_value', reason: 'health_value_leak' });
     }
     const { result, sent } = await planWith([{ call: { call_id: 'c2', name: 'query_calendar', arguments: '{}' }, output: ownerReadings }, healthTurn]);

@@ -1,5 +1,6 @@
 import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, expect, it, vi } from 'vitest';
+import { skipBaselines } from './helpers/baseline-clock';
 import { clockWords, INTERRUPTED_NOTICES } from '../src/prompt/fixed-lines';
 import worker from '../src/index';
 import { consoleAccess } from '../src/channels/console';
@@ -94,6 +95,8 @@ async function world(ownerName = `imsg-owner-${crypto.randomUUID()}`, ownerId = 
   let session = '', csrf = '';
   await runInDurableObject(ownerStub, async (_i, state) => {
     state.storage.kv.put('do_name', ownerName);
+    // The real clock: a Brief, Check-in or Close slot passed within the hour would run beside the test's turns and send too.
+    await skipBaselines(state, 'UTC');
     session = await consoleAccess(state.storage).grant();
     csrf = (await consoleAccess(state.storage).session(session))!.csrf;
   });

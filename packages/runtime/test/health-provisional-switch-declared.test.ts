@@ -25,13 +25,6 @@ describe('HEALTH_PROVISIONAL_SCORES in the Worker config', () => {
   });
 });
 
-describe('HEALTH_SOLO_NOTICE in the Worker config', () => {
-  it('is on for staging and off for production', () => {
-    expect(parsed.vars.HEALTH_SOLO_NOTICE).toBe('0');
-    expect(parsed.env.staging.vars.HEALTH_SOLO_NOTICE).toBe('1');
-  });
-});
-
 describe('HEALTH_FORM_CURVE in the Worker config', () => {
   it('is off in production and on in staging, where the privacy review ADR-0081 asks for has passed', () => {
     expect(parsed.vars.HEALTH_FORM_CURVE).toBe('0');

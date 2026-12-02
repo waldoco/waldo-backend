@@ -85,7 +85,7 @@ const CHANGED_SINCE = {
 // has one version, so its switch went with version 1.
 // The one loop is the only path, so the switches it always brings on (switches.ts) are no longer config (WALDO_TASK_PICKUP,
 // added after the move, is in the list below).
-const REMOVED_SINCE = ['WALDO_TOOL_SEARCH', 'WALDO_LIGHT_CHAT', 'WALDO_SECOND_MESSAGE', 'WALDO_ASYNC_TOOLS', 'CAPACITY_PLAN', 'TOMORROW_TODAY', 'CAPACITY_BUDGET', 'PROACTIVE_ACT_AHEAD', 'WAKE_BRIEF_TURNS_PER_DAY', 'BRIEF_DAY_PLAN', 'PROACTIVE_GATE', 'PROACTIVE_URGENT_PER_DAY', 'OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP', 'PROACTIVE_INTERRUPTS_PER_DAY', 'PROACTIVE_GAP_MIN', 'MEMORY_SELECTION', 'PROACTIVE_INTERVENTIONS', 'WELCOME_V2', 'PROACTIVE_REVIEW_EVERY_MIN', 'MEMORY_DAYTIME_CONSOLIDATOR', 'GOOGLE_REALTIME_TRIAGE', 'PREP_PUSH_NAMES', 'UPDATE_PUSH_NAMES', 'CALENDAR_GROUNDED_PREP', 'OPEN_SIGNUP_SPEND_CEILING_USD', 'WALDO_PROMPT_V2'];
+const REMOVED_SINCE = ['HEALTH_SOLO_NOTICE', 'WALDO_TOOL_SEARCH', 'WALDO_LIGHT_CHAT', 'WALDO_SECOND_MESSAGE', 'WALDO_ASYNC_TOOLS', 'CAPACITY_PLAN', 'TOMORROW_TODAY', 'CAPACITY_BUDGET', 'PROACTIVE_ACT_AHEAD', 'WAKE_BRIEF_TURNS_PER_DAY', 'BRIEF_DAY_PLAN', 'PROACTIVE_GATE', 'PROACTIVE_URGENT_PER_DAY', 'OPEN_SIGNUP_DAILY_CAP', 'OPEN_SIGNUP_TOTAL_CAP', 'PROACTIVE_INTERRUPTS_PER_DAY', 'PROACTIVE_GAP_MIN', 'MEMORY_SELECTION', 'PROACTIVE_INTERVENTIONS', 'WELCOME_V2', 'PROACTIVE_REVIEW_EVERY_MIN', 'MEMORY_DAYTIME_CONSOLIDATOR', 'GOOGLE_REALTIME_TRIAGE', 'PREP_PUSH_NAMES', 'UPDATE_PUSH_NAMES', 'CALENDAR_GROUNDED_PREP', 'OPEN_SIGNUP_SPEND_CEILING_USD', 'WALDO_PROMPT_V2'];
 test('the move kept every var the Worker reads, by name and value, in both environments', (t) => {
   const old = spawnSync('git', ['show', `${BEFORE_MOVE}:packages/runtime/wrangler.jsonc`], { cwd: root, encoding: 'utf8' });
   if (old.status !== 0) { t.skip(`${BEFORE_MOVE} is not in this clone's history`); return; }
@@ -102,7 +102,7 @@ test('the move kept every var the Worker reads, by name and value, in both envir
 
 test('switches added after the move and then removed stay absent in both environments', () => {
   const now = flatConfig(config);
-  for (const vars of [now.vars, now.env.staging.vars]) for (const name of ['EVENT_PUSH_PER_DAY', 'GENERAL_WAKE', 'WAKE_EVENT_GAP_MIN', 'HELD_RAISE', 'SEPARATE_TOGGLES', 'NIGHT_RULE', 'BRIEF_BODY_REVISION', 'OWNER_SPEND_CEILING_USD', 'MEMORY_OUTSIDE_NOTES', 'ONE_LOOP', 'WALDO_TASK_PICKUP', 'PROACTIVE_OVER_TELEGRAM']) assert.ok(!Object.hasOwn(vars, name), name);
+  for (const vars of [now.vars, now.env.staging.vars]) for (const name of ['EVENT_PUSH_PER_DAY', 'GENERAL_WAKE', 'WAKE_EVENT_GAP_MIN', 'HELD_RAISE', 'SEPARATE_TOGGLES', 'NIGHT_RULE', 'BRIEF_BODY_REVISION', 'OWNER_SPEND_CEILING_USD', 'MEMORY_OUTSIDE_NOTES', 'ONE_LOOP', 'WALDO_TASK_PICKUP', 'PROACTIVE_OVER_TELEGRAM', 'WALDO_LEAN_SCHEDULED']) assert.ok(!Object.hasOwn(vars, name), name);
 });
 
 test('a migration switch past its removal date fails wherever it still stands; before it, or once removed, it passes', () => {

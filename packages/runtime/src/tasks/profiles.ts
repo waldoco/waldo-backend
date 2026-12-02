@@ -68,5 +68,6 @@ export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' |
   if (isMachine(row)) return MACHINE_READER;
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;
-  return holdsPrivateAndEgress(tools) && outsideInstructions(row) ? withoutEgress(tools) : tools;
+  // Every task's worker may flag stranger content it reads as malicious (tasks/brain.ts jobFlag).
+  return [...(holdsPrivateAndEgress(tools) && outsideInstructions(row) ? withoutEgress(tools) : tools), 'flag_stranger_content'];
 };

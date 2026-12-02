@@ -45,7 +45,7 @@ export type WhoopOwnerDeps = Readonly<{
   kv: Kv;
   now(): number;
   timezone(): string;
-  // Recomputes the owner's derived rows after readings were committed, and tells the health trigger about a zone change.
+  // Recomputes the owner's derived rows after readings were committed, and tells the owner object about a zone change.
   // woke: the committed readings carry a night that just ended (WAKE_BRIEF). workout: they carry a workout that just ended
   // (WORKOUT_WAKE).
   produce(woke?: boolean, workout?: boolean): Promise<unknown>;
