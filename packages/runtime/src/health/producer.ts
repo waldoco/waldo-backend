@@ -139,7 +139,9 @@ export type SleepStages = Readonly<Record<(typeof STAGES)[number], number>>;
 // for a reader that checks it. Null for any other signal. A food entry's grams likewise, each null when not a finite number.
 // waldoWear is whether the read marked it as a reading from Waldo's own watch app; false for every other reading.
 // min and max are an hourly heart-rate window's lowest and highest; bins an hour's heart-rate bins. Each is null for any other signal.
-export type Reading = Readonly<{ signal: string; day: string; startAt: string | null; endAt: string | null; timezone: string | null; value: number; method: string | null; stages: SleepStages | null; waldoWear?: boolean; workout?: WorkoutDetail | null; nutrition?: NutritionGrams | null; min?: number | null; max?: number | null; bins?: HeartRateBins | null }>;
+// The kinds of revision 22 that carry their own keys beyond a value, as the plane returns them under detail.
+const STRUCTURED_SIGNALS: readonly string[] = ['blood_pressure', 'health_alert', 'ecg', 'state_of_mind', 'workout_route'];
+export type Reading = Readonly<{ detail?: Readonly<Record<string, unknown>> | null; signal: string; day: string; startAt: string | null; endAt: string | null; timezone: string | null; value: number; method: string | null; stages: SleepStages | null; waldoWear?: boolean; workout?: WorkoutDetail | null; nutrition?: NutritionGrams | null; min?: number | null; max?: number | null; bins?: HeartRateBins | null }>;
 const MACROS = ['protein_g', 'carbohydrate_g', 'fat_g'] as const;
 export type NutritionGrams = Readonly<Record<(typeof MACROS)[number], number | null>>;
 export type HeartRateBins = Readonly<{ fromBpm: number; outside: readonly number[]; inside: readonly number[] }>;
@@ -192,6 +194,7 @@ const reading = (raw: unknown): Reading | null => {
     waldoWear: r.waldo_wear === true,
     workout: r.signal === 'workout' ? workoutDetailOf(r.activity, r.workout) : null,
     nutrition: r.signal === 'nutrition' ? nutritionOf(r.nutrition) : null,
+    detail: STRUCTURED_SIGNALS.includes(r.signal) ? (asRecord(r.detail) ?? {}) : null,
     min: r.signal === 'heart_rate_window' && typeof r.min === 'number' && Number.isFinite(r.min) ? r.min : null,
     max: r.signal === 'heart_rate_window' && typeof r.max === 'number' && Number.isFinite(r.max) ? r.max : null,
     bins: r.signal === 'heart_rate_bins_window' ? binsOf(r.bins) : null,
