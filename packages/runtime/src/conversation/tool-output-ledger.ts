@@ -7,7 +7,8 @@ import { forgetSourceBatch } from '../memory/selective-forget';
 import type { ContextFragment } from '../context-composer/types';
 import { literalJsonTextRedactor, type SourceTaint } from '@waldo/contracts';
 import { approvalNamed } from './tool-rounds';
-import { prepareWithScribe, type StrictSchema } from '../scribe/prepare';
+import { credentialSpansOut } from '../scribe/sanitiser';
+import { preparePromptSourceText } from '../context-composer/source-sanitisation';
 
 export type ToolOutputEntry = Readonly<{
   tool: string;
@@ -52,27 +53,6 @@ const evicted = (rows: Iterable<[string, ToolOutputEntry]>, added: ToolOutputEnt
   const all = [...rows];
   const kind = all.filter(([, row]) => row.origin !== undefined && ownersRow(row) === ownersRow(added) && row.thread === added.thread).map(([key]) => key).sort();
   return [...all.filter(([, row]) => row.origin === undefined).map(([key]) => key), ...kind.slice(0, Math.max(0, kind.length - MAX_KEPT))];
-};
-
-const summaryAdmissionSchema: StrictSchema<string> = {
-  safeParse(value) {
-    return typeof value === 'string' ? { success: true, data: value } : { success: false };
-  },
-};
-
-// Tool-output summaries are staged into later turns. Reject fence closers, injected
-// instructions, and structured secrets before persistence so a poisoned ring cannot
-// fail every subsequent turn. Exact session canaries are checked when context is read;
-// they are not known at ledger-write time.
-const admitsForPrompt = (summary: string, taint: SourceTaint): boolean => {
-  // The exact-canary check is turn-scoped and meaningless here (the real tokens do not exist
-  // yet), but the contract schema requires exactly 3 distinct 16-hex tokens. Random throwaway
-  // tokens satisfy the schema with no false-positive risk (48 hex chars of entropy per call)
-  // while fence/instruction/secret guards run at this turn-independent boundary. The payload must survive unrewritten: a fragment the scribe
-  // would transform on its way to the canvas is staged differently than what was recorded.
-  const throwawayCanaries = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
-  const prepared = prepareWithScribe(summary, summaryAdmissionSchema, 'system_prompt', taint, throwawayCanaries);
-  return prepared.ok && prepared.value === summary;
 };
 
 // Summary text is disposable display data, not tool authority. During an active
@@ -128,16 +108,8 @@ const shownRows = async (storage: KeyValueStorage, options: Readonly<{ proposalS
     .filter(([key, row]) => key !== 'toolout-count' && kept(row))
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(-MAX_KEPT);
-  // Same guard on read: legacy entries persisted before the write guard existed are evicted
-  // from storage (self-heal - this is the eviction the dead-turn ring could not perform) and
-  // excluded from the staged fragments, so the next turn composes clean and the ring resumes.
-  const poisonedKeys: string[] = [];
-  const clean = entries.filter(([key, entry]) => {
-    if (admitsForPrompt(entry.summary, 'external')) return true;
-    poisonedKeys.push(key);
-    return false;
-  });
-  if (poisonedKeys.length > 0) await storage.delete(poisonedKeys);
+  // fence: credentials never reach the model. A summary kept before the write removed them loses them here, in place.
+  const clean = entries.map(([key, entry]) => [key, { ...entry, summary: credentialSpansOut(entry.summary, []) }] as const);
   // An output that names an approval shows the desk's current state, never its snapshot; without one it is withheld.
   const current = await Promise.all(clean.map(async ([, entry]) => {
     const id = entry.proposal_ref === undefined ? approvalNamed(entry.tool, entry.summary) : entry.proposal_ref;
@@ -156,6 +128,12 @@ const shownRows = async (storage: KeyValueStorage, options: Readonly<{ proposalS
 const carriedRows = async (storage: KeyValueStorage, options: Readonly<{ proposalState?: ProposalState }>, texts: readonly string[], kept: (row: ToolOutputEntry) => boolean) =>
   (await shownRows(storage, options, texts, kept)).filter(({ entry, desk }) => desk || entry.taint === null)
     .map(row => ({ ...row, text: row.desk || row.entry.ok ? row.text : failureOf(row.entry) }));
+
+// The composer's own check, with throwaway canaries: the real ones are the turn's, and no stored row can hold them.
+const composable = (fragment: ContextFragment): boolean => {
+  const canaries = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
+  try { return preparePromptSourceText(fragment.text, fragment.source.source_taint, canaries, 'material') === fragment.text; } catch { return false; }
+};
 
 const fragmentOf = ({ entry, seq, text }: Readonly<{ entry: ToolOutputEntry; seq: string; text: string }>): ContextFragment => ({
   text,
@@ -184,9 +162,8 @@ export const toolOutputLedger = (storage: KeyValueStorage, options: Readonly<{ p
   forgetSourcesCurrent(topic: string) { return storage.kv?.list ? ledgerSourcesFromRows(topic, storage.kv.list<ToolOutputEntry>({ prefix: 'toolout:' })) : null; },
   async forgetSources(topic: string) { return ledgerSourcesFromRows(topic, await storage.list<ToolOutputEntry>({ prefix: 'toolout:' })); },
   async record(entry: Omit<ToolOutputEntry, 'at'> & { at: number }, scope?: RunEffectScope): Promise<void> {
-    const summary = entry.summary.length > MAX_SUMMARY_CHARS ? `${entry.summary.slice(0, MAX_SUMMARY_CHARS)}...` : entry.summary;
-    // Admission guard at write time: a poisoned summary is dropped, never persisted.
-    if (!admitsForPrompt(summary, 'external')) return;
+    // fence: credentials are never kept; the rest of the summary is, whatever the scribe would make of it as instructions.
+    const summary = credentialSpansOut(entry.summary.length > MAX_SUMMARY_CHARS ? `${entry.summary.slice(0, MAX_SUMMARY_CHARS)}...` : entry.summary, []);
     const link = approvalNamed(entry.tool, entry.summary);
     const row: ToolOutputEntry = { ...entry, origin: entry.origin ?? 'machine', summary, ...(link === undefined ? {} : { proposal_ref: link }) };
     const count = (await storage.get<number>('toolout-count')) ?? 0;
@@ -213,9 +190,11 @@ export const toolOutputLedger = (storage: KeyValueStorage, options: Readonly<{ p
   async recent(texts: readonly string[] = [], thread?: string): Promise<readonly ContextFragment[]> {
     return (await shownRows(storage, options, texts, row => row.thread === thread)).map(fragmentOf);
   },
-  // What a later turn of the chat may read, a scheduled job's included.
+  // What a later turn of the chat may read, a scheduled job's included. These go to the context composer, which stages a
+  // fragment only as written and fails the whole turn on one it would refuse or rewrite; a row it cannot stage stays kept,
+  // and the owner's own turns read it through ownerTurnResults.
   async carried(texts: readonly string[] = [], thread?: string): Promise<readonly ContextFragment[]> {
-    return (await carriedRows(storage, options, texts, row => row.thread === thread)).map(fragmentOf);
+    return (await carriedRows(storage, options, texts, row => row.thread === thread)).map(fragmentOf).filter(composable);
   },
   // What the owner's own earlier turns' tools returned, as a later owner turn may read it, then each card the owner can approve
   // in words here that no kept row names. A card a machine turn raised, or one whose row was pushed out, is otherwise reachable

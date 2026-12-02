@@ -7,7 +7,9 @@ import { toolOutputLedger } from '../src/conversation/tool-output-ledger';
 import { claimStore } from '../src/memory/claims';
 import { ensureSchema } from '../src/tracer/schema';
 import { holdTopic } from './helpers/pending-topic';
-import { admitEach } from '../src/channels/owner-turn';
+import { carryEach } from '../src/channels/owner-turn';
+import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
+import { CREDENTIAL_MARKER } from '../src/scribe/sanitiser';
 import { pinOutsideBaselines } from './helpers/baseline-clock';
 
 beforeEach(pinOutsideBaselines);
@@ -98,20 +100,37 @@ const appTurn = async (name: string, forgetting: boolean, seed = seedLedger) => 
 
 afterEach(() => { vi.unstubAllGlobals(); model.requests = []; model.sent = []; });
 
-// Each earlier result and each saved-file receipt line passes the outside-data gate on its own: one the gate would change is
-// left out and the rest stay; the newest are kept whole within the size, the oldest left out.
-describe('admitting outside data item by item', () => {
-  const admits = async (item: string) => !item.includes('BAD');
-  it('leaves out only the item the gate refuses', async () => {
-    expect(await admitEach(['- a', '- BAD b', '- c'], admits, 100)).toEqual(['- a', '- c']);
+// Every earlier result and saved-file receipt line joins the owner turn: only a credential or canary is removed, in place. The
+// newest ride whole within the size; an older or longer one is stored for the turn and shown by its id, never left out.
+describe('carrying outside data item by item', () => {
+  const canary = 'c0ffee00c0ffee00';
+  it('removes only the credential or canary, in place, and keeps the rest of the item', () => {
+    expect(carryEach(['- a', `- mail said ${canary} then lunch at 1`, '- c'], [canary], 1_000)).toEqual(['- a', `- mail said ${CREDENTIAL_MARKER} then lunch at 1`, '- c']);
   });
-  it('keeps the newest items whole within the size, counting only what it keeps', async () => {
-    expect(await admitEach(['- old', '- BAD huge'.padEnd(80, 'x'), '- mid', '- new'], admits, 12)).toEqual(['- mid', '- new']);
-    expect(await admitEach(['- one', '- two'], admits, 4)).toEqual([]);
+  it('keeps the newest whole within the size and stores the rest, each readable to its last character', async () => {
+    const store = inMemoryToolOutputStore();
+    const old = `- old ${'x'.repeat(80)} end-of-old`;
+    const shown = carryEach([old, '- mid', '- new'], [], 16, store);
+    expect(shown.slice(1)).toEqual(['- mid', '- new']);
+    const id = /stored as (to-\d+)/.exec(shown[0]!)?.[1];
+    expect((await store.read(id!, 0, 1_000))?.text).toBe(old);
+  });
+  it('with no store, carries every item whole', () => {
+    expect(carryEach(['- one', '- two'], [], 4)).toEqual(['- one', '- two']);
   });
 });
 
 describe('an earlier tool result in the ledger, then one owner turn', () => {
+  // A row the context composer cannot stage as written (here a task status whose step count reads as a health number) still
+  // leaves the next owner turn able to reply, and the turn still carries it on the owner's message.
+  const seedUnstageable = (state: DurableObjectState) => toolOutputLedger(state.storage).record({ tool: 'check_task', ok: true, at: Date.now(), taint: null, origin: 'owner',
+    summary: `{"ok":true,"data":{"job_id":"job_b1b2c3d4e5f6","title":"${MARKER} venues","state":"running","age_minutes":0,"steps":3}}` });
+  it.each([['Telegram', telegramTurn], ['app', appTurn]] as const)('%s: a result the composer cannot stage as written does not stop the next owner turn replying', async (surface, turn) => {
+    const { replies } = await turn(`cross-turn-unstageable-${surface}`, false, seedUnstageable);
+    expect(replies.length).toBeGreaterThan(0);
+    expect(ownerTurn(replies.at(-1)!)).toContain(`${MARKER} venues`);
+  });
+
   it.each([['Telegram', telegramTurn], ['app', appTurn]] as const)('%s: the owner turn carries the result once as external data, the instructions never, and no new copy is stored', async (surface, turn) => {
     const { replies, before, after } = await turn(`cross-turn-${surface}`, false);
     expect(replies.length).toBeGreaterThan(0);

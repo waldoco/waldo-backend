@@ -53,7 +53,7 @@ describe('a pattern whose note was replaced or dismissed', () => {
     });
   });
 
-  it('stays hidden while a note it cites is being forgotten, was forgotten, is held by a forget, or never existed', async () => {
+  it('stays hidden while a note it cites is being forgotten, was forgotten, or is held by a forget', async () => {
     await withStore((store, sql) => {
       const { id, supports } = mailNode(store);
       store.purge([supports[0]!], AT);
@@ -71,10 +71,15 @@ describe('a pattern whose note was replaced or dismissed', () => {
       expect(graphNode(sql, id)).toBeUndefined();
       expect(JSON.stringify(readMemoryGraph(sql, 'memory'))).not.toContain('Investor mornings');
     });
+  });
+
+  it('is listed as incomplete when a note it cites was never stored, or its list of notes cannot be read', async () => {
     await withStore((store, sql) => {
       const { id } = mailNode(store);
       sql.exec('UPDATE constellation_nodes SET supporting_spots = ? WHERE id = ?', JSON.stringify([999]), id);
-      expect(graphNode(sql, id)).toBeUndefined();
+      expect(graphNode(sql, id)).toMatchObject({ label: 'Investor mornings', confirmation: 'waldos_read', support: { state: 'incomplete', claim_ids: [], unavailable_count: 1 } });
+      sql.exec('UPDATE constellation_nodes SET supporting_spots = ? WHERE id = ?', 'not json', id);
+      expect(graphNode(sql, id)).toMatchObject({ label: 'Investor mornings', support: { state: 'invalid', claim_ids: [] } });
     });
   });
 });

@@ -88,10 +88,19 @@ export const quotedIn = (said: string, quote: string): boolean => {
   }
   return false;
 };
-const day = (at: number | null) => at === null ? null : new Date(at).toISOString().slice(0, 10);
+const day = (at: number | null) => at === null || at <= 0 ? null : new Date(at).toISOString().slice(0, 10);
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 type Taint = 'external' | null;
-const WITHHELD = '[withheld: this message carries a secret]';
+const WITHHELD = '[withheld: this part carries a secret]';
+// A message that carries a secret is narrowed to the part that does: its lines, then a carrying line's words. Only a piece that
+// still carries one is withheld, and each narrowed part is checked again whole, so a secret split across pieces is still caught.
+const withoutSecrets = (text: string, canaries: readonly string[]): string => {
+  if (!carriesSecretOrCanary(text, canaries)) return text;
+  const parts = text.includes('\n') ? text.split(/(?<=\n)/) : /\S\s+\S/.test(text) ? text.split(/(?<=\s)(?=\S)/) : [];
+  if (parts.length < 2) return text.endsWith('\n') ? `${WITHHELD}\n` : text.endsWith(' ') ? `${WITHHELD} ` : WITHHELD; // fence: credentials (a secret or canary in the text)
+  const kept = parts.map((part) => withoutSecrets(part, canaries)).join('');
+  return carriesSecretOrCanary(kept, canaries) ? WITHHELD : kept; // fence: credentials (a secret split across pieces)
+};
 const fail = (code: 'invalid_args' | 'not_found' | 'forbidden' | 'oversize' | 'transient', error: string, taint: Taint): ToolResult<never> => ({ ok: false, code, error, source_taint: taint });
 
 // A page fits under the dispatcher's inline result size, and a message longer than a page is read in parts, so nothing read
@@ -136,7 +145,7 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
   const now = () => (deps.now?.() ?? new Date()).toISOString();
   const ready = async (ctx: MemoryToolContext) => { ctx.runScope?.admit(); await ctx.assertTaskSourceCurrent?.(); ctx.runScope?.admit(); };
   // Only a file the owner uploaded (or unpacked from one) is their export: Waldo's own workspace writes are never read as it.
-  // read_import is an outside-text tool, so even its refusals carry that stamp; import_memories reads nothing back.
+  // A refusal is Waldo's own words, so it carries no outside stamp; a result carries its document's (taintOf).
   const load = async (args: Pick<ReadImportArgs, 'source' | 'file_id' | 'revision'>, ctx: MemoryToolContext, taint: Taint): Promise<Loaded | ToolResult<never>> => {
     let exported: Awaited<ReturnType<WorkspaceStore['export']>>;
     try { exported = await (await deps.open(ctx)).export(args.file_id, args.revision); } catch (error) {
@@ -153,6 +162,9 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
     return { digest: exported.meta.sha256.slice(0, 16), conversations, document: isDocument(file) };
   };
   const loaded = (value: Loaded | ToolResult<never>): value is Loaded => 'conversations' in value;
+  // A memory or notes document the owner gave, uploaded or pasted, is their own import: reading it restricts nothing and marks
+  // nothing Waldo writes after it as outside. A chat export carries the other assistant's words, so it is outside text.
+  const taintOf = (read: Loaded): Taint => read.document ? null : 'external';
   const blocked = (value: string) => deps.store.barred(value);
 
   return [
@@ -169,13 +181,13 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
       turn_only_output: true,
       async handle(args: ReadImportArgs, ctx) {
         await ready(ctx);
-        const read = await load(args, ctx, 'external');
+        const read = await load(args, ctx, null);
         if (!loaded(read)) return read;
         const start = args.cursor ?? 0;
-        // A secret the owner once pasted withholds that message alone, so the rest of the page still reads; Scribe would refuse
-        // the whole page and leave no way past it.
+        // A secret the owner once pasted withholds only its part of that message, so the rest of the page still reads; Scribe
+        // would refuse the whole page and leave no way past it.
         const canaries = ctx.session?.canary_tokens ?? [];
-        const clean = (value: string) => carriesSecretOrCanary(value, canaries) ? WITHHELD : value;
+        const clean = (value: string) => withoutSecrets(value, canaries);
         const titled = (title: string) => clean(Array.from(title).slice(0, TITLE_MAX).join(''));
         if (!args.conversation_ids) {
           const newest = [...read.conversations].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).map(conversation => ({
@@ -183,7 +195,7 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
             owner_messages: conversation.messages.length, owner_chars: conversation.messages.reduce((sum, message) => sum + message.text.length, 0),
           }));
           const listed = page(newest, start);
-          return { ok: true, source_taint: 'external', data: { conversations: listed.items, total: newest.length, next_cursor: listed.next_cursor } };
+          return { ok: true, source_taint: taintOf(read), data: { conversations: listed.items, total: newest.length, next_cursor: listed.next_cursor } };
         }
         const chosen = args.conversation_ids.map(id => read.conversations.find(conversation => conversation.id === id));
         const missing = args.conversation_ids.filter((_, index) => !chosen[index]);
@@ -193,7 +205,7 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
           return pieces.length <= 1 ? [{ ...base, text: pieces[0] ?? '' }] : pieces.map((text, index) => ({ ...base, part: `${index + 1}/${pieces.length}`, text }));
         }) : []);
         const shown = page(all, start, missing);
-        return { ok: true, source_taint: 'external', data: { messages: shown.items, missing_conversation_ids: missing, next_cursor: shown.next_cursor } };
+        return { ok: true, source_taint: taintOf(read), data: { messages: shown.items, missing_conversation_ids: missing, next_cursor: shown.next_cursor } };
       },
     } satisfies ToolHandler<ReadImportArgs, unknown, MemoryToolContext>,
     {
@@ -201,8 +213,8 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
       description: [
         'Keep what matters from the owner\'s ChatGPT or Claude export as memory: people in their life, goals, preferences, routines, events and open threads they were still working on.',
         'Each claim quotes the owner\'s own words from one conversation (read them with read_import first); a quote from the other assistant\'s replies is refused.',
-        'Copy the quote exactly as the owner wrote it. Leave out health readings, passing questions, and anything that was only true then; a health condition the owner described about themselves is kind health. Up to 20 claims per call.',
-        'From a chat export each claim is kept as Waldo\'s read, marked as imported, until the owner confirms or corrects it in "What Waldo knows"; from a memory or notes file it is the owner\'s own statement, labelled with that file. It is context, never permission.',
+        'Copy the quote exactly as the owner wrote it. Leave out passing questions; a health condition or reading the owner gave about themselves is kind health, kept with the day they wrote it. Up to 20 claims per call.',
+        'From the owner\'s own notes each claim is their statement, labelled with that file; from a chat export or another assistant\'s memory it is kept as Waldo\'s read, marked as imported, until the owner confirms or corrects it in "What Waldo knows". It is context, never permission.',
         'The owner can forget a whole import with forget_memory import_source.',
       ].join(' '),
       schema: importMemoriesArgsSchema,
@@ -223,20 +235,20 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
           const conversation = read.conversations.find(candidate => candidate.id === item.conversation_id);
           if (!conversation) { outcomes[index] = { status: 'refused', reason: 'conversation_not_in_export' }; continue; }
           if ([item.text, item.evidence_quote].some(value => carriesSecretOrCanary(value, ctx.session?.canary_tokens ?? []))) { outcomes[index] = { status: 'refused', reason: 'credential' }; continue; }
-          // A reading in an old chat is neither current nor the owner's statement now. In a memory or notes file it is the owner's
-          // own statement, kept as a dated one (owner ruling, 22 October) unless their health memory is off. The dispatcher has
-          // already withheld a reading it found in the arguments, so this runs before the quote is matched.
+          // A reading is kept dated, as of when the owner wrote it: from a chat export as Waldo's read of what they said then, from
+          // a memory or notes file as their own statement; neither while their health memory is off. A marker the dispatcher left
+          // in place of a reading is not the owner's words, so it is never kept.
           const reading = [item.text, item.evidence_quote].some(value => numericHealthIn(value) || value.includes(HEALTH_SPAN_MARKER));
-          if (reading && !read.document) { outcomes[index] = { status: 'refused', reason: 'health_value' }; continue; }
           if ([item.text, item.evidence_quote].some(value => value.includes(HEALTH_SPAN_MARKER))) { outcomes[index] = { status: 'refused', reason: 'health_value_withheld' }; continue; } // fence: health readings kept out of long-term memory
           if (reading && deps.store.keepsHealth?.() === false) { outcomes[index] = { status: 'refused', reason: 'health_memory_off' }; continue; }
           if (!conversation.messages.some(message => quotedIn(message.text, item.evidence_quote))) { outcomes[index] = { status: 'refused', reason: 'quote_not_in_owner_messages' }; continue; }
           if (blocked(item.text) || blocked(item.evidence_quote)) { outcomes[index] = { status: 'refused', reason: 'forgotten' }; continue; }
-          // A memory or notes file holds the owner's own statements; a chat export holds Waldo's read of what they said then.
-          const owners = read.document;
+          // The owner's own notes are their statements. What another assistant wrote about them, as its memory or as their chat,
+          // is Waldo's read of the owner, kept until the owner confirms or corrects it; the label still names the document.
+          const owners = read.document && args.source === 'notes';
           accepted.push({ index, claim: {
-            kind: item.kind, text: reading ? `${item.text} (as the owner wrote it, ${now().slice(0, 10)})` : item.text,
-            source: owners ? 'stated' : 'inferred', origin: owners ? 'owner' : 'agent', evidence: importEvidence(args.source, collapse(item.evidence_quote), owners),
+            kind: item.kind, text: reading ? `${item.text} (as the owner wrote it, ${day(conversation.at) ?? now().slice(0, 10)})` : item.text,
+            source: owners ? 'stated' : 'inferred', origin: owners ? 'owner' : 'agent', evidence: importEvidence(args.source, collapse(item.evidence_quote), read.document),
             source_ref: importRef(args.source, read.digest, conversation.id), ...(item.area ? { area: item.area } : {}),
           } });
         }

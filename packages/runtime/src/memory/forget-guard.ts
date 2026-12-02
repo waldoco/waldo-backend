@@ -52,7 +52,7 @@ export const forgettableTopic = (topic: string): boolean => {
 };
 
 // What an unfinished forget still holds: the words of claims mid-purge and the topics whose purge has not settled. Recall,
-// the nightly pass and promotion withhold whatever carries one of them, and nothing else.
+// the nightly pass and promotion withhold whatever carries one of them, and nothing else. (fence: forget)
 export const heldTopicsOf = (store: Pick<ClaimStore, 'claims' | 'pendingTopics'>): string[] =>
   [...store.claims('purging').flatMap(claim => [claim.text, claim.evidence]), ...store.pendingTopics()];
 export const holdsIn = (held: readonly string[]) => (...values: readonly (string | null | undefined)[]): boolean =>

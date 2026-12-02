@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { buildSessionState, type TaskResult } from '@waldo/contracts';
-import { claimStore, promotionInput } from '../src/memory/claims';
+import { claimStore, JOIN_SPOTS_MAX, promotionInput } from '../src/memory/claims';
 import { constellationJoinApplier, JOIN_PROPOSAL, joinLifeModelHandler, startConstellationJoin } from '../src/memory/constellation-join';
 import { numericHealthIn, sanitise } from '../src/scribe/sanitiser';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
@@ -64,6 +64,22 @@ describe('a week of HRV dips joins into a constellation that carries the number,
       const merged = claims.combine([week[0]!, week[1]!], { kind: 'health', text: 'HRV dipped to 36-37 ms on two mornings after late calls' }, new Date(NOW).toISOString());
       expect(merged).not.toBeNull();
       expect(claims.claims().find(claim => claim.id === merged)?.text).toBe('HRV dipped to 36-37 ms on two mornings after late calls');
+    });
+  });
+});
+
+describe('a join over more spots than one brief lists', () => {
+  it('lists the newest page and says how many older spots exist, by area and id range, and how to read them', async () => {
+    await inDo(async state => {
+      const claims = claimStore(state.storage.sql, work => state.storage.transactionSync(work));
+      for (let i = 0; i < JOIN_SPOTS_MAX + 6; i++) claims.add({ kind: 'fact', text: `The owner mentioned synthetic errand number ${i} in passing.`, source: 'stated', evidence: `errand ${i}`, origin: 'owner', area: i < 4 ? 'home' : 'work' }, new Date(NOW - (500 - i) * 60_000).toISOString());
+      const ids = claims.claims().map(claim => claim.id).sort((a, b) => a - b);
+      const input = promotionInput(claims);
+      expect(input.match(/<spot id=/g)).toHaveLength(JOIN_SPOTS_MAX);
+      expect(input).toContain(`<spot id="${ids.at(-1)}"`);
+      expect(input).not.toContain(`<spot id="${ids[0]}"`);
+      expect(input).toContain(`<older_spots count="6" ids="${ids[0]}-${ids[5]}" areas="home:4,work:2">`);
+      expect(input).toContain('read_memory');
     });
   });
 });

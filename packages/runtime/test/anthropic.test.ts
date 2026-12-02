@@ -614,9 +614,10 @@ describe('AnthropicMessagesAdapter structured output', () => {
     } });
   });
 
+  // Memory's schemas carry no count caps, so they may hold no bound the API refuses; the test above proves
+  // the move on a schema that does. Whatever each owner-path schema carries, what is sent holds none.
   it('sends every owner-path output schema in a shape the API accepts', async () => {
     for (const [name, schema] of Object.entries({ CLAIM_OPS_SCHEMA, SOURCE_CLAIMS_SCHEMA, PROMOTION_SCHEMA, reaction: reactionSchema(['👍', '🙏']) })) {
-      expect(refusedIn(schema as Record<string, unknown>).length > 0 || name !== 'CLAIM_OPS_SCHEMA', `${name} no longer carries a refused bound; the scan below proves nothing for it`).toBe(true);
       expect(refusedIn(await sentSchema(schema as Record<string, unknown>)), name).toEqual([]);
     }
   });

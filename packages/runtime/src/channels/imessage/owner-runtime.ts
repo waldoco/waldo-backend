@@ -14,7 +14,6 @@ import { ownerWords, type InboundPart } from '../owner-inbound-turn';
 import { uploadKeeper } from '../upload-keeper';
 import { workspaceOwnerHost } from '../workspace-host';
 import type { TapbackPort } from '../../tools/live/react-to-message';
-import { HEALTH_SPAN_MARKER, redactNumericHealth } from '../../scribe/sanitiser';
 import { STANDARD_REACTION_EMOJI } from '../reactions';
 
 // Small adapters the physical owner DO composes; the brain (responder, memory, tools, effect
@@ -62,7 +61,7 @@ export const admitIMessageHandoff = async (host: OwnerHost, input: IMessageTurnH
     bridgeDoName: input.bridgeDoName, commandId, occurredAt: Math.min(input.occurredAt, Date.now()), ...(media.data ? { media: media.data } : {}), ...(messageRef ? { messageRef } : {}),
     ...(input.unreadable ? { unreadable: true as const } : {}),
     ...(input.envelope.replyTo || ref?.threadOriginatorId ? { ownerThreaded: true as const } : {}),
-    ...(input.replyQuote !== undefined ? { replyNote: `[Replying to your message: ${JSON.stringify(redactNumericHealth(input.replyQuote, HEALTH_SPAN_MARKER))}]` } : {}),
+    ...(input.replyQuote !== undefined ? { replyNote: `[Replying to your message: ${JSON.stringify(input.replyQuote)}]` } : {}),
   });
   return result.kind;
 };
@@ -85,7 +84,7 @@ export const noteIMessageReactionHandoff = async (host: OwnerHost, input: IMessa
   const conversationRef = JSON.stringify(['imessage', binding.data.bridgeId, binding.data.accountId, binding.data.chatGuid]);
   const key = await sha256Hex(JSON.stringify([conversationRef, input.target.messageGuid, input.target.partIndex, input.type]));
   new IMessageOwnerInbox(host.storage).noteReaction({ key, conversationRef, bindingDigest: record.bindingDigest,
-    line: `[Owner reacted ${TAPBACK[input.type]} to your message: ${JSON.stringify(redactNumericHealth(input.quoted, HEALTH_SPAN_MARKER))}]` }, input.action);
+    line: `[Owner reacted ${TAPBACK[input.type]} to your message: ${JSON.stringify(input.quoted)}]` }, input.action);
   return 'noted';
 };
 

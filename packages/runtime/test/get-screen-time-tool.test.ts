@@ -40,6 +40,16 @@ describe('get_screen_time', () => {
     expect(calls).toEqual([{ fn: 'screen_time_days_read', message: `screen_time.days_read.do-x.${md5Hex(payload)}`, args: { p_do_name: 'do-x', p_payload: payload } }]);
   });
 
+  it('reads an iPhone day, with its Apple categories and no unlocks, like an Android one', async () => {
+    const { unlocks: _none, ...phone } = summary('2026-11-02', 150);
+    const { handler } = fake({ days: [{ device_id: '0c9d6a7e-1f2b-4c3d-8e9f-0a1b2c3d4e58', device: 1, received_at: '2026-11-03T01:00:00.000Z', summary: { ...phone, platform: 'ios', categories: [{ category: 'entertainment', minutes: 60 }, { category: 'health_fitness', minutes: 20 }] } }] });
+    const answer = await handler.handle(range, ctx);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok || answer.data.state !== 'available') throw new Error('expected a read');
+    expect(answer.data.days).toHaveLength(1);
+    expect(answer.data.days[0]).toMatchObject({ screen_on_minutes: 150, categories: [{ category: 'entertainment', minutes: 60 }, { category: 'health_fitness', minutes: 20 }] });
+  });
+
   it('returns each phone\'s day apart, without the zone, platform or installation id', async () => {
     const { handler } = fake({ days: [stored(1, '2026-11-01', 200), stored(1, '2026-11-02', 260), stored(2, '2026-11-02', 30)] });
     const answer = await handler.handle(range, ctx);

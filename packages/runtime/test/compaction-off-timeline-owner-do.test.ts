@@ -133,19 +133,24 @@ it('with the wake switch on, as in staging, the chat is compacted in a later ala
   calls.length = 0;
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(doName)), async (_instance, state) => {
     const net = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => sent(String(input instanceof Request ? input.url : input)));
+    // The wake a drain arms is a real alarm, and the runtime serves it on its own OwnerDO over this storage, with the test
+    // config's compaction off: that pass would take the ask and write no summary. The passes this test runs are the wakes.
+    const armed = vi.spyOn(state.storage, 'setAlarm').mockResolvedValue(undefined);
     const instance = new OwnerDO(state, { ...env, WALDO_COMPACTION: 'on', WALDO_COMPACTION_WAKE: '1', WALDO_ONE_TIMELINE: '0', WALDO_HISTORY_BUDGET_TOKENS: '11429',
       OPENAI_API_KEY: 'fictional-model-key', WHATSAPP_ACCESS_TOKEN: 'fictional-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: 'fictional-phone-id' });
     try {
       for (let index = 0; index < 12; index++) await deliver(instance, `wamid.offline-wake.${index}`, `Note ${index}: ${NOTE}`, doName);
       // The drains that made the chain due only asked; the summary waits for a pass of its own.
       expect(calls.some(isSummary)).toBe(false);
+      // Past the wake's delay, as a loaded machine's slow drains are: nothing but these passes takes the ask.
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
       // A pass with no room left for the summary's budget (counted on the real clock) defers it to the next, as a later alarm
       // would in production; a loaded machine can need several.
       for (let pass = 0; pass < 8 && !calls.some(isSummary); pass++) await instance.alarm();
       expect(calls.filter(isSummary)).toHaveLength(1);
       const summary = [...(await state.storage.list<ConversationEntry>({ prefix: 'conv:' })).values()].find((row) => row.role === 'compaction');
       expect(summary?.modelPayload).toBe(SUMMARY);
-    } finally { net.mockRestore(); await state.storage.deleteAlarm(); }
+    } finally { net.mockRestore(); armed.mockRestore(); await state.storage.deleteAlarm(); }
   });
 }, 240_000);
 

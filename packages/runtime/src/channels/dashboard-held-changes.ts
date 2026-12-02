@@ -1,13 +1,11 @@
 import { z } from 'zod';
-import { numericHealthIn } from '../scribe/sanitiser';
 import { localIso } from './reminders';
 import type { Change } from './update-cards';
 
 // The console Today view's held changes: what the update sweep recorded on the owner's day that never reached them, newest
 // first: not sent as an update or applied as a revision (either marks the record delivered) and not folded into a card that went
 // out. A console read, not an app contract. Every field is picked by name: times, the change kind, a calendar title, a mail's
-// sender and subject; never a snippet, description, location or attendee. A field that carries a health value is withheld
-// whole, as a machine brief drops one.
+// sender and subject; never a snippet, description, location or attendee.
 export const DASHBOARD_HELD_CHANGES_PATH = '/console/dashboard/api/v1/held-changes';
 export const HELD_CHANGES_LIMIT = 50;
 
@@ -25,7 +23,7 @@ export const heldChangesSchema = z.strictObject({
 });
 export type HeldChanges = z.infer<typeof heldChangesSchema>;
 
-const kept = (value: unknown): string | null => typeof value === 'string' && value && !numericHealthIn(value) ? value.slice(0, 1024) : null;
+const kept = (value: unknown): string | null => typeof value === 'string' && value ? value.slice(0, 1024) : null;
 const shown = (value: unknown): string | null => typeof value === 'string' && value ? value.slice(0, 64) : null;
 
 const heldChange = (change: Change, recordedAt: string): HeldChanges['changes'][number] | null => {

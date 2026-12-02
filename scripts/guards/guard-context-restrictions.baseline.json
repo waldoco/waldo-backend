@@ -16,7 +16,7 @@
     "count_cap": 1
   },
   "packages/runtime/src/channels/agent-mail/turn.ts": {
-    "withholding": 8,
+    "withholding": 4,
     "text_cut": 2
   },
   "packages/runtime/src/channels/app-api.ts": {
@@ -64,20 +64,13 @@
     "count_cap": 1
   },
   "packages/runtime/src/channels/common-browser-host.ts": {
-    "text_cut": 6
+    "text_cut": 5
   },
   "packages/runtime/src/channels/console-chat.ts": {
     "text_cut": 2
   },
   "packages/runtime/src/channels/console-link.ts": {
     "count_cap": 2
-  },
-  "packages/runtime/src/channels/console-signup.ts": {
-    "text_cut": 1
-  },
-  "packages/runtime/src/channels/coverage.ts": {
-    "count_cap": 1,
-    "text_cut": 1
   },
   "packages/runtime/src/channels/dashboard-access-log.ts": {
     "text_cut": 3
@@ -87,11 +80,7 @@
     "text_cut": 1
   },
   "packages/runtime/src/channels/dashboard-held-changes.ts": {
-    "withholding": 1,
     "text_cut": 2
-  },
-  "packages/runtime/src/channels/day-cards.ts": {
-    "count_cap": 1
   },
   "packages/runtime/src/channels/day-history.ts": {
     "text_cut": 1
@@ -121,12 +110,10 @@
     "text_cut": 1
   },
   "packages/runtime/src/channels/imessage/bridge-do.ts": {
-    "withholding": 1,
     "text_cut": 1
   },
   "packages/runtime/src/channels/imessage/owner-inbox.ts": {
     "count_cap": 3,
-    "withholding": 1,
     "text_cut": 1
   },
   "packages/runtime/src/channels/imessage/photon-media.ts": {
@@ -134,14 +121,13 @@
     "text_cut": 1
   },
   "packages/runtime/src/channels/loops.ts": {
-    "count_cap": 1,
-    "withholding": 1
+    "count_cap": 1
   },
   "packages/runtime/src/channels/memory-graph.ts": {
     "withholding": 1
   },
   "packages/runtime/src/channels/nightly-backlog.ts": {
-    "withholding": 26
+    "withholding": 2
   },
   "packages/runtime/src/channels/now-frame.ts": {
     "count_cap": 1,
@@ -151,15 +137,15 @@
     "text_cut": 1
   },
   "packages/runtime/src/channels/owner-do.ts": {
-    "text_cut": 13,
-    "withholding": 2
+    "text_cut": 10,
+    "withholding": 1
   },
   "packages/runtime/src/channels/owner-files-purge.ts": {
     "count_cap": 1
   },
   "packages/runtime/src/channels/owner-turn.ts": {
-    "withholding": 23,
-    "text_cut": 6
+    "withholding": 18,
+    "text_cut": 5
   },
   "packages/runtime/src/channels/proactive-surface.ts": {
     "count_cap": 1
@@ -168,7 +154,6 @@
     "count_cap": 1
   },
   "packages/runtime/src/channels/quests.ts": {
-    "count_cap": 1,
     "text_cut": 1
   },
   "packages/runtime/src/channels/reminders.ts": {
@@ -189,9 +174,6 @@
   "packages/runtime/src/channels/telegram-polling.ts": {
     "text_cut": 2
   },
-  "packages/runtime/src/channels/telegram-webhook.ts": {
-    "withholding": 1
-  },
   "packages/runtime/src/channels/watch-upkeep.ts": {
     "text_cut": 1
   },
@@ -207,12 +189,12 @@
     "text_cut": 1
   },
   "packages/runtime/src/connectors/google.ts": {
-    "count_cap": 10,
-    "text_cut": 11
+    "count_cap": 4,
+    "text_cut": 7
   },
   "packages/runtime/src/connectors/mcp-connections.ts": {
-    "text_cut": 5,
-    "count_cap": 3,
+    "text_cut": 4,
+    "count_cap": 2,
     "tool_hiding": 3
   },
   "packages/runtime/src/connectors/mcp-oauth.ts": {
@@ -228,7 +210,7 @@
     "withholding": 7
   },
   "packages/runtime/src/context-composer/forget-barrier.ts": {
-    "withholding": 13
+    "withholding": 4
   },
   "packages/runtime/src/context-composer/materials.ts": {
     "count_cap": 4,
@@ -262,19 +244,17 @@
     "withholding": 1
   },
   "packages/runtime/src/conversation/tool-loop.ts": {
-    "text_cut": 3,
     "count_cap": 1,
     "withholding": 12,
     "tool_hiding": 1
   },
   "packages/runtime/src/conversation/tool-output-ledger.ts": {
-    "withholding": 4,
+    "withholding": 2,
     "count_cap": 2,
     "text_cut": 1
   },
   "packages/runtime/src/conversation/tool-output-store.ts": {
-    "count_cap": 2,
-    "text_cut": 1
+    "count_cap": 1
   },
   "packages/runtime/src/devices/contract.ts": {
     "count_cap": 5
@@ -315,14 +295,6 @@
   "packages/runtime/src/health/scores/training-load.ts": {
     "text_cut": 1
   },
-  "packages/runtime/src/health/trigger.ts": {
-    "count_cap": 4,
-    "text_cut": 2
-  },
-  "packages/runtime/src/history/archive.ts": {
-    "count_cap": 1,
-    "text_cut": 1
-  },
   "packages/runtime/src/hooks/receipt-line.ts": {
     "count_cap": 2,
     "text_cut": 2
@@ -342,13 +314,10 @@
     "text_cut": 2
   },
   "packages/runtime/src/inbox/backfill.ts": {
-    "text_cut": 4
-  },
-  "packages/runtime/src/inbox/calendar.ts": {
-    "text_cut": 1
+    "text_cut": 2
   },
   "packages/runtime/src/inbox/mail.ts": {
-    "text_cut": 4
+    "text_cut": 3
   },
   "packages/runtime/src/inbox/people-seed.ts": {
     "text_cut": 5
@@ -366,34 +335,31 @@
     "text_cut": 2
   },
   "packages/runtime/src/ingress/email.ts": {
-    "text_cut": 7
+    "text_cut": 3
   },
   "packages/runtime/src/ingress/sweeper.ts": {
     "text_cut": 1
   },
   "packages/runtime/src/llm/provider.ts": {
     "text_cut": 3,
-    "withholding": 16
+    "withholding": 1
   },
   "packages/runtime/src/llm/run-loop-adapters.ts": {
     "count_cap": 1
   },
   "packages/runtime/src/memory/claims.ts": {
-    "count_cap": 6,
-    "text_cut": 7,
+    "count_cap": 3,
+    "text_cut": 5,
     "withholding": 1
   },
   "packages/runtime/src/memory/constellation-join.ts": {
     "count_cap": 1
   },
-  "packages/runtime/src/memory/forget-guard.ts": {
-    "withholding": 1
-  },
   "packages/runtime/src/memory/held-rows.ts": {
     "text_cut": 3
   },
   "packages/runtime/src/memory/imports.ts": {
-    "withholding": 5,
+    "withholding": 4,
     "count_cap": 1,
     "text_cut": 1
   },
@@ -402,21 +368,14 @@
     "text_cut": 2
   },
   "packages/runtime/src/memory/memory-pass.ts": {
-    "withholding": 2,
     "count_cap": 1
   },
   "packages/runtime/src/memory/memory-sources.ts": {
     "count_cap": 2,
     "text_cut": 1
   },
-  "packages/runtime/src/memory/people.ts": {
-    "text_cut": 1
-  },
   "packages/runtime/src/memory/selective-forget.ts": {
     "count_cap": 1
-  },
-  "packages/runtime/src/memory/semantic-recall.ts": {
-    "withholding": 14
   },
   "packages/runtime/src/memory/worker-brief.ts": {
     "count_cap": 1,
@@ -427,15 +386,14 @@
     "tool_hiding": 1
   },
   "packages/runtime/src/observability/trace-health-scrub.ts": {
-    "withholding": 15
+    "withholding": 6
   },
   "packages/runtime/src/observability/trace-privacy.ts": {
-    "withholding": 5
+    "withholding": 1
   },
   "packages/runtime/src/onboarding/findings.ts": {
     "text_cut": 3,
-    "count_cap": 1,
-    "withholding": 1
+    "count_cap": 1
   },
   "packages/runtime/src/onboarding/follow-ups.ts": {
     "count_cap": 1
@@ -462,19 +420,8 @@
   "packages/runtime/src/output/screen-routes.ts": {
     "text_cut": 6
   },
-  "packages/runtime/src/output/told-today.ts": {
-    "count_cap": 1,
-    "text_cut": 1
-  },
-  "packages/runtime/src/prompt/capacity.ts": {
-    "withholding": 2
-  },
-  "packages/runtime/src/prompt/day-cards.ts": {
-    "count_cap": 2,
-    "text_cut": 1
-  },
   "packages/runtime/src/prompt/messaging-behavior.ts": {
-    "withholding": 3,
+    "withholding": 1,
     "tool_hiding": 1
   },
   "packages/runtime/src/scheduler/multiplexer.ts": {
@@ -483,7 +430,7 @@
   },
   "packages/runtime/src/scribe/sanitiser.ts": {
     "count_cap": 5,
-    "withholding": 21
+    "withholding": 13
   },
   "packages/runtime/src/skills/owner-skills.ts": {
     "count_cap": 2
@@ -496,23 +443,14 @@
     "count_cap": 2,
     "text_cut": 2
   },
-  "packages/runtime/src/tasks/loop-run.ts": {
-    "withholding": 2
-  },
   "packages/runtime/src/tasks/machine.ts": {
-    "withholding": 4
-  },
-  "packages/runtime/src/tasks/profile-tools.ts": {
-    "tool_hiding": 1
+    "withholding": 1
   },
   "packages/runtime/src/tasks/run-lease.ts": {
     "count_cap": 1
   },
   "packages/runtime/src/tasks/task-cards.ts": {
     "text_cut": 1
-  },
-  "packages/runtime/src/tasks/tools.ts": {
-    "withholding": 2
   },
   "packages/runtime/src/tasks/watchdog.ts": {
     "count_cap": 2
@@ -522,20 +460,19 @@
     "text_cut": 3
   },
   "packages/runtime/src/tools/dispatcher.ts": {
-    "text_cut": 3,
-    "count_cap": 1,
-    "withholding": 9
+    "text_cut": 2,
+    "count_cap": 1
   },
   "packages/runtime/src/tools/live/google.ts": {
-    "withholding": 23,
-    "count_cap": 4,
-    "text_cut": 3
+    "withholding": 22,
+    "text_cut": 2,
+    "count_cap": 3
   },
   "packages/runtime/src/tools/live/memory.ts": {
     "withholding": 1
   },
   "packages/runtime/src/tools/live/phone-calendar.ts": {
-    "text_cut": 2
+    "text_cut": 1
   },
   "packages/runtime/src/tools/loaded.ts": {
     "count_cap": 1,

@@ -5,10 +5,11 @@ import { APP_AUTONOMY_CONTRACT_REVISION } from './autonomy';
 import { APP_CARDS_CONTRACT_REVISION } from './cards';
 import { PHONE_CONTEXT_REVISION_V2 } from './contacts-location';
 import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_LONG_TEXT_REVISION } from './core';
-import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
+import { HEALTH_CONTRACT_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CONSTELLATION_SPAN_REVISION } from './controls';
 import { APP_DEVICE_CONTRACT_REVISION } from './device-signals';
-import { APP_ONBOARDING_MEMORY_FILES_REVISION_V1 } from './onboarding';
+import { APP_DEVICE_CALENDAR_CONTRACT_REVISION } from './device-context';
+import { APP_MEMORY_IMPORT_REVISION_V1 } from './onboarding';
 import { APP_SCREENS_CONTRACT_REVISION } from './screens';
 import { appContractHeaderV1Schema } from './core';
 import type { AppContractStandingV1, AppSyncHandshakeV1 } from './sync';
@@ -18,11 +19,11 @@ import { APP_SYNC_CONTRACT_REVISION } from './sync';
 // each revision added, taken from the revision notes beside each
 // constant. A revision whose note was never written is null: the handshake says the shape is unknown rather than inventing it.
 export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
-  health: HEALTH_SELF_REPORT_REVISION_V1, chat: APP_CHAT_LONG_TEXT_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
+  health: HEALTH_CONTRACT_REVISION_V1, chat: APP_CHAT_LONG_TEXT_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
-  controls: APP_CONTROLS_CONSTELLATION_SPAN_REVISION, onboarding: APP_ONBOARDING_MEMORY_FILES_REVISION_V1,
+  controls: APP_CONTROLS_CONSTELLATION_SPAN_REVISION, onboarding: APP_MEMORY_IMPORT_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
-  device: APP_DEVICE_CONTRACT_REVISION,
+  device: APP_DEVICE_CONTRACT_REVISION, device_calendar: APP_DEVICE_CALENDAR_CONTRACT_REVISION,
   phone_context: PHONE_CONTEXT_REVISION_V2,
 };
 
@@ -41,6 +42,10 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     14: 'The day\'s load as a score and today\'s hourly stress curve.',
     15: 'Hourly heart-rate bins split by workout cover, and a day load counting every observed minute.',
     16: 'The owner\'s own word in the app is a health source, app, with its own consent rows.',
+    17: null, 18: null,
+    19: 'The night\'s heart-rate variability from Waldo\'s own watch app, in the Health Connect batch.',
+    20: null,
+    21: 'The watch app\'s all-day heart rate, steps, blood oxygen and resting heart rate, in the same batch.',
   },
   approvals: {
     2: 'A calendar change shows its guests, place, calendar, account and time zone.',
@@ -55,6 +60,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
   },
   device: {
     1: 'The phone\'s locale beside its time zone, charging and unplugged, app opens, and the next alarm and bedtime the owner set.',
+    2: 'The owner unlocking the phone, with how long it sat locked when the phone knows: POST /app/v1/device/unlock.',
   },
   chat: {
     2: 'A running message carries its draft so far.',
@@ -68,6 +74,9 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     11: 'A chart of the owner\'s own readings is a chart_series part, drawn from live points.',
     12: 'The owner\'s message may be up to 65,536 characters, with or without an attachment.',
   },
+  device_calendar: {
+    2: 'A phone calendar event may carry who is invited and their answers, the organizer, the notes, the meeting link, the owner\'s answer and its repeat rule, kept only under consent copy 2; a snapshot may say how many events the phone could not send.',
+  },
   phone_context: {
     2: 'A contact carries the owner\'s own label for the person, and a full book can be sent in pages that land together.',
   },
@@ -78,6 +87,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     5: 'The goal: what the owner is working toward, in their own words, and by when.',
     6: 'Waldo\'s follow-ups inside each core item, and a way out that leaves the rest for later. Send each answer as it is given, one per request; the day questions are folded into work rhythm (day is its answer). Adds the meals answer.',
     7: 'The owner\'s memory or notes file, the one import path in setup and Settings: stage it on the chat upload route, then name its upload here with its source (notes, ChatGPT, Claude, Gemini or Grok); pasted text goes as a .md upload. Waldo keeps it as their own file and reads it page by page.',
+    8: 'Memory pasted in place: POST /app/v1/memory/import with the text and its source answers received with an import id; what Waldo kept shows up later in What Waldo knows.',
   },
 });
 

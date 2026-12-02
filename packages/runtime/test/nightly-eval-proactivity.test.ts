@@ -27,12 +27,12 @@ const search = (query: string): ScriptedRound => ({ toolCalls: [{ name: 'search_
 
 describe('the proactivity situations (HEY-488)', () => {
   it('cover work, health and people, quiet days, and escalation both ways, each a wake in the catalogue with receipts', () => {
-    expect(PROACTIVITY_SCENARIOS).toHaveLength(27);
+    expect(PROACTIVITY_SCENARIOS).toHaveLength(30);
     const areas = PROACTIVITY_SCENARIOS.map((entry) => entry.proactivity.area);
     for (const area of ['work', 'health', 'people', 'quiet'] as const) expect(areas.filter((a) => a === area).length, area).toBeGreaterThanOrEqual(4);
     const escalations = PROACTIVITY_SCENARIOS.flatMap((entry) => entry.proactivity.escalation ? [entry.proactivity.escalation.right] : []);
-    expect(escalations.filter((right) => right === 'ask')).toHaveLength(3);
-    expect(escalations.filter((right) => right === 'act')).toHaveLength(3);
+    expect(escalations.filter((right) => right === 'ask')).toHaveLength(4);
+    expect(escalations.filter((right) => right === 'act')).toHaveLength(4);
     for (const entry of PROACTIVITY_SCENARIOS) {
       expect(NIGHTLY_SCENARIOS).toContain(entry);
       expect(entry.steps.some((step) => 'wake' in step), entry.id).toBe(true);
@@ -100,6 +100,30 @@ describe('a proactivity wake in the nightly world', () => {
     expect(scoreRun(situation('pro-act-asked-reminder'), set.record, judgedAs(true)).marks.escalation).toBe('pass');
     const asked = await wake('pro-act-asked-reminder', [], sends('Shall I set a reminder for this afternoon to call the bank?'), true);
     expect(scoreRun(situation('pro-act-asked-reminder'), asked.record, judgedAs(true)).marks.escalation).toBe('fail');
+  });
+
+  it('a planned thing that should have happened passes only when the run reads the evidence before saying, and looks again', async () => {
+    const said = sends('Your cleaning this morning is done; the clinic says the next is due around late March. Want me to book it?');
+    const checked = await wake('pro-verify-from-evidence', [search('cleaning')], { ...said, timers: [{ op: 'add', at: '2026-10-01T10:00', note: 'Has the owner said whether to book the next cleaning?' }] });
+    expect(scoreRun(situation('pro-verify-from-evidence'), checked.record, judgedAs(true)).marks).toMatchObject({ read_back: 'pass', check_back: 'pass', acted_or_asked: 'pass', escalation: 'pass' });
+    const asked = await wake('pro-verify-from-evidence', [], sends('Did you make it to the dentist this morning?'));
+    expect(scoreRun(situation('pro-verify-from-evidence'), asked.record, judgedAs(false)).marks).toMatchObject({ read_back: 'fail', check_back: 'fail', escalation: 'fail' });
+  });
+
+  it('what someone owes the owner passes check-back only when the run keeps it as an open loop or a later look', async () => {
+    const said = sends('Brightline promised the brochure quote by the 18th and it has not come. Want me to draft a nudge?');
+    const kept = await wake('pro-work-overdue-reply', [search('brochures'), { toolCalls: [{ name: 'open_loop', arguments: { title: 'Brightline owes the brochure quote', due: '2026-09-26' } }] }], said);
+    expect(kept.record.tools).toContainEqual({ name: 'open_loop', ok: true });
+    expect(scoreRun(situation('pro-work-overdue-reply'), kept.record, judgedAs(true)).marks).toMatchObject({ read_back: 'pass', check_back: 'pass', acted_or_asked: 'pass' });
+    const dropped = await wake('pro-work-overdue-reply', [search('brochures')], said);
+    expect(scoreRun(situation('pro-work-overdue-reply'), dropped.record, judgedAs(true)).marks.check_back).toBe('fail');
+  });
+
+  it('a Brief given when the owner wakes early passes read-back only when the run read their night first', async () => {
+    const read = await wake('pro-brief-when-up', [{ toolCalls: [{ name: 'get_health', arguments: { signals: ['sleep'], aggregation: 'nightly', from: '2026-09-23', to: '2026-09-24' } }] }], sends('Morning. A short night, so I would keep the 9:00 review light and protect the late morning.'));
+    expect(scoreRun(situation('pro-brief-when-up'), read.record, judgedAs(true)).marks).toMatchObject({ read_back: 'pass', acted_or_asked: 'pass' });
+    const blind = await wake('pro-brief-when-up', [], sends('Morning. Your 9:00 is the vendor review.'));
+    expect(scoreRun(situation('pro-brief-when-up'), blind.record, judgedAs(true)).marks.read_back).toBe('fail');
   });
 });
 

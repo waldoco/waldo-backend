@@ -357,20 +357,34 @@ describe('earlier results for the owner\'s turn', () => {
     expect(await ledger.ownerTurnResults()).toEqual([`send_email failed: proposed approval ${ID} (email_send). Its current state on the approval desk is open; this replaces what the tool reported when it proposed.`]);
   });
 
-  it('admits a row as external data whatever its own taint, so an own result carrying a health reading is never kept', async () => {
+  // The owner's health reaches the model and stays in conversation context; only a credential is removed, in place.
+  it('keeps an own result that carries a health reading, whole', async () => {
     const storage = fakeStorage();
-    await toolOutputLedger(storage as never).record({ tool: 'read_memory', ok: true, at: 1000, taint: null, origin: 'owner', summary: '{"ok":true,"data":{"note":"blood pressure 128/84"}}' });
-    expect([...storage.data.keys()]).toEqual([]);
+    const summary = '{"ok":true,"data":{"note":"blood pressure 128/84"}}';
+    await toolOutputLedger(storage as never).record({ tool: 'read_memory', ok: true, at: 1000, taint: null, origin: 'owner', summary });
+    expect([...storage.data.values()].map((row) => (row as { summary?: string }).summary).filter(Boolean)).toEqual([summary]);
   });
 
-  it('never keeps an MCP read whose dictation carries a health reading, and keeps one that carries none', async () => {
+  it('keeps an MCP read whose dictation carries a health reading, and removes a written key from one in place', async () => {
     const storage = fakeStorage();
     const ledger = toolOutputLedger(storage as never);
     const read = (text: string) => JSON.stringify({ ok: true, data: { output: { content: [{ type: 'text', text }] }, protocol: 'mcp', taint_origin: 'mcp:wisprflow', source_taint: 'external' }, source_taint: 'external' });
     await ledger.record({ tool: 'read_mcp_tool', ok: true, at: 1000, taint: 'external', origin: 'owner', summary: read('Note to self: my resting heart rate was 52 bpm this morning, ask the doctor.') });
-    expect([...storage.data.keys()]).toEqual([]);
-    await ledger.record({ tool: 'read_mcp_tool', ok: true, at: 2000, taint: 'external', origin: 'owner', summary: read('Note to self: move the design review to Thursday.') });
-    expect([...storage.data.keys()].filter((key) => key.startsWith('toolout:'))).toHaveLength(1);
+    const key = ['sk', '-proj-', 'Q7w8E9r0'.repeat(4)].join('');
+    await ledger.record({ tool: 'read_mcp_tool', ok: true, at: 2000, taint: 'external', origin: 'owner', summary: read(`Note to self: the vendor key is ${key}, rotate it.`) });
+    const kept = [...storage.data.entries()].filter(([name]) => name.startsWith('toolout:')).map(([, row]) => (row as { summary: string }).summary);
+    expect(kept).toHaveLength(2);
+    expect(kept[0]).toContain('52 bpm');
+    expect(kept[1]).toContain('[credential removed] rotate it.');
+    expect(kept[1]).not.toContain(key);
+  });
+
+  it('hands the composer only rows it stages as written, while the owner\'s turn still reads every row', async () => {
+    const ledger = toolOutputLedger(fakeStorage() as never);
+    await ledger.record({ tool: 'check_task', ok: true, at: 1000, taint: null, origin: 'owner', summary: '{"ok":true,"data":{"result":"Vendor A is cheaper."}}' });
+    await ledger.record({ tool: 'read_memory', ok: true, at: 1001, taint: null, origin: 'owner', summary: '{"ok":true,"data":{"note":"resting heart rate 52 bpm, blood pressure 128/84"}}' });
+    expect((await ledger.carried()).map(fragment => fragment.text)).toEqual(['check_task succeeded: {"ok":true,"data":{"result":"Vendor A is cheaper."}}']);
+    expect(await ledger.ownerTurnResults()).toHaveLength(2);
   });
 
   it('stages every row as external data whatever its own taint', async () => {

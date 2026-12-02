@@ -9,7 +9,7 @@ export type OwnerSkill = Readonly<{ name: string; summary: string; body: string;
 export type SkillWrite = Readonly<{ ok: true; applied: 'version' | 'proposal'; version: number }> | Readonly<{ ok: false; reason: 'invalid' | 'not_found' | 'no_proposal' }>;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const MAX_BODY = 8_000;
+const MAX_BODY = 40_000;
 const MAX_SUMMARY = 200;
 
 const SCHEMA = [

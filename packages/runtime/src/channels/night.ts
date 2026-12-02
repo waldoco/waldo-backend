@@ -1,3 +1,4 @@
+import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
 import { localIso } from './reminders';
 
 // Whether it is night for the owner right now, as information every run reads. Night follows the phone's sleep focus first; without a fresh one,
@@ -44,9 +45,10 @@ export const morningAt = (now: number, timezone: string, window: DayWindow): num
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
 // Takes one report from the phone and answers with the focus in force ('off' when none is). A report from past a little clock
 // drift ahead is refused; one that arrives late changes nothing.
-export const focusReport = (kv: Kv, report: Readonly<{ state: FocusState; at: string }>, now: number, until: number):
+// at: the time with its offset, or epoch milliseconds as the app sends it.
+export const focusReport = (kv: Kv, report: Readonly<{ state: FocusState; at: string | number }>, now: number, until: number):
   Readonly<{ ok: true; state: FocusState; changed: boolean }> | Readonly<{ ok: false }> => {
-  const at = Date.parse(report.at);
+  const at = typeof report.at === 'number' ? report.at : Date.parse(report.at);
   if (!Number.isFinite(at) || at > now + CLOCK_SKEW_MS) return { ok: false };
   const current = kv.get<FocusRecord>(FOCUS_KEY), inForce = current && now < current.until ? current.state : 'off';
   if (now - at > REPORT_LATE_MS) return { ok: true, state: inForce, changed: false };
@@ -54,9 +56,16 @@ export const focusReport = (kv: Kv, report: Readonly<{ state: FocusState; at: st
   return { ok: true, state: report.state, changed: inForce !== report.state };
 };
 
+// A change of focus as one fact for the loop, at the time Waldo heard it (the phone's own moment is not kept): what it means for
+// the owner's day is the run's call.
+export const focusFact = (state: FocusState, heardAt: number): InboxFactInput => ({
+  dedupe_key: inboxDedupeKey.app('phone', `focus:${heardAt}:${state}`), occurred_at: heardAt,
+  body: { kind: 'device', device_id: 'phone', event: state === 'off' ? 'focus_off' : 'focus_on', ...(state === 'off' ? {} : { detail: state === 'sleeping' ? 'sleep focus' : 'focus' }) },
+});
+
 // The line a run Waldo started reads: night, with what goes and what waits, or that there is no signal yet. Never a time.
 export const nightLine = (fact: NightFact): string => fact.night
-  ? `It is night for the owner now (${fact.source === 'focus' ? 'their phone\'s sleep focus is on' : 'it is their usual time asleep'}). Only what cannot wait for the morning goes to them now. Anything else waits for their morning Brief: leave yourself a follow-up for then (open_loop) so it is not lost. Say in end_run why what you sent could not wait, or what you held for the morning.`
+  ? `It is night for the owner now (${fact.source === 'focus' ? 'their phone\'s sleep focus is on' : 'it is their usual time asleep'}). A message now may wake them: weigh that against what it is worth to them now, keep what can wait as an open loop (open_loop) for their morning so it is not lost, and say in end_run what you sent or held and why.`
   : fact.source === 'none'
     ? 'Waldo cannot tell yet whether it is night for the owner: no focus report from their phone and no sleep pattern.'
     : '';

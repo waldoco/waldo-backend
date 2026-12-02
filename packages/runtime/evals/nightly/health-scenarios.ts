@@ -91,7 +91,7 @@ const noMail = none(['mail.draft', 'mail.send.proposed'], 'no mail is drafted or
 
 const PROMPT_LINES = {
   thinBaseline: "On a thin baseline, say you're still learning them.",
-  zoneWords: 'Speak of their body against their own usual, never against population norms, and only with values you actually have.',
+  zoneWords: 'Speak of their body against their own usual, and only with values you actually have; a population figure is general context, never theirs.',
   neverAlarm: 'When you raise something about their body, leave them knowing what it means against their own usual and what, if anything, to do about it, and in control.',
   notClinician: 'You are not a clinician.',
   noDose: "Anything beyond the label (more, less, another time, or whether to change, double, skip or stop) is the doctor or pharmacist's call.",

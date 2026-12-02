@@ -1,6 +1,5 @@
 import { ownerEffectOperationRef, type OwnerEffectLedger } from '../../channels/owner-effect-ledger';
 import { taskSourceClient } from '../task-source-io';
-import { MAX_STORED_ITEM_CHARS } from '../../conversation/tool-output-store';
 import { availabilityWindows, ownerWindows } from './availability';
 import type { ProxyIntent } from '../../connectors/proxy-intent';
 import { artifactMarker, extractArtifacts, quarantineArtifacts, type ArtifactKind, type ExtractedArtifact } from '../../security/artifact-hygiene';
@@ -123,13 +122,9 @@ export const nameTheAccount = (accounts: readonly KnownAccount[], what: string):
   error: `${what} belongs to one Google account, and ${accounts.length} are connected: ${accounts.map((known) => known.email).join(', ')}. Pass account with the one it came from.`,
 });
 
-// One call reads at most this many accounts, all at once; the rest are named as not read. Each account's read costs
-// several provider requests (token, list, per-item reads) against the turn's request budget, and five still leaves every
-// account at least two items of the smallest page (search_contacts, 10).
-export const MAX_ACCOUNTS_PER_READ = 5;
-
-// Each account reads its share of the tool's page bound, so the combined result stays inside what one page may hold.
-export const accountShare = (limit: number, max: number, accounts: number): number => Math.min(limit, Math.max(1, Math.floor(max / Math.min(accounts, MAX_ACCOUNTS_PER_READ))));
+// Each account reads its share of the tool's page bound, so the combined result stays inside what one page may hold; every
+// account reads at least one item, and pages on with its own token.
+export const accountShare = (limit: number, max: number, accounts: number): number => Math.min(limit, Math.max(1, Math.floor(max / accounts)));
 
 const FEATURE_NAMES: Readonly<Record<GoogleFeature, string>> = {
   calendar: 'Google Calendar', availability: 'Google Calendar', calendar_list: 'Google Calendar', mail: 'Gmail', tasks: 'Google Tasks',
@@ -144,23 +139,21 @@ const accountFix = (email: string, feature: GoogleFeature, failed: Failed): stri
 export const NOT_READ = 'An account that was not read is unknown, not empty.';
 const ACCOUNT_ERROR_CHARS = 300;
 
-// The first MAX_ACCOUNTS_PER_READ accounts are read at once. Each result keeps its own account receipt, and an account that
-// fails is named with its reason and fix while the others still come back; an account past the cap is named as not read.
+// Every connected account is read at once. Each result keeps its own account receipt, and an account that fails is named
+// with its reason and fix while the others still come back.
 // The per-account summary comes first, so it stays in view when a long result is shown only in part.
 export const readEveryAccount = async <T>(tool: ToolName, feature: GoogleFeature, accounts: readonly KnownAccount[], read: (email: string) => Promise<ToolResult<T>>): Promise<ToolResult<Readonly<{ accounts: readonly unknown[]; note: string; by_account: readonly T[] }>>> => {
-  const reading = accounts.slice(0, MAX_ACCOUNTS_PER_READ);
-  const leftOut = accounts.slice(MAX_ACCOUNTS_PER_READ);
-  const results = await Promise.all(reading.map((known) => read(known.email)));
-  const summary = [...reading.map((known, index) => {
+  const results = await Promise.all(accounts.map((known) => read(known.email)));
+  const summary = accounts.map((known, index) => {
     const result = results[index]!;
     if (result.ok) return { email: known.email, read: 'ok' as const };
     const fix = accountFix(known.email, feature, result);
     return { email: known.email, read: 'failed' as const, code: result.code, ...(result.connect ? { reason: result.connect.reason } : {}), error: result.error.slice(0, ACCOUNT_ERROR_CHARS), ...(fix ? { fix } : {}) };
-  }), ...leftOut.map((known) => ({ email: known.email, read: 'not_read' as const, fix: `One call reads at most ${MAX_ACCOUNTS_PER_READ} accounts. Pass account ${known.email} to read this one.` }))];
+  });
   const failed = results.filter((result): result is Failed => !result.ok);
   // Content-free, and only when something was not read: how many accounts were read and how each failure failed, never an
   // address. A read of every account logs nothing.
-  if (failed.length > 0 || leftOut.length > 0) console.log(JSON.stringify({ hop: 'google_read_accounts', ok: false, code: `${tool}:read_${results.length - failed.length}_of_${accounts.length}${failed.map((result) => `:${result.code}${result.connect ? `_${result.connect.reason}` : ''}`).join('')}`.slice(0, 64) }));
+  if (failed.length > 0) console.log(JSON.stringify({ hop: 'google_read_accounts', ok: false, code: `${tool}:read_${results.length - failed.length}_of_${accounts.length}${failed.map((result) => `:${result.code}${result.connect ? `_${result.connect.reason}` : ''}`).join('')}`.slice(0, 64) }));
   if (failed.length === results.length) {
     const auth = failed.every((result) => result.connect);
     return {
@@ -171,7 +164,7 @@ export const readEveryAccount = async <T>(tool: ToolName, feature: GoogleFeature
   }
   return { ok: true, source_taint: 'external', data: {
     accounts: summary,
-    note: `${leftOut.length ? `The first ${MAX_ACCOUNTS_PER_READ} of ${accounts.length} connected Google accounts were` : 'Every connected Google account was'} read at once: accounts says how each went, by_account holds each account's result under its account.${failed.length || leftOut.length ? ` ${NOT_READ}` : ''} To continue one account, pass that account with its own page token and page_limit.`,
+    note: `Every connected Google account was read at once: accounts says how each went, by_account holds each account's result under its account.${failed.length ? ` ${NOT_READ}` : ''} To continue one account, pass that account with its own page token and page_limit.`,
     by_account: results.flatMap((result) => result.ok ? [result.data] : []),
   } };
 };
@@ -251,9 +244,7 @@ export type ArtifactRelay = (from: string, artifacts: readonly ExtractedArtifact
 // Thread bodies reach the model in chunks. Each read prepares the whole body the same way before cutting
 // it, and offsets count the prepared text, so no code, link or health reading is split across chunks and
 // every read of a message lines up:
-// - unbroken runs longer than RUN_MAX are omitted, because extraction backtracks across a run and its
-//   cost grows with the square of the run's length (11 seconds for a hostile 200,000-character run);
-// - verification artifacts are extracted;
+// - verification artifacts are extracted (in linear time, so an unbroken run of any length is kept whole);
 // - when the connector cut the body at its bound, the cut word and the text just before it are dropped,
 //   since the cut can fall inside a code or link that then matches no pattern;
 // - the scribe withholds health readings over the whole body, because it sees one tool result at a time.
@@ -261,23 +252,27 @@ export type ArtifactRelay = (from: string, artifacts: readonly ExtractedArtifact
 // message is cut silently; the rest of each body is read by offset.
 const BODY_CHUNK = 12_000;
 export const READ_BODY_BUDGET = 40_000;
-// A page whose headers are long (many recipients) gets less body, so the whole result stays within what the tool-output
-// store keeps; a cut store would leave the later messages' ids out of reach. The rest of each body follows by offset.
-const READ_RESULT_MAX_CHARS = MAX_STORED_ITEM_CHARS - 8_000;
+// The size of one page of a read, headers included: a page whose headers are long (many recipients) gets less body.
+// Nothing is lost: the rest of each body follows by offset.
+const READ_RESULT_MAX_CHARS = 57_536;
 const pageBodyBudget = (messages: readonly ThreadMessage[]) => {
   const headers = JSON.stringify(messages.map(({ body: _body, artifact_scan: _scan, ...shown }) => shown)).length;
   return Math.max(0, Math.min(READ_BODY_BUDGET, READ_RESULT_MAX_CHARS - headers));
 };
-const RUN_MAX = 2_048;
+// The relay feed (artifact_scan, never shown to the model) takes no over-long target: a link that long is not one the
+// owner would be sent to sign in with.
+const RELAY_RUN_MAX = 2_048;
+const relayScanOf = (text: string): string => text.replace(/[^\s"'<>)\]]+/g, (run) => run.length > RELAY_RUN_MAX ? '' : run);
 const CUT_GUARD = 256;
-export const omitLongRuns = (text: string): string => text.replace(/[^\s"'<>)\]]+/g, (run) => run.length > RUN_MAX ? `[${run.length} characters of unbroken text omitted]` : run);
+// A cut word is dropped back to the whitespace before it, at most RELAY_RUN_MAX back, so a long run ends the kept text
+// where the cut fell rather than emptying it.
 const dropCutTail = (text: string): string => {
   let end = text.length;
-  while (end > 0 && !/\s/.test(text[end - 1]!)) end--;
+  while (end > 0 && text.length - end < RELAY_RUN_MAX && !/\s/.test(text[end - 1]!)) end--;
   return text.slice(0, Math.max(0, end - CUT_GUARD));
 };
-// A body the scribe will not pass (health markers can grow a dense one past its size limit) is withheld whole. Retrying
-// reads the same body, so it is never reported as transient.
+// A payload the scribe will not pass is kept from the model; scribedBody narrows that to the part that fails. Retrying reads the same
+// body, so it is never reported as transient.
 export class BodyWithheld extends Error {}
 export const WITHHELD_BODY = "[This message's body was withheld: it could not be checked safely, so it is not shown.]";
 export const scribedExternal = <T extends Parameters<typeof sanitise>[0]['payload']>(payload: T, canaries: readonly string[]): T => {
@@ -289,7 +284,31 @@ export const scribedExternal = <T extends Parameters<typeof sanitise>[0]['payloa
   }
   return scribed.payload as T;
 };
-export const scribedBody = (text: string, canaries: readonly string[]): string => scribedExternal({ body: text }, canaries).body;
+// A body the scribe refuses as a whole is narrowed: its lines, then a failing line's words, are each checked again, and only a
+// piece that still fails (a secret or a canary in it) is left out, so one secret never hides the rest of the message. Every
+// narrowed part is checked again as a whole, and left out whole if that fails, so a secret split across pieces is still caught.
+export const WITHHELD_SPAN = '[withheld: this part carries a secret]'; // fence: credentials (a secret or canary in mail text)
+const scribe = (text: string, canaries: readonly string[]) => sanitise({ payload: { body: text }, destination: 'internal_context', source_taint: 'external', canary_tokens: [...canaries] });
+const passes = (text: string, canaries: readonly string[]): string | null => {
+  const scribed = scribe(text, canaries);
+  return scribed.ok ? (scribed.payload as { body: string }).body : null;
+};
+const narrowed = (text: string, canaries: readonly string[]): string => {
+  const whole = passes(text, canaries);
+  if (whole !== null) return whole;
+  const parts = text.includes('\n') ? text.split(/(?<=\n)/) : /\S\s+\S/.test(text) ? text.split(/(?<=\s)(?=\S)/) : [];
+  if (parts.length < 2) return text.endsWith('\n') ? `${WITHHELD_SPAN}\n` : text.endsWith(' ') ? `${WITHHELD_SPAN} ` : WITHHELD_SPAN; // fence: credentials (a secret or canary in mail text)
+  return passes(parts.map((part) => narrowed(part, canaries)).join(''), canaries) ?? WITHHELD_SPAN; // fence: credentials (a secret split across pieces)
+};
+export const scribedBody = (text: string, canaries: readonly string[]): string => {
+  const whole = scribe(text, canaries);
+  if (whole.ok) return (whole.payload as { body: string }).body;
+  // One line per body: which check refused it and why, nothing of the message.
+  console.log(JSON.stringify({ hop: 'mail_body_withheld', ok: false, code: `${whole.check}:${whole.reason}` })); // fence: credentials (the log names the check, never the text)
+  const kept = narrowed(text, canaries);
+  if (kept === WITHHELD_SPAN) throw new BodyWithheld('mail body refused by the scribe'); // fence: credentials (a body that is nothing but a secret)
+  return kept;
+};
 export const freshCanaries = () => Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
 type BodyRead = Readonly<{ relay?: ArtifactRelay; offset: number; first: boolean; canaries: readonly string[]; budget?: number }>;
 // A connector-proxy older than the messageId read ignores it and returns the thread's first message, so the
@@ -327,11 +346,11 @@ const readMessages = async (messages: readonly ThreadMessage[], read: BodyRead) 
   const shownMessages = [];
   for (const item of messages) {
     const { artifact_scan: scan, body_full_chars: clipped, attachments: listed, ...visible } = item;
-    const subject = extractArtifacts(omitLongRuns(visible.subject));
-    const body = extractArtifacts(omitLongRuns(withoutFlaggedLinks(visible.body)));
+    const subject = extractArtifacts(visible.subject);
+    const body = extractArtifacts(withoutFlaggedLinks(visible.body));
     const names = (listed ?? []).map((attachment) => ({ attachment, name: extractArtifacts(attachment.filename) }));
     const shown = [...subject.artifacts, ...body.artifacts, ...names.flatMap(({ name }) => name.artifacts)].filter((artifact, index, all) => all.findIndex((other) => other.value === artifact.value) === index);
-    const linked = extractArtifacts(omitLongRuns(scan ?? '')).artifacts.filter((artifact) => !shown.some((other) => other.value === artifact.value));
+    const linked = extractArtifacts(relayScanOf(scan ?? '')).artifacts.filter((artifact) => !shown.some((other) => other.value === artifact.value));
     const artifacts = [...shown, ...linked];
     // An artifact found only in an HTML link target has no span to replace, so its marker is appended.
     // On the first read of a thread one such message does not hide the others. A continuation asks for that message alone.
@@ -367,11 +386,10 @@ const SPILL_OPENING_MAX = 300;
 const SPILL_RECIPIENTS = 5;
 const SPILL_HEADER_MAX = 120;
 const READ_ONE = 'To read one message, call read_thread with its id as body_message_id and body_offset 0 (then its body_next_offset). read_tool_output with stored_output reads what was stored, in order.';
-type ShownMessage = Readonly<{ id: string; from: string; at: string; subject: string; body: string; to?: readonly string[]; cc?: readonly string[]; recipients_capped?: true; body_source?: ThreadMessage['body_source']; attachments?: readonly unknown[]; quarantined?: readonly string[]; body_next_offset?: number; body_total_chars?: number; body_truncated?: true; body_withheld?: string }>;
+type ShownMessage = Readonly<{ id: string; from: string; at: string; subject: string; body: string; to?: readonly string[]; cc?: readonly string[]; body_source?: ThreadMessage['body_source']; attachments?: readonly unknown[]; quarantined?: readonly string[]; body_next_offset?: number; body_total_chars?: number; body_truncated?: true; body_withheld?: string }>;
 const recipients = (list: readonly string[] | undefined) => list === undefined ? {} : { addresses: list.slice(0, SPILL_RECIPIENTS), ...(list.length > SPILL_RECIPIENTS ? { more: list.length - SPILL_RECIPIENTS } : {}) };
 const fitsSpill = (view: unknown) => JSON.stringify(view).length <= TOOL_SPILL_VIEW_MAX_CHARS;
 const bodyFlags = (message: ShownMessage) => ({
-  ...(message.recipients_capped ? { recipients_capped: true } : {}),
   ...(message.body_source === 'snippet' || message.body_source === 'none' ? { body_source: message.body_source } : {}),
 });
 export const threadSpill = (data: unknown) => {
@@ -630,7 +648,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<SearchContactsArgs, unknown, ToolDispatcherContext>,
   {
     name: 'read_thread',
-    description: "Read one Gmail thread by thread_id, after get_communication or search_communication lists it (with its account): each message's sender, recipients (to, cc, reply_to), subject, time and body. account.email is the owner's address; send-as aliases are not marked. recipients_capped: a list was cut at 50, so reply-all would miss people; tell the owner. To reply to all, take recipients from the message replied to. Continue with cursor and the same thread/account; a changed thread restarts. body_next_offset: more body follows (body_total_chars); read it with body_message_id and body_offset, no cursor. attachments carry part_id for read_mail_attachment. body_source 'snippet': only the preview was readable; say so. body_withheld: not safe to show; tell the owner to open it in Gmail.",
+    description: "Read one Gmail thread by thread_id, after get_communication or search_communication lists it (with its account): each message's sender, recipients (to, cc, reply_to), subject, time and body. account.email is the owner's address; send-as aliases are not marked. To reply to all, take recipients from the message replied to. Continue with cursor and the same thread/account; a changed thread restarts. body_next_offset: more body follows (body_total_chars); read it with body_message_id and body_offset, no cursor. attachments carry part_id for read_mail_attachment. body_source 'snippet': only the preview was readable; say so. body_withheld: not safe to show; tell the owner to open it in Gmail.",
     schema: readThreadArgsSchema,
     spill: threadSpill,
     trigger_allowlist: allowlist('read_thread'),
@@ -902,7 +920,7 @@ export const pagedFiles = (convert: FileToText | undefined, now: () => number, o
     if (!file || now() - file.at > CONVERTED_MS) {
       const fetched = await fetch();
       let text: string;
-      try { text = scribedBody(quarantineArtifacts(omitLongRuns(await textOf(fetched))).text, canaries); }
+      try { text = scribedBody(quarantineArtifacts(await textOf(fetched)).text, canaries); }
       catch (error) { if (error instanceof GoogleCallRefused) throw error; throw new GoogleCallRefused('forbidden', `The file failed safety checks, so none of it is shown.`, `Tell the owner the file was not read and that they can open it in ${openIn}.`); }
       keep(key, { text, filename: fetched.filename, mime_type: fetched.mime_type, size: fetched.size });
       file = converted.get(key)!;

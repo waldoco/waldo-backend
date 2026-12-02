@@ -444,7 +444,7 @@ describe('setup answers, onboarding revision 2', () => {
     expect(facts(storage).map(claim => claim.text)).toEqual(['When running low: sleep goes first.']);
   }, { agreementsOffered: false }));
 
-  it('keeps a reading in the owner\'s own words as they said it, dated, and shows it among the recent notes a turn reads', () => owner(async ({ storage, send }) => {
+  it('keeps a reading in the owner\'s own words as they said it, dated, and shows it among the recent notes a turn reads and in their profile', () => owner(async ({ storage, send }) => {
     const said = 'resting HR 52 by Friday';
     const saved = await send(ANSWERS, { request_id: `setup-more-${request++}`, name: 'Asha', low: { picked: ['sleep'], own_words: said } }, 'POST', REVISION_2);
     expect((await saved.json() as { held: { low: boolean } }).held.low).toBe(true);
@@ -452,7 +452,7 @@ describe('setup answers, onboarding revision 2', () => {
     expect(numericHealthIn(claim!.text)).toBe(true);
     expect([claim!.text, claim!.pinned]).toEqual([`What happens when they run low, in their own words at setup on 1970-01-01: "${said}"`, null]);
     expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
-    expect(ownerProfilePrompt(store(storage), 'anything')).not.toContain(said);
+    expect(ownerProfilePrompt(store(storage), 'anything')).toContain(said);
   }, { agreementsOffered: false }));
 
   it('keeps a reading stated in any answer\'s own words as health, so recall that leaves health out never returns it', () => owner(async ({ storage, send }) => {
@@ -543,13 +543,13 @@ describe('setup answers, onboarding revision 4', () => {
     }
   }, { agreementsOffered: false }));
 
-  it('keeps a reading stated with when they train as health, dated, among the recent notes a turn reads', () => owner(async ({ storage, send }) => {
+  it('keeps a reading stated with when they train as health, dated, among the recent notes a turn reads and in their profile', () => owner(async ({ storage, send }) => {
     const said = 'resting HR 52 after the long runs';
     await send(ANSWERS, { request_id: `setup-train-${request++}`, name: 'Asha', train: { picked: ['weekend'], own_words: said } }, 'POST', REVISION_4);
     const claim = facts(storage).find(fact => fact.text.includes(said));
     expect([claim!.text, claim!.kind, claim!.pinned]).toEqual([`Usually trains: at weekends. In their own words at setup on 1970-01-01: "${said}"`, 'health', null]);
     expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
-    expect(ownerProfilePrompt(store(storage), 'anything')).not.toContain(said);
+    expect(ownerProfilePrompt(store(storage), 'anything')).toContain(said);
   }, { agreementsOffered: false }));
 
   it('keeps every answer in both pinned views at its longest, training included', () => owner(async ({ storage, send }) => {
@@ -1273,4 +1273,61 @@ describe('a memory or notes file (onboarding revision 7)', () => {
     const answer = await send('/app/v1/onboarding/memory-files', { request_id: 'memory-file-7', upload_id: stage(storage, 'about-me.md', 'text/markdown') });
     expect(answer.status).toBe(404);
   }));
+});
+
+// Memory pasted in place (onboarding revision 8): the text goes the memory-file way, kept whole as the owner's upload with one
+// fact that wakes a run to read it; the answer says only that it was received. Synthetic text only.
+describe('memory pasted in place (onboarding revision 8)', () => {
+  const PASTED = `## About me\n\n${'I run a small design studio in Pune and keep mornings for deep work.\n\n'.repeat(3000)}`;
+  const setup = (kept: KeptUpload = { status: 'saved', path: 'uploads/ab12cd34/chatgpt-memory.md', file_id: 'file-9', revision: 1 }) => {
+    const keeps: KeepFile[] = [], facts: InboxFactInput[] = [];
+    return { keeps, facts, fakes: { keepUpload: async (file: KeepFile) => { keeps.push(file); return kept; }, appendFacts: async (inputs: readonly InboxFactInput[]) => { facts.push(...inputs); return inputs.length; } } };
+  };
+
+  it('keeps the whole paste as the owner\'s file, wakes a run with one fact that points at it, and answers received with its id', async () => {
+    const { keeps, facts, fakes } = setup();
+    await owner(async ({ send, act }) => {
+      expect(await (await send('/app/v1/memory/import')).json()).toEqual({ version: 1, available: true });
+      await act({ action: 'start' }); await act(agree);
+      const first = await send('/app/v1/memory/import', { request_id: 'paste-0001', source: 'chatgpt', text: PASTED });
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual({ request_id: 'paste-0001', status: 'received', import_id: 'file-9:1', replayed: false });
+      expect(keeps).toHaveLength(1);
+      expect(new TextDecoder().decode(keeps[0]!.bytes)).toBe(PASTED.trim());
+      expect(keeps[0]).toMatchObject({ filename: 'chatgpt-memory.md', mime: 'text/markdown', key: 'memory-import:paste-0001' });
+      expect(facts).toHaveLength(1);
+      expect(facts[0]!.body).toMatchObject({ kind: 'onboarding', source: 'memory_import', event: 'page' });
+      expect(JSON.stringify(facts[0])).toContain('read_import (source chatgpt, file_id file-9, revision 1)');
+      expect(JSON.stringify(facts[0])).not.toContain('design studio');
+      const again = await send('/app/v1/memory/import', { request_id: 'paste-0001', source: 'chatgpt', text: PASTED });
+      expect(await again.json()).toEqual({ request_id: 'paste-0001', status: 'received', import_id: 'file-9:1', replayed: true });
+      expect([keeps.length, facts.length]).toEqual([1, 1]);
+      expect((await send('/app/v1/memory/import', { request_id: 'paste-0001', source: 'claude', text: PASTED })).status).toBe(409);
+    }, fakes);
+  });
+
+  it('refuses before the agreements and says when the paste or the workspace is too big; without kept files it is not there', async () => {
+    const { keeps, fakes } = setup();
+    await owner(async ({ send, act }) => {
+      const early = await send('/app/v1/memory/import', { request_id: 'paste-0002', text: 'Prefers short replies.' });
+      expect([early.status, (await early.json() as { error: string }).error]).toEqual([409, 'agreements_required']);
+      await act({ action: 'start' }); await act(agree);
+      expect((await send('/app/v1/memory/import', { request_id: 'paste-0003', text: '   ' })).status).toBe(400);
+      expect(keeps).toHaveLength(0);
+    }, fakes);
+    for (const [status, code, error] of [['too_large', 413, 'too_large'], ['workspace_full', 507, 'workspace_full']] as const) {
+      const failing = setup({ status });
+      await owner(async ({ send, act }) => {
+        await act({ action: 'start' }); await act(agree);
+        const answer = await send('/app/v1/memory/import', { request_id: 'paste-0004', text: 'Prefers short replies.' });
+        expect([answer.status, (await answer.json() as { error: string }).error]).toEqual([code, error]);
+        expect(failing.facts).toHaveLength(0);
+      }, failing.fakes);
+    }
+    await owner(async ({ send, act }) => {
+      expect(await (await send('/app/v1/memory/import')).json()).toEqual({ version: 1, available: false });
+      await act({ action: 'start' }); await act(agree);
+      expect((await send('/app/v1/memory/import', { request_id: 'paste-0005', text: 'Prefers short replies.' })).status).toBe(404);
+    });
+  });
 });

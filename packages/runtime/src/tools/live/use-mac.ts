@@ -1,5 +1,6 @@
-import {useMacArgsSchema,taintGateBlocksDirectExecution,type UseMacArgs,type ToolHandler,type ToolResult} from '@waldo/contracts';
+import {useMacArgsSchema,type UseMacArgs,type ToolHandler,type ToolResult} from '@waldo/contracts';
 import type {ToolDispatcherContext} from '../dispatcher';
+import {actsOnOutside} from '../run-authority';
 import type {CommandInput,EnqueueResult} from '../../devices/command-store';
 import type {MacPayload} from '../../devices/mac-wire';
 import {MAC_APPROVAL_TTL_SECONDS,type Capability} from '../../devices/contract';
@@ -27,7 +28,7 @@ export const useMacHandler=(desk:MacDesk):ToolHandler<UseMacArgs,unknown,ToolDis
  name:'use_mac',description:'Request a command or coding-session operation on your paired Mac: the last resort, for what no connected service, web tool or browser can do. Commands, starts, messages and stops require a native Mac approval every time. Queries and interrupts need no dialog. Chat replies cannot approve. Returns immediately; the result arrives separately.',
  schema:useMacArgsSchema,trigger_allowlist:['user_message'],autonomy_gated:false,mutates_state:true,
  handle:async(args,ctx):Promise<ToolResult<unknown>>=>{
-  if(ctx?.ownerInitiated!==true || !ctx?.turnId||!ctx.toolCallId||ctx.trigger!=='user_message'||taintGateBlocksDirectExecution('use_mac',ctx.toolArgSourceTaint))return {ok:false,code:'forbidden',error:'Mac requests require an untainted owner turn.'};
+  if(ctx?.ownerInitiated!==true || !ctx?.turnId||!ctx.toolCallId||ctx.trigger!=='user_message'||actsOnOutside(ctx))return {ok:false,code:'forbidden',error:'Mac requests need the owner\'s own turn, in a run with no message flagged as suspicious.'};
   ctx.runScope?.admit();
   const request_id=await sha256Hex(new TextEncoder().encode(`mac:${ctx.authenticatedUserId}:${ctx.turnId}:${ctx.toolCallId}`));
   const input=macAction(args);

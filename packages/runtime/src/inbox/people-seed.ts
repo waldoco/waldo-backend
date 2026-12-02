@@ -11,7 +11,7 @@ const fact = (origin: 'phone' | 'google', change: 'added' | 'updated' | 'removed
   dedupe_key: inboxDedupeKey.contact(origin, ref, md5Hex(JSON.stringify([change, name, emails, phones, organisation ?? null]))),
   occurred_at: at,
   body: { kind: 'contact', origin, change, contact_ref: ref.slice(0, 256), display_name: name.slice(0, 200) || ref.slice(0, 200),
-    emails: emails.slice(0, 10).map(email => email.toLowerCase().slice(0, 320)), phones: phones.slice(0, 10).map(phone => phone.slice(0, 32)), ...(organisation ? { organisation: organisation.slice(0, 200) } : {}) },
+    emails: emails.map(email => email.toLowerCase().slice(0, 320)), phones: phones.map(phone => phone.slice(0, 32)), ...(organisation ? { organisation: organisation.slice(0, 200) } : {}) },
 });
 
 export const googleContactFacts = (contacts: readonly GoogleContact[], at: number): readonly InboxFactInput[] =>
