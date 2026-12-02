@@ -3,7 +3,7 @@ import {
   type QueryPhoneCalendarArgs, type QueryPhoneCalendarResult, type ToolHandler,
 } from '@waldo/contracts';
 import type { DeviceCalendarBook, PhoneCalendarRead } from '../../channels/device-calendar';
-import { accountsToRead, MAX_ACCOUNTS_PER_READ, type GoogleAccess } from './google';
+import { accountsToRead, type GoogleAccess } from './google';
 import type { ToolDispatcherContext } from '../dispatcher';
 import type { OwnerClock } from './get-context';
 
@@ -60,7 +60,7 @@ const GOOGLE_EVENTS_PER_ACCOUNT = 250;
 export const phoneCalendarReader = (book: Pick<DeviceCalendarBook, 'read'>, google: GoogleAccess): PhoneCalendarReader => ({
   read: (from, to) => book.read(from, to),
   async googleUids(from, to) {
-    const accounts = (await accountsToRead(google, 'calendar')).slice(0, MAX_ACCOUNTS_PER_READ);
+    const accounts = await accountsToRead(google, 'calendar');
     if (accounts.length === 0) return null;
     const uids = new Set<string>();
     for (const account of accounts) {
