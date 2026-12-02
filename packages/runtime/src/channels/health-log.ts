@@ -198,7 +198,7 @@ export const healthLogHandlers = (book: HealthLogBook) => [
 // for a recompute, so the owner's rows move to it without waiting for the next upload; that ask never fails the save.
 export const sleepNeedHandler = (write: (payload: string) => Promise<unknown>, saved?: () => Promise<void>) => ({
   name: 'set_sleep_need',
-  description: 'Save the sleep need the owner tells you they have ("I need about 8 hours"), or clear it when they ask. It is kept in their health settings only, never in memory.',
+  description: 'Save the sleep need the owner tells you they have ("I need about 8 hours"), or clear it when they ask. Their health settings hold the current figure.',
   schema: setSleepNeedArgsSchema,
   trigger_allowlist: allowlist('set_sleep_need'),
   autonomy_gated: false,

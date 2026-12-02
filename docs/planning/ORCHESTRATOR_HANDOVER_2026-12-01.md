@@ -1,5 +1,7 @@
 # Orchestrator handover, 1 December 2026
 
+> Superseded by [the 2 December handover](ORCHESTRATOR_HANDOVER_2026-12-02.md) for current state; the memory map and working method below still apply.
+
 This file is for the next Claude account or session that takes over orchestrating the one-loop rebuild. Read it after `CLAUDE.md` and [the rebuild rulings](REBUILD_RULINGS_2026-11-29.md). It was written at integration head `87569fdff`.
 
 ## The outcome we are after
