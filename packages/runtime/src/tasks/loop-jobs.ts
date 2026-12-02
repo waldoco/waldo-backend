@@ -17,6 +17,8 @@ const RHYTHM = `CREATE TABLE IF NOT EXISTS loop_rhythm (
   night_minutes INTEGER NOT NULL,
   set_at INTEGER NOT NULL
 )`;
+// The zone the baseline was last placed on (an IANA name), so a pass that finds the owner's zone changed moves the rows.
+const SEEDED_ZONE = 'CREATE TABLE IF NOT EXISTS loop_seed_zone (slot INTEGER PRIMARY KEY CHECK (slot = 1), zone TEXT NOT NULL)';
 export type LoopJobKind = 'baseline' | 'follow_up' | 'defer' | 'life_review' | 'facts';
 export type LoopJobStatus = 'armed' | 'done' | 'skipped';
 export type SetBy = 'baseline' | 'model' | 'owner';
@@ -98,7 +100,10 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
     sql.exec('INSERT INTO loop_rhythm (slot, day_minutes, night_minutes, set_at) VALUES (1, ?, ?, ?) ON CONFLICT (slot) DO UPDATE SET day_minutes = excluded.day_minutes, night_minutes = excluded.night_minutes, set_at = excluded.set_at',
       next.day_minutes, next.night_minutes, now());
   };
-  return { arm, get, move, skip, postpone, complete, upcoming, factsArrived, armedWith, rhythm, setRhythm };
+  sql.exec(SEEDED_ZONE);
+  const seededZone = (): string | null => sql.exec<{ zone: string }>('SELECT zone FROM loop_seed_zone WHERE slot = 1').toArray()[0]?.zone ?? null;
+  const setSeededZone = (zone: string) => { sql.exec('INSERT INTO loop_seed_zone (slot, zone) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET zone = excluded.zone', zone); };
+  return { arm, get, move, skip, postpone, complete, upcoming, factsArrived, armedWith, rhythm, setRhythm, seededZone, setSeededZone };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 
@@ -146,6 +151,25 @@ export const syncLoopDueWakes = async (jobs: LoopJobs, open: readonly DueLoop[],
     if (due > at - SEED_GRACE_MS) await jobs.arm({ id, kind: 'follow_up', due_at: Math.max(due, at), note: `Open loop ${loop.id} is due now (due ${loop.due}): "${loop.title}". Decide whether to speak, act, defer or leave it.`, set_by: 'baseline' });
   }
   for (const id of jobs.armedWith(LOOP_DUE_PREFIX)) if (!wanted.has(id)) await jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
+};
+
+// The owner's zone changed (they travelled, or the phone confirmed it): each baseline row not yet run keeps its day and its
+// wall-clock minute, now in the new zone, so the Brief stays at 07:30 where the owner is. A row Waldo placed itself is left. A
+// slot already past in the new zone by more than the seeding grace is skipped, as seeding would not arm it; one within the
+// grace runs now. Rows keep their day ids, so seeding on the new zone finds them and arms no second Brief.
+const minuteIn = (at: number, zone: string) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(at).filter(part => part.type !== 'literal').map(part => [part.type, Number(part.value)]));
+  return parts.hour! * 60 + parts.minute!;
+};
+export const rezoneBaseline = async (jobs: LoopJobs, at: number, from: string, to: string): Promise<void> => {
+  for (const id of jobs.armedWith('baseline:')) {
+    const job = jobs.get(id), day = /^baseline:[a-z_]+:(\d{4}-\d{2}-\d{2})$/.exec(id)?.[1];
+    if (!job || !day || job.set_by === 'model' || job.due_at === null) continue;
+    const due = zonedMinute(day, minuteIn(job.due_at, from), to);
+    if (due > at - SEED_GRACE_MS) await jobs.move(id, Math.max(due, at), job.set_by);
+    else await jobs.skip(id, 'the owner\'s zone changed and this slot has passed there', 'baseline');
+  }
 };
 
 // Seeds today's and tomorrow's baseline. Seeding is idempotent per day and slot, so a slot the model moved or skipped stays so.
