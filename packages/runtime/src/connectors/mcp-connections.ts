@@ -48,13 +48,12 @@ const MCP_SENDS_KEPT = 500;
 // tools/list freshness when the server gives no ttlMs (spec: CacheableResult). A refresh also follows any
 // call that names a tool the cache does not have.
 const DEFAULT_TOOLS_TTL_MS = 60 * 60_000;
-// Pages of tools/list followed per refresh: a bound against a server that pages forever.
+// Pages of tools/list followed per refresh: a bound against a server that pages forever. A list still paging past it is
+// kept as far as it was read, and the owner and the model are told so (tools_capped).
 const MAX_TOOL_PAGES = 50;
-// Every kept definition is stored in the owner object and parsed again for each search and turn, so a server that lists
-// thousands of tools, or one enormous definition, would fill the owner's storage and spend its CPU. Past these bounds
-// Waldo keeps the first tools the server lists, drops an oversized definition, and tells the owner and the model so.
-const MAX_TOOLS_PER_SERVER = 500;
-const MAX_TOOL_DEF_CHARS = 32_768;
+// Every tool the server lists is kept, whole. One definition is one stored value, and the owner object's storage holds at
+// most 2 MB in a value, so only a definition past this is dropped, and counted as hidden.
+const MAX_STORED_VALUE_CHARS = 1_000_000;
 const SEARCH_PAGE = 20;
 const DIRECT = { call: { maxBytes: 16 * 1024 * 1024, timeoutMs: 120_000 }, list: { maxBytes: 4 * 1024 * 1024, timeoutMs: 30_000 } } as const;
 // Refresh ahead of the recorded expiry so a call never leaves with a token about to lapse.
@@ -81,7 +80,7 @@ export type McpConnectionView = Readonly<{
   tools: number;
   // Definitions the server sent that break MCP's rules (name, schema, header annotations) or are too large: never offered.
   hidden_tools: number;
-  // The server lists more tools than Waldo keeps for one server; only the first MAX_TOOLS_PER_SERVER are offered.
+  // The server's tool list was still paging after MAX_TOOL_PAGES pages; the tools read so far are offered.
   tools_capped: boolean;
   runs_without_asking: number;
   marked_read_only: number;
@@ -394,7 +393,7 @@ export const mcpConnections = (input: McpConnectionsDeps) => {
     const started = deps.now();
     const tools: McpToolDef[] = [], seen = new Set<string>();
     let cursor: string | undefined, ttl: number | undefined, hidden = 0, capped = false;
-    for (let page = 0; page < MAX_TOOL_PAGES && !capped; page += 1) {
+    for (let page = 0; page < MAX_TOOL_PAGES; page += 1) { // fence: loop backstop (a server that pages forever)
       let parsed: ReturnType<typeof parseToolsPage>;
       try { parsed = parseToolsPage(await send(r, 'tools/list', cursor ? { cursor } : {})); } catch (error) {
         log('mcp_tools', started, error instanceof McpRefusal ? error.code : 'malformed');
@@ -405,12 +404,12 @@ export const mcpConnections = (input: McpConnectionsDeps) => {
       for (const tool of parsed.tools) {
         // Granola's other tools change the owner's notes or account: never kept, so never offered.
         if (isGranolaHost(r.server_url) && !isGranolaRead(tool.name)) continue;
-        if (seen.has(tool.name) || JSON.stringify(tool).length > MAX_TOOL_DEF_CHARS) { hidden += 1; continue; }
-        if (tools.length === MAX_TOOLS_PER_SERVER) { capped = true; break; }
+        if (seen.has(tool.name) || JSON.stringify(tool).length > MAX_STORED_VALUE_CHARS) { hidden += 1; continue; }
         seen.add(tool.name); tools.push(tool);
       }
-      if (capped || !parsed.nextCursor || parsed.nextCursor === cursor) break;
+      if (!parsed.nextCursor || parsed.nextCursor === cursor) break;
       cursor = parsed.nextCursor;
+      capped = page === MAX_TOOL_PAGES - 1;
     }
     // Stored in name order whatever order the server sent, so every list Waldo shows is stable.
     tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -871,11 +870,10 @@ export const connectorsLine = (views: readonly McpConnectionView[], google: read
   ].filter(Boolean).join('\n');
 };
 
-// A server's instructions are bounded like a tool definition is: enough to say how to use it, never a page of prompt.
-export const MCP_INSTRUCTIONS_CHARS = 4_096;
+// A server's instructions are kept whole, as its tool definitions are; past the stored-value bound none are kept.
 const serverInstructions = (discovered: unknown): string | null => {
   const said = isRecord(discovered) && typeof discovered.instructions === 'string' ? discovered.instructions.trim() : '';
-  return said ? said.slice(0, MCP_INSTRUCTIONS_CHARS) : null;
+  return said && said.length <= MAX_STORED_VALUE_CHARS ? said : null;
 };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const readOnlyDigest = (tools: readonly Readonly<{ name: string; digest: string }>[]) => sha256(tools.map((t) => `${t.name}:${t.digest}`).join('\n'));
