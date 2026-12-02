@@ -45,7 +45,7 @@ const PREVIEW_CHARS = 200;
 
 export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActionHost = {}): ToolHandler<ProposeActionArgs, unknown, ToolDispatcherContext> => ({
   name: 'propose_action',
-  description: 'Ask the owner to approve one tool call whenever you judge they should decide it (a call that needs their card, such as one after you flagged stranger content, or any you would rather not make alone): an action, or any change (a reminder, loop, background task, standing order or setting, a health log, a file or document, or a forget by memory ids). Give the exact tool name and arguments you would have passed it; the owner gets a card showing both, and on approval that call runs once. Nothing runs until they approve.',
+  description: 'Ask the owner to approve one tool call: one the host holds for their yes (after you flagged stranger content, or when a call came back needing a card), or any you judge they should decide. It may be an action, or a change such as a reminder, loop, background task, standing order or setting, a health log, a file or document, or a forget by memory ids. Give the exact tool name and arguments you would have passed it; the owner gets a card showing both, and on approval that call runs once. Nothing runs until they approve.',
   schema: proposeActionArgsSchema,
   trigger_allowlist: allowlist('propose_action'),
   autonomy_gated: false,
