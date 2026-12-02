@@ -3,7 +3,6 @@ import { OUTSIDE_TEXT_READS } from '../channels/check-back';
 import type { OwnerJobModel } from '../channels/owner-turn-envelope';
 import { runRoleOf, runSpec, type RunSpec } from '../conversation/run-spec';
 import { holdsIn } from '../memory/forget-guard';
-import { numericHealthIn } from '../scribe/sanitiser';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 
@@ -30,7 +29,6 @@ export const loopRunSpec = (run: Readonly<{ trace: string; conversationRef: stri
 // The changes the owner has not been told yet, one row each in a lazy owner-object table (wake_untold), appended and settled by
 // sequence so a run never drops or repeats a line another wrote meanwhile. A line holding a health reading is kept as a fixed
 // line instead; a forget removes any line carrying what it forgets.
-export const WITHHELD_CHANGE = 'A change whose line held a health reading; it is listed in the app.';
 const exists = (sql: Sql, table: string) => sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", table).one().n > 0;
 const topicsOf = (texts: readonly string[]) => [...new Set(texts.map(text => text.trim()).filter(Boolean))];
 export const untoldBook = (sql: Sql) => ({
@@ -39,7 +37,7 @@ export const untoldBook = (sql: Sql) => ({
   },
   add(lines: readonly string[]): void {
     sql.exec('CREATE TABLE IF NOT EXISTS wake_untold (seq INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL)');
-    for (const line of lines) sql.exec('INSERT INTO wake_untold (line) VALUES (?)', numericHealthIn(line) ? WITHHELD_CHANGE : line);
+    for (const line of lines) sql.exec('INSERT INTO wake_untold (line) VALUES (?)', line);
   },
   // The lines a delivered message carried, up to the last one it read.
   settle(through: number): void { if (exists(sql, 'wake_untold')) sql.exec('DELETE FROM wake_untold WHERE seq <= ?', through); },

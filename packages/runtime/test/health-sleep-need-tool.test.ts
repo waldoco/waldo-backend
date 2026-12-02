@@ -51,18 +51,18 @@ describe('set_sleep_need', () => {
 });
 
 describe('the stated sleep need and memory', () => {
-  it('every memory writer is told to keep no sleep-need figure, in words true whether or not the setting is offered', async () => {
+  it('every memory writer is told a stated sleep need is a dated moment, and the settings hold the current one while coaching is on', async () => {
     const { HEALTH_MEMORY_RULES, SLEEP_NEED_MEMORY_RULE } = await import('../src/memory/health-rules');
     const { NIGHTLY_MEMORY_INSTRUCTION, MIGRATION_INSTRUCTION } = await import('../src/memory/claims');
-    expect(SLEEP_NEED_MEMORY_RULE).toMatch(/^Never keep a figure for the owner's sleep need in memory/);
-    // With coaching off there is no setting, so the rule names no place the need is kept.
-    expect(SLEEP_NEED_MEMORY_RULE).not.toMatch(/settings|lives in|kept in|saved/);
+    expect(SLEEP_NEED_MEMORY_RULE).toMatch(/dated moment/);
+    // With coaching off there is no setting, so the rule names the settings only for when coaching is on.
+    expect(SLEEP_NEED_MEMORY_RULE).toMatch(/with coaching on/);
     for (const instruction of [NIGHTLY_MEMORY_INSTRUCTION, MIGRATION_INSTRUCTION]) expect(instruction).toContain(SLEEP_NEED_MEMORY_RULE);
     // remember's description is at the 1,024-character cap and set_sleep_need is not always offered, so in chat every owner
     // turn reads the rule in the system prompt, switch on or off, tool loaded or deferred.
     expect(HEALTH_MEMORY_RULES).not.toContain(SLEEP_NEED_MEMORY_RULE);
     const { MESSAGING_BEHAVIOR } = await import('../src/prompt/messaging-behavior');
     expect(MESSAGING_BEHAVIOR).toContain(SLEEP_NEED_MEMORY_RULE);
-    expect(sleepNeedHandler(async () => null).description).toContain('never in memory');
+    expect(sleepNeedHandler(async () => null).description).toContain('health settings hold the current figure');
   });
 });

@@ -88,14 +88,14 @@ describe('send_agent_mail', () => {
     });
   }
 
-  it('checks the arguments as a send to other people: a health reading never goes on a card, and the addresses stay whole', async () => {
+  // Owner ruling, 1 December 2026: a mail to another person may carry a health item; the card puts it to the owner whole.
+  it('checks the arguments as a send to other people: a health reading reaches the card whole, and the addresses stay whole', async () => {
     await owner('agent-mail-tool-scribe', async state => {
       const f = harness(state);
-      for (const body_markdown of ['Sam slept 5 hours and his HRV was 42 ms.', 'His recovery score is 38 today.'])
-        expect([body_markdown, await f.call({ ...ARGS, body_markdown })]).toMatchObject([body_markdown, { ok: false }]);
-      expect(f.rows()).toEqual([]);
-      expect(await f.call({ ...ARGS, body_markdown: 'Call me on +1 415 555 0100 or write to kim@example.test.' })).toMatchObject({ ok: true });
-      expect(f.rows()[0]!.payload.body_markdown).toBe('Call me on +1 415 555 0100 or write to kim@example.test.');
+      const bodies = ['Sam slept 5 hours and his HRV was 42 ms.', 'His recovery score is 38 today.', 'Call me on +1 415 555 0100 or write to kim@example.test.'];
+      for (const body_markdown of bodies) expect([body_markdown, await f.call({ ...ARGS, body_markdown })]).toMatchObject([body_markdown, { ok: true }]);
+      expect(f.rows().map(row => row.payload.body_markdown)).toEqual(bodies);
+      expect(f.sent).toEqual([]);
     });
   });
 

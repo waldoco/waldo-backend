@@ -5,6 +5,7 @@ import { reviewExperimentResultSchema, setExperimentResultSchema, setQuestResult
 import { applyDoMigration, GOAL_QUESTS_MIGRATION, HEY144_GOALS_SCHEMA_MIGRATION } from '../src/do-schema';
 import { compareExperiment, experimentHandlers, questBook, questCardContext, questHandler, questsPrompt, QUESTS_OPEN_MAX, type ReadZones } from '../src/channels/quests';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
+import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 
 let seq = 0;
 const stub = () => env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`quests-${seq++}`));
@@ -137,18 +138,18 @@ describe('set_quest', () => {
     });
   });
 
-  it('keeps a reading the owner stated in their own words, and refuses one they did not, as from a wearable read this turn', async () => {
+  it('keeps a reading in a quest whoever stated it: the owner, a wearable read this turn, or a forwarded part (owner ruling, 1 December 2026)', async () => {
     await runInDurableObject(stub(), async (_instance, state) => {
       const handler = questHandler(questBook(state.storage.sql, clockAt('2026-11-06T10:00:00Z'), ids()));
       const said = (text: string, recent: string[] = []) => ({ ...ownerTurn, memoryTurn: { ownerId: 'owner-1', conversationRef: 'c', current: { message_ref: 'm1', text }, recent: recent.map((body, i) => ({ message_ref: `r${i}`, text: body })) } }) as ToolDispatcherContext;
       expect(await handler.handle({ title: 'Resting HR down to 55 bpm' }, said('Make a quest: resting HR down to 55 bpm by March.'))).toMatchObject({ ok: true });
       expect(await handler.handle({ title: 'Resting HR down to 55 bpm' }, said('Yes, start it.', ['I want my resting heart rate down to 55 bpm.']))).toMatchObject({ ok: true });
-      // The owner asked for a quest; the number came from get_health, not from them.
-      expect(await handler.handle({ title: 'HRV up', usual: 'HRV around 48 ms' }, said('Start a quest to get my HRV up.'))).toMatchObject({ ok: false, code: 'rejected' });
-      expect(await handler.handle({ title: 'Resting HR down to 55 bpm' }, ownerTurn)).toMatchObject({ ok: false, code: 'rejected' });
-      // A number the owner wrote inside a forwarded part vouches for nothing.
+      expect(await handler.handle({ title: 'HRV up', usual: 'HRV around 48 ms' }, said('Start a quest to get my HRV up.'))).toMatchObject({ ok: true });
+      expect(await handler.handle({ title: 'Resting HR down to 55 bpm' }, ownerTurn)).toMatchObject({ ok: true });
       const forwarded = { ...ownerTurn, memoryTurn: { ownerId: 'owner-1', conversationRef: 'c', current: { message_ref: 'm1', text: 'Coach says: HRV 48 ms. Make it a quest.', sourceQuoteRanges: [{ start: 0, end: 23 }] }, recent: [] } } as ToolDispatcherContext;
-      expect(await handler.handle({ title: 'HRV quest', usual: 'HRV 48 ms' }, forwarded)).toMatchObject({ ok: false, code: 'rejected' });
+      expect(await handler.handle({ title: 'HRV quest', usual: 'HRV 48 ms' }, forwarded)).toMatchObject({ ok: true });
+      // A redaction marker copied from scrubbed text is never kept as if it were the owner's words.
+      expect(await handler.handle({ title: `HRV ${HEALTH_SPAN_MARKER}` }, ownerTurn)).toMatchObject({ ok: false, code: 'rejected' });
       expect(await handler.handle({ title: 'Recover after the flu' }, { ...said('Help me recover after the flu.'), toolArgSourceTaint: 'external' } as ToolDispatcherContext)).toMatchObject({ ok: true });
     });
   });
@@ -280,7 +281,7 @@ describe('experiments inside a quest', () => {
     });
   });
 
-  it('set_experiment writes on the owner\'s chat turn only and stores no reading from outside content; review_experiment stays in the turn', async () => {
+  it('set_experiment writes on the owner\'s chat turn only, one at a time; review_experiment stays in the turn', async () => {
     await runInDurableObject(stub(), async (_instance, state) => {
       const book = questBook(state.storage.sql, clockAt('2026-11-06T10:00:00Z'), ids());
       book.set({ title: 'Steadier sleep' }, 'owner-1');
@@ -289,18 +290,11 @@ describe('experiments inside a quest', () => {
       expect(review.trigger_allowlist).toEqual(['user_message']);
       expect(review.turn_only_output).toBe(true);
       expect(await set.handle({ quest_id: 'quest:q1', change: 'No caffeine after noon' }, { ...ownerTurn, trigger: 'intervention' })).toMatchObject({ ok: false, code: 'rejected' });
-      const outside = { ...ownerTurn, toolArgSourceTaint: 'external' } as ToolDispatcherContext;
-      expect(await set.handle({ quest_id: 'quest:q1', change: 'Keep HRV above 60 ms' }, outside)).toMatchObject({ ok: false, code: 'rejected' });
       expect(await set.handle({ quest_id: 'quest:q1', change: 'No caffeine after noon' }, ownerTurn)).toMatchObject({ ok: true, data: { status: 'started', experiment: { id: 'exp:q2', days: 14 } } });
       expect(await set.handle({ quest_id: 'quest:q1', change: 'Morning light' }, ownerTurn)).toMatchObject({ ok: false, code: 'invalid_args' });
-      // The change keeps a number only as the owner said it, as a quest does.
-      const said = { ...ownerTurn, memoryTurn: { ownerId: 'owner-1', conversationRef: 'c', current: { message_ref: 'm1', text: 'Try keeping my resting HR under 60 bpm before bed.' }, recent: [] } } as ToolDispatcherContext;
-      expect(await set.handle({ quest_id: 'quest:q1', change: 'Resting HR under 60 bpm before bed' }, said)).toMatchObject({ ok: false, code: 'invalid_args' });
-      expect(await set.handle({ quest_id: 'quest:q1', change: 'Resting HR under 55 bpm before bed' }, said)).toMatchObject({ ok: false, code: 'rejected' });
       expect(await review.handle({ id: 'exp:q2' }, ownerTurn)).toMatchObject({ ok: true, data: { comparison: { trial: { recovery: null, form: { days: { none: 1 } } } } } });
       expect(await review.handle({ id: 'exp:nope' }, ownerTurn)).toMatchObject({ ok: false, code: 'invalid_args' });
-      expect(await set.handle({ id: 'exp:q2', state: 'kept', reason: 'Resting heart rate fell to 52 bpm' }, ownerTurn)).toMatchObject({ ok: false, code: 'rejected' });
-      expect(await set.handle({ id: 'exp:q2', state: 'kept', reason: 'Recovery sat in solid more often than usual' }, ownerTurn)).toMatchObject({ ok: true, data: { status: 'decided' } });
+      expect(await set.handle({ id: 'exp:q2', state: 'kept', reason: 'Resting heart rate fell to 52 bpm' }, ownerTurn)).toMatchObject({ ok: true, data: { status: 'decided' } });
     });
   });
 
