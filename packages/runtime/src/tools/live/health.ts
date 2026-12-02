@@ -4,7 +4,7 @@ import {
 } from '@waldo/contracts';
 import type { z } from 'zod';
 import { md5Hex } from '../../channels/md5';
-import { parseSeries, untruncated, type Reading, type SleepStages } from '../../health/producer';
+import { parseSeries, untruncated, withoutWear, type Reading, type SleepStages } from '../../health/producer';
 import { localIso } from '../../channels/reminders';
 import { daysBetween, localDayWindow, shiftDay } from '../../health/scores/time';
 import { baselineFor, BASELINE_READ_DAYS, type Baseline, type DailyRow } from '../../health/baselines';
@@ -283,7 +283,8 @@ const nightOf = (day: string, readings: readonly Reading[], timezone: string) =>
 
 const allowlist = triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes('get_health'));
 
-export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock): ToolHandler<GetHealthArgs, GetHealthResult, ToolDispatcherContext> => ({
+// wearHrv: the wear-HRV switch. Off, the night's RMSSD from Waldo's own watch app is left out here as in every score.
+export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock, options: Readonly<{ wearHrv?: boolean }> = {}): ToolHandler<GetHealthArgs, GetHealthResult, ToolDispatcherContext> => ({
   name: 'get_health',
   description:
     "The owner's own health data, read live. readings (default): signals over up to 31 days ending today, one source per signal, by day, summary, hourly or nightly; sleep is time asleep; HRV and wrist temperature carry their method; food is what the owner's food app logged, never a judgement. day: one day's Form, Recovery and Weight with parts, usual ranges, day load, sleep debt, drivers, today's energy windows and stress curve, and training load on the newest scored day. days: scores of the last 7, 30 or 90 days. status: what health data exists and how fresh, consent per source, upload progress and sleep need; no readings.",
@@ -324,7 +325,8 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock): ToolH
     const parsed = parseSeries(raw);
     if (parsed.kind === 'no_consent') return unavailable('consent_required');
     if (parsed.kind === 'failed') return unavailable('read_failed');
-    const sources = untruncated(parsed.series, 'get_health_truncated').sources.filter((source) => consent.sources.has(source.source));
+    const read = options.wearHrv === true ? parsed.series : withoutWear(parsed.series);
+    const sources = untruncated(read, 'get_health_truncated').sources.filter((source) => consent.sources.has(source.source));
     const days: string[] = [];
     for (let day = args.from; daysBetween(day, args.to) >= 0; day = shiftDay(day, 1)) days.push(day);
     let newest = Number.NEGATIVE_INFINITY;
