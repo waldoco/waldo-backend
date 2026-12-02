@@ -6,6 +6,7 @@ import { GOOGLE_CONSENT_SCOPES } from '../src/connectors/google';
 import { traceBook } from '../src/channels/harness';
 import { inboxStore } from '../src/inbox/store';
 import { loopBook } from '../src/channels/loops';
+import { homeCardBook } from '../src/channels/home-card';
 import { KNOW_THE_OWNER } from '../src/onboarding/know-the-owner';
 import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { reminderBook } from '../src/channels/reminders';
@@ -105,6 +106,20 @@ describe('the loop cursor on the owner object', () => {
     expect(result.left).toBe(0);
     expect(result.cursor).toBe(String(INBOX_PAGE));
     expect(result.factsRuns).toBe(1);
+  });
+});
+
+describe('the owner opening the app', () => {
+  it('reaches the run as a fact, and the run can make Home current with write_home_card', async () => {
+    const opened = async (state: DurableObjectState) => {
+      inboxStore(state.storage.sql, Date.now).append({ dedupe_key: 'open:app-1', occurred_at: NOW - 30_000, body: { kind: 'app_open', device_id: 'phone-1', screen: 'home' } });
+    };
+    let card: string | undefined;
+    const result = await run('app-open-home', [{ name: 'write_home_card', arguments: JSON.stringify({ text: 'Your 11:00 moved to 2pm. Lunch is free.' }) }, endRunCall(nothingToSend('Home is current'))], opened, {},
+      (state) => { card = homeCardBook(state.storage.sql).read()?.text; });
+    expect(result.left).toBe(0);
+    expect(model.requests.find(sent => sent.includes('This run:')) ?? '').toContain('Owner opened the app on home');
+    expect(card).toBe('Your 11:00 moved to 2pm. Lunch is free.');
   });
 });
 
