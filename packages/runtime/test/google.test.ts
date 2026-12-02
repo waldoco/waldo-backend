@@ -561,6 +561,14 @@ describe('the kind of a protected block on the owner\'s calendar', () => {
     // A patch replaces only the keys it names; a key sent as null would delete the kind.
     expect(calls.map(call => privateOf(call.init))).toEqual([{ waldoOperation: marker }, { waldoOperation: marker }]);
   });
+
+  it('patches an event\'s notes only when a move names them, and an empty one clears them', async () => {
+    const { calls, client } = recording(created);
+    await client.moveEvent('blk-1', start, end, 'v1', undefined, { description: 'Agenda: launch numbers' });
+    await client.moveEvent('blk-1', start, end, 'v2', undefined, { description: '' });
+    await client.moveEvent('blk-1', start, end, 'v3');
+    expect(calls.map(call => JSON.parse(String(call.init?.body)).description)).toEqual(['Agenda: launch numbers', '', undefined]);
+  });
 });
 
 // Calendar demand asks for Waldo's rest blocks on one calendar: one query finds them by their private kind, and only their

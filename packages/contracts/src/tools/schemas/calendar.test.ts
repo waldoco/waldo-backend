@@ -10,6 +10,7 @@ describe('propose_calendar_change: guests, calendar, place and Meet', () => {
     ['guests who are not emailed', { ...create, attendees: ['sam@example.com'], send_updates: 'none' }],
     ['a move that emails the guests already on the event', { action: 'move', event_id: 'e1', start: create.start, end: create.end, send_updates: 'all', reason: 'clash' }],
     ['a cancel on another calendar', { action: 'cancel', event_id: 'e1', calendar_id: 'team@group.calendar.google.com', send_updates: 'none', reason: 'off sick' }],
+    ['an agenda added to an existing meeting at its own times', { action: 'move', event_id: 'e1', start: create.start, end: create.end, description: 'Agenda: launch numbers, hiring', send_updates: 'all', reason: 'agenda for the 3 PM' }],
   ])('accepts %s', (_name, args) => {
     expect(proposeCalendarChangeArgsSchema.safeParse(args).success).toBe(true);
   });
@@ -20,7 +21,9 @@ describe('propose_calendar_change: guests, calendar, place and Meet', () => {
     ['more than 50 guests', { ...create, attendees: Array.from({ length: 51 }, (_, i) => `u${i}@example.com`), send_updates: 'none' }],
     ['guests on a move', { action: 'move', event_id: 'e1', start: create.start, end: create.end, attendees: ['sam@example.com'], send_updates: 'all', reason: 'x' }],
     ['a Meet link on a cancel', { action: 'cancel', event_id: 'e1', add_meet_link: true, reason: 'x' }],
-    ['notes on a move', { action: 'move', event_id: 'e1', start: create.start, end: create.end, description: 'x', reason: 'x' }],
+    ['notes on a cancel', { action: 'cancel', event_id: 'e1', description: 'x', reason: 'x' }],
+    ['notes on a move with no times', { action: 'move', event_id: 'e1', description: 'Agenda', reason: 'x' }],
+    ['a place on a move', { action: 'move', event_id: 'e1', start: create.start, end: create.end, location: 'Room 4', reason: 'x' }],
     ['an empty calendar id', { ...create, calendar_id: '' }],
     ['an unknown emailing choice', { ...create, send_updates: 'externalOnly' }],
     ['notes over 2000 characters', { ...create, description: 'x'.repeat(2001) }],
