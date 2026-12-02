@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimStore } from '../src/memory/claims';
-import { FIRST_RUN_ID, FIRST_RUN_NOTE } from '../src/onboarding/core-set';
+import { FIRST_RUN_ID, FIRST_RUN_NOTE, onboardingArrived } from '../src/onboarding/core-set';
 import { HEALTH_INTAKE_KEY, HEALTH_REREAD_KEY } from '../src/onboarding/health-intake';
 import { KNOW_THE_OWNER, KNOW_THE_OWNER_MARK } from '../src/onboarding/know-the-owner';
 import { waldoNotesBook } from '../src/channels/waldo-notes';
@@ -207,6 +207,20 @@ describe('setting up again on a finished account', () => {
       expect((await start('redo-off-1')).status).toBe(200);
       await vi.waitFor(() => expect(firstRuns(state).filter(row => row.status === 'armed')).toHaveLength(1), { timeout: 5_000, interval: 20 });
       expect(intakes(state)).toEqual([]);
+    });
+  });
+
+  // A redo's setup answers wake the agent too (the answers route calls the same arrival without the redo mark): with the
+  // redo's start, in either order, one first run is armed and the answers ride a facts wake.
+  it('a redo\'s answers and its start, in either order, arm one first run', async () => {
+    await freshAccount(async ({ state, owner, start }) => {
+      await finished(state, owner, start);
+      const book = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
+      expect(await onboardingArrived(book, Date.now(), false)).toBe('woke');
+      expect(await onboardingArrived(book, Date.now() + 1, true)).toBe('first_run');
+      expect(await onboardingArrived(book, Date.now() + 2, false)).toBe('woke');
+      expect(await onboardingArrived(book, Date.now() + 3, true)).toBe('woke');
+      expect(firstRuns(state).filter(row => row.status === 'armed')).toHaveLength(1);
     });
   });
 

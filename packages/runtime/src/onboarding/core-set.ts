@@ -34,7 +34,7 @@ export const coreSetAnswered = (claims: readonly SetupClaim[], goal: string | nu
 };
 
 export const FIRST_RUN_ID = 'onboarding:first';
-export const FIRST_RUN_NOTE = "This is a first run for the owner: they just created their login, or started setup again from the beginning. Work toward the standing goal in your notes, read whatever is already connected as if you were new to them, revise what you hold, and decide what to say. Answers, connections and history arrive as facts on later runs.";
+export const FIRST_RUN_NOTE = "This is your first run since the owner set up Waldo (or set it up again). Work toward the standing goal in your notes: read what is connected, as far back as you need, and what you already know of them, then decide what to say. Answers, connections and history arrive as facts on later runs.";
 
 // The owner's login starts the first run at once; every later onboarding answer or batch wakes a run through the merge window.
 // Nothing waits for answers or connections: the run reads what is there and asks about the rest. Safe to call on every arrival.
