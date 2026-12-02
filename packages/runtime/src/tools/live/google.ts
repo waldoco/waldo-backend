@@ -123,13 +123,9 @@ export const nameTheAccount = (accounts: readonly KnownAccount[], what: string):
   error: `${what} belongs to one Google account, and ${accounts.length} are connected: ${accounts.map((known) => known.email).join(', ')}. Pass account with the one it came from.`,
 });
 
-// One call reads at most this many accounts, all at once; the rest are named as not read. Each account's read costs
-// several provider requests (token, list, per-item reads) against the turn's request budget, and five still leaves every
-// account at least two items of the smallest page (search_contacts, 10).
-export const MAX_ACCOUNTS_PER_READ = 5;
-
-// Each account reads its share of the tool's page bound, so the combined result stays inside what one page may hold.
-export const accountShare = (limit: number, max: number, accounts: number): number => Math.min(limit, Math.max(1, Math.floor(max / Math.min(accounts, MAX_ACCOUNTS_PER_READ))));
+// Each account reads its share of the tool's page bound, so the combined result stays inside what one page may hold; every
+// account reads at least one item, and pages on with its own token.
+export const accountShare = (limit: number, max: number, accounts: number): number => Math.min(limit, Math.max(1, Math.floor(max / accounts)));
 
 const FEATURE_NAMES: Readonly<Record<GoogleFeature, string>> = {
   calendar: 'Google Calendar', availability: 'Google Calendar', calendar_list: 'Google Calendar', mail: 'Gmail', tasks: 'Google Tasks',
@@ -144,23 +140,21 @@ const accountFix = (email: string, feature: GoogleFeature, failed: Failed): stri
 export const NOT_READ = 'An account that was not read is unknown, not empty.';
 const ACCOUNT_ERROR_CHARS = 300;
 
-// The first MAX_ACCOUNTS_PER_READ accounts are read at once. Each result keeps its own account receipt, and an account that
-// fails is named with its reason and fix while the others still come back; an account past the cap is named as not read.
+// Every connected account is read at once. Each result keeps its own account receipt, and an account that fails is named
+// with its reason and fix while the others still come back.
 // The per-account summary comes first, so it stays in view when a long result is shown only in part.
 export const readEveryAccount = async <T>(tool: ToolName, feature: GoogleFeature, accounts: readonly KnownAccount[], read: (email: string) => Promise<ToolResult<T>>): Promise<ToolResult<Readonly<{ accounts: readonly unknown[]; note: string; by_account: readonly T[] }>>> => {
-  const reading = accounts.slice(0, MAX_ACCOUNTS_PER_READ);
-  const leftOut = accounts.slice(MAX_ACCOUNTS_PER_READ);
-  const results = await Promise.all(reading.map((known) => read(known.email)));
-  const summary = [...reading.map((known, index) => {
+  const results = await Promise.all(accounts.map((known) => read(known.email)));
+  const summary = accounts.map((known, index) => {
     const result = results[index]!;
     if (result.ok) return { email: known.email, read: 'ok' as const };
     const fix = accountFix(known.email, feature, result);
     return { email: known.email, read: 'failed' as const, code: result.code, ...(result.connect ? { reason: result.connect.reason } : {}), error: result.error.slice(0, ACCOUNT_ERROR_CHARS), ...(fix ? { fix } : {}) };
-  }), ...leftOut.map((known) => ({ email: known.email, read: 'not_read' as const, fix: `One call reads at most ${MAX_ACCOUNTS_PER_READ} accounts. Pass account ${known.email} to read this one.` }))];
+  });
   const failed = results.filter((result): result is Failed => !result.ok);
   // Content-free, and only when something was not read: how many accounts were read and how each failure failed, never an
   // address. A read of every account logs nothing.
-  if (failed.length > 0 || leftOut.length > 0) console.log(JSON.stringify({ hop: 'google_read_accounts', ok: false, code: `${tool}:read_${results.length - failed.length}_of_${accounts.length}${failed.map((result) => `:${result.code}${result.connect ? `_${result.connect.reason}` : ''}`).join('')}`.slice(0, 64) }));
+  if (failed.length > 0) console.log(JSON.stringify({ hop: 'google_read_accounts', ok: false, code: `${tool}:read_${results.length - failed.length}_of_${accounts.length}${failed.map((result) => `:${result.code}${result.connect ? `_${result.connect.reason}` : ''}`).join('')}`.slice(0, 64) }));
   if (failed.length === results.length) {
     const auth = failed.every((result) => result.connect);
     return {
@@ -171,7 +165,7 @@ export const readEveryAccount = async <T>(tool: ToolName, feature: GoogleFeature
   }
   return { ok: true, source_taint: 'external', data: {
     accounts: summary,
-    note: `${leftOut.length ? `The first ${MAX_ACCOUNTS_PER_READ} of ${accounts.length} connected Google accounts were` : 'Every connected Google account was'} read at once: accounts says how each went, by_account holds each account's result under its account.${failed.length || leftOut.length ? ` ${NOT_READ}` : ''} To continue one account, pass that account with its own page token and page_limit.`,
+    note: `Every connected Google account was read at once: accounts says how each went, by_account holds each account's result under its account.${failed.length ? ` ${NOT_READ}` : ''} To continue one account, pass that account with its own page token and page_limit.`,
     by_account: results.flatMap((result) => result.ok ? [result.data] : []),
   } };
 };
@@ -251,9 +245,7 @@ export type ArtifactRelay = (from: string, artifacts: readonly ExtractedArtifact
 // Thread bodies reach the model in chunks. Each read prepares the whole body the same way before cutting
 // it, and offsets count the prepared text, so no code, link or health reading is split across chunks and
 // every read of a message lines up:
-// - unbroken runs longer than RUN_MAX are omitted, because extraction backtracks across a run and its
-//   cost grows with the square of the run's length (11 seconds for a hostile 200,000-character run);
-// - verification artifacts are extracted;
+// - verification artifacts are extracted (in linear time, so an unbroken run of any length is kept whole);
 // - when the connector cut the body at its bound, the cut word and the text just before it are dropped,
 //   since the cut can fall inside a code or link that then matches no pattern;
 // - the scribe withholds health readings over the whole body, because it sees one tool result at a time.
@@ -268,12 +260,16 @@ const pageBodyBudget = (messages: readonly ThreadMessage[]) => {
   const headers = JSON.stringify(messages.map(({ body: _body, artifact_scan: _scan, ...shown }) => shown)).length;
   return Math.max(0, Math.min(READ_BODY_BUDGET, READ_RESULT_MAX_CHARS - headers));
 };
-const RUN_MAX = 2_048;
+// The relay feed (artifact_scan, never shown to the model) takes no over-long target: a link that long is not one the
+// owner would be sent to sign in with.
+const RELAY_RUN_MAX = 2_048;
+const relayScanOf = (text: string): string => text.replace(/[^\s"'<>)\]]+/g, (run) => run.length > RELAY_RUN_MAX ? '' : run);
 const CUT_GUARD = 256;
-export const omitLongRuns = (text: string): string => text.replace(/[^\s"'<>)\]]+/g, (run) => run.length > RUN_MAX ? `[${run.length} characters of unbroken text omitted]` : run);
+// A cut word is dropped back to the whitespace before it, at most RELAY_RUN_MAX back, so a long run ends the kept text
+// where the cut fell rather than emptying it.
 const dropCutTail = (text: string): string => {
   let end = text.length;
-  while (end > 0 && !/\s/.test(text[end - 1]!)) end--;
+  while (end > 0 && text.length - end < RELAY_RUN_MAX && !/\s/.test(text[end - 1]!)) end--;
   return text.slice(0, Math.max(0, end - CUT_GUARD));
 };
 // A body the scribe will not pass (health markers can grow a dense one past its size limit) is withheld whole. Retrying
@@ -327,11 +323,11 @@ const readMessages = async (messages: readonly ThreadMessage[], read: BodyRead) 
   const shownMessages = [];
   for (const item of messages) {
     const { artifact_scan: scan, body_full_chars: clipped, attachments: listed, ...visible } = item;
-    const subject = extractArtifacts(omitLongRuns(visible.subject));
-    const body = extractArtifacts(omitLongRuns(withoutFlaggedLinks(visible.body)));
+    const subject = extractArtifacts(visible.subject);
+    const body = extractArtifacts(withoutFlaggedLinks(visible.body));
     const names = (listed ?? []).map((attachment) => ({ attachment, name: extractArtifacts(attachment.filename) }));
     const shown = [...subject.artifacts, ...body.artifacts, ...names.flatMap(({ name }) => name.artifacts)].filter((artifact, index, all) => all.findIndex((other) => other.value === artifact.value) === index);
-    const linked = extractArtifacts(omitLongRuns(scan ?? '')).artifacts.filter((artifact) => !shown.some((other) => other.value === artifact.value));
+    const linked = extractArtifacts(relayScanOf(scan ?? '')).artifacts.filter((artifact) => !shown.some((other) => other.value === artifact.value));
     const artifacts = [...shown, ...linked];
     // An artifact found only in an HTML link target has no span to replace, so its marker is appended.
     // On the first read of a thread one such message does not hide the others. A continuation asks for that message alone.
@@ -901,7 +897,7 @@ export const pagedFiles = (convert: FileToText | undefined, now: () => number, o
     if (!file || now() - file.at > CONVERTED_MS) {
       const fetched = await fetch();
       let text: string;
-      try { text = scribedBody(quarantineArtifacts(omitLongRuns(await textOf(fetched))).text, canaries); }
+      try { text = scribedBody(quarantineArtifacts(await textOf(fetched)).text, canaries); }
       catch (error) { if (error instanceof GoogleCallRefused) throw error; throw new GoogleCallRefused('forbidden', `The file failed safety checks, so none of it is shown.`, `Tell the owner the file was not read and that they can open it in ${openIn}.`); }
       keep(key, { text, filename: fetched.filename, mime_type: fetched.mime_type, size: fetched.size });
       file = converted.get(key)!;

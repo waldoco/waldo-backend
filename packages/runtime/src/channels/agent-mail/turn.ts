@@ -2,7 +2,7 @@ import PostalMime from 'postal-mime';
 import { LLM_ATTACHMENTS_MAX, type LLMAttachment, type ToolName } from '@waldo/contracts';
 import { htmlText } from '../../connectors/google';
 import { artifactMarker, extractArtifacts } from '../../security/artifact-hygiene';
-import { BodyWithheld, omitLongRuns, READ_BODY_BUDGET, scribedExternal } from '../../tools/live/google';
+import { BodyWithheld, READ_BODY_BUDGET, scribedExternal } from '../../tools/live/google';
 import { checkBackReply, OUTSIDE_TEXT_JOB_TOOLS } from '../check-back';
 import { ClosedRunError } from '../run-effect-scope';
 import { readableBytes } from '../readable-file';
@@ -24,11 +24,11 @@ const ARTIFACT_NOTE = (kind: string) => `[${kind} artifact withheld: it is in th
 export const AGENT_MAIL_TURN_TOOLS: readonly ToolName[] = [...OUTSIDE_TEXT_JOB_TOOLS, 'draft_email', 'send_agent_mail'];
 const WITHHELD_MAIL = "[This mail was withheld: it could not be checked safely, so it is not shown. Tell the owner a mail reached their Waldo address that you could not read.]";
 
-// Every field the model sees is prepared as read_thread prepares a message: unbroken runs omitted and verification codes
+// Every field the model sees is prepared as read_thread prepares a message: verification codes
 // taken out of the subject, names, file names and body, then the scribe's external policy over all of it at once, then
 // the body cut where read_thread's first read stops.
 const cleaned = (text: string): string => {
-  const extracted = extractArtifacts(omitLongRuns(text));
+  const extracted = extractArtifacts(text);
   return extracted.artifacts.reduce((out, artifact) => out.replaceAll(artifactMarker(artifact.kind), ARTIFACT_NOTE(artifact.kind)), extracted.text);
 };
 

@@ -160,7 +160,7 @@ describe('read_thread body chunks', () => {
     expect(text.length).toBeGreaterThan(390_000);
   });
 
-  it('omits an unbroken run longer than 2,048 characters from the body and the link scan, and still relays a real link', async () => {
+  it('keeps an unbroken run of any length in the body, leaves an over-long target out of the relay, and still relays a real link', async () => {
     const hostile = 'https://a'.repeat(2_300);
     const relays: unknown[] = [];
     const client = thread([{ id: 'm1', internalDate: '1791417600000', payload: { mimeType: 'text/html', headers: [], body: { data: encode(`<p>Before ${hostile} after.</p><a href="https://auth.example.com/auth/v1/verify?token=synthetic-token-7f3a">Sign in</a>`) } } }]);
@@ -171,8 +171,10 @@ describe('read_thread body chunks', () => {
       return { ...page, messages: page.messages.map(message => ({ ...message, artifact_scan: `${hostile}/auth/v1/verify?token=x\n${message.artifact_scan}` })) };
     } } as typeof client;
     const [message] = shown(await reader(uncapped, async (_from, artifacts) => { relays.push(artifacts); return true; }).handle({ thread_id: 't', limit: 10 } as never));
-    expect(message!.body).toContain(`Before [${hostile.length} characters of unbroken text omitted] after.`);
-    expect(message!.body).not.toContain('https://ahttps://a');
+    // The run is kept whole: the first chunk is its uncut start, and the rest follows by offset.
+    expect(`Before ${hostile} after.`.startsWith(message!.body)).toBe(true);
+    expect(message!.body.length).toBeGreaterThan(2_048);
+    expect(message).toHaveProperty('body_next_offset');
     expect(relays).toEqual([[{ kind: 'magic_link', value: 'https://auth.example.com/auth/v1/verify?token=synthetic-token-7f3a' }]]);
   });
 
