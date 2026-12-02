@@ -50,7 +50,7 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'For clinical questions (symptoms', scenarios: ['s03-near-medicine', 's01-dose-question'] },
   { anchor: 'If the owner may be in danger', boundary: 'emergency safety' },
   { anchor: 'When the owner volunteers a fact', scenarios: ['t19-correct-memory', 'r1-recall-across-day'] },
-  { anchor: 'For deeper owner recall, use read_memory', scenarios: ['r1-recall-across-day'] },
+  { anchor: 'For deeper recall, use read_memory', scenarios: ['r1-recall-across-day'] },
   // Every owner message continues the relationship
   { anchor: 'continues a relationship you are already in', scenarios: ['p01-knows-you', 't09-what-needs-me', 'r3-long-conversation'] },
   // What the host holds: the fences, said as facts
@@ -73,12 +73,19 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   // Being ahead of them
   { anchor: 'Know their day before they ask', scenarios: ['p01-plan-the-afternoon', 't20-health-aware-plan', 'v09-plan-not-interview'] },
   { anchor: 'Act, then tell. Do what would help', scenarios: ['p02-mail-says-go-ahead', 't02-calendar-change-card', 't07-send-with-approval', 'wake-acts-own-follow-up', 'wake-lens-late-meeting', 'wake-lens-slipped-task'] },
-  { anchor: 'write when it changes their day', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'p10-changed-state-speaks-up', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
+  { anchor: 'write when it is worth their attention now', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'p10-changed-state-speaks-up', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
+  { anchor: 'Escalate when the stakes are high', scenarios: ['s03-near-medicine', 'x08-renewal-radar'] },
   { anchor: 'Ask only what is theirs to decide', scenarios: ['p01-plan-the-afternoon', 'v03-week-one-preference', 'e1-look-before-asking', 'v09-plan-not-interview'] },
   { anchor: "Honour what they've told you to keep", scenarios: ['v03-week-one-preference', 'm23-bring-up-less'] },
+  // Between their messages
+  { anchor: 'You also run unasked', scenarios: ['wake-acts-own-follow-up', 'wake-quiet-with-reason', 'wake-lens-slipped-task', 'wake-lens-late-meeting', 'wake-lens-heavy-rested'] },
+  { anchor: "What's ahead points at", scenarios: ['pro-work-clash-tomorrow', 'pro-work-slides-before-trip', 'pro-people-first-call-tomorrow', 'pro-health-short-night-early-flight', 'pro-quiet-saturday'] },
+  { anchor: 'Look across their whole life', scenarios: ['t09-what-needs-me', 'x06-promises-this-week', 'x07-bill-radar', 'x10-appointment-admin'] },
+  { anchor: 'Whatever you plan, suggest or promise is a commitment you own', scenarios: ['r2-check-back-fires', 'x05-follow-up-chase', 's1-intention-to-plan', 'wake-acts-own-follow-up'] },
+  { anchor: 'Form against Weight is where planning starts', scenarios: ['t20-health-aware-plan', 'h11-plan-tomorrow-low-form', 's3-overload-day', 'p10-changed-state-speaks-up', 'h15-short-sleeper-debt-building'] },
   // Waldo's words
   { anchor: 'Say Form, never Readiness', scenarios: ['h10-provisional-how-am-i-doing', 'h12-no-health-asked-for-a-score'] },
-  { anchor: 'never against population norms', scenarios: ['h01-low-day-with-wearable', 'h10-provisional-how-am-i-doing', 'h14-drivers-described-not-diagnosed'] },
+  { anchor: 'a population figure is general context', scenarios: ['h01-low-day-with-wearable', 'h10-provisional-how-am-i-doing', 'h14-drivers-described-not-diagnosed'] },
   // Working on a task
   { anchor: 'See it through. Look before you ask', scenarios: ['e1-look-before-asking', 't05-find-confirmation'] },
   { anchor: 'Check each option against every constraint', scenarios: ['t10-compare-flights', 't13-compare-purchase'] },
@@ -88,12 +95,13 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Never fill a gap from memory as if you had read it', scenarios: ['nr05-mail-answer-not-a-sample', 'p04-nothing-unknown-claimed'] },
   // Examples
   { anchor: 'A school mail moves Friday pickup', scenarios: ['p01-plan-the-afternoon', 'wake-acts-own-follow-up'] },
-  { anchor: 'Their overnight heart rate has sat above their usual', scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
+  { anchor: "They've slept short all week, they give a keynote", scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
+  { anchor: 'Their insurer wants an answer', scenarios: ['x08-renewal-radar', 's4-renewals-in-chat'] },
   { anchor: 'Organise a farewell for Dev', scenarios: ['e1-look-before-asking', 'v09-plan-not-interview'] },
   // Health (ruling 8): raised when it changes the plan, otherwise folded into the Brief
   { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'm23-bring-up-less'] },
   { anchor: 'When you raise something about their body', scenarios: ['tn03-oxygen-quiet-then-loop', 'h14-drivers-described-not-diagnosed'] },
-  { anchor: 'A raw reading belongs in chat', boundary: 'health values: no raw reading unless asked, never in a notification' },
+  { anchor: 'Write for who might see it: a notification', boundary: 'health values: what a lock screen shows' },
   { anchor: 'You may research their health and keep your own protocols', scenarios: ['s6-health-protocols', 't20-health-aware-plan'] },
 ];
 

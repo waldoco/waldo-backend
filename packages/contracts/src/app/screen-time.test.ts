@@ -17,10 +17,16 @@ describe('screen time day summary', () => {
     expect(screenTimeDaySummaryV1Schema.safeParse({ day: '2026-11-02', timezone: 'UTC', platform: 'android', coverage: 'none', late_night_window: '23:00-05:00' }).success).toBe(true);
   });
 
-  it('refuses app or package names, other platforms, and numbers on a day with no coverage', () => {
+  it('accepts an iPhone day, with the categories Apple groups apps by, and no unlocks', () => {
+    const { unlocks: _none, ...phone } = day;
+    expect(screenTimeDaySummaryV1Schema.safeParse({ ...phone, platform: 'ios', categories: [{ category: 'entertainment', minutes: 40 }, { category: 'health_fitness', minutes: 12 }, { category: 'social', minutes: 30 }] }).success).toBe(true);
+    expect(screenTimeIngestV1Schema.safeParse({ ...ingest, days: [{ ...phone, platform: 'ios' }] }).success).toBe(true);
+  });
+
+  it('refuses app or package names, a platform that is neither phone, and numbers on a day with no coverage', () => {
     for (const bad of [
       { ...day, top_apps: [{ package: 'com.example', minutes: 3 }] },
-      { ...day, platform: 'ios' },
+      { ...day, platform: 'windows' },
       { ...day, coverage: 'none' },
       { ...day, screen_on_minutes: 1441 },
       { ...day, pickups: -1 },

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { APP_SERVED_REVISIONS } from './contract-history';
+import * as ingest from './health-ingest';
 import {
   HEALTH_PROVIDER_REVISION_V1, HEALTH_SELF_REPORT_CONSENT_VERSION_V1, HEALTH_SELF_REPORT_REVISION_V1, healthConsentGrantV1Schema, healthConsentListAtRevisionV1,
   healthConsentListV1Schema, healthConsentStateV1Schema, healthConsentVersionV1, isHealthProviderSourceV1, isHealthUploadSourceV1,
@@ -37,7 +38,11 @@ describe('the app source: consent at revision 16', () => {
     expect(healthConsentListV1Schema.safeParse({ consents: all }).success).toBe(true);
   });
 
-  it('is the health revision this backend serves', () => {
-    expect(APP_SERVED_REVISIONS['health']).toBe(HEALTH_SELF_REPORT_REVISION_V1);
+  it('is the health revision this backend serves: the highest any health revision constant defines', () => {
+    const defined = Object.entries(ingest).filter(([name, value]) => /^HEALTH_[A-Z_]*REVISION_V1$/.test(name) && typeof value === 'number') as [string, number][];
+    expect(defined.length).toBeGreaterThan(10);
+    for (const [name, value] of defined) expect(APP_SERVED_REVISIONS['health'], name).toBeGreaterThanOrEqual(value);
+    expect(APP_SERVED_REVISIONS['health']).toBe(ingest.HEALTH_CONTRACT_REVISION_V1);
+    expect(APP_SERVED_REVISIONS['health']).toBe(21);
   });
 });

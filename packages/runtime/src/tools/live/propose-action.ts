@@ -7,10 +7,9 @@ import type { z } from 'zod';
 import type { RunEffectScope } from '../../channels/run-effect-scope';
 import { callWhy, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
 import { proposalStatus } from '../../channels/approval-status';
-import { actsOnOutside, APPROVED_REPLAY_RUN } from '../run-authority';
-import { deletionNeedsCard, TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../../hooks/registry';
+import { APPROVED_REPLAY_RUN } from '../run-authority';
+import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallRefused } from '../../hooks/registry';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';
-import { TOOL_RECORDS } from '../records';
 
 export type TaintedActionDesk = Readonly<{
   proposeTaintedAction(proposal: TaintedActionProposal, options?: Pick<ProposeOptions, 'why' | 'call'>): Promise<string>;
@@ -46,26 +45,17 @@ const PREVIEW_CHARS = 200;
 
 export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActionHost = {}): ToolHandler<ProposeActionArgs, unknown, ToolDispatcherContext> => ({
   name: 'propose_action',
-  description: 'Ask the owner to approve one tool call in a turn that has read an email, web page or other outside content: an action, or any change (a reminder, loop, background task, standing order or setting, a health log, a file or document, or a forget by memory ids). Give the exact tool name and arguments you would have passed it; the owner gets a card showing both, and on approval that call runs once. Nothing runs until they approve.',
+  description: 'Ask the owner to approve one tool call: one the host holds for their yes (after you flagged stranger content, or when a call came back needing a card), or any you judge they should decide. It may be an action, or a change such as a reminder, loop, background task, standing order or setting, a health log, a file or document, or a forget by memory ids. Give the exact tool name and arguments you would have passed it; the owner gets a card showing both, and on approval that call runs once. Nothing runs until they approve.',
   schema: proposeActionArgsSchema,
   trigger_allowlist: allowlist('propose_action'),
   autonomy_gated: false,
   mutates_state: true,
   handle: async (args: ProposeActionArgs, ctx: ToolDispatcherContext): Promise<ToolResult<unknown>> => {
-    // The card is the route for a run the model flagged for stranger content, and for a deletion the owner did not ask for in
-    // their own words (deletionNeedsCard); any other run calls the tool.
+    // The card is the route for a call that needs the owner (a run the model flagged, a deletion the owner did not ask for in
+    // their own words), and for any call the model judges the owner should decide.
     const tool = toolNameSchema.safeParse(args.tool);
     if (!tool.success) return { ok: false, error: `No tool is named ${args.tool}; propose one of the tools you were offered.`, code: 'invalid_args' };
-    if (!actsOnOutside(ctx) && !deletionNeedsCard(tool.data, args.args, ctx)) return { ok: false, error: 'You have not flagged stranger content in this run, so no approval card is needed; call the tool directly.', code: 'rejected' };
     if (taintedCallRefused(tool.data, 'external')) return { ok: false, error: `${tool.data} is never put on a card. ${TAINT_REFUSED_CAUSE}`, code: 'rejected' };
-    // The same law and loop read as the autonomy gate, so "call it directly" holds exactly when the direct call is admitted. A
-    // call that only narrows runs directly where the turn holds its tool; a turn that does not (a job on outside text) may
-    // still put it on the owner's card.
-    const record = TOOL_RECORDS[tool.data].tainted;
-    const narrows = record !== undefined && 'exempt' in record && record.exempt === 'narrows';
-    // A change that could go ahead because it can be undone (UNDOABLE_INWARD) may still go on the card when the run would rather ask.
-    const undoable = (ctx as { undoableInward?: unknown } | undefined)?.undoableInward === true && record !== undefined && 'exempt' in record && record.undo !== undefined;
-    if (!narrows && !undoable && !(await taintedCallNeedsOwnerApproval(tool.data, 'external', args.args, ctx))) return { ok: false, error: `${tool.data} needs no approval; call it directly.`, code: 'rejected' };
     if (host.raisesOwnCard?.(tool.data) === true) return { ok: false, error: `${tool.data} already asks the owner on its own card; call it directly.`, code: 'rejected' };
     // use_mac admits only an untainted owner turn by its own law, so an approved replay could never run it.
     if (tool.data === 'use_mac' || host.replayable?.(tool.data) === false) {

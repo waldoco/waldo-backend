@@ -331,28 +331,18 @@ describe('Fix targets', () => {
     if (kept.ok) expect(kept.source_taint).toBe('external');
   });
 
-  it('the store enforces a per-item bound on the stored post-redaction text, truthfully reported', async () => {
-    const { MAX_STORED_ITEM_CHARS } = await import('../src/conversation/tool-output-store');
+  it('the store keeps a large item whole and reads it to its last character', async () => {
     const store = inMemoryToolOutputStore();
-    const put = store.put('r'.repeat(MAX_STORED_ITEM_CHARS * 2));
-    // no silent slice: the caller learns the stored length, the original length, and the flag
-    expect(put).toEqual({ id: 'to-1', stored_chars: MAX_STORED_ITEM_CHARS, original_chars: MAX_STORED_ITEM_CHARS * 2, truncated: true });
-    const whole = (await store.read(put.id, 0, MAX_STORED_ITEM_CHARS * 2));
-    expect(whole).not.toBeNull();
-    expect(whole!.total).toBe(MAX_STORED_ITEM_CHARS);
-    expect(whole!.original_chars).toBe(MAX_STORED_ITEM_CHARS * 2);
-    expect(whole!.truncated).toBe(true);
-    expect(whole!.next_offset).toBeNull();
-    // a small item is stored whole, unbounded reads return it intact and untruncated
-    const small = store.put('short output');
-    expect(small.truncated).toBe(false);
-    expect((await store.read(small.id, 0, 4_000))!.text).toBe('short output');
+    const output = `${'r'.repeat(139_990)}0123456789`;
+    const put = store.put(output);
+    expect(put).toEqual({ id: 'to-1', stored_chars: output.length, original_chars: output.length, truncated: false });
+    const tail = await store.read(put.id, output.length - 10, 4_000);
+    expect(tail).toEqual({ text: '0123456789', total: output.length, original_chars: output.length, truncated: false, next_offset: null });
   });
 
-  it('DISPATCH-LEVEL: post-redaction output over the item cap gets a truthful receipt; only the stored part is ever served', async () => {
-    const { MAX_STORED_ITEM_CHARS } = await import('../src/conversation/tool-output-store');
+  it('DISPATCH-LEVEL: a read far past the old item bound is stored whole and its tail is served by page', async () => {
     const events = [
-      { ...populatedEvents[0]!, id: 'evt-huge', description: 'w'.repeat(MAX_STORED_ITEM_CHARS + 20_000) },
+      { ...populatedEvents[0]!, id: 'evt-huge', description: `${'w'.repeat(85_000)} the closing line` },
     ];
     const [calendar] = googleHandlers(googleWith(events, []), desk, clock);
     const store = inMemoryToolOutputStore();
@@ -363,30 +353,28 @@ describe('Fix targets', () => {
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    const data = result.data as { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean; head: string };
-    // the receipt describes the STORED text honestly: full guarded length vs kept length + flag
-    expect(data.truncated).toBe(true);
-    expect(data.stored_chars).toBe(MAX_STORED_ITEM_CHARS);
-    expect(data.total_chars).toBeGreaterThan(MAX_STORED_ITEM_CHARS);
-    // read-backs carry the same truth per slice and never serve past the stored end
+    const data = result.data as { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean };
+    expect(data.truncated).toBe(false);
+    expect(data.stored_chars).toBe(data.total_chars);
+    expect(data.total_chars).toBeGreaterThan(85_000);
     const { readToolOutputHandler } = await import('../src/tools/read-tool-output');
     const reader = readToolOutputHandler(store);
-    const pastEnd = await dispatchTool(
-      { id: 'r-past', name: 'read_tool_output', args: { id: data.stored_output, offset: MAX_STORED_ITEM_CHARS, length: 4_000 } },
+    const page = await dispatchTool(
+      { id: 'r-tail', name: 'read_tool_output', args: { id: data.stored_output, offset: 84_000, length: 4_000 } },
       ctx('user_message'),
       { handlers: [reader] },
     );
-    expect(pastEnd.ok).toBe(true);
-    if (pastEnd.ok) {
-      const sliceData = pastEnd.data as { text: string; truncated: boolean; original_chars: number; next_offset: number | null };
-      expect(sliceData.text).toBe('');
-      expect(sliceData.next_offset).toBeNull();
-      expect(sliceData.truncated).toBe(true);
-      expect(sliceData.original_chars).toBe(data.total_chars);
+    expect(page.ok).toBe(true);
+    if (page.ok) {
+      const slice = page.data as { text: string; truncated: boolean; next_offset: number | null };
+      expect(slice.text).toContain('the closing line');
+      expect(slice.truncated).toBe(false);
     }
   });
 
-  it('a failed tool call surfaces its typed code/reason as their own fields, without result content', async () => {
+  // A loop with no store wired keeps its own, so an oversized read is stored and paged instead of failing as oversize; its
+  // event still carries no result content in its code, reason or error.
+  it('an oversized read in a loop with no store wired succeeds through the loop\'s own store, and its event carries no result content', async () => {
     const [calendar] = googleHandlers(googleWith(populatedEvents, []), desk, clock);
     const events: { ok: boolean; error?: string; code?: string; reason?: string }[] = [];
     const { runToolLoop } = await import('../src/conversation/tool-loop');
@@ -406,9 +394,8 @@ describe('Fix targets', () => {
       },
     }).catch(() => undefined);
     expect(events).toHaveLength(1);
-    expect(events[0]!.ok).toBe(false);
-    expect(events[0]!.code).toMatch(/^oversize/);
-    expect(events[0]!.code).not.toContain('Quarterly planning sync');
+    expect(events[0]!.ok).toBe(true);
+    expect(events[0]!.code ?? '').not.toContain('Quarterly planning sync');
     expect(events[0]!.reason ?? '').not.toContain('Quarterly planning sync');
     expect(events[0]!.error ?? '').not.toContain('Quarterly planning sync');
   });

@@ -21,6 +21,13 @@ describe('owner skills', () => {
       expect(skills.versions('book-travel').map(v => v.set_by)).toEqual(['waldo', 'waldo', 'owner', 'owner']);
     });
   });
+  it('keeps a long how-to whole: a body as long as a memory file is written, and past it is refused', async () => {
+    await inObject('skills-3', sql => {
+      const skills = ownerSkills(sql, () => 1);
+      expect(skills.write('long-guide', 'A long how-to', 'x'.repeat(40_000), 'waldo')).toMatchObject({ ok: true });
+      expect(skills.write('too-long', 'Past it', 'x'.repeat(40_001), 'waldo')).toEqual({ ok: false, reason: 'invalid' });
+    });
+  });
   it('refuses bad names and empty bodies, and indexes summaries only', async () => {
     await inObject('skills-2', sql => {
       const skills = ownerSkills(sql, () => 1);

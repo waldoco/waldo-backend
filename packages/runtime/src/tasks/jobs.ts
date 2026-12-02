@@ -46,7 +46,7 @@ export type MachineBrief = Readonly<{
 // A task worker's frozen brief: the words the model wrote in start_task plus the owner's clock, so the worker can reason
 // about dates without seeing the conversation. outside_text: the turn that wrote it had read someone else's words, so its
 // title is not repeated to the owner as Waldo's own. The job's taint says more: it also turns external once the worker reads.
-// owner_approved: that turn's start_task ran from the owner's own card, so a profile holding mail and the web together keeps both.
+// owner_approved: that turn's start_task ran from the owner's own card (the card rule reads it).
 // conversation_ref: the app thread's chain the task was started in, so its report answers there; absent for main and every
 // other surface. asked_in: the surface and conversation the owner asked in, so the report answers there wherever the card for
 // it was approved. The host's, never the worker's: the claim leaves both out.
@@ -72,7 +72,7 @@ export type AskedStep = Readonly<{ approval_id: string; call: Readonly<{ call_id
 // that made it, so a replayed call adds nothing. shown: the attempt whose claim first showed it to a worker; until then an
 // interrupt ends the running attempt at its next checkpoint, and either kind turns its report into a new attempt.
 // outside_text: the turn that wrote it had read someone else's words; owner_approved: it ran from the owner's own card for this
-// change (tasks/profiles jobTools).
+// change.
 export type Steer = Readonly<{ key: string; text: string; mode: 'interrupt' | 'enqueue'; at: number; shown?: number; outside_text?: true; owner_approved?: true }>;
 // draft: the result an attempt reported while a change waited for it, which the next attempt finishes from.
 // flagged: the worker flagged stranger content in this job as malicious (flag_stranger_content); kept by the brain, never sent to a worker.
