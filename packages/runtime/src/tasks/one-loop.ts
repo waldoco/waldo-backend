@@ -164,11 +164,12 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   };
   let end: EndRunArgs | null;
   let ran: RoundInput[] = [];
+  let flagged = resumed?.flagged === true;
   // A call over its model's window is tried again on half the page; the facts left out, and any the failed attempt read past
   // its page, are the next run's.
   for (;;) {
     ran = [...(resumed?.turns ?? [])];
-    const carry = { ...(resumed ? { resume: resumed } : {}), ranTool: (round: RoundInput) => { ran.push(round); } };
+    const carry = { ...(resumed ? { resume: resumed } : {}), ranTool: (round: RoundInput) => { ran.push(round); }, flagged: () => { flagged = true; } };
     try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts, ...carry }); break; }
     catch (error) {
       if (!(error instanceof OversizeError) || shown.length === 0) return failed(error);
@@ -179,7 +180,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   }
   // The run it carried on is done with; this run keeps its own rounds while a card it, or that run, raised still waits.
   if (resumed) deps.checkpoints?.drop(resumed.runRef);
-  deps.checkpoints?.save(trace, ran, resumed?.refs ?? []);
+  deps.checkpoints?.save(trace, ran, resumed?.refs ?? [], flagged);
   const made = deps.madeLines?.(trace) ?? [];
   const { outcome, words, timers } = outcomeOfEnd(end);
   await applyTimers(deps, timers, job.id);

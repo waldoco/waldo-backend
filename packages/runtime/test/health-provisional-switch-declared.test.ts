@@ -81,6 +81,13 @@ describe('HEALTH_WEAR_HRV in the Worker config', () => {
   });
 });
 
+describe('HEALTH_WEAR_ALL_DAY in the Worker config', () => {
+  it('is on in staging only, with migration 20261201130000 applied first, and off in production', () => {
+    expect(parsed.vars.HEALTH_WEAR_ALL_DAY).toBe('0');
+    expect(parsed.env.staging.vars.HEALTH_WEAR_ALL_DAY).toBe('1');
+  });
+});
+
 describe('MEDICATIONS in the Worker config', () => {
   // On in both; the production deploy that carries it must have migration 20261101040000 applied and the privacy notice updated.
   it('is on in staging and production', () => {

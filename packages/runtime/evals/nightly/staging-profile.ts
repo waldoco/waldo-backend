@@ -104,6 +104,7 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   ONBOARDING_LOOKUP: gap('no trial runs onboarding or the background owner look-up; staging has it on'),
   HEALTH_ACTIONS: gap('it gates the health-protocols skill in the owner\'s catalog; the trial\'s skill book always offers it, as staging does'),
   HEALTH_COACHING: gap('the trial offers no set_sleep_need, and the world serves synthetic health with no stated sleep need'),
+  HEALTH_WEAR_ALL_DAY: gap('the world serves no readings from Waldo\'s watch app; staging has it on from the deploy that follows migration 20261201130000'),
   HEALTH_WEAR_HRV: gap('the world serves no watch beat intervals; staging has it off until the validation nights the ADR-0081 writer amendment requires are recorded'),
   HEALTH_TRAINING_LOAD: gap('the world serves synthetic health, not the candidate training load the producer writes'),
   HEALTH_SCORE_PARTS: gap('the parts of each score are served to the app only; the model never reads them and the world serves synthetic health; staging has it on since migration 20261116100000 was applied (19 Nov 2026)'),
