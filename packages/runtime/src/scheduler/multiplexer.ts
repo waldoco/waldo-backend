@@ -25,6 +25,9 @@ const PRODUCT_RETRY_DELAY_MS = 30_000;
 const DURABILITY_RETRY_CAP_MS = 15 * 60_000;
 export const QUARANTINE_AFTER_ATTEMPTS = 3;
 const QUARANTINE_MS = 24 * 60 * 60_000;
+// A loop run is the brain waking: it is never paused for a day. It retries with doubling waits up to this cap, and a new fact or
+// the model's own timer can place it sooner (loop-jobs.ts).
+const LOOP_RUN_RETRY_CAP_MS = 30 * 60_000;
 export const MODEL_PROBE_MS = 15 * 60_000;
 // A paused row whose pause has ended. rearm() wakes for it. hasDue() counts it as due work and reapQuarantine() returns it to
 // armed, and both read this one condition: a row one counts and the other skips would wake the alarm every 250 ms.
@@ -297,7 +300,7 @@ export class Scheduler {
             dispatched.push(bumped);
             continue;
           }
-          const disposition = this.applyFailurePolicy(bumped, now);
+          const disposition = this.applyFailurePolicy(bumped, now, err);
           if (this.runOutcome(runId) === 'running') {
             this.settleRun(runId, disposition === 'quarantined' ? 'quarantined' : 'failed', 'run', now);
           }
@@ -382,8 +385,16 @@ export class Scheduler {
     );
   }
 
-  private applyFailurePolicy(entry: ScheduleEntry, now: number): 'quarantined' | 'retry' {
+  private applyFailurePolicy(entry: ScheduleEntry, now: number, err: unknown): 'quarantined' | 'retry' {
+    const reason = err instanceof Error ? err.name : 'unknown';
+    if (entry.kind === 'loop_run') {
+      const delay = Math.min(PRODUCT_RETRY_DELAY_MS * 2 ** Math.max(0, entry.attempts - 1), LOOP_RUN_RETRY_CAP_MS);
+      this.sql.exec('UPDATE schedule SET due_at = ?, updated_at = ? WHERE id = ? AND updated_at = ?', now + delay, now, entry.id, entry.updated_at);
+      console.log(JSON.stringify({ hop: 'schedule_retry', ok: false, code: 'loop_run_retry', detail: reason, attempts: entry.attempts, ms: delay }));
+      return 'retry';
+    }
     if (scheduleKindCanQuarantine(entry.kind) && entry.attempts >= QUARANTINE_AFTER_ATTEMPTS) {
+      console.log(JSON.stringify({ hop: 'schedule_quarantine', ok: false, code: entry.kind, detail: reason, attempts: entry.attempts }));
       this.sql.exec(
         `UPDATE schedule
             SET status = 'quarantined',
@@ -727,9 +738,11 @@ function toEntry(row: ScheduleSqlRow): ScheduleEntry {
   });
 }
 
+// Loop runs go first among owner work, after reminders, which keep their exact minute.
+const rank = (kind: ScheduleKind) => (kind === 'loop_run' ? scheduleKindPriority.reminder + 0.5 : scheduleKindPriority[kind]);
 function compareScheduleEntries(a: ScheduleEntry, b: ScheduleEntry): number {
   return (
-    scheduleKindPriority[a.kind] - scheduleKindPriority[b.kind] ||
+    rank(a.kind) - rank(b.kind) ||
     a.due_at - b.due_at ||
     a.id.localeCompare(b.id)
   );

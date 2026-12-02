@@ -29,6 +29,8 @@ export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
 export const MIN_TIMER_MS = 5 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
+const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
+const BRIEF_OFF_NOTE = 'The owner turned the daily Brief off: read and learn as usual; any message this run decides is held, not sent.';
 const CARRY_ON = 'You are carrying on an earlier run of yours whose card the owner has now decided. Its tool calls and their results follow, the card\'s call answered with what the owner decided and what came of it. Finish that work from there; do not do again what it already did.';
 
 export type OneLoopDeps = Readonly<{
@@ -50,7 +52,7 @@ export type OneLoopDeps = Readonly<{
   // before anything goes out. Both hold only the message, never the run.
   consent: () => boolean;
   quietUntil: () => number | null;
-  // The owner's daily_brief switch: off, the day's Brief is skipped with their reason. Check-in and Close still run.
+  // The owner's daily_brief switch: off, the day's Brief still runs, so Waldo reads and learns, and only its message is held.
   briefOff?: () => boolean;
   // Changes the run made with no card (UNDOABLE_INWARD) are never left untold: lines a run made and did not say wait in the
   // untold book and ride the next message.
@@ -126,8 +128,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
   const files = deps.files?.();
+  const briefHeld = job.id.startsWith(BRIEF_PREFIX) && deps.briefOff?.() === true;
   const base = {
-    now: at, zone, localNow: deps.localNow(at), why: job.note,
+    now: at, zone, localNow: deps.localNow(at), why: briefHeld ? `${job.note} ${BRIEF_OFF_NOTE}` : job.note,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: await deps.told.today(zone, at),
     timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory: await deps.inventory(),
@@ -191,6 +194,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     await deps.jobs.arm({ id: `defer:${job.id}`, kind: 'defer', due_at: Math.max(deps.now() + MIN_TIMER_MS, epochOf(outcome.until, zone)), note: outcome.note, set_by: 'model' });
   } else if (outcome.outcome === 'speak') {
     if (!deps.consent()) settled = row('held_consent', 'follow-ups off');
+    else if (briefHeld) settled = row('held_consent', BRIEF_OFF_REASON);
     else if ((dose = await lazyDosingFence([], deps.medicineLabels)(words)).blocked) {
       // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
@@ -229,7 +233,6 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     await deps.jobs.skip(id, 'the loop was closed or re-dated', 'baseline');
     return null;
   }
-  if (id.startsWith(BRIEF_PREFIX) && deps.briefOff?.()) { await deps.jobs.skip(id, 'the owner turned the daily Brief off', 'owner'); return null; }
   // Memory upkeep is a worker's, not a run of the brain: the row starts its job and arms the next one.
   if (job.kind === 'life_review') {
     const which = reviewOf(job.id) ?? 'week';
