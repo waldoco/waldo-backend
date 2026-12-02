@@ -121,6 +121,16 @@ describe('carrying outside data item by item', () => {
 });
 
 describe('an earlier tool result in the ledger, then one owner turn', () => {
+  // A row the context composer cannot stage as written (here a task status whose step count reads as a health number) still
+  // leaves the next owner turn able to reply, and the turn still carries it on the owner's message.
+  const seedUnstageable = (state: DurableObjectState) => toolOutputLedger(state.storage).record({ tool: 'check_task', ok: true, at: Date.now(), taint: null, origin: 'owner',
+    summary: `{"ok":true,"data":{"job_id":"job_b1b2c3d4e5f6","title":"${MARKER} venues","state":"running","age_minutes":0,"steps":3}}` });
+  it.each([['Telegram', telegramTurn], ['app', appTurn]] as const)('%s: a result the composer cannot stage as written does not stop the next owner turn replying', async (surface, turn) => {
+    const { replies } = await turn(`cross-turn-unstageable-${surface}`, false, seedUnstageable);
+    expect(replies.length).toBeGreaterThan(0);
+    expect(ownerTurn(replies.at(-1)!)).toContain(`${MARKER} venues`);
+  });
+
   it.each([['Telegram', telegramTurn], ['app', appTurn]] as const)('%s: the owner turn carries the result once as external data, the instructions never, and no new copy is stored', async (surface, turn) => {
     const { replies, before, after } = await turn(`cross-turn-${surface}`, false);
     expect(replies.length).toBeGreaterThan(0);
