@@ -49,15 +49,17 @@ const handler = (name: ToolName): ToolHandler<unknown, unknown, ToolDispatcherCo
   name, description: `The ${name} tool.`, schema: z.object({}), trigger_allowlist: allowlist(name), autonomy_gated: false,
   handle: async () => { ran.push(name); return { ok: true, data: { done: true }, source_taint: null }; },
 });
-const context = (runTools?: RunToolFacts): ToolDispatcherContext => ({
+// An owner turn carries the owner's message, as the responder sets it; ownWords false is one with a quote or forward in it.
+const context = (runTools?: RunToolFacts, ownWords = true): ToolDispatcherContext => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null, sanitise, hasApproval: () => true,
   turnId: 'turn-1', session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.parse('2030-11-04T09:00:00Z') }), ...(runTools ? { runTools } : {}),
-});
-const once = async (tool: ToolName, call: LLMToolCall, runTools?: RunToolFacts): Promise<ToolLoopEvent> => {
+  ...(runTools?.ownerTurn ? { ownerMessage: { messageRef: 'm1', receivedAt: 0, ownWordsOnly: ownWords, words: 'forget the deep work note' }, runOrigin: 'owner' } : {}),
+} as ToolDispatcherContext);
+const once = async (tool: ToolName, call: LLMToolCall, runTools?: RunToolFacts, ownWords = true): Promise<ToolLoopEvent> => {
   ran.length = 0;
   const events: ToolLoopEvent[] = [];
   let round = 0;
-  await runToolLoop({ handlers: tool === 'get_tasks' ? [handler(tool)] : [handler(tool), handler('get_tasks')], ctx: context(runTools), maxSteps: 2, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
+  await runToolLoop({ handlers: tool === 'get_tasks' ? [handler(tool)] : [handler(tool), handler('get_tasks')], ctx: context(runTools, ownWords), maxSteps: 2, stableMenu: true, loader: harnessToolLoader, onTool: (event) => events.push(event),
     step: async () => (round++ === 0 ? { text: '', tool_calls: [call] } : { text: 'done' }) });
   return events[0]!;
 };
@@ -88,6 +90,14 @@ describe('a tool every run is shown, refused per call by what the run is', () =>
         expect(ran, `${tool} ${call.name}`).toEqual([tool]);
         expect(REFUSALS.has(String(result.error_code)), `${tool} ${call.name}`).toBe(false);
       }
+    }
+  });
+
+  // A forget cannot be undone, so one the owner did not ask for in their own words goes on their card and does not run.
+  it('a forget in an owner turn that is not all the owner\'s own words waits on the owner\'s card, directly and through use_tool', async () => {
+    for (const call of [direct('forget_memory'), routed('forget_memory')]) {
+      expect(parsed(await once('forget_memory', call, OPEN, false)), call.name).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+      expect(ran).toEqual([]);
     }
   });
 

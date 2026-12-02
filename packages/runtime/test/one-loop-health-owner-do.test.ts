@@ -3,7 +3,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
+import { HEALTH_TRIGGER_ID } from '../src/scheduler/retired-kinds';
 import { setHealthModelUse } from '../src/ingress/health-consent';
 import { inboxDedupeKey, inboxFactBodySchema } from '@waldo/contracts';
 import { claimStore } from '../src/memory/claims';

@@ -1,4 +1,3 @@
-import type { HealthTriggerOutcome } from '../health/trigger';
 import type { HistoryArchive } from '../history/archive';
 import type { OwnerClock } from '../tools/live/get-context';
 
@@ -8,7 +7,7 @@ import type { OwnerClock } from '../tools/live/get-context';
 // points at the turn or run that spawned it, so the console can show what came from what.
 // Summaries are one-line outcomes written by the runner itself, never provider text.
 // nightly is the night's memory pass and its catch-ups; memory_daytime is the retired daytime pass, kept so its rows parse;
-// health_trigger is the health check that may raise one change.
+// health_trigger is the retired health check, kept so its rows (and app.v1 day history) parse.
 export const RUN_KINDS = ['delegate_task', 'reminder', 'loop', 'standing_order', 'heartbeat', 'brief', 'event', 'nightly', 'memory_daytime', 'health_trigger'] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 export const RUN_STATUSES = ['running', 'completed', 'failed', 'stopped'] as const;
@@ -111,21 +110,6 @@ export const NIGHTLY_RUN: RunSummary<'done' | 'more' | 'failed' | 'capped'> = {
     capped: { status: 'completed', summary: 'memory pass stopped at the day\'s limit; the rest waits' },
     failed: { status: 'failed', summary: 'memory pass did not finish; a catch-up follows' },
   } as const)[outcome],
-};
-// One fixed line per health-trigger outcome: codes become words here, never zone words or values. A new outcome has no
-// line until one is written for it. Only a check that failed reads failed; a held or refused one did its job.
-const HEALTH_TRIGGER_LINES: Readonly<Record<HealthTriggerOutcome, string>> = {
-  idle: 'nothing to check; stayed quiet', opted_out: 'health proposals are off', held_quiet: 'held for quiet hours',
-  held_cooldown: 'held: too soon after the last; checks again later', no_health: 'no health reading to check',
-  nothing_coming: 'nothing coming, stayed quiet', budget_gate: 'held: today\'s proposals are spent', stale_day: 'the day had passed; stayed quiet',
-  no_op: 'nothing to change', invalid: 'the answer could not be used; nothing raised', egress_refused: 'held back: it would have shared health detail',
-  duplicate: 'already raised; nothing new', proposed: 'proposed a change', shadow_proposed: 'would have proposed a change (trial mode)',
-  noticed: 'queued a note', shadow_noticed: 'would have queued a note (trial mode)', notice_held: 'note held for later', failed: 'health check failed',
-};
-export const HEALTH_TRIGGER_OUTCOMES = Object.keys(HEALTH_TRIGGER_LINES) as readonly HealthTriggerOutcome[];
-export const HEALTH_TRIGGER_RUN: RunSummary<HealthTriggerOutcome> = {
-  threw: 'health check stopped with an error',
-  settled: outcome => ({ status: outcome === 'failed' ? 'failed' : 'completed', summary: HEALTH_TRIGGER_LINES[outcome] }),
 };
 
 // A scheduled job recorded as one run, settled by what it returned; a job that throws is recorded failed and still throws.

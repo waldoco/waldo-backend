@@ -269,18 +269,13 @@ it('cancel_task in an owner turn while a reading task\'s page loads fences the t
   });
 }, 60_000);
 
-// A task title the model wrote with a quoted reading is refused, so
-// it is neither stored with a job nor named in the reply's receipt line or the transcript.
-it('a start_task title quoting a health reading is refused: no job, and the reply and its receipt do not carry it', async () => {
+// A task is Waldo's own run, so a title quoting a reading starts the job and keeps the reading (owner ruling, 1 December 2026).
+it('a start_task title quoting a health reading starts the job with the title whole', async () => {
   await withOwner({ WALDO_ASYNC_TOOLS: '1' }, async (owner, state, name) => {
     await send(owner, name, 'hrv-a-0001', 'Why did my HRV drop this week?');
     await completed(owner, name, 'hrv-a-0001');
-    expect(jobs(state.storage.sql)).toEqual([]);
-    const chat = await history(owner, name);
-    expect(chat).toContain('I will look into what changed this week.');
-    // Ids, timestamps and digests carry digits, and the owner's own message names HRV, so the check is for the title's reading.
-    for (const leaked of ['47 ms', 'HRV \\"47']) expect(chat).not.toContain(leaked);
-    expect(JSON.stringify([...state.storage.kv.list()])).not.toContain('47 ms');
+    expect(JSON.stringify(jobs(state.storage.sql))).toContain('47 ms');
+    expect(await history(owner, name)).toContain('I will look into what changed this week.');
   });
 }, 60_000);
 

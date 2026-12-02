@@ -122,7 +122,7 @@ const entry = (state: DurableObjectState, id = HEALTH_RECOMPUTE_ID) => state.sto
 const seriesReads = (vitals: boolean) => plane.calls.filter(call => call.fn === 'health_series_read' && Array.isArray(call.payload.signals) && call.payload.signals.includes('respiratory_rate') === vitals);
 const reads = () => seriesReads(false);
 const writtenDays = () => plane.calls.filter(call => call.fn === 'health_context_write').map(call => call.payload.day);
-const pending = (state: DurableObjectState) => state.storage.sql.exec<{ day: string }>("SELECT day FROM health_trigger_pending").toArray().map(row => row.day);
+const pending = (state: DurableObjectState) => state.storage.sql.exec<{ day: string }>("SELECT day FROM health_trigger_wakes WHERE reason = 'zone_change'").toArray().map(row => row.day);
 const recomputeLogs = () => printed.flatMap(line => { try { const entry = JSON.parse(line) as Record<string, unknown>; return entry.hop === 'health_recompute' ? [{ ok: entry.ok, code: entry.code, ...('error_code' in entry ? { error_code: entry.error_code } : {}) }] : []; } catch { return []; } });
 const tableExists = (state: DurableObjectState, name: string) => state.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name).toArray().length > 0;
 // Today's row as an earlier upload left it, in another Recovery zone than the readings now give.
