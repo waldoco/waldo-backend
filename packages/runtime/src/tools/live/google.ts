@@ -366,11 +366,10 @@ const SPILL_OPENING_MAX = 300;
 const SPILL_RECIPIENTS = 5;
 const SPILL_HEADER_MAX = 120;
 const READ_ONE = 'To read one message, call read_thread with its id as body_message_id and body_offset 0 (then its body_next_offset). read_tool_output with stored_output reads what was stored, in order.';
-type ShownMessage = Readonly<{ id: string; from: string; at: string; subject: string; body: string; to?: readonly string[]; cc?: readonly string[]; recipients_capped?: true; body_source?: ThreadMessage['body_source']; attachments?: readonly unknown[]; quarantined?: readonly string[]; body_next_offset?: number; body_total_chars?: number; body_truncated?: true; body_withheld?: string }>;
+type ShownMessage = Readonly<{ id: string; from: string; at: string; subject: string; body: string; to?: readonly string[]; cc?: readonly string[]; body_source?: ThreadMessage['body_source']; attachments?: readonly unknown[]; quarantined?: readonly string[]; body_next_offset?: number; body_total_chars?: number; body_truncated?: true; body_withheld?: string }>;
 const recipients = (list: readonly string[] | undefined) => list === undefined ? {} : { addresses: list.slice(0, SPILL_RECIPIENTS), ...(list.length > SPILL_RECIPIENTS ? { more: list.length - SPILL_RECIPIENTS } : {}) };
 const fitsSpill = (view: unknown) => JSON.stringify(view).length <= TOOL_SPILL_VIEW_MAX_CHARS;
 const bodyFlags = (message: ShownMessage) => ({
-  ...(message.recipients_capped ? { recipients_capped: true } : {}),
   ...(message.body_source === 'snippet' || message.body_source === 'none' ? { body_source: message.body_source } : {}),
 });
 export const threadSpill = (data: unknown) => {
@@ -629,7 +628,7 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
   } satisfies ToolHandler<SearchContactsArgs, unknown, ToolDispatcherContext>,
   {
     name: 'read_thread',
-    description: "Read one Gmail thread by thread_id, after get_communication or search_communication lists it (with its account): each message's sender, recipients (to, cc, reply_to), subject, time and body. account.email is the owner's address; send-as aliases are not marked. recipients_capped: a list was cut at 50, so reply-all would miss people; tell the owner. To reply to all, take recipients from the message replied to. Continue with cursor and the same thread/account; a changed thread restarts. body_next_offset: more body follows (body_total_chars); read it with body_message_id and body_offset, no cursor. attachments carry part_id for read_mail_attachment. body_source 'snippet': only the preview was readable; say so. body_withheld: not safe to show; tell the owner to open it in Gmail.",
+    description: "Read one Gmail thread by thread_id, after get_communication or search_communication lists it (with its account): each message's sender, recipients (to, cc, reply_to), subject, time and body. account.email is the owner's address; send-as aliases are not marked. To reply to all, take recipients from the message replied to. Continue with cursor and the same thread/account; a changed thread restarts. body_next_offset: more body follows (body_total_chars); read it with body_message_id and body_offset, no cursor. attachments carry part_id for read_mail_attachment. body_source 'snippet': only the preview was readable; say so. body_withheld: not safe to show; tell the owner to open it in Gmail.",
     schema: readThreadArgsSchema,
     spill: threadSpill,
     trigger_allowlist: allowlist('read_thread'),
