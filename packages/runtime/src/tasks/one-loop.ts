@@ -10,6 +10,7 @@ import { BEAT_PREFIX, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, seedBasel
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
+import type { RunBook } from '../channels/background-runs';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 import type { RoundInput } from '../conversation/tool-rounds';
@@ -47,6 +48,8 @@ export type OneLoopDeps = Readonly<{
   files?: () => string | undefined;
   standingFacts: () => Promise<readonly string[]>;
   inventory: () => readonly InventoryLine[] | Promise<readonly InventoryLine[]>;
+  // The owner's activity list (the app's Patrol): each run is one row with when it started and ended and how it settled.
+  runs?: Pick<RunBook, 'start' | 'finish'>;
   // More of what's ahead the host knows without a read (reminders set, cards waiting on the owner), one pointer per line.
   ahead?: () => readonly string[] | Promise<readonly string[]>;
   // The owner's own settings, fences in code on when Waldo speaks: follow-ups on (their no to unasked messages), read before
@@ -230,6 +233,20 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   return settled.outcome;
 };
 
+// The Patrol's line for a run: what woke it and how it settled, in the host's own words, never the model's.
+const runLabel = (job: LoopJob): string => {
+  if (job.id.startsWith(BEAT_PREFIX)) return 'Heartbeat';
+  if (job.id.startsWith(LOOP_DUE_PREFIX)) return 'Open loop due';
+  const slot = /^baseline:(brief|check_in|close):/.exec(job.id)?.[1];
+  if (slot) return ({ brief: 'Brief', check_in: 'Check-in', close: 'Close' } as const)[slot as 'brief' | 'check_in' | 'close'];
+  return ({ facts: 'New facts', follow_up: 'Follow-up', defer: 'Look again', baseline: 'Run', life_review: 'Memory review' } as const)[job.kind];
+};
+const SETTLED: Readonly<Record<OutcomeRow['outcome'], string>> = {
+  speak: 'told the owner', act: 'acted, nothing to say', silent: 'nothing to say', defer: 'looks again later',
+  held_quiet: 'message held for quiet hours', held_consent: 'message held by the owner\'s setting', held_spend: 'held at the monthly spend limit',
+  fenced: 'paused for the owner\'s message; it runs again shortly', failed: 'did not finish; it is tried again',
+};
+
 // The executor for a `loop_run` schedule row. A row whose run already settled (done or skipped) does nothing, so a second
 // firing of the same row is harmless.
 export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<OutcomeRow['outcome'] | null> => {
@@ -254,7 +271,13 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
     return null;
   }
-  const outcome = await runJob(deps, job);
+  const run = deps.runs?.start(id.startsWith(BEAT_PREFIX) ? 'heartbeat' : 'loop', null);
+  let outcome: OutcomeRow['outcome'];
+  try { outcome = await runJob(deps, job); } catch (error) {
+    if (run) deps.runs!.finish(run.id, 'failed', `${runLabel(job)}: did not finish; it is tried again`);
+    throw error;
+  }
+  if (run) deps.runs!.finish(run.id, outcome === 'fenced' ? 'stopped' : 'completed', `${runLabel(job)}: ${SETTLED[outcome]}`);
   // Every run that settled moves the next heartbeat out by the rhythm; one placed again shortly (fenced, waiting) does not.
   if (outcome !== 'fenced') await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
   return outcome;
