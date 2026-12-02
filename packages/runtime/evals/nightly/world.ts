@@ -10,6 +10,7 @@ import { localIso, reminderHandlers, type ReminderBook } from '../../src/channel
 import { standingOrderHandlers, type StandingOrder, type StandingOrderBook } from '../../src/channels/standing-orders';
 import { loopBook, loopHandlers } from '../../src/channels/loops';
 import { notesSection, waldoNotesBook, waldoNotesHandlers } from '../../src/channels/waldo-notes';
+import { seedKnowTheOwner } from '../../src/onboarding/know-the-owner';
 import { episodeIndex, indexedConversationStore, scrubEpisodeTexts } from '../../src/channels/episodes';
 import { durableConversationStore } from '../../src/channels/conversation-store';
 import { toContextHealthMaterial, type HealthContextRow } from '../../src/channels/health-context';
@@ -96,6 +97,8 @@ export type WorldSeed = Readonly<{
   files?: true;
   // The owner's meal and workout log, with the production log tools; each entry is recorded as a health.log effect.
   meals?: true;
+  // Waldo's own notes page as earlier runs left it.
+  notes?: string;
 }> & ConversationSeed;
 // A file the owner sends with a step: text, or a zip of named text entries.
 export type SeedUpload = Readonly<{ filename: string; mime: string; text?: string; zip?: Readonly<Record<string, string>> }>;
@@ -318,6 +321,7 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
   const semantic = memory && embeddings ? semanticRecall({ sql, transaction: transactionSync, embedder: workersAiEmbedder(embeddings) }) : undefined;
   const loops = loopBook(sql, { newId: () => nextId('loop'), now });
   for (const seeded of seed.loops ?? []) loops.open(seeded);
+  if (seed.notes) waldoNotesBook(sql).write({ text: seed.notes, revision: 0, by: 'waldo', outside: false, at: new Date(start).toISOString() });
   const episodes = episodeIndex(sql);
   const chat = evalConversation(seed, CHAT_REF, start, () => durableConversationStore(keyValueStorage()));
   // The seeded cards are app cards, raised in seed order (pcard1, pcard2, ...) at their own times; nothing on this desk can
@@ -453,8 +457,8 @@ export const evalWorld = (seed: WorldSeed, start: string, memoryMode: MemoryMode
       if (file.zip) { const zip = new JSZip(); for (const [name, text] of Object.entries(file.zip)) zip.file(name, text); bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }); }
       return keptNote(`file "${file.filename}"`, await keepUpload({ bytes, filename: file.filename, mime: file.mime, key }), false);
     },
-    // Waldo's own notes, as a loop run reads them.
-    wakeNotes: () => notesSection(waldoNotesBook(sql).read()),
+    // Waldo's own notes, as a loop run reads them: the standing goal is seeded first, as the owner object seeds it.
+    wakeNotes: () => notesSection(seedKnowTheOwner(sql, now())),
     // The seeded claims are embedded before the first turn, as a long-lived owner's would be.
     ready: Promise.all([mcpReady, chat.seed(conversation), semantic?.sync(), cardsReady]),
     // The host fact an owner turn carries about what the owner connected, as the owner object builds it.
