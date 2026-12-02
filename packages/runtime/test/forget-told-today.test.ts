@@ -32,6 +32,14 @@ describe('told-today record', () => {
       expect(lines.some(line => line.includes('reply to the recruiter') && line.includes('the owner said to leave recruiters'))).toBe(true);
     });
   });
+  it('keeps what Waldo said whole, however long it ran', async () => {
+    await inDo('told-long', sql => {
+      const told = toldToday(sql);
+      const long = `${'A long report, line by line. '.repeat(1_000)}The last line.`;
+      told.recordWaldo({ id: 'outbox:long', at: T0, surface: 'app', kind: 'said', text: long });
+      expect(told.readDay(T0 + 1_000, 'Asia/Kolkata')[0]!.text).toBe(long);
+    });
+  });
   it('a day ends at the owner\'s local midnight, not UTC', async () => {
     await inDo('told-day', sql => {
       const told = toldToday(sql);

@@ -81,7 +81,7 @@ export const SANITISE_DESTINATION_POLICIES = {
   },
   draft_email: {
     payload_kind: 'text_or_structured',
-    max_chars: 10_240,
+    max_chars: 51_200,
     max_depth: 4,
     max_object_fields: 12,
     max_array_items: 50,
@@ -117,7 +117,7 @@ export const SANITISE_DESTINATION_POLICIES = {
   },
   skill_body: {
     payload_kind: 'text_or_structured',
-    max_chars: 5_120,
+    max_chars: 40_000,
     max_depth: 8,
     max_object_fields: 64,
     max_array_items: 128,

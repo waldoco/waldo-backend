@@ -265,8 +265,9 @@ describe('one loop pass', () => {
       expect(h.prompts[0]).toContain('Last night\'s sleep landed');
       expect(h.outbox.sent.map(s => s.words)).toEqual(['Morning. Two things today.']);
       expect(h.deps.lease.cursor()).toBe('f2');
-      expect(h.deps.jobs.upcoming()[0]!.id).toBe('baseline:check_in:2026-11-30');
-      expect(h.scheduler.nextWake()).toBe(zonedMinute('2026-11-30', 13 * 60, ZONE));
+      // Next come the heartbeat, two hours after this run, and the Check-in.
+      expect(h.deps.jobs.upcoming().slice(0, 2).map(job => [job.id.replace(/:\d+$/, ''), job.due_at])).toEqual([['beat', h.clock.now + 2 * 3_600_000], ['baseline:check_in:2026-11-30', zonedMinute('2026-11-30', 13 * 60, ZONE)]]);
+      expect(h.scheduler.nextWake()).toBe(h.clock.now + 2 * 3_600_000);
     });
   });
   it('a flagged message names the country the phone\'s locale gives when the zone names none', async () => {

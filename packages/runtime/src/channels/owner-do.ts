@@ -6145,7 +6145,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
       madeLines: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
-      untold: untoldBook(storage.sql), checkpoints: loopCheckpoints(storage.sql, Date.now),
+      untold: untoldBook(storage.sql), checkpoints: loopCheckpoints(storage.sql, Date.now), runs,
       // The lease scope is the run's currentness check: the responder checks it before every model call and tool step, so an
       // owner's message fences the wake at its next safe point (ClosedRunError) and the wake is placed again after it.
       run: async (trace, text, scope) => {
