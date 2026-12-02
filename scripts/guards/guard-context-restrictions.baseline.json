@@ -262,7 +262,6 @@
     "withholding": 1
   },
   "packages/runtime/src/conversation/tool-loop.ts": {
-    "text_cut": 2,
     "count_cap": 1,
     "withholding": 12,
     "tool_hiding": 1

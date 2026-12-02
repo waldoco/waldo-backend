@@ -85,6 +85,8 @@ describe('tool output offload', () => {
     });
     expect(text).toBe('done');
     expect(sentToBrain).toEqual(['search_web']);
+    // Its checkpoint carries the turn into the next attempt, where this store is gone: the turn keeps the first TOOL_OUTPUT_LIMIT characters.
+    expect(outputs[0]!.length).toBeGreaterThan(TOOL_OUTPUT_LIMIT);
     expect(outputs[1]).toContain('-tail');
   });
   it('threads stored output through the tool loop when offload is on', async () => {

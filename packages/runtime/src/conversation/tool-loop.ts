@@ -21,14 +21,16 @@ export const TOOL_OUTPUT_LIMIT = 16_000;
 
 export const TOOL_OUTPUT_HEAD = 4_000;
 
-export const capToolOutput = (output: string, offload: ToolOutputStore, callId?: string): string => {
+// head: how much of a stored result the turn itself shows. A task worker's turns outlive its store (its checkpoint carries
+// them into the next attempt), so its loop shows the first TOOL_OUTPUT_LIMIT characters.
+export const capToolOutput = (output: string, offload: ToolOutputStore, callId?: string, head = TOOL_OUTPUT_HEAD): string => {
   if (output.length <= TOOL_OUTPUT_LIMIT) return output;
   // The call id is the provenance the store records (owner re-review on #212): receipts later
   // honor a marker only when the stored record belongs to the call whose text carries it.
   const stored = offload.put(output, callId === undefined ? undefined : { call_id: callId });
   return stored.truncated
-    ? `${output.slice(0, TOOL_OUTPUT_HEAD)}\n[partial output stored as ${stored.id}: first ${stored.stored_chars} of ${stored.original_chars} characters kept (store bound); the tail is NOT retrievable - re-run the tool with narrower arguments if you need it. call read_tool_output with this id, offset and length to read the stored part]`
-    : `${output.slice(0, TOOL_OUTPUT_HEAD)}\n[full output stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
+    ? `${output.slice(0, head)}\n[partial output stored as ${stored.id}: first ${stored.stored_chars} of ${stored.original_chars} characters kept (store bound); the tail is NOT retrievable - re-run the tool with narrower arguments if you need it. call read_tool_output with this id, offset and length to read the stored part]`
+    : `${output.slice(0, head)}\n[full output stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
 };
 
 // model: the model that answered, when one did; its provider's cache lifetime decides when old results may be cleared.
@@ -551,7 +553,7 @@ export async function runToolLoop(input: Readonly<{
         unchangedRuns.set(key, { json, times });
         if (times > 1) unchangedNote = `\n[unchanged: this exact call has returned the same result ${times} times this turn]`;
       }
-      const output = capToolOutput(json, offload, call.call_id) + replayNote + unchangedNote + browsingNote + budgetNote;
+      const output = capToolOutput(json, offload, call.call_id, input.remote ? TOOL_OUTPUT_LIMIT : TOOL_OUTPUT_HEAD) + replayNote + unchangedNote + browsingNote + budgetNote;
       turns.push({ call: made, output, ...(result.source_taint === 'external' ? { source_taint: 'external' as const } : {}), ...(firstCall && response.output_items?.length ? { prior_items: [...response.output_items] } : {}) });
       results.push({ lead: '', full: json, ok: result.ok, receipt, key, repeatable: !mutation && !BROWSE_TOOLS.has(call.name) });
       firstCall = false;
