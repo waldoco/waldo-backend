@@ -210,7 +210,8 @@ export async function runToolLoop(input: Readonly<{
 }>): Promise<string> {
   // A loop with no store of its own (a delegated child, a task worker, a memory-files flush) keeps one for the run, so a long
   // result is paged through read_tool_output, never cut. Its reader joins the menu once the store holds something.
-  const ownStore = input.offload === undefined ? inMemoryToolOutputStore({ idPrefix: 'run-' }) : undefined;
+  // Its ids are this run's own: a resumed worker's turns name an earlier attempt's ids, which must read as not found here.
+  const ownStore = input.offload === undefined ? inMemoryToolOutputStore({ idPrefix: `run-${crypto.randomUUID().slice(0, 8)}-` }) : undefined;
   const reader = ownStore && !input.handlers.some((handler) => handler.name === 'read_tool_output') ? readToolOutputHandler(ownStore) : undefined;
   if (ownStore) {
     const offering: ToolOutputStore = { ...ownStore, put: (output, provenance) => { const stored = ownStore.put(output, provenance); offerReader(); return stored; } };

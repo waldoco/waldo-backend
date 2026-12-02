@@ -50,7 +50,7 @@ describe('tool output offload', () => {
         outputs.push(turns.at(-1)!.output);
         if (turns.length === 1) {
           expect(tools?.map((tool) => tool.name)).toContain('read_tool_output');
-          const id = /(run-to-\d+)/.exec(turns[0]!.output)?.[1];
+          const id = /(run-[0-9a-f]{8}-to-\d+)/.exec(turns[0]!.output)?.[1];
           return { text: '', tool_calls: [{ call_id: 'c2', name: 'read_tool_output', arguments: JSON.stringify({ id, offset: big.length, length: 4_000 }) }] };
         }
         return { text: 'done' };
@@ -77,7 +77,7 @@ describe('tool output offload', () => {
         outputs.push(turns.at(-1)!.output);
         if (turns.length === 1) {
           expect(tools?.map((tool) => tool.name)).toContain('read_tool_output');
-          const id = /(run-to-\d+)/.exec(turns[0]!.output)?.[1];
+          const id = /(run-[0-9a-f]{8}-to-\d+)/.exec(turns[0]!.output)?.[1];
           return { text: '', tool_calls: [{ call_id: 'c2', name: 'read_tool_output', arguments: JSON.stringify({ id, offset: big.length, length: 4_000 }) }] };
         }
         return { text: 'done' };
@@ -88,6 +88,24 @@ describe('tool output offload', () => {
     // Its checkpoint carries the turn into the next attempt, where this store is gone: the turn keeps the first TOOL_OUTPUT_LIMIT characters.
     expect(outputs[0]!.length).toBeGreaterThan(TOOL_OUTPUT_LIMIT);
     expect(outputs[1]).toContain('-tail');
+  });
+  it('a resumed worker\'s turn that names an earlier attempt\'s stored id reads as not found, never as this attempt\'s result', async () => {
+    const earlier = { call: { call_id: 'r0', name: 'search_web', arguments: '{}' }, output: 'head\n[full output stored as run-to-1: 20000 characters total; call read_tool_output with this id, offset and length to read more]' };
+    const big = `fresh-${'v'.repeat(TOOL_OUTPUT_LIMIT + 1_000)}`;
+    const outputs: string[] = [];
+    await runToolLoop({
+      handlers: [], ctx, maxSteps: 4, resume: { turns: [earlier], repeatable: () => true },
+      remote: { tools: [{ name: 'search_web', description: 'Search.', parameters: { type: 'object', properties: {} } }] as never,
+        dispatch: async () => ({ ok: true, data: { rows: big } }) as never },
+      step: async (_tools, turns) => {
+        if (turns.length === 1) return { text: '', tool_calls: [{ call_id: 'c1', name: 'search_web', arguments: '{"q":1}' }] };
+        if (turns.length === 2) return { text: '', tool_calls: [{ call_id: 'c2', name: 'read_tool_output', arguments: JSON.stringify({ id: 'run-to-1', offset: 0, length: 4_000 }) }] };
+        outputs.push(turns.at(-1)!.output);
+        return { text: 'done' };
+      },
+    });
+    expect(outputs[0]).toContain('not_found');
+    expect(outputs[0]).not.toContain('fresh-');
   });
   it('threads stored output through the tool loop when offload is on', async () => {
     const store = inMemoryToolOutputStore();
