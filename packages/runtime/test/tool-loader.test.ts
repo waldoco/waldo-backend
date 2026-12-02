@@ -15,7 +15,7 @@ const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const allowlist = (tool: ToolName): TriggerType[] => (Object.keys(TOOL_PERMISSIONS) as TriggerType[]).filter((trigger) => TOOL_PERMISSIONS[trigger].includes(tool));
 const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherContext => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null,
-  sanitise, hasApproval: () => true, turnId: 'turn-1',
+  sanitise, hasApproval: () => true, turnId: 'turn-1', ownerMessage: { messageRef: 'owner-message-1', receivedAt: 0, ownWordsOnly: true }, runOrigin: 'owner',
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }), runTools: OWNER_CHAT_RUN,
   ...over,
 });
@@ -111,6 +111,17 @@ describe('the harness tool loader', () => {
     expect(parsed(direct.events[1]!)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
     expect(parsed(routed.events[1]!)).toEqual(parsed(direct.events[1]!));
     expect(routed.events[1]!.code).toBe(direct.events[1]!.code);
+  });
+
+  // The owner's when-and-where-to-speak settings are theirs: a change Waldo starts itself goes on the owner's card, directly or
+  // through use_tool, with nothing read and nothing flagged; the owner's own ask (the turns above) changes them at once.
+  it('a settings change in a run Waldo started is carded, never applied', async () => {
+    const waldo = () => context({ ownerMessage: undefined, runOrigin: 'waldo' });
+    const direct = await turn([[call('d', 'set_proactivity', QUIET)]], waldo());
+    const routed = await turn([[via('u', 'set_proactivity', QUIET)]], waldo());
+    expect(ran).toEqual([]);
+    expect(parsed(direct.events[0]!)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    expect(parsed(routed.events[0]!)).toEqual(parsed(direct.events[0]!));
   });
 
   it('a tool the turn did not admit (an owner-only tool on a machine turn) is unavailable through use_tool and not in the catalogue', async () => {
