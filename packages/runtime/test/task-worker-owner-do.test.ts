@@ -194,7 +194,7 @@ it('a flagged worker\'s browser step stops the task as a proposal, and the apply
     await state.storage.put(TASK_JOBS_DUE_KEY, Date.now());
     return job.id;
   });
-  // The apply turn tries a card, which an unflagged run does not need, then tells the owner in words.
+  // The apply turn tries a card for the booking step, which an approval could never replay, then tells the owner in words.
   seen.outputs.push(fn('propose_action', { tool: 'browse_act', args: step, reasoning: 'The owner asked for a table; booking needs their approval.' }), []);
   await runDurableObjectAlarm(stub);
   const applied = await until(() => runInDurableObject(stub, (_instance, state) => jobs(state.storage.sql)[0]!), job => job.status === 'applied');
@@ -203,7 +203,7 @@ it('a flagged worker\'s browser step stops the task as a proposal, and the apply
   expect(applyBody).not.toContain('any other change you propose with propose_action');
   expect(applyBody).toContain('fixture.invalid/book');
   // The card was refused before it was made: the next round of the apply turn carries the refusal.
-  expect(seen.bodies.some(body => body.includes('You have not flagged stranger content in this run, so no approval card is needed'))).toBe(true);
+  expect(seen.bodies.some(body => body.includes('cannot run from an approval on this Waldo, so no card was made'))).toBe(true);
   await runInDurableObject(stub, async (_instance, state) => {
     const ledger = state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ledger'").toArray().length
       ? state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM ledger').one().n : 0;
