@@ -1,4 +1,4 @@
-import { CREDENTIAL_MARKER, numericHealthIn } from '../scribe/sanitiser';
+import { credentialSpansOut, numericHealthIn } from '../scribe/sanitiser';
 import type {
   BrowserTaskCommand,
   CanaryTokens,
@@ -812,7 +812,8 @@ export const canaryLeakCheckHook: HookHandler<HookRuntimeContext> = {
     console.log(JSON.stringify({ hop: 'canary_in_reply', ok: false, code: calls ? 'halted_with_calls' : 'span_replaced', ...(ctx.turnId ? { trace: ctx.turnId } : {}) }));
     if (calls) return halt('canary token in a response that makes calls', 'forbidden');
     const scrubbed = (value: unknown): unknown => {
-      if (typeof value === 'string') return tokens.reduce((text, token) => text.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), CREDENTIAL_MARKER), value);
+      // The canary and any written key it sits in go together: a key whose middle alone was replaced would keep its tail.
+      if (typeof value === 'string') return credentialSpansOut(value, tokens);
       if (Array.isArray(value)) return value.map(scrubbed);
       if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item)]));
       return value;
