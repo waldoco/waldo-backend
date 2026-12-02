@@ -1346,10 +1346,10 @@ export const createOwnerResponder = (
         promptContext = turnContext ?? '';
         // Default-deny for a job over outside text: with no tools named, it gets the read-and-card ceiling, never every tool.
         const listed = toolNames ?? (sourceTaint !== undefined ? OUTSIDE_TEXT_JOB_TOOLS : undefined);
-        // A run Waldo starts may leave itself a follow-up; its bounds are the loop book's.
+        // Every run can open a loop: one catalogue, authority checked per call; a follow-up's bounds are the loop book's.
         waldoFirstRun = waldoFirst === true;
         changesHeld = holdChanges === true;
-        const jobTools = waldoFirstRun && privateOwner?.modelSetWakes && listed !== undefined && !listed.includes('open_loop') ? [...listed, 'open_loop' as const] : listed;
+        const jobTools = listed !== undefined && !listed.includes('open_loop') ? [...listed, 'open_loop' as const] : listed;
         backgroundDirect = new Set([...(directTools ?? []), ...LOOK_BACK_DIRECT]);
         // A late answer to the owner's own message runs as that message's turn would have: its owner-only tools, memory grounded in
         // its words, the owner's say-so for inward writes. It stays a machine turn otherwise, so it is stored as Waldo's run, never
