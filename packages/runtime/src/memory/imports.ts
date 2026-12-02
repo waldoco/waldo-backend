@@ -91,7 +91,16 @@ export const quotedIn = (said: string, quote: string): boolean => {
 const day = (at: number | null) => at === null || at <= 0 ? null : new Date(at).toISOString().slice(0, 10);
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 type Taint = 'external' | null;
-const WITHHELD = '[withheld: this message carries a secret]';
+const WITHHELD = '[withheld: this part carries a secret]';
+// A message that carries a secret is narrowed to the part that does: its lines, then a carrying line's words. Only a piece that
+// still carries one is withheld, and each narrowed part is checked again whole, so a secret split across pieces is still caught.
+const withoutSecrets = (text: string, canaries: readonly string[]): string => {
+  if (!carriesSecretOrCanary(text, canaries)) return text;
+  const parts = text.includes('\n') ? text.split(/(?<=\n)/) : /\S\s+\S/.test(text) ? text.split(/(?<=\s)(?=\S)/) : [];
+  if (parts.length < 2) return text.endsWith('\n') ? `${WITHHELD}\n` : text.endsWith(' ') ? `${WITHHELD} ` : WITHHELD; // fence: credentials (a secret or canary in the text)
+  const kept = parts.map((part) => withoutSecrets(part, canaries)).join('');
+  return carriesSecretOrCanary(kept, canaries) ? WITHHELD : kept; // fence: credentials (a secret split across pieces)
+};
 const fail = (code: 'invalid_args' | 'not_found' | 'forbidden' | 'oversize' | 'transient', error: string, taint: Taint): ToolResult<never> => ({ ok: false, code, error, source_taint: taint });
 
 // A page fits under the dispatcher's inline result size, and a message longer than a page is read in parts, so nothing read
@@ -172,10 +181,10 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
         const read = await load(args, ctx, 'external');
         if (!loaded(read)) return read;
         const start = args.cursor ?? 0;
-        // A secret the owner once pasted withholds that message alone, so the rest of the page still reads; Scribe would refuse
-        // the whole page and leave no way past it.
+        // A secret the owner once pasted withholds only its part of that message, so the rest of the page still reads; Scribe
+        // would refuse the whole page and leave no way past it.
         const canaries = ctx.session?.canary_tokens ?? [];
-        const clean = (value: string) => carriesSecretOrCanary(value, canaries) ? WITHHELD : value;
+        const clean = (value: string) => withoutSecrets(value, canaries);
         const titled = (title: string) => clean(Array.from(title).slice(0, TITLE_MAX).join(''));
         if (!args.conversation_ids) {
           const newest = [...read.conversations].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).map(conversation => ({
