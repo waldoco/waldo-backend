@@ -37,7 +37,7 @@ const SAFE_DETAIL_HOPS = new Set([
 const MEMORY_EVIDENCE = /^(?:admitted:supported|held:(?:too_few_claims|untrusted_or_missing|refused|dismissed)):owner_observation_pattern:1$/;
 const HEALTH_READ = /^(?:present|absent|partial|read_failed)$/;
 // Semantic recall's details are counts and its leg name (semantic-recall.ts), checked here rather than trusted.
-const SEMANTIC_COUNTS = /^(?:sweep texts=\d{1,9}|query rows=\d{1,9} scan_ms=\d{1,9}|embedded=\d{1,9} withheld=\d{1,9}|sweep|query)$/;
+const SEMANTIC_COUNTS = /^(?:sweep texts=\d{1,9}|query rows=\d{1,9} scan_ms=\d{1,9}|embedded=\d{1,9} withheld=\d{1,9}|sweep|query)$/; // fence: logs
 const SEMANTIC_HOPS = new Set(['memory_embedding', 'memory_embed']);
 
 // Gates one turn-log entry for every sink that consumes it (the DO trace table, the wrangler
@@ -51,13 +51,13 @@ const SEMANTIC_HOPS = new Set(['memory_embedding', 'memory_embed']);
 const withholdEmail = (entry: TurnLogEntry): TurnLogEntry => entry.owner_email === undefined ? entry
   : { ...entry, owner_email: 'unknown', owner_identity: entry.owner_identity === 'verified' ? 'email_unavailable' : entry.owner_identity };
 
-// Capture on still keeps health values out: the scrub withholds them from text, detail, error and code. A scrub that
+// Capture on still keeps health values out: the scrub withholds them from text, detail, error and code. A scrub that (fence: logs)
 // throws sends the entry through the capture-off gate with no text at all, since a capture-on sink would export it raw.
 export const gateTraceEntry = (entry: TurnLogEntry, captureText: boolean): TurnLogEntry => {
   if (captureText) {
-    try { return scrubTraceHealth(entry); } catch { return { ...gateWithoutCapture(withholdEmail(typedFieldsOnly(entry))), text: undefined }; }
+    try { return scrubTraceHealth(entry); } catch { return { ...gateWithoutCapture(withholdEmail(typedFieldsOnly(entry))), text: undefined }; } // fence: logs
   }
-  return gateWithoutCapture(withholdEmail(typedFieldsOnly(entry)));
+  return gateWithoutCapture(withholdEmail(typedFieldsOnly(entry))); // fence: logs
 };
 
 // The v9 fields are closed vocabularies, identifiers and numbers by contract. The gate re-validates each one here

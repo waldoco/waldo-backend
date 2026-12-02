@@ -17,12 +17,12 @@ import { messageIds } from './ingress';
 
 export type MailForModel = Readonly<{ text: string; attachments: readonly LLMAttachment[] }>;
 
-const ARTIFACT_NOTE = (kind: string) => `[${kind} artifact withheld: it is in the mail itself]`;
+const ARTIFACT_NOTE = (kind: string) => `[${kind} artifact withheld: it is in the mail itself]`; // fence: credentials
 // The tools a mail turn holds: the read-and-card ceiling of every job over outside text (no reads that reach the network,
 // so a sender's words cannot carry the owner's context off to a URL), Gmail drafts, which change nothing until the owner
 // sends them, and a reply as Waldo, which only raises the owner's card.
 export const AGENT_MAIL_TURN_TOOLS: readonly ToolName[] = [...OUTSIDE_TEXT_JOB_TOOLS, 'draft_email', 'send_agent_mail'];
-const WITHHELD_MAIL = "[This mail was withheld: it could not be checked safely, so it is not shown. Tell the owner a mail reached their Waldo address that you could not read.]";
+const WITHHELD_MAIL = "[This mail was withheld: it could not be checked safely, so it is not shown. Tell the owner a mail reached their Waldo address that you could not read.]"; // fence: credentials
 
 // Every field the model sees is prepared as read_thread prepares a message: verification codes
 // taken out of the subject, names, file names and body, then the scribe's external policy over all of it at once, then
@@ -40,7 +40,7 @@ const where = (kept: KeptUpload): string => kept.status === 'saved' ? `${kept.pa
 
 // keep: present with WALDO_FILE_TOOLS on. Every attached file (not a part the mail shows inline, such as a signature logo)
 // is then kept in the owner's workspace, so a later turn can open the ones this turn could not. Files are kept only after the
-// scribe passes the mail: a withheld mail keeps nothing.
+// scribe passes the mail: a withheld mail keeps nothing. (fence: credentials)
 export const mailForModel = async (raw: Uint8Array, row: Pick<AgentMailRow, 'id' | 'basis'>, address: string, canaries: readonly string[], keep?: UploadKeeper): Promise<MailForModel> => {
   const mail = await PostalMime.parse(raw, { attachmentEncoding: 'arraybuffer' });
   const text = mail.text?.trim() ? mail.text : mail.html ? htmlText(mail.html).text : '';
