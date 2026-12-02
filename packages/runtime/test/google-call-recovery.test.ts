@@ -121,18 +121,19 @@ describe('Inline & Spill: the view shown for a result too long to show', () => {
     }
   });
 
-  it('a result too long for the store shows its view, flags of the cut items included, and says how to reach what was cut', async () => {
+  it('a long result is stored whole and shows its view, every item\'s flags included', async () => {
     const huge = { messages: Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, body: 'lorem ipsum '.repeat(60), quarantined: ['otp'] })) };
     const view = (data: unknown) => ({ messages: (data as typeof huge).messages.map(({ id, quarantined }) => ({ id, quarantined })) });
     const result = await dispatchTool({ id: 'c1', name: 'search_communication', args: { query: 'sam' } }, ctx, {
       handlers: [{ ...spilling(view), handle: async () => ({ ok: true, data: huge, source_taint: 'external' }) as never }], offload: inMemoryToolOutputStore(),
     });
-    const shown = (result as { data: { truncated: boolean; stored_chars: number; head?: string; inline?: { messages: { id: string; quarantined: string[] }[] }; next?: string } }).data;
-    expect(shown.truncated).toBe(true);
-    expect(shown.stored_chars).toBe(65_536);
+    const shown = (result as { data: { truncated: boolean; stored_chars: number; total_chars: number; head?: string; inline?: { messages: { id: string; quarantined: string[] }[] }; next?: string } }).data;
+    expect(shown.truncated).toBe(false);
+    expect(shown.stored_chars).toBe(shown.total_chars);
+    expect(shown.stored_chars).toBeGreaterThan(65_536);
     expect(shown.head).toBeUndefined();
     expect(shown.inline!.messages.at(-1)).toEqual({ id: 'm199', quarantined: ['otp'] });
-    expect(shown.next).toContain('smaller limit');
+    expect(shown.next).toBeUndefined();
   });
 
   it('the raw head never ends inside a character that takes two code units', async () => {
