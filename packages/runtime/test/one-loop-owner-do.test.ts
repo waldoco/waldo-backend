@@ -605,6 +605,25 @@ describe('the owner opens the app', () => {
   });
 });
 
+// A zone nobody has confirmed is still the best one known: the day runs on it, and each run is told it is unconfirmed, so
+// Waldo can judge whether to ask.
+describe('an app owner whose zone is not confirmed yet', () => {
+  it.each([['not confirmed yet', false], ['confirmed', true]] as const)('gets the Brief, Check-in, Close and beat on the best-known zone, told whether it is confirmed (zone %s)', async (_zone, confirmed) => {
+    const { ZONE_UNCONFIRMED } = await import('../src/prompt/messaging-behavior');
+    await beating(`zone-unconfirmed-${confirmed}`, async ({ alarmAt, book, beat }) => {
+      await alarmAt(at('05:00'));
+      expect(book().get(`baseline:brief:${DAY}`)).toMatchObject({ status: 'armed', due_at: at('07:30') });
+      expect(book().get(`baseline:check_in:${DAY}`)).toMatchObject({ status: 'armed', due_at: at('13:00') });
+      expect(beat()).toHaveLength(1);
+      model.requests = [];
+      await alarmAt(at('07:30'));
+      const [brief] = model.requests.filter(sent => sent.includes('This run: The Brief, at its usual time'));
+      expect(brief).toContain('(UTC)');
+      expect(brief!.includes(ZONE_UNCONFIRMED)).toBe(!confirmed);
+    }, state => state.storage.kv.put('timezone_confirmed', confirmed));
+  });
+});
+
 // The owner's zone changes (they travelled, or the phone confirmed it): the baseline rows not yet run keep their wall-clock
 // times in the new zone on the next pass, whichever writer changed the zone, and no day gets a second Brief.
 describe('the owner\'s zone changes', () => {
