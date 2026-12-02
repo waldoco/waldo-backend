@@ -114,7 +114,9 @@ const withOwner = async (work: (io: Readonly<{ owner: OwnerDO; state: DurableObj
     try { await work({ owner, state, passes, advance: ms => { now += ms; } }); } finally { Date.now = originalNow; await state.storage.deleteAlarm(); }
   });
 };
-const mailText = () => proof.requests.find(request => request.includes('Waldo address')) ?? '';
+// The mail's own pointer, as the loop's event list shows it; the catalogue's tool descriptions also name the Waldo address.
+const MAIL_POINTER = "Mail to the owner's Waldo address from";
+const mailText = () => proof.requests.find(request => request.includes(MAIL_POINTER)) ?? '';
 // Everything the owner object holds: every KV entry and every row of every SQL table.
 const everythingStored = async (state: DurableObjectState) => JSON.stringify([
   ...await state.storage.list(),
@@ -196,7 +198,7 @@ describe('agent mail inbound', () => {
       const files = [{ name: 'Average HRV 52 ms, code 731546.pdf', type: 'application/pdf', bytes: new TextEncoder().encode('%PDF') }];
       expect(await deliver({ subject: 'Your verification code is 482913', body: 'Average HRV 52 ms this week. Your code is 482913.', files })).toBe('admitted');
       await passes();
-      expect(mailText()).toContain('Waldo address');
+      expect(mailText()).toContain(MAIL_POINTER);
       for (const secret of ['482913', '731546', 'HRV 52']) {
         expect(mailText()).not.toContain(secret);
         expect(await everythingStored(state)).not.toContain(secret);
@@ -273,7 +275,7 @@ describe('agent mail inbound', () => {
       expect(state.storage.kv.get(AGENT_MAIL_DUE_KEY) ?? null).toBeNull();
       expect(logs.filter(line => line.includes('"code":"expired"'))).toEqual([JSON.stringify({ hop: 'agent_mail_turn', code: 'expired' })]);
       // A day on the clock runs the owner's scheduled jobs; no mail turn ran.
-      expect(proof.requests.filter(request => request.includes('Waldo address') || request.includes('HELD-BODY'))).toHaveLength(0);
+      expect(proof.requests.filter(request => request.includes(MAIL_POINTER) || request.includes('HELD-BODY'))).toHaveLength(0);
       expect(await everythingStored(state)).not.toContain('HELD-BODY');
     });
   };

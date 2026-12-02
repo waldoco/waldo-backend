@@ -57,7 +57,14 @@ const toolOutput = (callId: string): string | null => {
 };
 const cards = () => proof.telegram.filter(entry => entry.method === 'sendMessage' && JSON.stringify(entry.body.reply_markup ?? {}).includes('"a:'));
 const jobText = () => JSON.stringify(proof.requests.find(request => JSON.stringify(request.input).includes(proof.marker))?.input ?? '');
-const jobTools = () => ((proof.requests.find(request => JSON.stringify(request.input).includes(proof.marker))?.tools ?? []) as { name?: string }[]).map(tool => tool.name);
+// What the job's turn is shown: its function list and, under the harness loader, the catalogue's tool names (one group per line).
+const jobTools = () => {
+  const request = proof.requests.find(entry => JSON.stringify(entry.input).includes(proof.marker));
+  const after = String(request?.instructions ?? '').split('Tool catalogue:\n')[1]?.split('\n') ?? [];
+  const end = after.findIndex(line => !line.startsWith('- '));
+  const groups = (end === -1 ? after : after.slice(0, end)).map(line => line.slice(2).split('. ')[0]!);
+  return [...((request?.tools ?? []) as { name?: string }[]).flatMap(tool => tool.name ? [tool.name] : []), ...groups.flatMap(line => line.split(/[:,]\s*/)).map(name => name.trim()).filter(Boolean)];
+};
 
 const APPLY = 'A background task you started has finished';
 const RETRY = 'this is the late answer';
@@ -150,7 +157,9 @@ it('an untainted report keeps the owner\'s tools for its apply turn', async () =
   await lanePass(APPLY, reportedTask(null), () => [], () => {
     const tools = jobTools();
     expect(tools).toEqual(expect.arrayContaining(['close_loop', 'log_meal', 'cancel_reminder', 'list_reminders']));
-    for (const task of ['start_task', 'cancel_task']) expect(tools).not.toContain(task);
+    // One catalogue (owner ruling, 29 Nov): under the harness loader the apply turn is shown the task tools too; only the
+    // loader-off path's apply list leaves them out (owner-do applyTools). Starts stay bounded per hour (tasks/tools.ts).
+    expect(tools).toEqual(expect.arrayContaining(['start_task', 'cancel_task']));
     expect(jobText()).not.toContain('propose_action');
   });
 }, 30_000);
@@ -162,7 +171,9 @@ it('a retried turn holds the owner\'s tools, and the taint its message carried r
   await lanePass(RETRY, retry('external'), ({ reminder }) => [[call('cancel', 'cancel_reminder', { id: reminder })]], (owned) => {
     const tools = jobTools();
     expect(tools).toEqual(expect.arrayContaining(['close_loop', 'log_meal', 'cancel_reminder', 'propose_action']));
-    for (const task of ['start_task', 'cancel_task']) expect(tools).not.toContain(task);
+    // One catalogue (owner ruling, 29 Nov): under the harness loader the apply turn is shown the task tools too; only the
+    // loader-off path's apply list leaves them out (owner-do applyTools). Starts stay bounded per hour (tasks/tools.ts).
+    expect(tools).toEqual(expect.arrayContaining(['start_task', 'cancel_task']));
     // A cancel only narrows, so the owner's retried request runs it even with the mail's taint.
     expect(owned.reminders()).toEqual([]);
     expect(JSON.parse(toolOutput('cancel') ?? '{}')).toMatchObject({ ok: true });
