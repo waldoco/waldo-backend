@@ -19,6 +19,7 @@
     "eval:context": "tsx evals/context-budget.ts",
     "eval:one-loop": "tsx evals/one-loop/run.ts",
     "eval:memory-files": "tsx evals/one-loop/memory-files.ts",
+    "eval:proactivity": "tsx evals/proactivity/run.ts",
     "test:owner-ingress": "vitest run --config vitest.owner-ingress.config.ts && vitest run --config vitest.link-routing.config.ts && vitest run --config vitest.devices.config.ts && vitest run --config vitest.imessage.config.ts && vitest run --config vitest.imessage-langfuse.config.ts && vitest run --config vitest.imessage-photon.config.ts && vitest run --config vitest.imessage-media.config.ts && vitest run --config vitest.mac-closeout.config.ts",
     "test:imessage": "vitest run --config vitest.imessage.config.ts && vitest run --config vitest.imessage-langfuse.config.ts && vitest run --config vitest.imessage-photon.config.ts && vitest run --config vitest.imessage-media.config.ts"
   },
