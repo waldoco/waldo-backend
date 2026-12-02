@@ -2,7 +2,8 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimStore } from '../src/memory/claims';
-import { FIRST_RUN_ID } from '../src/onboarding/core-set';
+import { FIRST_RUN_ID, FIRST_RUN_NOTE } from '../src/onboarding/core-set';
+import { HEALTH_INTAKE_KEY, HEALTH_REREAD_KEY } from '../src/onboarding/health-intake';
 import { KNOW_THE_OWNER, KNOW_THE_OWNER_MARK } from '../src/onboarding/know-the-owner';
 import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { loopJobs } from '../src/tasks/loop-jobs';
@@ -140,6 +141,82 @@ describe('creating a login starts the main agent', () => {
       expect(text.split(KNOW_THE_OWNER_MARK)).toHaveLength(2);
       expect(text).toContain('Prefers short replies before 9.');
       expect(text.startsWith(KNOW_THE_OWNER_MARK)).toBe(true);
+    });
+  });
+});
+
+// The owner sets up again on an account whose onboarding finished: a real redo. Their start arms a first run of its own (the
+// finished one does not block it) and, when an earlier health read ran, a fresh one over the history as it stands now. A
+// second start while either waits stacks nothing; finishing again or answering a question arms no first run.
+describe('setting up again on a finished account', () => {
+  const finished = async (state: DurableObjectState, owner: InstanceType<typeof OwnerDO>, start: (id: string) => Promise<Response>) => {
+    expect((await start('redo-first-start')).status).toBe(200);
+    model.script = [call('end_run', { outcome: 'silent', reason: 'first read done' })];
+    await runDue(state, owner);
+    state.storage.sql.exec('UPDATE onboarding_runs SET completed_at = ? WHERE id = 1', Date.now());
+    model.requests = [];
+  };
+  const firstRuns = (state: DurableObjectState) => state.storage.sql.exec<{ id: string; status: string }>("SELECT id, status FROM loop_timer_notes WHERE substr(id, 1, ?) = ? ORDER BY created_at, id", FIRST_RUN_ID.length, FIRST_RUN_ID).toArray();
+  const intakes = (state: DurableObjectState) => state.storage.sql.exec<{ idempotency_key: string; status: string; brief_json: string }>("SELECT idempotency_key, status, brief_json FROM task_jobs WHERE origin = 'machine:health_intake' ORDER BY created_at").toArray();
+  // Waldo's earlier read of the history, as the first intake left it: one entry, and the marker that it ran.
+  const readBefore = (state: DurableObjectState) => {
+    setHealthModelUse(state.storage.kv, true);
+    state.storage.kv.put('health_intake_started', Date.now() - 86_400_000);
+    claimStore(state.storage.sql, (work) => state.storage.transactionSync(work)).add({ kind: 'pattern', text: 'Sleeps longer on weekends.', source: 'inferred', evidence: 'first read of the owner\'s health history', origin: 'health_intake', area: 'body' }, new Date().toISOString());
+  };
+
+  it('a start arms a new first run with the first-run note, and a second start while it waits arms none', async () => {
+    await freshAccount(async ({ state, owner, start, runs }) => {
+      await finished(state, owner, start);
+      expect(firstRuns(state)).toEqual([{ id: FIRST_RUN_ID, status: 'done' }]);
+      expect((await start('redo-again-1')).status).toBe(200);
+      expect((await start('redo-again-2')).status).toBe(200);
+      await vi.waitFor(() => expect(firstRuns(state).filter(row => row.status === 'armed')).toHaveLength(1), { timeout: 5_000, interval: 20 });
+      const [, again] = firstRuns(state);
+      expect(again!.id.startsWith(`${FIRST_RUN_ID}:`)).toBe(true);
+      model.script = [call('end_run', { outcome: 'silent', reason: 'read everything again' })];
+      await runDue(state, owner);
+      expect(runs()).toEqual(['silent', 'silent']);
+      expect(model.requests.some(request => request.includes('This run:') && request.includes(JSON.stringify(FIRST_RUN_NOTE).slice(1, -1)))).toBe(true);
+      expect(firstRuns(state).every(row => row.status === 'done')).toBe(true);
+    });
+  });
+
+  it('a start with an earlier health read enqueues one fresh read under a key of its own, carrying the earlier entries; a second start stacks none', async () => {
+    await freshAccount(async ({ state, owner, start }) => {
+      await finished(state, owner, start);
+      readBefore(state);
+      expect((await start('redo-health-1')).status).toBe(200);
+      await vi.waitFor(() => expect(intakes(state)).toHaveLength(1), { timeout: 5_000, interval: 20 });
+      expect((await start('redo-health-2')).status).toBe(200);
+      await vi.waitFor(() => expect(firstRuns(state).filter(row => row.status === 'armed')).toHaveLength(1), { timeout: 5_000, interval: 20 });
+      const [read] = intakes(state);
+      expect(intakes(state)).toHaveLength(1);
+      expect(read!.idempotency_key.startsWith(HEALTH_REREAD_KEY)).toBe(true);
+      expect(read!.idempotency_key).not.toBe(HEALTH_INTAKE_KEY);
+      expect(read!.brief_json).toContain('Sleeps longer on weekends.');
+      expect(read!.brief_json).toContain('replaces');
+    });
+  });
+
+  it('with health not readable, the start still arms the first run and enqueues no health read', async () => {
+    await freshAccount(async ({ state, owner, start }) => {
+      await finished(state, owner, start);
+      readBefore(state);
+      setHealthModelUse(state.storage.kv, false);
+      expect((await start('redo-off-1')).status).toBe(200);
+      await vi.waitFor(() => expect(firstRuns(state).filter(row => row.status === 'armed')).toHaveLength(1), { timeout: 5_000, interval: 20 });
+      expect(intakes(state)).toEqual([]);
+    });
+  });
+
+  it('a start during onboarding, before it finished, arms no second first run', async () => {
+    await freshAccount(async ({ state, owner, start }) => {
+      expect((await start('mid-start-1')).status).toBe(200);
+      model.script = [call('end_run', { outcome: 'silent', reason: 'first read done' })];
+      await runDue(state, owner);
+      expect((await start('mid-start-2')).status).toBe(200);
+      expect(firstRuns(state)).toEqual([{ id: FIRST_RUN_ID, status: 'done' }]);
     });
   });
 });
