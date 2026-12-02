@@ -5,7 +5,7 @@ import {
 import type { TurnLogEntry } from '../channels/owner-turn-types';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { isMachine, jobCheckpoint, jobResult, replayBrief, TASK_DEADLINE_MS, TASK_STARTS_PER_HOUR, TASK_STEERS_PER_HOUR, taskBrief, type JobBook, type JobRow, type TaskBrief } from './jobs';
-import { holdsPrivateAndEgress, TASK_PROFILE_SPECS } from './profile-tools';
+import { TASK_PROFILE_SPECS } from './profile-tools';
 import { quoted } from '../prompt/turn-prompt';
 import { threadOfChain } from '../channels/app-threads';
 import { PARK_WORDS } from '../prompt/fixed-lines';
@@ -140,7 +140,7 @@ export const taskToolHandlers = (deps: TaskToolDeps) => [
       if (!ctx.turnId || !ctx.toolCallId) return refusal('Task invocation identity is unavailable.');
       const title = titleOf(row), now = deps.now();
       const outside = ctx.toolArgSourceTaint === 'external';
-      // As for a brief: a change replayed from the owner's own card for it keeps a task's mail and web together.
+      // A change replayed from the owner's own card for it is recorded as approved (the card rule reads it).
       const approved = outside && ctx.approvedTaintedAction?.tool === 'steer_task';
       const written = deps.book.steer(job_id, { key: `${ctx.turnId}:${ctx.toolCallId}`, text: instruction, mode, at: now, ...(outside ? { outside_text: true as const } : {}), ...(approved ? { owner_approved: true as const } : {}) }, outside ? 'external' : null);
       if (written === 'closed') {
@@ -152,9 +152,7 @@ export const taskToolHandlers = (deps: TaskToolDeps) => [
         deps.log({ trace: `task:${job_id}`, hop: 'task_steered', ms: 0, ok: true, job_id, ...(row.profile ? { job_profile: row.profile } : {}), code: mode });
         await deps.wake(now);
       }
-      // A change written after outside text takes the web from a task that also reads the owner's data (tasks/profiles jobTools).
-      const webWithheld = outside && !approved && holdsPrivateAndEgress(row.profile ? TASK_PROFILE_SPECS[row.profile].tools : []);
-      return { ok: true as const, data: { job_id, title, mode, steered: true, ...(webWithheld ? { note: 'This change came after outside content, so the task goes on without the web: it keeps the owner\'s mail, calendar and files.' } : {}) }, source_taint: null };
+      return { ok: true as const, data: { job_id, title, mode, steered: true }, source_taint: null };
     },
   } satisfies ToolHandler<SteerTaskArgs, unknown, ToolDispatcherContext>] : []),
 ];

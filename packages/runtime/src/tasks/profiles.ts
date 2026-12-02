@@ -2,8 +2,8 @@ import type { ToolName } from '@waldo/contracts';
 import { TOOL_REPLAY_CLASS } from '../hooks/tool-replay-class';
 import { EGRESS_READ_TOOLS } from '../tools/records';
 export { EGRESS_READ_TOOLS };
-import { isMachine, jobCheckpoint, MACHINE_ORIGIN, taskBrief, type JobRow } from './jobs';
-import { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, withoutEgress } from './profile-tools';
+import { isMachine, MACHINE_ORIGIN, type JobRow } from './jobs';
+import { MACHINE_READER, TASK_PROFILE_SPECS } from './profile-tools';
 export { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, type ProfileSpec } from './profile-tools';
 
 // The owner look-up's worker: the one machine job with egress reads. It holds no private read (no mail, calendar, memory or
@@ -50,17 +50,9 @@ export const unreplayable = (name: string): boolean => {
   return row === undefined || (row.replay !== 'safe_read' && row.replay !== 'provider_idempotent');
 };
 
-// The job's instructions came after outside text: its brief or a later change to it was written in a turn that had read it,
-// and the owner did not approve that brief or change on its own card.
-export const outsideInstructions = (row: Pick<JobRow, 'brief_json' | 'checkpoint_json'>): boolean => {
-  const brief = taskBrief(row as JobRow);
-  return (brief.outside_text === true && brief.owner_approved !== true)
-    || (jobCheckpoint(row as JobRow).steers ?? []).some((steer) => steer.outside_text === true && steer.owner_approved !== true);
-};
-
-// The tools a job's worker may call: its profile's, or the machine reader's for a job the brain started itself. A job whose
-// instructions came after outside text and whose profile holds both halves loses its way out, so the brain refuses the web on
-// every call however the job came to hold both. The worker keeps the owner's data the brief was about.
+// The tools a job's worker may call: its profile's, or the machine reader's for a job the brain started itself. A worker that
+// read outside text keeps the web (owner ruling, 2 December 2026): the way out is refused only for the model's malicious-intent
+// flag, credentials and canaries, and the dispatcher's per-call checks.
 export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' | 'checkpoint_json'>): readonly ToolName[] => {
   if (row.origin === LOOKUP_ORIGIN) return LOOKUP_READER;
   if (row.origin === HEALTH_INTAKE_ORIGIN) return HEALTH_INTAKE_READER;
@@ -69,5 +61,5 @@ export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' |
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;
   // Every task's worker may flag stranger content it reads as malicious (tasks/brain.ts jobFlag).
-  return [...(holdsPrivateAndEgress(tools) && outsideInstructions(row) ? withoutEgress(tools) : tools), 'flag_stranger_content'];
+  return [...tools, 'flag_stranger_content'];
 };
