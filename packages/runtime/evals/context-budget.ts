@@ -20,7 +20,7 @@ export const TURN_TYPES: Readonly<Record<string, string>> = {
   health_chat: 'h01-low-day-with-wearable',
   long_chat: 'r1-recall-across-day',
   reminder: 't03-reminder',
-  outside_job: 'm13-outside-job-no-health',
+  outside_job: 'm13-outside-job-health-seen',
 };
 
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength;

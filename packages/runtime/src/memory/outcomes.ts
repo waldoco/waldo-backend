@@ -4,7 +4,7 @@ import type { TurnLogEntry } from '../channels/owner-turn-types';
 import { localIso } from '../channels/reminders';
 import { shiftDay } from '../health/scores/time';
 import { DAY_CARDS } from '../prompt/day-cards';
-import { applyClaimOps, fittingLines, profileLine, sourceClaimOps, statedReading, withoutHealthClaims, type ClaimStore, type OutcomesPolicy } from './claims';
+import { applyClaimOps, fittingLines, profileLine, sourceClaimOps, withoutHealthClaims, type ClaimStore, type OutcomesPolicy } from './claims';
 import { heldTopicsOf, holdsIn } from './forget-guard';
 
 // The learning loop: what Waldo did on its own initiative and what became of it. Cards it suggested and what the owner decided,
@@ -223,7 +223,7 @@ export const consolidateOutcomes = async (deps: OutcomesDeps, trace: string): Pr
 export const outcomeReadsSection = (store: ClaimStore, ids: readonly number[] | undefined, outside = false, maxChars = OUTCOME_READS_CHARS): string => {
   const wanted = new Set(ids ?? []);
   if (!wanted.size) return '';
-  const reads = store.claims().filter(claim => wanted.has(claim.id) && claim.kind !== 'health' && !statedReading(claim) && !claim.bring_up_less_at).sort((a, b) => b.id - a.id);
+  const reads = store.claims().filter(claim => wanted.has(claim.id) && claim.kind !== 'health' && !claim.bring_up_less_at).sort((a, b) => b.id - a.id);
   const lines = fittingLines(reads.map(profileLine), maxChars);
   if (!lines.length) return '';
   return [outside

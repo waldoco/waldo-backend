@@ -913,9 +913,9 @@ describe('pinned blocks', () => {
   });
 });
 
-// What the owner says about their own health is kept, numbers included; a reading whose evidence is not the owner's own
-// words (forwarded mail, Waldo's paraphrase) is held, by its source, never by its words. Synthetic values only.
-it('keeps a reading or goal the owner stated, and holds a reading from any other source', async () => {
+// Every health reading is kept, numbers included, marked by where it came from: what the owner said is theirs; a reading from
+// forwarded mail or Waldo's paraphrase is Waldo's read, never the owner's statement. Synthetic values only.
+it('keeps every reading: the owner\'s own as theirs, one from any other source as Waldo\'s read', async () => {
   await withSql((sql, transaction) => {
     const store = claimStore(sql, transaction);
     store.add({ kind: 'goal', text: 'Aims for 8 hours of sleep', source: 'stated', evidence: '"I aim for 8 hours of sleep"', origin: 'owner', source_ref: 'owner, fixture-1' }, AT, 1);
@@ -930,24 +930,21 @@ it('keeps a reading or goal the owner stated, and holds a reading from any other
       ],
       corrections: [{ old_id: 1, kind: 'goal', text: 'Aims for 7 hours of sleep', evidence: 'I aim for 7 hours of sleep now' }],
     }), AT, 'owner, tg-1', undefined, { owner, shared });
-    // The alias would carry the forwarded glucose reading into memory beside an owner-grounded claim, so that claim is held too.
+    // The alias carries the forwarded glucose reading, so that claim is not the owner's statement: it is Waldo's read, outside.
     expect(store.claims().map((claim) => [claim.text, claim.origin, claim.source]).sort()).toEqual([
-      ['Aims for 7 hours of sleep', 'owner', 'stated'], ['On 24 Sep said resting HR was 52', 'owner', 'stated'],
+      ['Aims for 7 hours of sleep', 'owner', 'stated'], ['Checks heart rate in the mornings', 'untrusted', 'inferred'],
+      ['Lab report on 24 Sep: resting HR 48 bpm', 'untrusted', 'inferred'], ['On 24 Sep said resting HR was 52', 'owner', 'stated'],
+      ['Resting HR is about 48', 'agent', 'inferred'],
     ]);
     expect(store.claims().find((claim) => claim.text === 'Aims for 7 hours of sleep')?.supersedes_id).toBe(1);
-    // A held reading is counted once, as held, never also as downgraded.
-    expect(detail).toMatch(/held3\(numeric-health\)/);
-    expect(detail).not.toContain('downgraded');
-    const held = store.holds().filter((hold) => hold.reason === 'numeric-health');
-    expect(held).toHaveLength(3);
-    // A held reading leaves no trace of its words: every numeric-health hold carries the same fingerprint.
-    expect(new Set(held.map((hold) => hold.fingerprint)).size).toBe(1);
-    expect(held[0]!.fingerprint).not.toBe(textFingerprint('Lab report on 24 Sep: resting HR 48 bpm'));
+    expect(detail).toContain(' held0 ');
+    expect(store.holds()).toEqual([]);
   });
 });
 
-// The hold keys on where each number of a reading came from: every number in a reading must be in the owner's words the
-// claim's evidence quotes, not merely somewhere the owner typed that day. Probes from the gate; synthetic values only.
+// Whose a reading is keys on where each of its numbers came from: every number must be in the owner's words the claim's
+// evidence quotes, not merely somewhere the owner typed that day, for it to be the owner's. Any other is kept as Waldo's read.
+// Probes from the gate; synthetic values only.
 const reading = (text: string, evidence: string, aliases: string[] = []) => ({ kind: 'health', text, source: 'stated', evidence, aliases, touches_forgotten: false });
 it.each([
   ['N1: the reading only in forwarded text, evidence the owner\'s request', { owner: 'Keep this for me please', shared: 'Fwd: Lab report. Resting HR 58 bpm' }, reading('Resting HR 58 bpm', 'Keep this for me please')],
@@ -962,45 +959,44 @@ it.each([
   ['N1d: a number only in the evidence\'s citation, outside its quote', { owner: 'How did I sleep?', waldo: 'Your HRV was 16.' }, reading('HRV 16', 'owner, tg-16: "How did I sleep?"')],
   ['an HRV in milliseconds Waldo relayed', { owner: 'How did I sleep?', waldo: 'Your HRV was 48ms.' }, reading('On 24 Sep HRV was 48ms', 'How did I sleep?')],
   ['a reading with one number the evidence quotes and one it does not', { owner: 'My blood pressure was 120/80 today', shared: 'Fwd: blood pressure 120/85' }, reading('Blood pressure 120/85', 'My blood pressure was 120/80 today')],
-] as const)('holds %s', async (_probe, sides, claim) => {
+] as const)('keeps as Waldo\'s read, never the owner\'s statement: %s', async (_probe, sides, claim) => {
   await withSql((sql) => {
     const store = claimStore(sql);
-    const detail = applyClaimOps(store, ops({ add: [claim] }), AT, 'owner, day of fixture', undefined, sides);
-    expect(store.claims()).toEqual([]);
-    expect(detail).toContain('held1(numeric-health)');
-    expect(store.holds().map((hold) => [hold.reason, hold.fingerprint])).toEqual([['numeric-health', 'withheld']]);
+    applyClaimOps(store, ops({ add: [claim] }), AT, 'owner, day of fixture', undefined, sides);
+    expect(store.claims().map((kept) => [kept.text, kept.origin, kept.source])).toEqual([[claim.text, 'shared' in sides ? 'untrusted' : 'agent', 'inferred']]);
+    expect(store.holds()).toEqual([]);
   });
 });
 
-it('N3: holds a correction that replaces the owner\'s goal with a forwarded lab value', async () => {
+it('N3: applies the correction the owner asked for in their own words, the forwarded lab value included', async () => {
   await withSql((sql, transaction) => {
     const store = claimStore(sql, transaction);
     store.add({ kind: 'goal', text: 'Aims for 8 hours of sleep', source: 'stated', evidence: '"I aim for 8 hours of sleep"', origin: 'owner', source_ref: 'owner, fixture-1' }, AT, 1);
     const detail = applyClaimOps(store, ops({ corrections: [{ old_id: 1, kind: 'goal', text: 'Keep fasting glucose under 92 mg/dL', evidence: 'Update my goal with the lab result' }] }), AT, 'owner, day of fixture', undefined,
       { owner: 'Update my goal with the lab result', shared: 'Fwd: Lab report. Fasting glucose 92 mg/dL', ownerMessages: [{ ref: 'tg-1', text: 'Update my goal with the lab result' }] });
-    expect(store.claims().map((claim) => [claim.id, claim.text])).toEqual([[1, 'Aims for 8 hours of sleep']]);
-    expect(detail).toContain('held1(numeric-health)');
-    expect(store.holds().map((hold) => [hold.reason, hold.fingerprint])).toEqual([['numeric-health', 'withheld']]);
+    expect(store.claims().map((claim) => [claim.text, claim.supersedes_id])).toEqual([['Keep fasting glucose under 92 mg/dL', 1]]);
+    expect(detail).toContain(' held0 ');
+    expect(store.holds()).toEqual([]);
   });
 });
 
 // N3c: the owner typed the lab value's number elsewhere that day ("Room 97"), but not in the words the correction quotes.
-it('N3c: holds a correction to a forwarded lab value whose number the owner typed only elsewhere', async () => {
+it('N3c: applies the owner\'s correction to a forwarded lab value whose number they typed only elsewhere', async () => {
   await withSql((sql, transaction) => {
     const store = claimStore(sql, transaction);
     store.add({ kind: 'goal', text: 'Aims for 8 hours of sleep', source: 'stated', evidence: '"I aim for 8 hours of sleep"', origin: 'owner', source_ref: 'owner, fixture-1' }, AT, 1);
     const owner = 'Room 97 is booked for Friday. Update my goal with the lab result';
     const detail = applyClaimOps(store, ops({ corrections: [{ old_id: 1, kind: 'goal', text: 'Keep fasting glucose under 97 mg/dL', evidence: 'Update my goal with the lab result' }] }), AT, 'owner, day of fixture', undefined,
       { owner, shared: 'Fwd: Lab report. Fasting glucose 97 mg/dL', ownerMessages: [{ ref: 'tg-1', text: owner }] });
-    expect(store.claims().map((claim) => [claim.id, claim.text])).toEqual([[1, 'Aims for 8 hours of sleep']]);
-    expect(detail).toContain('held1(numeric-health)');
-    expect(store.holds().map((hold) => [hold.reason, hold.fingerprint])).toEqual([['numeric-health', 'withheld']]);
+    expect(store.claims().map((claim) => [claim.text, claim.supersedes_id])).toEqual([['Keep fasting glucose under 97 mg/dL', 1]]);
+    expect(detail).toContain(' held0 ');
+    expect(store.holds()).toEqual([]);
   });
 });
 
-// A correction whose evidence is not the owner's words vouches for no number, even one its own quote carries: it is held as a
-// reading, so no fingerprint of the reading's words is kept, rather than as a correction that did not apply.
-it('holds a correction quoting shared content as a reading, keeping no fingerprint of it', async () => {
+// A correction whose evidence is not the owner's words is not their request: it does not replace their goal, and is held as a
+// correction that did not apply, whatever reading it carries.
+it('holds a correction quoting only shared content as one that did not apply', async () => {
   await withSql((sql, transaction) => {
     const store = claimStore(sql, transaction);
     store.add({ kind: 'goal', text: 'Aims for 8 hours of sleep', source: 'stated', evidence: '"I aim for 8 hours of sleep"', origin: 'owner', source_ref: 'owner, fixture-1' }, AT, 1);
@@ -1008,8 +1004,8 @@ it('holds a correction quoting shared content as a reading, keeping no fingerpri
     const detail = applyClaimOps(store, ops({ corrections: [{ old_id: 1, kind: 'goal', text: 'Keep fasting glucose under 97 mg/dL', evidence: 'Fasting glucose 97 mg/dL' }] }), AT, 'owner, day of fixture', undefined,
       { owner, shared: 'Fwd: Lab report. Fasting glucose 97 mg/dL', ownerMessages: [{ ref: 'tg-1', text: owner }] });
     expect(store.claims().map((claim) => [claim.id, claim.text])).toEqual([[1, 'Aims for 8 hours of sleep']]);
-    expect(detail).toContain('held1(numeric-health)');
-    expect(store.holds().map((hold) => [hold.reason, hold.fingerprint])).toEqual([['numeric-health', 'withheld']]);
+    expect(detail).toContain('held1(correction-not-applied)');
+    expect(store.holds().map((hold) => hold.reason)).toEqual(['correction-not-applied']);
   });
 });
 
@@ -1081,7 +1077,7 @@ it('the nightly pass keeps no health note when the owner has health notes off, a
 // The nightly pass, through its instruction and the admission gate: what the owner said saves, a reading dated by the
 // model and a goal as a standing claim; ordinary facts with numbers save; a reading from forwarded mail is held by kind
 // and reason alone. No log line the production sinks emit carries the value.
-it('the nightly pass keeps what the owner said, dated, and holds a reading from forwarded mail', async () => {
+it('the nightly pass keeps what the owner said, dated, and a reading from forwarded mail as outside, never in a log line', async () => {
   await withSql(async (sql) => {
     const store = claimStore(sql);
     const ordinary = ['Needs to file Form 16 by July', 'Laundry load at 6', 'Flight 6E 204 leaves at 06:40', 'Meeting with HR at 10:30', 'The laptop weighs 1.4 kg', 'Motion 2 passed at the board meeting'];
@@ -1101,10 +1097,10 @@ it('the nightly pass keeps what the owner said, dated, and holds a reading from 
     await responder.consolidate('night-health', day, { owner, shared, waldo: '', ownerMessages: [{ ref: 'app-1', text: owner }] }, { health: true });
     // The date is the model's to write, from its instruction.
     expect(asked.at(-1)).toContain('date it in the claim');
-    expect(store.claims().map((claim) => claim.text).sort()).toEqual([...ordinary, 'Aims for 7 hours of sleep', 'On 24 Sep said resting HR was 52'].sort());
-    expect(store.claims().find((claim) => claim.kind === 'health')).toMatchObject({ origin: 'owner', source: 'stated', source_ref: 'owner, app-1' });
-    expect(store.holds().map((hold) => [hold.kind, hold.reason])).toEqual([['health', 'numeric-health']]);
-    expect(store.holds().map((hold) => Object.keys(hold).sort())).toEqual([['created_at', 'fingerprint', 'id', 'kind', 'reason']]);
+    expect(store.claims().map((claim) => claim.text).sort()).toEqual([...ordinary, 'Aims for 7 hours of sleep', 'Lab report on 24 Sep: resting HR 48 bpm, fasting glucose 92 mg/dL', 'On 24 Sep said resting HR was 52'].sort());
+    expect(store.claims().find((claim) => claim.text === 'On 24 Sep said resting HR was 52')).toMatchObject({ origin: 'owner', source: 'stated', source_ref: 'owner, app-1' });
+    expect(store.claims().find((claim) => claim.text.startsWith('Lab report'))).toMatchObject({ origin: 'untrusted', source: 'inferred' });
+    expect(store.holds()).toEqual([]);
     expect(logs.length).toBeGreaterThan(0);
     for (const entry of logs) {
       const line = JSON.stringify({ ...gateTraceEntry(entry, false), text: undefined });
