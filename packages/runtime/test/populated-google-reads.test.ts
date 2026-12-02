@@ -386,7 +386,9 @@ describe('Fix targets', () => {
     }
   });
 
-  it('a failed tool call surfaces its typed code/reason as their own fields, without result content', async () => {
+  // A loop with no store wired keeps its own, so an oversized read is stored and paged instead of failing as oversize; its
+  // event still carries no result content in its code, reason or error.
+  it('an oversized read in a loop with no store wired succeeds through the loop\'s own store, and its event carries no result content', async () => {
     const [calendar] = googleHandlers(googleWith(populatedEvents, []), desk, clock);
     const events: { ok: boolean; error?: string; code?: string; reason?: string }[] = [];
     const { runToolLoop } = await import('../src/conversation/tool-loop');
@@ -406,9 +408,8 @@ describe('Fix targets', () => {
       },
     }).catch(() => undefined);
     expect(events).toHaveLength(1);
-    expect(events[0]!.ok).toBe(false);
-    expect(events[0]!.code).toMatch(/^oversize/);
-    expect(events[0]!.code).not.toContain('Quarterly planning sync');
+    expect(events[0]!.ok).toBe(true);
+    expect(events[0]!.code ?? '').not.toContain('Quarterly planning sync');
     expect(events[0]!.reason ?? '').not.toContain('Quarterly planning sync');
     expect(events[0]!.error ?? '').not.toContain('Quarterly planning sync');
   });

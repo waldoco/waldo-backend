@@ -109,6 +109,14 @@ describe('the one loop through the owner object', () => {
     expect(outcome.alarm).not.toBeNull();
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse(`${DAY}T07:30:00Z`));
   });
+  it('the run is told where past conversations, every earlier fact, a person and a phone day are read', async () => {
+    await drive('one-loop-inventory-history');
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    expect(run).toContain('search_history');
+    expect(run).toContain(': whats_new_since');
+    expect(run).toContain(': person_view');
+    expect(run).toContain(': device_day');
+  });
   it('with a Google account connected, the run is told contacts exist and the tool that reads them', async () => {
     await drive('one-loop-inventory-google', false, true);
     const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'));
@@ -337,6 +345,65 @@ describe('mail to the Waldo address', () => {
       expect(line.length).toBeGreaterThan(0);
       expect(kept).toContain('I read your mail. I am here with you.');
       expect(kept).toContain(JSON.stringify(line).slice(1, 40));
+    });
+  });
+});
+
+describe('a loop run whose model keeps failing', () => {
+  it('is retried on growing waits through the owner object, never paused for a day, and runs once the model is back', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-model-down')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+      const name = 'one-loop-model-down';
+      state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+      const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+      const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
+      await book().arm({ id: 'follow_up:down:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'See whether the deck went out.', set_by: 'model' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
+      const row = () => state.storage.sql.exec<{ status: string; due_at: number }>("SELECT status, due_at FROM schedule WHERE id = 'follow_up:down:0'").toArray()[0];
+      model.onCall = sent => { if (sent.includes('This run:')) throw new Error('provider down'); };
+      try {
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          await state.storage.deleteAlarm();
+          await owner.alarm();
+          expect(row()).toMatchObject({ status: 'armed' });
+          expect(row()!.due_at - Date.now()).toBeLessThanOrEqual(60 * 60_000);
+          vi.setSystemTime(row()!.due_at + 1);
+        }
+        expect(model.requests.filter(text => text.includes('This run: See whether the deck went out.')).length).toBeGreaterThanOrEqual(4);
+        model.onCall = null;
+        await state.storage.deleteAlarm();
+        await owner.alarm();
+        expect(book().get('follow_up:down:0')).toMatchObject({ status: 'done' });
+      } finally { await state.storage.deleteAlarm(); }
+    });
+  });
+});
+
+describe('the owner turned the daily Brief off', () => {
+  it('the Brief still runs through the owner object, is told the setting, and its message is held', async () => {
+    const { schedulePreferences } = await import('../src/channels/schedule-preferences');
+    const { loopBook } = await import('../src/channels/loops');
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-brief-off')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+      const name = 'one-loop-brief-off';
+      state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+      schedulePreferences(state.storage.sql, loopBook(state.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now })).set('daily_brief', false);
+      const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+      const book = loopJobs(state.storage.sql, scheduler, Date.now);
+      await book.arm({ id: `baseline:brief:${DAY}`, kind: 'baseline', due_at: NOW - 1_000, note: 'Baseline Brief: the start of the owner\'s day.', set_by: 'baseline' });
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
+      try {
+        await state.storage.deleteAlarm();
+        await owner.alarm();
+        const runs = model.requests.filter(text => text.includes('This run: Baseline Brief'));
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).toContain('The owner turned the daily Brief off');
+        expect(book.get(`baseline:brief:${DAY}`)).toMatchObject({ status: 'done', reason: 'the owner turned the daily Brief off' });
+        const hops = state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop'").toArray();
+        expect(hops).toContainEqual({ note: 'held_consent' });
+      } finally { await state.storage.deleteAlarm(); }
     });
   });
 });

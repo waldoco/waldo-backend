@@ -3,7 +3,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { claimStore, type ClaimStore } from '../src/memory/claims';
 import { barrierMemory } from '../src/context-composer/forget-barrier';
-import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 import { WORKERS_AI_BGE_M3_EMBEDDING_MODEL } from '@waldo/contracts';
 import { modelCost } from '../src/llm/pricing';
 import { COST_ROLLUP_KEY, costRollup, type CostRollupRow } from '../src/observability/cost-rollup';
@@ -52,16 +51,14 @@ describe('semantic recall write path', () => {
     });
   });
 
-  it('sends a claim with its health reading withheld, and a query the same way', async () => {
+  it('embeds a claim that carries a health reading like any other claim, and a query the same way', async () => {
     await inOwner(async ({ store, semantic, ai }) => {
       owned(store, 'My resting heart rate was 58 bpm after the dentist', 'health');
-      await semantic.sync();
+      expect(await semantic.sync()).toEqual({ embedded: 1, withheld: 0 });
       expect(ai.inputs).toHaveLength(1);
-      expect(ai.inputs[0]).not.toMatch(/58/);
-      expect(ai.inputs[0]).toContain(HEALTH_SPAN_MARKER);
+      expect(ai.inputs[0]).toContain('58 bpm');
       await semantic.near('is a resting heart rate of 58 bpm fine?');
-      expect(ai.inputs[1]).not.toMatch(/58/);
-      expect(ai.inputs[1]).toContain(HEALTH_SPAN_MARKER);
+      expect(ai.inputs[1]).toContain('58 bpm');
     });
   });
 

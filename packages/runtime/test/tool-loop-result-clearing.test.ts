@@ -45,7 +45,8 @@ it('a turn whose results outgrow the keep budget clears the oldest results, keep
   expect(last.map((turn) => JSON.parse(turn.call.arguments).query)).toEqual(Array.from({ length: rounds }, (_value, index) => `topic ${index + 1}`));
   expect(isCleared(last[0]!.output)).toBe(true);
   expect(last[0]!.output).toContain('read memory result from earlier in this turn (it succeeded)');
-  expect(last[0]!.output).toContain('Run it again if you still need it.');
+  // The loop keeps its own store, so a cleared read is read back by id, not run again.
+  expect(last[0]!.output).toContain('call read_tool_output with this id to read it again.');
   expect(JSON.parse(last.at(-1)!.output.split('\n[')[0]!)).toMatchObject({ ok: true, data: { query: `topic ${rounds}` } });
   for (const turns of sent) expect(size(turns)).toBeLessThanOrEqual(TOOL_RESULTS_KEEP_CHARS + TOOL_OUTPUT_LIMIT);
   // without clearing the last request would carry every result

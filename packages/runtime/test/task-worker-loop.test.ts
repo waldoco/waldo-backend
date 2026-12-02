@@ -185,7 +185,7 @@ describe('a resumed attempt whose earlier results get cleared', () => {
     const first = seen[0]!.turns;
     expect(first[0]!.output.startsWith(note)).toBe(true);
     expect(first[0]!.output).toContain('search communication result from earlier in this turn (it succeeded)');
-    expect(first[0]!.output).toContain('Run it again if you still need it.');
+    expect(first[0]!.output).toContain('call read_tool_output with this id to read it again.');
     // The resumed browse_act's own result, cleared: it is never offered to run again.
     expect(first[1]!.output).toContain('browse act result from earlier in this turn');
     expect(first[1]!.output).toContain('Do not repeat the call');
