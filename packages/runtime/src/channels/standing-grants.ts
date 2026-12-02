@@ -26,7 +26,7 @@ export type GrantUse = Readonly<{
 export type GrantDecision = Readonly<{ use: GrantUse }> | Readonly<{ refused: GrantRefusal }>;
 
 // Waldo's own guest-free blocks touch no one, are capped and undoable, so Waldo's own runs may use them as the owner's turns
-// do. A run woken by or replying to someone else's words never does, and neither does one with no origin (a health trigger).
+// do. A run woken by or replying to someone else's words never does, and neither does one with no origin.
 const OWN_BLOCK_ORIGINS: readonly RunOrigin[] = ['owner', 'owner_standing', 'waldo'];
 // The account's primary calendar: named by default, as 'primary', or by the account's own address.
 const onPrimary = (calendarId: string | undefined, account: string) =>
