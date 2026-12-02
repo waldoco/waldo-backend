@@ -86,3 +86,43 @@ The lanes are desktop sessions on the owner's Mac. If they can't be resumed from
 - **Harness anatomy:** https://claude.ai/artifact/Y1Xi8jDDvMCvpJZrAWs2tk (loop, scorecard, what code no longer decides).
 - **Before and after:** https://claude.ai/artifact/3BWsCuChVhmbw25YVwFiH7 (what changed, and how the app builds on it). It is private, so the owner shares it.
 - **Memory on this Mac:** `~/.claude/projects/-Users-shivanshfulper-Developer-Pin4sf-waldo-backend/memory/MEMORY.md`, starting at the "Orchestrator handover" line.
+
+## Update, 2 December, about 06:40Z
+
+This section supersedes the lane table above wherever they differ.
+
+**Staging:**
+- Deploy 6 is live: `beta-mvp` `9eac446b0`, Worker `e3c70410`. Rollback is `37ce39c8`.
+- Deploy 7 is rolling out: `beta-mvp` `04a8fdbcb` (#2388), which is integration `2c855d66d`. It carries:
+  - #2378: the number bans are gone; a condition the owner names is kept as theirs.
+  - #2380: documents and calendar titles carry health.
+  - #2382: the code-chosen health trigger is retired.
+  - #2383: approval resume.
+  - #2384 and #2386: speak-settings changes need the owner's words or a card.
+  - #2385: test fixes.
+  - #2387: the `source_ref` gate is removed.
+
+**Lanes:**
+- **B** finished its queue: the flag, its follow-ups, approval resume and the `source_ref` gate. It is now removing the switch that gates `open_loop` on job menus (`owner-turn` `jobTools`, `modelSetWakes`).
+- **C** has the standing goal for every owner in flight (commit `0d96e0b34`). The goal is seeded into Waldo's notes on any loop run where it's missing, and is written as principles, not cases:
+  - notice what needs the person;
+  - decide what to read and how far back;
+  - set your own check-backs;
+  - question "nothing to do";
+  - learn on every run, silent ones included.
+
+  It answers the gap the owner showed with Claude Duet. Judge it on many real traces, never on that one example.
+- **Context** finished its queue.
+- **Tools** handed over. **#2381** is the production loader, and its body also lists `HEALTH_ACTIONS` retirement (that switch hides the health-protocols skill) and the scribe-redos timing test.
+- **A** handed over **#2377**: runs that read outside content see health claims, and the `claims.ts` number bans.
+
+**Still waiting on the owner:**
+- the production go;
+- whether memory may keep other people's health that the owner shares;
+- consent copy for #2319 and the 90-day wording;
+- EAS/APNs and the WhatsApp payment method;
+- closing superseded drafts #2194 and #2116.
+
+**Updated explainers:**
+- [harness anatomy](https://claude.ai/artifact/Y1Xi8jDDvMCvpJZrAWs2tk), version 3
+- [before and after](https://claude.ai/artifact/3BWsCuChVhmbw25YVwFiH7), version 2
