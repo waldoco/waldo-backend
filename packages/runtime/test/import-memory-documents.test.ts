@@ -70,10 +70,13 @@ describe('a memory or notes file the owner uploads', () => {
     }
   });
 
-  it('keeps what the owner chose as their own statements, labelled with where they came from', () => withStorage(async storage => {
+  it('keeps what another assistant wrote as Waldo\'s read, labelled with where it came from, and reading it marks nothing as outside', () => withStorage(async storage => {
     const t = await setup(storage);
     const file = await t.upload('chatgpt-memory.md', text(CHATGPT_MEMORY));
-    const listed = dataOf<{ conversations: { conversation_id: string }[] }>(await t.run('read_import', { source: 'chatgpt', file_id: file.file_id, revision: file.revision }));
+    const read = await t.run('read_import', { source: 'chatgpt', file_id: file.file_id, revision: file.revision });
+    // The owner gave this document: it is their own import, so its read carries no outside stamp.
+    expect(read).toMatchObject({ ok: true, source_taint: null });
+    const listed = dataOf<{ conversations: { conversation_id: string }[] }>(read);
     expect(listed.conversations.map(c => c.conversation_id)).toEqual(['document']);
     const imported = dataOf<Imported>(await t.run('import_memories', { source: 'chatgpt', file_id: file.file_id, revision: file.revision, claims: [
       { kind: 'fact', text: 'Runs a small design studio in Pune', evidence_quote: 'I run a small design studio in Pune', conversation_id: 'document' },
@@ -81,7 +84,7 @@ describe('a memory or notes file the owner uploads', () => {
     ] }));
     expect(imported.results.map(r => r.status)).toEqual(['stored', 'refused']);
     const stored = t.claims.claims().find(claim => claim.text === 'Runs a small design studio in Pune')!;
-    expect(stored).toMatchObject({ origin: 'owner', source: 'stated' });
+    expect(stored).toMatchObject({ origin: 'agent', source: 'inferred' });
     expect(stored.evidence).toBe('the owner in their ChatGPT memory: "I run a small design studio in Pune"');
     expect(importedQuote(stored)).toBe('I run a small design studio in Pune');
   }));
@@ -104,7 +107,8 @@ describe('a memory or notes file the owner uploads', () => {
       { kind: 'preference', text: 'Prefers meetings after 11am', evidence_quote: 'I prefer meetings after 11am', conversation_id: 'document' },
     ] }));
     expect(kept.results.map(r => r.status)).toEqual(['stored']);
-    expect(t.claims.claims().find(claim => claim.text === 'Prefers meetings after 11am')?.evidence).toBe('the owner in their own notes: "I prefer meetings after 11am"');
+    // The owner's own notes are their statements.
+    expect(t.claims.claims().find(claim => claim.text === 'Prefers meetings after 11am')).toMatchObject({ origin: 'owner', source: 'stated', evidence: 'the owner in their own notes: "I prefer meetings after 11am"' });
   }));
 
   it('with health memory off, no health number is kept from a file', () => withStorage(async storage => {

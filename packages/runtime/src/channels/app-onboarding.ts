@@ -6,6 +6,7 @@ import {
   type AppSetupAnswersResultV1, appOnboardingQuestionActionV1Schema, appOnboardingQuestionResultV1Schema, appOnboardingSummaryRequestV1Schema,
   appOnboardingSummaryResultV1Schema, appOnboardingSummaryV1Schema, appOnboardingFollowUpsV1Schema, appOnboardingWayOutRequestV1Schema, appOnboardingWayOutResultV1Schema,
   appOnboardingMemoryFileRequestV1Schema, appOnboardingMemoryFileResultV1Schema,
+  APP_MEMORY_IMPORT_MAX_REQUEST_BYTES_V1, APP_MEMORY_IMPORT_PATH_V1, appMemoryImportRequestV1Schema, appMemoryImportResultV1Schema, appMemoryImportStatusV1Schema,
 } from '../../../contracts/src/app/onboarding';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import type { AppConsentStateV1 } from '../../../contracts/src/app/onboarding';
@@ -24,13 +25,13 @@ import { md5Hex } from './md5';
 import { proactiveSurface, setProactiveSurface } from './proactive-surface';
 import type { UploadKeeper } from './upload-keeper';
 import type { ImportSource, InboxFactInput } from '@waldo/contracts';
-import { keepMemoryFile, type MemoryFileKept } from '../onboarding/memory-file';
+import { keepMemoryFile, keepMemoryText, type MemoryFileKept } from '../onboarding/memory-file';
 
 const CHANNELS_PATH = '/app/v1/onboarding/channels', CHANNEL_LINK_PATH = '/app/v1/onboarding/channel-link', ANSWERS_PATH = '/app/v1/onboarding/answers';
 const SUMMARY_PATH = '/app/v1/onboarding/summary', QUESTIONS_PATH = '/app/v1/onboarding/summary/questions';
 const FOLLOW_UPS_PATH = '/app/v1/onboarding/follow-ups', WAY_OUT_PATH = '/app/v1/onboarding/follow-ups/way-out';
 const MEMORY_FILES_PATH = '/app/v1/onboarding/memory-files';
-export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, FOLLOW_UPS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
+export const APP_ONBOARDING_PATHS: readonly string[] = ['/app/v1/onboarding', '/app/v1/onboarding/actions', ANSWERS_PATH, CHANNELS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, FOLLOW_UPS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, APP_MEMORY_IMPORT_PATH_V1, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings', '/app/v1/findings/actions'];
 
 export type AppOnboardingHost = Readonly<{
   firstRun: FirstRun; consent: ConsentLedger; findings: FindingStore; requests: RequestBook;
@@ -66,6 +67,8 @@ export type AppOnboardingHost = Readonly<{
   followUps?(): void;
   // Keeps a staged upload as the owner's memory or notes file and announces it to the loop; absent where no files are kept.
   memoryFile?(uploadId: string, source: ImportSource): Promise<MemoryFileKept>;
+  // Keeps pasted memory the same way, as a file the owner gave; absent where no files are kept.
+  memoryText?(requestId: string, source: ImportSource, text: string): Promise<MemoryFileKept>;
 }>;
 // The answers that are core items (onboarding/core-set.ts): the goal, what they want help with, their work rhythm, their
 // training and what breaks a day.
@@ -109,6 +112,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
         ({ provider, state: await host.chat.offered(provider).then(offered => offered ? host.chat.linked(provider) : 'not_offered' as const, () => 'unknown' as const) })));
       return answer(appOnboardingChannelsV1Schema.parse({ surface: host.proactiveSurface(), channels } satisfies AppOnboardingChannelsV1));
     }
+    if (path === APP_MEMORY_IMPORT_PATH_V1 && !url.search) return answer(appMemoryImportStatusV1Schema.parse({ version: 1, available: host.memoryText !== undefined }));
     if (path === SUMMARY_PATH && !url.search) return host.summary ? answer(appOnboardingSummaryV1Schema.parse(host.summary.book.view())) : problem('not_found');
     if (path === FOLLOW_UPS_PATH && !url.search) return host.summary ? answer(appOnboardingFollowUpsV1Schema.parse({ follow_ups: host.summary.book.pending(), way_out: host.summary.wayOutOpen() })) : problem('not_found');
     if (path === '/app/v1/consents' && !url.search) return answer(appConsentListV1Schema.parse(appConsentListAtRevision(host.consent.list(), appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'onboarding'))));
@@ -121,13 +125,14 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     }
     return path.startsWith('/app/v1/') && APP_ONBOARDING_PATHS.includes(path) ? reply({ error: 'method_not_allowed' }, 405) : problem('not_found');
   }
-  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
+  if (request.method !== 'POST' || !['/app/v1/onboarding/actions', ANSWERS_PATH, CHANNEL_LINK_PATH, SUMMARY_PATH, QUESTIONS_PATH, WAY_OUT_PATH, MEMORY_FILES_PATH, APP_MEMORY_IMPORT_PATH_V1, '/app/v1/consents', '/app/v1/consents/withdraw', '/app/v1/findings/actions'].includes(path)) return reply({ error: 'method_not_allowed' }, 405);
   if ((path === SUMMARY_PATH || path === QUESTIONS_PATH || path === WAY_OUT_PATH) && !host.summary) return problem('not_found');
   if (path === MEMORY_FILES_PATH && !host.memoryFile) return problem('not_found');
+  if (path === APP_MEMORY_IMPORT_PATH_V1 && !host.memoryText) return problem('not_found');
   // A result is recorded whole and answered at the revision the asking build reads, so a replay suits whichever build asks. A
   // build below the setup answers' revision keeps the cap and the fields it always had.
   const revision = appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'onboarding');
-  const raw = await readBody(request, path === ANSWERS_PATH && revision >= APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 ? APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1 : APP_ONBOARDING_MAX_REQUEST_BYTES_V1);
+  const raw = await readBody(request, path === APP_MEMORY_IMPORT_PATH_V1 ? APP_MEMORY_IMPORT_MAX_REQUEST_BYTES_V1 : path === ANSWERS_PATH && revision >= APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1 ? APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1 : APP_ONBOARDING_MAX_REQUEST_BYTES_V1);
   if (path === CHANNEL_LINK_PATH) {
     // The answer is a one-time secret, so it never enters the request book: a repeat issues another code.
     const link = appChannelLinkRequestV1Schema.safeParse(raw);
@@ -148,6 +153,7 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     : path === QUESTIONS_PATH ? appOnboardingQuestionActionV1Schema.safeParse(raw)
     : path === WAY_OUT_PATH ? appOnboardingWayOutRequestV1Schema.safeParse(raw)
     : path === MEMORY_FILES_PATH ? appOnboardingMemoryFileRequestV1Schema.safeParse(raw)
+    : path === APP_MEMORY_IMPORT_PATH_V1 ? appMemoryImportRequestV1Schema.safeParse(raw)
     : path === '/app/v1/consents' ? appConsentGrantV1Schema.safeParse(raw)
     : path === '/app/v1/consents/withdraw' ? appConsentWithdrawV1Schema.safeParse(raw)
     : appFindingActionV1Schema.safeParse(raw);
@@ -179,6 +185,14 @@ export async function appOnboardingRequest(request: Request, host: AppOnboarding
     const kept = await host.memoryFile!(asked.upload_id, asked.source ?? 'notes');
     if (kept.status !== 'kept') return problem(kept.status);
     return record(appOnboardingMemoryFileResultV1Schema.parse({ request_id: asked.request_id, file_id: kept.file_id, revision: kept.revision, replayed: false }));
+  }
+  if (path === APP_MEMORY_IMPORT_PATH_V1) {
+    // The paste is the owner's personal details: none is kept before the agreements, while the server offers them.
+    if (!host.consent.stepsOpen()) return problem('agreements_required');
+    const asked = appMemoryImportRequestV1Schema.parse(body);
+    const kept = await host.memoryText!(asked.request_id, asked.source ?? 'notes', asked.text);
+    if (kept.status !== 'kept') return problem(kept.status);
+    return record(appMemoryImportResultV1Schema.parse({ request_id: asked.request_id, status: 'received', import_id: `${kept.file_id}:${kept.revision}`, replayed: false }));
   }
   if (path === ANSWERS_PATH) {
     // The answers are the owner's personal details: none is kept before the agreements, while the server offers them.
@@ -371,7 +385,11 @@ export const ownerOnboardingHost = (deps: OwnerOnboardingDeps): AppOnboardingHos
       if (finished || coreSetAnswered([...claims.claims(), ...claims.claims('promoted')], deps.goal?.line() ?? null)) storage.kv.put(SETUP_DONE_AT_KEY, now());
     },
     ...(deps.summarise && deps.loops ? { summary: summaryHost(deps.summarise, deps.loops) } : {}), ...(deps.followUps ? { followUps: deps.followUps } : {}),
-    ...(deps.keepUpload && deps.appendFacts ? { memoryFile: (uploadId: string, source: ImportSource) =>
-      keepMemoryFile({ kv: storage.kv, owner: deps.doName, now, keep: deps.keepUpload!, appendFacts: deps.appendFacts! }, uploadId, source) } : {}),
+    ...(deps.keepUpload && deps.appendFacts ? {
+      memoryFile: (uploadId: string, source: ImportSource) =>
+        keepMemoryFile({ kv: storage.kv, owner: deps.doName, now, keep: deps.keepUpload!, appendFacts: deps.appendFacts! }, uploadId, source),
+      memoryText: (requestId: string, source: ImportSource, text: string) =>
+        keepMemoryText({ now, keep: deps.keepUpload!, appendFacts: deps.appendFacts! }, requestId, source, text),
+    } : {}),
   };
 };

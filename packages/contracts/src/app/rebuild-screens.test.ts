@@ -53,9 +53,9 @@ describe('sync contract and version handshake', () => {
     expect(handshake.update_recommended).toBe(true);
   });
   it('a current app is told nothing changed; an unknown contract name is kept; a bad header reads every contract at 1', () => {
-    const current = appSyncHandshake('health=21,chat=12,approvals=10,auth=2,autonomy=1,controls=28,onboarding=7,activity=1,cards=1,sync=1,screens=1,phone_context=2,device_calendar=2,future=3', T);
-    // A build on onboarding 5 is behind by the follow-ups and the memory file, and told what they are.
-    expect(appSyncHandshake('onboarding=5', T).contracts.find(c => c.contract === 'onboarding')!.changes).toEqual([{ revision: 6, summary: expect.stringContaining('follow-ups') }, { revision: 7, summary: expect.stringContaining('memory or notes file') }]);
+    const current = appSyncHandshake('health=21,chat=12,approvals=10,auth=2,autonomy=1,controls=28,onboarding=8,activity=1,cards=1,sync=1,screens=1,phone_context=2,device_calendar=2,future=3', T);
+    // A build on onboarding 5 is behind by the follow-ups, the memory file and the pasted memory, and told what they are.
+    expect(appSyncHandshake('onboarding=5', T).contracts.find(c => c.contract === 'onboarding')!.changes).toEqual([{ revision: 6, summary: expect.stringContaining('follow-ups') }, { revision: 7, summary: expect.stringContaining('memory or notes file') }, { revision: 8, summary: expect.stringContaining('Memory pasted in place') }]);
     expect(current.update_recommended).toBe(false);
     expect(current.contracts.find(c => c.contract === 'future')!.state).toBe('unknown_to_server');
     expect(current.contracts.every(c => c.contract === 'future' || c.state === 'current')).toBe(true);
