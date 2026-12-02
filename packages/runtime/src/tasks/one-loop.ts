@@ -248,6 +248,12 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
     return null;
   }
+  // A beat that comes due beside another due run steps aside: that run looks in anyway, and the next beat moves out from it.
+  // A beat Waldo placed itself always runs.
+  if (id.startsWith(BEAT_PREFIX) && job.set_by !== 'model' && deps.jobs.upcoming().some(other => other.id !== id && other.due_at !== null && other.due_at <= deps.now())) {
+    await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+    return null;
+  }
   const outcome = await runJob(deps, job);
   // Every run that settled moves the next heartbeat out by the rhythm; one placed again shortly (fenced, waiting) does not.
   if (outcome !== 'fenced') await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
