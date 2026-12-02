@@ -17,7 +17,6 @@ const sureness = (claim: Claim): string => {
   return `Waldo's reading, ${level}: ${reason}`;
 };
 
-const MAX_GOALS = 12;
 const more = (hidden: number, what: string) => hidden > 0 ? [`- ${hidden} more ${what} not shown here: read_memory by search terms, area or ids reads them.`] : [];
 
 export const claimsLifeView = (store: Pick<ClaimStore, 'claims' | 'nodes'>): LifeView => ({
@@ -37,7 +36,7 @@ export const claimsLifeView = (store: Pick<ClaimStore, 'claims' | 'nodes'>): Lif
     ].join('\n');
   },
   goals: () => {
-    const goals = store.claims().filter(claim => claim.kind === 'goal');
-    return [...goals.slice(0, MAX_GOALS).map(claim => `- ${claim.text}`), ...more(goals.length - MAX_GOALS, 'goals')].join('\n');
+    const goals = store.claims().filter(claim => claim.kind === 'goal'), shown = goals.slice(0, 12);
+    return [...shown.map(claim => `- ${claim.text}`), ...more(goals.length - shown.length, 'goals')].join('\n');
   },
 });
