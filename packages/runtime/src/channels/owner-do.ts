@@ -6,7 +6,6 @@ import { APP_ONBOARDING_PATHS, appOnboardingRequest, ownerOnboardingHost } from 
 import { DEVICE_ZONE_MADE, ZONE_SOURCE_KEY, deviceZoneAnswer, deviceZoneApplies, zoneState, type ZoneSource } from './zone-source';
 import { APP_RATING_SUFFIX, appRatingRequest, replyRatings } from './app-rating';
 import { memoryUsedBook, memoryUsedFor } from './app-memory-used';
-import { outsideSafe } from '../memory/outside-view';
 import { requestBook } from '../onboarding/request-book';
 import { confirmWelcomeNode, correctWelcomeNode, welcomeBuild, welcomeSupportIds } from '../onboarding/welcome';
 import { healthIntakeApplier, startHealthIntake } from '../onboarding/health-intake';
@@ -5624,7 +5623,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // standing life-model summary and the model's own search.
     // MEMORY_FILES (forget does not reach the files yet, owner ruling 1 Dec; account deletion erases them with all storage).
     const files$ = this.env.MEMORY_FILES === '1' ? ownerMemoryFiles(storage.sql, memory, () => waldoNotesBook(storage.sql).read(), () => ownerModels(modelAccess).chat) : undefined;
-    const memoryHooks = { ...(this.env.MEMORY_USED_SHOWN === '1' ? { memoryUsed: (turnId: string, ids: readonly number[]) => { const live = new Map([...memory.claims(), ...memory.claims('promoted')].map(claim => [claim.id, claim])); memoryUsedBook(storage.sql).record(turnId, ids.filter(id => { const claim = live.get(id); return claim !== undefined && outsideSafe(claim) && !claim.bring_up_less_at; }), Date.now()); } } : {}), ...memoryFlushHooks({ kv: identity, episodes, claims: () => memory.claims(), timezone: () => clock.timezone }), ...(this.env.MEMORY_VALIDITY === '1' ? { memoryValidity: true } : {}) , ...(files$ ? { memoryFiles: files$.section, memoryFilesTool: files$.handler } : {}) };
+    const memoryHooks = { ...(this.env.MEMORY_USED_SHOWN === '1' ? { memoryUsed: (turnId: string, ids: readonly number[]) => { const live = new Map([...memory.claims(), ...memory.claims('promoted')].map(claim => [claim.id, claim])); memoryUsedBook(storage.sql).record(turnId, ids.filter(id => { const claim = live.get(id); return claim !== undefined && !claim.bring_up_less_at; }), Date.now()); } } : {}), ...memoryFlushHooks({ kv: identity, episodes, claims: () => memory.claims(), timezone: () => clock.timezone }), ...(this.env.MEMORY_VALIDITY === '1' ? { memoryValidity: true } : {}) , ...(files$ ? { memoryFiles: files$.section, memoryFilesTool: files$.handler } : {}) };
     // A call that would schedule a message Waldo cannot deliver is refused with the reason (see proactive-surface). Only an
     // owner who writes on iMessage alone meets it: every other surface a turn arrives on takes proactive work itself.
     // With WHY_TRAIL=1 the proposing tools take the steps behind their card; off, their definitions are as before.

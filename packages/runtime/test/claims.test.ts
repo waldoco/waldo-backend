@@ -818,7 +818,7 @@ describe('pinned blocks', () => {
     });
   });
 
-  it('leaves health notes and stated readings out of the recent block, counted', async () => {
+  it('keeps health notes and stated readings in the recent block', async () => {
     await withSql((sql, transaction) => {
       const store = claimStore(sql, transaction);
       owned(store, 'Lives in Pune');
@@ -828,9 +828,9 @@ describe('pinned blocks', () => {
       owned(store, 'Walks after lunch', 'routine');
       nightly(store, ops({ pin: [{ id: idOf(store, 'Lives in Pune'), block: 'profile', order: 0 }] }));
       const recent = block(turnMemoryPrompt(store, 'unrelated'), 'owner_recent')!;
-      for (const health of ['Resting heart rate', 'Knee physio', 'Pulse reads']) expect(recent).not.toContain(health);
+      for (const health of ['Resting heart rate', 'Knee physio', 'Pulse reads']) expect(recent).toContain(health);
       expect(recent).toContain('Walks after lunch');
-      expect(recent).toContain('(3 health notes are left out here; recall finds them when a message needs them, and get_health is current.)');
+      expect(recent).not.toContain('health notes are left out');
     });
   });
 

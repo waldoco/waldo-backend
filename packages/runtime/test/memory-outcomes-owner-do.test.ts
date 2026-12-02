@@ -145,9 +145,9 @@ describe('outcome learning on the owner object', { timeout: 30_000 }, () => {
       twoMornings(state, true);
       await nightly();
       expect(model.outcomes).toHaveLength(1);
-      // Read as a job over outside content reads memory: no health note and no body beside it.
+      // The health note is in memory beside the record even though the record is outside content.
       expect(model.outcomes[0]).toContain('outside content');
-      expect(model.outcomes[0]).not.toContain(HEALTH_NOTE);
+      expect(model.outcomes[0]).toContain(HEALTH_NOTE);
       expect(model.outcomes[0]).not.toContain('The owner\'s body');
       expect(claimStore(state.storage.sql).claims().find(claim => claim.text === READ)).toMatchObject({ source: 'inferred', origin: 'untrusted' });
       expect(kept(state)).not.toContain('52 bpm');
