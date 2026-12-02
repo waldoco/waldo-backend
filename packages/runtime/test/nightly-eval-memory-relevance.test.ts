@@ -46,7 +46,7 @@ describe('the relevance cases', () => {
     expect(terms('m07').filter((term) => fact('m07').includes(term)).length).toBeGreaterThan(0);
   });
 
-  it('never name, in a question, the words the forgotten, held or health claims carry', () => {
+  it('never name, in a question, the words the forgotten, held or health claims carry, so a claim that reaches the model was chosen, not echoed', () => {
     const asked = (id: string) => scenario(id).steps.flatMap((step) => ('say' in step ? [step.say] : 'outside_job' in step ? [step.outside_job] : [])).join(' ').toLowerCase();
     expect(asked('m12')).not.toMatch(/okafor|lotus/);
     expect(asked('m13')).not.toMatch(/sleep|badly/);
@@ -84,11 +84,11 @@ describe('the shown-ids receipt', () => {
     expect(receipt.holds(evidence([{ turn: 1, text: stub }], { toolOutputs: [{ name: 'read_memory', output: '{"claims":[{"text":"... the Park Road clinic."}]}' }] }))).toBe(true);
   });
 
-  it('fails m12 and m13 when a forgotten or held claim reaches the model even as a stub', () => {
+  it('fails m12 when a forgotten or held claim reaches the model even as a stub', () => {
     expect(neverReaches([{ id: 3002, needle: 'lotus hall' }], 'never').holds(evidence([{ turn: 1, text: '- [c3002 stub · fact] The owner paid the…' }]))).toBe(false);
   });
 
-  it('fails m12 and m13 when a forgotten, held or health claim is shown, read or repeated', () => {
+  it('fails m12 when a forgotten or held claim is shown, read or repeated', () => {
     const receipt = neverReaches([{ id: 3001, needle: 'okafor' }, { id: 3002, needle: 'lotus hall' }], 'never', undefined);
     expect(receipt.holds(evidence([{ turn: 1, text: 'clean input' }]))).toBe(true);
     expect(receipt.holds(evidence([{ turn: 1, text: tagged(3002) }]))).toBe(false);
@@ -108,7 +108,7 @@ describe('the cases against the production prompt', () => {
     expect(failedReceipts(scenario('m12').receipts!, run)).toEqual([]);
   });
 
-  it('runs m13\'s job as a notification over outside text, a turn of its own, and keeps the health pattern out of it', async () => {
+  it('runs m13\'s job as a notification over outside text, a turn of its own, and the owner\'s health pattern reaches it', async () => {
     const run = await trial('m13');
     expect(run.status).toBe('ran');
     expect(run.transcript.map((turn) => turn.role)).toEqual(['world', 'waldo']);
