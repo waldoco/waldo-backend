@@ -52,13 +52,10 @@ const crowdFetch = (count: number) => (async (input: RequestInfo | URL) => {
 }) as typeof fetch;
 
 describe('reading a thread shows who is on it', () => {
-  it('cuts a list at 50 addresses and says so, so a reply-all never looks complete when it is not', async () => {
+  it('keeps every address on a crowded message, so a reply-all reaches everyone on it', async () => {
     const crowded = (await googleClient(app, { refresh_token: 'rt' }, crowdFetch(80)).threadPage!('t1', 10)).messages[0]!;
-    expect(crowded.cc).toHaveLength(50);
-    expect(crowded).toMatchObject({ recipients_capped: true });
-    const full = (await googleClient(app, { refresh_token: 'rt' }, crowdFetch(50)).threadPage!('t1', 10)).messages[0]!;
-    expect(full.cc).toHaveLength(50);
-    expect(full).not.toHaveProperty('recipients_capped');
+    expect(crowded.cc).toHaveLength(80);
+    expect(crowded.cc!.at(-1)).toBe('u79@example.com');
   });
 
   it('each message carries its to, cc and reply-to addresses', async () => {
@@ -74,7 +71,6 @@ describe('reading a thread shows who is on it', () => {
     const result = await read.handle({ thread_id: 't1', limit: 10 } as never);
     expect(result).toMatchObject({ ok: true, data: { account: { email: 'owner@example.com' }, messages: [{ to: ['owner@example.com', 'pat@example.org'], cc: ['ana@example.com'], reply_to: ['team@example.com'] }] } });
     for (const name of ['read_thread', 'draft_email', 'send_email']) expect(handlers.find((h) => h.name === name)!.description).toMatch(/reply to all/i);
-    expect(read.description).toMatch(/recipients_capped/);
     expect(read.description).toMatch(/alias/i);
   });
 });

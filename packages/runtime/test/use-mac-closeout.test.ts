@@ -61,11 +61,14 @@ it.each([
   expect(text.startsWith(notice)).toBe(true);
   expect(text).toMatch(/Request: [0-9a-f]{64}$/);
 });
-it('rejects external content before any Mac request', async () => {
-  const request = vi.fn();
-  const result = await dispatchTool({ id: 'taint_fixture', name: 'use_mac', args: actions[0] }, { ...context(), toolArgSourceTaint: 'external' }, { handlers: [useMacHandler({ request })] });
-  expect(result.ok).toBe(false);
-  expect(request).not.toHaveBeenCalled();
+it('sends the owner\'s request to the Mac after the turn read outside content, and makes none in a run that flagged a message as suspicious', async () => {
+  const request = vi.fn(async () => ({ accepted: true as const, command_id: 'command_fixture', state: 'sent', duplicate: false }));
+  const read = await dispatchTool({ id: 'taint_fixture', name: 'use_mac', args: actions[0] }, { ...context(), toolCallId: 'taint_call', toolArgSourceTaint: 'external' }, { handlers: [useMacHandler({ request })] });
+  expect(read.ok).toBe(true);
+  expect(request).toHaveBeenCalledTimes(1);
+  const flagged = await dispatchTool({ id: 'flag_fixture', name: 'use_mac', args: actions[0] }, { ...context(), toolCallId: 'flag_call', toolArgSourceTaint: 'external', flaggedMalicious: () => true }, { handlers: [useMacHandler({ request })] });
+  expect(flagged.ok).toBe(false);
+  expect(request).toHaveBeenCalledTimes(1);
 });
 it('ends the owner turn after the first request and skips later calls in the batch', async () => {
   const request = vi.fn(async () => ({ accepted: true as const, command_id: 'command_fixture', state: 'sent', duplicate: false }));

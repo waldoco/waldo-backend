@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { forgetMemoryArgsSchema } from './memory';
 import { importMemoriesArgsSchema, readImportArgsSchema } from './imports';
 import { ALWAYS_ON_TOOLS, TOOL_PERMISSIONS } from '../permissions';
-import { EXTERNAL_ORIGIN_TOOLS, PRIVILEGED_ACTION_TOOLS } from '../handler';
+import { EXTERNAL_ORIGIN_TOOLS, PRIVILEGED_ACTION_TOOLS, VARYING_ORIGIN_TOOLS } from '../handler';
 
 const file = { source: 'chatgpt', file_id: 'f1', revision: 1 };
 const claim = { kind: 'goal', text: 'Running the Pune half marathon in December', evidence_quote: 'training for the Pune half', conversation_id: 'conv-1' };
@@ -42,7 +42,9 @@ describe('import from other agents: tool arguments', () => {
       expect(ALWAYS_ON_TOOLS).not.toContain(tool);
       expect(PRIVILEGED_ACTION_TOOLS).not.toContain(tool);
     }
-    expect(EXTERNAL_ORIGIN_TOOLS).toContain('read_import');
+    // A document the owner gave is their own import; a chat export is outside text: each result stamps its own.
+    expect(EXTERNAL_ORIGIN_TOOLS).not.toContain('read_import');
+    expect(VARYING_ORIGIN_TOOLS).toContain('read_import');
     expect(EXTERNAL_ORIGIN_TOOLS).not.toContain('import_memories');
   });
 });

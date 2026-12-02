@@ -94,6 +94,22 @@ describe('app health routes: authentication, limits, framing', () => {
   });
 });
 
+describe('a client that names health revision 21', () => {
+  const wear = { read_api: 'wear_sensor', source_bundle_id: null, source_package_name: 'com.heywaldo.app', source_version: null, source_revision: null, device_ref: null, recording_method: 'automatic' };
+  it('is served the same revision, and its watch readings (the night\'s RMSSD and an all-day hour) reach the database call', async () => {
+    const night = { sample_id: 'overnight_hrv:wear:rmssd:2026-10-10', revision: 1_760_000_000, signal: 'overnight_hrv', unit: 'milliseconds', method: 'rmssd', value: 41.25, origin: wear,
+      start_at: '2026-10-09T23:10:00Z', end_at: '2026-10-10T06:40:00Z', day: '2026-10-10', utc_offset_minutes: 0 };
+    const hour = { ...sample, sample_id: 'wear:hr:2026-10-10T08', signal: 'heart_rate_window', unit: 'beats_per_minute', value: 72, min: 60, max: 95, n_samples: 12, origin: wear };
+    const watch = { ...batch, request_id: 'health-upload-wear1', source: 'health_connect', samples: [night, hour] };
+    rpcResult = { ...receipt, request_id: watch.request_id, source: 'health_connect', accepted: 2 };
+    rpcs.length = 0;
+    const response = await post('/app/v1/health/ingest', watch, { 'idempotency-key': watch.request_id, 'x-waldo-app-contract': 'health=21' });
+    expect(response.status).toBe(200);
+    expect(rpcs.map(call => call.fn)).toEqual(['health_ingest']);
+    expect(JSON.parse(String(rpcs[0]!.body.p_payload)).samples.map((row: { sample_id: string }) => row.sample_id)).toEqual([night.sample_id, hour.sample_id]);
+  });
+});
+
 describe('app health routes: signed database calls', () => {
   it('lists consents through a signed call whose message binds the operation, the owner and the payload digest', async () => {
     rpcResult = { consents: [consent] };

@@ -15,7 +15,7 @@ export const proposeCalendarChangeArgsSchema = z.strictObject({
   reason: z.string().min(1).max(300).describe('Why, in a few words, for the owner.'),
   calendar_id: z.string().min(1).max(254).optional().describe('From query_calendar list_calendars; omit for the primary calendar.'),
   attendees: z.array(z.email()).min(1).max(50).optional().describe('Create only: guests to invite.'),
-  description: z.string().min(1).max(2_000).optional().describe('Create only: notes on the event.'),
+  description: z.string().min(1).max(2_000).optional().describe('Create only: notes on the event. For a meeting you set up, its agenda goes here, where everyone invited sees it.'),
   location: z.string().min(1).max(300).optional().describe('Create only.'),
   add_meet_link: z.boolean().optional().describe('Create only: add a Google Meet link.'),
   send_updates: z.enum(['all', 'none']).optional().describe('Whether Google emails the guests about this change. Required with attendees.'),

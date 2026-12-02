@@ -611,8 +611,19 @@ describe('Waldo\'s rest blocks on one calendar', () => {
     expect(urls.map(url => url.pathname)).toEqual(['/calendar/v3/calendars/team%40group.calendar.google.com/events']);
   });
 
-  it('fails rather than answer from a listing that does not end', async () => {
+  it('reads a long listing page by page, and every window however many blocks there are', async () => {
+    const blocks = Array.from({ length: 24 }, (_, i) => timed(`rest${i}`, `${String(i).padStart(2, '0')}:00`, `${String(i).padStart(2, '0')}:30`, tag('private')));
+    const { urls, client } = reading(url => url.searchParams.has('privateExtendedProperty')
+      ? url.searchParams.get('pageToken') === 'p2' ? { items: blocks.slice(12) } : { items: blocks.slice(0, 12), nextPageToken: 'p2' }
+      : url.searchParams.get('pageToken') === 'w2' ? { items: [timed('busy', '05:00', '05:20')] } : url.searchParams.get('timeMin') === '2026-10-11T05:00:00.000Z' ? { items: [], nextPageToken: 'w2' } : { items: [] });
+    const found = await client.restBlocks!('primary', from, to);
+    expect(found.blocks).toHaveLength(24);
+    expect(found.others).toEqual([{ start: '2026-10-11T05:00:00Z', end: '2026-10-11T05:20:00Z', all_day: false }]);
+    expect(urls.filter(url => !url.searchParams.has('privateExtendedProperty') && !url.searchParams.has('pageToken'))).toHaveLength(24);
+  });
+
+  it('fails rather than answer from a listing whose next page never moves', async () => {
     const { client } = reading(url => url.searchParams.has('privateExtendedProperty') ? { items: [timed('recharge', '13:00', '14:00', tag('private'))] } : { items: [], nextPageToken: 'more' });
-    await expect(client.restBlocks!('primary', from, to)).rejects.toThrow('Calendar listing did not end');
+    await expect(client.restBlocks!('primary', from, to)).rejects.toThrow('Calendar pagination made no progress');
   });
 });

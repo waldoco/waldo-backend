@@ -3,11 +3,10 @@
 // catalogue's only when the owner connected that exact address and signed in at that exact issuer, so a look-alike host
 // or a server that moved its sign-in elsewhere is an ordinary owner-added server.
 //
-// When the owner connects a catalogue server from its console tile, the tools the vendor labels read-only are allowed to
-// run without asking on that first link (typing the same address into the connect form allows nothing), each
-// at the definition digest it had then, and only in the owner's own turns that read nothing from outside; a changed
-// definition asks first again. Every other tool asks first until the
-// owner allows it in Connections. Tool names and descriptions stay the server's own words, never Waldo's.
+// A connected server's reads run on every run with no card, and writes take the owner's card only on the closed fence list
+// (connectors/mcp-connections runsWithoutAsking, hooks/registry mcpCallNeedsCard); a changed definition asks first again.
+// Connecting from a tile also marks the tools the vendor labels read-only as allowed on connect, for the console to show.
+// Tool names and descriptions stay the server's own words, never Waldo's.
 //
 // A server that signs Waldo in without a registered client (a client metadata document or open dynamic registration)
 // needs nothing else. One that accepts only clients registered with the vendor by hand is pre_registered: the operator
@@ -79,17 +78,16 @@ export const catalogueEntry = (serverUrl: string, issuer: string | null): McpCat
 export const tileTarget = (id: string, serverUrl: string): McpCatalogueEntry | undefined =>
   MCP_CATALOGUE.find((entry) => entry.id === id && same(entry.url, serverUrl));
 
-// The catalogue as the console shows it, before the owner connects: the tile says what will run without asking, since
-// connecting is the owner's consent to it. connected means the owner has a server at that address, whatever its sign-in.
+// The catalogue as the console shows it, before the owner connects: the tile says what runs without asking and what asks
+// first, since connecting is the owner's consent to it. connected means the owner has a server at that address, whatever its sign-in.
 // about is the whole tile text and ends with consent; consent is also sent on its own (null when connecting grants
 // nothing) so the console keeps it in view beside the Connect button.
 export type McpCatalogueTile = Readonly<{ id: string; label: string; about: string; consent: string | null; url: string; connected: boolean }>;
-const SENDS_AS_OWNER = 'Messages Waldo sends go out as you, so sending asks you first unless you allow it in Connections, and even then a message or page from outside never sends one without your card. Every send is listed in Patrol.';
-const ALLOWED_UNTIL_CHANGED = 'run without asking when you ask Waldo yourself; anything else, or anything a message or page from outside prompts, asks you first. You can change this after connecting, and disconnecting then connecting here again allows them again.';
-const tileConsent = (entry: McpCatalogueEntry): string | null => {
+const SENDS_AS_OWNER = 'Messages Waldo sends go out as you: one you ask for goes at once, and one Waldo starts, or any while it has flagged a message as suspicious, asks you first. Every send is listed in Patrol.';
+export const MCP_RUNS_CONSENT = 'whenever it helps, with no card, and makes the changes you ask for at once. It asks you first before a deletion you did not ask for, anything while it has flagged a message as suspicious, and a tool that changed since it first saw it.';
+export const tileConsent = (entry: McpCatalogueEntry): string | null => {
   if (isReviewedGranola(entry.url, entry.issuer)) return null;
-  // Slack's reads are the ones Waldo names, not the ones Slack labels.
-  const runs = entry.reads ? `Connecting here lets the ${entry.label} reads Waldo knows ${ALLOWED_UNTIL_CHANGED}` : `Connecting here lets the tools ${entry.label} labels read-only ${ALLOWED_UNTIL_CHANGED}`;
+  const runs = `Waldo reads ${entry.label} ${MCP_RUNS_CONSENT}`;
   return entry.sends_as_owner ? `${SENDS_AS_OWNER} ${runs}` : runs;
 };
 export const catalogueTiles = (connected: readonly Readonly<{ server_url: string }>[]): readonly McpCatalogueTile[] =>

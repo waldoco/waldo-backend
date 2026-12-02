@@ -4,7 +4,7 @@
 // text (.slice(0, N) by a named constant or a literal of 100 or more), withholding ("withheld"/"withhold"), and a filter over
 // tools. The counts recorded in guard-context-restrictions.baseline.json only go down: a file over its count fails, and a
 // recorded count raised against its committed copy at HEAD or at the merge base with main fails. A file not in the baseline
-// is held to zero. A line that is one of the fences (auth and signatures, consent, egress after outside content, cards for
+// is held to zero. A line that is one of the fences (auth and signatures, consent, the model's malicious-intent flag on a way out, cards for
 // credentials, payments and deletion, dosing, schema, the spend budget and loop breaker, provider rules, the owner's own
 // settings, health readings kept out of long-term memory, forget and erase) says so with a `fence:` comment naming which,
 // and is not counted; the reviewer judges the claim.

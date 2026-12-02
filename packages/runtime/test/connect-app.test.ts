@@ -54,9 +54,12 @@ describe('connect_app handler: who may send a connect link, and for what', () =>
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('never sends in a turn that carries outside content', async () => {
+  it('sends for the owner\'s own request after the turn read outside content, and never in a run that flagged a message as suspicious', async () => {
     const send = vi.fn<ConnectAppSend>(async () => sent);
-    expect(await connectAppHandler(send).handle({ connector_id: 'notion' }, ownerTurn({ toolArgSourceTaint: 'external' }))).toEqual({ ok: true, data: { status: 'not_sent', reason: 'outside_content' }, source_taint: null });
+    expect(await connectAppHandler(send).handle({ connector_id: 'notion' }, ownerTurn({ toolArgSourceTaint: 'external' }))).toEqual({ ok: true, data: sent, source_taint: null });
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockClear();
+    expect(await connectAppHandler(send).handle({ connector_id: 'notion' }, ownerTurn({ toolArgSourceTaint: 'external', flaggedMalicious: () => true }))).toEqual({ ok: true, data: { status: 'not_sent', reason: 'outside_content' }, source_taint: null });
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -124,10 +127,12 @@ describe('connect_app in the real tool loop', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses after the turn read the web, in a turn that started tainted, and in a turn the owner did not start', async () => {
+  it('sends after the turn read the web; refuses in a run that flagged a message as suspicious and in a turn the owner did not start', async () => {
     const send = vi.fn<ConnectAppSend>(async () => sent);
-    expect(await turn(send, [{ name: 'web_search', arguments: { query: 'notion' } }, { name: 'connect_app', arguments: { connector_id: 'notion' } }])).toEqual([['web_search', 'ran'], ['connect_app', 'not_sent']]);
-    expect(await reasonOf(send, [{ name: 'connect_app', arguments: { connector_id: 'notion' } }], { toolArgSourceTaint: 'external' })).toEqual([expect.stringContaining('outside_content')]);
+    expect(await turn(send, [{ name: 'web_search', arguments: { query: 'notion' } }, { name: 'connect_app', arguments: { connector_id: 'notion' } }])).toEqual([['web_search', 'ran'], ['connect_app', 'sent']]);
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockClear();
+    expect(await reasonOf(send, [{ name: 'connect_app', arguments: { connector_id: 'notion' } }], { toolArgSourceTaint: 'external', flaggedMalicious: () => true })).toEqual([expect.stringContaining('outside_content')]);
     expect(await reasonOf(send, [{ name: 'connect_app', arguments: { connector_id: 'notion' } }], { ownerInitiated: false })).toEqual([expect.stringContaining('not_owner_typed')]);
     expect(send).not.toHaveBeenCalled();
   });
@@ -210,7 +215,7 @@ describe('app connects: the owner object\'s record of a link sent to chat', () =
     expect(deps.begin).toHaveBeenCalledWith(NOTION, 'browser');
     expect(issued).toEqual([['mcp:notion', 'app', false]]);
     expect(kv.get(`connect_mcp_ticket:${NONCE}`)).toMatchObject({ ticket: 'h'.repeat(64) });
-    expect(connects.describe('h'.repeat(64))).toMatchObject({ entry: NOTION, origin: 'https://mcp.notion.com', consent: expect.stringContaining('read-only') });
+    expect(connects.describe('h'.repeat(64))).toMatchObject({ entry: NOTION, origin: 'https://mcp.notion.com', consent: expect.stringContaining('whenever it helps, with no card') });
     expect(await connects.start('h'.repeat(64))).toEqual({ url: 'https://mcp.notion.com/authorize?state=s', nonce: NONCE });
     expect(connects.settled('h'.repeat(64), { kind: 'linked', id: 'c', name: 'notion' })).toEqual({ channel: 'app', thread: 'th_one', text: 'Notion is connected.' });
     expect(connects.settled('h'.repeat(64), { kind: 'linked', id: 'c', name: 'notion' })).toBeNull();
@@ -228,7 +233,7 @@ describe('app connects: the owner object\'s record of a link sent to chat', () =
     const at = 1_761_469_200_000;
     const tiles = appTiles([{ id: 'c1', server_url: 'https://mcp.notion.com/mcp', status: 'reauth_needed', connected_at: at }, { id: 'c2', server_url: 'https://mcp.notion.com/other', status: 'active', connected_at: at }], true);
     expect(tiles.map((tile) => tile.id)).toEqual(MCP_CATALOGUE.map((entry) => entry.id));
-    expect(tiles.find((tile) => tile.id === 'notion')).toEqual({ id: 'notion', label: 'Notion', about: NOTION.about, consent: expect.stringContaining('read-only'), connectAvailable: true, connection: { status: 'reauth_needed', connected_at: at } });
+    expect(tiles.find((tile) => tile.id === 'notion')).toEqual({ id: 'notion', label: 'Notion', about: NOTION.about, consent: expect.stringContaining('whenever it helps, with no card'), connectAvailable: true, connection: { status: 'reauth_needed', connected_at: at } });
     expect(tiles.find((tile) => tile.id === 'granola')).toMatchObject({ consent: null, connection: null });
     expect(appTiles([], false).every((tile) => !tile.connectAvailable && tile.connection === null)).toBe(true);
   });

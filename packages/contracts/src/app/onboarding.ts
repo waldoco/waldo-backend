@@ -383,6 +383,28 @@ export const appOnboardingMemorySourceV1Schema = z.enum(['chatgpt', 'claude', 'n
 export const appOnboardingMemoryFileRequestV1Schema = z.strictObject({ request_id: requestId, upload_id: appOnboardingUploadIdV1Schema, source: appOnboardingMemorySourceV1Schema.optional() });
 export const appOnboardingMemoryFileResultV1Schema = z.strictObject({ request_id: requestId, file_id: z.string().min(1).max(100), revision: z.int().positive(), replayed: z.boolean() });
 
+// Memory pasted in place (onboarding revision 8, `onboarding=8`): the text another assistant wrote about the owner, or notes
+// they typed, sent as text rather than staged as a file. It goes the memory-file way: kept whole in the owner's workspace as
+// their own upload, then a run is woken to read it. The answer says only that it was received, with an id that names the kept
+// copy; what Waldo kept from it shows up later in What Waldo knows and the memory files. The paste is the owner's own import:
+// it restricts nothing in the run that reads it, and what Waldo reads from it is Waldo's read, which the owner confirms or
+// corrects. GET says whether this Waldo takes a paste; a Worker without the route answers 404, which a client reads as
+// unavailable. Errors as for memory files: too_large (larger than a workspace file), workspace_full, agreements_required.
+export const APP_MEMORY_IMPORT_REVISION_V1 = 8;
+export const APP_MEMORY_IMPORT_PATH_V1 = '/app/v1/memory/import';
+// A workspace file holds 10 MiB; the text is refused past it, never cut. The request bound leaves room for JSON escapes.
+export const APP_MEMORY_IMPORT_TEXT_MAX_V1 = 10 * 1024 * 1024;
+export const APP_MEMORY_IMPORT_MAX_REQUEST_BYTES_V1 = 24 * 1024 * 1024;
+export const appMemoryImportStatusV1Schema = z.strictObject({ version: z.literal(1), available: z.boolean() });
+export const appMemoryImportRequestV1Schema = z.strictObject({
+  request_id: requestId, source: appOnboardingMemorySourceV1Schema.optional(), text: z.string().trim().min(1).max(APP_MEMORY_IMPORT_TEXT_MAX_V1),
+});
+// import_id: <file_id>:<revision> of the kept copy, stable for a replay of the same request.
+export const appMemoryImportResultV1Schema = z.strictObject({ request_id: requestId, status: z.literal('received'), import_id: z.string().min(3).max(120), replayed: z.boolean() });
+export type AppMemoryImportStatusV1 = z.infer<typeof appMemoryImportStatusV1Schema>;
+export type AppMemoryImportRequestV1 = z.infer<typeof appMemoryImportRequestV1Schema>;
+export type AppMemoryImportResultV1 = z.infer<typeof appMemoryImportResultV1Schema>;
+
 // channel.linked marks the channel step done once the owner directory shows that provider linked, as health.connected does for health.
 // A client acts on `error` only. stale_version: the grant named a copy that is no longer current. agreements_required: a step
 // that needs the accepted agreements came first (the summary routes too). not_started: the run must be started first, or (the way-out) the core set is not answered yet. not_connected: health.connected
@@ -405,6 +427,8 @@ export const appOnboardingRoutesV1 = [
   { method: 'POST', path: '/app/v1/onboarding/summary/questions', request: appOnboardingQuestionActionV1Schema, response: appOnboardingQuestionResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'GET', path: '/app/v1/onboarding/follow-ups', response: appOnboardingFollowUpsV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/onboarding/memory-files', request: appOnboardingMemoryFileRequestV1Schema, response: appOnboardingMemoryFileResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
+  { method: 'GET', path: '/app/v1/memory/import', response: appMemoryImportStatusV1Schema, authenticated: true, success_status: 200 },
+  { method: 'POST', path: '/app/v1/memory/import', request: appMemoryImportRequestV1Schema, response: appMemoryImportResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_MEMORY_IMPORT_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/follow-ups/way-out', request: appOnboardingWayOutRequestV1Schema, response: appOnboardingWayOutResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/onboarding/channel-link', request: appChannelLinkRequestV1Schema, response: appChannelLinkCodeV1Schema, authenticated: true, success_status: 200, max_request_bytes: APP_ONBOARDING_MAX_REQUEST_BYTES_V1 },
   { method: 'GET', path: '/app/v1/consents', response: appConsentListV1Schema, authenticated: true, success_status: 200 },

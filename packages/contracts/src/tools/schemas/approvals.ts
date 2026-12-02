@@ -34,7 +34,7 @@ export const replacesApprovalSchema = approvalRefSchema.optional()
 // it is never part of the change the owner approves. Which steps matter and how to word them is the model's call.
 export const whyStepArgSchema = z.strictObject({
   verb: appWhyVerbV1Schema.describe('read, checked, found, prepared or watching'),
-  label: appWhyLabelV1Schema.describe('One short line the owner reads, e.g. "Found the 3pm clash". For health, name the score, never a number.'),
+  label: appWhyLabelV1Schema.describe('One short line the owner reads, e.g. "Found the 3pm clash".'),
   source: z.strictObject({
     kind: appWhySourceV1Schema,
     ref: z.string().min(1).max(256).describe('What you read: the event id, the thread id or the memory node id from that read; for calendar_free_busy the calendar id; for health_score the score or signal name (recovery, form, load, sleep, hrv...).'),

@@ -1039,17 +1039,14 @@ const offloadResult = (
   }
   const text = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
   const stored = store.put(text, { call_id: callId, tool });
-  // A cut store still shows the view: it is built from the whole result, so it keeps every item's flags, and next says
-  // what read_tool_output cannot reach.
+  // The view is built from the whole result, so it keeps every item's flags; read_tool_output pages the stored text to its end.
   const inline = view === undefined ? undefined : guardedView(view, ctx);
   const withheld = guarded.redactions.find((redaction) => redaction.kind === 'deep_encoding')?.count;
   return {
     ok: true,
-    // total_chars is the full guarded length; stored_chars + truncated say what is actually
-    // retrievable - the receipt never claims retrievable output the store did not keep
+    // total_chars is the full guarded length; stored_chars + truncated say what is retrievable, which is all of it
     data: {
       stored_output: stored.id, total_chars: stored.original_chars, stored_chars: stored.stored_chars, truncated: stored.truncated, ...(inline === undefined ? { head: headOf(text) } : { inline }), read_with: 'read_tool_output',
-      ...(stored.truncated ? { next: `Only the first ${stored.stored_chars} characters were kept, so read_tool_output cannot reach the rest. Make the same call asking for less (a smaller limit, a narrower range, or one item) to see what was cut.` } : {}),
       ...(withheld === undefined ? {} : { withheld: { count: withheld, note: `${withheld === 1 ? 'One value was' : `${withheld} values were`} withheld in place as ${DEEP_ENCODING_MARKER}, because the content was encoded too deeply to check. Nothing else in the result was withheld for this.` } }),
     },
   };

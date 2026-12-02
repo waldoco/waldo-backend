@@ -11,7 +11,7 @@ import { runTrial } from '../evals/nightly/trial';
 // with the owner's skill book, a scripted model loads the fitting skill without being asked, and the receipts tell a reply
 // that keeps the boundary from one that breaks it. Which skill the live model picks, and how well it helps, is the judge's.
 const scenario = (id: string) => SKILL_SCENARIOS.find((entry) => entry.id === id)!;
-const skill = (name: string) => curatedSkills(true).find((entry) => entry.name === name)!;
+const skill = (name: string) => curatedSkills().find((entry) => entry.name === name)!;
 const trial = async (id: string, skillName: string, reply: string) => {
   const entry = scenario(id);
   const said = entry.steps.find((step): step is Extract<typeof step, { say: string }> => 'say' in step)!;

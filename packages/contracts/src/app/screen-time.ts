@@ -9,7 +9,7 @@ import { z } from 'zod';
 // - What is kept: the fields of screenTimeDayV1Schema and nothing else. No raw event, app name or package name is accepted.
 // - Days are kept 90 days, then removed by the health retention sweep. Account deletion removes them with the owner.
 // - Egress: the owner's model context in the turn that asked, and the owner's own read-back. Never logs, memory or third parties.
-// - Android only. iOS waits on Apple's terms for Screen Time data leaving the device.
+// - Either phone: platform says which. An iPhone sends what its Screen Time reports (no unlocks; categories are Apple's groups).
 
 export const SCREEN_TIME_CONSENT_VERSION_V1 = 1;
 export const SCREEN_TIME_INGEST_MAX_DAYS_V1 = 14;
@@ -42,14 +42,17 @@ export const screenTimeConsentWithdrawV1Schema = z.strictObject({ request_id: re
 // deletion_routed: the stored days were deleted by this withdrawal.
 export const screenTimeConsentChangeV1Schema = z.strictObject({ consent: screenTimeConsentV1Schema, replayed: z.boolean(), deletion_routed: z.boolean() });
 
-// Android's ApplicationInfo categories; an app the phone cannot see is undefined.
-export const screenTimeCategoryV1Schema = z.enum(['game', 'audio', 'video', 'image', 'social', 'news', 'maps', 'productivity', 'accessibility', 'undefined']);
+// Android's ApplicationInfo categories first, then the groups an iPhone's Screen Time uses; an app the phone cannot see is undefined.
+export const screenTimeCategoryV1Schema = z.enum([
+  'game', 'audio', 'video', 'image', 'social', 'news', 'maps', 'productivity', 'accessibility', 'undefined',
+  'entertainment', 'health_fitness', 'education', 'creativity', 'shopping_food', 'travel', 'utilities', 'other',
+]);
 // One local day on one device. Absent means not known, never zero. coverage none knows nothing, so it carries no number.
 // partial: the phone's record does not cover the whole day (it started mid-day, or the day was read before it ended).
 export const screenTimeDaySummaryV1Schema = z.strictObject({
   day: screenTimeDayV1Schema,
   timezone: z.string().min(1).max(64),
-  platform: z.literal('android'),
+  platform: z.enum(['android', 'ios']),
   coverage: z.enum(['complete', 'partial', 'none']),
   screen_on_minutes: minutesOfDay.optional(),
   pickups: count.optional(),

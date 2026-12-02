@@ -10,6 +10,7 @@ export type MemoryFileDeps = Readonly<{
   keep: UploadKeeper;
   appendFacts(facts: readonly InboxFactInput[]): Promise<number>;
 }>;
+export type MemoryTextDeps = Pick<MemoryFileDeps, 'now' | 'keep' | 'appendFacts'>;
 export type MemoryFileKept =
   | Readonly<{ status: 'kept'; file_id: string; revision: number }>
   | Readonly<{ status: 'not_found' | 'unsupported_type' | 'too_large' | 'workspace_full' | 'unavailable' }>;
@@ -30,5 +31,14 @@ export const keepMemoryFile = async (deps: MemoryFileDeps, uploadId: string, sou
   if (kept.status !== 'saved') return { status: kept.status === 'not_saved' ? 'unavailable' : kept.status };
   await deps.appendFacts([memoryImportFact({ source, fileId: kept.file_id, revision: kept.revision, path: kept.path, at: deps.now() })]);
   dropAppUpload(deps.kv, uploadId);
+  return { status: 'kept', file_id: kept.file_id, revision: kept.revision };
+};
+
+// Memory pasted in place, kept the memory-file way: the text whole as a .md file in the owner's workspace, as their own upload,
+// then one memory_import fact that wakes a run to read it. The request id keys the kept copy, so a retry is the same file.
+export const keepMemoryText = async (deps: MemoryTextDeps, requestId: string, source: ImportSource, text: string): Promise<MemoryFileKept> => {
+  const kept = await deps.keep({ bytes: new TextEncoder().encode(text), filename: `${source}-memory.md`, mime: 'text/markdown', key: `memory-import:${requestId}` });
+  if (kept.status !== 'saved') return { status: kept.status === 'not_saved' ? 'unavailable' : kept.status };
+  await deps.appendFacts([memoryImportFact({ source, fileId: kept.file_id, revision: kept.revision, path: kept.path, at: deps.now() })]);
   return { status: 'kept', file_id: kept.file_id, revision: kept.revision };
 };

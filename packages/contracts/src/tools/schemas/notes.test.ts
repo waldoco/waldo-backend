@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MEMORY_FILE_CONTENT_MAX_CHARS } from './memory-files';
 import { readNotesArgsSchema, rewriteNotesArgsSchema, WALDO_NOTES_MAX_CHARS, waldoNotesSchema } from './notes';
 
 describe('Waldo\'s own notes tool contract', () => {
@@ -10,6 +11,15 @@ describe('Waldo\'s own notes tool contract', () => {
   it('rewrite_notes takes the whole page and the revision it read; empty clears', () => {
     expect(rewriteNotesArgsSchema.parse({ text: '  Watching: the deck.  ', revision: 0 })).toEqual({ text: 'Watching: the deck.', revision: 0 });
     expect(rewriteNotesArgsSchema.safeParse({ text: '', revision: 3 }).success).toBe(true);
+  });
+
+  it('rewrite_notes takes a page as long as a memory file, not a two-thousand-character stub', () => {
+    expect(WALDO_NOTES_MAX_CHARS).toBe(MEMORY_FILE_CONTENT_MAX_CHARS);
+    expect(rewriteNotesArgsSchema.safeParse({ text: 'a'.repeat(2_001), revision: 0 }).success).toBe(true);
+  });
+
+  it('rewrite_notes does not tell the model to leave numbers about the body out', () => {
+    expect(JSON.stringify(rewriteNotesArgsSchema.shape.text.description)).not.toMatch(/never a reading|number about the body/i);
   });
 
   it('rewrite_notes refuses a page over the cap, a missing or negative revision, and extra fields', () => {
