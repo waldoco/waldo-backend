@@ -117,7 +117,7 @@ it('keeps a health pattern out unless the owner shares health with memory, and n
   });
 });
 
-it('never keeps a raw health value in memory, the mark, the read ids or a log line', async () => {
+it('keeps a health reading in memory as Waldo\'s read, numbers included, and never in the mark, the read ids or a log line', async () => {
   await owner('outcomes-no-values', async state => {
     const sql = state.storage.sql;
     sql.exec('CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT NOT NULL, undo_json TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, raised_outside INTEGER)');
@@ -126,9 +126,10 @@ it('never keeps a raw health value in memory, the mark, the read ids or a log li
     const { deps, asked, logs } = pass(state, JSON.stringify({ add: [READING, PATTERN] }));
     expect(await consolidateOutcomes(deps, 'trace-1')).toBe('consolidated');
     expect(asked[0]!.text).toContain('71 bpm');
-    const kept = JSON.stringify([claimStore(sql).allClaims(), [...state.storage.kv.list()], logs, reads(state)]);
-    expect(kept).not.toMatch(/71/);
-    expect(claimStore(sql).holds().map(hold => hold.reason)).toContain('numeric-health');
+    expect(claimStore(sql).allClaims().find(claim => claim.kind === 'health')).toMatchObject({ text: READING.text, source: 'inferred', origin: 'agent' });
+    const elsewhere = JSON.stringify([[...state.storage.kv.list()], logs, reads(state)]);
+    expect(elsewhere).not.toMatch(/71/);
+    expect(claimStore(sql).holds()).toEqual([]);
   });
 });
 

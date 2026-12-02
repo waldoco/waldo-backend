@@ -1,7 +1,7 @@
 import type { WaldoNotes } from '@waldo/contracts';
 import { MEMORY_FILES_LEAD } from '../prompt/messaging-behavior';
 import { quoted } from '../prompt/turn-prompt';
-import { fence, pinnedIn, profileClaims, statedReading, type Claim, type ClaimStore } from './claims';
+import { fence, pinnedIn, profileClaims, type Claim, type ClaimStore } from './claims';
 import { linesOf, MEMORY_FILE_NAMES, tokensOf, type MemoryFile, type MemoryFileBudgets, type MemoryFiles, type MemoryLine } from './memory-files';
 
 // What every run sees of Waldo's memory files: each file whole, in one fixed order, so the block stays the same from run to
@@ -34,13 +34,13 @@ export const memoryFilesSection = (files: MemoryFiles, budgets: MemoryFileBudget
   [MEMORY_FILES_LEAD, ...MEMORY_FILE_NAMES.map(name => memoryFileText(files.read(name), budgets[name])), topicIndex(files)].join('\n');
 
 // The seed, once per file, while it has no revision: profile.md from what the pinned blocks show today (pins in order, then
-// the newest unpinned notes; never a health note or a stated reading, which stay in claims), and notes.md from Waldo's notes
+// the newest unpinned notes; never a health note, which belongs in health.md), and notes.md from Waldo's notes
 // page. A note the owner stated or confirmed seeds as an owner line, so Waldo never rewrites the owner's words from inference;
 // one learned from outside content seeds as outside. health.md and constellation.md start empty: the runs fill them.
 const ownersNote = (claim: Claim): boolean =>
   claim.origin === 'owner' || claim.source === 'stated' || claim.source === 'confirmed' || claim.verification_status === 'owner-grounded';
 const profileSeed = (store: ClaimStore): MemoryLine[] => {
-  const eligible = profileClaims(store).filter(claim => claim.kind !== 'health' && !statedReading(claim));
+  const eligible = profileClaims(store).filter(claim => claim.kind !== 'health');
   const pinned = [...pinnedIn(eligible, 'profile'), ...pinnedIn(eligible, 'facts')];
   const rest = eligible.filter(claim => !pinned.includes(claim)).sort((a, b) => b.id - a.id);
   const seen = new Set<string>();
