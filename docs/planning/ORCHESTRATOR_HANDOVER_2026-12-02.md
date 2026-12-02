@@ -126,3 +126,14 @@ This section supersedes the lane table above wherever they differ.
 **Updated explainers:**
 - [harness anatomy](https://claude.ai/artifact/Y1Xi8jDDvMCvpJZrAWs2tk), version 3
 - [before and after](https://claude.ai/artifact/3BWsCuChVhmbw25YVwFiH7), version 2
+
+## Open restrictions for the next account (2 December)
+
+The [harness reading guide](HARNESS_READING_GUIDE_2026-12-02.md) (#2392) audits where code still decides for the model. The owner chose to leave these for the next account rather than route them now. None has an owner yet.
+
+1. **Earlier outside results dropped.** `packages/runtime/src/channels/owner-turn.ts` (`EXTERNAL_DATA_MAX_BYTES = 32_768`, `admitsExternal`) drops a carried tool result from outside content when it is over 32 KB or the sanitiser would change it, so the next turn loses what the model already read. Fix: carry it, paged or offloaded, never dropped. Needs a scenario test through the real loop.
+2. **Tool output cut with no offload.** `conversation/tool-loop.ts` `capToolOutput` cuts at 16,000 characters when no offload store is present, and the tail cannot be fetched. Check which runs lack the store; page or offload instead.
+3. **Worker checkpoint cuts.** `tasks/worker-loop.ts` `NOTE_MAX` (4,000) and `TOOL_OUTPUT_MAX` (32,768) cut what a resumed worker sees. Check whether a resume loses content it needs.
+4. **Quest count cap.** `onboarding/goal.ts` caps how many quests exist. Check it against the closed fence list; remove it if it is not a backstop.
+
+The backstops (120 s turn, 14 min alarm, 200 task rounds, 48 self-set timers a day) are on the fence list and stay.
