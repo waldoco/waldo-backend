@@ -1,6 +1,6 @@
 import { WORKERS_AI_BGE_M3_EMBEDDING_MODEL, type TurnModelUsage } from '@waldo/contracts';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
-import { carriesSecretOrCanary, HEALTH_SPAN_MARKER, redactNumericHealth } from '../scribe/sanitiser';
+import { carriesSecretOrCanary } from '../scribe/sanitiser';
 import { NODE_STATEMENT } from './node-sources';
 
 // Semantic recall: a meaning-based leg beside the claims FTS index, so "my dentist" can reach "Dr Rao, who does my teeth".
@@ -35,10 +35,10 @@ const BYTES_PER_TOKEN_EST = 4;
 export const estimatedTokens = (texts: readonly string[]): number =>
   texts.reduce((sum, text) => sum + Math.ceil(new TextEncoder().encode(text).byteLength / BYTES_PER_TOKEN_EST), 0);
 
-// What may leave for the embedder: health readings withheld, as in traces; null for text that carries a secret (token,
-// key, bearer credential), which never leaves.
+// What may leave for the embedder: everything the claim says, health readings included, so "my resting heart rate" finds the
+// claim that holds it; null for text that carries a secret (token, key, bearer credential), which never leaves.
 export const embeddingText = (text: string): string | null =>
-  carriesSecretOrCanary(text) ? null : redactNumericHealth(text, HEALTH_SPAN_MARKER);
+  carriesSecretOrCanary(text) ? null : text;
 
 const claimInput = (text: string, aliases: string | null): string => (aliases ? `${text}\n${aliases}` : text);
 

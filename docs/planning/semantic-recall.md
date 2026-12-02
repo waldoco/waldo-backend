@@ -36,8 +36,9 @@ reach "Dr Rao does the teeth cleaning". The owner wants recall by meaning now, o
 
 ## Privacy
 
-- **Health values:** every text sent to the embedder, claims and queries alike, goes through
-  `redactNumericHealth(…, HEALTH_SPAN_MARKER)`. A test proves a claim and a query carrying "58 bpm" leave without the number.
+- **Health values:** claims and queries go to the embedder whole, health readings included, so a search for "my resting heart rate"
+  finds the claim that holds it (owner direction, 2 December 2026; the embedder is inside the same provider boundary as the model).
+  Only text that carries a secret is withheld. A test proves a claim and a query carrying "58 bpm" are embedded with the number.
 - **Secrets:** text carrying a secret, by the scribe's secret patterns (`carriesSecretOrCanary` with no canary list), is
   never sent. The claim gets a NULL-vector row, so it stays lexical-only and is not retried until its text changes. Turn
   canaries are not checked: they live in the turn's prompt, and a claim or query carrying one is not expected [inference].
@@ -46,7 +47,7 @@ reach "Dr Rao does the teeth cleaning". The owner wants recall by meaning now, o
 - **Traces:** the sweep and each call log counts, a leg name and a code only (`memory_embed`, `memory_embedding`), never
   text. The trace gate keeps those details with text capture off only when they match that count pattern.
 - **Egress and retention:** Workers AI is Cloudflare, already the platform processor. It receives the claim text
-  (redacted as above) and the owner's message as the query.
+  (sent whole) and the owner's message as the query.
   - Cloudflare's docs say Workers AI does not use customer inputs to train models [inference: confirm against the current
     terms before turning the flag on].
   - The privacy notice draft is not in this repo. Before the flag goes on, it should name embeddings under Cloudflare's
@@ -143,7 +144,7 @@ reach "Dr Rao does the teeth cleaning". The owner wants recall by meaning now, o
 
 - `test/semantic-recall.test.ts`:
   - write: once, idempotent, no text column;
-  - health redaction of claim and query;
+  - a health reading embedded in claim and query;
   - secrets withheld;
   - failure and retry;
   - malformed response;
