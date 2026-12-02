@@ -3,15 +3,15 @@ import { redactNumericHealth } from '../scribe/sanitiser';
 import { toolsWhere } from '../tools/records';
 
 // With text capture on, conversation text reaches the trace sinks (the DO trace table, Worker logs, Langfuse) for
-// diagnostics, and health values never do: what carries them is withheld whole, and the numeric health floor redacts
+// diagnostics, and health values never do: what carries them is withheld whole, and the numeric health floor redacts (fence: logs)
 // readings anywhere else.
-export const HEALTH_WITHHELD = '[health withheld from diagnostics]';
+export const HEALTH_WITHHELD = '[health withheld from diagnostics]'; // fence: logs
 
 // get_health sits in the core brain; the rest of the owner's health reads and logs sit in the health brain. The phone brain's tools
 // (get_screen_time, get_device_context, get_weather) have their output (screen time, the phones' zones and cities, the weather
-// there) withheld from diagnostics the same way. The medicines brain's tools carry the owner's medicine names, times and dose
-// statuses, and quests carry the owner's own targets and progress, so both brains are withheld too. show_chart's points are
-// numbers no prose floor can read as health, so its call is withheld whole too.
+// there) withheld from diagnostics the same way. The medicines brain's tools carry the owner's medicine names, times and dose (fence: logs)
+// statuses, and quests carry the owner's own targets and progress, so both brains are withheld too. show_chart's points are (fence: logs)
+// numbers no prose floor can read as health, so its call is withheld whole too. (fence: logs)
 const HEALTH_TOOLS: ReadonlySet<string> = new Set<string>(['get_health', 'show_chart', 'show_health_chart', ...toolsWhere((record) => record.brain === 'health' || record.brain === 'phone' || record.brain === 'quests' || record.brain === 'medicines')]);
 // Owner turns, child agents and task workers (brain-side task_tool_<name>) each log a tool call under its name.
 const TOOL_HOP = /^(?:subagent_|task_)?tool_(.+)$/;
@@ -59,7 +59,7 @@ const readsStoredHealth = (call: unknown, stored: ReturnType<typeof storedIdsByS
 };
 
 // A model call's input and output are serialized messages, tool calls and tool turns: a health tool's arguments, its
-// turn's output and a read of its stored output are withheld whole, and every other string is scrubbed as prose.
+// turn's output and a read of its stored output are withheld whole, and every other string is scrubbed as prose. (fence: logs)
 const scrubValue = (value: unknown, stored: ReturnType<typeof storedIdsBySource>): unknown => {
   if (typeof value === 'string') return scrubProse(value);
   if (Array.isArray(value)) return value.map((item) => scrubValue(item, stored));
@@ -68,7 +68,7 @@ const scrubValue = (value: unknown, stored: ReturnType<typeof storedIdsBySource>
     ...(healthTool(value) ? ['arguments'] : []),
     ...(healthTool(value['call']) || readsStoredHealth(value['call'], stored) ? ['output'] : []),
   ]);
-  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, withheld.has(key) ? HEALTH_WITHHELD : scrubValue(field, stored)]));
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, withheld.has(key) ? HEALTH_WITHHELD : scrubValue(field, stored)])); // fence: logs
 };
 
 const scrubText = (text: string): string => {

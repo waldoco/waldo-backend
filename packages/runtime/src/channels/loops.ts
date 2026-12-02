@@ -181,7 +181,7 @@ export const loopsSection = (book: LoopBook, timezone: string, now: number): str
 };
 
 // What Waldo is on, for the interactive reply (so it can answer "what are you on" and avoid retaking the same thing). Open loops
-// only. The owner path withholds this whole section while a forget topic is incomplete and matches it.
+// only. The owner path withholds this whole section while a forget topic is incomplete and matches it. (fence: forget)
 // mail (OWNER_CLOSES_MAIL_ITEMS): mail follow-ups are listed too, so the owner's word that one is done or no longer matters can
 // close it. Their titles were written from someone else's mail, so each is quoted as data and never read as the owner's. Without
 // it, only owner or agent-made loops are listed.
