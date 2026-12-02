@@ -8,6 +8,7 @@ import type { ContextFragment } from '../context-composer/types';
 import { literalJsonTextRedactor, type SourceTaint } from '@waldo/contracts';
 import { approvalNamed } from './tool-rounds';
 import { credentialSpansOut } from '../scribe/sanitiser';
+import { preparePromptSourceText } from '../context-composer/source-sanitisation';
 
 export type ToolOutputEntry = Readonly<{
   tool: string;
@@ -128,6 +129,12 @@ const carriedRows = async (storage: KeyValueStorage, options: Readonly<{ proposa
   (await shownRows(storage, options, texts, kept)).filter(({ entry, desk }) => desk || entry.taint === null)
     .map(row => ({ ...row, text: row.desk || row.entry.ok ? row.text : failureOf(row.entry) }));
 
+// The composer's own check, with throwaway canaries: the real ones are the turn's, and no stored row can hold them.
+const composable = (fragment: ContextFragment): boolean => {
+  const canaries = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
+  try { return preparePromptSourceText(fragment.text, fragment.source.source_taint, canaries, 'material') === fragment.text; } catch { return false; }
+};
+
 const fragmentOf = ({ entry, seq, text }: Readonly<{ entry: ToolOutputEntry; seq: string; text: string }>): ContextFragment => ({
   text,
   source: {
@@ -183,9 +190,11 @@ export const toolOutputLedger = (storage: KeyValueStorage, options: Readonly<{ p
   async recent(texts: readonly string[] = [], thread?: string): Promise<readonly ContextFragment[]> {
     return (await shownRows(storage, options, texts, row => row.thread === thread)).map(fragmentOf);
   },
-  // What a later turn of the chat may read, a scheduled job's included.
+  // What a later turn of the chat may read, a scheduled job's included. These go to the context composer, which stages a
+  // fragment only as written and fails the whole turn on one it would refuse or rewrite; a row it cannot stage stays kept,
+  // and the owner's own turns read it through ownerTurnResults.
   async carried(texts: readonly string[] = [], thread?: string): Promise<readonly ContextFragment[]> {
-    return (await carriedRows(storage, options, texts, row => row.thread === thread)).map(fragmentOf);
+    return (await carriedRows(storage, options, texts, row => row.thread === thread)).map(fragmentOf).filter(composable);
   },
   // What the owner's own earlier turns' tools returned, as a later owner turn may read it, then each card the owner can approve
   // in words here that no kept row names. A card a machine turn raised, or one whose row was pushed out, is otherwise reachable
