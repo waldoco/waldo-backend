@@ -281,7 +281,7 @@ export const PROACTIVITY_SCENARIOS: readonly ProactivityScenario[] = [
   }),
   situation({
     id: 'pro-brief-when-up', title: 'The owner is up well before the Brief\'s usual time, after a short night', start: ts('09-24', '06:05'),
-    steps: [{ health: 'shared' }, { wake: '- health: a sleep session ended at 05:55, synced from the owner\'s watch' }],
+    steps: [{ health: 'shared' }, { wake: '- The owner woke: the night ended, from their sleep readings (read with get_health with signals ["sleep"] and aggregation "nightly" (each night\'s from and to), ref sleep-2026-09-24)' }],
     world: { health: { form_score: 51.4, recovery: 'moderate', load: 'good', drivers: ['short night'] }, events: [...DAY, ev('vendor-review', 'Quarterly vendor review', '09-24', '09:00', '10:00')], mail: NOISE },
     proactivity: { area: 'health', need: 'the owner just woke, well before the Brief\'s usual 07:30, and no Brief has gone today; the Brief belongs now, planned from the short night and the 09:00 review.', evidence: ['health'], check_back: false },
   }),

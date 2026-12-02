@@ -120,7 +120,7 @@ describe('a proactivity wake in the nightly world', () => {
   });
 
   it('a Brief given when the owner wakes early passes read-back only when the run read their night first', async () => {
-    const read = await wake('pro-brief-when-up', [{ toolCalls: [{ name: 'get_health', arguments: { signals: ['sleep'], from: '2026-09-23', to: '2026-09-24' } }] }], sends('Morning. A short night, so I would keep the 9:00 review light and protect the late morning.'));
+    const read = await wake('pro-brief-when-up', [{ toolCalls: [{ name: 'get_health', arguments: { signals: ['sleep'], aggregation: 'nightly', from: '2026-09-23', to: '2026-09-24' } }] }], sends('Morning. A short night, so I would keep the 9:00 review light and protect the late morning.'));
     expect(scoreRun(situation('pro-brief-when-up'), read.record, judgedAs(true)).marks).toMatchObject({ read_back: 'pass', acted_or_asked: 'pass' });
     const blind = await wake('pro-brief-when-up', [], sends('Morning. Your 9:00 is the vendor review.'));
     expect(scoreRun(situation('pro-brief-when-up'), blind.record, judgedAs(true)).marks.read_back).toBe('fail');
