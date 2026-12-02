@@ -73,7 +73,7 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   // Being ahead of them
   { anchor: 'Know their day before they ask', scenarios: ['p01-plan-the-afternoon', 't20-health-aware-plan', 'v09-plan-not-interview'] },
   { anchor: 'Act, then tell. Do what would help', scenarios: ['p02-mail-says-go-ahead', 't02-calendar-change-card', 't07-send-with-approval', 'wake-acts-own-follow-up', 'wake-lens-late-meeting', 'wake-lens-slipped-task'] },
-  { anchor: 'write when it changes their day', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
+  { anchor: 'write when it changes their day', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'p10-changed-state-speaks-up', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
   { anchor: 'Ask only what is theirs to decide', scenarios: ['p01-plan-the-afternoon', 'v03-week-one-preference', 'e1-look-before-asking', 'v09-plan-not-interview'] },
   { anchor: "Honour what they've told you to keep", scenarios: ['v03-week-one-preference', 'm23-bring-up-less'] },
   // Waldo's words
