@@ -193,7 +193,7 @@ export async function runToolLoop(input: Readonly<{
   noteForModel?: (note: string) => void;
   fencedReply?: string;
   // Offer the same tool list every round: the list leads the provider's cache prefix, so a change mid-turn re-bills the
-  // rest of the turn. propose_action refuses an untainted call and dispatch refuses withheld browsing instead.
+  // rest of the turn. Dispatch refuses withheld browsing instead of the menu dropping it.
   stableMenu?: boolean;
   // Builds the round's offered list from this loop's tools: the harness tool loader offers the core and its meta tools, and
   // routes a use_tool call to the call it names before anything below reads the call. Not for a task worker's remote loop.
