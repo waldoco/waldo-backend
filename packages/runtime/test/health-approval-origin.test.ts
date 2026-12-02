@@ -5,7 +5,6 @@ import { appApprovalAtRevision, appApprovalListV1Schema, appApprovalV1Schema, ty
 import { APP_CONTRACT_HEADER } from '../../contracts/src/app/core';
 import { appApprovalsRequest } from '../src/channels/app-approvals';
 import { approvalDesk } from '../src/channels/approvals';
-import { HEALTH_KEEP_ASKING } from '../src/health/trigger';
 
 // Synthetic proposals only. A card the health trigger raised carries the model's one-line reason as its own field, so the
 // app can say why Waldo is suggesting it; every other approval reads as it did before.
@@ -36,9 +35,9 @@ describe('the health origin of an approval', () => {
     });
   });
 
-  it('a health card still lists when its reason carries the question about keeping these coming, up to the longest a proposal holds', async () => {
+  it('a health card still lists at the longest reason a proposal holds', async () => {
     await withDesk('long', async desk => {
-      const reason = `${'x'.repeat(300 - HEALTH_KEEP_ASKING.length - 1)} ${HEALTH_KEEP_ASKING}`;
+      const reason = 'x'.repeat(300);
       expect(reason).toHaveLength(300);
       const id = await desk.propose({ ...CHANGE, reason }, undefined, 'health:run-2');
       expect((await desk.approvals(NOW, { id }))[0]!.health).toEqual({ reason });

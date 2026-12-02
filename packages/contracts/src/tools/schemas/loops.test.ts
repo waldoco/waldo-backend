@@ -1,26 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { HEALTH_PROPOSAL_MODES, openLoopArgsSchema, SCHEDULE_KINDS, setSchedulePreferenceArgsSchema } from './loops';
+import { openLoopArgsSchema, SCHEDULE_KINDS, setSchedulePreferenceArgsSchema } from './loops';
 
 describe('set_schedule_preference arguments', () => {
-  it('turns health proposals off and on like every other scheduled behavior', () => {
-    for (const action of ['off', 'on'] as const) expect(setSchedulePreferenceArgsSchema.parse({ action, kind: 'health_proposals' })).toEqual({ action, kind: 'health_proposals' });
-    expect(SCHEDULE_KINDS).toContain('health_proposals');
+  it('turns the live scheduled behaviors off and on', () => {
+    for (const kind of ['daily_brief', 'followups'] as const) for (const action of ['off', 'on'] as const)
+      expect(setSchedulePreferenceArgsSchema.parse({ action, kind })).toEqual({ action, kind });
   });
 
-  it('refuses a behavior it does not know and any extra field', () => {
-    for (const kind of ['health_alerts', 'event_briefs', 'heartbeat']) expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'off', kind }).success, kind).toBe(false);
-    expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'off', kind: 'health_proposals', until: 'tomorrow' }).success).toBe(false);
-  });
-});
-
-describe('set_schedule_preference health mode', () => {
-  it('takes a mode only for health_proposals turned on', () => {
-    for (const mode of HEALTH_PROPOSAL_MODES) expect(setSchedulePreferenceArgsSchema.parse({ action: 'on', kind: 'health_proposals', mode })).toEqual({ action: 'on', kind: 'health_proposals', mode });
-  });
-
-  it('refuses a mode with any other kind or action, and a mode it does not know', () => {
-    for (const input of [{ action: 'off', kind: 'health_proposals', mode: 'live' }, { action: 'on', kind: 'nightly', mode: 'live' }, { action: 'reset', mode: 'auto' }, { action: 'on', mode: 'live' }, { action: 'on', kind: 'health_proposals', mode: 'loud' }])
-      expect(setSchedulePreferenceArgsSchema.safeParse(input).success, JSON.stringify(input)).toBe(false);
+  it('refuses a behavior it does not know or that is retired, a health mode, and any extra field', () => {
+    for (const kind of ['health_alerts', 'event_briefs', 'heartbeat', 'nightly', 'health_proposals']) expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'off', kind }).success, kind).toBe(false);
+    expect(SCHEDULE_KINDS).not.toContain('health_proposals');
+    expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'on', kind: 'followups', mode: 'live' }).success).toBe(false);
+    expect(setSchedulePreferenceArgsSchema.safeParse({ action: 'off', kind: 'followups', until: 'tomorrow' }).success).toBe(false);
   });
 });
 

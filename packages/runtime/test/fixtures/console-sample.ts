@@ -40,7 +40,7 @@ export const SAMPLE_CONSOLE_VIEW: ConsoleView = {
     { id: 'card:close', name: 'The Close', defaultTime: '21:30', time: '22:15', reason: 'pinned by you', sent: false, pin: '22:15' },
   ],
   proactivity: { quiet_start: '23:00', quiet_end: '07:30', volume: 'normal' },
-  schedules: { daily_brief: true, followups: true, event_briefs: true, nightly: true, heartbeat: true, health_proposals: true },
+  schedules: { daily_brief: true, followups: true, event_briefs: true, nightly: true, heartbeat: true },
   pausedJobs: [{ id: 'dreaming', name: 'My overnight memory pass', until: 'Sat 2 Nov, 03:00' }],
   ledger: 'Open approvals: none\nDone: reminder "drink water" set (daily 09:00)\nReminders:\n- 2026-09-24T09:00 drink water (daily)',
   files: [

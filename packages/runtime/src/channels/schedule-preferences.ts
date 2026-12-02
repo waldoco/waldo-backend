@@ -1,4 +1,4 @@
-import { HEALTH_PROPOSAL_MODES, LIVE_SCHEDULE_KINDS, SCHEDULE_KINDS, setSchedulePreferenceArgsSchema, type SetSchedulePreferenceArgs, type ToolHandler } from '@waldo/contracts';
+import { LIVE_SCHEDULE_KINDS, SCHEDULE_KINDS, setSchedulePreferenceArgsSchema, type SetSchedulePreferenceArgs, type ToolHandler } from '@waldo/contracts';
 import type { ScheduleEntry } from '@waldo/contracts';
 import type { Scheduler, ScheduleExecutors } from '../scheduler/multiplexer';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
@@ -8,7 +8,6 @@ import { type DayPlanBook } from './day-cards';
 import { armNightly } from './episodes';
 import type { LoopBook } from './loops';
 import type { MachineJob } from '../tasks/jobs';
-import { HEALTH_TRIGGER_ID, type HealthTriggerSetting } from '../health/trigger';
 
 export type ScheduleKind = (typeof SCHEDULE_KINDS)[number];
 export type SchedulePreferences = Readonly<Record<ScheduleKind, boolean>>;
@@ -20,7 +19,6 @@ export const SCHEDULE_LABELS: Readonly<Record<ScheduleKind, string>> = {
   event_briefs: 'retired, no effect',
   nightly: 'retired, no effect: the overnight memory pass always runs',
   heartbeat: 'retired, no effect',
-  health_proposals: 'one proposed plan change when a health zone change meets a coming decision',
 };
 
 // Every scheduled behavior is on by default (out of the box) and can be turned off per owner.
@@ -36,14 +34,6 @@ export const schedulePreferences = (sql: Sql, loops: LoopBook) => {
       return Object.fromEntries(SCHEDULE_KINDS.map((kind) => [kind, kind === 'followups' ? loops.proactivity().followups !== false : rows.get(kind) ?? true])) as SchedulePreferences;
     },
     enabled(kind: ScheduleKind): boolean { return this.all()[kind]; },
-    // How health proposals behave while they are on; auto until the owner says otherwise.
-    healthMode(): HealthTriggerSetting {
-      const value = sql.exec<{ value: string }>("SELECT value FROM schedule_settings WHERE key = 'health_proposal_mode'").toArray()[0]?.value;
-      return HEALTH_PROPOSAL_MODES.find(mode => mode === value) ?? 'auto';
-    },
-    setHealthMode(mode: HealthTriggerSetting): void {
-      sql.exec("INSERT INTO schedule_settings (key, value) VALUES ('health_proposal_mode', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", mode);
-    },
     set(kind: ScheduleKind, enabled: boolean): void {
       if (kind === 'followups') loops.setProactivity({ ...loops.proactivity(), followups: enabled });
       else sql.exec('INSERT INTO schedule_preferences (kind, enabled) VALUES (?, ?) ON CONFLICT (kind) DO UPDATE SET enabled = excluded.enabled', kind, enabled ? 1 : 0);
@@ -59,8 +49,8 @@ export type SchedulePreferenceBook = ReturnType<typeof schedulePreferences>;
 
 // heartbeat, event_briefs and nightly are retired: an old stored value is kept and ignored, and the owner is not offered them.
 export const LIVE_KINDS: readonly ScheduleKind[] = LIVE_SCHEDULE_KINDS;
-export const schedulePreferencesLine = (prefs: SchedulePreferences, healthMode: HealthTriggerSetting = 'auto'): string =>
-  `Scheduled behaviors (owner can change any with set_schedule_preference): ${LIVE_KINDS.map((kind) => `${kind} (${SCHEDULE_LABELS[kind]}) ${prefs[kind] ? (kind === 'health_proposals' ? `on, ${healthMode}` : 'on') : 'off'}`).join('; ')}`;
+export const schedulePreferencesLine = (prefs: SchedulePreferences): string =>
+  `Scheduled behaviors (owner can change any with set_schedule_preference): ${LIVE_KINDS.map((kind) => `${kind} (${SCHEDULE_LABELS[kind]}) ${prefs[kind] ? 'on' : 'off'}`).join('; ')}`;
 
 // `armable` says whether a kind may be armed on this surface right now; a kind that is on but not armable is left as is.
 // `cancelMachine` stops the open background jobs of a kind the owner turned off, so no worker keeps reading for it.
@@ -72,8 +62,6 @@ export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: 
   const want = (kind: ScheduleKind) => (only === undefined || only === kind) && (!prefs[kind] || (ctx.armable?.(kind) ?? true));
   // The overnight memory pass is Waldo's own thinking, so no preference holds it: it is armed wherever proactive work is.
   if (only === undefined && (ctx.armable?.('nightly') ?? true)) await armNightly(scheduler, timezone, now);
-  // Health proposals are armed by a zone change, never by the clock, so on arms nothing.
-  if (want('health_proposals') && !prefs.health_proposals) await scheduler.cancelReadable(HEALTH_TRIGGER_ID);
   // The Brief, Check-in and Close are the loop's baseline (tasks/loop-jobs.ts): on arms nothing here, and off clears any card row
   // an older release left.
   if (want('daily_brief') && !prefs.daily_brief) for (const card of DAY_CARDS) await scheduler.cancelReadable(card.id);
@@ -85,13 +73,11 @@ export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: 
 export const reconcileSchedulePreferences = async (prefs: SchedulePreferences, ctx: ScheduleApplyContext): Promise<void> => {
   const { scheduler } = ctx;
   const cancelIf = (id: string) => scheduler.cancelReadable(id);
-  if (!prefs.health_proposals) await cancelIf(HEALTH_TRIGGER_ID);
   if (!prefs.daily_brief) for (const card of DAY_CARDS) await cancelIf(card.id);
 };
 
 // The kind an out-of-the-box schedule entry belongs to, or null for owner-created and internal entries.
 const scheduleKindOf = (entry: ScheduleEntry): ScheduleKind | null => {
-  if (entry.kind === 'patrol' && entry.id === HEALTH_TRIGGER_ID) return 'health_proposals';
   if (entry.kind === 'brief' && DAY_CARDS.some((card) => card.id === entry.id)) return 'daily_brief';
   return null;
 };
@@ -138,7 +124,6 @@ export const schedulePreferenceHandlers = (book: SchedulePreferenceBook, context
       }
       if (args.action !== 'reset' && args.kind === undefined) return { ok: false, code: 'invalid_args', error: 'kind is required for on and off', source_taint: null };
       if (args.action === 'reset') book.reset(); else book.set(args.kind!, args.action === 'on');
-      if (args.mode) book.setHealthMode(args.mode);
       await applySchedulePreferences(book.all(), await context(), args.action === 'reset' ? undefined : args.kind);
       return { ok: true, data: { preferences: book.all() }, source_taint: null };
     },

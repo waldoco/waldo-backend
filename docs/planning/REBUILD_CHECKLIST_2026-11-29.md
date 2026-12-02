@@ -147,7 +147,7 @@ Everything in this section must exist before the cutover.
 - [ ] E1. Delete the old executors:
   - the general wake;
   - the heartbeat tick, with the sweep's prep and triage;
-  - the health trigger;
+  - the health trigger (done: `health/trigger.ts`, its patrol run, `HEALTH_SOLO_NOTICE`, the `health_proposals` kind and its mode are gone; a health change reaches the loop as a fact, deduped by `health/change-facts.ts`; `claude/health-trigger-retire`);
   - Brief revision;
   - announcements;
   - failure, pause and event notices.

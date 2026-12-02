@@ -5,8 +5,9 @@ import type { MachineHandler } from '../tasks/machine';
 // object: it is removed when it comes due, with one line saying so, and never throws, so the scheduler neither retries nor
 // quarantines it. The kind stays in the persisted schemas so those rows still parse and reach this drain.
 
-// The patrol row of Waldo's retired look across the owner's plate; the health trigger's patrol row stays live.
+// The patrol rows of Waldo's retired look across the owner's plate and of the retired health trigger.
 export const INTERVENTION_REVIEW_ID = 'intervention-review';
+export const HEALTH_TRIGGER_ID = 'health-trigger';
 // The retired daytime memory pass's one-shot row (kind dreaming); the nightly rows of that kind stay live.
 export const MEMORY_DAYTIME_ID = 'memory:daytime';
 

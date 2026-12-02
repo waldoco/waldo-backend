@@ -52,9 +52,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // "1" scores from the owner's first day against the shared baseline and writes the provisional versions; anything else keeps
   // the earlier engine. Apply the derived-row migration that admits the new keys before turning it on.
   HEALTH_PROVISIONAL_SCORES?: string;
-  // "1" lets the health trigger, on a day with nothing coming, send one short note as an update card when the model judges
-  // it worth it; anything else keeps such a day silent.
-  HEALTH_SOLO_NOTICE?: string;
   // "1" gives the model a partial health block, in words, for a day whose body data made no Recovery score, and fills the
   // block's missing lists from the stored row; anything else leaves such a day with no health block.
   HEALTH_PARTIAL_CONTEXT?: string;
@@ -117,8 +114,8 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   // (default 180). Off unless "1".
   WAKE_BRIEF?: string;
   WAKE_BRIEF_FRESH_MIN?: string;
-  // WORKOUT_WAKE: an upload with a workout that just ended wakes the health trigger once that day, which may propose one change
-  // to the rest of the day around recovery, or none. Off unless "1"; the owner's health proposals preference still governs it.
+  // WORKOUT_WAKE: an upload with a workout that just ended lands as one health fact that day for the loop, which may reshape
+  // the rest of the day around recovery, or not. Off unless "1".
   WORKOUT_WAKE?: string;
   // "1" offers propose_calendar_plan to owner turns: a day plan's new blocks on one card, added in one
   // tap (approvals revision 9). Off unless "1"; a card already raised stays decidable with it off.
