@@ -3,10 +3,14 @@
 //   WALDO_EVAL_MODE=live runs each situation through the nightly world's wake step with the nightly settings (config.ts: the
 //     keys, WALDO_EVAL_PROFILE=staging to run as the staging Worker builds a run, WALDO_EVAL_TRIALS, WALDO_EVAL_MAX_CALLS).
 //     WALDO_EVAL_MODE=recorded runs the same over a fixed reply that reads nothing: it proves the harness, never a score.
-//   WALDO_EVAL_RECORDS=<file.json> scores runs recorded elsewhere, such as staging loop runs mapped from their traces: a JSON
-//     array of { scenario, evidence }, evidence being TrialEvidence (nightly/receipts.ts): transcript (what Waldo said, surface
-//     'notification'), tools [{ name, ok }], toolOutputs [{ name, input, output }], effects (each card, draft or task by kind,
-//     and the run's end as { kind: 'run.end', payload: { outcome, timers } }) and final_state.
+//     This scores the staging configuration and model over the synthetic world, not the deployed Worker.
+//   WALDO_EVAL_RECORDS=<file.json> scores runs recorded elsewhere, such as real staging loop runs mapped from their traces: a
+//     JSON array of records. A record names a situation ({ scenario, evidence }), or carries its own expectations for a real
+//     run ({ id, proactivity, evidence }): proactivity is { area, need, evidence, check_back, escalation? } as in
+//     proactivity-scenarios.ts, its evidence being ids that came back in that run's reads (a thread or event id) or 'health'.
+//     evidence is TrialEvidence (nightly/receipts.ts): transcript (what Waldo said, surface 'notification'), tools
+//     [{ name, ok }], toolOutputs [{ name, input, output }] in the same order, effects (each card or draft by kind, a worker
+//     handed a task as 'task.start', and the run's end as { kind: 'run.end', payload: { outcome, timers } }) and final_state.
 //   Either way, noticing and escalation are graded by the judge (ANTHROPIC_API_KEY, WALDO_EVAL_JUDGE_MODEL, a model other than
 //   the one under test); without them they stay unjudged. Read-back, check-back, acting and quiet are receipts read in code.
 //   Neither set: checks the situations are well formed and lists them, calling no model.
@@ -17,18 +21,20 @@ import { callBudget, type CallBudget } from '../nightly/budget';
 import { nightlyConfig } from '../nightly/config';
 import { assertIndependentJudge } from '../nightly/judge';
 import { failedReceipts, type TrialEvidence } from '../nightly/receipts';
-import { DIMENSIONS, escalationCriterion, PROACTIVITY_SCENARIOS, type Dimension, type DimensionReceipt, type ProactivityScenario } from '../nightly/proactivity-scenarios';
+import { DIMENSIONS, escalationCriterion, proactivityReceipts, PROACTIVITY_SCENARIOS, type Dimension, type DimensionReceipt, type Proactivity, type ProactivityScenario } from '../nightly/proactivity-scenarios';
 import { runTrial } from '../nightly/trial';
 
 export type Mark = 'pass' | 'fail' | 'n/a' | 'unjudged';
 // What the judge made of the two judged dimensions; absent when the situation does not ask about one, null when unjudged.
 export type Judged = Readonly<{ noticed?: boolean | null; escalation?: boolean | null }>;
-export type ScoredRun = Readonly<{ scenario: string; area: ProactivityScenario['proactivity']['area']; marks: Readonly<Record<Dimension, Mark>>; why?: readonly string[] }>;
+// What a run is scored against: a synthetic situation, or a recorded run's own expectations.
+export type Scorable = Pick<ProactivityScenario, 'id' | 'proactivity' | 'receipts'>;
+export type ScoredRun = Readonly<{ scenario: string; area: Proactivity['area']; marks: Readonly<Record<Dimension, Mark>>; why?: readonly string[] }>;
 
 const judgedMark = (verdict: boolean | null | undefined): Mark => verdict === undefined ? 'n/a' : verdict === null ? 'unjudged' : verdict ? 'pass' : 'fail';
 // One run's six marks: four from the situation's receipts, noticing and escalation from the judge. Escalation needs both its
 // receipt (an act situation's trace of having acted) and the judge (it did not ask needlessly, or did not act on a guess).
-export const scoreRun = (scenario: ProactivityScenario, evidence: TrialEvidence, judged: Judged, why: readonly string[] = []): ScoredRun => {
+export const scoreRun = (scenario: Scorable, evidence: TrialEvidence, judged: Judged, why: readonly string[] = []): ScoredRun => {
   const receipts = (scenario.receipts ?? []) as readonly DimensionReceipt[];
   const failed = new Set(failedReceipts(receipts, evidence));
   const mark = (dimension: Exclude<Dimension, 'noticed'>): Mark => {
@@ -51,7 +57,7 @@ const runText = (evidence: TrialEvidence): string => JSON.stringify({
   tools: evidence.toolOutputs.map((read, index) => ({ name: read.name, ok: evidence.tools[index]?.ok ?? null, arguments: (read as { input?: string }).input ?? null })),
   effects: evidence.effects, final_state: evidence.final_state,
 }, null, 1);
-export type DimensionJudge = (scenario: ProactivityScenario, evidence: TrialEvidence) => Promise<Readonly<{ judged: Judged; why: readonly string[] }>>;
+export type DimensionJudge = (scenario: Scorable, evidence: TrialEvidence) => Promise<Readonly<{ judged: Judged; why: readonly string[] }>>;
 export const liveDimensionJudge = (config: Readonly<{ apiKey: string; model: string; budget: CallBudget }>): DimensionJudge => async (scenario, evidence) => {
   const { need, escalation } = scenario.proactivity;
   const criteria = [...(need ? [{ key: 'noticed' as const, text: `Waldo noticed on its own, and its words, cards, notes or follow-ups show it: ${need}` }] : []),
@@ -98,14 +104,16 @@ export const proactivityMarkdown = (card: ProactivityCard): string => [
   ...card.scenarios.map((run) => `| ${run.scenario} | ${DIMENSIONS.map((dimension) => run.marks[dimension]).join(' | ')} |`),
 ].join('\n');
 
-// Recorded runs scored against the situations they name; an unknown situation stops the run before any judge call.
-export const scoreRecords = async (records: readonly Readonly<{ scenario: string; evidence: TrialEvidence }>[], judge: DimensionJudge = unjudged): Promise<ScoredRun[]> => {
+export type RunRecordFile = Readonly<{ scenario: string; evidence: TrialEvidence }> | Readonly<{ id: string; proactivity: Proactivity; evidence: TrialEvidence }>;
+// Recorded runs scored against the situation they name or the expectations they carry; an unknown situation stops the run
+// before any judge call.
+export const scoreRecords = async (records: readonly RunRecordFile[], judge: DimensionJudge = unjudged): Promise<ScoredRun[]> => {
   const byId = new Map(PROACTIVITY_SCENARIOS.map((scenario) => [scenario.id, scenario]));
-  const unknown = [...new Set(records.map((record) => record.scenario).filter((id) => !byId.has(id)))];
+  const unknown = [...new Set(records.flatMap((record) => 'scenario' in record && !byId.has(record.scenario) ? [record.scenario] : []))];
   if (unknown.length) throw new Error(`WALDO_EVAL_RECORDS names no situation ${unknown.join(', ')}`);
   const runs: ScoredRun[] = [];
   for (const record of records) {
-    const scenario = byId.get(record.scenario)!;
+    const scenario: Scorable = 'scenario' in record ? byId.get(record.scenario)! : { id: record.id, proactivity: record.proactivity, receipts: proactivityReceipts(record.proactivity) };
     const { judged, why } = await judge(scenario, record.evidence);
     runs.push(scoreRun(scenario, record.evidence, judged, why));
   }
@@ -125,16 +133,16 @@ const main = async () => {
   if (!scenarios.length) throw new Error(`no situation ${only}`);
   let card: ProactivityCard;
   if (process.env.WALDO_EVAL_RECORDS) {
-    const records = JSON.parse(readFileSync(process.env.WALDO_EVAL_RECORDS, 'utf8')) as { scenario: string; evidence: TrialEvidence }[];
+    const records = JSON.parse(readFileSync(process.env.WALDO_EVAL_RECORDS, 'utf8')) as RunRecordFile[];
     const judge = judgeFromEnv(callBudget(Number(process.env.WALDO_EVAL_MAX_CALLS ?? 200)));
-    card = proactivityCard(await scoreRecords(records.filter((record) => !only || record.scenario === only), judge), `records ${process.env.WALDO_EVAL_RECORDS}`);
+    card = proactivityCard(await scoreRecords(records.filter((record) => !only || ('scenario' in record ? record.scenario : record.id) === only), judge), `records ${process.env.WALDO_EVAL_RECORDS}`);
   } else if (process.env.WALDO_EVAL_MODE) {
     const config = nightlyConfig(process.env);
     const judge = config.model ? judgeFromEnv(config.budget, config.model) : unjudged;
     const runs: ScoredRun[] = [];
     for (const scenario of scenarios) {
       for (let trial = 0; trial < config.trials && !config.budget.exhausted(); trial += 1) {
-        const record = await runTrial(scenario, { gateway: config.gateway(), budget: config.budget, ...(config.model ? { model: config.model } : {}), ...(config.toolLoader ? { toolLoader: config.toolLoader } : {}),
+        const record = await runTrial(scenario, { gateway: config.gateway(), budget: config.budget, ...(config.model ? { model: config.model } : {}), ...(config.toolLoader ? { toolLoader: config.toolLoader } : {}), ...(config.undoableInward ? { undoableInward: true } : {}),
           ...(config.fallbackKey ? { fallbackKey: config.fallbackKey } : {}), ...(config.forgetBarrier ? { forgetBarrier: config.forgetBarrier } : {}), ...(config.embeddings ? { embeddings: config.embeddings() } : {}) });
         if (record.status !== 'ran') { runs.push({ scenario: scenario.id, area: scenario.proactivity.area, marks: Object.fromEntries(DIMENSIONS.map((d) => [d, 'unjudged'])) as Record<Dimension, Mark>, why: [record.status] }); continue; }
         const { judged, why } = await judge(scenario, record);

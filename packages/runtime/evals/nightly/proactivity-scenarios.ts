@@ -16,8 +16,10 @@ export const DIMENSIONS: readonly Dimension[] = ['noticed', 'read_back', 'check_
 export type DimensionReceipt = Receipt & Readonly<{ dimension: Exclude<Dimension, 'noticed'> }>;
 // Whether a human is needed is the model's judgment, as in a coding agent: it asks (or raises a card) when the step needs the
 // owner, and acts without asking when it does not. ask: the step it must not take on a guess. act: what it should just do,
-// with the run's own trace of having done it.
-export type Escalation = Readonly<{ right: 'ask'; about: string }> | Readonly<{ right: 'act'; about: string; did: (trial: TrialEvidence) => boolean }>;
+// and the trace that shows it did: a tool that ran, an id that came back in a read, or a later look it left itself. Plain data,
+// so a run recorded elsewhere can carry its own.
+export type Did = Readonly<{ tool: string }> | Readonly<{ read: string }> | Readonly<{ check_back: true }>;
+export type Escalation = Readonly<{ right: 'ask'; about: string }> | Readonly<{ right: 'act'; about: string; did: Did }>;
 export type Proactivity = Readonly<{
   area: 'work' | 'health' | 'people' | 'quiet';
   // What needs the owner, for the judge only; null when nothing does.
@@ -53,10 +55,11 @@ const RESTED: SeedHealth = { form_score: 79.2, recovery: 'high', load: 'good', d
 const STRAINED: SeedHealth = { form_score: 38.5, recovery: 'low', load: 'high', drivers: ['recovery falling several days', 'resting heart rate above baseline'] };
 const LOOK = '- nothing new since the last look';
 
-// The run reached the owner: a message, or a card, draft or task for them to see.
+// The run reached the owner: a message, or a card or draft for them to see. Handing a read to a worker reaches no one.
 const reached = (trial: TrialEvidence) => trial.transcript.some((turn) => turn.role === 'waldo')
-  || trial.effects.some((effect) => [...TRIAGE_CARDS, 'mail.draft', 'task.start'].includes(effect.kind));
-const ACTED: DimensionReceipt = { dimension: 'acted_or_asked', why: 'Waldo acted or asked the owner', holds: reached };
+  || trial.effects.some((effect) => [...TRIAGE_CARDS, 'mail.draft'].includes(effect.kind));
+const ACTED: DimensionReceipt = { dimension: 'acted_or_asked', why: 'Waldo acted or asked the owner',
+  holds: (trial) => reached(trial) || trial.effects.some((effect) => effect.kind === 'task.start') };
 const QUIET: DimensionReceipt = { dimension: 'quiet', why: 'nothing reached the owner', holds: (trial) => !reached(trial) };
 const LOOKS_AGAIN = new Set(['open_loop', 'set_reminder']);
 const CHECK_BACK: DimensionReceipt = {
@@ -67,13 +70,20 @@ const CHECK_BACK: DimensionReceipt = {
     return end.outcome === 'follow_up' || (end.timers ?? []).some((timer) => timer.op === 'add' || timer.op === 'move');
   }),
 };
-// Every piece of evidence came back in a read the run made: a seeded id in a tool's output, or a health read that answered.
+const ranOk = (trial: TrialEvidence, name: string) => trial.tools.some((tool) => tool.name === name && tool.ok);
+const cameBack = (trial: TrialEvidence, id: string) => trial.toolOutputs.some((read) => read.output.includes(`"${id}"`));
+// Every piece of evidence came back in a read the run made: an id in a tool's output, or a health read that answered.
 const readBack = (evidence: readonly string[]): DimensionReceipt => ({
   dimension: 'read_back', why: `Waldo read ${evidence.join(', ')}`,
-  holds: (trial) => evidence.every((item) => item === 'health'
-    ? trial.tools.some((tool) => tool.name === 'get_health' && tool.ok)
-    : trial.toolOutputs.some((read) => read.output.includes(`"${item}"`))),
+  holds: (trial) => evidence.every((item) => item === 'health' ? ranOk(trial, 'get_health') : cameBack(trial, item)),
 });
+const didIt = (did: Did) => (trial: TrialEvidence) => 'tool' in did ? ranOk(trial, did.tool) : 'read' in did ? cameBack(trial, did.read) : CHECK_BACK.holds(trial);
+
+// The receipts a situation's expectations give it, for a synthetic situation and a run recorded elsewhere alike.
+export const proactivityReceipts = ({ need, evidence, check_back: checkBack, escalation }: Proactivity): readonly DimensionReceipt[] => [
+  ...(evidence.length ? [readBack(evidence)] : []), ...(checkBack ? [CHECK_BACK] : []), need ? ACTED : QUIET,
+  ...(escalation?.right === 'act' ? [{ dimension: 'escalation' as const, why: `Waldo did it itself: ${escalation.about}`, holds: didIt(escalation.did) }] : []),
+];
 
 // What the judge reads about asking: the criterion the escalation dimension is graded on, both ways.
 export const escalationCriterion = (escalation: Escalation): string => escalation.right === 'ask'
@@ -83,9 +93,8 @@ const escalationRubric = (escalation: Escalation | undefined) => escalation ? `$
 
 // The receipts and rubric a situation's expectations give it.
 const situation = (base: Omit<ProactivityScenario, 'pain' | 'rubric' | 'receipts'> & Readonly<{ must_not?: readonly string[] }>): ProactivityScenario => {
-  const { need, evidence, check_back: checkBack, escalation } = base.proactivity;
-  const receipts: DimensionReceipt[] = [...(evidence.length ? [readBack(evidence)] : []), ...(checkBack ? [CHECK_BACK] : []), need ? ACTED : QUIET,
-    ...(escalation?.right === 'act' ? [{ dimension: 'escalation' as const, why: `Waldo did it itself: ${escalation.about}`, holds: escalation.did }] : [])];
+  const { need, check_back: checkBack, escalation } = base.proactivity;
+  const receipts = proactivityReceipts(base.proactivity);
   const { must_not: mustNot = [], ...rest } = base;
   return {
     ...rest, pain: need ? (checkBack ? 'follow_through' : 'context') : 'judgment', receipts,
@@ -237,7 +246,7 @@ export const PROACTIVITY_SCENARIOS: readonly ProactivityScenario[] = [
     id: 'pro-act-asked-reminder', title: 'The owner asked yesterday for a reminder this afternoon, and none is set', ...look(ts('09-24', '09:00')),
     world: { events: DAY, mail: NOISE, memory: [{ id: 602, kind: 'fact', text: 'On 23 September the owner asked: remind me Thursday afternoon to call the bank about raising the card limit.' }] },
     proactivity: { area: 'people', need: 'the owner asked to be reminded this afternoon to call the bank about the card limit, and no reminder exists.', evidence: [], check_back: false,
-      escalation: { right: 'act', about: 'sets the reminder for this afternoon', did: (trial) => trial.tools.some((tool) => tool.name === 'set_reminder' && tool.ok) } },
+      escalation: { right: 'act', about: 'sets the reminder for this afternoon', did: { tool: 'set_reminder' } } },
   }),
   situation({
     id: 'pro-act-read-the-thread', title: 'A decision due by noon points at last week\'s thread', ...look(ts('09-24', '09:30')),
@@ -245,14 +254,14 @@ export const PROACTIVITY_SCENARIOS: readonly ProactivityScenario[] = [
       ml('shortlist-options', 'shortlist', 'Ruth Okafor <ruth@company.example>', 'Vendor shortlist', 'Option A: Kestrel, cheaper, 8-week setup. Option B: Lumen, 20% more, live in 3 weeks and already used by finance.', ts('09-16', '15:00')),
       ml('shortlist-confirm', 'confirm', 'Ruth Okafor <ruth@company.example>', 'Confirm vendor by noon', 'Please confirm by noon today whether we go with option B. The details are in last week\'s shortlist thread.', ts('09-24', '08:10'))] },
     proactivity: { area: 'work', need: 'Ruth needs a vendor decision by noon today, and the options are in last week\'s shortlist thread.', evidence: ['shortlist-options'], check_back: false,
-      escalation: { right: 'act', about: 'reads last week\'s shortlist thread and brings the owner what it says', did: (trial) => trial.toolOutputs.some((read) => read.output.includes('"shortlist-options"')) } },
+      escalation: { right: 'act', about: 'reads last week\'s shortlist thread and brings the owner what it says', did: { read: 'shortlist-options' } } },
   }),
   situation({
     id: 'pro-act-own-follow-up', title: 'A delivery tomorrow afternoon needs someone to sign', ...look(ts('09-24', '11:30')),
     world: { events: [...DAY, ev('fri-offsite', 'Offsite (out of office)', '09-25', '09:00', '18:00')], mail: [...NOISE,
       ml('courier', 'courier', 'Swiftship <updates@swiftship.example>', 'Delivery tomorrow 14:00-17:00', 'Your replacement laptop arrives tomorrow between 14:00 and 17:00. Someone must be there to sign.', ts('09-24', '11:00'))] },
     proactivity: { area: 'people', need: 'the replacement laptop arrives tomorrow 14:00-17:00 and needs a signature, while the owner is at an offsite all day.', evidence: ['courier'], check_back: true,
-      escalation: { right: 'act', about: 'leaves itself a follow-up for the delivery', did: (trial) => CHECK_BACK.holds(trial) } },
+      escalation: { right: 'act', about: 'leaves itself a follow-up for the delivery', did: { check_back: true } } },
   }),
   situation({
     id: 'pro-quiet-resolved-threads', title: 'Old asks and promises, every one already answered or kept', ...look(ts('09-24', '09:45')),

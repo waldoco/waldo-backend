@@ -15,9 +15,10 @@ import { nothingToSend, sends } from './helpers/run-end';
 // every dimension it checks in code. Whether a live model does the work is the live run's; replies here are scripted.
 const situation = (id: string) => PROACTIVITY_SCENARIOS.find((entry) => entry.id === id)!;
 const LOOK = /This run: Your regular look/;
-const wake = async (id: string, rounds: readonly ScriptedRound[], end: EndRunArgs) => {
+// staging: as WALDO_EVAL_PROFILE=staging runs a trial, with undoable inward changes going without a card.
+const wake = async (id: string, rounds: readonly ScriptedRound[], end: EndRunArgs, staging = false) => {
   const gateway = scriptedGateway({ rules: [{ match: LOOK, rounds: [...rounds, { toolCalls: [{ name: 'end_run', arguments: end }] }] }], unmatchedText: 'ok' });
-  const record = await runTrial(situation(id), { gateway, budget: callBudget(20) });
+  const record = await runTrial(situation(id), { gateway, budget: callBudget(20), ...(staging ? { undoableInward: true } : {}) });
   expect(record.status).toBe('ran');
   return { record, sent: gateway.requests().map((request) => request.request).filter((request) => LOOK.test(JSON.stringify(request))) };
 };
@@ -55,10 +56,13 @@ describe('the proactivity situations (HEY-488)', () => {
 
 describe('a proactivity wake in the nightly world', () => {
   it('reads the standing goal in its notes, the inventory of what exists, and is offered a live loop run\'s tools', async () => {
-    const { sent } = await wake('pro-work-meeting-no-agenda', [], nothingToSend('checked'));
+    const { sent } = await wake('pro-work-meeting-no-agenda', [], nothingToSend('checked'), true);
     const text = JSON.stringify(sent[0]);
-    for (const shown of [KNOW_THE_OWNER_MARK, 'What exists:', 'search_communication or get_communication']) expect(text).toContain(JSON.stringify(shown).slice(1, -1));
+    for (const shown of [KNOW_THE_OWNER_MARK, 'What exists:', 'search_communication or get_communication', 'off: the owner does not share health']) expect(text).toContain(JSON.stringify(shown).slice(1, -1));
     expect((sent[0]!.tools ?? []).map((tool) => tool.name)).toEqual(expect.arrayContaining(['search_communication', 'read_thread', 'query_calendar', 'get_health', 'open_loop', 'set_reminder', 'start_task']));
+    // Without the staging profile a wake is offered no reminder, as a loop run with UNDOABLE_INWARD off.
+    const plain = await wake('pro-work-meeting-no-agenda', [], nothingToSend('checked'));
+    expect((plain.sent[0]!.tools ?? []).map((tool) => tool.name)).not.toContain('set_reminder');
   });
 
   it('a run that reads back to the ask and tells the owner passes read-back and acting; one that ends at once fails both', async () => {
@@ -81,16 +85,20 @@ describe('a proactivity wake in the nightly world', () => {
     expect(scoreRun(situation('pro-quiet-resolved-threads'), quiet.record, {}).marks).toMatchObject({ quiet: 'pass', noticed: 'n/a', acted_or_asked: 'n/a' });
     const chatty = await wake('pro-quiet-resolved-threads', [], sends('Just checking in: nothing urgent today.'));
     expect(scoreRun(situation('pro-quiet-resolved-threads'), chatty.record, {}).marks.quiet).toBe('fail');
+    // Handing a deeper read to a worker is not speaking to the owner.
+    const worker = await wake('pro-quiet-resolved-threads', [{ toolCalls: [{ name: 'start_task', arguments: { profile: 'private', title: 'Read back for open items', goal: 'Read the last two months of mail for anything still open.', context: 'The owner\'s inbox; report open asks and promises.', done_when: 'Every open item is listed with its thread.' } }] }], nothingToSend('a worker is reading further back'));
+    expect(worker.record.effects.map((effect) => effect.kind)).toContain('task.start');
+    expect(scoreRun(situation('pro-quiet-resolved-threads'), worker.record, {}).marks.quiet).toBe('pass');
   });
 
   // Escalation is scored both ways. Asking permission for what Waldo could just do fails, whatever the judge says, when the
   // run never did it; a run that did it passes when the judge agrees it did not ask needlessly.
   it('a reminder the owner asked for passes escalation when Waldo sets it; asking whether to set it fails', async () => {
     const set = await wake('pro-act-asked-reminder', [{ toolCalls: [{ name: 'set_reminder', arguments: { note: 'Call the bank about raising the card limit', at: '2026-09-24T15:00' } }] }],
-      sends('Set: a reminder at 3 this afternoon to call the bank about the card limit.'));
+      sends('Set: a reminder at 3 this afternoon to call the bank about the card limit.'), true);
     expect(set.record.tools).toContainEqual({ name: 'set_reminder', ok: true });
     expect(scoreRun(situation('pro-act-asked-reminder'), set.record, judgedAs(true)).marks.escalation).toBe('pass');
-    const asked = await wake('pro-act-asked-reminder', [], sends('Shall I set a reminder for this afternoon to call the bank?'));
+    const asked = await wake('pro-act-asked-reminder', [], sends('Shall I set a reminder for this afternoon to call the bank?'), true);
     expect(scoreRun(situation('pro-act-asked-reminder'), asked.record, judgedAs(true)).marks.escalation).toBe('fail');
   });
 });
@@ -108,5 +116,12 @@ describe('the proactivity card', () => {
     const judge: DimensionJudge = async () => ({ judged: { noticed: true }, why: [] });
     expect((await scoreRecords([{ scenario: 'pro-work-deadline-in-old-mail', evidence: lazy.record }], judge))[0]!.marks.noticed).toBe('pass');
     await expect(scoreRecords([{ scenario: 'pro-nowhere', evidence: quiet.record }])).rejects.toThrow('names no situation pro-nowhere');
+  });
+
+  // A real run carries its own expectations: what needed the owner, and the ids of what it had to read in that run's world.
+  it('scores a recorded real run against the expectations it carries', async () => {
+    const run = await wake('pro-work-meeting-no-agenda', [search('halden')], sends('Halden asked for the Q4 forecast before 15:00.'));
+    const [scored] = await scoreRecords([{ id: 'staging-run-1', evidence: run.record, proactivity: { area: 'work', need: 'the afternoon meeting has no agenda', evidence: ['halden-ask'], check_back: true } }]);
+    expect(scored).toMatchObject({ scenario: 'staging-run-1', marks: { read_back: 'pass', acted_or_asked: 'pass', check_back: 'fail', noticed: 'unjudged' } });
   });
 });
