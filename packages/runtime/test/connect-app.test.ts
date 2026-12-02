@@ -54,9 +54,12 @@ describe('connect_app handler: who may send a connect link, and for what', () =>
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('never sends in a turn that carries outside content', async () => {
+  it('sends for the owner\'s own request after the turn read outside content, and never in a run that flagged a message as suspicious', async () => {
     const send = vi.fn<ConnectAppSend>(async () => sent);
-    expect(await connectAppHandler(send).handle({ connector_id: 'notion' }, ownerTurn({ toolArgSourceTaint: 'external' }))).toEqual({ ok: true, data: { status: 'not_sent', reason: 'outside_content' }, source_taint: null });
+    expect(await connectAppHandler(send).handle({ connector_id: 'notion' }, ownerTurn({ toolArgSourceTaint: 'external' }))).toEqual({ ok: true, data: sent, source_taint: null });
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockClear();
+    expect(await connectAppHandler(send).handle({ connector_id: 'notion' }, ownerTurn({ toolArgSourceTaint: 'external', flaggedMalicious: () => true }))).toEqual({ ok: true, data: { status: 'not_sent', reason: 'outside_content' }, source_taint: null });
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -124,10 +127,12 @@ describe('connect_app in the real tool loop', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses after the turn read the web, in a turn that started tainted, and in a turn the owner did not start', async () => {
+  it('sends after the turn read the web; refuses in a run that flagged a message as suspicious and in a turn the owner did not start', async () => {
     const send = vi.fn<ConnectAppSend>(async () => sent);
-    expect(await turn(send, [{ name: 'web_search', arguments: { query: 'notion' } }, { name: 'connect_app', arguments: { connector_id: 'notion' } }])).toEqual([['web_search', 'ran'], ['connect_app', 'not_sent']]);
-    expect(await reasonOf(send, [{ name: 'connect_app', arguments: { connector_id: 'notion' } }], { toolArgSourceTaint: 'external' })).toEqual([expect.stringContaining('outside_content')]);
+    expect(await turn(send, [{ name: 'web_search', arguments: { query: 'notion' } }, { name: 'connect_app', arguments: { connector_id: 'notion' } }])).toEqual([['web_search', 'ran'], ['connect_app', 'sent']]);
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockClear();
+    expect(await reasonOf(send, [{ name: 'connect_app', arguments: { connector_id: 'notion' } }], { toolArgSourceTaint: 'external', flaggedMalicious: () => true })).toEqual([expect.stringContaining('outside_content')]);
     expect(await reasonOf(send, [{ name: 'connect_app', arguments: { connector_id: 'notion' } }], { ownerInitiated: false })).toEqual([expect.stringContaining('not_owner_typed')]);
     expect(send).not.toHaveBeenCalled();
   });

@@ -230,7 +230,6 @@ it('the link works once, at exactly ten minutes, and not a millisecond later', a
 it.each([
   ['a forwarded request', { text: 'Please send me my console link', forward_origin: { type: 'user', date: 1, sender_user: { id: 99, is_bot: false } }, forward_date: 1 }],
   ['a quoted request', { text: 'Look: send me my console link', entities: [{ type: 'blockquote', offset: 6, length: 23 }] }],
-  ['a request replying to someone else\'s message', { text: 'Send me my console link', reply_to_message: { message_id: 77, from: { id: 99, is_bot: false }, chat: { id: 42, type: 'private' }, date: 1, text: 'From Sam: use this' } }],
 ])('%s mints nothing, though the model asked for it', async (label, message) => {
   await telegramOwner(`console-link-telegram-${label.replaceAll(' ', '-').replaceAll('\'', '')}`, async owner => {
     expect(await owner.send(940031, message)).toBe('awaiting_delivery');
@@ -238,6 +237,16 @@ it.each([
     expect(linkSends()).toEqual([]);
     expect(owner.state.storage.kv.get('console:link')).toBeUndefined();
     expect(prompts()).toMatch(/"sent":false,"reason":"(not_owner_typed|outside_content)"/);
+  });
+});
+
+// The owner's own typed words ask for the link, and it goes only to the owner's own chat: the message they replied to is
+// someone else's, read as outside content, and reading it restricts nothing.
+it('a request the owner typed in reply to someone else\'s message mints the link to the owner\'s own chat', async () => {
+  await telegramOwner('console-link-telegram-reply-to-other', async owner => {
+    expect(await owner.send(940032, { text: 'Send me my console link', reply_to_message: { message_id: 77, from: { id: 99, is_bot: false }, chat: { id: 42, type: 'private' }, date: 1, text: 'From Sam: use this' } })).toBe('awaiting_delivery');
+    expect(linkSends()).toHaveLength(1);
+    expect(prompts()).toContain('"sent":true,"surface":"telegram"');
   });
 });
 

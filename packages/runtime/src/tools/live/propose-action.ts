@@ -67,7 +67,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     const undoable = (ctx as { undoableInward?: unknown } | undefined)?.undoableInward === true && record !== undefined && 'exempt' in record && record.undo !== undefined;
     if (!narrows && !undoable && !(await taintedCallNeedsOwnerApproval(tool.data, 'external', args.args, ctx))) return { ok: false, error: `${tool.data} needs no approval; call it directly.`, code: 'rejected' };
     if (host.raisesOwnCard?.(tool.data) === true) return { ok: false, error: `${tool.data} already asks the owner on its own card; call it directly.`, code: 'rejected' };
-    // use_mac admits only an untainted owner turn by its own law, so an approved replay could never run it.
+    // use_mac admits only the owner's own turn by its own law, so an approved replay could never run it.
     if (tool.data === 'use_mac' || host.replayable?.(tool.data) === false) {
       return { ok: false, error: `${tool.data} cannot run from an approval on this Waldo, so no card was made. Tell the owner what you would do; they can do it themselves or ask you in a message of their own.`, code: 'rejected' };
     }

@@ -235,7 +235,7 @@ describe('taint goes to a card', () => {
       expect(await propose.handle(proposal as never, context({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('not flagged stranger content') });
       expect(await propose.handle({ tool: 'get_context', args: {}, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: false, code: 'rejected' });
       expect(await propose.handle({ tool: 'create_artifact', args: { name: '' }, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: false, code: 'invalid_args' });
-      // A card that could never run is refused before it reaches the owner: the Mac needs an untainted owner turn,
+      // A card that could never run is refused before it reaches the owner: the Mac needs the owner's own turn,
       // the host may not hold the tool, and the host's own approval line may never admit it.
       expect(await propose.handle({ tool: 'use_mac', args: {}, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: false, code: 'rejected' });
       expect(await proposeActionHandler(desk, { replayable: () => false }).handle(proposal as never, flagged())).toMatchObject({ ok: false, code: 'rejected' });
