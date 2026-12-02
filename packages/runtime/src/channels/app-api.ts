@@ -34,6 +34,9 @@ import type { ChartSeriesPart } from '../tools/live/show-chart';
 import { appDeviceMutationResultV1Schema, appDeviceRegisterV1Schema, appDeviceRevokeV1Schema, appDevicesResultV1Schema } from '../../../contracts/src/app/devices';
 import { APP_ONBOARDING_PATHS } from './app-onboarding';
 import { APP_FILES_PATH } from './app-files';
+import { OUTPUT_APP_PATHS } from '../output/owner-output';
+import { SCREEN_APP_PATHS } from '../output/screen-routes';
+import { APP_SYNC_SOCKET_PATH } from '../../../contracts/src/app/sync';
 import { APP_PROVIDERS_PATH, handleAppHealthProviders } from '../health/providers/app-providers';
 import { fenceSession } from './session-fence';
 import { CONSOLE_AUTH_WINDOW_SECONDS, CONSOLE_OTP_SEND_LIMIT, CONSOLE_OTP_VERIFY_LIMIT } from './console-signin';
@@ -515,7 +518,7 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
   }
 
   const fileRead = url.pathname.startsWith(`${APP_FILES_PATH}/`);
-  if (fileRead || url.pathname === APP_CHAT_PATH || url.pathname === APP_CHAT_SEND_PATH || url.pathname.startsWith(`${APP_CHAT_SEND_PATH}/`) || url.pathname === APP_THREADS_PATH || url.pathname.startsWith(`${APP_THREADS_PATH}/`) || url.pathname === `${APP_PATH}/controls` || url.pathname === `${APP_PATH}/actions` || url.pathname.startsWith(`${APP_PATH}/actions/`) || (url.pathname === APP_DEVICE_TIMEZONE_PATH && request.method === 'POST') || url.pathname === APP_APPROVALS_PATH || url.pathname === APP_APPROVAL_DECISIONS_PATH || url.pathname === APP_AUTONOMY_PATH || url.pathname === APP_AUTONOMY_CHANGES_PATH || url.pathname === APP_CALENDAR_DAY_PATH || url.pathname === APP_HOME_CARD_PATH || url.pathname === APP_CALENDAR_PROPOSALS_PATH || url.pathname.startsWith(`${APP_GOOGLE_PICTURE_PATH_V1}/`) || url.pathname === APP_WATCHING_PATH || url.pathname.startsWith(`${APP_WATCHING_PATH}/`) || onboarding) {
+  if (fileRead || url.pathname === APP_CHAT_PATH || url.pathname === APP_CHAT_SEND_PATH || url.pathname.startsWith(`${APP_CHAT_SEND_PATH}/`) || url.pathname === APP_THREADS_PATH || url.pathname.startsWith(`${APP_THREADS_PATH}/`) || url.pathname === `${APP_PATH}/controls` || url.pathname === `${APP_PATH}/actions` || url.pathname.startsWith(`${APP_PATH}/actions/`) || (url.pathname === APP_DEVICE_TIMEZONE_PATH && request.method === 'POST') || url.pathname === APP_APPROVALS_PATH || url.pathname === APP_APPROVAL_DECISIONS_PATH || url.pathname === APP_AUTONOMY_PATH || url.pathname === APP_AUTONOMY_CHANGES_PATH || url.pathname === APP_CALENDAR_DAY_PATH || url.pathname === APP_HOME_CARD_PATH || url.pathname === APP_CALENDAR_PROPOSALS_PATH || url.pathname.startsWith(`${APP_GOOGLE_PICTURE_PATH_V1}/`) || url.pathname === APP_WATCHING_PATH || url.pathname.startsWith(`${APP_WATCHING_PATH}/`) || onboarding || SCREEN_APP_PATHS.includes(url.pathname) || OUTPUT_APP_PATHS.includes(url.pathname)) {
     const sending = url.pathname === APP_CHAT_SEND_PATH;
     if ((rating ? request.method !== 'PUT' : !['GET', 'POST'].includes(request.method)) || ((fileRead || url.pathname === APP_CHAT_PATH || url.pathname === APP_APPROVALS_PATH || url.pathname === APP_AUTONOMY_PATH || url.pathname === APP_CALENDAR_DAY_PATH || url.pathname === APP_HOME_CARD_PATH) && request.method !== 'GET') || ((sending || url.pathname === APP_APPROVAL_DECISIONS_PATH || url.pathname === APP_AUTONOMY_CHANGES_PATH || url.pathname === APP_CALENDAR_PROPOSALS_PATH) && request.method !== 'POST')) return fail(405);
     const mutating = request.method === 'POST' || request.method === 'PUT';
@@ -527,7 +530,8 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     const forwarded = new Request(`https://telegram-owner${url.pathname}${url.search}`, {
       method: request.method,
       headers: { 'x-waldo-do-name': who.doName, 'x-waldo-app-session-hash': await linkCodeHash(sessionIdOf(who.credential)!), 'x-waldo-app-origin': publicOrigin(env, url), 'content-type': request.headers.get('content-type') ?? 'application/json',
-        ...(appContractHeaderV1Schema.safeParse(contract).success ? { [APP_CONTRACT_HEADER]: contract! } : {}) },
+        ...(appContractHeaderV1Schema.safeParse(contract).success ? { [APP_CONTRACT_HEADER]: contract! } : {}),
+        ...(url.pathname === APP_SYNC_SOCKET_PATH && request.headers.get('upgrade') ? { upgrade: request.headers.get('upgrade')! } : {}) },
       ...(mutating ? { body: body } : {}),
     });
     try { return await owners.get(owners.idFromName(who.doName)).fetch(forwarded); } catch { return fail(503); }

@@ -15,6 +15,15 @@ export const closeLoopArgsSchema = z.strictObject({
 });
 export type CloseLoopArgs = z.infer<typeof closeLoopArgsSchema>;
 
+// The whole ledger, a page at a time: the page size is paging, not a cap, so next_cursor reaches every loop.
+export const LOOP_PAGE = 50;
+export const listLoopsArgsSchema = z.strictObject({
+  status: z.enum(['open', 'closed', 'all']).default('open').describe('open (default), closed (done or dropped, latest first) or all.'),
+  query: z.string().trim().min(1).max(200).optional().describe('Words to find in a loop\'s title or note; omit to list every one.'),
+  cursor: z.int().min(0).optional().describe('next_cursor from the previous page; omit for the first page.'),
+});
+export type ListLoopsArgs = z.infer<typeof listLoopsArgsSchema>;
+
 // Owner-set proactivity (W6). Quiet hours hold every unrequested message; owner-set reminders still fire.
 export const setProactivityArgsSchema = z.strictObject({
   quiet_start: z.string().regex(/^\d{2}:\d{2}$/).nullable().describe('Local HH:MM when quiet hours start, or null for none.'),

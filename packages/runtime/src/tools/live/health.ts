@@ -180,6 +180,31 @@ export const SIGNALS: Record<HealthReadSignal, Spec> = {
   daytime_hrv: { stored: 'hrv_window', unit: 'ms', fold: 'mean', methods: ['rmssd', 'sdnn'], awake: true },
   heart_rate_peak: { stored: 'heart_rate_window', unit: 'bpm', fold: 'max', value: reading => reading.max ?? null },
   // Read hourly only, as each hour's bands (bins); the value a fold would take is the hour's seconds counted.
+  // Health revision 22. Hourly totals fold as sums, hourly means as means, single readings take the newest of the day.
+  flights_climbed: { stored: 'flights_climbed_window', unit: 'count', fold: 'sum' }, basal_energy: { stored: 'basal_energy_window', unit: 'kcal', fold: 'sum' },
+  total_energy: { stored: 'total_energy_window', unit: 'kcal', fold: 'sum' }, move_time: { stored: 'move_time_window', unit: 'minutes', fold: 'sum' },
+  stand_time: { stored: 'stand_time_window', unit: 'minutes', fold: 'sum' }, wheelchair_pushes: { stored: 'wheelchair_pushes_window', unit: 'count', fold: 'sum' },
+  water: { stored: 'water_window', unit: 'millilitres', fold: 'sum' }, caffeine: { stored: 'caffeine_window', unit: 'milligrams', fold: 'sum' },
+  fiber: { stored: 'fiber_window', unit: 'g', fold: 'sum' }, sugar: { stored: 'sugar_window', unit: 'g', fold: 'sum' }, sodium: { stored: 'sodium_window', unit: 'milligrams', fold: 'sum' },
+  saturated_fat: { stored: 'saturated_fat_window', unit: 'g', fold: 'sum' }, cholesterol: { stored: 'cholesterol_window', unit: 'milligrams', fold: 'sum' },
+  alcoholic_drinks: { stored: 'alcoholic_drinks_window', unit: 'count', fold: 'sum' },
+  walking_speed: { stored: 'walking_speed_window', unit: 'metres_per_second', fold: 'mean' }, walking_step_length: { stored: 'walking_step_length_window', unit: 'centimetres', fold: 'mean' },
+  walking_asymmetry: { stored: 'walking_asymmetry_window', unit: 'percent', fold: 'mean' }, walking_double_support: { stored: 'walking_double_support_window', unit: 'percent', fold: 'mean' },
+  running_speed: { stored: 'running_speed_window', unit: 'metres_per_second', fold: 'mean' }, cycling_speed: { stored: 'cycling_speed_window', unit: 'metres_per_second', fold: 'mean' },
+  speed: { stored: 'speed_window', unit: 'metres_per_second', fold: 'mean' }, steps_cadence: { stored: 'steps_cadence_window', unit: 'steps_per_minute', fold: 'mean' },
+  cycling_cadence: { stored: 'cycling_cadence_window', unit: 'revolutions_per_minute', fold: 'mean' }, environmental_audio: { stored: 'environmental_audio_window', unit: 'decibels_a', fold: 'mean' },
+  headphone_audio: { stored: 'headphone_audio_window', unit: 'decibels_a', fold: 'mean' }, physical_effort: { stored: 'physical_effort_window', unit: 'kilocalories_per_hour_kilogram', fold: 'mean' },
+  height: { stored: 'height', unit: 'metres', fold: 'newest' }, body_mass_index: { stored: 'body_mass_index', unit: 'kilograms_per_square_metre', fold: 'newest' },
+  waist: { stored: 'waist_circumference', unit: 'centimetres', fold: 'newest' }, bone_mass: { stored: 'bone_mass', unit: 'kg', fold: 'newest' },
+  body_water: { stored: 'body_water_mass', unit: 'kg', fold: 'newest' }, basal_metabolic_rate: { stored: 'basal_metabolic_rate', unit: 'kilocalories_per_day', fold: 'newest' },
+  body_temperature: { stored: 'body_temperature', unit: 'celsius', fold: 'newest' }, basal_body_temperature: { stored: 'basal_body_temperature', unit: 'celsius', fold: 'newest' },
+  blood_glucose: { stored: 'blood_glucose', unit: 'millimoles_per_litre', fold: 'newest' }, afib_burden: { stored: 'atrial_fibrillation_burden', unit: 'percent', fold: 'newest' },
+  six_minute_walk: { stored: 'six_minute_walk_distance', unit: 'metres', fold: 'newest' }, walking_steadiness: { stored: 'walking_steadiness', unit: 'percent', fold: 'newest' },
+  stair_ascent_speed: { stored: 'stair_ascent_speed', unit: 'metres_per_second', fold: 'newest' }, stair_descent_speed: { stored: 'stair_descent_speed', unit: 'metres_per_second', fold: 'newest' },
+  breathing_disturbances: { stored: 'breathing_disturbances', unit: 'count_per_hour', fold: 'newest' }, uv_exposure: { stored: 'uv_exposure', unit: 'uv_index', fold: 'newest' },
+  // The structured kinds are read as records, each with its own keys; their fold is only the day's newest value.
+  blood_pressure: { stored: 'blood_pressure', unit: 'millimetres_of_mercury', fold: 'newest' }, health_alerts: { stored: 'health_alert', unit: 'count', fold: 'sum' },
+  ecg: { stored: 'ecg', unit: 'count', fold: 'sum' }, state_of_mind: { stored: 'state_of_mind', unit: 'valence', fold: 'newest' }, workout_routes: { stored: 'workout_route', unit: 'count', fold: 'sum' },
   heart_rate_bins: { stored: 'heart_rate_bins_window', unit: 'seconds', fold: 'sum', value: reading => (reading.bins ? reading.bins.outside.reduce((a, b) => a + b, 0) + reading.bins.inside.reduce((a, b) => a + b, 0) : null) },
 };
 type Session = z.infer<typeof healthWorkoutSessionSchema>;
@@ -288,6 +313,10 @@ const binsByHour = (readings: readonly Reading[], timezone: string) => {
   for (const reading of readings) if (reading.startAt && reading.bins) { const at = Date.parse(reading.startAt); const held = hours.get(at); if (!held || instantOf(reading, timezone) >= instantOf(held, timezone)) hours.set(at, reading); }
   return [...hours.entries()].sort(([a], [b]) => a - b).map(([at, reading]) => ({ at: localIso(at, timezone), from_bpm: reading.bins!.fromBpm, outside_workouts: [...reading.bins!.outside], in_workouts: [...reading.bins!.inside] }));
 };
+// The structured kinds' records, oldest first: each with its day, local time, value and the kind's own keys.
+const STRUCTURED_READS: ReadonlySet<HealthReadSignal> = new Set<HealthReadSignal>(['blood_pressure', 'health_alerts', 'ecg', 'state_of_mind', 'workout_routes']);
+const recordsOf = (readings: readonly Reading[], timezone: string) => [...readings].sort((a, b) => (a.startAt ?? '').localeCompare(b.startAt ?? '') || a.day.localeCompare(b.day))
+  .map(reading => ({ day: reading.day, at: reading.startAt ? localIso(Date.parse(reading.startAt), timezone) : null, value: reading.value, detail: { ...(reading.detail ?? {}) } }));
 // A day's night: its newest reading with a start and an end, and when it began and ended.
 const nightOf = (day: string, readings: readonly Reading[], timezone: string) => {
   const night = [...readings].filter((reading) => reading.startAt && reading.endAt).sort((a, b) => instantOf(b, timezone) - instantOf(a, timezone))[0];
@@ -365,6 +394,7 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock, option
         : args.aggregation === 'hourly' && signal === 'heart_rate_bins' ? { ...base, bins: days.flatMap((day) => binsByHour(held(day), timezone)) }
         : args.aggregation === 'hourly' ? { ...base, hours: days.flatMap((day) => byHour(signal, held(day), timezone)) }
         : args.aggregation === 'nightly' ? { ...base, nights: days.flatMap((day) => nightOf(day, held(day), timezone)) }
+        : STRUCTURED_READS.has(signal) && args.aggregation === 'daily' ? { ...base, days: values, records: recordsOf(group.readings.filter(reading => daysBetween(args.from, reading.day) >= 0 && daysBetween(reading.day, args.to) >= 0), timezone) }
         : { ...base, days: values });
     }
     if (valued === 0) return unavailable('no_readings');

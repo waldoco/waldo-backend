@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openLoopArgsSchema, SCHEDULE_KINDS, setSchedulePreferenceArgsSchema } from './loops';
+import { listLoopsArgsSchema, openLoopArgsSchema, SCHEDULE_KINDS, setSchedulePreferenceArgsSchema } from './loops';
 
 describe('set_schedule_preference arguments', () => {
   it('turns the live scheduled behaviors off and on', () => {
@@ -59,6 +59,16 @@ describe('open_loop note', () => {
     expect(openLoopArgsSchema.safeParse({ ...base, note: 'Did the 18:00 block happen? Training quest wants three a week. Worth acting on if no workout or flat steps.' }).success).toBe(true);
     for (const bad of [{ note: '' }, { note: 'x'.repeat(801) }, { watch_for: 'no workout' }, { note: 5 }, { kind: 'self' }]) {
       expect(openLoopArgsSchema.safeParse({ ...base, ...bad }).success, JSON.stringify(bad).slice(0, 40)).toBe(false);
+    }
+  });
+});
+
+describe('list_loops', () => {
+  it('lists open loops by default and takes a status, words to find and a cursor', () => {
+    expect(listLoopsArgsSchema.parse({})).toEqual({ status: 'open' });
+    for (const ok of [{ status: 'closed' }, { status: 'all', query: 'quote', cursor: 50 }]) expect(listLoopsArgsSchema.safeParse(ok).success, JSON.stringify(ok)).toBe(true);
+    for (const bad of [{ status: 'late' }, { query: '' }, { query: 'x'.repeat(201) }, { cursor: -1 }, { cursor: 1.5 }, { limit: 10 }]) {
+      expect(listLoopsArgsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
 });

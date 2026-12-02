@@ -9,28 +9,32 @@
 
 A route marked **unused** has no caller in app `main` (`src/`, `app/`); the search left out the vendored contracts and tests. `docs/app/REBUILD_APP_BRIEF.md` stays the brief for onboarding order, health consent and the first report; this guide does not repeat it.
 
-## 0. Read this first: ten owner-object routes the Worker does not forward
+## 0. Read this first: eighteen owner-object routes reach the app from deploy 10
 
 The owner object serves these routes:
 - the screen routes in `packages/runtime/src/output/screen-routes.ts:20-29`;
-- the output routes in `packages/runtime/src/output/owner-output.ts:24-28`.
+- the output routes in `packages/runtime/src/output/owner-output.ts:24-30`.
 
-The public Worker's app router, `handleApp` in `packages/runtime/src/channels/app-api.ts`, forwards to the owner object only the paths it lists at `app-api.ts:518`. Everything else gets 404 at `app-api.ts:535`. These ten paths are not in that list.
+**From deploy 10, the public Worker forwards them.** #2471 (`435ed3005`) added `SCREEN_APP_PATHS` and `OUTPUT_APP_PATHS` to the forward in `handleApp` (`packages/runtime/src/channels/app-api.ts`). It also carries the WebSocket upgrade for `/sync/socket`. The routes are:
+- `/knows`, `/knows/history`, `/knows/edit`;
+- `/skills`, `/skills/edit`;
+- `/running`, `/running/stop`;
+- `/pause`;
+- `/form`, `/form/feel`;
+- `/onboarding/progress`, `/onboarding/first-report`;
+- `/sync/handshake`, `/sync/socket`;
+- `/activity`, `/activity/undo`;
+- `/cards/answer`, `/cards/reply`.
 
-**[verified]** A signed-in session called through `handleApp` got these statuses:
-- **404:** `/knows`, `/knows/history`, `/skills`, `/running`, `/pause`, `/form`, `/onboarding/progress`, `/onboarding/first-report`, `/sync/handshake`, `/activity`.
-- **200**, for comparison: `/today`, `/controls?view=day`, `/watching`, `/home-card`, `/calendar/day`, `/memory/import`, `/onboarding/follow-ups`.
+**Deploy 9 and anything earlier still answer 404 on all of them**, `{ "error": "unavailable" }` at the Worker. Call them only against a deploy that includes #2471. Until then, the app should read a 404 as "not offered".
 
-The check was a throwaway copy of `packages/runtime/test/app-watching-do.test.ts` and is not committed.
+`packages/runtime/test/app-forward-screens.test.ts` covers the routes through `handleApp`:
+- signed out, each is refused;
+- signed in, GET and POST reach the owner object;
+- the socket upgrades only with `upgrade: websocket`;
+- an unknown path stays 404.
 
-**[inference]** The POST siblings fail the same way. They are:
-- `/knows/edit`, `/skills/edit`, `/running/stop`;
-- `/pause` (POST), `/form/feel`;
-- `/activity/undo`, `/cards/answer`, `/cards/reply`.
-
-`/sync/socket` is a WebSocket upgrade and needs its own handling.
-
-The tests for these routes call the owner object directly, so none of them caught the gap. **Until the backend forwards them, an app call to any of these routes gets 404.** The fix belongs in `app-api.ts` and is backend work. The routes are marked **not reachable** in the table below.
+The tables below mark these routes **deploy 10**.
 
 ## 1. Every `/app/v1` route
 
@@ -84,14 +88,14 @@ The tests for these routes call the owner object directly, so none of them caugh
 | GET/POST | `/autonomy`, `/autonomy/changes`, `/autonomy/receipts`, `/autonomy/undo` | Standing grants and their receipts | `autonomy.ts:130-133` | — | **unused** |
 | GET | `/connections/google/pictures/{key}` | Google avatar | `controls.ts:393` | `controls` 17 | **unused** |
 | GET/POST | `/findings`, `/findings/actions` | Look-up findings | `onboarding.ts:437-438` | — | **unused** |
-| GET | `/knows`, `/knows/history`; POST `/knows/edit` | What Waldo knows, with history and corrections | `screens.ts` | — | **not reachable** (section 0) |
-| GET | `/skills`; POST `/skills/edit` | Skills | `screens.ts` | — | **not reachable** |
-| GET | `/running`; POST `/running/stop` | Work in flight | `screens.ts` | — | **not reachable** |
-| GET/POST | `/pause` | Pause Waldo | `screens.ts` | — | **not reachable** |
-| GET | `/form`; POST `/form/feel` | Form curve and the owner's feel | runtime `output/form-route.ts:9-10` | — | **not reachable** |
-| GET | `/activity`; POST `/activity/undo` | What Waldo did, and undo | `activity.ts` | — | **not reachable** |
-| POST | `/cards/answer`, `/cards/reply` | Answer a card | `cards.ts` | — | **not reachable** |
-| GET | `/sync/handshake`; WebSocket `/sync/socket` | Revision handshake and live sync | `sync.ts:9-44` | — | **not reachable** |
+| GET | `/knows`, `/knows/history`; POST `/knows/edit` | What Waldo knows, with history and corrections | `screens.ts` | — | **deploy 10** (section 0) |
+| GET | `/skills`; POST `/skills/edit` | Skills | `screens.ts` | — | **deploy 10** |
+| GET | `/running`; POST `/running/stop` | Work in flight | `screens.ts` | — | **deploy 10** |
+| GET/POST | `/pause` | Pause Waldo | `screens.ts` | — | **deploy 10** |
+| GET | `/form`; POST `/form/feel` | Form curve and the owner's feel | runtime `output/form-route.ts:9-10` | — | **deploy 10** |
+| GET | `/activity`; POST `/activity/undo` | What Waldo did, and undo | `activity.ts` | — | **deploy 10** |
+| POST | `/cards/answer`, `/cards/reply` | Answer a card | `cards.ts` | — | **deploy 10** |
+| GET | `/sync/handshake`; WebSocket `/sync/socket` | Revision handshake and live sync | `sync.ts:9-44` | — | **deploy 10** |
 
 ### Onboarding and memory (owner object, the list at `channels/app-onboarding.ts:34`)
 
@@ -106,8 +110,8 @@ The tests for these routes call the owner object directly, so none of them caugh
 | POST | `/onboarding/memory-files` | Import a memory or notes file staged on `/chat/uploads` | `onboarding.ts:429` | `onboarding` 7 | **unused** |
 | GET/POST | `/memory/import` | Memory pasted in place | `onboarding.ts:430-431` | `onboarding` 8 | **unused** |
 | GET/POST | `/consents`, `/consents/withdraw` | Account agreements | `onboarding.ts:434-436` | `onboarding` 3: `current_version` | used |
-| GET | `/onboarding/progress` | Progress per source | `screens.ts` | — | **not reachable** |
-| GET | `/onboarding/first-report` | First report (404 `not_taken_yet` until taken) | `screens.ts:86` | — | **not reachable** |
+| GET | `/onboarding/progress` | Progress per source | `screens.ts` | — | **deploy 10** |
+| GET | `/onboarding/first-report` | First report (404 `not_taken_yet` until taken) | `screens.ts:86` | — | **deploy 10** |
 | GET | `/consent` | Phone-context consents as one page (JSON) | runtime `channels/app-api.ts:363` | `PHONE_CONTEXT` | **unused** |
 
 ### Health (Worker to the health plane, `channels/app-health.ts:398-414`)
@@ -159,7 +163,7 @@ These are proposals waiting on a backend contract; see section 5.
 **The handshake.** `GET /app/v1/sync/handshake` and the socket's `hello` (`sync.ts:24-36`) return one standing per contract: `current`, `behind`, `ahead` or `unknown_to_server`.
 - For each revision the app is behind on, the standing lists the one-line summary from `APP_CONTRACT_CHANGES` (`contract-history.ts:30`).
 - `update_recommended` is true when the app is behind on `health` or `chat`.
-- The handshake is not reachable through the Worker today (section 0).
+- The handshake reaches the app from deploy 10 (section 0).
 
 **Served now** (`APP_SERVED_REVISIONS`, `contract-history.ts:21`):
 
@@ -230,7 +234,7 @@ Each item below runs on live routes in staging today. The app only has to call t
   - `POST /onboarding/actions { request_id, action: 'start' }` arms Waldo's first run.
   - A `start` after onboarding finished is a redo. It arms a fresh first run and a fresh health read, and the redo's first run takes the first report again with a later `taken_at` (#2435, #2450).
   - Key a cached first report by `taken_at`.
-  - The first-report route needs section 0's fix before the app can read it.
+  - The app can read the first-report route from deploy 10 (section 0).
 - **Health history.** `/health/history/chunk`, `/finish` and `/long-history` are live and unused (app #324). The first report no longer waits on `finish` (#2450). The upload still feeds Waldo's history.
 
 ## 4. Live routes with no app consumer, by user value
@@ -238,16 +242,16 @@ Each item below runs on live routes in staging today. The app only has to call t
 The ranking is my judgment of what the owner sees soonest. It is not a ruling.
 
 1. **Health history upload** (`/health/history/*`, `/health/long-history`): months of wearable history for the health wedge. Today Waldo sees only what live ingest sent.
-2. **What Waldo knows** (`/knows`, `/knows/edit`, `/knows/history`): the owner sees and corrects Waldo's model of them. Needs section 0's fix.
-3. **Onboarding follow-ups, summary and progress** (`onboarding` 6, `/onboarding/progress`): setup feels like a conversation, and progress is honest. Progress needs section 0's fix.
-4. **Live sync** (`/sync/socket`, `/sync/handshake`, plus the silent push): the app refreshes when something changes, with no polling, and is told when it is behind. Needs section 0's fix.
+2. **What Waldo knows** (`/knows`, `/knows/edit`, `/knows/history`): the owner sees and corrects Waldo's model of them. From deploy 10.
+3. **Onboarding follow-ups, summary and progress** (`onboarding` 6, `/onboarding/progress`): setup feels like a conversation, and progress is honest. Progress from deploy 10.
+4. **Live sync** (`/sync/socket`, `/sync/handshake`, plus the silent push): the app refreshes when something changes, with no polling, and is told when it is behind. From deploy 10.
 5. **Watching** (`/watching`, close, move): what Waldo is keeping an eye on, which the owner can move or drop.
-6. **Activity and undo** (`/activity`, `/activity/undo`): what Waldo did and why, with undo. Needs section 0's fix.
+6. **Activity and undo** (`/activity`, `/activity/undo`): what Waldo did and why, with undo. From deploy 10.
 7. **Device facts** (unlock, focus, power, app open, sleep plan, contacts, location): more of the owner's day reaches Waldo.
 8. **Chat uploads and files**: send Waldo a document or photo, and get its PDFs back.
 9. **Memory import** (memory files, paste): an existing owner brings their notes.
 10. **Smaller ones:**
-    - `/running` and stop, `/pause`, `/form` and feel, `/skills` (all need section 0's fix);
+    - `/running` and stop, `/pause`, `/form` and feel, `/skills` (from deploy 10);
     - `/home-card`, `/autonomy/*`, `/findings`, `/calendar/proposals`, `/health/settings`, `/weather`, `/auth/renew`, Google pictures.
 
 ## 5. Asking for a new route
@@ -268,7 +272,7 @@ The ranking is my judgment of what the owner sees soonest. It is not a ruling.
    - the schema and route-list entry in `packages/contracts/src/app/<area>.ts`;
    - the revision constant and its `APP_CONTRACT_CHANGES` line;
    - the handler;
-   - the Worker forward in `app-api.ts` (section 0 shows what happens when it is missing);
+   - the Worker forward in `app-api.ts` (without it the route answers 404; see section 0);
    - a test through `handleApp`, not only the owner object.
 
    A new route behind a switch answers 404 until the switch is on.

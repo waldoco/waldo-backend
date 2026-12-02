@@ -409,6 +409,49 @@ describe('get_health', () => {
   });
 });
 
+  // Health contract revision 22: kinds from the phone's health store, each with the fold its grain asks for.
+  describe('revision 22 kinds', () => {
+    const at = (h: number) => ({ start_at: `2026-10-12T0${h}:00:00Z`, end_at: `2026-10-12T0${h + 1}:00:00Z` });
+    const more = { ...series, sources: [{ source: 'apple', consent_epoch: 3, samples: [
+      reading('water_window', '2026-10-12', 300, at(3)), reading('water_window', '2026-10-12', 450, at(4)),
+      reading('walking_speed_window', '2026-10-12', 1.2, at(3)), reading('walking_speed_window', '2026-10-12', 1.4, at(4)),
+      reading('height', '2026-10-12', 1.78, at(3)),
+      reading('body_mass_index', '2026-10-11', 24.5, at(3)), reading('body_mass_index', '2026-10-12', 24.1, at(4)),
+      reading('blood_pressure', '2026-10-12', 128, { ...at(3), detail: { systolic_mmhg: 128, diastolic_mmhg: 82 } }),
+      reading('blood_pressure', '2026-10-12', 118, { ...at(5), detail: { systolic_mmhg: 118, diastolic_mmhg: 76 } }),
+      reading('state_of_mind', '2026-10-12', 0.4, { ...at(3), detail: { kind: 'daily_mood', labels: ['calm'] } }),
+    ] }] };
+    const ask = async (signals: string[], aggregation: 'daily' | 'summary' = 'daily') => {
+      const { calls, handler } = fake({ series: more });
+      const result = await handler.handle({ signals: signals as never, from: '2026-10-11', to: '2026-10-12', aggregation }, ctx);
+      if (!result.ok || !('signals' in result.data)) throw new Error(JSON.stringify(result));
+      return { calls, data: getHealthResultSchema.parse(result.data) as Extract<ReturnType<typeof getHealthResultSchema.parse>, { signals: unknown }> };
+    };
+
+    it('sums hourly totals, means hourly means and takes the newest of a single reading, each in its unit', async () => {
+      const { data, calls } = await ask(['water', 'walking_speed', 'height', 'body_mass_index']);
+      const lastDay = (entry: { days?: readonly { value: number | null }[] }) => entry.days?.at(-1)?.value;
+      expect(data.signals.map(entry => [entry.signal, entry.unit, lastDay(entry)])).toEqual([
+        ['water', 'millilitres', 750], ['walking_speed', 'metres_per_second', 1.3], ['height', 'metres', 1.78], ['body_mass_index', 'kilograms_per_square_metre', 24.1],
+      ]);
+      expect(JSON.parse(String(calls[1]!.args.p_payload)).signals).toEqual(['water_window', 'walking_speed_window', 'height', 'body_mass_index']);
+    });
+
+    it('lists each blood pressure and mood record with its own keys, oldest first', async () => {
+      const { data } = await ask(['blood_pressure', 'state_of_mind']);
+      const [pressure, mood] = data.signals;
+      expect(pressure?.records?.map(record => [record.day, record.value, record.detail])).toEqual([
+        ['2026-10-12', 128, { systolic_mmhg: 128, diastolic_mmhg: 82 }], ['2026-10-12', 118, { systolic_mmhg: 118, diastolic_mmhg: 76 }],
+      ]);
+      expect(mood?.records?.[0]?.detail).toEqual({ kind: 'daily_mood', labels: ['calm'] });
+    });
+
+    it('gives a summary no records', async () => {
+      const { data } = await ask(['blood_pressure'], 'summary');
+      expect(data.signals[0]?.records).toBeUndefined();
+    });
+  });
+
 describe('get_health at a finer grain than a day', () => {
   it('gives each hour of a signal read by the hour, by its local start', async () => {
     const { handler } = fake({});

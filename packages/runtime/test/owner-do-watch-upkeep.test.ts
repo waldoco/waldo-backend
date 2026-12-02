@@ -287,9 +287,11 @@ describe('Gmail and Calendar watch upkeep', () => {
       expect(w.watches('gmail_watch'), 'nothing is retried inside the backoff').toEqual(['conn-1']);
       await w.pass();
       expect(w.watches('gmail_watch')).toEqual(['conn-1', 'conn-1']);
-      // The console prints the failed summary only; the trace table holds the success that followed it.
+      // The console prints the failed summary only (checked above, with the refusal); the trace table holds the success that
+      // followed it. The table keeps the newest steps only, and the owner's other runs over these hours can carry the failed
+      // step out of it, so only the success is read there.
       expect(summaries()).toEqual(['gmail_watches:accounts=1:started=0:failed=1:skipped=0']);
-      expect(w.traced('gmail_watch').map(line => line.ok).filter((_ok, index, all) => index === 0 || index === all.length - 1)).toEqual([false, true]);
+      expect(w.traced('gmail_watch').at(-1)?.ok).toBe(true);
       expect(w.watches('calendar_watch'), 'a mail-only grant is never watched for calendar').toEqual([]);
       expect(w.traced('calendar_watch')).toEqual([]);
     });
