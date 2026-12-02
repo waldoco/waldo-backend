@@ -115,11 +115,14 @@ const ticketOf = (text: string) => new URL(/https:\/\/\S+/.exec(text)![0]).searc
 const everywhere = async (state: DurableObjectState, owner: Owner) => {
   const kv = [...(await state.storage.list()).entries()].filter(([key]) => key !== 'console:link');
   const traces = state.storage.sql.exec('SELECT * FROM trace_log').toArray();
-  return { prompts: world.requests.join('\n'), outputs: world.outputs.join('\n'), traces: JSON.stringify(traces), logs: owner.logged(), otlp: world.otlp.join('\n'), stored: JSON.stringify(kv),
+  // Every table the owner object keeps, memory and claims included.
+  const tables = state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").toArray()
+    .map(({ name }) => [name, state.storage.sql.exec(`SELECT * FROM "${name}"`).toArray()] as const);
+  return { prompts: world.requests.join('\n'), outputs: world.outputs.join('\n'), traces: JSON.stringify(traces), logs: owner.logged(), otlp: world.otlp.join('\n'), stored: JSON.stringify(kv), tables: JSON.stringify(tables),
     replies: world.sends.filter(sent => !sent.text.includes('/console?t=')).map(sent => sent.text).join('\n') };
 };
 
-it('the owner\'s own request sends one link to their Telegram chat; it reaches no prompt, model output, trace, log or transcript', async () => {
+it('the owner\'s own request sends one link to their Telegram chat; it reaches no prompt, model output, trace, log, transcript or stored table', async () => {
   await telegramOwner('console-link-telegram-own', async owner => {
     expect(await owner.send(940001, { text: 'Can you send me my console link?' })).toBe('awaiting_delivery');
     expect(linkSends()).toHaveLength(1);
@@ -137,6 +140,7 @@ it('the owner\'s own request sends one link to their Telegram chat; it reaches n
     for (const sink of ['prompts', 'otlp'] as const) expect(sinks[sink], sink).toContain('send_console_link');
     expect(sinks.otlp).toContain('Can you send me my console link?');
     expect(sinks.traces).toContain('send_console_link');
+    expect(sinks.tables).toContain('console_link');
     expect(prompts()).toContain('"sent":true,"surface":"telegram"');
     for (const [sink, text] of Object.entries(sinks)) {
       expect(text, sink).not.toContain(link);
