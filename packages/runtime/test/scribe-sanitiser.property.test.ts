@@ -131,8 +131,9 @@ function inspectExternal(payload: SanitiseInput['payload'], destination: Sanitis
 }
 
 // Owner ruling, 1 December 2026 ("we should have nothing to hide from model"): outside content reaches the model whole,
-// readings included, while every destination it could leave or be kept through still refuses them.
-const EGRESS = ['send_message', 'memory_block'] as const;
+// readings included, while the outbox and memory still refuse them. A send to another person may carry them (owner ruling,
+// 1 December 2026); the owner's word or their card decides that send.
+const EGRESS = ['outbox', 'memory_block'] as const;
 
 function expectRefusedWhereItLeaves(payload: SanitiseInput['payload']) {
   for (const destination of EGRESS) {
@@ -448,10 +449,10 @@ describe('Scribe sanitiser properties', () => {
     );
   });
 
-  // A plain derived-score word with a bare number is ordinary text on a read into the owner's turn, and stays health at every
-  // memory and egress destination; a score suffix, a % or a unit is a reading, which the model now reads whole and which
-  // still never leaves (owner ruling, 1 December 2026).
-  it('lets plain-word numbers and scored readings through an external read and keeps them out of memory and sends', () => {
+  // A plain derived-score word with a bare number is ordinary text on a read into the owner's turn, and stays health in memory
+  // and the outbox; a score suffix, a % or a unit is a reading, which the model now reads whole and which memory and the
+  // outbox still refuse (owner ruling, 1 December 2026).
+  it('lets plain-word numbers and scored readings through an external read and keeps them out of memory and the outbox', () => {
     fc.assert(
       fc.property(
         fc.constantFrom('Form', 'form', 'Load', 'load', 'Recovery', 'recovery'),
@@ -467,7 +468,7 @@ describe('Scribe sanitiser properties', () => {
             expect(JSON.stringify(read.payload)).toContain(JSON.stringify(text).slice(1, -1));
             expect(read.redactions).not.toContainEqual(expect.objectContaining({ kind: 'health_value' }));
           }
-          for (const destination of ['memory_block', 'send_message', 'draft_email'] as const) {
+          for (const destination of ['memory_block', 'outbox'] as const) {
             expect(sanitise({ payload: `${word} ${value}`, destination, canary_tokens: CANARIES, source_taint: null })).toMatchObject({ ok: false, check: 'health_value' });
           }
           for (const scored of [`${word} score ${value}`, `${word}${separator}${value}%`, `${word}${separator}${value} bpm`]) {

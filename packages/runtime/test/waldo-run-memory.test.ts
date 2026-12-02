@@ -6,7 +6,10 @@ import { TOOL_PERMISSIONS, triggerTypeSchema, type LLMRequest, type ToolName } f
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import { ownerJobAdmission } from '../src/identity/surface-owner-admission';
 import type { ConversationStore } from '../src/channels/conversation-store';
-import { DAY_CARD_TOOLS, LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
+import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
+
+// A day card's own tools: its reads, a card for any change, and closing a loop and keeping a note.
+const DAY_CARD_TOOLS: readonly ToolName[] = [...OUTSIDE_TEXT_JOB_TOOLS, 'close_loop', 'remember'];
 import { claimStore, memoryPrompt, withOutsideNotes, WALDO_RUN_REF, type ClaimStore } from '../src/memory/claims';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
@@ -80,10 +83,7 @@ const offeredTo = async (toolNames: readonly ToolName[]) => {
 };
 
 describe('which runs Waldo starts hold remember', () => {
-  it('a check-back holds remember, never forget_memory; a job over outside text holds neither', async () => {
-    const checkBack = await offeredTo(LOOP_CHECK_BACK_TOOLS);
-    expect(checkBack).toContain('remember');
-    expect(checkBack).not.toContain('forget_memory');
+  it('a job over outside text holds neither remember nor forget_memory', async () => {
     const outside = await offeredTo(OUTSIDE_TEXT_JOB_TOOLS);
     for (const name of ['remember', 'forget_memory']) expect(outside).not.toContain(name);
   });
@@ -138,7 +138,7 @@ describe('a Brief over the owner\'s calendar', () => {
       expectedPhysicalDoId: 'actual-do', job: 'brief', occurrenceKey: `brief:${crypto.randomUUID()}`, occurredAt: Date.now() - 1 });
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture', toolLoader: 'harness' }];
     args[1] = conversation; args[3] = () => undefined; args[5] = tools as never; args[7] = false; args[10] = gateway;
-    args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, leanScheduled: true, promptOwnText: () => clean };
+    args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, promptOwnText: () => clean };
     await createOwnerResponder(...args).prompt('card:brief:1', 'telegram-1', 'Write the Daily Brief for today.\n\nCalendar: Northwind pitch, Friday 10:00',
       async (_hop, work) => work(), 'telegram', DAY_CARD_TOOLS, undefined, undefined, undefined, clean ? 'as_read' : 'external', 'plans', undefined, undefined, true);
     const asked = requests.filter((request) => !request.response_format);

@@ -9,7 +9,7 @@ import { ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess
 import { modelCost } from '../llm/pricing';
 import { OWNER_TURN_CALL_TIMEOUT_MS } from '../llm/time-budget';
 import { InMemoryCircuitBreaker, RuntimeLLMProvider, type BreakerSnapshot, type CircuitBreaker, type LLMGatewayAdapter } from '../llm/provider';
-import { numericHealthInJsonText, numericHealthInValue, sanitise } from '../scribe/sanitiser';
+import { sanitise } from '../scribe/sanitiser';
 import { TASK_LEASE_MS, type TaskBrief, type TaskTicket } from './jobs';
 import { FINISH_TASK, unreplayable } from './profiles';
 import { NUDGE_LINES, type NudgeCode } from './watchdog';
@@ -124,8 +124,7 @@ const droppedSteps = (dropped: readonly LLMToolTurn[]): string => {
   for (const turn of dropped) {
     const note = leadingNote(turn.output);
     if (note) carried.push(note.slice(DROPPED_STEPS_NOTE.length, -NOTE_END.length));
-    // The note is checkpointed, and arguments that carry a health reading are not stored.
-    if (unreplayable(turn.call.name)) acted.push(`${turn.call.name} ${numericHealthInJsonText(turn.call.arguments) ? '(arguments not kept)' : turn.call.arguments.slice(0, 300)} (already run; do not run it again)`);
+    if (unreplayable(turn.call.name)) acted.push(`${turn.call.name} ${turn.call.arguments.slice(0, 300)} (already run; do not run it again)`);
     else counts.set(turn.call.name, (counts.get(turn.call.name) ?? 0) + 1);
   }
   // On one line, so the note ends at its first NOTE_END whatever the arguments it quotes hold.
@@ -196,8 +195,6 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
             try { args = JSON.parse(call.arguments || '{}'); } catch { args = undefined; }
             const parsed = taskResultSchema.safeParse(args);
             if (!parsed.success) return { ok: false, error: `The result did not match ${FINISH_TASK}: ${parsed.error.issues.map(issue => issue.path.join('.') || 'result').join(', ')}.`, error_code: 'invalid_args', fix: `Call ${FINISH_TASK} again with every field.`, retryable: false, code: 'invalid_args' };
-            // A result is stored until the owner hears it, and the owner's health values are never stored.
-            if (numericHealthInValue(parsed.data)) return { ok: false, error: 'The result names health readings with their numbers, which a task never stores.', error_code: 'invalid_args', fix: `Describe them in words (for example "above the usual range") and call ${FINISH_TASK} again.`, retryable: false, code: 'rejected' };
             finished = parsed.data;
             return { ok: true, data: { recorded: true } };
           }

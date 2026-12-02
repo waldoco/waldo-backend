@@ -1,6 +1,5 @@
 import { appControlsRequest } from './app-controls';
 import { HEALTH_READ_TOOLS, loadedToolsBook, noteHealthShared, PHONE_TOOLS } from '../tools/loaded';
-import { deliveredLately } from './scheduled-run';
 import { appGooglePicture, googlePictures } from './app-google-picture';
 import { wearablesCatalogue } from '../health/wearables';
 import { APP_ONBOARDING_PATHS, appOnboardingRequest, ownerOnboardingHost } from './app-onboarding';
@@ -350,7 +349,7 @@ import { gateHealthReads } from '../tools/health-gate';
 import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-reads';
 import { loopInboxPort } from '../inbox/loop-port';
 import { forgetApprovedCalls, keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
-import { onboardingArrived } from '../onboarding/core-set';
+import { onboardingArrived } from '../onboarding/core-set'; import { seedKnowTheOwner } from '../onboarding/know-the-owner';
 import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop';
 import { runLease } from '../tasks/run-lease';
@@ -2217,7 +2216,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:(finished=false)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,finished).catch(()=>undefined));this.reconcileLookup(runtime);},
+            setupDone:()=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime).catch(()=>undefined));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -4240,9 +4239,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private continueWelcome(runtime: OwnerRuntime): void {
     this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
   }
-  private async onboardingRun(runtime: OwnerRuntime, finished = false): Promise<void> {
-    const memory = claimStore(this.ctx.storage.sql), book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
-    await onboardingArrived(book, [...memory.claims(), ...memory.claims('promoted')], runtime.onboardingGoal(), Date.now(), finished);
+  private async onboardingRun(runtime: OwnerRuntime): Promise<void> {
+    seedKnowTheOwner(this.ctx.storage.sql, Date.now()); const book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
+    await onboardingArrived(book, Date.now());
   }
   // A fixed one-minute window per owner DO: 90 console reads, 20 console actions.
   private consoleRateLimited(kind: 'read' | 'action'): Response | null {
@@ -5377,7 +5376,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const updates = updateBook(storage.sql);
     // App-only owners get no proactive work on a fallback zone: only the owner's own time-zone choice confirms one.
     const armable = (_kind: ScheduleKind) => channel !== 'app' || this.zoneSettled();
-    const armOwnJobs = (timezone: string, now: number) => schedPrefs.enabled('nightly') && armable('nightly') ? armNightly(scheduler, timezone, now) : Promise.resolve();
+    const armOwnJobs = (timezone: string, now: number) => armable('nightly') ? armNightly(scheduler, timezone, now) : Promise.resolve();
     // The owner's own time zone, from the console or from chat: the directory keeps it first, then this object applies it,
     // confirms it and re-arms the owner's jobs on it. Runtimes are rebuilt so values captured at build time follow the zone;
     // from inside a turn, the turn's own runtime is kept, since its stop and steer controls are reached through it.
@@ -5594,9 +5593,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // core, the phone tools for an owner with the app and every health read; everything else is in the catalogue, reached
     // through find_tools and use_tool, so the cached tool prefix does not shift from run to run.
     const promotedTools = () => [...(this.appBound() ? PHONE_TOOLS : []), ...HEALTH_READ_TOOLS];
-    const router = { toolRounds: { store: toolRoundsStore(storage.sql), desk: async (id: string) => ledgerState(storage.sql, id) }, asyncTools: asyncToolsEnabled(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), leanScheduled: this.env.WALDO_LEAN_SCHEDULED === '1', modelSetWakes: this.env.MODEL_SET_WAKES === '1', undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
+    const router = { toolRounds: { store: toolRoundsStore(storage.sql), desk: async (id: string) => ledgerState(storage.sql, id) }, asyncTools: asyncToolsEnabled(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), modelSetWakes: this.env.MODEL_SET_WAKES === '1', undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
       promotedTools, noteLoaded: (names: readonly string[]) => loadedTools.note(names, Date.now()),
-      waldoSent: () => deliveredLately(finalOutbox.records(), Date.now()),
       // How a loop run ended, kept only for the traces a run is waiting on.
       runEnded: (trace: string, end: RunEndReport) => { if (wakeEnds.has(trace)) wakeEnds.set(trace, end); },
       inwardMade: (trace: string, line: string) => { wakeMade.get(trace)?.push(line); } };
@@ -5973,7 +5971,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     }, trace, now);
     // A consolidation-only pass, soon: re-arming from inside a catch-up's own run replaces its row, so the run's settle keeps it.
     const armCatchUp = async () => {
-      if (!schedPrefs.enabled('nightly')) return;
       const at = Date.now() + NIGHTLY_CATCH_UP_DELAY_MS;
       await scheduler.schedule({ id: NIGHTLY_CATCH_UP_ID, kind: 'dreaming', payloadRefs: { id: NIGHTLY_CATCH_UP_ID }, occurrenceAt: at, dueAt: at, recurrence: null });
     };
@@ -6010,7 +6007,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // Onboarding's follow-ups: one machine job per new set of setup answers; its worker proposes, the brain keeps them once.
     const followUps = setupFollowUps({ sql: storage.sql, book: () => this.jobs(), claims: memory, loops, goal: () => onboardingGoal(storage.kv, quests, ownerRef).line(), healthMemory: () => healthMemoryOn(identity), now: Date.now,
       newId: () => crypto.randomUUID(), transaction: work => storage.transactionSync(work), wake: due => armTaskJobsWake(storage, due), log: entry => log({ trace: 'onboarding:follow_ups', hop: 'setup_follow_ups', ms: 0, ok: true, code: entry.code, ...(entry.detail ? { detail: entry.detail } : {}) }) });
-    const upkeep = nightUpkeep({ setupBrief: row => followUps.brief(row), book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, nightly: () => schedPrefs.enabled('nightly'), health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
+    const upkeep = nightUpkeep({ setupBrief: row => followUps.brief(row), book: () => this.jobs(), kv: storage.kv, transaction: work => storage.transactionSync(work), memory, episodes, inbox: inboxStore(storage.sql, Date.now), now: Date.now, zone: () => clock.timezone, health: () => healthMemoryOn(identity), setup: joinSetup, told: since => toldToday(storage.sql).since(since), wake: due => armTaskJobsWake(storage, due), log, flags: { validity: this.env.MEMORY_VALIDITY === '1', sources: this.env.MEMORY_NIGHTLY_SOURCE_UPDATES === '1', people: this.env.PEOPLE_MAP === '1' } });
     const nightlyPass = recordedRun(runs, 'nightly', NIGHTLY_RUN, async (entry: ScheduleEntry) => {
       const trace = `${entry.id}:${entry.occurrence_at}`;
       const started = Date.now();
@@ -6658,7 +6655,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       get timezone() { return clock.timezone; }, ready };
     this.runtimes[channel] = runtime; this.runtimeOwners[channel] = owner;
     // A welcome build an earlier release left building is finished once, by whichever runtime starts first, and the loop's onboarding run carries the owner on.
-    if (welcomeBuild(storage.sql).settle(Date.now())) this.ctx.waitUntil(this.onboardingRun(runtime, true).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
+    if (welcomeBuild(storage.sql).settle(Date.now())) this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
     return runtime;
   }
 }

@@ -38,11 +38,11 @@ describe('a health department\'s standing baseline', () => {
     expect(currentBaseline(claims, 'sleep')!.id).toBe(owner.id);
   }));
 
-  it('refuses a reading, a department outside the closed set, and anything while the owner keeps no health in memory', () => withStore(claims => {
-    expect(setHealthBaseline(claims, write('Resting heart rate sits at 52 bpm overnight.', { department: 'recovery_autonomic' }), AT)).toEqual({ status: 'refused', reason: 'reading' });
+  it('keeps a reading; refuses a department outside the closed set, and anything while the owner keeps no health in memory', () => withStore(claims => {
+    expect(setHealthBaseline(claims, write('Resting heart rate sits at 52 bpm overnight.', { department: 'recovery_autonomic' }), AT)).toMatchObject({ status: 'stored' });
     expect(setHealthBaseline(claims, write('Steady.', { department: 'Sleep' }), AT)).toEqual({ status: 'refused', reason: 'department' });
     expect(setHealthBaseline({ ...claims, keepsHealth: () => false }, write('Steady.'), AT)).toEqual({ status: 'refused', reason: 'health_off' });
-    expect(claims.claims()).toEqual([]);
+    expect(claims.claims().map(claim => claim.text)).toEqual(['Resting heart rate sits at 52 bpm overnight.']);
   }));
 
   it('an owner\'s added health entry keeps the department they picked; Waldo\'s notes outside the set file none', () => withStore(claims => {
@@ -58,11 +58,9 @@ describe('set_health_baseline, the tool', () => {
     .find(handler => handler.name === 'set_health_baseline')!;
   const args = { department: 'sleep', text: 'Steady through the week.', confidence: 'medium', confidence_reason: 'Months of nights.', evidence: [] };
 
-  it('writes the baseline from a clean run, and refuses one that read outside content or a reading', () => withStore(async claims => {
-    expect(await tool(claims).handle({ ...args }, { toolArgSourceTaint: 'external' } as never)).toMatchObject({ ok: false });
-    expect(claims.claims()).toEqual([]);
-    expect(await tool(claims).handle({ ...args, text: 'Resting heart rate sits at 52 bpm.' }, {} as never)).toMatchObject({ ok: false });
-    expect(await tool(claims).handle({ ...args }, {} as never)).toMatchObject({ ok: true, data: { status: 'stored' } });
-    expect(currentBaseline(claims, 'sleep')).toMatchObject({ text: 'Steady through the week.', origin: 'agent' });
+  it('writes the baseline, readings included, whether or not the run read outside content (only the model\'s flag fences)', () => withStore(async claims => {
+    expect(await tool(claims).handle({ ...args }, { toolArgSourceTaint: 'external' } as never)).toMatchObject({ ok: true, data: { status: 'stored' } });
+    expect(await tool(claims).handle({ ...args, text: 'Resting heart rate sits at 52 bpm.' }, {} as never)).toMatchObject({ ok: true, data: { status: 'revised' } });
+    expect(currentBaseline(claims, 'sleep')).toMatchObject({ text: 'Resting heart rate sits at 52 bpm.', origin: 'agent' });
   }));
 });

@@ -35,7 +35,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_OWNER_FIRST: gap('owner messages take the chain before queued machine turns; the trial runs one owner turn at a time with no machine work queued'),
   WALDO_ONE_TIMELINE: gap('the owner\'s WhatsApp turns share the app chat\'s chain; the trial runs the app surface only, so it never sees a WhatsApp turn in its history'),
   WALDO_JOB_OUTCOME_ROWS: gap('a background job stores a keyed stub in place of its prompt, so a later job turn on the same chain (the Close after the Brief) no longer reads the earlier job\'s prompt; app owner turns already did not, and the trial runs no job turn after another'),
-  WALDO_LEAN_SCHEDULED: mapped('the trial\'s triage turns run as the Waldo-first scheduled runs the owner object marks them, on the lean view and its shared menu'),
   UNDOABLE_INWARD: gap('an undoable inward change runs without a card in any run; the trial\'s runs still card it, so a staging run with the switch on acts where the trial raises a card'),
   MODEL_SET_WAKES: mapped('the trial\'s day cards and triage turns may leave themselves a follow-up, as the owner object\'s do; no trial step fires its check-back yet'),
   WALDO_THINKING_REPLAY: gap("a Claude turn replays its thinking across tool rounds, and every turn's closing round keeps its tool list; the live profile runs on OpenAI (a Claude staging is refused), so a trial sees only the kept tool list at a close"),
@@ -183,7 +182,6 @@ export type StagingProfile = Readonly<{
   compaction: CompactionSettings;
   forgetBarrier: ForgetBarrierMode;
   semantic: boolean;
-  leanScheduled: boolean;
   modelSetWakes: boolean;
 }>;
 
@@ -197,7 +195,6 @@ export const stagingProfile = (vars: StagingVars): StagingProfile => {
     compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
     forgetBarrier: vars.WALDO_FORGET_BARRIER === 'on' ? 'items' : 'reads',
     semantic: vars.MEMORY_SEMANTIC_RECALL === '1',
-    leanScheduled: vars.WALDO_LEAN_SCHEDULED === '1',
     modelSetWakes: vars.MODEL_SET_WAKES === '1',
   };
 };

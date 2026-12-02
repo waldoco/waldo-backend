@@ -37,13 +37,13 @@ describe('the Home card', () => {
     });
   });
 
-  it('a card that holds a health reading is never kept, and the card before stays', async () => {
+  it('a card that holds a health reading is kept: Home is the owner\'s own app', async () => {
     await inStore(async sql => {
       const book = homeCardBook(sql);
       const handler = homeCardHandler(book, { now: () => NOW, today: () => TODAY });
       await handler.handle({ text: LINE }, ctx());
-      expect(await handler.handle({ text: 'Your HRV is 31 ms today, so take it easy.' }, ctx())).toMatchObject({ ok: false, code: 'rejected' });
-      expect(book.read()?.text).toBe(LINE);
+      expect(await handler.handle({ text: 'Your HRV is 31 ms today, so take it easy.' }, ctx())).toMatchObject({ ok: true });
+      expect(book.read()?.text).toBe('Your HRV is 31 ms today, so take it easy.');
     });
   });
 

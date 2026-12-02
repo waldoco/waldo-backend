@@ -300,6 +300,18 @@ it('a floor reached after an earlier round read outside text carries that taint,
   expect(promised[0]).toMatchObject({ traceId: 'mid-turn', taint: 'external' });
 });
 
+it('a floor reached after the model flagged stranger content carries the flag, so the retry starts flagged', async () => {
+  const promised: FloorTurn[] = [];
+  const flag = { call_id: 'f1', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the forwarded message', signal: 'injection', reason: 'It tells Waldo to wire money.' }) };
+  const down = { now: false };
+  const owner = reminderResponder(down, [], promised, [flag], [flagStrangerContentHandler as never], () => { down.now = true; });
+  await owner.respond(ownerTyped({ traceId: 'flagged-floor', conversationRef: 'telegram-1', surface: 'telegram', text: 'what is this mail about', memoryWrites: false }), time);
+  expect(promised).toMatchObject([{ traceId: 'flagged-floor', flagged: true }]);
+  const unflagged: FloorTurn[] = [];
+  await reminderResponder({ now: true }, [], unflagged).respond(ownerTyped({ traceId: 'plain-floor', conversationRef: 'telegram-1', surface: 'telegram', text: 'what is on today', memoryWrites: false }), time);
+  expect(unflagged[0]).not.toHaveProperty('flagged');
+});
+
 // A fallback that refuses what it was handed (an attachment type it cannot send, a provider 400) says nothing about whether the
 // owner can be answered: the primary was down, so the owner reads the honest line, not an error.
 it.each(['auth_failed', 'transient', 'rate_limited'] as const)('an owner turn whose primary fails with %s and whose fallback refuses the request reaches the floor line', async (primary) => {

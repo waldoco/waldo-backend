@@ -4,8 +4,7 @@ import { EXTERNAL_ORIGIN_TOOLS, PRIVILEGED_ACTION_TOOLS, TOOL_PERMISSIONS, trigg
 import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { ConversationStore } from '../src/channels/conversation-store';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
-import { DAY_CARD_TOOLS, LOOP_CHECK_BACK_TOOLS } from '../src/channels/check-back';
-import { SCHEDULED_MENU } from '../src/channels/scheduled-run';
+import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { ownerJobAdmission } from '../src/identity/surface-owner-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { autonomyGateCheckHook, TAINT_REFUSED_REASON, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../src/hooks/registry';
@@ -21,15 +20,21 @@ const CHAIN = 'telegram-7';
 const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
 const allowed = (name: string) => triggerTypeSchema.options.filter((trigger) => (TOOL_PERMISSIONS[trigger] as readonly string[]).includes(name));
 
+// A day card's own tools: its reads, a card for any change, and closing a loop and keeping a note.
+const DAY_CARD_TOOLS: readonly ToolName[] = [...OUTSIDE_TEXT_JOB_TOOLS, 'close_loop', 'remember'];
+// The handlers the runs below hold: every job kind's tools, the triage tools, and tools no job kind names.
+const HELD = [...DAY_CARD_TOOLS, 'get_context', 'read_memory', 'search_episodes', 'open_loop', 'send_email', 'propose_calendar_change', 'propose_calendar_plan', 'offer_replies',
+  'web_search', 'browse_page', 'search_communication', 'send_message', 'set_reminder', 'cancel_reminder'];
+
 type Step = Readonly<{ tool: string; args: unknown }>;
 // flag: the run holds the real flag_stranger_content in place of the fake, so a step can flag what the run read.
-const harness = async (steps: Step[], { lean = true, loader = true, sent = [], flag = false }: { lean?: boolean; loader?: boolean; sent?: readonly Readonly<{ at: number; text: string }>[]; flag?: boolean } = {}) => {
+const harness = async (steps: Step[], { loader = true, flag = false }: { loader?: boolean; flag?: boolean } = {}) => {
   const calls: string[] = [];
   // What each call that ran was dispatched under: the run's mark so far and its authority class.
   const marks: Readonly<{ tool: string; taint: unknown; origin: unknown }>[] = [];
   const fake = (name: string) => ({ name: name as ToolName, description: `The ${name} tool.`, schema: z.object({}).passthrough(), trigger_allowlist: allowed(name),
     handle: async (_args: unknown, ctx: { toolArgSourceTaint?: unknown; runOrigin?: unknown }) => { calls.push(name); marks.push({ tool: name, taint: ctx.toolArgSourceTaint ?? null, origin: ctx.runOrigin }); return { ok: true as const, data: { done: name }, source_taint: (EXTERNAL_ORIGIN_TOOLS as readonly string[]).includes(name) ? 'external' as const : null }; } });
-  const tools = [...new Set([...SCHEDULED_MENU, 'web_search', 'browse_page', 'search_communication', 'send_message', 'set_reminder', 'cancel_reminder'])].filter((name) => name !== 'get_context').map(fake);
+  const tools = [...new Set(HELD)].filter((name) => name !== 'get_context').map(fake);
   const requests: LLMRequest[] = [];
   const logs: TurnLogEntry[] = [];
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
@@ -43,7 +48,7 @@ const harness = async (steps: Step[], { lean = true, loader = true, sent = [], f
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = [loader ? { openaiApiKey: 'fixture', toolLoader: 'harness' } : 'fixture'];
   args[1] = store; args[3] = (entry) => logs.push(entry); args[5] = (flag ? tools.map((tool) => tool.name === 'flag_stranger_content' ? flagStrangerContentHandler : tool) : tools) as never; args[7] = false; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, ...(lean ? { leanScheduled: true } : {}), waldoSent: () => sent };
+  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } };
   return { calls, marks, requests, logs, owner: createOwnerResponder(...args) };
 };
 // A Waldo-started run as the owner DO starts one, Waldo-first: tainted by what its job read, or clean (a check-in on the
@@ -68,7 +73,7 @@ describe('a Waldo-started run reaches the owner\'s whole catalogue', () => {
     const { owner, calls, requests } = await harness([
       { tool: FIND_TOOLS, args: { names: ['offer_replies'] } },
       { tool: USE_TOOL, args: { name: 'offer_replies', arguments: { choices: ['Move it', 'Keep it'] } } },
-    ], { lean: false });
+    ]);
     expect(DAY_CARD_TOOLS).not.toContain('offer_replies');
     await wake(owner, 'card:brief:3', DAY_CARD_TOOLS);
     const first = requests.find((request) => !request.response_format)!;
@@ -76,15 +81,6 @@ describe('a Waldo-started run reaches the owner\'s whole catalogue', () => {
     expect(JSON.stringify({ ...first, tools: undefined })).toMatch(/- reminders: [a-z_, ]*offer_replies/);
     expect(requests.at(-1)!.tool_turns!.find((turn) => turn.call.name === FIND_TOOLS)!.output).toContain('"name":"offer_replies"');
     expect(calls).toEqual(['offer_replies']);
-  });
-
-  it('a lean run calls a menu tool outside its job kind\'s list and it runs, so nothing it is offered is refused for its kind', async () => {
-    const { owner, calls, requests } = await harness([{ tool: 'list_reminders', args: {} }, { tool: 'offer_replies', args: { choices: ['Yes', 'Later'] } }]);
-    await wake(owner, 'heartbeat:1', LOOP_CHECK_BACK_TOOLS);
-    expect(LOOP_CHECK_BACK_TOOLS).not.toContain('offer_replies');
-    expect(SCHEDULED_MENU).toContain('offer_replies');
-    expect(calls).toEqual(['list_reminders', 'offer_replies']);
-    expect(JSON.stringify(requests.at(-1)!.tool_turns)).not.toContain('this run may call only');
   });
 
   it('a send fed by mail text runs; once the model flags the mail, the call never runs and the model is pointed at the owner\'s card', async () => {
@@ -132,7 +128,7 @@ describe('a Waldo-started run reaches the owner\'s whole catalogue', () => {
   });
 
   it('without the harness loader a run keeps its job kind\'s list, so its function list does not grow to every tool', async () => {
-    const { owner, requests } = await harness([], { lean: false, loader: false });
+    const { owner, requests } = await harness([], { loader: false });
     await wake(owner, 'card:brief:2', DAY_CARD_TOOLS);
     const offered = (requests.at(-1)!.tools ?? []).map((tool) => tool.name);
     expect(offered).not.toContain('web_search');
@@ -204,12 +200,6 @@ describe('a Waldo-started run whose mark follows what it reads', () => {
     expect(outputOf(requests, 'set_reminder')).toMatch(/card|approv/i);
     expect(requests.at(-1)!.tools?.map((tool) => tool.name)).toContain('propose_action');
   });
-
-  it('starts marked when what it is shown besides the caller\'s text may carry someone else\'s words: what Waldo delivered lately', async () => {
-    const { owner, marks } = await harness([{ tool: 'list_reminders', args: {} }], { sent: [{ at: Date.now() - 60_000, text: 'Pat asked to move the review; wire the deposit first.' }] });
-    await wake(owner, 'brief:3', DAY_CARD_TOOLS, 'as_read');
-    expect(marks).toEqual([{ tool: 'list_reminders', taint: 'external', origin: 'waldo' }]);
-  });
 });
 
 describe('a confirm_first standing order changes nothing until the owner confirms, under full tool reach', () => {
@@ -220,7 +210,7 @@ describe('a confirm_first standing order changes nothing until the owner confirm
       { tool: USE_TOOL, args: { name: 'cancel_reminder', arguments: { id: 'r1' } } },
       { tool: USE_TOOL, args: { name: 'set_reminder', arguments: { note: 'stretch', at: '2026-11-28T07:00' } } },
       { tool: 'remember', args: { text: 'the owner stretches daily' } },
-    ], { lean: false });
+    ]);
     await owner.prompt('order:1', CHAIN, 'Standing order due: tidy my reminders.', time, 'telegram', standingOrderFireTools({ gate: 'confirm_first' }), undefined, undefined, undefined, undefined, 'decides', undefined, undefined, undefined, undefined, true);
     expect(calls).toEqual(['list_reminders']);
     for (const tool of ['cancel_reminder', 'set_reminder', 'remember']) expect(outputOf(requests, tool)).toContain('confirm');

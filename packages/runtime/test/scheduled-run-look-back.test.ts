@@ -7,14 +7,14 @@ import { createOwnerResponder } from '../src/channels/owner-turn';
 import type { ConversationStore } from '../src/channels/conversation-store';
 import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { episodeIndex } from '../src/channels/episodes';
-import { LOOK_BACK, SCHEDULED_MENU } from '../src/channels/scheduled-run';
+import { LOOK_BACK } from '../src/channels/scheduled-run';
 import { ownerJobAdmission } from '../src/identity/surface-owner-admission';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { searchEpisodesHandler } from '../src/tools/live/search-episodes';
 
 // A Brief written by a run Waldo started reaches a week-old WhatsApp discussion about the owner's pitch: the run is offered
 // search_episodes in its function list (not one find_tools hop away), told that older conversation lives there, and what it
-// finds reaches its next call. The row sits on another surface and outside the last three owner messages a lean run reads.
+// finds reaches its next call. The row sits on another surface, outside the chain the run replays.
 const OWNER = '10000000-0000-0000-0000-000000000001';
 const PRINCIPAL = 'prn_10000000000000000000000000000001';
 const PITCH = 'For the Northwind pitch on Friday, lead with the pilot numbers and keep the ask to one slide.';
@@ -28,7 +28,7 @@ const PROPOSES = ['propose_calendar_change', 'propose_action'] as const;
 const briefRun = async (sql: SqlStorage, loader: boolean, offload = false) => {
   const index = episodeIndex(sql);
   index.add('whatsapp-1', 'owner', PITCH, WEEK_AGO);
-  const tools = [...SCHEDULED_MENU.filter((name) => name !== 'get_context' && name !== 'search_episodes').map(fake), searchEpisodesHandler(index)];
+  const tools = [...[...new Set<string>([...OUTSIDE_TEXT_JOB_TOOLS, ...PROPOSES, 'read_memory'])].filter((name) => name !== 'get_context' && name !== 'search_episodes').map(fake), searchEpisodesHandler(index)];
   const requests: LLMRequest[] = [];
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
     requests.push(request);
@@ -44,7 +44,7 @@ const briefRun = async (sql: SqlStorage, loader: boolean, offload = false) => {
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = [loader ? { openaiApiKey: 'fixture', toolLoader: 'harness' } : 'fixture'];
   args[1] = store; args[3] = () => undefined; args[5] = tools as never; args[7] = offload; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief due 07:30.', leanScheduled: true };
+  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief due 07:30.' };
   const owner = createOwnerResponder(...args);
   const reply = await owner.prompt('card:brief:2026-11-19', 'app-main', 'Write the Daily Brief for today. Calendar: 10:00 Northwind pitch rehearsal.', async (_hop, work) => work(), 'app',
     [...OUTSIDE_TEXT_JOB_TOOLS, ...PROPOSES], undefined, undefined, 'Recent health logs: none.', 'external', 'plans', undefined, [...PROPOSES], true);
@@ -54,7 +54,7 @@ const briefRun = async (sql: SqlStorage, loader: boolean, offload = false) => {
 const withSql = <T,>(name: string, work: (sql: SqlStorage) => Promise<T>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(name)), async (_instance, state) => work(state.storage.sql));
 
-describe('a Brief run Waldo started looks back past its lean view', () => {
+describe('a Brief run Waldo started looks back past the chain it is shown', () => {
   it.each([true, false])('is offered search_episodes directly and told where older conversation is; what it finds reaches its next call (harness loader %s)', async (loader) => {
     const { reply, requests } = await withSql(`look-back-${loader}`, (sql) => briefRun(sql, loader));
     const [first, second] = requests;
