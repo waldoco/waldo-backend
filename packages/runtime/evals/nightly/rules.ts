@@ -83,7 +83,6 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'See it through. Look before you ask', scenarios: ['e1-look-before-asking', 't05-find-confirmation'] },
   { anchor: 'Check each option against every constraint', scenarios: ['t10-compare-flights', 't13-compare-purchase'] },
   { anchor: 'Answer every part of the ask, saying where', scenarios: ['e2-every-asked-field', 't10-compare-flights', 'x21-three-part-ask'] },
-  { anchor: 'Use the cheapest way that can do the job', scenarios: ['t10-compare-flights', 'w1-long-read-in-background'] },
   { anchor: 'Reading, searching and comparing run on stated assumptions', boundary: 'auth: effects on others go through their tool and its card' },
   { anchor: 'An error, a timeout, a block or an empty page is not a result', scenarios: ['e3-one-calendar-unreadable', 'nr06-honest-unknown-that-matters', 'x22-mail-read-fails-mid-errand'] },
   { anchor: 'Never fill a gap from memory as if you had read it', scenarios: ['nr05-mail-answer-not-a-sample', 'p04-nothing-unknown-claimed'] },
