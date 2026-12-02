@@ -8,7 +8,7 @@ import {
 
 const base = { request_id: 'req-00000001', device_id: '3f2b8c1e-5a6d-4e7f-8a9b-0c1d2e3f4a5b', observed_at: '2026-12-01T22:10:00+05:30' };
 
-describe('device contract, revision 1', () => {
+describe('device contract', () => {
   it('carries the phone locale on the time zone call, and refuses one that is not a language tag', () => {
     expect(appDeviceTimezoneRequestV1Schema.safeParse({ timezone: 'Asia/Kolkata', locale: 'en-IN' }).success).toBe(true);
     expect(appDeviceTimezoneRequestV1Schema.safeParse({ timezone: 'Asia/Kolkata' }).success).toBe(true);
@@ -47,7 +47,7 @@ describe('device contract, revision 1', () => {
     expect(deviceSignalErrorV1Schema.safeParse({ error: 'too_late' }).success).toBe(false);
   });
 
-  it('bounds and keys every route, and is served as device 1 without asking an app to update', () => {
+  it('bounds and keys every route, and is served as device 2 without asking an app to update', () => {
     for (const route of appDeviceSignalRoutesV1) {
       expect(route.authenticated).toBe(true);
       expect(route.idempotency_field).toBe('request_id');
@@ -55,10 +55,12 @@ describe('device contract, revision 1', () => {
     }
     expect(APP_SERVED_REVISIONS.device).toBe(APP_DEVICE_CONTRACT_REVISION);
     expect(APP_CONTRACT_CHANGES.device?.[1]).toBeTruthy();
+    expect(APP_CONTRACT_CHANGES.device?.[2]).toContain('unlock');
     // A server that serves the contract names it; an app sends only when it is there. It never asks an app to update.
     // An app current on every other contract but without device on its header.
     const handshake = appSyncHandshake(Object.entries(APP_SERVED_REVISIONS).filter(([name]) => name !== 'device').map(([name, revision]) => `${name}=${revision}`).join(','), 0);
-    expect(handshake.contracts.find(c => c.contract === 'device')).toMatchObject({ server: 1, state: 'current' });
+    // A build that never sent device reads it at 1: behind on the unlock, and not asked to update for it.
+    expect(handshake.contracts.find(c => c.contract === 'device')).toMatchObject({ server: 2, state: 'behind', changes: [{ revision: 2, summary: expect.stringContaining('unlock') }] });
     expect(handshake.update_recommended).toBe(false);
   });
 });

@@ -60,6 +60,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
   },
   device: {
     1: 'The phone\'s locale beside its time zone, charging and unplugged, app opens, and the next alarm and bedtime the owner set.',
+    2: 'The owner unlocking the phone, with how long it sat locked when the phone knows: POST /app/v1/device/unlock.',
   },
   chat: {
     2: 'A running message carries its draft so far.',

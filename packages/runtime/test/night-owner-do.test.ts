@@ -8,6 +8,7 @@ import { PUSHES } from '../src/channels/expo-push';
 import { traceBook } from '../src/channels/harness';
 import { FOCUS_KEY } from '../src/channels/night';
 import { claimStore } from '../src/memory/claims';
+import { inboxStore } from '../src/inbox/store';
 import { ensureSchema } from '../src/tracer/schema';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
@@ -121,6 +122,19 @@ describe('the phone\'s focus route', () => {
       expect(await focus(owner, 'night-focus-golden', { state: 'off', at: new Date(NOON).toISOString() })).toEqual({ status: 200, body: { state: 'off', changed: true } });
       // Off or another focus holds until the next turn of the day: here the Close.
       expect(state.storage.kv.get(FOCUS_KEY)).toEqual({ state: 'off', until: Date.UTC(2026, 10, 9, 21, 0) });
+    });
+  });
+
+  it('takes the moment as the app sends it (epoch milliseconds), and each change of focus is one fact for the loop', async () => {
+    await withOwner('night-focus-fact', async (owner, state) => {
+      const facts = () => inboxStore(state.storage.sql, Date.now).listSince(0, 50).facts.map(fact => fact.body as { kind: string; event?: string; detail?: string });
+      expect(await focus(owner, 'night-focus-fact', { state: 'focused', at: NOON - 60_000 })).toEqual({ status: 200, body: { state: 'focused', changed: true } });
+      expect(await focus(owner, 'night-focus-fact', { state: 'focused', at: NOON - 30_000 })).toEqual({ status: 200, body: { state: 'focused', changed: false } });
+      expect(await focus(owner, 'night-focus-fact', { state: 'off', at: NOON })).toEqual({ status: 200, body: { state: 'off', changed: true } });
+      expect(facts().filter(body => body.kind === 'device')).toEqual([
+        { kind: 'device', device_id: 'phone', event: 'focus_on', detail: 'focus' },
+        { kind: 'device', device_id: 'phone', event: 'focus_off' },
+      ]);
     });
   });
 
