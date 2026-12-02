@@ -203,7 +203,7 @@ export type HookRuntimeContext = {
   loopHasPassed?: (id: string) => MaybePromise<boolean>;
   // Set by the host while a run Waldo started may leave itself a follow-up: such an open_loop, with no
   // mail source, is Waldo's own note. It keeps the run's taint, wakes only a check-back that reads and cards, is bounded by
-  // the loop book, and its title never reaches an owner prompt after outside text (openLoopsPrompt).
+  // the loop book, and after outside text its title reaches a prompt only quoted as data (openLoopsPrompt).
   waldoOwnFollowUp?: () => boolean;
   // UNDOABLE_INWARD: a record that names its way back runs without a card in any run (tools/records.ts undo).
   undoableInward?: boolean;
