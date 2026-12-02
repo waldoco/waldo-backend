@@ -14,7 +14,7 @@ import { presenceAuthority } from './helpers/directory-presence';
 import { fakeMcpWorld } from './support/fake-mcp-world';
 
 // Connecting any app wakes Waldo on the real owner object: one fact names the app, a facts run is armed for it, and that run
-// searches the app's tools on its own judgment. Every id and value is synthetic.
+// searches and reads the app on its own judgment, with no card for a read. Every id and value is synthetic.
 type Call = Readonly<{ name: string; arguments: string }>;
 const model = vi.hoisted(() => ({ script: [] as { name: string; arguments: string }[], requests: [] as string[] }));
 vi.mock('../src/channels/telegram-turn', async load => {
@@ -63,7 +63,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('connecting an app wakes a run that explores it', () => {
-  it('an MCP server connected with no sign-in writes one fact, arms one facts run, and that run searches the app', async () => {
+  it('an MCP server connected with no sign-in writes one fact, arms one facts run, and that run searches and reads the app with no card', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('connection-added-loop')), async (_instance, state) => {
       const name = 'connection-added-loop';
       claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
@@ -81,6 +81,7 @@ describe('connecting an app wakes a run that explores it', () => {
         vi.setSystemTime(NOW + 10 * 60_000);
         model.script = [
           { name: 'search_mcp_tools', arguments: JSON.stringify({ server: begun.name }) },
+          { name: 'read_mcp_tool', arguments: JSON.stringify({ server: begun.name, tool: 'list_notes', args: {} }) },
           endRunCall(nothingToSend('looked through the new notes app')),
         ];
         await state.storage.deleteAlarm();
@@ -90,8 +91,12 @@ describe('connecting an app wakes a run that explores it', () => {
         const loopRun = model.requests.find(sent => sent.includes('This run:')) ?? '';
         expect(loopRun).toContain(`The owner connected ${begun.name}`);
         expect(loopRun).toContain(`search_mcp_tools {\\"server\\":\\"${begun.name}\\"}`);
-        // The search answered with the app's own read tool, for the run to call next.
-        expect(model.requests.at(-1)).toContain('\\"tool\\":\\"list_notes\\"');
+        const sent = model.requests.join('\n');
+        expect(sent).toContain('\\"tool\\":\\"list_notes\\",\\"runs\\":\\"without_asking\\"');
+        expect(sent).toContain('Note: quarterly plan draft');
+        expect(server.calls.filter(call => call.method === 'tools/call').map(call => call.name)).toEqual(['list_notes']);
+        const ledger = state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ledger'").one().n;
+        expect(ledger ? state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM ledger').one().n : 0).toBe(0);
       } finally { await state.storage.deleteAlarm(); }
     });
   });

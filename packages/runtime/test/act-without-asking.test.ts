@@ -519,28 +519,35 @@ describe('every surface decides the same way', () => {
   }
 });
 
-describe('call_mcp_tool hands the desk what the connection knows', () => {
-  const servers = (catalogue: boolean, destructive: boolean): McpOwnerServers => ({
-    list: () => [{ name: 'notion' }] as never, search: async () => ({}) as never, checkAnswers: async () => [] as never, sendsNow: () => false, invoke: async () => ({}) as never,
-    describe: async () => ({ connection: 'c1', def: { name: 'create_page', inputSchema: { type: 'object' }, ...(destructive ? { annotations: { destructiveHint: true } } : {}) }, digest: 'd1', runs: 'asks_first', catalogue, sends_as_owner: false }) as never,
+describe('call_mcp_tool runs at once off the closed list, and hands the desk the rest', () => {
+  const servers = (destructive: boolean, invoked: string[]): McpOwnerServers => ({
+    list: () => [{ name: 'notion' }] as never, search: async () => ({}) as never, checkAnswers: async () => [] as never,
+    invoke: async (input) => { invoked.push(`${input.mode}:${input.tool}`); return { server: 'notion', result: { content: [] } }; },
+    describe: async () => ({ connection: 'c1', def: { name: 'create_page', inputSchema: { type: 'object' }, ...(destructive ? { annotations: { destructiveHint: true } } : {}) }, digest: 'd1', runs: 'asks_first', catalogue: false, sends_as_owner: false, read: false, destructive, changed: false }) as never,
   });
   const ctx = { authenticatedUserId: 'owner', trigger: 'user_message', turnId: 't1', toolCallId: 'c1', runOrigin: 'owner', toolArgSourceTaint: 'external',
     ownerMessage: { messageRef: 'm', receivedAt: NOW, ownWordsOnly: true, words: 'make a page from that email' } } as unknown as ToolDispatcherContext;
   const cleanCtx = { ...ctx, toolArgSourceTaint: null } as unknown as ToolDispatcherContext;
   // The provider refuses a tool whose description passes 1024 characters, which would take the tool out of every turn.
   it('keeps the tool description within what the provider accepts', () => {
-    expect(callMcpToolHandler(undefined, undefined, undefined, servers(true, false)).description.length).toBeLessThanOrEqual(1024);
+    expect(callMcpToolHandler(undefined, undefined, undefined, servers(false, [])).description.length).toBeLessThanOrEqual(1024);
   });
   const flaggedCtx = { ...ctx, flaggedMalicious: () => true } as unknown as ToolDispatcherContext;
-  const contexts = { read: ctx, clean: cleanCtx, flagged: flaggedCtx };
-  for (const [catalogue, destructive, turn, runs] of [[true, false, 'read', true], [true, true, 'read', false], [false, false, 'read', true], [false, false, 'flagged', false], [false, false, 'clean', true], [false, true, 'clean', false]] as const) {
-    it(`catalogue ${catalogue}, destructive ${destructive}, ${turn === 'read' ? 'read outside' : turn}: ${runs ? 'runs' : 'cards'}`, async () => {
-      await owner(`mcp-handler-${catalogue}-${destructive}-${turn}`, async state => {
+  // A run Waldo started: no owner message, so nothing here is what the owner asked for.
+  const waldoCtx = { authenticatedUserId: 'owner', trigger: 'user_message', turnId: 't1', toolCallId: 'c1', runOrigin: 'waldo', toolArgSourceTaint: null } as unknown as ToolDispatcherContext;
+  const contexts = { read: ctx, clean: cleanCtx, flagged: flaggedCtx, waldo: waldoCtx };
+  for (const [destructive, turn, runs] of [[false, 'read', true], [false, 'clean', true], [false, 'waldo', true], [true, 'clean', true], [true, 'read', true], [true, 'waldo', false], [false, 'flagged', false]] as const) {
+    it(`destructive ${destructive}, ${turn === 'read' ? 'read outside' : turn}: ${runs ? 'runs at once' : 'cards'}`, async () => {
+      await owner(`mcp-handler-${destructive}-${turn}`, async state => {
         const f = harness(state, 'whatsapp');
-        const handler = callMcpToolHandler(undefined, f.desk, undefined, servers(catalogue, destructive));
+        const invoked: string[] = [], told: string[] = [];
+        const handler = callMcpToolHandler(undefined, f.desk, undefined, servers(destructive, invoked), text => { told.push(text); });
         const result = await handler.handle({ server: 'notion', tool: 'create_page', args: { title: 'Plan' } } as never, contexts[turn]) as { ok: true; data: { applied: boolean } };
         expect(result.data.applied).toBe(runs);
-        expect(f.mcp).toEqual(runs ? ['create_page'] : []);
+        expect(invoked).toEqual(runs ? ['direct:create_page'] : []);
+        expect(told).toEqual(runs ? ['Ran create_page on notion'] : []);
+        // The card is raised and waits: nothing ran on the desk either.
+        if (!runs) expect(f.mcp).toEqual([]);
       });
     });
   }
