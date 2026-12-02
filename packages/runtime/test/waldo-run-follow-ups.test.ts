@@ -1,4 +1,4 @@
-// A run Waldo starts leaving itself a follow-up (MODEL_SET_WAKES), and a run that may not.
+// A run leaving itself a follow-up: every run's menu offers open_loop (one catalogue); only a flag sends it to the owner's card.
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { TOOL_PERMISSIONS, triggerTypeSchema, type ConversationEntry, type LLMRequest, type ToolName } from '@waldo/contracts';
@@ -86,29 +86,30 @@ describe('a Waldo-first run leaving itself a follow-up', () => {
     expect(calls).toEqual(['open_loop']);
   });
 
-  // Unflagged, a sourceless open_loop is refused for its missing mail source; in a flagged run the taint gate cards it first.
+  // In a flagged run the taint gate cards a sourceless open_loop.
   const flaggedScript: Script = (_request, index) => index === 0 ? { text: '', tool: 'flag_stranger_content', args: FLAG_ARGS } : index === 1 ? { text: '', tool: 'open_loop', args: followUp } : { text: 'SKIP' };
   const openLoopOutput = (requests: readonly LLMRequest[]) => lastReply(requests).tool_turns!.find((turn) => turn.call.name === 'open_loop')!.output;
 
-  it('with the switch off, a day card cannot open one: open_loop is not among its tools', async () => {
+  // One catalogue: whatever its menu, a run can open a loop, and authority is checked per call.
+  it.each(KINDS)('with the switch off, %s is still offered open_loop and its call runs; flagged, it goes to the owner\'s card', async (_kind, tools, direct) => {
     calls.length = 0;
     const open = await harness({ script });
-    await run(open.owner, 'card:brief:1', undefined, undefined);
-    expect(calls).toEqual([]);
-    // A day card's own tools do not include open_loop, so the call reaches no handler.
-    expect(openLoopOutput(open.requests)).toContain('handler_unavailable');
+    await run(open.owner, 'card:brief:1', tools, direct);
+    expect(toolNames(open.requests[0]!)).toContain('open_loop');
+    expect(calls).toEqual(['open_loop']);
+    calls.length = 0;
     const flagged = await harness({ flag: true, script: flaggedScript });
-    await run(flagged.owner, 'card:brief:2', undefined, undefined);
+    await run(flagged.owner, 'card:brief:2', tools, direct);
     expect(calls).toEqual([]);
-    expect(openLoopOutput(flagged.requests)).toContain('handler_unavailable');
+    expect(openLoopOutput(flagged.requests)).toContain('taint_needs_approval');
   });
 
-  it('a run its caller did not mark Waldo-first still refuses a sourceless open_loop, and a flagged one sends it to the owner\'s card', async () => {
+  it('a run its caller did not mark Waldo-first opens a sourceless loop as any run does, and a flagged one sends it to the owner\'s card', async () => {
     calls.length = 0;
     const open = await harness({ wakes: true, script });
     await run(open.owner, 'retry:1', [...OUTSIDE_TEXT_JOB_TOOLS, 'open_loop'], undefined, false);
-    expect(calls).toEqual([]);
-    expect(openLoopOutput(open.requests)).toContain('requires an observed source_ref');
+    expect(calls).toEqual(['open_loop']);
+    calls.length = 0;
     const flagged = await harness({ wakes: true, flag: true, script: flaggedScript });
     await run(flagged.owner, 'retry:2', [...OUTSIDE_TEXT_JOB_TOOLS, 'open_loop'], undefined, false);
     expect(calls).toEqual([]);

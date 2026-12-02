@@ -640,10 +640,6 @@ export const createOwnerResponder = (
         return { ...handler, handle: async (args: unknown, ctx: ToolDispatcherContext) => {
           await assertFresh();
           const retainedRead = ['read_memory', 'search_episodes', 'search_history', 'read_tool_output'].includes(handler.name);
-                  // Without a mail source, a run's open_loop is outside text's word unless it is Waldo's own follow-up in a run Waldo started.
-                  if (backgroundToolNames !== undefined && !activeOwnerTurn && handler.name === 'open_loop' && !(waldoFirstRun && privateOwner?.modelSetWakes) && (args === null || typeof args !== 'object' || !('source_ref' in args) || typeof args.source_ref !== 'string')) {
-            return { ok: false, code: 'invalid_args', error: 'Background mail follow-up requires an observed source_ref.', source_taint: null };
-          }
           const removal = handler.name === 'forget_memory' && args && typeof args === 'object' ? args as { topic?: string; claim_ids?: number[] } : undefined;
           const removalTexts = removal ? [removal.topic, ...(forgettingState?.allClaims().filter(claim => removal.claim_ids?.includes(claim.id)).flatMap(claim => [claim.text, claim.evidence]) ?? [])].filter((text): text is string => typeof text === 'string' && text.length > 0) : [];
           let result = await handler.handle(args, { ...ctx, ...memoryContext() }) as Awaited<ReturnType<typeof handler.handle>>; await assertCurrent();
@@ -773,7 +769,7 @@ export const createOwnerResponder = (
         resultRoomBytes: () => replyBaseTokens === undefined ? undefined : Math.max(0, contextBudget.ceilingTokens - replyBaseTokens) * BYTES_PER_TOKEN_EST,
         budget: turnBudget,
         ...(offloadStore === undefined ? {} : { offload: offloadStore }),
-        maxSteps: turnRounds,
+        maxSteps: turnRounds, ...(backgroundScope?.resume ? { resume: backgroundScope.resume } : {}),
         ...(machine ? { yieldNow: machine.yieldNow } : {}),
         // The owner's own turn shows what kind of work a starting tool is on, where its reply streams.
         onToolStart: (tool) => { if (ownerTurnActive) activeOwnerTurn?.replyStream?.activity(toolActivity(tool)); }, onClose: (reply) => { turnAnswer.reaction = reply; },
@@ -926,7 +922,7 @@ export const createOwnerResponder = (
           privateRunScope?.admit();
           if (event.call.name === 'read_memory' && event.ok) for (const claim of readClaimIds(event.output)) usedClaims.add(claim);
           if (!loaded) pendingToolOutputs.push({ tool: event.call.name, ok: event.ok, at: Date.now(), taint: event.taint, origin: ownerTurnActive && !probeGuard?.stripLiveTools ? 'owner' : 'machine', summary: turnOnlyOutput.has(event.call.name) ? TURN_ONLY_OUTPUT : event.output, ...(thread ? { thread } : {}) });
-          if (!loaded && event.call.name !== END_RUN_TOOL) carriedRounds.ran({ call: event.call, output: event.output, ...(event.taint ? { source_taint: event.taint } : {}), ...(turnOnlyOutput.has(toolOfCall(event.call)) ? { liveOnly: true } : {}) });
+          if (!loaded && event.call.name !== END_RUN_TOOL) { const round = { call: event.call, output: event.output, ...(event.taint ? { source_taint: event.taint } : {}), ...(turnOnlyOutput.has(toolOfCall(event.call)) ? { liveOnly: true } : {}) }; carriedRounds.ran(round); backgroundScope?.ranTool?.(round); }
         },
         // How the run closed, on every return: the root hop's outcome alone cannot tell a run that chose silence from one that
         // had nothing to say.
@@ -1338,10 +1334,10 @@ export const createOwnerResponder = (
         promptContext = turnContext ?? '';
         // Default-deny for a job over outside text: with no tools named, it gets the read-and-card ceiling, never every tool.
         const listed = toolNames ?? (sourceTaint !== undefined ? OUTSIDE_TEXT_JOB_TOOLS : undefined);
-        // A run Waldo starts may leave itself a follow-up; its bounds are the loop book's.
+        // Every run can open a loop: one catalogue, authority checked per call; a follow-up's bounds are the loop book's.
         waldoFirstRun = waldoFirst === true;
         changesHeld = holdChanges === true;
-        const jobTools = waldoFirstRun && privateOwner?.modelSetWakes && listed !== undefined && !listed.includes('open_loop') ? [...listed, 'open_loop' as const] : listed;
+        const jobTools = listed !== undefined && !listed.includes('open_loop') ? [...listed, 'open_loop' as const] : listed;
         backgroundDirect = new Set([...(directTools ?? []), ...LOOK_BACK_DIRECT]);
         // A late answer to the owner's own message runs as that message's turn would have: its owner-only tools, memory grounded in
         // its words, the owner's say-so for inward writes. It stays a machine turn otherwise, so it is stored as Waldo's run, never

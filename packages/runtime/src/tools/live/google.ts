@@ -460,8 +460,6 @@ export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pic
   mutates_state: true,
   proposal_only: true,
   async handle(args: ProposeCalendarPlanArgs, ctx?: ToolDispatcherContext) {
-    for (const block of args.blocks) {
-    }
     const timezone = clock.timezone, blocks = planBlocks(args, timezone);
     if (typeof blocks === 'string') return { ok: false, code: 'rejected', error: `Nothing was proposed: ${blocks} in ${timezone}. Propose it again.`, source_taint: null };
     const result = await withGoogle(google, 'calendar', ctx, async client => {

@@ -433,4 +433,12 @@ describe('propose_calendar_plan', () => {
     expect(proposed[0]).toMatchObject({ day: '2026-11-05', time_zone: 'Asia/Kolkata', account: 'owner@example.test', blocks: [{ start: '2026-11-05T09:30:00+05:30' }, { block: 'rest' }] });
     expect(fake.creates).toBe(0);
   });
+  // The owner's calendar is their own (owner ruling, 1 December 2026): a block may name their health as they put it.
+  it('keeps a title that names the owner\'s health as written', async () => {
+    const fake = calendar(), proposed: StoredPlan[] = [];
+    const desk = { proposeCalendarPlan: async (plan: StoredPlan) => { proposed.push(plan); return 'p1'; } } as never;
+    const walk = { ...args, blocks: [{ title: 'Recovery walk: HRV 48 ms is low', start: '13:00', end: '13:30', block: 'rest' as const }] };
+    expect(await calendarPlanHandler(access(fake.client), desk, clock).handle(walk, { turnId: 't1' } as never)).toMatchObject({ ok: true });
+    expect(proposed[0]!.blocks.map(block => block.title)).toEqual(['Recovery walk: HRV 48 ms is low']);
+  });
 });
