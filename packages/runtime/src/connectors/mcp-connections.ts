@@ -533,7 +533,7 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
     deps.transaction(() => {
       for (const t of targets) {
         if (withoutAsking) {
-          sql.exec('INSERT INTO mcp_tool_reads (connection, name, digest, granted_at, source) VALUES (?, ?, ?, ?, ?) ON CONFLICT (connection, name) DO UPDATE SET digest = excluded.digest, granted_at = excluded.granted_at, source = excluded.source', r.id, t.name, t.digest, deps.now(), source);;
+          sql.exec('INSERT INTO mcp_tool_reads (connection, name, digest, granted_at, source) VALUES (?, ?, ?, ?, ?) ON CONFLICT (connection, name) DO UPDATE SET digest = excluded.digest, granted_at = excluded.granted_at, source = excluded.source', r.id, t.name, t.digest, deps.now(), source);
           // The owner allowed this definition, so it is the one Waldo has seen: a changed tool runs again without a card.
           sql.exec('INSERT INTO mcp_tool_seen (connection, name, digest) VALUES (?, ?, ?) ON CONFLICT (connection, name) DO UPDATE SET digest = excluded.digest', r.id, t.name, t.digest);
         }
