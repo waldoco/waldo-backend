@@ -182,7 +182,7 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
   try {
     const text = await runToolLoop({
       handlers: [],
-      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
+      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN, sanitise, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
       maxSteps: rounds,
       budget: { remaining: rounds, deadline: claim.deadlineAt },
       // A resumed step whose effect cannot be told apart from a crash is never offered to run again.

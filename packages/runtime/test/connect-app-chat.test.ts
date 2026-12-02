@@ -192,7 +192,7 @@ it('connects Notion from an app thread: link under the reply, one Continue, the 
     const html = await page.text();
     expect(html).toContain('Connect Notion?');
     expect(html).toContain('o•••@example.test');
-    expect(html).toContain('labels read-only run without asking');
+    expect(html).toContain('reads Notion whenever it helps, with no card');
     expect(page.headers.get('content-security-policy')).toContain(`form-action 'self' ${NOTION_ORIGIN}`);
     // Loading the page (a link unfurler, a prefetch) spends nothing.
     expect(rig.tickets.get(hash)!.begun).toBe(false);

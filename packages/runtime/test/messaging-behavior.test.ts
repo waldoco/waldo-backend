@@ -71,7 +71,7 @@ describe('the rules that pulled against each other are gone', () => {
     for (const [surface, prompt] of prompts()) {
       const on = messagingSystemPrompt(HOTEL_TURN_TOOLS, SURFACES.find((item) => item.surface === surface), { toolSearch: true });
       expect(bytes(on) - bytes(prompt), surface).toBe(bytes(TOOL_SEARCH_LINE) + 2);
-      expect(bytes(on), surface).toBeLessThanOrEqual(18_900 + bytes(TOOL_SEARCH_LINE) + 2);
+      expect(bytes(on), surface).toBeLessThanOrEqual(21_000 + bytes(TOOL_SEARCH_LINE) + 2);
     }
     expect(bytes(TOOL_SEARCH_LINE)).toBeLessThanOrEqual(400);
   });
@@ -112,9 +112,13 @@ describe('the behavior prompt', () => {
   // harness catalogue: it was 27,204 bytes before B10 and is about 15,700 after. The stranger-content line (flag_stranger_content)
   // added about 230 bytes. Version 13 added what a run between messages is, escalation, planning by week and month, and the
   // job's breadth, about 1,250 bytes net; version 14's memory-files line about 100 more; version 15's
-  // map of where a person needs help, owned commitments and Form against Weight about 400 more; version 16's use of what's ahead about 180 more.
-  it('keeps every delivered text under 18,900 bytes', () => {
-    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(18_900);
+  // map of where a person needs help, owned commitments and Form against Weight about 400 more; version 16's use of what's ahead about 180 more; version 17's follow-through (verify what happened, what others owe,
+  // the Brief when they're up, sources read together, the agenda in the invite, the question list, the sharpest stretch) about
+  // 1,130 more; the research gaps (both-way ledger, done means observed, judged follow-ups, meeting capture, anticipation,
+  // standing grants, signal over noise, autonomy, useful not engaging) about 830 more, less the later-promise line open_loop's
+  // description already carries.
+  it('keeps every delivered text under 21,000 bytes', () => {
+    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(21_000);
   });
 
   // The owner's ten philosophies lead every prompt, word for word, once, right after who Waldo is, so they sit in the cached head.
@@ -223,6 +227,7 @@ const VOICE_DIGESTS: Readonly<Record<number, string>> = {
   14: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
   15: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
   16: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
+  17: '2edab58d749fdcaab6d6846fc50af5935d71b560c1c0d114152dee65f1b5737a',
 };
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), (byte) => byte.toString(16).padStart(2, '0')).join('');
 

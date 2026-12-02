@@ -64,9 +64,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   HEALTH_FORM_CURVE?: string;
   // With HEALTH_PROVISIONAL_SCORES, the stored row's Form is form.v11 (owner ruling 17). Off unless "1".
   HEALTH_FORM_V11?: string;
-  // '1' has the health decision reason from the reviewed health protocols (skills/health-protocols), read through the
-  // owner's next day, in the chat role. Anything else keeps the decision as it was.
-  HEALTH_ACTIONS?: string;
   // "1" writes the parts of each score (HEALTH_SCORE_PARTS) and the owner's usual band for each reading (HEALTH_USUAL) on the
   // derived row, and shows them to a build that names health revision 13; anything else writes and shows neither. Apply migration
   // 20261116100000, which admits the two new columns, before turning either on. Both need HEALTH_PROVISIONAL_SCORES "1".

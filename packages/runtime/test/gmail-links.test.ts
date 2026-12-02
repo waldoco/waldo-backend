@@ -15,7 +15,7 @@ const zoom = 'https://zoom.example.test/j/123?pwd=synthetic';
 const reset = 'https://auth.example.com/verify?token=synthetic-reset-9f2c&type=recovery';
 
 describe('the links list after an HTML body', () => {
-  it('lists each followable link once with its text, and leaves out mail, image-only, over-long and verification links', async () => {
+  it('lists each followable link once with its text, a long tracking link included, and leaves out mail, image-only and verification links', async () => {
     const html = `<p>Hi, the agenda is below. <a href="${zoom}">Join the meeting</a>.</p>
       <p><a href="mailto:asha@example.test">Email Asha</a> <a href="https://cdn.example.test/promo"><img src="https://cdn.example.test/p.png"></a>
       <a href="https://example.test/${'x'.repeat(300)}">Long tracking link</a> <a href="${zoom}">join again</a>
@@ -23,7 +23,7 @@ describe('the links list after an HTML body', () => {
     const [text, list, ...rest] = (await body(html)).split('\n\nLinks:\n');
     expect(text).toContain('Hi, the agenda is below. Join the meeting.');
     expect(rest).toEqual([]);
-    expect(list).toBe(`- Join the meeting: ${zoom}\n- https://docs.example.test/d/plan`);
+    expect(list).toBe(`- Join the meeting: ${zoom}\n- Long tracking link: https://example.test/${'x'.repeat(300)}\n- https://docs.example.test/d/plan`);
   });
 
   it('shows the list to a reader that does not opt in to full bodies, and to readThread', async () => {
@@ -33,17 +33,17 @@ describe('the links list after an HTML body', () => {
     expect((await client.readThread('t', 10))[0]!.body).toContain(`Links:\n- Join the meeting: ${zoom}`);
   });
 
-  it('lists at most 20 links in at most 2,000 characters, with each link text cut to 100 characters', async () => {
+  it('lists every link with its whole text and its whole target, however many there are', async () => {
     const many = Array.from({ length: 30 }, (_, i) => `<a href="https://example.test/p/${i}">Page ${i}</a>`).join(' ');
     const listed = (await body(`<p>${many}</p>`)).split('\nLinks:\n')[1]!.split('\n');
-    expect(listed).toHaveLength(20);
-    expect(listed[19]).toBe('- Page 19: https://example.test/p/19');
-    const wide = Array.from({ length: 20 }, (_, i) => `<a href="https://example.test/${'w'.repeat(200)}/${i}">Wide ${i}</a>`).join(' ');
-    const list = (await body(`<p>${wide}</p>`)).split('\nLinks:\n')[1]!;
-    expect(list.length).toBeLessThanOrEqual(2_000);
-    expect(list.split('\n').length).toBeGreaterThan(1);
+    expect(listed).toHaveLength(30);
+    expect(listed[29]).toBe('- Page 29: https://example.test/p/29');
+    const wide = Array.from({ length: 20 }, (_, i) => `<a href="https://example.test/${'w'.repeat(1_500)}/${i}">Wide ${i}</a>`).join(' ');
+    const list = (await body(`<p>${wide}</p>`)).split('\nLinks:\n')[1]!.split('\n');
+    expect(list).toHaveLength(20);
+    expect(list[19]).toBe(`- Wide 19: https://example.test/${'w'.repeat(1_500)}/19`);
     const label = (await body(`<p><a href="${zoom}">${'Join '.repeat(40)}</a></p>`)).split('\nLinks:\n')[1]!;
-    expect(label).toBe(`- ${'Join '.repeat(20).trim()}: ${zoom}`);
+    expect(label).toBe(`- ${'Join '.repeat(40).trim()}: ${zoom}`);
   });
 
   // Hostile synthetic URLs. A link that carries credentials never reaches model context, and a target is listed as the URL
@@ -68,9 +68,9 @@ describe('the links list after an HTML body', () => {
     expect(await body(html)).toBe('Run Data Email Asha');
   });
 
-  it('scans at most 100 anchors for the list', async () => {
-    const skipped = Array.from({ length: 100 }, (_, i) => `<a href="https://example.test/${'z'.repeat(400)}/${i}">Long ${i}</a>`).join(' ');
-    expect(await body(`<p>${skipped} <a href="${zoom}">Join</a></p>`)).not.toContain('Links:');
+  it('leaves a target past the extraction bound out of the list, and lists the rest', async () => {
+    const past = `<a href="https://example.test/${'z'.repeat(2_100)}">Long</a>`;
+    expect((await body(`<p>${past} <a href="${zoom}">Join</a></p>`)).split('\nLinks:\n')[1]).toBe(`- Join: ${zoom}`);
   });
 
   it('adds no list to a body with no followable link', async () => {
