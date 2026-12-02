@@ -604,3 +604,29 @@ describe('the owner opens the app', () => {
     expect(pushes.some(push => push.data?.topics?.includes('today'))).toBe(true);
   });
 });
+
+// The owner's zone changes (they travelled, or the phone confirmed it): the baseline rows not yet run keep their wall-clock
+// times in the new zone on the next pass, whichever writer changed the zone, and no day gets a second Brief.
+describe('the owner\'s zone changes', () => {
+  it('moves the unrun Brief, Check-in and Close to the new zone\'s wall clock; a slot already past there is skipped', async () => {
+    await beating('zone-moves', async ({ alarmAt, book, state }) => {
+      await alarmAt(at('05:00'));
+      expect(book().get(`baseline:check_in:${DAY}`)).toMatchObject({ status: 'armed', due_at: at('13:00') });
+      state.storage.kv.put('timezone', 'Asia/Kolkata');
+      await alarmAt(at('05:01'));
+      const next = '2031-03-13';
+      expect(book().get(`baseline:brief:${DAY}`)).toMatchObject({ status: 'skipped' });
+      expect(book().get(`baseline:check_in:${DAY}`)).toMatchObject({ status: 'armed', due_at: Date.parse(`${DAY}T07:30:00Z`) });
+      expect(book().get(`baseline:close:${DAY}`)).toMatchObject({ status: 'armed', due_at: Date.parse(`${DAY}T15:30:00Z`) });
+      expect(book().get(`baseline:brief:${next}`)).toMatchObject({ status: 'armed', due_at: Date.parse(`${next}T02:00:00Z`) });
+      const briefs = book().armedWith('baseline:brief:');
+      expect(briefs).toEqual([`baseline:brief:${next}`]);
+      // A row Waldo moved itself stays where Waldo put it.
+      await book().move(`baseline:close:${next}`, at('23:00'), 'model');
+      state.storage.kv.put('timezone', 'UTC');
+      await alarmAt(at('05:02'));
+      expect(book().get(`baseline:close:${next}`)).toMatchObject({ due_at: at('23:00') });
+      expect(book().get(`baseline:check_in:${DAY}`)).toMatchObject({ status: 'armed', due_at: at('13:00') });
+    });
+  });
+});

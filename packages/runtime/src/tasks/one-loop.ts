@@ -6,7 +6,7 @@ import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } f
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-context';
-import { BEAT_PREFIX, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
+import { BEAT_PREFIX, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
@@ -290,7 +290,10 @@ export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone
 // Seeds the day's baseline, the heartbeat, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,
 // and idempotent.
 export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview' | 'openLoops'>): Promise<void> => {
-  await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+  const zone = deps.zone(), was = deps.jobs.seededZone();
+  if (was !== null && was !== zone) await rezoneBaseline(deps.jobs, deps.now(), was, zone);
+  deps.jobs.setSeededZone(zone);
+  await seedBaseline(deps.jobs, deps.now(), zone, deps.baseline?.());
   await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.(), true);
   if (deps.lifeReview) for (const which of ['night', 'week'] as const) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
   await syncLoopDue(deps);
