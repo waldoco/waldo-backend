@@ -379,6 +379,14 @@ describe('earlier results for the owner\'s turn', () => {
     expect(kept[1]).not.toContain(key);
   });
 
+  it('hands the composer only rows it stages as written, while the owner\'s turn still reads every row', async () => {
+    const ledger = toolOutputLedger(fakeStorage() as never);
+    await ledger.record({ tool: 'check_task', ok: true, at: 1000, taint: null, origin: 'owner', summary: '{"ok":true,"data":{"result":"Vendor A is cheaper."}}' });
+    await ledger.record({ tool: 'read_memory', ok: true, at: 1001, taint: null, origin: 'owner', summary: '{"ok":true,"data":{"note":"resting heart rate 52 bpm, blood pressure 128/84"}}' });
+    expect((await ledger.carried()).map(fragment => fragment.text)).toEqual(['check_task succeeded: {"ok":true,"data":{"result":"Vendor A is cheaper."}}']);
+    expect(await ledger.ownerTurnResults()).toHaveLength(2);
+  });
+
   it('stages every row as external data whatever its own taint', async () => {
     const ledger = toolOutputLedger(fakeStorage() as never);
     await ledger.record({ tool: 'get_tasks', ok: true, at: 1000, taint: null, origin: 'owner', summary: 'own' });

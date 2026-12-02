@@ -41,6 +41,15 @@ export const healthReadSignalSchema = z.enum([
   'daytime_hrv',
   // The highest heart rate of each hour, a day's being its highest hour; and, hourly only, the seconds in each 5 bpm band.
   'heart_rate_peak', 'heart_rate_bins',
+  // Health revision 22. Hourly totals and means, single readings, and the structured kinds (blood pressure, the watch's alerts, ECG
+  // results, State of Mind and a workout's coarse route, which is location), each read from what the phone's health store sent.
+  'flights_climbed', 'basal_energy', 'total_energy', 'move_time', 'stand_time', 'wheelchair_pushes', 'water', 'caffeine', 'fiber', 'sugar', 'sodium',
+  'saturated_fat', 'cholesterol', 'alcoholic_drinks',
+  'walking_speed', 'walking_step_length', 'walking_asymmetry', 'walking_double_support', 'running_speed', 'cycling_speed', 'speed', 'steps_cadence',
+  'cycling_cadence', 'environmental_audio', 'headphone_audio', 'physical_effort',
+  'height', 'body_mass_index', 'waist', 'bone_mass', 'body_water', 'basal_metabolic_rate', 'body_temperature', 'basal_body_temperature', 'blood_glucose',
+  'afib_burden', 'six_minute_walk', 'walking_steadiness', 'stair_ascent_speed', 'stair_descent_speed', 'breathing_disturbances', 'uv_exposure',
+  'blood_pressure', 'health_alerts', 'ecg', 'state_of_mind', 'workout_routes',
 ]);
 export type HealthReadSignal = z.infer<typeof healthReadSignalSchema>;
 const healthReadDaySchema = z.iso.date();
@@ -83,7 +92,9 @@ export const HEALTH_READ_MAX_HOURLY_DAYS = 2;
 // A wall-clock time in the owner's zone, to the minute, as the result's timezone reads it.
 const healthReadLocalTimeSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/);
 
-export const healthReadUnitSchema = z.enum(['seconds', 'minutes', 'ms', 'bpm', 'minute_of_day', 'ratio', 'percent', 'breaths_per_minute', 'celsius', 'ml_per_kg_min', 'count', 'kcal', 'kg', 'g']);
+export const healthReadUnitSchema = z.enum(['seconds', 'minutes', 'ms', 'bpm', 'minute_of_day', 'ratio', 'percent', 'breaths_per_minute', 'celsius', 'ml_per_kg_min', 'count', 'kcal', 'kg', 'g',
+  'millilitres', 'milligrams', 'metres_per_second', 'centimetres', 'steps_per_minute', 'revolutions_per_minute', 'decibels_a', 'kilocalories_per_hour_kilogram', 'metres',
+  'kilograms_per_square_metre', 'kilocalories_per_day', 'millimoles_per_litre', 'count_per_hour', 'uv_index', 'millimetres_of_mercury', 'valence']);
 // One workout as the watch measured it, from the same source as the workouts signal. A part the store holds in a shape this
 // does not admit is left out, never the session. zone_minutes are minutes in heart-rate zones 1 to 5.
 const sport = <Shape extends z.ZodRawShape>(shape: Shape) => z.strictObject(shape).partial();
@@ -126,6 +137,10 @@ export const healthReadingsResultSchema = z.discriminatedUnion('state', [
       hours: z.array(z.strictObject({ at: healthReadLocalTimeSchema, value: z.number(), min: z.number().optional(), max: z.number().optional() })).max(HEALTH_READ_MAX_HOURLY_DAYS * 25).optional(),
       // A nightly read: each night that has a value, oldest first, with its reading's local start and end.
       nights: z.array(z.strictObject({ day: healthReadDaySchema, from: healthReadLocalTimeSchema, to: healthReadLocalTimeSchema, value: z.number() })).max(HEALTH_READ_MAX_DAYS).optional(),
+      // The structured kinds of revision 22 (blood_pressure, health_alerts, ecg, state_of_mind, workout_routes): each record oldest first,
+      // with its day, local time and value (systolic, 1 for an alert or an ECG, valence, points in the route) and the kind's own keys as
+      // stored under detail. A route's points are location.
+      records: z.array(z.strictObject({ day: healthReadDaySchema, at: healthReadLocalTimeSchema.nullable(), value: z.number(), detail: z.record(z.string(), z.unknown()) })).optional(),
       // heart_rate_bins, hourly: each hour's seconds in 5 bpm bands from from_bpm, outside and inside workouts.
       bins: z.array(z.strictObject({ at: healthReadLocalTimeSchema, from_bpm: z.int().min(30).max(225), outside_workouts: z.array(z.int().nonnegative()).max(40), in_workouts: z.array(z.int().nonnegative()).max(40) })).max(HEALTH_READ_MAX_HOURLY_DAYS * 25).optional(),
     })).max(healthReadSignalSchema.options.length),
