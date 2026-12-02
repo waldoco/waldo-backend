@@ -14,7 +14,7 @@ import { weeklyReviewApplier } from '../memory/weekly-review';
 import { joinLifeModelHandler, nightUpkeep } from '../memory/night-upkeep';
 import { onboardingGoal } from '../onboarding/goal';
 import { setupJoinContext, summaryQuestion } from '../onboarding/summary';
-import { BACKFILL_STARTED_KEY } from '../onboarding/report-gate';
+import { BACKFILL_STARTED_KEY, SETUP_REDO_AT_KEY } from '../onboarding/report-gate';
 import { firstReportAfter } from '../onboarding/first-report-after';
 import { chatChannelLinks } from './chat-channel-links';
 import type { IMessageProof, WhatsAppProof } from './dashboard-phone';
@@ -2214,7 +2214,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:(rerun)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,rerun===true).catch(()=>undefined));if(rerun)this.ctx.waitUntil(this.startHealthIntake(true));this.reconcileLookup(runtime);},
+            setupDone:(rerun)=>{this.bindAppSubject(name);if(rerun)this.ctx.storage.kv.put(SETUP_REDO_AT_KEY,Date.now());const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,rerun===true).catch(()=>undefined));if(rerun)this.ctx.waitUntil(this.startHealthIntake(true));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -3704,7 +3704,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return outcome;
   }
   // The first report, once its gate opens (onboarding/report-gate.ts).
-  private firstReportAfter(runStartedAt: number): void { firstReportAfter(this.ctx.storage.sql, this.ctx.storage.kv, this.jobs(), this.ctx.storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, runStartedAt, Date.now()); }
+  private firstReportAfter(runStartedAt: number): void { firstReportAfter(this.ctx.storage.sql, this.ctx.storage.kv, runStartedAt, Date.now()); }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
     return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
