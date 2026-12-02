@@ -102,7 +102,7 @@ import { sameSecret, TELEGRAM_WEBHOOK_PATH, type TelegramWebhookEnv } from './te
 import { ALARM_FAILED_LANE_KEY, ALARM_RETRY_DUE_KEY, COMPACTION_DUE_KEY, GRANT_SETTLE_DUE_KEY, SEND_HOLD_DUE_KEY, armCompactionWake, armGrantSettleWake, armSendHoldWake, NO_SCHEDULE_WAKE, TASK_JOBS_DUE_KEY, WHATSAPP_PENDING_DUE_KEY, AlarmLaneFailure, ALARM_RETRY_CAP_MS, alarmPass, alarmRetryDelay, armAlarm, armTaskJobsWake, armWhatsappPendingWake, commitTaskJobsWake, holdTaskJobsDue, heldLane, nothingDueBy, persistInboxWake, persistTransportWake, rearmSharedAlarm, runLane, type AlarmLane } from '../scheduler/alarm-slot';
 import { APP_NO_PUSH, APP_OUTBOX_RECORD, APP_THREAD, SEND_NOW_ONLY, admittedRoute, routedDelivery, withPlainCopy, type OutboxRoute } from './delivery-routes';
 import { TelegramFinalOutbox, standingOrderFinalId, tookPart, observeSurfaceStatuses, outboxRunNotes, unconfirmedCards, redactMailFollowupEntries, redactCalendarPrepEntries, redactJobReportEntries, type CopyOf, type FinalRecord } from './telegram-final-outbox';
-import { focusReport, morningAt, nextTurn, nightLine, nightWatch } from './night';
+import { focusFact, focusReport, morningAt, nextTurn, nightLine, nightWatch } from './night';
 import { ANNOUNCEMENTS_CHECKED_KEY, ANNOUNCEMENTS_RETRY_KEY, ANNOUNCEMENTS_RETRY_MS, announcementFactKey, announcementPassKey, announcementBook, announcementsFeedSchema, announcementsSpoken, runAnnouncementPass, switchOn, WHATS_NEW_WINDOW_MS, whatsNewSection, type AnnouncementOutcome, type AnnouncementPrerequisite } from './announcements';
 import { forgetUntold, forgetWakeReasons, loopRunRole, loopRunTools, untoldBook } from '../tasks/loop-run';
 import { setupFollowUps, type SetupFollowUps } from '../onboarding/follow-ups';
@@ -3127,7 +3127,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     // A sleep focus holds until the morning Brief, even when turned on before the Close; another focus or none, until the next turn.
     const window = (day: string) => dayPlanBook(sql).window(day, timezone);
     const taken = focusReport(kv, asked.data, now, (asked.data.state === 'sleeping' ? morningAt : nextTurn)(now, timezone, window));
-    if (!taken.ok) return reply({ error: 'invalid_request' }, 400);
+    if (!taken.ok) return reply({ error: 'invalid_request' }, 400); if (taken.changed) this.loopInbox().append(focusFact(taken.state, now));
     return reply(appDeviceFocusResultV1Schema.parse({ state: taken.state, changed: taken.changed }));
   }
   // The phone's own zone (zone-source.ts). It goes through the owner's own timezone.set, marked as the phone's, so the directory
