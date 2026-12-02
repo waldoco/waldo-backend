@@ -5,6 +5,7 @@ import { hallTypeSchema } from '../../memory/hall';
 import { lifeAreaSchema } from '../../memory/area';
 import { sourceTaintSchema } from '../../memory/sanitise';
 import { connectIntentSchema } from '../connect-intent';
+import { deviceCalendarDetailsV1 } from '../../app/device-context';
 
 // Model-supplied argument shapes for the read-cluster tools (ADR-0008/0021 surface). The
 // dispatcher validates args at the PreToolUse Zod gate (ADR-0032) before any handler runs,
@@ -267,6 +268,8 @@ export const phoneCalendarToolEventSchema = z.strictObject({
   location: z.string().min(1).max(300).optional(),
   availability: z.enum(['busy', 'free', 'tentative', 'unknown']),
   may_be_on_google: z.boolean(),
+  // Kept only under calendar consent copy 2: who is invited, the organizer, notes, meeting link, the owner's answer, repeat rule.
+  ...deviceCalendarDetailsV1,
 });
 export const queryPhoneCalendarResultSchema = z.discriminatedUnion('state', [
   z.strictObject({

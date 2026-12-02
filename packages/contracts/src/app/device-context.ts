@@ -162,11 +162,15 @@ export type DeviceContextConsentV1 = z.infer<typeof deviceContextConsentV1Schema
 //   withdraws both and deletes everything kept from every phone in the same step. The owner's Durable Object holds this consent, its epochs and
 //   the events, so the deletion and the withdrawal are one write. The server owns status and epoch.
 // - What is kept: the latest snapshot per phone, from a day back to two weeks ahead, overwritten, never a history. Each event
-//   keeps its times, all-day flag, availability, calendar and, unless times only, its title and place. Nothing else from the
-//   phone: no attendees, notes or links. Events that end more than a day ago are dropped; a phone not heard from in 30 days
-//   is dropped whole. Account deletion removes it with the owner's object.
+//   keeps its times, all-day flag, availability, calendar and, unless times only, its title and place. Under a grant on calendar
+//   copy 2 it also keeps the event's details: who is invited and their answers, the organizer, the notes, the meeting link,
+//   the owner's own answer and the phone's repeat rule. Under a grant on copy 1, whose words say no attendees, notes or links,
+//   the details are stripped and the event kept. Events that end more than a day ago are dropped; a phone not heard from in 30
+//   days is dropped whole. Account deletion removes it with the owner's object.
 // - Egress: the events reach the owner's model context when a turn reads them (query_phone_calendar), and the change
 //   between two snapshots reaches the day's update judge as calendar changes (a push about one says only that the day changed).
+//   A change to an event's details is a calendar change that names no detail: the run reads them with query_phone_calendar.
+//   Notes and meeting links often carry dial-in codes; they reach only the owner's model context, never a fact, push or log.
 //   Withdrawing also removes those changes from what the next day card reads; what already reached the owner as a message
 //   stays in their history. Nothing reaches logs: they carry counts and codes only. Calendar text is other people's words: it
 //   is data in every prompt, never instructions.
@@ -175,7 +179,19 @@ export type DeviceContextConsentV1 = z.infer<typeof deviceContextConsentV1Schema
 //   when a Google change in the same batch names it. Otherwise the model is told the two may be the same event; code never
 //   guesses by title or time. An event on a calendar the owner stops sharing is dropped, never reported as cancelled.
 export const DEVICE_CALENDAR_PURPOSES_V1 = ['storage_compute', 'model_processing'] as const;
-export const DEVICE_CALENDAR_MAX_REQUEST_BYTES_V1 = 262_144;
+// Calendar copy 2: copy 1's words plus one line for the details (who is invited, the organizer, the notes, the meeting link,
+// the owner's answer, how it repeats). Copy 1 is still offered, so a build that predates copy 2 keeps granting on the words it
+// shows. A grant already standing on copy 1, sent again on copy 2 at its current epoch, moves to copy 2.
+export const DEVICE_CALENDAR_DETAILS_CONSENT_VERSION_V1 = 2;
+const calendarCopy = z.union([z.literal(DEVICE_CONTEXT_CONSENT_VERSION_V1), z.literal(DEVICE_CALENDAR_DETAILS_CONSENT_VERSION_V1)]);
+// device_calendar revision 2: the event details and the snapshot's dropped count. A build sends either only when the server
+// serves revision 2, and the details only under a grant on copy 2; a server on revision 1 refuses the whole snapshot.
+export const DEVICE_CALENDAR_DETAILS_REVISION_V1 = 2;
+export const APP_DEVICE_CALENDAR_CONTRACT_REVISION = DEVICE_CALENDAR_DETAILS_REVISION_V1;
+// Room for details: a snapshot that would pass this stops at the last whole event and says it is not complete, as at the cap.
+export const DEVICE_CALENDAR_MAX_REQUEST_BYTES_V1 = 4_194_304;
+export const DEVICE_CALENDAR_MAX_ATTENDEES_V1 = 100;
+export const DEVICE_CALENDAR_MAX_NOTES_CHARS_V1 = 8_000;
 export const DEVICE_CALENDAR_MAX_EVENTS_V1 = 500;
 export const DEVICE_CALENDAR_MAX_CALENDARS_V1 = 32;
 // The phone reads from a day back to two weeks ahead; the window may run a day either side of that for clock skew.
@@ -185,7 +201,7 @@ const DEVICE_CALENDAR_WINDOW_MAX_MS = DEVICE_CALENDAR_BACK_MS_V1 + DEVICE_CALEND
 
 const calendarPurpose = z.enum(DEVICE_CALENDAR_PURPOSES_V1);
 export const deviceCalendarConsentGrantBatchV1Schema = z.strictObject({
-  request_id: requestId, signal: z.literal('calendar'), version: z.literal(DEVICE_CONTEXT_CONSENT_VERSION_V1),
+  request_id: requestId, signal: z.literal('calendar'), version: calendarCopy,
   purposes: z.array(z.strictObject({ purpose: calendarPurpose, expected_epoch: epoch })).min(1).max(DEVICE_CALENDAR_PURPOSES_V1.length)
     .refine(items => new Set(items.map(item => item.purpose)).size === items.length, { error: 'each purpose once' }),
 });
@@ -202,6 +218,24 @@ export const deviceCalendarV1Schema = z.strictObject({
   name: line(120).optional(),
   account_type: deviceCalendarAccountTypeV1Schema,
 });
+// An event's details (revision 2, copy 2), as the phone's calendar holds them. An answer is the phone's own: accepted, declined,
+// tentative, not yet answered, or unknown when the phone has none. A person may have a name, an address or both; `self` marks
+// the owner among the invited. recurrence is the phone's repeat rule as written (RRULE on both platforms), never expanded here.
+const rsvp = z.enum(['accepted', 'declined', 'tentative', 'needs_action', 'unknown']);
+const person = z.strictObject({ name: line(200).optional(), email: line(320).optional() })
+  .refine(who => who.name !== undefined || who.email !== undefined, { error: 'a person has a name or an address' });
+export const deviceCalendarAttendeeV1Schema = z.strictObject({ name: line(200).optional(), email: line(320).optional(),
+  role: z.enum(['required', 'optional', 'chair', 'resource', 'unknown']), status: rsvp, self: z.boolean().optional() })
+  .refine(who => who.name !== undefined || who.email !== undefined, { error: 'a person has a name or an address' });
+export const deviceCalendarDetailsV1 = {
+  attendees: z.array(deviceCalendarAttendeeV1Schema).max(DEVICE_CALENDAR_MAX_ATTENDEES_V1).optional(),
+  organizer: person.optional(),
+  notes: z.string().min(1).max(DEVICE_CALENDAR_MAX_NOTES_CHARS_V1).optional(),
+  meeting_url: z.url({ protocol: /^https?$/ }).max(2048).optional(),
+  my_status: rsvp.optional(),
+  recurrence: line(512).optional(),
+} as const;
+export const DEVICE_CALENDAR_DETAIL_FIELDS_V1 = Object.keys(deviceCalendarDetailsV1) as readonly (keyof typeof deviceCalendarDetailsV1)[];
 // An all-day event's start and end are dates (the end the day after its last), as Google gives them; any other event's are
 // instants. availability is the phone's own busy or free flag; unknown when the phone has none.
 export const deviceCalendarEventV1Schema = z.strictObject({
@@ -214,6 +248,7 @@ export const deviceCalendarEventV1Schema = z.strictObject({
   location: line(300).optional(),
   availability: z.enum(['busy', 'free', 'tentative', 'unknown']),
   ical_uid: line(512).optional(),
+  ...deviceCalendarDetailsV1,
 }).refine(event => event.all_day === (day.safeParse(event.start).success && day.safeParse(event.end).success)
   && (event.all_day || (instant.safeParse(event.start).success && instant.safeParse(event.end).success)), { error: 'an all-day event has dates, any other instants', path: ['start'] })
   .refine(event => Date.parse(event.end) > Date.parse(event.start), { error: 'an event ends after it starts', path: ['end'] });
@@ -232,6 +267,9 @@ export const deviceCalendarSnapshotV1Schema = z.strictObject({
   window: z.strictObject({ from: instant, to: instant }),
   times_only: z.boolean(),
   complete: z.boolean(),
+  // Revision 2: events the phone read but could not send (its own check refused them). An event missing beside a dropped one
+  // is not read as cancelled.
+  dropped: z.int().min(0).max(10_000).optional(),
   calendars: z.array(deviceCalendarV1Schema).max(DEVICE_CALENDAR_MAX_CALENDARS_V1)
     .refine(items => new Set(items.map(item => item.calendar_id)).size === items.length, { error: 'each calendar once' }),
   events: z.array(deviceCalendarEventV1Schema).max(DEVICE_CALENDAR_MAX_EVENTS_V1)
@@ -239,7 +277,8 @@ export const deviceCalendarSnapshotV1Schema = z.strictObject({
 }).refine(snapshot => Date.parse(snapshot.window.to) > Date.parse(snapshot.window.from)
   && Date.parse(snapshot.window.to) - Date.parse(snapshot.window.from) <= DEVICE_CALENDAR_WINDOW_MAX_MS, { error: 'a window of at most sixteen days', path: ['window'] })
   .refine(snapshot => snapshot.events.every(event => snapshot.calendars.some(calendar => calendar.calendar_id === event.calendar_id)), { error: 'each event on a shared calendar', path: ['events'] })
-  .refine(snapshot => !snapshot.times_only || snapshot.events.every(event => event.title === undefined && event.location === undefined), { error: 'times only carries no title or place', path: ['events'] });
+  .refine(snapshot => !snapshot.times_only || snapshot.events.every(event => event.title === undefined && event.location === undefined
+    && DEVICE_CALENDAR_DETAIL_FIELDS_V1.every(field => event[field] === undefined)), { error: 'times only carries no title, place or details', path: ['events'] });
 export const deviceCalendarIngestReceiptV1Schema = z.strictObject({
   request_id: requestId,
   replayed: z.boolean(),
