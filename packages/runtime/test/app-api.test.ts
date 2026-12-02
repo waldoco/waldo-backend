@@ -139,16 +139,20 @@ describe('app sign-in and main chat routes', () => {
     const counted = (on: boolean) => ({ ...(env() as object), ...(on ? { DEVICE_SIGNALS: '1' } : {}), RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: true }; } } }) as never;
     const body = { request_id: 'req-00000001', device_id: '3f2b8c1e-5a6d-4e7f-8a9b-0c1d2e3f4a5b', state: 'charging', observed_at: '2026-12-01T22:10:00+05:30' };
     const send = (path: string, method = 'POST', payload: unknown = body) => new Request(`https://w.test${path}`, { method, headers: { authorization: `Bearer ${CREDENTIAL}`, 'content-type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify(payload) } : {}) });
-    for (const path of ['/app/v1/device/power', '/app/v1/device/app-open', '/app/v1/device/sleep-plan'])
+    const signals = ['/app/v1/device/power', '/app/v1/device/app-open', '/app/v1/device/unlock', '/app/v1/device/sleep-plan'];
+    for (const path of signals)
       expect((await handleApp(send(path), counted(false), fakeAuth().auth))!.status, path).toBe(404);
     expect(forwards).toHaveLength(0);
-    expect(await (await handleApp(send('/app/v1/device/power'), counted(true), fakeAuth().auth))!.json()).toEqual({ forwarded: true });
-    expect([new URL(forwards[0]!.url).pathname, forwards[0]!.headers.get('x-waldo-do-name'), await forwards[0]!.json()]).toEqual(['/app/v1/device/power', 'owner-1', body]);
-    expect(forwards[0]!.headers.get('x-waldo-app-session-hash')).toMatch(/^[0-9a-f]{64}$/);
-    expect(keys).toEqual(['app-device-signals:owner-1']);
+    // Opening the app and unlocking the phone reach the owner's object, which wakes Waldo on them.
+    for (const path of signals)
+      expect(await (await handleApp(send(path), counted(true), fakeAuth().auth))!.json(), path).toEqual({ forwarded: true });
+    expect(await Promise.all(forwards.map(async sent => [new URL(sent.url).pathname, sent.headers.get('x-waldo-do-name'), await sent.json()])))
+      .toEqual(signals.map(path => [path, 'owner-1', body]));
+    expect(forwards.every(sent => /^[0-9a-f]{64}$/.test(sent.headers.get('x-waldo-app-session-hash') ?? ''))).toBe(true);
+    expect(keys).toEqual(signals.map(() => 'app-device-signals:owner-1'));
     expect((await handleApp(send('/app/v1/device/power', 'GET'), counted(true), fakeAuth().auth))!.status).toBe(405);
     expect((await handleApp(send('/app/v1/device/power', 'POST', { pad: 'x'.repeat(4_000) }), counted(true), fakeAuth().auth))!.status).toBe(413);
-    expect(forwards).toHaveLength(1);
+    expect(forwards).toHaveLength(signals.length);
   });
   it('forwards a rating PUT with its body to the owner DO as a read, and answers PUT anywhere else with 405', async () => {
     forwards.length = 0;
