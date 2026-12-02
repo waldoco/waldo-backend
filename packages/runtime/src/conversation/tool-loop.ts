@@ -209,15 +209,24 @@ export async function runToolLoop(input: Readonly<{
   // A loop with no store of its own (a delegated child, a task worker, a memory-files flush) keeps one for the run, so a long
   // result is paged through read_tool_output, never cut. Its reader joins the menu once the store holds something.
   // Its ids are this run's own: a resumed worker's turns name an earlier attempt's ids, which must read as not found here.
-  const ownStore = input.offload === undefined ? inMemoryToolOutputStore({ idPrefix: `run-${crypto.randomUUID().slice(0, 8)}-` }) : undefined;
+  // A task worker's brain keeps a store too, and offers its own reader: that reader stays on the menu from the first round,
+  // and a read is served here only when it names an id of this run's store.
+  const ownPrefix = `run-${crypto.randomUUID().slice(0, 8)}-`;
+  const ownStore = input.offload === undefined ? inMemoryToolOutputStore({ idPrefix: ownPrefix }) : undefined;
   const reader = ownStore && !input.handlers.some((handler) => handler.name === 'read_tool_output') ? readToolOutputHandler(ownStore) : undefined;
+  const remoteReads = input.remote?.tools.some((tool) => tool.name === 'read_tool_output') === true;
+  const readsHere = (call: LLMToolCall): boolean => {
+    if (!reader || call.name !== reader.name) return false;
+    if (!remoteReads) return true;
+    try { return String((JSON.parse(call.arguments || '{}') as { id?: unknown }).id ?? '').startsWith(ownPrefix); } catch { return false; }
+  };
   if (ownStore) {
     const offering: ToolOutputStore = { ...ownStore, put: (output, provenance) => { const stored = ownStore.put(output, provenance); offerReader(); return stored; } };
     input = { ...input, offload: offering, ...(reader ? { handlers: [...input.handlers, reader] as typeof input.handlers } : {}) };
   }
   const offload = input.offload!;
   const loader = input.loader && !input.remote ? input.loader(toolDefinitions(input.handlers)) : undefined;
-  const tools = (input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers)).filter((tool) => !reader || tool.name !== reader.name);
+  const tools = (input.remote ? [...input.remote.tools] : loader ? [...loader.offered] : toolDefinitions(input.handlers)).filter((tool) => !reader || remoteReads || tool.name !== reader.name);
   const offeredNames = new Set(tools.map((tool) => tool.name));
   function offerReader(): void {
     if (!reader || offeredNames.has(reader.name)) return;
@@ -410,8 +419,8 @@ export async function runToolLoop(input: Readonly<{
     const run = (index: number) => {
       const { call, answer } = routed[index]!;
       if (outsideFenced && (carriesOut(call) || carriesOut(calls[index]!))) return Promise.resolve(refusal(OUTSIDE_EGRESS_ERROR, 'forbidden', 'outside_egress_fence'));
-      // A worker's own stored results are read here: the brain never held them.
-      const remote = input.remote && !(reader && call.name === reader.name) ? input.remote : undefined;
+      // A worker's own stored results are read here: the brain never held them. Its brain's are read there.
+      const remote = input.remote && !readsHere(call) ? input.remote : undefined;
       return answer ? Promise.resolve(answer) : remote ? remote.dispatch(call) : dispatchLoopTool(call, { ...input, toolDeadline: deadline - FINAL_ANSWER_RESERVE_MS, closeTurn });
     };
     let batchLead = true;
