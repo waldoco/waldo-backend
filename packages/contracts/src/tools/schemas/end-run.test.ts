@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { END_RUN_MESSAGE_MAX_CHARS, END_RUN_REASON_MAX_CHARS, END_RUN_TIMERS_MAX, endRunArgsSchema, endRunResultSchema } from './end-run';
+import { END_RUN_MESSAGE_MAX_CHARS, END_RUN_REASON_MAX_CHARS, END_RUN_TIMERS_MAX, RHYTHM_MAX_MINUTES, RHYTHM_MIN_MINUTES, endRunArgsSchema, endRunResultSchema } from './end-run';
 
 describe('end_run arguments', () => {
   it('takes each way a run can end, with its reason, and the words only where the owner hears them', () => {
@@ -29,6 +29,15 @@ describe('end_run arguments', () => {
     expect(endRunArgsSchema.safeParse({ outcome: 'send', reason: 'r', message: 'I am here with you.', safety: 'self_harm' }).success).toBe(true);
   });
 
+  it('takes a heartbeat rhythm in whole minutes from the shortest timer to a week, with its reason', () => {
+    const rhythm = (day: number, night: number) => endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'rhythm', day_minutes: day, night_minutes: night, reason: 'a quiet week' }] }).success;
+    expect(rhythm(240, 720)).toBe(true);
+    expect(rhythm(RHYTHM_MIN_MINUTES, RHYTHM_MAX_MINUTES)).toBe(true);
+    expect(rhythm(RHYTHM_MIN_MINUTES - 1, 360)).toBe(false);
+    expect(rhythm(120, RHYTHM_MAX_MINUTES + 1)).toBe(false);
+    expect(rhythm(90.5, 360)).toBe(false);
+    expect(endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'rhythm', day_minutes: 120, night_minutes: 360 }] }).success).toBe(false);
+  });
   it('refuses until off a follow-up, a bad time, an unknown timer, too many timers, and safety with no words', () => {
     expect(endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', until: '2026-12-01T15:00' }).success).toBe(false);
     expect(endRunArgsSchema.safeParse({ outcome: 'follow_up', reason: 'r', until: '15:00' }).success).toBe(false);
