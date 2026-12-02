@@ -1760,8 +1760,9 @@ function withoutCredentialSpans(payload: JsonValue, canaryTokens: readonly strin
 // What the model reads and what the owner is told are never blanked or refused for health, outside content included (owner
 // rulings, 1 December 2026: "we should have nothing to hide from model"). A mail or message to another person may carry a
 // health item too: the owner's word or their card decides that send, as it does any other, with recipient binding and the
-// malicious-intent fence on egress (owner ruling, 1 December 2026). Logs, audit, R2, the outbox and memory keep the floor.
-const HEALTH_DESTINATIONS: ReadonlySet<SanitiseDestination> = new Set(['internal_context', 'owner_reply', 'draft_email', 'send_message']);
+// malicious-intent fence on egress (owner ruling, 1 December 2026). A document Waldo drafts is the owner's own; sharing it is a
+// send, which those rules decide. Logs, audit, R2, the outbox and memory keep the floor.
+const HEALTH_DESTINATIONS: ReadonlySet<SanitiseDestination> = new Set(['internal_context', 'owner_reply', 'draft_email', 'draft_document', 'send_message']);
 function ownerHealthAllowed(input: { destination: SanitiseDestination; source_taint: 'external' | null }): boolean {
   return HEALTH_DESTINATIONS.has(input.destination) || (input.source_taint === null && input.destination === 'system_prompt');
 }

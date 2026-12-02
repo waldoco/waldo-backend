@@ -741,7 +741,6 @@ describe('Scribe sanitiser', () => {
 
   it.each([
     'memory_block',
-    'draft_document',
     'sandbox_stdout',
     'skill_body',
     'audit_log',
@@ -757,7 +756,6 @@ describe('Scribe sanitiser', () => {
 
   it.each([
     'memory_block',
-    'draft_document',
     'sandbox_stdout',
     'skill_body',
     'audit_log',
@@ -1306,18 +1304,18 @@ describe('Scribe sanitiser', () => {
       return JSON.stringify(value);
     };
 
-    expect(inspect(nestedArray(128), 'draft_document')).toMatchObject({ ok: true });
-    expect(inspect(nestedArray(129), 'draft_document')).toEqual({
+    expect(inspectExternal(nestedArray(128), 'system_prompt')).toMatchObject({ ok: true });
+    expect(inspectExternal(nestedArray(129), 'system_prompt')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',
       diagnostic: { stage: 'health' },
     });
 
-    expect(inspect(JSON.stringify(Array.from({ length: 19_999 }, () => 0)), 'draft_document')).toMatchObject({
+    expect(inspectExternal(JSON.stringify(Array.from({ length: 19_999 }, () => 0)), 'system_prompt')).toMatchObject({
       ok: true,
     });
-    expect(inspect(JSON.stringify(Array.from({ length: 20_000 }, () => 0)), 'draft_document')).toEqual({
+    expect(inspectExternal(JSON.stringify(Array.from({ length: 20_000 }, () => 0)), 'system_prompt')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',

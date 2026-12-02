@@ -22,13 +22,13 @@ describe('owner health readings reach the owner-bound model destinations', () =>
     expect(result).toMatchObject({ ok: true });
   });
 
-  it.each<SanitiseDestination>(['draft_document', 'audit_log', 'r2_summary', 'outbox', 'memory_block'])('%s still denies readings', (destination) => {
+  it.each<SanitiseDestination>(['audit_log', 'r2_summary', 'outbox', 'memory_block'])('%s still denies readings', (destination) => {
     expect(run(structured, destination, null)).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
   });
 
   // Owner ruling, 1 December 2026: a mail or message to another person may carry a reading. Whether it goes is the owner's
   // word or their card, as for any send; the sanitiser passes it whole at either taint.
-  it.each<SanitiseDestination>(['send_message', 'draft_email'])('%s carries a reading whole, from the owner or from outside content', (destination) => {
+  it.each<SanitiseDestination>(['send_message', 'draft_email', 'draft_document'])('%s carries a reading whole, from the owner or from outside content', (destination) => {
     for (const taint of [null, 'external'] as const) {
       expect(run(structured, destination, taint), `${destination}/${taint}`).toMatchObject({ ok: true, payload: structured });
       expect(run('Last night I slept 6 h 40 min, HRV 48 ms', destination, taint), `${destination}/${taint}`).toMatchObject({
