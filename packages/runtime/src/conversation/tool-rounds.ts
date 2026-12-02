@@ -117,10 +117,12 @@ const pointer = (round: StoredRound, ids: readonly string[]) => {
 };
 
 export const toolRoundsStore = (sql: Sql) => ({
-  write(entryId: string, chatId: string, thread: string | null, rounds: readonly RoundInput[], now: number): void {
+  // asCalled keeps the name the call was made under (use_tool among them), so the rounds can be replayed as calls: a loop run's
+  // checkpoint (tasks/loop-checkpoint.ts). A reply's rounds keep the tool's own name.
+  write(entryId: string, chatId: string, thread: string | null, rounds: readonly RoundInput[], now: number, asCalled = false): void {
     rounds.forEach((round, seq) => {
       const tool = toolOfCall(round.call);
-      table(sql).exec(`INSERT OR IGNORE INTO turn_tool_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, entryId, chatId, thread, seq, round.call.call_id, tool,
+      table(sql).exec(`INSERT OR IGNORE INTO turn_tool_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, entryId, chatId, thread, seq, round.call.call_id, asCalled ? round.call.name : tool,
         round.liveOnly ? '{}' : round.call.arguments, isOk(round.output) ? 1 : 0, round.source_taint ?? null, round.liveOnly ? null : kept(tool, round.output), round.output.length, replaySafe(tool) ? 1 : 0, now);
     });
   },
@@ -156,6 +158,11 @@ export const toolRoundsStore = (sql: Sql) => ({
       .filter((row) => needles.some((needle) => `${String(row.args_json)}\n${String(row.output ?? '')}`.toLowerCase().includes(needle))).length;
   },
   erase(): void { table(sql).exec(`DELETE FROM turn_tool_rounds`); },
+  remove(entryId: string): void { table(sql).exec(`DELETE FROM turn_tool_rounds WHERE entry_id = ?`, entryId); },
+  // The entries under one prefix, oldest first, with the thread each was written with.
+  entries(prefix: string): readonly Readonly<{ entry_id: string; thread: string | null; created_at: number }>[] {
+    return table(sql).exec<{ entry_id: string; thread: string | null; created_at: number }>(`SELECT entry_id, MAX(thread) AS thread, MIN(created_at) AS created_at FROM turn_tool_rounds WHERE substr(entry_id, 1, ?) = ? GROUP BY entry_id ORDER BY MIN(created_at), entry_id`, prefix.length, prefix).toArray();
+  },
 });
 
 // What a turn's history shows of the stored rounds. entryIds are the replies in view, oldest first; a reply's age is the

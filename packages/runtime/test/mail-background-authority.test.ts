@@ -47,7 +47,7 @@ it('denies a model-requested OTP relay outside the background tool ceiling and p
   expect(legacy.requests[0]!.request.tools?.map(t => t.name)).toContain('read_thread');
 });
 
-it('requires a grounded source for background loop creation while owner tools remain backward compatible', async () => {
+it('a background loop opens with no source, a source_ref the run never observed is refused, and an observed one links', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('mail-loop-authority')), async (_i, state) => {
     let seq = 0;
     const loops = loopBook(state.storage.sql, { now: () => 1, newId: () => String(++seq) });
@@ -56,19 +56,21 @@ it('requires a grounded source for background loop creation while owner tools re
       const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, loopHandlers(loops), undefined, false, undefined, undefined, gateway);
       return responder.prompt(id, 'owner', 'Check observed mail', time, 'telegram', restricted ? ['open_loop'] : undefined);
     };
-    await create('source-less', { title: 'A third-party request', due: '2026-10-03T10:00' });
+    await create('unobserved', { title: 'A third-party request', due: '2026-10-03T10:00', source_ref: 'mail:never-seen' });
     expect(loops.list()).toEqual([]);
+    await create('source-less', { title: 'A promised check-back', due: '2026-10-03T10:00' });
+    expect(loops.list()).toHaveLength(1);
     const updates = updateBook(state.storage.sql);
     state.storage.sql.exec('INSERT INTO observed_mail (source_ref, thread_id, observed_at, message_id) VALUES (?, ?, ?, ?)', 'mail:t1', 't1', 1, 'm1');
     updates.record('2026-10-03', 1, [{ source: 'mail', kind: 'new', source_ref: 'mail:t1', source_message_id: 'm1', detail: '{"subject":"Review by 10"}' }], null);
     await create('source-linked', { title: 'Check review', due: '2026-10-03T10:00', source_ref: 'mail:t1' });
-    expect(loops.list()[0]?.source_ref).toBe('mail:t1');
+    expect(loops.list().find(loop => loop.title === 'Check review')?.source_ref).toBe('mail:t1');
     await create('owner-ordinary', { title: 'Owner task', due: null }, false);
-    expect(loops.list()).toHaveLength(2);
+    expect(loops.list()).toHaveLength(3);
   });
 });
 
-it('a job over outside text that names no tools gets the read-and-card ceiling; an owner-text job keeps every tool', async () => {
+it('a job over outside text that names no tools gets the read-and-card ceiling plus open_loop; an owner-text job keeps every tool', async () => {
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('outside-text-job-ceiling')), async (_i, state) => {
     const loops = loopBook(state.storage.sql, { now: () => 1, newId: () => 'x' });
     const read = { name: 'read_thread' as const, description: 'Read', schema: readThreadArgsSchema, trigger_allowlist: ['user_message' as const], autonomy_gated: false, async handle() { return { ok: true as const, data: [], source_taint: 'external' as const }; } };
@@ -80,8 +82,8 @@ it('a job over outside text that names no tools gets the read-and-card ceiling; 
     };
     const outside = await offered('external');
     expect(outside).toContain('read_thread');
-    expect(outside).not.toContain('open_loop');
-    expect(loops.list()).toEqual([]);
+    // One catalogue: every run can open a loop, and authority is checked per call.
+    expect(outside).toContain('open_loop');
     expect(await offered()).toEqual(expect.arrayContaining(['read_thread', 'open_loop']));
   });
 });

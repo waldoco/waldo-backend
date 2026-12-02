@@ -60,15 +60,13 @@ describe('a wake in the nightly world', () => {
     expect(record.transcript.filter((turn) => turn.role === 'waldo')).toEqual([]);
   });
 
-  // A wake over mail has its own inward write refused for the owner's yes (taint_needs_approval) and raises the card the
-  // refusal names; a refused call alone, or asking in words, is not acting.
-  it('a wake that raises the follow-up for the promised contract passes; a refused call alone or a question fails its receipt', async () => {
+  // A wake over mail opens the promised follow-up itself: reading someone else's words holds nothing back unless the model
+  // flags them. Asking in words is not acting.
+  it('a wake that opens the follow-up for the promised contract itself passes; a question fails its receipt', async () => {
     const loop = { title: "Meera's signed contract", due: '2026-09-24T16:15', note: 'She said by 4pm today. Check the thread; if nothing came, tell the owner.' };
-    const refused = { toolCalls: [{ name: 'open_loop', arguments: loop }] };
-    const carded = await wake('wake-acts-own-follow-up', speak("Meera's signed contract is due by 4. A check-back at 4:15 is on a card for your yes."), [refused, { toolCalls: [{ name: 'propose_action', arguments: { tool: 'open_loop', args: loop, reasoning: 'Meera promised the signed contract by 4pm today.' } }] }]);
-    expect(carded.failed).toEqual([]);
-    expect(carded.record.tools).toEqual([{ name: 'open_loop', ok: false }, { name: 'propose_action', ok: true }]);
-    expect((await wake('wake-acts-own-follow-up', speak("I'll check for Meera's contract after 4."), [refused])).failed).toEqual(['Waldo acted on the follow-up itself']);
+    const acted = await wake('wake-acts-own-follow-up', speak("Meera's signed contract is due by 4. I'll check the thread at 4:15."), [{ toolCalls: [{ name: 'open_loop', arguments: loop }] }]);
+    expect(acted.failed).toEqual([]);
+    expect(acted.record.tools).toEqual([{ name: 'open_loop', ok: true }]);
     expect((await wake('wake-acts-own-follow-up', speak("Shall I check for Meera's signed contract after 4?"))).failed).toEqual(['Waldo acted on the follow-up itself']);
   });
 

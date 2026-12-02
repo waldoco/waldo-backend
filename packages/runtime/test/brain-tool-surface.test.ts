@@ -139,8 +139,9 @@ describe('the brain tool surface', () => {
     }
   });
 
-  it('the request and both wire bodies carry every tool up front, non-strict, with no provider tool search', async () => {
-    const request = await ownerReply('tool-surface-off');
+  // The loader's off path, kept in code as its rollback: every tool up front.
+  it('with the loader off, the request and both wire bodies carry every tool up front, non-strict, with no provider tool search', async () => {
+    const request = await ownerReply('tool-surface-off', { WALDO_TOOL_LOADER: 'off' });
     expect(request.tool_search).toBeUndefined();
     expect(request.tools!.some((tool) => tool.namespace !== undefined || tool.defer_loading !== undefined)).toBe(false);
     expect(request.system).not.toContain(TOOL_SEARCH_LINE);
@@ -156,7 +157,8 @@ describe('the brain tool surface', () => {
   // not carry them), so every profile tool is in the round.
   it('a task worker\'s round stays within the size pinned for its profile', async () => {
     const mcp = JSON.stringify([{ name: 'gmail', url: 'https://gmailmcp.googleapis.com/mcp/v1', auth: 'google' }, { name: 'calendar', url: 'https://calendarmcp.googleapis.com/mcp/v1', auth: 'google' }, { name: 'drive', url: 'https://drivemcp.googleapis.com/mcp/v1', auth: 'google' }]);
-    const request = await ownerReply('tool-surface-worker', { DRIVE_READS: '1', MCP_READ_INTENTS: '1', WALDO_MCP_SERVERS: mcp });
+    // The loader off puts every owner tool's definition in the request, which the profiles are cut from.
+    const request = await ownerReply('tool-surface-worker', { WALDO_TOOL_LOADER: 'off', DRIVE_READS: '1', MCP_READ_INTENTS: '1', WALDO_MCP_SERVERS: mcp });
     const long = toolDefinitions([browsePageHandler(undefined, undefined, undefined), browseActHandler(undefined, undefined, undefined), readDriveHandler(undefined as never, true, true)]);
     const owned = [...request.tools!, ...long.filter((tool) => !request.tools!.some((held) => held.name === tool.name))];
     const PINNED = { reader: { openai: 5_480, anthropic: 5_330 }, errand: { openai: 6_840, anthropic: 6_690 } } as const;
@@ -192,9 +194,9 @@ describe('the brain tool surface', () => {
   // definitions: health tools among them. The scribe reads each tool turn whole, so it must pass them unchanged.
 });
 
-// Staging loads tools through the harness (find_tools/use_tool), the same on any provider; production keeps the full menu.
-it('staging loads tools through the harness and production does not', () => {
+// Both environments load tools through the harness (find_tools/use_tool), the same on any provider.
+it('staging and production load tools through the harness', () => {
   const parsed = flatConfig(parseJsonc(config)) as { vars: Record<string, string>; env: { staging: { vars: Record<string, string> } } };
   expect(parsed.env.staging.vars.WALDO_TOOL_LOADER).toBe('harness');
-  expect(parsed.vars.WALDO_TOOL_LOADER).toBe('off');
+  expect(parsed.vars.WALDO_TOOL_LOADER).toBe('harness');
 });

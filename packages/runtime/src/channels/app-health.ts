@@ -71,7 +71,7 @@ export type AppHealthInput = Readonly<{
   coaching?: boolean;
   // The owner's calendar busy minutes for Weight, read from the owner's Durable Object. Without it Weight is unavailable.
   readDemand?: ProducerDeps['readDemand'];
-  // Tells the owner's Durable Object that today's derived row moved zone, so the health trigger can look at it.
+  // Tells the owner's Durable Object that today's derived row moved zone, so the loop gets it as a fact.
   notifyZoneChange?: ProducerDeps['onZoneChange'];
 }>;
 

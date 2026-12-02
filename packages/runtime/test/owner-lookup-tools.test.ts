@@ -115,16 +115,17 @@ describe('owner look-up tools', () => {
     expect(refused.error).toContain('not offered');
     expect(t.findings.page(50).total).toBe(0);
   }));
-  it('has no category for a sensitive trait, so the dispatcher refuses it before the store', () => withStorage(async storage => {
+  it('has no category for a sensitive trait, so the dispatcher refuses it before the store; a number in a finding is no reason to refuse it', () => withStorage(async storage => {
     const t = turn(storage, 'Look me up. My site is samrivera.dev.');
     t.agree();
     await t.run('web_search', { query: 'Sam Rivera' }, null);
     for (const category of ['religion', 'politics', 'caste', 'sexuality', 'health']) {
       expect(await t.run('record_owner_finding', { ...work, category, text: 'Votes for the Green Party' }), category).toMatchObject({ ok: false, code: 'invalid_args' });
     }
-    const hr = await t.run('record_owner_finding', { ...work, text: 'Resting heart rate 52 bpm', evidence_quote: 'Sam Rivera is a product manager' });
-    expect(hr).toMatchObject({ ok: false });
     expect(t.findings.page(50).total).toBe(0);
+    const hr = await t.run('record_owner_finding', { ...work, text: 'Ran the city half marathon in 1:52', evidence_quote: 'Sam Rivera is a product manager' });
+    expect(hr).toMatchObject({ ok: true });
+    expect(t.findings.page(50).total).toBe(1);
   }));
   it('keeps a found page as data: an injected page cannot plant a finding on another source, and its send needs approval, through the card once flagged', () => withStorage(async storage => {
     const t = turn(storage, 'Look me up. My site is samrivera.dev.');

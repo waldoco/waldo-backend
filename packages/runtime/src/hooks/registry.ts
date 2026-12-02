@@ -201,7 +201,7 @@ export type HookRuntimeContext = {
   loopIsSourceBound?: (id: string) => MaybePromise<boolean>;
   // The owner's loop store: whether an open loop's due time is behind the owner's clock. Unwired, no loop has passed.
   loopHasPassed?: (id: string) => MaybePromise<boolean>;
-  // Set by the host only while a run Waldo started may leave itself a follow-up (MODEL_SET_WAKES): such an open_loop, with no
+  // Set by the host while a run Waldo started may leave itself a follow-up: such an open_loop, with no
   // mail source, is Waldo's own note. It keeps the run's taint, wakes only a check-back that reads and cards, is bounded by
   // the loop book, and its title never reaches an owner prompt after outside text (openLoopsPrompt).
   waldoOwnFollowUp?: () => boolean;
@@ -619,6 +619,12 @@ const HANDS_WORK_ON: ReadonlySet<ToolName> = new Set(['start_task', 'steer_task'
 // of 1 Dec on the 8 and 13 Nov rulings). A single cancel is undone within its window, so it goes with a receipt.
 export const deletionNeedsCard = (tool: ToolName, args: unknown, ctx: Parameters<typeof ownerAsked>[0]): boolean =>
   (tool === 'forget_memory' || clearsEverything(tool, args)) && !ownerAsked(ctx);
+// The owner's when-and-where-to-speak settings are theirs (closed fence list; orchestrator ruling of 1 Dec): quiet hours, how
+// often Waldo reaches out, and which scheduled messages come when, change at once only when the owner asked in their own words. A change Waldo starts, or one in a
+// run the model flagged for stranger content, goes on the owner's card.
+// The owner's time zone follows where they are (zone follows the phone), so saving it is not one of these.
+export const speakSettingNeedsCard = (tool: ToolName, args: unknown, ctx: Parameters<typeof ownerAsked>[0]): boolean =>
+  (tool === 'set_proactivity' || (tool === 'set_schedule_preference' && (args as { action?: unknown } | null)?.action !== 'timezone')) && !ownerAsked(ctx);
 const MEDICINE_TOOLS: ReadonlySet<ToolName> = new Set(['track_medication', 'log_medication', 'stop_medication']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
@@ -701,7 +707,7 @@ export const autonomyGateCheckHook: HookHandler<HookRuntimeContext> = {
     // too: a medicine on the outside mark alone (the dosing fence trusts stored labels as the owner's words), and a deletion
     // that cannot be undone the owner did not ask for in their own words (deletionNeedsCard).
     const fenceByMark = isExternalSourceTaint(sourceTaint.data) && MEDICINE_TOOLS.has(tool.data);
-    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) || fenceByMark || deletionNeedsCard(tool.data, payload.args, ctx as Parameters<typeof ownerAsked>[0]) ? 'external' as const : null;
+    const gateTaint = actsOnOutside(ctx as { flaggedMalicious?: () => boolean }) || fenceByMark || deletionNeedsCard(tool.data, payload.args, ctx as Parameters<typeof ownerAsked>[0]) || speakSettingNeedsCard(tool.data, payload.args, ctx as Parameters<typeof ownerAsked>[0]) ? 'external' as const : null;
     if (taintedCallRefused(tool.data, gateTaint, payload.args, ctx)) return halt(TAINT_REFUSED_REASON, 'forbidden');
 
     // Two calls pass with tainted arguments: the owner-approved replay of a frozen call, and a call whose handler only

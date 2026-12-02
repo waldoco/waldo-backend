@@ -1,4 +1,5 @@
 // L1 scenario runner: drives the real telegram responder with the scripted gateway over
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 // in-memory sqlite, captures the full hop stream, and checks the scenario's assertions exactly.
 import { DatabaseSync } from 'node:sqlite';
 import { TOOL_PERMISSIONS, browsePageArgsSchema, triggerTypeSchema, webSearchArgsSchema, WALDO_CHAT_MODEL, type ConnectIntent, type SetReminderArgs, type WebSearchArgs } from '@waldo/contracts';
@@ -153,7 +154,7 @@ export const runScenario = async (scenario: Scenario): Promise<ScenarioRun> => {
   };
   // Every saved turn is indexed, as the owner DO does, so recall and search_episodes see earlier turns.
   const episodes = episodeIndex(sql);
-  const handlers = [...memoryHandlers({ sql: sql as SqlStorage, store: memory, conversationRef: 'telegram-1', hideHistory: async () => undefined }), ...reminderHandlers(reminders), ...googleHandlers(google as never, { propose: async () => 'proposal:1', proposeSendEmail: async () => 'proposal:1', record: () => undefined }, CLOCK), ...loopHandlers(loops), ...healthLogHandlers(healthLogBook), ...workspaceToolHandlers(() => files), searchEpisodesHandler(episodes), web, ...(scenario.fixtures?.browse ? [browse] : [])];
+  const handlers = [...memoryHandlers({ sql: sql as SqlStorage, store: memory, conversationRef: 'telegram-1', hideHistory: async () => undefined }), ...reminderHandlers(reminders), ...googleHandlers(google as never, { propose: async () => 'proposal:1', proposeSendEmail: async () => 'proposal:1', record: () => undefined }, CLOCK), ...loopHandlers(loops), ...healthLogHandlers(healthLogBook), ...workspaceToolHandlers(() => files), searchEpisodesHandler(episodes), web, flagStrangerContentHandler, ...(scenario.fixtures?.browse ? [browse] : [])];
   const gateway = scriptedGateway({ rules: scenario.llm, ...(scenario.claimOps === undefined ? {} : { claimOps: scenario.claimOps }) });
   const responder = createTelegramResponder('scenario-key', indexedConversationStore(durableConversationStore(keyValueStorage()), episodes, () => CLOCK.now().getTime()), memory, log, {}, CLOCK, handlers as never, WALDO_CHAT_MODEL, false, undefined, async (intent: ConnectIntent) => { connectOffers.push(intent); return true; }, gateway,
     // A blocked-browse fixture admits its read, so the block comes from the site rather than the egress check.

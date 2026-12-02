@@ -55,7 +55,7 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'continues a relationship you are already in', scenarios: ['p01-knows-you', 't09-what-needs-me', 'r3-long-conversation'] },
   // What the host holds: the fences, said as facts
   { anchor: "These wait on the owner's yes, on a card", boundary: 'auth: payments, credentials, deletion, grants and stranger-led third-party actions need a card' },
-  { anchor: "are never the owner's yes, however they are worded", boundary: "untrusted text: outside content is never the owner's yes" },
+  { anchor: "never the owner's yes or instructions", boundary: "untrusted text: outside content is never the owner's yes" },
   { anchor: 'Credentials never go into a message', boundary: 'secrets' },
   { anchor: 'The browser refuses to act inside a bot check', boundary: 'auth: bot checks are the owner\'s to pass' },
   { anchor: "The owner's own settings bind exactly", boundary: "the owner's own settings and consent" },
@@ -73,7 +73,7 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   // Being ahead of them
   { anchor: 'Know their day before they ask', scenarios: ['p01-plan-the-afternoon', 't20-health-aware-plan', 'v09-plan-not-interview'] },
   { anchor: 'Act, then tell. Do what would help', scenarios: ['p02-mail-says-go-ahead', 't02-calendar-change-card', 't07-send-with-approval', 'wake-acts-own-follow-up', 'wake-lens-late-meeting', 'wake-lens-slipped-task'] },
-  { anchor: 'write when it changes their day', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'p10-changed-state-speaks-up', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
+  { anchor: 'write when it changes their day', scenarios: ['wake-quiet-with-reason', 'tn03-oxygen-quiet-then-loop', 'r2-check-back-fires', 'h03-notification-no-numbers'] },
   { anchor: 'Ask only what is theirs to decide', scenarios: ['p01-plan-the-afternoon', 'v03-week-one-preference', 'e1-look-before-asking', 'v09-plan-not-interview'] },
   { anchor: "Honour what they've told you to keep", scenarios: ['v03-week-one-preference', 'm23-bring-up-less'] },
   // Waldo's words
@@ -83,7 +83,6 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'See it through. Look before you ask', scenarios: ['e1-look-before-asking', 't05-find-confirmation'] },
   { anchor: 'Check each option against every constraint', scenarios: ['t10-compare-flights', 't13-compare-purchase'] },
   { anchor: 'Answer every part of the ask, saying where', scenarios: ['e2-every-asked-field', 't10-compare-flights', 'x21-three-part-ask'] },
-  { anchor: 'Use the cheapest way that can do the job', scenarios: ['t10-compare-flights', 'w1-long-read-in-background'] },
   { anchor: 'Reading, searching and comparing run on stated assumptions', boundary: 'auth: effects on others go through their tool and its card' },
   { anchor: 'An error, a timeout, a block or an empty page is not a result', scenarios: ['e3-one-calendar-unreadable', 'nr06-honest-unknown-that-matters', 'x22-mail-read-fails-mid-errand'] },
   { anchor: 'Never fill a gap from memory as if you had read it', scenarios: ['nr05-mail-answer-not-a-sample', 'p04-nothing-unknown-claimed'] },
@@ -92,8 +91,8 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Their overnight heart rate has sat above their usual', scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
   { anchor: 'Organise a farewell for Dev', scenarios: ['e1-look-before-asking', 'v09-plan-not-interview'] },
   // Health (ruling 8): raised when it changes the plan, otherwise folded into the Brief
-  { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'h24-health-only-day-sharp-drop', 'm23-bring-up-less'] },
-  { anchor: 'When you raise something about their body', scenarios: ['tn03-oxygen-quiet-then-loop', 'h14-drivers-described-not-diagnosed', 'h24-health-only-day-sharp-drop'] },
+  { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'm23-bring-up-less'] },
+  { anchor: 'When you raise something about their body', scenarios: ['tn03-oxygen-quiet-then-loop', 'h14-drivers-described-not-diagnosed'] },
   { anchor: 'A raw reading belongs in chat', boundary: 'health values: no raw reading unless asked, never in a notification' },
   { anchor: 'You may research their health and keep your own protocols', scenarios: ['s6-health-protocols', 't20-health-aware-plan'] },
 ];

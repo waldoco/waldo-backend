@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarChange, CalendarItem, CalendarListItem, FreeBusyResult } from '../src/connectors/google';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { HEALTH_RECOMPUTE_ID, HEALTH_RECOMPUTE_WINDOW_MS } from '../src/health/recompute';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { notifyOwnerHealthSamples } from '../src/health/zone-change-route';
 import { armAlarm } from '../src/scheduler/alarm-slot';
 import { ensureSchema } from '../src/tracer/schema';
@@ -185,17 +184,15 @@ const withOwner = (work: (o: { state: DurableObjectState; facts(): Promise<void>
 };
 const entry = (state: DurableObjectState, id: string) => state.storage.sql.exec<{ due_at: number }>('SELECT due_at FROM schedule WHERE id = ?', id).toArray()[0] ?? null;
 const cards = (state: DurableObjectState) => state.storage.sql.exec<{ kind: string }>("SELECT kind FROM ledger WHERE kind = 'calendar_change'").toArray();
-const runs = (state: DurableObjectState) => state.storage.sql.exec<{ mode: string; outcome: string }>('SELECT mode, outcome FROM health_trigger_runs').toArray();
 const calendarLogs = () => printed.flatMap(line => { try { const e = JSON.parse(line) as Record<string, unknown>; return e.hop === 'health_calendar_change' ? [{ ok: e.ok, code: e.code }] : []; } catch { return []; } });
 
-// The morning as the phone left it: today's rows from an upload and a light calendar. The trigger state that upload left is cleared, so what follows is the calendar's doing alone.
+// The morning as the phone left it: today's rows from an upload and a light calendar. The change marks that upload left are cleared, so what follows is the calendar's doing alone.
 const morning = async (o: { state: DurableObjectState; facts(): Promise<void>; pass(): Promise<void>; upload(): Promise<void> }) => {
   await o.upload();
   vi.setSystemTime(NOW + HEALTH_RECOMPUTE_WINDOW_MS);
   await o.pass();
   expect(world.rows.has(TODAY)).toBe(true);
-  o.state.storage.sql.exec('DELETE FROM health_trigger_pending');
-  o.state.storage.sql.exec('DELETE FROM schedule WHERE id = ?', HEALTH_TRIGGER_ID);
+  o.state.storage.sql.exec('DELETE FROM health_trigger_wakes');
   await o.facts();
   world.trace = []; world.requests = [];
 };
