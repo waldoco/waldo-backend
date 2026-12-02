@@ -141,11 +141,12 @@ describe('night holds no unasked message', () => {
   };
 
   it('a sleep focus in force, the owner\'s usual sleep, or no signal outside the owner\'s day: the push goes each time', async () => {
-    expect(await pushAt('night-focus-goes', NOON, sleeping('night-focus-goes'))).toEqual({ pushed: 1, codes: ['sent'] });
+    // The console prints only failed hops, so a push that went logs no code.
+    expect(await pushAt('night-focus-goes', NOON, sleeping('night-focus-goes'))).toEqual({ pushed: 1, codes: [] });
     wire.night = true;
-    expect(await pushAt('night-pattern-goes', LATE)).toEqual({ pushed: 1, codes: ['sent'] });
+    expect(await pushAt('night-pattern-goes', LATE)).toEqual({ pushed: 1, codes: [] });
     wire.night = null;
-    expect(await pushAt('night-none-goes', LATE)).toEqual({ pushed: 1, codes: ['sent'] });
+    expect(await pushAt('night-none-goes', LATE)).toEqual({ pushed: 1, codes: [] });
   });
 });
 

@@ -7,13 +7,13 @@ import type { z } from 'zod';
 import type { RunEffectScope } from '../../channels/run-effect-scope';
 import { callWhy, type ProposeOptions, type CardPlacement, type TaintedActionOutcome, type TaintedActionProposal } from '../../channels/approvals';
 import { proposalStatus } from '../../channels/approval-status';
-import { actsOnOutside } from '../run-authority';
-import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../../hooks/registry';
+import { actsOnOutside, APPROVED_REPLAY_RUN } from '../run-authority';
+import { deletionNeedsCard, TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallNeedsOwnerApproval, taintedCallRefused } from '../../hooks/registry';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';
 import { TOOL_RECORDS } from '../records';
 
 export type TaintedActionDesk = Readonly<{
-  proposeTaintedAction(proposal: TaintedActionProposal, options?: Pick<ProposeOptions, 'why'>): Promise<string>;
+  proposeTaintedAction(proposal: TaintedActionProposal, options?: Pick<ProposeOptions, 'why' | 'call'>): Promise<string>;
   placement?(id: string): CardPlacement;
   waitingTaintedActions?(tool: string): readonly Readonly<{ approval_id: string; args: Readonly<Record<string, unknown>> }>[];
 }>;
@@ -52,10 +52,11 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
   autonomy_gated: false,
   mutates_state: true,
   handle: async (args: ProposeActionArgs, ctx: ToolDispatcherContext): Promise<ToolResult<unknown>> => {
-    // The card is the route for arguments that came from outside; a turn that read nothing from outside calls the tool.
-    if (!actsOnOutside(ctx as { toolArgSourceTaint?: unknown; runOrigin?: unknown })) return { ok: false, error: 'Nothing in this turn came from an email, web page or other outside source, so no approval card is needed; call the tool directly.', code: 'rejected' };
+    // The card is the route for a run the model flagged for stranger content, and for a deletion the owner did not ask for in
+    // their own words (deletionNeedsCard); any other run calls the tool.
     const tool = toolNameSchema.safeParse(args.tool);
     if (!tool.success) return { ok: false, error: `No tool is named ${args.tool}; propose one of the tools you were offered.`, code: 'invalid_args' };
+    if (!actsOnOutside(ctx) && !deletionNeedsCard(tool.data, args.args, ctx)) return { ok: false, error: 'You have not flagged stranger content in this run, so no approval card is needed; call the tool directly.', code: 'rejected' };
     if (taintedCallRefused(tool.data, 'external')) return { ok: false, error: `${tool.data} is never put on a card. ${TAINT_REFUSED_CAUSE}`, code: 'rejected' };
     // The same law and loop read as the autonomy gate, so "call it directly" holds exactly when the direct call is admitted. A
     // call that only narrows runs directly where the turn holds its tool; a turn that does not (a job on outside text) may
@@ -120,7 +121,7 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
     const proposal_id = await desk.proposeTaintedAction({
       operation_ref: await ownerEffectOperationRef(ctx), tool: tool.data, args: frozen, args_digest: digest, reasoning: args.reasoning, source: 'external',
       ...(preview ? { preview } : {}), ...(ctx.askedIn ? { asked_in: ctx.askedIn } : {}),
-    }, { why: callWhy(ctx) });
+    }, { why: callWhy(ctx), call: ctx?.toolCallId });
     return {
       ok: true,
       data: { proposal_id, tool: tool.data, status: proposalStatus(desk.placement?.(proposal_id), 'sent to the owner with Do it / Not now buttons', 'Nothing ran.'), executed: false },
@@ -169,7 +170,7 @@ export const approvalReplayContext = (input: Readonly<{
   const canaryTokens = Array.from({ length: 3 }, () => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
   return {
     authenticatedUserId: input.authenticatedUserId, trigger: 'user_message', canaryTokens, sourceTaint: null, toolArgSourceTaint: 'external',
-    hasApproval: input.hasApproval, sanitise: input.sanitise,
+    hasApproval: input.hasApproval, sanitise: input.sanitise, runTools: APPROVED_REPLAY_RUN,
     ...(input.egressAllowlist === undefined ? {} : { egressAllowlist: input.egressAllowlist }),
     session: buildSessionState({ trigger: 'user_message', canary_tokens: canaryTokens, started_at: Date.now() }),
   };

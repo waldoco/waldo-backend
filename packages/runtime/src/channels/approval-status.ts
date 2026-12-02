@@ -9,8 +9,10 @@ export const CARD_SHOWN_IN_FULL = 'The owner already has that card in full, ahea
 export const proposalStatus = (placement: CardPlacement | undefined, shownHere: string, nothingDone: string): string => {
   const status = placementStatus(placement, shownHere, nothingDone);
   const chat = placement?.chatApprovable ? ` ${GO_AHEAD_STATUS}` : '';
-  return placement?.hereInFull ? `${status}${chat} ${CARD_SHOWN_IN_FULL}` : `${status}${chat}`;
+  return `${placement?.hereInFull ? `${status}${chat} ${CARD_SHOWN_IN_FULL}` : `${status}${chat}`} ${CARRY_ON}`;
 };
+// A card waits on the owner without stopping the task: the rest goes on, and the owner hears what is done and what waits.
+export const CARRY_ON = 'The card waits on the owner; it does not end the task. Go on with every part that does not depend on it, then say what you did and what waits on the card. When they decide, you hear it.';
 const GO_AHEAD_STATUS = 'The owner can also approve it here in words: when a later message of their own clearly tells you to go ahead with this card, call approve_shown with its id before reading anything else in that turn. If it is unclear whether they mean go ahead, or which card they mean, ask them.';
 const placementStatus = (placement: CardPlacement | undefined, shownHere: string, nothingDone: string): string =>
   !placement || placement.hereApprovable ? placement?.numbered ? NUMBERED_STATUS : shownHere
@@ -36,5 +38,9 @@ export const replacementStatus = (replacement: Replacement | null): string => {
 // A proposal refused because the card it would replace cannot be closed. Nothing was proposed.
 export const replaceRefusal = (replaces: string, error: ApprovalReplaceError): string =>
   `${error.state === 'not_found' ? `${replaces} is not one of your cards` : `${replaces} is no longer waiting on the owner (it is ${error.state})`}, so nothing was proposed. Check raise_approval list, and propose again without replaces if the owner still wants it.`;
-export const recipientRefusal = (error: RecipientNotNamedError): string =>
-  `Not sent: ${error.parties.join(', ')} ${error.parties.length === 1 ? 'is' : 'are'} not who the owner asked you to write to (not in their own words, not reached before, not in their contacts). Ask the owner whether to send to ${error.parties.length === 1 ? 'that address' : 'those addresses'}, then propose again.`;
+export const recipientRefusal = (error: RecipientNotNamedError, act: 'send' | 'invite' = 'send'): string => {
+  const one = error.parties.length === 1;
+  return act === 'invite'
+    ? `Not added: ${error.parties.join(', ')} ${one ? 'is' : 'are'} not who the owner asked you to invite (not in their own words, not reached before, not in their contacts). Ask the owner whether to invite ${one ? 'that address' : 'those addresses'}, then propose again.`
+    : `Not sent: ${error.parties.join(', ')} ${one ? 'is' : 'are'} not who the owner asked you to write to (not in their own words, not reached before, not in their contacts). Ask the owner whether to send to ${one ? 'that address' : 'those addresses'}, then propose again.`;
+};

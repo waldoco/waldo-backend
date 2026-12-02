@@ -18,6 +18,7 @@ const TABLES: Record<string, Row> = {
   // Memory and derived stores
   reminder_notes: purged('memory-forget-do-provider.test.ts'),
   waldo_notes: purged('forget-waldo-notes.test.ts'),
+  turn_tool_rounds: purged('forget-turn-tool-rounds.test.ts'),
   memory_files: purged('forget-memory-files.test.ts'),
   home_card: purged('forget-home-card.test.ts'),
   wake_untold: purged('forget-wake-untold.test.ts'),
@@ -67,9 +68,7 @@ const TABLES: Record<string, Row> = {
   owner_skill_versions: gap('every past version of an owner skill, the same words; owner deletion clears it, a literal forget does not reach it yet'),
   schedule_preferences: exempt('a scheduled-behavior kind enum and an on/off flag; no owner text'),
   schedule_settings: exempt('a setting key and an enum value (the health proposal mode); no owner text'),
-  health_trigger_pending: exempt('an owner-local day and the time it was marked; no owner text, zone word or reading'),
   health_trigger_wakes: exempt('an owner-local day, a wake reason code, the time it was noted and a taken flag; no owner text, zone word, driver phrase or reading'),
-  health_trigger_runs: exempt('run id, time, local day, mode, outcome code, approval id and verdict code; no owner text, zone word or reading'),
   mcp_connections: exempt('a connected MCP server: the https URL the owner entered, Waldo\'s name for it, issuer, granted scopes, status, token version and expiry; no conversation text and no token'),
   mcp_tools: exempt('server-written tool definitions with their digests; no owner text'),
   mcp_tool_reads: exempt('which tool definitions the owner lets run without a card: tool name, digest and time'),

@@ -3,7 +3,6 @@ import { runInDurableObject } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { applyPromotion, claimStore, memoryRevision, promotionInput, type Claim, type ClaimStore, type ConstellationNode } from '../src/memory/claims';
 import { NODE_STATEMENT, sourceRef, supportIds } from '../src/memory/node-sources';
-import { numericHealthIn } from '../src/scribe/sanitiser';
 import { outsideView } from '../src/memory/outside-view';
 import { holdTopic } from './helpers/pending-topic';
 
@@ -41,8 +40,7 @@ const seedSpots = (claims: ClaimStore) => {
   for (const spot of SPOTS) claims.add({ kind: 'observation', text: spot.text, source: 'inferred', evidence: 'welcome build', origin: spot.source === 'apple_health' ? 'agent' : 'untrusted',
     source_ref: sourceRef(spot.source, spot.pointers), area: spot.area }, new Date(T0).toISOString());
 };
-// The model's join: patterns across sources, with links across areas. One proposal tries to write a reading about the body,
-// which code refuses.
+// The model's join: patterns across sources, with links across areas. One proposal says the body in numbers.
 const joinReply = (input: string, answers: Readonly<Record<Answer, Claim>>) => {
   const spot = spotIds(input), id = (text: string) => spot.get(text)!;
   return JSON.stringify({
@@ -76,7 +74,7 @@ it('six answers and the reads from health and a calendar join into a handful of 
 
     // A handful of constellations, each resting on two or more spots, no two alike, linked across areas.
     const all = claims.allClaims(), active = claims.nodes().filter((row) => row.status === 'active');
-    expect(active.map((row) => row.label).sort()).toEqual(['Half marathon season', 'Late calls with the US team', 'Low Tuesdays', 'Short sleep after late calls']);
+    expect(active.map((row) => row.label).sort()).toEqual(['Half marathon season', 'Late calls with the US team', 'Low Tuesdays', 'Short sleep after late calls', 'Sleep under 6 hours']);
     for (const row of active) expect(observations(all, row).length, row.label).toBeGreaterThanOrEqual(2);
     expect(new Set(active.map((row) => JSON.stringify(observations(all, row)))).size).toBe(active.length);
     const domain = new Map(active.map((row) => [row.id, row.domain]));
@@ -104,8 +102,8 @@ it('six answers and the reads from health and a calendar join into a handful of 
     expect(claims.nodes().map((row) => row.label)).not.toContain('Flat after late nights');
     expect(receipts.filter((reason) => reason === 'dismissed').length).toBeGreaterThanOrEqual(2);
 
-    // A proposal that writes a number about the body is refused.
-    for (const row of claims.nodes()) expect(numericHealthIn(`${row.label} ${row.summary}`), row.label).toBe(false);
+    // A proposal that says the body in numbers stands with them.
+    expect(claims.nodes().find((row) => row.label === 'Sleep under 6 hours')?.summary).toBe('You sleep 5 hours after late calls.');
   });
 });
 
@@ -148,8 +146,8 @@ it('the join\'s hard lines: a forgotten topic inside a label, an id the reply na
       { id: null, replaces: [], area: 'work', label: 'Late US calls', summary: 'Your Mondays end late.', strength: 0.7, spots: [answers.day.id, call] },
     ] });
     const [body, work] = ['Short sleep after late calls', 'Late US calls'].map((label) => claims.nodes().find((row) => row.label === label)!);
-    // Outside text never sits beside a body pattern, however its spots are filed.
-    expect(outsideView(claims).nodes().map((row) => row.id)).toEqual([work!.id]);
+    // A body pattern sits beside the outside text in the model's view; the owner's health is not hidden.
+    expect(outsideView(claims).nodes().map((row) => row.id)).toEqual([body!.id, work!.id]);
 
     // A proposal that names no id never takes a constellation another proposal in the same reply names.
     apply({ constellations: [

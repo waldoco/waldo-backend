@@ -15,7 +15,7 @@ export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () 
   { what: 'Drive and Docs', tools: ['read_drive', 'read_document'] },
   { what: 'look-up findings about the owner from the web (outside content)', tools: ['list_owner_findings'], shows: deps.lookup, count: deps.findings },
   { what: 'memory the owner imported from another assistant', tools: ['read_import'] },
-  { what: 'apps the owner connected', tools: ['search_connector', 'search_mcp_tools'] },
+  { what: 'apps the owner connected', tools: ['search_mcp_tools'] },
   { what: "the phone's place, time zone and weather, where the owner shares them", tools: ['get_device_context', 'get_weather'] },
   { what: 'screen time, where the owner shares it', tools: ['get_screen_time'] },
   { what: 'contacts and the people the owner has emailed', tools: ['search_contacts'], shows: deps.google },

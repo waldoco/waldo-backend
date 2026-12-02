@@ -36,8 +36,7 @@ export type EventEnvelope = Readonly<{
 
 export type EventIngressEnv = PublicOriginEnv & Readonly<{
   OWNER_DO?: DurableObjectNamespace;
-  // ONE_LOOP with the ingress queue bound: verified Google pushes are enqueued instead of sent to the owner object.
-  ONE_LOOP?: string;
+  // With the ingress queue bound, verified Google pushes are enqueued instead of sent to the owner object.
   INGRESS_QUEUE?: Readonly<{ send(body: IngressMessage, options?: Readonly<{ contentType?: 'json' }>): Promise<void> }>;
   WALDO_ROUTER_HMAC_SECRET?: string;
   SUPABASE_PROJECT_URL?: string;
@@ -115,7 +114,7 @@ const githubEnvelope = (event: string, payload: Record<string, unknown>): EventE
   return null;
 };
 
-const queued = (env: EventIngressEnv): boolean => env.ONE_LOOP === '1' && env.INGRESS_QUEUE !== undefined;
+const queued = (env: EventIngressEnv): boolean => env.INGRESS_QUEUE !== undefined;
 // A push that could not be queued is answered 503, so Google retries it; one the queue refused as invalid is dropped.
 const enqueued = async (queue: NonNullable<EventIngressEnv['INGRESS_QUEUE']>, input: Parameters<typeof enqueueIngress>[1]): Promise<Response> => {
   try {

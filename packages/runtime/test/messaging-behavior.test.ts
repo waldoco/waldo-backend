@@ -1,7 +1,7 @@
 // Prompt contract checks: what the model is told, on each surface. They cannot show what a live model does with it;
 // the everyday-errands eval judges that after deploy.
 import { describe, expect, it } from 'vitest';
-import { MESSAGING_BEHAVIOR, messagingSystemPrompt, ownerClockLine, surfacePresentationPrompt, TOOL_SEARCH_LINE, VOICE, VOICE_VERSION, WALDO_LENS, WALDO_VOCABULARY, type SurfacePresentation } from '../src/prompt/messaging-behavior';
+import { MESSAGING_BEHAVIOR, messagingSystemPrompt, ownerClockLine, REACTING, surfacePresentationPrompt, TOOL_SEARCH_LINE, VOICE, VOICE_VERSION, WALDO_LENS, WALDO_VOCABULARY, type SurfacePresentation } from '../src/prompt/messaging-behavior';
 import { sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
 import { dosingFence } from '../src/delivery-gate/dosing-fence';
 import { withCrisisLine } from '../src/delivery-gate/crisis-line';
@@ -71,7 +71,7 @@ describe('the rules that pulled against each other are gone', () => {
     for (const [surface, prompt] of prompts()) {
       const on = messagingSystemPrompt(HOTEL_TURN_TOOLS, SURFACES.find((item) => item.surface === surface), { toolSearch: true });
       expect(bytes(on) - bytes(prompt), surface).toBe(bytes(TOOL_SEARCH_LINE) + 2);
-      expect(bytes(on), surface).toBeLessThanOrEqual(16_500 + bytes(TOOL_SEARCH_LINE) + 2);
+      expect(bytes(on), surface).toBeLessThanOrEqual(16_700 + bytes(TOOL_SEARCH_LINE) + 2);
     }
     expect(bytes(TOOL_SEARCH_LINE)).toBeLessThanOrEqual(400);
   });
@@ -109,9 +109,10 @@ describe('the behavior prompt', () => {
 
   // Version 2 is the short base B10 asked for: intent and fences, judged by scenario evals rather than by its words. The budget
   // is the size of the behaviour text a turn sends (its trace's sections.behavior), with room for the surface lines and the
-  // harness catalogue: it was 27,204 bytes before B10 and is about 15,700 after.
-  it('keeps every delivered text under 16,500 bytes', () => {
-    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(16_500);
+  // harness catalogue: it was 27,204 bytes before B10 and is about 15,700 after. The stranger-content line (flag_stranger_content)
+  // added about 230 bytes.
+  it('keeps every delivered text under 16,700 bytes', () => {
+    expect(Math.max(...prompts().map(([, prompt]) => bytes(prompt)))).toBeLessThanOrEqual(16_700);
   });
 
   // The owner's ten philosophies lead every prompt, word for word, once, right after who Waldo is, so they sit in the cached head.
@@ -249,6 +250,14 @@ describe('the voice block', () => {
       expect(messagingSystemPrompt(['react_to_message'], surface), surface.surface).toContain('Reactions: available.');
     }
   });
+
+  // The model judges when a reaction fits; the framing for that judgment rides with the tool and nowhere else.
+  it('frames reaction judgment only on a turn that offers the reaction tool', () => {
+    for (const surface of SURFACES) {
+      expect(surfacePresentationPrompt(surface, ['react_to_message']), surface.surface).toContain(REACTING);
+      expect(surfacePresentationPrompt(surface, ['send_message']), surface.surface).not.toContain(REACTING);
+    }
+  });
 });
 
 describe('ownerClockLine', () => {
@@ -285,7 +294,7 @@ it('keeps named dates and relative days like tomorrow exact when widening a bare
 
 // A turn with no web search on offer (Claude with no search key deployed) is not pointed at one.
 describe('the tool ladder', () => {
-  const ladder = (prompt: string) => prompt.split('\n').find((line) => line.startsWith('- Use the cheapest way')) ?? '';
+  const ladder = (prompt: string) => prompt.split('\n').find((line) => line.startsWith('- Reach for whatever does the job best')) ?? '';
   it('names web_search only when the turn offers it', () => {
     for (const shown of SURFACES) {
       expect(ladder(messagingSystemPrompt(['get_context', 'web_search', 'browse_page'], shown)), shown.surface).toContain('web_search');

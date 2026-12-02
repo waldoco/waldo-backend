@@ -107,9 +107,9 @@ describe('console chat page', () => {
   it('holds back an over-long message and says how long it is', async () => {
     const store = createChatStore(deps(async () => ({ messages: [], next_cursor: null })));
     const page = await mount(<ChatPanel zone="UTC" store={store}/>);
-    await type(page.querySelector<HTMLTextAreaElement>('#chat-input')!, 'x'.repeat(4001));
+    await type(page.querySelector<HTMLTextAreaElement>('#chat-input')!, 'x'.repeat(65_537));
     expect(page.querySelector<HTMLButtonElement>('.composer-send')!.disabled).toBe(true);
-    expect(page.querySelector('#chat-hint')?.textContent).toContain('4,001 / 4,000');
+    expect(page.querySelector('#chat-hint')?.textContent).toContain('65,537 / 65,536');
   });
 
   it('asks for sign-in when the session has ended', async () => {

@@ -32,6 +32,8 @@ export type ProducerDeps = Readonly<{
   // Told the owner's local today when its row moved to another zone word, against the same sources. It carries the day
   // only: no pillar, zone or score. A failure here never fails the write.
   onZoneChange?: (day: string) => Promise<void>;
+  // Told each day whose stored row this run wrote anew or changed (its compile time aside), live or backfilled. The day only.
+  onDayChanged?: (day: string) => void;
   // The stored row for one day (waldo.health_scores_read). Each zone holds through a steady move from it; without it every
   // zone is the score's own band.
   readScores?: (day: string) => Promise<unknown>;
@@ -68,6 +70,12 @@ export type ProducerDeps = Readonly<{
   // Told which step failed a run that ends failed, and the database's closed answer to it: no owner, day, value or payload.
   // A run calls it at most once, for the first failure; a late day's backfill never fails a run, so it is never told.
   onFailure?: (failure: ProducerFailure) => void;
+  // Off unless true. Off, a reading the read marks as the night's RMSSD from Waldo's own watch app is left out before any
+  // compute, so every row is as if it was never sent. On, it counts like any other Health Connect reading.
+  wearHrv?: boolean;
+  // The same for every other reading the read marks as the watch app's: its hours of heart rate and steps, its blood oxygen
+  // and its resting rate.
+  wearAllDay?: boolean;
 }>;
 
 // A database answer is its closed error code, or a fixed word: no_answer when the call threw or returned nothing, malformed
@@ -92,7 +100,7 @@ export const statedNeedOf = (raw: unknown): StatedNeed | null => {
   return { minutes: minutes.data, changedAt: Number.isFinite(changedAt) ? changedAt : null };
 };
 // A row compiled before the need last changed, or at that instant, may move zone only because the need moved, not the body,
-// so its move is not told to the health trigger. The next compile is on the new need on both sides.
+// so its move is not told to the loop as a change. The next compile is on the new need on both sides.
 const needMovedSince = (stated: StatedNeed, before: Record<string, unknown> | null): boolean => {
   const compiledAt = typeof before?.compiled_at === 'string' ? Date.parse(before.compiled_at) : NaN;
   return stated.changedAt !== null && Number.isFinite(compiledAt) && compiledAt <= stated.changedAt;
@@ -129,8 +137,9 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
 export type SleepStages = Readonly<Record<(typeof STAGES)[number], number>>;
 // A workout's activity, and its zones and effort as the read returns them; detail is the rest of what it stored, unchecked,
 // for a reader that checks it. Null for any other signal. A food entry's grams likewise, each null when not a finite number.
-// max is an hourly heart-rate window's highest; bins an hour's heart-rate bins. Each is null for any other signal.
-export type Reading = Readonly<{ signal: string; day: string; startAt: string | null; endAt: string | null; timezone: string | null; value: number; method: string | null; stages: SleepStages | null; workout?: WorkoutDetail | null; nutrition?: NutritionGrams | null; max?: number | null; bins?: HeartRateBins | null }>;
+// waldoWear is whether the read marked it as a reading from Waldo's own watch app; false for every other reading.
+// min and max are an hourly heart-rate window's lowest and highest; bins an hour's heart-rate bins. Each is null for any other signal.
+export type Reading = Readonly<{ signal: string; day: string; startAt: string | null; endAt: string | null; timezone: string | null; value: number; method: string | null; stages: SleepStages | null; waldoWear?: boolean; workout?: WorkoutDetail | null; nutrition?: NutritionGrams | null; min?: number | null; max?: number | null; bins?: HeartRateBins | null }>;
 const MACROS = ['protein_g', 'carbohydrate_g', 'fat_g'] as const;
 export type NutritionGrams = Readonly<Record<(typeof MACROS)[number], number | null>>;
 export type HeartRateBins = Readonly<{ fromBpm: number; outside: readonly number[]; inside: readonly number[] }>;
@@ -180,8 +189,10 @@ const reading = (raw: unknown): Reading | null => {
     signal: r.signal, day: r.day, value: r.value, startAt: instant(r.start_at), endAt: instant(r.end_at),
     timezone: typeof r.timezone === 'string' ? r.timezone : null, method: typeof r.method === 'string' ? r.method : null,
     stages: r.signal === 'sleep_duration' ? stagesOf(r.stages) : null,
+    waldoWear: r.waldo_wear === true,
     workout: r.signal === 'workout' ? workoutDetailOf(r.activity, r.workout) : null,
     nutrition: r.signal === 'nutrition' ? nutritionOf(r.nutrition) : null,
+    min: r.signal === 'heart_rate_window' && typeof r.min === 'number' && Number.isFinite(r.min) ? r.min : null,
     max: r.signal === 'heart_rate_window' && typeof r.max === 'number' && Number.isFinite(r.max) ? r.max : null,
     bins: r.signal === 'heart_rate_bins_window' ? binsOf(r.bins) : null,
   };
@@ -225,6 +236,15 @@ const withVitals = (series: Series, vitals: Series | null): Series => (!vitals ?
     const same = vitals.sources.find(other => other.source === source.source && other.epoch === source.epoch);
     return same ? { ...source, readings: [...source.readings, ...same.readings.filter(r => VITAL_SIGNALS.includes(r.signal))] } : source;
   }),
+});
+
+// Which of the watch app's readings count: its night's RMSSD under the wear-HRV switch, everything else under the wear
+// all-day switch. Each is off unless true.
+export type WearSwitches = Readonly<{ hrv?: boolean; allDay?: boolean }>;
+// The series with every reading the read marked as the watch app's left out unless its switch is on, as every score has it.
+export const withoutWear = (series: Series, on: WearSwitches = {}): Series => ({
+  ...series,
+  sources: series.sources.map(source => ({ ...source, readings: source.readings.filter(r => r.waldoWear !== true || (r.signal === 'overnight_hrv' ? on.hrv === true : on.allDay === true)) })),
 });
 
 const newest = <T extends Reading>(readings: readonly T[]): T | undefined =>
@@ -409,7 +429,9 @@ const round3 = (value: number) => Math.round(value * 1000) / 1000;
 // Whether a row computed from this source may carry activation accepted. An unknown source never may. A Health Connect row
 // may when it holds a scored reading. The series read carries no writer for it: the phone names one writer per kind and slot
 // and a window's id names its hour, so a second app's hour replaces the first at ingest and the producer keeps one reading
-// per hour and one asleep reading per night. A merged total (steps or energy several apps made) names no writer at all.
+// per hour and one asleep reading per night. A merged total (steps or energy several apps made) names no writer at all. The
+// watch app's readings reach here only while their switch is on, and count as any other Health Connect reading does. A watch
+// hour has its own id beside the phone's, and the producer still keeps one reading per hour: the later in the read's order.
 const acceptable = (source: Source): boolean =>
   source.source === 'health_connect' ? source.readings.some(r => SIGNALS.includes(r.signal)) : Object.hasOwn(SOURCE_CONFIDENCE, source.source);
 
@@ -538,6 +560,7 @@ export const storedFormOf = (answer: unknown, day: string): StoredForm | null =>
   return { score: form.score, confidence: typeof form.confidence === 'number' && Number.isFinite(form.confidence) ? form.confidence : null, activation,
     signals: Array.isArray(signals) ? signals.filter((signal): signal is string => typeof signal === 'string') : [], baselineState: typeof state === 'string' ? state : null, sourceConfidence: null };
 };
+const withoutCompileTime = (row: Record<string, unknown> | null): string => { const { compiled_at: _, ...rest } = row ?? {}; return JSON.stringify(rest); };
 const storedBefore = async (read: ProducerDeps['readScores'], day: string): Promise<Record<string, unknown> | null> => {
   try {
     const same = asRecord(asRecord(await read?.(day))?.scores);
@@ -610,11 +633,13 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
     // Without its vital readings a day still scores exactly as it would with them; only those drivers are missing.
     const vitals = await vitalsRead;
     if (vitals.kind !== 'series') console.log(JSON.stringify({ hop: 'health_series', ok: false, code: 'vitals_unread' }));
-    const series = withVitals(untruncated(parsed.series, 'series_truncated'), vitals.kind === 'series' ? untruncated(vitals.series, 'vitals_truncated') : null);
+    // The vitals and the passive load's steps are read on their own, so the watch app's readings leave each read alike.
+    const wear: WearSwitches = { hrv: deps.wearHrv === true, allDay: deps.wearAllDay === true };
+    const series = withVitals(untruncated(withoutWear(parsed.series, wear), 'series_truncated'), vitals.kind === 'series' ? untruncated(withoutWear(vitals.series, wear), 'vitals_truncated') : null);
     // Without its bins read a day's load is v1, as with the switch off: nothing is claimed about a passive part it could not read.
     const passiveParsed = passiveRead && await passiveRead;
     if (passiveParsed && passiveParsed.kind !== 'series') console.log(JSON.stringify({ hop: 'health_series', ok: false, code: 'passive_unread' }));
-    const passive = passiveParsed?.kind === 'series' ? untruncated(passiveParsed.series, 'passive_truncated') : null;
+    const passive = passiveParsed?.kind === 'series' ? untruncated(withoutWear(passiveParsed.series, wear), 'passive_truncated') : null;
     const dayLoadOf = (chosen: Source, targetDay: string) => {
       const v1 = dayLoad({ targetDay, observedDays: observedDaysOf(chosen), workouts: workoutsOf(chosen) });
       const input = passive && deps.passiveLoad?.includes(chosen.source) ? passiveInputOf(chosen, passive, targetDay) : null;
@@ -675,6 +700,7 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
         const late = { ...scores, form: unavailable('intraday_inputs_unavailable'), weight: unavailable('calendar_demand_unavailable') };
         const row = { ...rowOf(day, late, { source: chosen.source, epoch: chosen.epoch, accepted: acceptable(chosen) }, series.readAt, at.timezone, [], false), backfilled: true };
         const outcome = writeOutcome(await deps.writeContext(JSON.stringify(row)));
+        if (outcome === 'written') deps.onDayChanged?.(day);
         // A consent or epoch the database refuses is refused for every later day too.
         if (outcome === 'refused') break;
       }
@@ -723,6 +749,7 @@ export const produceHealthScores = async (deps: ProducerDeps, at: Readonly<{ now
       const answer = await deps.writeContext(JSON.stringify(row));
       const written = writeOutcome(answer);
       outcomes.push(written === 'failed' ? failed('context_write', answerCode(answer)) : written);
+      if (written === 'written' && deps.onDayChanged && withoutCompileTime(before) !== withoutCompileTime(await storedBefore(deps.readScores, targetDay))) deps.onDayChanged(targetDay);
       if (targetDay === today && written === 'written' && pillarMoved(answer) && !needMovedSince(stated, before)) await deps.onZoneChange?.(today).catch(() => console.error('health zone change notice failed'));
     }
     if (provisional && deps.readHistory && !needMoved) {

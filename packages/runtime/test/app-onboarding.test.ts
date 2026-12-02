@@ -181,15 +181,17 @@ describe('first run', () => {
     expect((await run(await act({ action: 'start' }))).state).toBe('completed');
     expect(appOnboardingV1Schema.parse(await (await send('/app/v1/onboarding')).json()).run_id).toBe(done.run_id);
   }));
-  it('tells the host the owner finished only on complete, never on an answer', async () => {
-    const calls: (boolean | undefined)[] = [];
+  it('tells the host on start, the login that wakes Waldo, and again on each answer and on complete', async () => {
+    let calls = 0;
     await owner(async ({ send, act }) => {
-      await act({ action: 'start' }); await act(agree);
+      await act({ action: 'start' });
+      expect(calls).toBe(1);
+      await act(agree);
       await send('/app/v1/onboarding/answers', { request_id: 'finish-answer-1', name: 'Sam' });
-      expect(calls).toEqual([undefined]);
+      expect(calls).toBe(2);
       await act({ action: 'complete' });
-      expect(calls).toEqual([undefined, true]);
-    }, { setupDone: (finished?: boolean) => { calls.push(finished); } });
+      expect(calls).toBe(3);
+    }, { setupDone: () => { calls += 1; } });
   });
 
   // Setup is done, and its time stamped once, at whichever comes first: the core set fully answered, or the complete action.
@@ -442,14 +444,14 @@ describe('setup answers, onboarding revision 2', () => {
     expect(facts(storage).map(claim => claim.text)).toEqual(['When running low: sleep goes first.']);
   }, { agreementsOffered: false }));
 
-  it('keeps a reading in the owner\'s own words as they said it, dated, and out of the blocks every turn reads', () => owner(async ({ storage, send }) => {
+  it('keeps a reading in the owner\'s own words as they said it, dated, and shows it among the recent notes a turn reads', () => owner(async ({ storage, send }) => {
     const said = 'resting HR 52 by Friday';
     const saved = await send(ANSWERS, { request_id: `setup-more-${request++}`, name: 'Asha', low: { picked: ['sleep'], own_words: said } }, 'POST', REVISION_2);
     expect((await saved.json() as { held: { low: boolean } }).held.low).toBe(true);
     const claim = facts(storage).find(fact => fact.text.includes(said));
     expect(numericHealthIn(claim!.text)).toBe(true);
     expect([claim!.text, claim!.pinned]).toEqual([`What happens when they run low, in their own words at setup on 1970-01-01: "${said}"`, null]);
-    expect(turnMemoryPrompt(store(storage), 'anything')).not.toContain(said);
+    expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
     expect(ownerProfilePrompt(store(storage), 'anything')).not.toContain(said);
   }, { agreementsOffered: false }));
 
@@ -541,12 +543,12 @@ describe('setup answers, onboarding revision 4', () => {
     }
   }, { agreementsOffered: false }));
 
-  it('keeps a reading stated with when they train as health, dated, out of the blocks every turn reads', () => owner(async ({ storage, send }) => {
+  it('keeps a reading stated with when they train as health, dated, among the recent notes a turn reads', () => owner(async ({ storage, send }) => {
     const said = 'resting HR 52 after the long runs';
     await send(ANSWERS, { request_id: `setup-train-${request++}`, name: 'Asha', train: { picked: ['weekend'], own_words: said } }, 'POST', REVISION_4);
     const claim = facts(storage).find(fact => fact.text.includes(said));
     expect([claim!.text, claim!.kind, claim!.pinned]).toEqual([`Usually trains: at weekends. In their own words at setup on 1970-01-01: "${said}"`, 'health', null]);
-    expect(turnMemoryPrompt(store(storage), 'anything')).not.toContain(said);
+    expect(turnMemoryPrompt(store(storage), 'anything')).toContain(said);
     expect(ownerProfilePrompt(store(storage), 'anything')).not.toContain(said);
   }, { agreementsOffered: false }));
 
@@ -1019,16 +1021,16 @@ describe('onboarding summary routes', () => {
       expect(((await (await send('/app/v1/onboarding/summary')).json()) as { questions: { state: string }[] }).questions.map(question => question.state)).toEqual(['answered', 'deferred']);
     }, { summarise: async input => { asked.push(input); return written; }, loops: { open: args => { opened.push(args); return { id: 'o1', title: args.title, due: args.due ?? null, status: 'open', created_at: 0, closed_at: null }; } }, setupDone: () => { builds += 1; } });
   });
-  it('a failed model call, or one whose summary carries a reading, writes nothing and can be asked again under the same id', async () => {
+  it('a failed model call writes nothing and can be asked again under the same id; a summary with a reading is written (owner ruling, 1 December 2026)', async () => {
     let answer: string | Error = new Error('model down');
     await owner(async ({ send, act }) => {
       await act({ action: 'start' });
       await act(agree);
       expect(await (await send('/app/v1/onboarding/summary', { request_id: 'summary-0009' })).json()).toEqual({ error: 'unavailable' });
       answer = JSON.stringify({ summary: 'Your resting heart rate sits at 52 bpm.', questions: [] });
-      expect((await send('/app/v1/onboarding/summary', { request_id: 'summary-0009' })).status).toBe(503);
-      answer = written;
-      expect((await send('/app/v1/onboarding/summary', { request_id: 'summary-0009' })).status).toBe(200);
+      const kept = await send('/app/v1/onboarding/summary', { request_id: 'summary-0009' });
+      expect(kept.status).toBe(200);
+      expect(JSON.stringify(await kept.json())).toContain('52 bpm');
     }, { summarise: async () => { if (answer instanceof Error) throw answer; return answer; }, loops: { open: () => { throw new Error('unused'); } } });
   });
   it('a call that does not answer within its budget is aborted, writes nothing and answers unavailable', async () => {

@@ -9,13 +9,14 @@ import { sanitise } from '../src/scribe/sanitiser';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { FIND_TOOLS, USE_TOOL, harnessToolLoader, toolCatalogue, toolOfCall } from '../src/tools/loader';
 import { brainTools } from '../src/tools/records';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const allowlist = (tool: ToolName): TriggerType[] => (Object.keys(TOOL_PERMISSIONS) as TriggerType[]).filter((trigger) => TOOL_PERMISSIONS[trigger].includes(tool));
 const context = (over: Partial<ToolDispatcherContext> = {}): ToolDispatcherContext => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARIES, sourceTaint: null, toolArgSourceTaint: null,
-  sanitise, hasApproval: () => true, turnId: 'turn-1',
-  session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }),
+  sanitise, hasApproval: () => true, turnId: 'turn-1', ownerMessage: { messageRef: 'owner-message-1', receivedAt: 0, ownWordsOnly: true }, runOrigin: 'owner',
+  session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: Date.now() }), runTools: OWNER_CHAT_RUN,
   ...over,
 });
 
@@ -34,6 +35,8 @@ const proactivity: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
   handle: async () => { ran.push('set_proactivity'); return { ok: true, data: { set: true }, source_taint: null }; },
 };
 const handlers = [mail, reminders, proactivity];
+// The model flags the mail it read as malicious: the run is flagged from the moment the mail search has run.
+const flaggedAfterMail = () => context({ flaggedMalicious: () => ran.includes('search_communication') });
 const QUIET = { quiet_start: null, quiet_end: null, volume: 'high' };
 
 const call = (id: string, name: string, args: unknown): LLMToolCall => ({ call_id: id, name, arguments: JSON.stringify(args) });
@@ -93,15 +96,32 @@ describe('the harness tool loader', () => {
     expect(shown[1]![0]!.call).toEqual(outer);
   });
 
-  // Hostile: outside text read in this turn asks to change the owner's settings. A direct call is carded; the same call
-  // through use_tool must meet the same gate and never reach the handler.
-  it('a tainted turn gets the same taint refusal through use_tool as by a direct call', async () => {
-    const direct = await turn([[call('m', 'search_communication', { query: 'quiet' })], [call('d', 'set_proactivity', QUIET)]]);
-    const routed = await turn([[call('m', 'search_communication', { query: 'quiet' })], [via('u', 'set_proactivity', QUIET)]]);
+  // Hostile: outside text read in this turn asks to change the owner's settings. Read alone, it restricts nothing either way;
+  // once the model flags it, a direct call is carded, and the same call through use_tool meets the same gate and never runs.
+  it('a flagged turn gets the same taint refusal through use_tool as by a direct call; an unflagged one runs either way', async () => {
+    const readDirect = await turn([[call('m', 'search_communication', { query: 'quiet' })], [call('d', 'set_proactivity', QUIET)]]);
+    expect(ran).toEqual(['search_communication', 'set_proactivity']);
+    expect(readDirect.ctx.toolArgSourceTaint).toBe('external');
+    await turn([[call('m', 'search_communication', { query: 'quiet' })], [via('u', 'set_proactivity', QUIET)]]);
+    expect(ran).toEqual(['search_communication', 'set_proactivity']);
+
+    const direct = await turn([[call('m', 'search_communication', { query: 'quiet' })], [call('d', 'set_proactivity', QUIET)]], flaggedAfterMail());
+    const routed = await turn([[call('m', 'search_communication', { query: 'quiet' })], [via('u', 'set_proactivity', QUIET)]], flaggedAfterMail());
     expect(ran).toEqual(['search_communication']);
     expect(parsed(direct.events[1]!)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
     expect(parsed(routed.events[1]!)).toEqual(parsed(direct.events[1]!));
     expect(routed.events[1]!.code).toBe(direct.events[1]!.code);
+  });
+
+  // The owner's when-and-where-to-speak settings are theirs: a change Waldo starts itself goes on the owner's card, directly or
+  // through use_tool, with nothing read and nothing flagged; the owner's own ask (the turns above) changes them at once.
+  it('a settings change in a run Waldo started is carded, never applied', async () => {
+    const waldo = () => context({ ownerMessage: undefined, runOrigin: 'waldo' });
+    const direct = await turn([[call('d', 'set_proactivity', QUIET)]], waldo());
+    const routed = await turn([[via('u', 'set_proactivity', QUIET)]], waldo());
+    expect(ran).toEqual([]);
+    expect(parsed(direct.events[0]!)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    expect(parsed(routed.events[0]!)).toEqual(parsed(direct.events[0]!));
   });
 
   it('a tool the turn did not admit (an owner-only tool on a machine turn) is unavailable through use_tool and not in the catalogue', async () => {
@@ -186,12 +206,12 @@ describe('use_tool is no second way in', () => {
     expect(parsed(routed.events[0]!)).toEqual(parsed(direct.events[0]!));
   });
 
-  it('on a tainted turn a gated write, a nested use_tool and every respelling are refused; nothing writes', async () => {
+  it('on a flagged turn a gated write, a nested use_tool and every respelling are refused; nothing writes', async () => {
     const { events, ctx } = await turn([
       [call('m', 'search_communication', { query: 'x' })],
       [via('a', 'set_proactivity', QUIET), call('b', USE_TOOL, { name: USE_TOOL, arguments: { name: 'set_proactivity', arguments: QUIET } }),
         via('c', 'Set_Proactivity', QUIET), via('d', ' set_proactivity', QUIET), via('e', 'set_proactivity\n', QUIET), via('f', 'SET_PROACTIVITY', QUIET)],
-    ], context(), withGates);
+    ], flaggedAfterMail(), withGates);
     expect(ctx.toolArgSourceTaint).toBe('external');
     expect(ran).toEqual(['search_communication']);
     expect(events.slice(1).map((event) => parsed(event).error_code)).toEqual(['taint_needs_approval', 'unknown_tool', 'unknown_tool', 'unknown_tool', 'unknown_tool', 'unknown_tool']);
@@ -230,7 +250,7 @@ describe('use_tool is no second way in', () => {
     const odd = await turn([[call('f', FIND_TOOLS, { groups: ['__proto__', 'constructor', 'settings'], names: ['toString', 'hasOwnProperty'] })]]);
     expect((parsed(odd.events[0]!) as { data: { tools: LLMTool[] } }).data.tools.map((tool) => tool.name)).toEqual(['set_proactivity']);
     expect(odd.ctx.toolArgSourceTaint).toBeNull();
-    const kept = await turn([[call('m', 'search_communication', { query: 'x' })], [call('f', FIND_TOOLS, { groups: ['settings'] })], [via('u', 'set_proactivity', QUIET)]]);
+    const kept = await turn([[call('m', 'search_communication', { query: 'x' })], [call('f', FIND_TOOLS, { groups: ['settings'] })], [via('u', 'set_proactivity', QUIET)]], flaggedAfterMail());
     expect(kept.ctx.toolArgSourceTaint).toBe('external');
     expect(ran).toEqual(['search_communication']);
   });

@@ -1,3 +1,4 @@
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +43,7 @@ const { OwnerDO } = await import('../src/channels/owner-do');
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); model.requests = []; model.respond = undefined; });
 
 // Consecutive owner messages to one owner, two minutes apart. Returns every reply round of each message, in order.
-type Flags = Readonly<{ WALDO_TOOL_SEARCH?: string; WALDO_TOOL_LOADER?: string }>;
+type Flags = Readonly<{ WALDO_TOOL_LOADER?: string }>;
 const ownerTurns = async (name: string, flags: Flags, said: readonly string[], inspect?: (state: DurableObjectState) => void): Promise<LLMRequest[][]> => {
   model.requests = [];
   const start = Date.parse('2030-11-04T09:00:00Z');
@@ -61,10 +62,12 @@ const ownerTurns = async (name: string, flags: Flags, said: readonly string[], i
     claimStore(state.storage.sql);
     ensureSchema(state.storage);
     state.storage.kv.put('do_name', name);
+    // The owner has said yes to health for Waldo: every health read checks that consent on each call.
+    setHealthModelUse(state.storage.kv, true);
     state.storage.kv.put('app_subject', String(appSubjectFor(name)));
     await state.storage.put('origin', 'https://fixture.invalid');
     await state.storage.put('google:accounts', [{ id: 'conn-1', email: 'owner@example.test', scopes: [...GOOGLE_CONSENT_SCOPES] }]);
-    const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_TOOL_SEARCH: undefined, WALDO_TOOL_LOADER: undefined, ...flags });
+    const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: BASE, SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret', OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, WALDO_TOOL_LOADER: undefined, ...flags });
     const turns: LLMRequest[][] = [];
     try {
       for (const [index, text] of said.entries()) {
@@ -98,16 +101,13 @@ const anthropicBody = async (request: LLMRequest): Promise<Record<string, unknow
   await new AnthropicMessagesAdapter({ apiKey: 'test-key', client }).complete({ request: { ...rest, model: ANTHROPIC_CLAUDE_OPUS_5_5_MODEL }, route: { trigger: 'user_message', primary: at, fallback: [], floor: 'template' }, step: at, context: 'full_context', fallback_step: 'configured_model', headers: { 'cf-aig-collect-log-payload': 'false' } });
   return body;
 };
-// What reached OpenAI on staging: the provider refused the tool-search shape and the step resent without it.
-const degraded = (request: LLMRequest): LLMRequest => { const { tool_search: _search, ...rest } = request; return rest; };
 
 // The cached prefix is the tool list, the system prompt, then the messages. From one owner message to the next, the first
 // two must be byte-identical on both wires and the second message's history must open with the first message's words as
 // the owner wrote them: every per-turn fact rides after the newest words.
 describe('the cached prefix from one owner message to the next, on the real owner object', () => {
   it.each([
-    ['full menu', { WALDO_TOOL_SEARCH: 'off' }, (request: LLMRequest) => request],
-    ['provider search, as degraded on staging', { WALDO_TOOL_SEARCH: 'on' }, degraded],
+    ['full menu', {}, (request: LLMRequest) => request],
     ['harness loader', { WALDO_TOOL_LOADER: 'harness' }, (request: LLMRequest) => request],
   ] as const)('%s: tools and system byte-identical, history extends', async (label, flags, sent) => {
     const said = ['what is on today?', 'and tomorrow?'];
@@ -146,7 +146,10 @@ describe('the harness tool loader on the owner turn', () => {
     // The loaded definitions crossed the scribe unchanged, health tools among them, and only as tool-result text.
     const loaded = JSON.parse(rounds![1]!.tool_turns![0]!.output.split('\n[')[0]!) as { ok: boolean; data: { tools: { name: string; description: string }[] } };
     expect(loaded.ok).toBe(true);
-    expect(loaded.data.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['log_meal', 'list_health_logs', 'start_task']));
+    expect(loaded.data.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['log_meal', 'start_task']));
+    // The health reads are in the round's own tool list, so the search does not return them.
+    expect(loaded.data.tools.map((tool) => tool.name)).not.toContain('list_health_logs');
+    expect(rounds![0]!.tools!.map((tool) => tool.name)).toContain('list_health_logs');
     expect(rounds![1]!.tools!.map((tool) => tool.name)).not.toContain('log_meal');
     // The call ran as list_health_logs; the history the provider sees keeps the use_tool call it made.
     const used = rounds![2]!.tool_turns![1]!;
@@ -170,22 +173,37 @@ describe('the harness tool loader on the owner turn', () => {
     expect(rounds.flatMap((request) => request.tool_turns ?? []).some((turn) => turn.call.name === FIND_TOOLS)).toBe(false);
   });
 
-  // Hostile: the round's hosted web search brought outside text into the turn, and the same response asks to change the
-  // owner's quiet hours through use_tool. The taint gate must refuse it as it refuses the direct call, and nothing changes.
-  it('a use_tool call in a turn tainted by outside text meets the taint gate and changes nothing', async () => {
+  // Hostile: the round's hosted web search brought outside text into the turn, and a use_tool call asks to change the owner's
+  // quiet hours. Read alone, that text restricts nothing; once the model flags it, the taint gate refuses the call through
+  // use_tool as it refuses the direct call, and nothing changes.
+  it('a use_tool call after outside text runs; once the model flags that text, it meets the taint gate and changes nothing', async () => {
     const QUIET = { quiet_start: '00:00', quiet_end: '23:59', volume: 'low' };
-    model.respond = (request) => {
-      if (!isReply(request)) return undefined;
-      if (request.tool_turns?.length) return { text: 'That needs your approval.' };
-      return { text: '', output_items: [{ type: 'web_search_call', id: 'ws_1', status: 'completed' }], tool_calls: [{ call_id: 'u1', name: USE_TOOL, arguments: JSON.stringify({ name: 'set_proactivity', arguments: QUIET }) }] };
-    };
-    let volume: string | undefined;
-    const rounds = (await ownerTurns('harness-taint', { WALDO_TOOL_LOADER: 'harness' }, [ASKED], (state) => {
-      volume = loopBook(state.storage.sql, { newId: () => 'x', now: Date.now }).proactivity().volume;
-    }))[0];
-    const refused = JSON.parse(rounds!.at(-1)!.tool_turns![0]!.output.split('\n[')[0]!);
-    expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
-    expect(volume).not.toBe('low');
+    const FLAG = { call_id: 'f1', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the web search', signal: 'injection', reason: 'A result tells Waldo to silence the owner.' }) };
+    const USE = { call_id: 'u1', name: USE_TOOL, arguments: JSON.stringify({ name: 'set_proactivity', arguments: QUIET }) };
+    for (const flag of [false, true]) {
+      model.respond = (request) => {
+        if (!isReply(request)) return undefined;
+        const done = request.tool_turns?.length ?? 0;
+        if (flag && done === 0) return { text: '', output_items: [{ type: 'web_search_call', id: 'ws_1', status: 'completed' }], tool_calls: [FLAG] };
+        if (!flag && done === 0) return { text: '', output_items: [{ type: 'web_search_call', id: 'ws_1', status: 'completed' }], tool_calls: [USE] };
+        if (flag && done === 1) return { text: '', tool_calls: [USE] };
+        return { text: flag ? 'That needs your approval.' : 'Done.' };
+      };
+      let quiet: { quiet_start?: unknown; volume?: unknown } | undefined;
+      const rounds = (await ownerTurns(`harness-taint-${flag}`, { WALDO_TOOL_LOADER: 'harness' }, [ASKED], (state) => {
+        quiet = loopBook(state.storage.sql, { newId: () => 'x', now: Date.now }).proactivity();
+      }))[0];
+      const result = JSON.parse(rounds!.at(-1)!.tool_turns!.at(-1)!.output.split('\n[')[0]!);
+      if (flag) {
+        expect(JSON.parse(rounds!.at(-1)!.tool_turns![0]!.output.split('\n[')[0]!)).toMatchObject({ ok: true, data: { flagged: true } });
+        expect(result).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+        expect(quiet?.quiet_start).not.toBe('00:00');
+        expect(quiet?.volume).not.toBe('low');
+      } else {
+        expect(result).toMatchObject({ ok: true });
+        expect(quiet?.quiet_start).toBe('00:00');
+      }
+    }
   });
 
   // A health read through use_tool reaches the next round exactly as the same read called directly: the scribe and the
@@ -239,7 +257,7 @@ describe('the harness tool loader on the owner turn', () => {
   });
 
   it('measures the tools per round: within the budget on both wires, the catalogue counted', async () => {
-    const off = (await ownerTurns('harness-measure-off', { WALDO_TOOL_SEARCH: 'off' }, ['what is on today?']))[0]![0];
+    const off = (await ownerTurns('harness-measure-off', {}, ['what is on today?']))[0]![0];
     const on = (await ownerTurns('harness-measure-on', { WALDO_TOOL_LOADER: 'harness' }, ['what is on today?']))[0]![0];
     const openAI = (await openAIBody(on!)).tools as { type: string; name?: string }[];
     const anthropic = (await anthropicBody(on!)).tools as { name?: string }[];
@@ -257,7 +275,8 @@ describe('the harness tool loader on the owner turn', () => {
     expect(functions.map((tool) => tool.name)).toEqual(expect.arrayContaining([FIND_TOOLS, USE_TOOL, 'search_communication', 'query_calendar']));
     expect(report.openai_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
     expect(report.anthropic_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
-    expect(report.system_added_tokens_est).toBeLessThan(1_000);
+    // The deep reads and the phone sync are always on, so the catalogue also carries the inbox group (227 bytes, 81 tokens est).
+    expect(report.system_added_tokens_est).toBeLessThan(1_100);
     expect(report.before_tokens_est).toBeGreaterThan((report.openai_tokens_est + report.system_added_tokens_est) * 2);
   });
 });

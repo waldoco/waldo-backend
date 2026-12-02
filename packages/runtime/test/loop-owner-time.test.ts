@@ -14,7 +14,7 @@ import { presenceAuthority } from './helpers/directory-presence';
 
 const { OwnerDO } = await import('../src/channels/owner-do');
 
-// The owner's Brief, Check-in and Close times under ONE_LOOP are the loop's own baseline rows: a pinned time seeds later days,
+// The owner's Brief, Check-in and Close times are the loop's own baseline rows: a pinned time seeds later days,
 // and setting one moves today's and tomorrow's rows unless they already ran.
 const ZONE = 'Asia/Kolkata', DAY = '2026-11-30', NEXT = '2026-12-01';
 const at = (hhmm: string, day = DAY) => zonedMinute(day, Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)), ZONE);
@@ -103,7 +103,7 @@ describe('the owner sets a time', () => {
   });
 });
 
-describe('through the owner object under ONE_LOOP', () => {
+describe('through the owner object', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
   it('the app\'s Brief time moves the loop\'s rows and its receipt says when, with no promise of an earlier wake', async () => {
     const OWNER_ID = '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b', NAME = 'owner-time-app', NOW = at('05:00');
@@ -121,7 +121,7 @@ describe('through the owner object under ONE_LOOP', () => {
         state.storage.kv.put('do_name', NAME); state.storage.kv.put('app_subject', String(appSubjectFor(NAME)));
         state.storage.kv.put('timezone', ZONE); state.storage.kv.put('timezone_confirmed', true);
         const owner = new OwnerDO(state, { ...env, SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret',
-          OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: ZONE, WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, ONE_LOOP: '1', WAKE_BRIEF: '1' } as never);
+          OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: ZONE, WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, WAKE_BRIEF: '1' } as never);
         const runtime = (owner as unknown as { setup(channel: string): { act(input: Readonly<{ action: string; id?: string; value?: string }>): Promise<unknown> } }).setup('app');
         const jobs = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
         await seedBaseline(jobs, NOW, ZONE);

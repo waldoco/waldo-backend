@@ -3,7 +3,7 @@ import { readAppDay } from './day-cards-model';
 // The console chat is the app's main chat (app.v1), reached through the console's own route. This module reads the
 // app's message shape strictly enough to draw it, and keeps only the fields it draws.
 export const CHAT_URL = '/console/dashboard/api/v1/chat';
-export const CHAT_TEXT_MAX = 4000;
+export const CHAT_TEXT_MAX = 65_536;
 const HEADERS = { Accept: 'application/json', 'x-waldo-console': '1' } as const;
 
 export type ChatReceiptItem = { kind: string; target: string | null; outcome: 'accepted' | 'failed' | 'unconfirmed'; at: number };

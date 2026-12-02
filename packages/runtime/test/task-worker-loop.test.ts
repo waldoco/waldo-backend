@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, LLM_TOOL_TURNS_MAX, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, type LLMToolCall, type LLMToolTurn, type TaskResult } from '@waldo/contracts';
+import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, LLM_TOOL_TURNS_MAX, MODEL_REASONING, PLANNING_EFFORT, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, type LLMToolCall, type LLMToolTurn, type TaskResult } from '@waldo/contracts';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { TaskBrief, TaskTicket } from '../src/tasks/jobs';
 import { DROPPED_STEPS_NOTE, leadingNote, type LoopToolResult } from '../src/conversation/tool-loop';
@@ -242,6 +242,25 @@ describe('the production task model step', () => {
     expect(await asked('standard')).toEqual([4_096]);
   });
 
+  // A deep brief (the weekly review, the memory passes, the constellation join, health intake) asks for planning effort on
+  // the chat model; a call that falls over to another provider's model keeps that model's own effort.
+  it('a deep task plans at PLANNING_EFFORT on the chat model, and a call that falls over keeps its model\'s own effort', async () => {
+    const deep = { ...input, claim: { ...claim, brief: { ...brief, effort: 'deep' as const } } };
+    const efforts = async (providers: Parameters<typeof faultInjectedProviders>[0]) => {
+      const { gateway } = faultInjectedProviders(providers);
+      const sent: Array<string | undefined> = [];
+      const spy: Parameters<typeof taskModel>[1] = { complete: request => { sent.push(`${request.request.model}:${request.request.reasoning_effort}`); return gateway.complete(request); } };
+      await taskModel({ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic', primary: 'openai' }, spy)(deep);
+      return sent;
+    };
+    expect(await efforts({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] })).toEqual([`${OPENAI_GPT_6_1_TERRA_MODEL}:${PLANNING_EFFORT}`]);
+    const fellOver = await efforts({ [OPENAI_PROVIDER]: [{ fault: 'server_error', status: 503 }], [ANTHROPIC_PROVIDER]: [{ text: 'Read it.' }] });
+    expect(fellOver[0]).toBe(`${OPENAI_GPT_6_1_TERRA_MODEL}:${PLANNING_EFFORT}`);
+    const [model, effort] = fellOver.at(-1)!.split(':');
+    expect(model).not.toBe(OPENAI_GPT_6_1_TERRA_MODEL);
+    expect(effort).toBe(String(MODEL_REASONING[model as keyof typeof MODEL_REASONING]?.effort));
+  });
+
   it('with Claude chosen, a deep task runs on Sonnet and a standard one on Haiku, each with its own effort and output room', async () => {
     const asked = async (effort: 'deep' | 'standard') => {
       const { gateway, models } = faultInjectedProviders({ [ANTHROPIC_PROVIDER]: [{ text: 'Read it.' }] });
@@ -250,7 +269,7 @@ describe('the production task model step', () => {
       await taskModel({ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic' }, spy)({ ...input, claim: { ...claim, brief: { ...brief, effort } } });
       return { models: models(), sent };
     };
-    expect(await asked('deep')).toEqual({ models: [ANTHROPIC_CLAUDE_SONNET_5_5_MODEL], sent: [{ max_tokens: 32_000, reasoning_effort: 'medium' }] });
+    expect(await asked('deep')).toEqual({ models: [ANTHROPIC_CLAUDE_SONNET_5_5_MODEL], sent: [{ max_tokens: 32_000, reasoning_effort: PLANNING_EFFORT }] });
     expect(await asked('standard')).toEqual({ models: [ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL], sent: [{ max_tokens: 16_000, reasoning_effort: 'low' }] });
   });
 
@@ -324,11 +343,11 @@ describe('checkpoint trimming', () => {
     expect(first!.output).toContain(`${FINISH_TASK} x1`);
   });
 
-  it('names an acted step whose arguments carry a health reading without them', () => {
+  it('names an acted step whose arguments carry a health reading with them, so the model knows what already ran', () => {
     const turns = [turn(0, 'browse_act', { url: 'https://example.com/form', task: 'Enter blood pressure 142/91 in the intake form.' }), ...Array.from({ length: 70 }, (_, i) => turn(i + 1, 'web_search'))];
     const [first] = checkpointTurns(turns);
-    expect(first!.output).toContain('browse_act (arguments not kept) (already run; do not run it again)');
-    expect(first!.output).not.toContain('142/91');
+    expect(first!.output).toContain('142/91');
+    expect(first!.output).toContain('(already run; do not run it again)');
   });
 
   it('an acted step whose arguments hold the note\'s end still yields one whole note, carried whole', () => {

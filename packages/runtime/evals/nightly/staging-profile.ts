@@ -29,36 +29,20 @@ const SYNTHETIC_TOOLS = 'the trial\'s tools are the synthetic handlers of world.
 export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_MODEL_PROVIDER: mapped("the profile's chat model is that provider's; a live run refuses a Claude staging, since its judge is Claude"),
   WALDO_TOOL_LOADER: mapped("'harness' loads core tools up front and the rest through find_tools and use_tool"),
-  WALDO_TOOL_SEARCH: mapped('provider tool search; the harness loader wins when both are set'),
   WALDO_TASK_ASK: gap('a background worker\'s held step raises its card and waits; the trial runs no background workers'),
   WALDO_TASK_STEER: gap('the owner\'s turn is offered steer_task to change a running background task; the trial runs no background workers'),
-  WALDO_TASK_PICKUP: gap('a running owner turn is told when a background task finishes, and a report waits behind a card the owner can approve in words; the trial runs no background workers'),
   WALDO_TASK_NOTES: inert('background jobs that stop say so outside any turn, and a parked task retries once; the trial runs no background jobs'),
   WALDO_OWNER_FIRST: gap('owner messages take the chain before queued machine turns; the trial runs one owner turn at a time with no machine work queued'),
-  WALDO_SECOND_MESSAGE: gap('a running owner turn is offered newer owner messages; the trial sends each step after the last one answered'),
-  WALDO_ASYNC_TOOLS: gap('the owner turn holds no long tool and hands that work to start_task; the trial runs no task worker or report turn, so it keeps the long tools inline'),
   WALDO_ONE_TIMELINE: gap('the owner\'s WhatsApp turns share the app chat\'s chain; the trial runs the app surface only, so it never sees a WhatsApp turn in its history'),
   WALDO_JOB_OUTCOME_ROWS: gap('a background job stores a keyed stub in place of its prompt, so a later job turn on the same chain (the Close after the Brief) no longer reads the earlier job\'s prompt; app owner turns already did not, and the trial runs no job turn after another'),
-  WALDO_LEAN_SCHEDULED: mapped('the trial\'s triage turns run as the Waldo-first scheduled runs the owner object marks them, on the lean view and its shared menu'),
   UNDOABLE_INWARD: gap('an undoable inward change runs without a card in any run; the trial\'s runs still card it, so a staging run with the switch on acts where the trial raises a card'),
-  MODEL_SET_WAKES: mapped('the trial\'s day cards and triage turns may leave themselves a follow-up, as the owner object\'s do; no trial step fires its check-back yet'),
-  WALDO_LIGHT_CHAT: gap("the owner's reply takes a light step on the auxiliary model that answers quick chat or hands the turn to the chat model, and task workers run on the chat model; the profile's trials stay on the chat model, and the lc- scenarios run with it on"),
   WALDO_THINKING_REPLAY: gap("a Claude turn replays its thinking across tool rounds, and every turn's closing round keeps its tool list; the live profile runs on OpenAI (a Claude staging is refused), so a trial sees only the kept tool list at a close"),
   WALDO_STRONG_ROLES: gap('memory writes, background decisions, the day plan and planning runs move to the chat model; the trial runs owner turns, which it leaves unchanged'),
-  WALDO_COMPACTION: mapped('the trial\'s chat runs on the canonical store with these compaction settings'),
-  WALDO_STEPPED_WINDOW: mapped('the trial\'s chat history is windowed in steps under the same compaction settings'),
-  WALDO_CONTEXT_CAPS: gap('caps the standing orders and quests a turn reads and clears tool results down to the latest few past a size (the context budget\'s settings); no trial holds that many orders or quests or runs that long a tool loop, so the trials read as they would with it on'),
+  WALDO_COMPACTION: mapped('the trial\'s chat runs on the canonical store with these compaction settings, its history windowed in steps'),
   WALDO_COMPACTION_WAKE: inert('moves a compaction to its own alarm pass; what it summarises and what the next turn reads are the same'),
-  WALDO_CALL_CEILINGS: mapped('the trial\'s chat history is held to the same budget; the hard ceiling on a turn\'s tool results is not modelled, and no trial\'s results come near it'),
-  WALDO_HISTORY_BUDGET_TOKENS: mapped('the trial\'s chat history budget under WALDO_CALL_CEILINGS'),
+  WALDO_HISTORY_BUDGET_TOKENS: mapped('the trial\'s chat history budget'),
   WALDO_STEPPED_WINDOW_TARGET: mapped('the share of the budget the trial\'s stepped window keeps at a cut'),
-  WALDO_CHAT_CEILING_TOKENS: inert('only labels a reply call\'s trace against its class\'s ceiling'),
-  WALDO_JOB_CEILING_TOKENS: inert('only labels a job call\'s trace against its class\'s ceiling'),
-  WALDO_HARD_CEILING_TOKENS: gap('where a turn\'s earlier tool results clear under WALDO_CALL_CEILINGS; no trial\'s results come near it'),
-  WALDO_TOOL_RESULTS_CLEAR_AT_CHARS: gap('where WALDO_CONTEXT_CAPS clears a turn\'s tool results; no trial runs that long a tool loop'),
-  WALDO_TOOL_RESULTS_KEEP_LATEST: gap('how many results WALDO_CONTEXT_CAPS keeps when it clears; no trial runs that long a tool loop'),
-  WALDO_STANDING_ORDERS_CHARS: gap('the WALDO_CONTEXT_CAPS cap on standing orders; no trial holds that many'),
-  WALDO_QUESTS_CHARS: gap('the WALDO_CONTEXT_CAPS cap on quests; no trial holds that many'),
+  WALDO_TOOL_RESULTS_KEEP_LATEST: gap('how many results an owner turn keeps when it clears its tool results; no trial runs that long a tool loop'),
   WALDO_WHATS_NEW_CHARS: gap('the cap on an owner turn\'s what\'s new section; no trial holds announcements'),
   WALDO_TIMEZONE_ASK: gap('adds a line to a turn whose time zone the owner has not confirmed; every trial runs on a fixed zone, so no trial sees it'),
   WALDO_FORGET_BARRIER: mapped("'on' is the 'items' barrier, any other value the earlier 'reads' rule"),
@@ -66,7 +50,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
 
   WALDO_STREAM_REPLIES: gap('the trial calls respond directly and shows no streamed draft; streaming changes delivery, not the words [inference]'),
   WALDO_DAY_STATE: gap('the day-card gate it holds is not run in a trial'),
-  PROACTIVE_OVER_TELEGRAM: gap('where unasked messages go for an owner still linked on Telegram; no trial runs an unasked message or a Telegram owner'),
   PROACTIVE_BOTH_DEFAULT: gap('where unasked messages go for an owner with WhatsApp bound; no trial runs an unasked message'),
   EVENT_PUSH: inert('the app push raised after an event notice reaches the app chat; no model turn runs for it'),
   WHATSAPP_DAILY_KNOCK: inert('how often a closed WhatsApp window is knocked on; no model turn runs for it'),
@@ -84,7 +67,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_MCP_SERVERS: gap('the world seeds its own connected tool server'),
   WALDO_EGRESS_ALLOWLIST: gap('the world has no network, so the egress boundary is held by its own tests, not by a trial'),
   HEALTH_PROVISIONAL_SCORES: gap('the world serves synthetic health, not the provisional score computation'),
-  HEALTH_SOLO_NOTICE: gap('the solo-owner health notice is not run in a trial'),
   HEALTH_PARTIAL_CONTEXT: gap('the world serves a full synthetic health row, so no trial reads a partial health block'),
   HEALTH_INVENTORY: gap('the world serves no inventory read, so no trial reads the body data on hand'),
   CALENDAR_UNDO_CANCEL: gap('no trial undoes a cancel; staging has it on'),
@@ -110,9 +92,8 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   PEOPLE_MAP: gap('the trial memory holds no people; test/people-map.test.ts measures the store, the reads and forgetting a person; staging has it on'),
   SCREEN_TIME: gap('the world serves no screen time and the trial offers no get_screen_time; staging has it on'),
   DEVICE_PLACE: gap('the world serves no device place and the trial offers no get_device_context; staging has it on'),
-  ONE_LOOP: gap('turns the one loop on for every staging run; the nightly trial does not set it, so its runs can differ from staging until the collapse removes the switch'),
   MEMORY_FILES: gap('runs read the memory files in place of the pinned blocks and the notes page; the nightly trial does not set it, so its runs read the old blocks until the switch is removed'),
-  PHONE_CONTEXT: inert('the app routes for contacts and location and the consent page; off in staging, and no model turn reads it'),
+  PHONE_CONTEXT: gap('the owner\'s phone contacts (consent, uploads) and search_contacts reading them; the trial world keeps no phone book and offers no search_contacts over it; staging has it on'),
   UNDO_SEND_HOLD_MS: inert('an approved send waits before it goes; the trial decides no cards, and a held send reads as sending'),
   DEVICE_SIGNALS: gap('the world serves no phone power, app-open or sleep plan, so the trial\'s get_device_context carries no sleep_plan and the run map no alarm line; staging has it on'),
   DEVICE_CALENDAR: gap('the world serves no phone calendar and the trial offers no query_phone_calendar; staging has it on'),
@@ -121,8 +102,10 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   DEVICE_WEATHER: gap('the world serves no weather and the trial offers no get_weather; staging has it on once the WeatherKit secrets are set'),
   ARRIVAL_LOOK: gap('the world serves no device place, so no phone arrives anywhere; staging has it on'),
   ONBOARDING_LOOKUP: gap('no trial runs onboarding or the background owner look-up; staging has it on'),
-  HEALTH_ACTIONS: gap('the health trigger\'s decision is not run in a trial; the trial\'s skill book always offers health-protocols, as staging does'),
+  HEALTH_ACTIONS: gap('it gates the health-protocols skill in the owner\'s catalog; the trial\'s skill book always offers it, as staging does'),
   HEALTH_COACHING: gap('the trial offers no set_sleep_need, and the world serves synthetic health with no stated sleep need'),
+  HEALTH_WEAR_ALL_DAY: gap('the world serves no readings from Waldo\'s watch app; staging has it on from the deploy that follows migration 20261201130000'),
+  HEALTH_WEAR_HRV: gap('the world serves no watch beat intervals; staging has it off until the validation nights the ADR-0081 writer amendment requires are recorded'),
   HEALTH_TRAINING_LOAD: gap('the world serves synthetic health, not the candidate training load the producer writes'),
   HEALTH_SCORE_PARTS: gap('the parts of each score are served to the app only; the model never reads them and the world serves synthetic health; staging has it on since migration 20261116100000 was applied (19 Nov 2026)'),
   HEALTH_USUAL: gap('the usual bands are served to the app only; the model never reads them and the world serves synthetic health; staging has it on since migration 20261116100000 was applied (19 Nov 2026)'),
@@ -196,12 +179,9 @@ export type StagingProfile = Readonly<{
   label: 'staging';
   model: ModelName;
   toolLoader?: 'harness';
-  toolSearch?: true;
   compaction: CompactionSettings;
   forgetBarrier: ForgetBarrierMode;
   semantic: boolean;
-  leanScheduled: boolean;
-  modelSetWakes: boolean;
 }>;
 
 // The owner object's own precedence: the harness loader wins over provider tool search. The model is the chat model of the
@@ -210,11 +190,9 @@ export const stagingProfile = (vars: StagingVars): StagingProfile => {
   const harness = vars.WALDO_TOOL_LOADER === 'harness';
   return {
     label: 'staging', model: OWNER_MODELS[modelProviderSetting(vars.WALDO_MODEL_PROVIDER)].chat,
-    ...(harness ? { toolLoader: 'harness' as const } : vars.WALDO_TOOL_SEARCH === 'on' ? { toolSearch: true as const } : {}),
-    compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_STEPPED_WINDOW: vars.WALDO_STEPPED_WINDOW, WALDO_CALL_CEILINGS: vars.WALDO_CALL_CEILINGS, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
+    ...(harness ? { toolLoader: 'harness' as const } : {}),
+    compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
     forgetBarrier: vars.WALDO_FORGET_BARRIER === 'on' ? 'items' : 'reads',
     semantic: vars.MEMORY_SEMANTIC_RECALL === '1',
-    leanScheduled: vars.WALDO_LEAN_SCHEDULED === '1',
-    modelSetWakes: vars.MODEL_SET_WAKES === '1',
   };
 };

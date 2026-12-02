@@ -1317,39 +1317,6 @@ function containsForbiddenHealth(
 
 export const HEALTH_SPAN_MARKER = '[health value withheld]';
 
-// ADR-0081 free-text scan on external content headed to the model (internal_context): the span
-// is withheld and the read continues. Every other destination still denies in containsForbiddenHealth.
-function redactExternalHealthSpans(
-  payload: JsonValue,
-  redactions: Redaction[],
-  plainWords = false,
-): { invalid: boolean; payload: JsonValue; redactions: Redaction[] } {
-  const counts = new Map<RedactionKind, number>();
-  const patterns = [...RAW_SENSOR_PATTERNS, ...DERIVED_SCORE_PATTERNS, ...HEALTH_FREE_TEXT];
-  // A tool result reaches the model as a JSON-encoded string, so the page text sits inside it. Its string values are
-  // redacted in place; keys, numbers and nesting are kept, so structured health still reaches the correlation check below.
-  const redact = (text: string): string => {
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (typeof parsed === 'object' && parsed !== null) {
-        const inner = transformJsonStrings(parsed as JsonValue, (value, field) => field === undefined ? value : redact(value));
-        return inner.invalid ? text : JSON.stringify(inner.payload);
-      }
-    } catch { /* Ordinary free text is scanned for spans, in its ASCII reading; text with no span is returned as it was. */ }
-    const read = asciiDigits(text);
-    const output = patterns.reduce((out, pattern) => replaceAndCount(out, pattern, HEALTH_SPAN_MARKER, 'health_value', counts, plainWords ? plainWordSpan : undefined), read);
-    return output === read ? text : output;
-  };
-  const transformed = transformJsonStrings(payload, (text) => redact(text));
-  if (transformed.invalid) return { invalid: true, payload, redactions };
-  const count = counts.get('health_value') ?? 0;
-  return {
-    invalid: false,
-    payload: transformed.payload,
-    redactions: count === 0 ? redactions : [...redactions, { kind: 'health_value', count }],
-  };
-}
-
 function increment(counts: Map<RedactionKind, number>, kind: RedactionKind, count = 1): void {
   counts.set(kind, (counts.get(kind) ?? 0) + count);
 }
@@ -1730,11 +1697,10 @@ function applyDestinationPolicy(
   };
 }
 
-// Offload store guard (release blocker, populated-reads slice): raw external tool output is
-// never stored. Storage is not a sanitise destination, so the destination size/structure caps
-// do not apply - but every content check does. Only guarded (redacted) text reaches the store,
-// so a read-back slice can never expose unguarded content, including a secret that would span
-// read chunks.
+// Offload store guard: what the store keeps is what a read-back returns to the model, so it gets the model's rules. A real
+// credential or canary loses its span in place (a match only a decoded view shows still refuses the copy); the rest, health
+// readings included, is kept whole (owner ruling, 1 December 2026). The store is the owner object's own, never R2, logs or
+// traces. Storage is not a sanitise destination, so the destination size and structure caps do not apply.
 export function guardForOffload(raw: SanitiseInput): SanitiseResult {
   const input = prepareInput(raw);
   if (!input) return denyInvalid({ stage: 'prepare' });
@@ -1742,18 +1708,19 @@ export function guardForOffload(raw: SanitiseInput): SanitiseResult {
   return withDeepEncodingWithheld(input, guardPrepared);
 }
 
-function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseResult {
+function guardPrepared(raw: PreparedInput, earlier: Redaction[]): SanitiseResult {
+  // fence: credentials and canaries never reach the model
+  const cleared = withoutCredentialSpans(raw.payload, raw.canary_tokens);
+  if (cleared.invalid) return denyInvalid({ stage: 'policy' });
+  const input = cleared.count === 0 ? raw : { ...raw, payload: cleared.payload };
+  const kept = cleared.count === 0 ? earlier : [...earlier, { kind: 'credential' as const, count: cleared.count }];
   const secret = containsCanaryOrSecret(input.payload, input);
   if (secret !== undefined) return secret;
-
-  const health = containsForbiddenHealth(input);
-  if (health.invalid !== undefined) return denyInvalid(health.invalid);
-  if (health.matched) return deny('health_value', 'health_value_leak');
 
   // The offload store persists, so it never gets the model/owner readable seam: redact as memory_block.
   const pii = redactPii(input.payload, 'memory_block', input.source_taint, input.canary_tokens);
   if (pii.invalid) return denyInvalid({ stage: 'pii' });
-  pii.redactions.unshift(...withheld);
+  pii.redactions.unshift(...kept);
 
   const instructions = inspectsInstructions(input) ? inspectInstructions(pii.payload, pii.redactions) : { payload: pii.payload, redactions: pii.redactions };
   if ('ok' in instructions) return instructions;
@@ -1765,6 +1732,24 @@ function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseRes
   };
 }
 
+export const CREDENTIAL_MARKER = '[credential removed]';
+const escapedPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Each canary and each written secret replaced by the marker, in every string and key; a value under a secret-named field
+// is replaced whole, as the structured check reads it.
+function withoutCredentialSpans(payload: JsonValue, canaryTokens: readonly string[]): { invalid: boolean; payload: JsonValue; count: number } {
+  let count = 0;
+  const patterns = [
+    ...canaryTokens.filter((token) => token.length > 0).map((token) => new RegExp(escapedPattern(token), 'gi')),
+    // A match runs on to the end of its word: a secret's tail past a character its pattern stops at is still the secret.
+    ...SECRET_PATTERNS.map((pattern) => new RegExp(`(?:${pattern.source})\\S*`, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)),
+  ];
+  const transformed = transformJsonStrings(payload, (text, key) => {
+    if (key !== undefined && text.trim().length >= 12 && SECRET_FIELD_KEY.test(key.trim())) { count += 1; return CREDENTIAL_MARKER; }
+    return patterns.reduce((out, pattern) => out.replace(pattern, () => { count += 1; return CREDENTIAL_MARKER; }), text);
+  });
+  return transformed.invalid ? { invalid: true, payload, count: 0 } : { invalid: false, payload: transformed.payload, count };
+}
+
 // Verify-only pass for the final assembled provider prompt (renderProviderPrompt). Every fragment
 // was already sanitised at its own source taint during composition, so the final pass must not
 // rewrite: a rewrite here fails the byte-identical check and fails the turn closed. Live incident
@@ -1772,16 +1757,14 @@ function guardPrepared(input: PreparedInput, withheld: Redaction[]): SanitiseRes
 // the final pass re-redacted it at 'external', the assembled prompt no longer matched, and every
 // turn failed with sanitisation_failed until the fragment left the window. Deny-level guards stay:
 // canary/secret, health leak and destination policy all still fail closed.
-// Owner-ruled scope: the owner's own wearable readings and health context may reach the model and
-// owner-channel replies. Third-party sends, drafts, memory, audit, R2 and the outbox keep the
-// health denial, and so does anything of external provenance.
+// What the model reads and what the owner is told are never blanked or refused for health, outside content included (owner
+// rulings, 1 December 2026: "we should have nothing to hide from model"). A mail or message to another person may carry a
+// health item too: the owner's word or their card decides that send, as it does any other, with recipient binding and the
+// malicious-intent fence on egress (owner ruling, 1 December 2026). A document Waldo drafts is the owner's own; sharing it is a
+// send, which those rules decide. Logs, audit, R2, the outbox and memory keep the floor.
+const HEALTH_DESTINATIONS: ReadonlySet<SanitiseDestination> = new Set(['internal_context', 'owner_reply', 'draft_email', 'draft_document', 'send_message']);
 function ownerHealthAllowed(input: { destination: SanitiseDestination; source_taint: 'external' | null }): boolean {
-  return (
-    input.source_taint === null &&
-    (input.destination === 'system_prompt' ||
-      input.destination === 'internal_context' ||
-      input.destination === 'owner_reply')
-  );
+  return HEALTH_DESTINATIONS.has(input.destination) || (input.source_taint === null && input.destination === 'system_prompt');
 }
 
 export function sanitiseVerifyOnly(raw: SanitiseInput): SanitiseResult {
@@ -1806,26 +1789,23 @@ export function sanitise(raw: SanitiseInput): SanitiseResult {
   return withDeepEncodingWithheld(input, sanitisePrepared);
 }
 
-function sanitisePrepared(input: PreparedInput, deep: Redaction[]): SanitiseResult {
+function sanitisePrepared(raw: PreparedInput, deep: Redaction[]): SanitiseResult {
+  // fence: credentials and canaries never reach the model or the owner. What either reads loses the matched span, not the whole
+  // text; a match the rewrite cannot reach (one only a decoded view shows) still refuses it below.
+  const cleared = raw.destination === 'owner_reply' || raw.destination === 'internal_context' ? withoutCredentialSpans(raw.payload, raw.canary_tokens) : undefined;
+  if (cleared?.invalid) return denyInvalid({ stage: 'policy' });
+  const input = cleared === undefined || cleared.count === 0 ? raw : { ...raw, payload: cleared.payload };
+  if (cleared !== undefined && cleared.count > 0) deep = [...deep, { kind: 'credential', count: cleared.count }];
   const secret = containsCanaryOrSecret(input.payload, input);
   if (secret !== undefined) return secret;
 
-  // External content to the model: withhold matched health spans, then the unchanged scan below
-  // still denies structured health correlation.
-  const withheld =
-    input.source_taint === 'external' && input.destination === 'internal_context'
-      ? redactExternalHealthSpans(input.payload, deep, sparesPlainWords(input))
-      : { invalid: false, payload: input.payload, redactions: deep };
-  if (withheld.invalid) return denyInvalid({ stage: 'external_health' });
-  const scanned = { ...input, payload: withheld.payload };
-
-  const health = containsForbiddenHealth(scanned);
+  const health = ownerHealthAllowed(input) ? { matched: false } : containsForbiddenHealth(input);
   if (health.invalid !== undefined) return denyInvalid(health.invalid);
-  if (health.matched && !ownerHealthAllowed(input)) return deny('health_value', 'health_value_leak');
+  if (health.matched) return deny('health_value', 'health_value_leak');
 
-  const pii = redactPii(scanned.payload, input.destination, input.source_taint, input.canary_tokens);
+  const pii = redactPii(input.payload, input.destination, input.source_taint, input.canary_tokens);
   if (pii.invalid) return denyInvalid({ stage: 'pii' });
-  pii.redactions.unshift(...withheld.redactions);
+  pii.redactions.unshift(...deep);
 
   const instructions = inspectsInstructions(input) ? inspectInstructions(pii.payload, pii.redactions) : { payload: pii.payload, redactions: pii.redactions };
   if ('ok' in instructions) return instructions;

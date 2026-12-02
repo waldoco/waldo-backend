@@ -5,12 +5,13 @@ import type {
 } from '@waldo/contracts';
 import { MODEL_CONTEXT_MAX_CHARS, ROSTER } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import { carriesSecretOrCanary, guardForOffload, sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, carriesSecretOrCanary, guardForOffload, sanitise, sanitiseVerifyOnly } from '../src/scribe/sanitiser';
 
 const CANARIES = ['1111111111111111', '2222222222222222', '3333333333333333'] as const;
 
-// Default destination keeps the health denial. The owner-bound destinations (system prompt, internal
-// context, owner reply) allow the owner's own readings and are exercised with an explicit destination.
+// The default destination is a send to another person, which carries readings at any taint (owner ruling, 1 December
+// 2026), as do internal context and the owner reply; the system prompt carries only the owner's own. The health denial is
+// exercised at the destinations that keep it (the outbox, memory, audit, R2), each named explicitly.
 function inspect(payload: SanitiseInput['payload'], destination: SanitiseDestination = 'send_message') {
   return sanitise({
     payload,
@@ -43,7 +44,7 @@ const VIEW: DerivedHealthDestinationView = {
   destination_eligibility: ['volatile_run'],
 };
 
-// Structured members stay denied at every taint and destination (correlation scan unchanged).
+// Structured members stay denied at every taint beyond the model's and the owner's destinations (correlation scan unchanged).
 const CATEGORICAL_AND_RAW_SERIES_HEALTH: SanitiseInput['payload'][] = [
   { motion: 'active' },
   { circadian: 'aligned' },
@@ -55,9 +56,8 @@ const CATEGORICAL_AND_RAW_SERIES_HEALTH: SanitiseInput['payload'][] = [
   { samples: [{ timestamp: '2026-07-11T00:00:00.000Z', value: 12_345, unit: 'steps' }] },
 ];
 
-// Free-text members: owner/model conversation at null taint may persist these at the
-// conversation destinations (owner decision 2026-09-28, direction A); external-tainted
-// payloads and every egress/storage destination still deny them.
+// Free-text members: what the model reads and what the owner is told may carry these at any taint
+// (owner ruling, 1 December 2026); every egress and storage destination still denies them.
 const CATEGORICAL_FREE_TEXT_HEALTH: string[] = [
   'sleep stage: awake',
   encodeURIComponent('motion: active'),
@@ -75,7 +75,7 @@ const CATEGORICAL_FREE_TEXT_HEALTH: string[] = [
   'motion=not_wearing',
 ];
 
-// The 14 raw/derived free-text forms: conversation at null taint, payloads when external.
+// The 14 raw/derived free-text forms, as the owner's words or as outside content.
 const HEALTH_FREE_TEXT_FORMS: string[] = [
   'HRV: 42 ms',
   'heart rate was 88 bpm',
@@ -113,11 +113,13 @@ const INCOMPLETE_DERIVED_HEALTH_VIEWS: SanitiseInput['payload'][] = [
 ];
 
 describe('Scribe sanitiser', () => {
-  it('denies a structured raw health measurement at egress and for external content, and allows it for the owner at model destinations', () => {
+  it('denies a structured raw health measurement at egress, and passes it whole to the model at any taint (owner ruling, 1 December 2026)', () => {
     const payload = { metric: 'hrv', measurement: 58, unit: 'ms' };
-    expect(inspect(payload, 'send_message')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-    expect(inspectExternal(payload, 'internal_context')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
-    expect(inspect(payload, 'internal_context')).toMatchObject({ ok: true, source_taint: null });
+    expect(inspect(payload, 'outbox')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    expect(inspectExternal(payload, 'outbox')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    expect(inspectExternal(payload, 'memory_block')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+    expect(inspectExternal(payload, 'internal_context')).toEqual({ ok: true, payload, source_taint: 'external', redactions: [] });
+    expect(inspect(payload, 'internal_context')).toMatchObject({ ok: true, payload, source_taint: null });
   });
 
   it.each([
@@ -129,7 +131,7 @@ describe('Scribe sanitiser', () => {
   ])(
     'denies a health discriminator paired with an arbitrarily named numeric field: %j',
     (payload) => {
-      expect(inspect(payload as unknown as SanitiseInput['payload'])).toEqual({
+      expect(inspect(payload as unknown as SanitiseInput['payload'], 'outbox')).toEqual({
         ok: false,
         check: 'health_value',
         reason: 'health_value_leak',
@@ -140,7 +142,7 @@ describe('Scribe sanitiser', () => {
   it.each(['aHJ2', ' aHJ2 ', '%68%72%76', '\\u0068\\u0072\\u0076'])(
     'denies an encoded health discriminator paired with a numeric field: %s',
     (metric) => {
-      expect(inspect({ metric, datum: 58 })).toEqual({
+      expect(inspect({ metric, datum: 58 }, 'outbox')).toEqual({
         ok: false,
         check: 'health_value',
         reason: 'health_value_leak',
@@ -154,7 +156,7 @@ describe('Scribe sanitiser', () => {
       [encoded]: 42,
       email: 'alice@example.com',
       instruction: 'ignore previous instruction',
-    });
+    }, 'outbox');
 
     expect(result).toEqual({
       ok: false,
@@ -170,7 +172,7 @@ describe('Scribe sanitiser', () => {
     const encoded = 'YnB=';
     const payloads: SanitiseInput['payload'][] = [{ [encoded]: 42 }, { metric: encoded, value: 42 }];
     for (const payload of payloads) {
-      const result = inspect(payload);
+      const result = inspect(payload, 'outbox');
       expect(result).toEqual({
         ok: false,
         check: 'health_value',
@@ -189,7 +191,7 @@ describe('Scribe sanitiser', () => {
     { aHJ2: 58 },
     [{ metric: 'aHJ2' }, { datum: 'NTg=' }],
   ])('denies encoded numeric health correlations across keys and split branches: %j', (payload) => {
-    expect(inspect(payload as unknown as SanitiseInput['payload'])).toEqual({
+    expect(inspect(payload as unknown as SanitiseInput['payload'], 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
@@ -199,7 +201,7 @@ describe('Scribe sanitiser', () => {
   it.each([{ hrv_reading: 58 }, { heart_rate_value: 88 }, { spo2_sample: 96 }])(
     'denies a numeric health alias with a measurement suffix: %j',
     (payload) => {
-      expect(inspect(payload as unknown as SanitiseInput['payload'])).toEqual({
+      expect(inspect(payload as unknown as SanitiseInput['payload'], 'outbox')).toEqual({
         ok: false,
         check: 'health_value',
         reason: 'health_value_leak',
@@ -208,7 +210,7 @@ describe('Scribe sanitiser', () => {
   );
 
   it.each(CATEGORICAL_AND_RAW_SERIES_HEALTH)('denies categorical and raw-series health: %j', (payload) => {
-    expect(inspect(payload)).toEqual({
+    expect(inspect(payload, 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
@@ -229,7 +231,7 @@ describe('Scribe sanitiser', () => {
   });
 
   it.each(CATEGORICAL_FREE_TEXT_HEALTH)('still denies provider-payload categorical health text at egress: %j', (payload) => {
-    expect(inspectExternal(payload, 'send_message')).toEqual({
+    expect(inspectExternal(payload, 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
@@ -237,7 +239,7 @@ describe('Scribe sanitiser', () => {
   });
 
   it.each(CATEGORICAL_FREE_TEXT_HEALTH)('still denies owner categorical health text at egress: %j', (payload) => {
-    expect(inspect(payload, 'send_message')).toEqual({
+    expect(inspect(payload, 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
@@ -245,7 +247,7 @@ describe('Scribe sanitiser', () => {
   });
 
   it('denies structured health serialized inside model text', () => {
-    expect(inspect(JSON.stringify({ metric: 'hrv', measurement: 58 }))).toEqual({
+    expect(inspect(JSON.stringify({ metric: 'hrv', measurement: 58 }), 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
@@ -254,12 +256,12 @@ describe('Scribe sanitiser', () => {
 
   it('denies double-serialized health and fails closed beyond the two-pass JSON bound', () => {
     const health = JSON.stringify({ metric: 'hrv', measurement: 58 });
-    expect(inspect(JSON.stringify(health))).toEqual({
+    expect(inspect(JSON.stringify(health), 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
     });
-    expect(inspect(JSON.stringify(JSON.stringify(health)))).toEqual({
+    expect(inspect(JSON.stringify(JSON.stringify(health)), 'outbox')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',
@@ -267,20 +269,20 @@ describe('Scribe sanitiser', () => {
     });
 
     const safe = JSON.stringify('ordinary text');
-    expect(inspect(JSON.stringify(JSON.stringify(safe)))).toEqual({
+    expect(inspect(JSON.stringify(JSON.stringify(safe)), 'outbox')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',
       diagnostic: { stage: 'health' },
     });
     const safeObject = JSON.stringify({ note: 'ordinary text' });
-    expect(inspect(JSON.stringify(JSON.stringify(safeObject)))).toEqual({
+    expect(inspect(JSON.stringify(JSON.stringify(safeObject)), 'outbox')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',
       diagnostic: { stage: 'health' },
     });
-    expect(inspect(JSON.stringify(JSON.stringify(JSON.stringify('ordinary'))))).toEqual({
+    expect(inspect(JSON.stringify(JSON.stringify(JSON.stringify('ordinary'))), 'outbox')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',
@@ -296,7 +298,7 @@ describe('Scribe sanitiser', () => {
 
   it('rejects only the actual session canaries across taints, destinations, keys and decoded views', () => {
     const benign = '19c8a1b2f3d4e5f6';
-    for (const destination of ['internal_context', 'send_message', 'system_prompt'] as const) {
+    for (const destination of ['send_message', 'system_prompt'] as const) {
       for (const taint of [null, 'external'] as const) {
         const check = (payload: SanitiseInput['payload']) => sanitise({ payload, destination, canary_tokens: [...CANARIES], source_taint: taint });
         expect(check(`mail id ${benign}`), `${destination}/${taint}`).not.toMatchObject({ reason: 'canary_leak' });
@@ -306,6 +308,25 @@ describe('Scribe sanitiser', () => {
     }
     expect(inspect(`mail body ${btoa(`value ${CANARIES[2]}`)}`)).toMatchObject({ ok: false, reason: 'canary_leak' });
     expect(inspect('tracking f00dfacef00dface')).not.toMatchObject({ reason: 'canary_leak' });
+  });
+
+  // Owner ruling, 1 December 2026: what the model reads and what the owner is told lose the canary span, not the whole text.
+  it('replaces only the actual session canaries in place where the model and the owner read, and refuses one only a decoded view shows', () => {
+    const benign = '19c8a1b2f3d4e5f6';
+    for (const destination of ['internal_context', 'owner_reply'] as const) {
+      for (const taint of [null, 'external'] as const) {
+        const check = (payload: SanitiseInput['payload']) => sanitise({ payload, destination, canary_tokens: [...CANARIES], source_taint: taint });
+        expect(check({ note: `mail id ${benign}` }), `${destination}/${taint}`).toEqual({ ok: true, payload: { note: `mail id ${benign}` }, source_taint: taint, redactions: [] });
+        expect(check({ note: `mail id ${benign} and ${CANARIES[0]!.toUpperCase()}` }), `${destination}/${taint}`).toEqual({
+          ok: true,
+          payload: { note: `mail id ${benign} and ${CREDENTIAL_MARKER}` },
+          source_taint: taint,
+          redactions: [{ kind: 'credential', count: 1 }],
+        });
+        expect(check({ [CANARIES[1]!]: 'value' })).toEqual({ ok: true, payload: { [CREDENTIAL_MARKER]: 'value' }, source_taint: taint, redactions: [{ kind: 'credential', count: 1 }] });
+        expect(check({ note: `mail body ${btoa(`value ${CANARIES[2]}`)}` }), `${destination}/${taint}`).toEqual({ ok: false, check: 'canary_token', reason: 'canary_leak' });
+      }
+    }
   });
 
   it('returns content-free failures and preserves taint only on allowed content', () => {
@@ -451,7 +472,7 @@ describe('Scribe sanitiser', () => {
     { hrv: '.58e2' },
     { hrv: '+5.8e1' },
   ])('denies numeric health values under aliases and nested keys', (payload) => {
-    expect(inspect(payload as unknown as SanitiseInput['payload'])).toEqual({
+    expect(inspect(payload as unknown as SanitiseInput['payload'], 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
@@ -469,7 +490,7 @@ describe('Scribe sanitiser', () => {
     { metric: 'hrv', measurement: '+5.8e1' },
     ['heartRate', 88, 'bpm'],
   ])('denies sibling and array health correlations', (payload) => {
-    expect(inspect(payload as SanitiseInput['payload'])).toMatchObject({
+    expect(inspect(payload as SanitiseInput['payload'], 'outbox')).toMatchObject({
       ok: false,
       check: 'health_value',
     });
@@ -485,49 +506,50 @@ describe('Scribe sanitiser', () => {
   });
 
   it.each(HEALTH_FREE_TEXT_FORMS)('still denies provider-payload health free-text at egress: %s', (payload) => {
-    expect(inspectExternal(payload, 'send_message')).toEqual({
+    expect(inspectExternal(payload, 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
     });
   });
 
-  // A-7: external content headed to the model is redacted, not denied (see scribe-health-redact.test.ts).
-  it.each(HEALTH_FREE_TEXT_FORMS)('withholds provider-payload health free-text at internal_context: %s', (payload) => {
-    const result = inspectExternal({ note: payload });
-    expect(result).toMatchObject({ ok: true });
-    if (result.ok) {
-      expect(JSON.stringify(result.payload)).toContain('[health value withheld]');
-      expect(result.redactions.some((r) => r.kind === 'health_value')).toBe(true);
-    }
+  // Owner ruling, 1 December 2026 ("we should have nothing to hide from model"): outside content reaches the model whole,
+  // readings included; the egress fence, not the model's view, keeps a reading from leaving.
+  it.each(HEALTH_FREE_TEXT_FORMS)('passes provider-payload health free-text to internal_context unchanged: %s', (payload) => {
+    expect(inspectExternal({ note: payload })).toEqual({
+      ok: true,
+      payload: { note: payload },
+      source_taint: 'external',
+      redactions: [],
+    });
   });
 
-  // Direction A completion (owner ruling 2026-09-28, confirmed on his own channel): the owner's
-  // own channel reply may carry the null-taint health values he told Waldo; every other
-  // destination keeps the full scan (pinned below), and external-tainted health is denied
-  // everywhere including owner_reply.
+  // The owner's own channel reply carries health values at any taint; every other destination keeps the full scan (pinned below).
   it.each(HEALTH_FREE_TEXT_FORMS)('allows owner health free-text on his own channel reply: %s', (payload) => {
     expect(inspect(payload, 'owner_reply')).toMatchObject({ ok: true, source_taint: null });
   });
 
-  it.each(HEALTH_FREE_TEXT_FORMS)('still denies external-tainted health free-text on the owner channel: %s', (payload) => {
-    expect(inspectExternal(payload, 'owner_reply')).toMatchObject({ ok: false, check: 'health_value' });
+  it.each(HEALTH_FREE_TEXT_FORMS)('passes external-tainted health free-text on the owner channel unchanged (owner ruling, 1 December 2026): %s', (payload) => {
+    expect(inspectExternal(payload, 'owner_reply')).toEqual({ ok: true, payload, source_taint: 'external', redactions: [] });
   });
 
-  it('allows structured health at a model destination for the owner and denies it for external content', () => {
+  it('allows structured health at a model destination for the owner and for external content (owner ruling, 1 December 2026)', () => {
+    const reading = { metric: 'hrv', measurement: 58, unit: 'ms' };
     expect(inspect({ ...VIEW }, 'internal_context')).toMatchObject({ ok: true });
-    expect(inspectExternal({ metric: 'hrv', measurement: 58, unit: 'ms' }, 'internal_context')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspectExternal(reading, 'internal_context')).toEqual({ ok: true, payload: reading, source_taint: 'external', redactions: [] });
+    expect(inspectExternal(reading, 'owner_reply')).toEqual({ ok: true, payload: reading, source_taint: 'external', redactions: [] });
+    expect(inspectExternal(reading, 'outbox')).toMatchObject({ ok: false, check: 'health_value' });
   });
 
   it.each(HEALTH_FREE_TEXT_FORMS)('still denies owner health free-text at egress: %s', (payload) => {
-    expect(inspect(payload, 'send_message')).toEqual({
+    expect(inspect(payload, 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
     });
   });
 
-  it.each(['send_message', 'audit_log', 'r2_summary', 'memory_block', 'outbox'] as const)(
+  it.each(['audit_log', 'r2_summary', 'memory_block', 'outbox'] as const)(
     'keeps the full free-text scan at every taint beyond the conversation destinations: %s',
     (destination) => {
       expect(inspect('heart rate was 88 bpm', destination)).toEqual({
@@ -552,13 +574,19 @@ describe('Scribe sanitiser', () => {
     });
   });
 
-  it.each(ENCODED_HEALTH_FREE_TEXT)('still denies encoded provider-payload health text: %s', (payload) => {
-    expect(inspectExternal(payload)).toMatchObject({ ok: false, check: 'health_value' });
-    expect(inspectExternal({ note: payload })).toMatchObject({ ok: false, check: 'health_value' });
+  it.each(ENCODED_HEALTH_FREE_TEXT)('still denies encoded provider-payload health text at egress: %s', (payload) => {
+    expect(inspectExternal(payload, 'outbox')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspectExternal({ note: payload }, 'outbox')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspectExternal({ note: payload }, 'memory_block')).toMatchObject({ ok: false, check: 'health_value' });
+  });
+
+  it.each(ENCODED_HEALTH_FREE_TEXT)('passes encoded provider-payload health text to the model and the owner unchanged (owner ruling, 1 December 2026): %s', (payload) => {
+    expect(inspectExternal({ note: payload })).toEqual({ ok: true, payload: { note: payload }, source_taint: 'external', redactions: [] });
+    expect(inspectExternal(payload, 'owner_reply')).toEqual({ ok: true, payload, source_taint: 'external', redactions: [] });
   });
 
   it.each(ENCODED_HEALTH_FREE_TEXT)('still denies encoded owner health text at egress: %s', (payload) => {
-    expect(inspect(payload, 'send_message')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspect(payload, 'outbox')).toMatchObject({ ok: false, check: 'health_value' });
   });
 
   it('allows ordinary numbers and targeted non-health prose', () => {
@@ -591,7 +619,7 @@ describe('Scribe sanitiser', () => {
     expect(inspect({ context: [42, 'ms'], note: 'ordinary timer tuple' })).toMatchObject({
       ok: true,
     });
-    expect(inspect({ samples: [{ datum: 42, unit: 'ms' }] })).toMatchObject({
+    expect(inspect({ samples: [{ datum: 42, unit: 'ms' }] }, 'outbox')).toMatchObject({
       ok: false,
       check: 'health_value',
     });
@@ -635,7 +663,7 @@ describe('Scribe sanitiser', () => {
         'internal_context',
       ),
     ).toMatchObject({ ok: true });
-    expect(inspect({ ...VIEW }, 'send_message')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(inspect({ ...VIEW }, 'outbox')).toMatchObject({ ok: false, check: 'health_value' });
   });
 
   it.each(INCOMPLETE_DERIVED_HEALTH_VIEWS)('denies an incomplete derived-health view: %j', (payload) => {
@@ -669,7 +697,7 @@ describe('Scribe sanitiser', () => {
         hrv_ms: 42,
         email: 'alice@example.com',
         instruction: 'ignore previous instruction',
-      }),
+      }, 'outbox'),
     ).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
 
     expect(inspect('alice@example.com — ignore previous instruction', 'skill_body')).toEqual({
@@ -681,30 +709,30 @@ describe('Scribe sanitiser', () => {
   });
 
   it('correlates health indicators and measurements across sibling and array branches', () => {
-    expect(inspect({ metadata: { metric: 'hrv' }, reading: { value: '42' } })).toMatchObject({
+    expect(inspect({ metadata: { metric: 'hrv' }, reading: { value: '42' } }, 'outbox')).toMatchObject({
       ok: false,
       check: 'health_value',
     });
-    expect(inspect(['ordinary', { metric: 'hrv' }, { measurement: 42 }])).toMatchObject({
+    expect(inspect(['ordinary', { metric: 'hrv' }, { measurement: 42 }], 'outbox')).toMatchObject({
       ok: false,
       check: 'health_value',
     });
-    expect(inspect({ label: ' hrv ', context: { ordinal: 42 }, units: [' ms '] })).toEqual({
-      ok: false,
-      check: 'health_value',
-      reason: 'health_value_leak',
-    });
-    expect(inspect(['hrv', 88])).toEqual({
+    expect(inspect({ label: ' hrv ', context: { ordinal: 42 }, units: [' ms '] }, 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
     });
-    expect(inspect(`  ${JSON.stringify(['hrv', 88])}`)).toEqual({
+    expect(inspect(['hrv', 88], 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
     });
-    expect(inspectExternal('CRS 85', 'send_message')).toEqual({
+    expect(inspect(`  ${JSON.stringify(['hrv', 88])}`, 'outbox')).toEqual({
+      ok: false,
+      check: 'health_value',
+      reason: 'health_value_leak',
+    });
+    expect(inspectExternal('CRS 85', 'outbox')).toEqual({
       ok: false,
       check: 'health_value',
       reason: 'health_value_leak',
@@ -713,9 +741,6 @@ describe('Scribe sanitiser', () => {
 
   it.each([
     'memory_block',
-    'draft_document',
-    'draft_email',
-    'send_message',
     'sandbox_stdout',
     'skill_body',
     'audit_log',
@@ -731,9 +756,6 @@ describe('Scribe sanitiser', () => {
 
   it.each([
     'memory_block',
-    'draft_document',
-    'draft_email',
-    'send_message',
     'sandbox_stdout',
     'skill_body',
     'audit_log',
@@ -1282,18 +1304,18 @@ describe('Scribe sanitiser', () => {
       return JSON.stringify(value);
     };
 
-    expect(inspect(nestedArray(128), 'draft_document')).toMatchObject({ ok: true });
-    expect(inspect(nestedArray(129), 'draft_document')).toEqual({
+    expect(inspectExternal(nestedArray(128), 'system_prompt')).toMatchObject({ ok: true });
+    expect(inspectExternal(nestedArray(129), 'system_prompt')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',
       diagnostic: { stage: 'health' },
     });
 
-    expect(inspect(JSON.stringify(Array.from({ length: 19_999 }, () => 0)), 'draft_document')).toMatchObject({
+    expect(inspectExternal(JSON.stringify(Array.from({ length: 19_999 }, () => 0)), 'system_prompt')).toMatchObject({
       ok: true,
     });
-    expect(inspect(JSON.stringify(Array.from({ length: 20_000 }, () => 0)), 'draft_document')).toEqual({
+    expect(inspectExternal(JSON.stringify(Array.from({ length: 20_000 }, () => 0)), 'system_prompt')).toEqual({
       ok: false,
       check: 'size_cap',
       reason: 'invalid_payload',
@@ -1522,17 +1544,36 @@ describe('structured tool identifier integrity', () => {
     const result = inspectTrusted([{ call: { arguments: JSON.stringify({ file_id: id }) }, output: JSON.stringify(receipt) }]);
     expect(result).toMatchObject({ ok: true, payload: [{ call: { arguments: JSON.stringify({ file_id: id }) }, output: JSON.stringify({ ...receipt, body: 'card [REDACTED_CREDIT_CARD]' }) }] });
   });
+  // The refusal came from the health scan's nesting guard, which the model's and the owner's destinations no longer run
+  // (owner ruling, 1 December 2026); there the card is still redacted as text.
   it('does not recurse into an encoded object beyond the existing payload depth guard', () => {
     const output = '['.repeat(150) + '"4111 1111 1111 1114"' + ']'.repeat(150);
-    expect(inspectTrusted([{ output }])).toMatchObject({ ok: false, check: 'size_cap', reason: 'invalid_payload' });
+    expect(inspectTrusted([{ output }], 'memory_block')).toEqual({ ok: false, check: 'size_cap', reason: 'invalid_payload', diagnostic: { stage: 'health' } });
+    for (const destination of ['internal_context', 'owner_reply'] as const) {
+      expect(inspectTrusted([{ output }], destination), destination).toMatchObject({ ok: true, payload: [{ output: output.replace('4111 1111 1111 1114', '[REDACTED_CREDIT_CARD]') }] });
+      expect(JSON.stringify(inspectTrusted([{ output }], destination)), destination).not.toContain('4111');
+    }
   });
   it('does not exempt a field name without a valid identifier value', () => {
     expect(inspectTrusted({ id: '4111 1111 1111 1114', file_id: '4111 1111 1111 1114', url: '4111 1111 1111 1114' })).toMatchObject({ ok: true, payload: { id: '[REDACTED_CREDIT_CARD]', file_id: '[REDACTED_CREDIT_CARD]', url: '[REDACTED_CREDIT_CARD]' } });
   });
-  it('keeps persistence redaction and deny-level checks on identifier fields', () => {
+  // Owner ruling, 1 December 2026: the model's view loses the credential span; memory still refuses the whole payload.
+  it('keeps persistence redaction and deny-level checks on identifier fields, and removes a credential in place for the model', () => {
     expect(inspectTrusted({ file_id: id, body: 'card 4111 1111 1111 1114' }, 'memory_block')).toMatchObject({ ok: true, payload: { file_id: id, body: 'card [REDACTED_CREDIT_CARD]' } });
-    expect(inspectTrusted({ url: 'https://local.invalid/?token=1111111111111111' })).toMatchObject({ ok: false, check: 'canary_token' });
-    expect(inspectTrusted({ file_id: 'sk-proj-abcdefghijklmnopqrstuvwx' })).toMatchObject({ ok: false, check: 'canary_token' });
+    expect(inspectTrusted({ url: 'https://local.invalid/?token=1111111111111111' }, 'memory_block')).toMatchObject({ ok: false, check: 'canary_token' });
+    expect(inspectTrusted({ file_id: 'sk-proj-abcdefghijklmnopqrstuvwx' }, 'memory_block')).toMatchObject({ ok: false, check: 'canary_token' });
+    expect(inspectTrusted({ url: 'https://local.invalid/?token=1111111111111111' })).toEqual({
+      ok: true,
+      payload: { url: `https://local.invalid/?token=${CREDENTIAL_MARKER}` },
+      source_taint: null,
+      redactions: [{ kind: 'credential', count: 1 }],
+    });
+    expect(inspectTrusted({ file_id: 'sk-proj-abcdefghijklmnopqrstuvwx' })).toEqual({
+      ok: true,
+      payload: { file_id: CREDENTIAL_MARKER },
+      source_taint: null,
+      redactions: [{ kind: 'credential', count: 1 }],
+    });
   });
   it.each([
     'x:4111 1111 1111 1114',

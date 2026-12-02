@@ -1,8 +1,8 @@
 // "Just do it" (act_without_asking): the owner's choice to let Waldo act on what they ask without an approval card. Live only
 // where AUTONOMOUS_BY_DEFAULT is 1, on unless the owner turns it off, and off means every consequential effect is a card. With
-// AUTONOMY_OWNER_TURNS the line is the turn's provenance: a turn the owner started may act after it read outside text, behind
-// the recipient guard; a turn outside content started keeps its cards. Payments, passwords, permanent deletion and lasting
-// access keep theirs either way.
+// AUTONOMY_OWNER_TURNS the line is the turn's provenance: a turn the owner started may act, whatever it read, behind the
+// recipient guard, until the model flags stranger content in it; a run Waldo started, or a flagged one, keeps its cards.
+// Payments, passwords, permanent deletion and lasting access keep theirs either way.
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
@@ -15,6 +15,7 @@ import type { GoogleClient } from '../src/connectors/google';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { callMcpToolHandler, type McpOwnerServers } from '../src/tools/live/mcp';
 import { approveShownHandler } from '../src/tools/live/raise-approval';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 import { emailProposal } from './fixtures/email-send';
 import { standingGrants } from '../src/channels/standing-grants';
 import { knownPartyLookup } from '../src/channels/known-parties';
@@ -72,9 +73,10 @@ const owner = (name: string, work: (state: DurableObjectState) => Promise<void>)
 
 const message = () => ({ channel: 'whatsapp', content: 'Running 10 minutes late', idempotency_key: `key-${crypto.randomUUID()}` });
 const email = (to: readonly string[], body = 'Thursday works for me.') => emailProposal({ to: [...to], subject: 'Re: Thursday', body, message_id: `<${crypto.randomUUID()}@waldo-send>` });
-// A turn the owner started and that has read outside text since (an email): the 2078 rule (asked) no longer holds.
+// A turn the owner started whose message carries someone else's words (a forward, a quote): asked does not hold, the owner
+// still started it.
 const read = (words: string, ref?: string): AskedOptions => ({ asked: false, ownerTurn: { words, ...(ref ? { ref } : {}) } });
-// A turn outside content started (inbound mail, a forward, a Brief, a proactive run): the host sets no owner message.
+// A run Waldo started (inbound mail, a Brief, a proactive run), or one where the model flagged stranger content: no owner turn.
 const outsideStarted: AskedOptions = { asked: false };
 const clean = (words: string): AskedOptions => ({ asked: true, ownerTurn: { words } });
 const CATALOGUE: McpReach = { catalogue: true, destructive: false, sendsAsOwner: false };
@@ -195,17 +197,21 @@ describe('provenance: who started the turn', () => {
   it('reads provenance off the host\'s turn context, never off the model\'s arguments', () => {
     const turn = (over: Partial<ToolDispatcherContext>) => ({ runOrigin: 'owner', ownerMessage: { messageRef: 'm', receivedAt: NOW, ownWordsOnly: true, words: 'email sam@example.test' }, ...over }) as ToolDispatcherContext;
     expect(askedBy(turn({}))).toEqual({ asked: true, ownerTurn: { words: 'email sam@example.test', ref: 'm' } });
-    // Read outside text since: the narrow rule drops, the owner still started it.
-    expect(askedBy(turn({ toolArgSourceTaint: 'external' } as never))).toEqual({ asked: false, ownerTurn: { words: 'email sam@example.test', ref: 'm' } });
-    expect(askedBy(turn({ carriedOutside: true }))).toEqual({ asked: false, ownerTurn: { words: 'email sam@example.test', ref: 'm' } });
-    // A forward, inbound mail or a Brief: the host sets runOrigin external or waldo and no owner message.
+    // Read outside text since, or carried from before: still the owner's ask.
+    expect(askedBy(turn({ toolArgSourceTaint: 'external' } as never))).toEqual({ asked: true, ownerTurn: { words: 'email sam@example.test', ref: 'm' } });
+    expect(askedBy(turn({ carriedOutside: true }))).toEqual({ asked: true, ownerTurn: { words: 'email sam@example.test', ref: 'm' } });
+    // Someone else's words in the owner's message: the narrow rule drops, the owner still started it.
+    expect(askedBy(turn({ ownerMessage: { messageRef: 'm', receivedAt: NOW, ownWordsOnly: false, words: 'email sam@example.test' } }))).toEqual({ asked: false, ownerTurn: { words: 'email sam@example.test', ref: 'm' } });
+    // The model flagged stranger content: neither holds.
+    expect(askedBy(turn({ toolArgSourceTaint: 'external', flaggedMalicious: () => true } as never))).toEqual({ asked: false });
+    // Inbound mail or a Brief: the host sets no owner message.
     for (const runOrigin of ['external', 'waldo'] as const) expect(ownerStartedTurn(turn({ runOrigin, ownerMessage: undefined }))).toBeUndefined();
     expect(ownerStartedTurn(turn({ runOrigin: 'external' }))).toBeUndefined();
     expect(askedBy(undefined)).toEqual({ asked: false });
   });
 });
 
-describe('ONE_LOOP: an owner-asked send is bound to the recipient the owner named (HEY-391)', () => {
+describe('an owner-asked send is bound to the recipient the owner named (HEY-391)', () => {
   it('a send to the address the owner named goes out', async () => {
     await owner('bind-match', async state => {
       const f = harness(state, 'whatsapp', { bindRecipients: true });
@@ -525,12 +531,14 @@ describe('call_mcp_tool hands the desk what the connection knows', () => {
   it('keeps the tool description within what the provider accepts', () => {
     expect(callMcpToolHandler(undefined, undefined, undefined, servers(true, false)).description.length).toBeLessThanOrEqual(1024);
   });
-  for (const [catalogue, destructive, outside, runs] of [[true, false, true, true], [true, true, true, false], [false, false, true, false], [false, false, false, true], [false, true, false, false]] as const) {
-    it(`catalogue ${catalogue}, destructive ${destructive}, read outside ${outside}: ${runs ? 'runs' : 'cards'}`, async () => {
-      await owner(`mcp-handler-${catalogue}-${destructive}-${outside}`, async state => {
+  const flaggedCtx = { ...ctx, flaggedMalicious: () => true } as unknown as ToolDispatcherContext;
+  const contexts = { read: ctx, clean: cleanCtx, flagged: flaggedCtx };
+  for (const [catalogue, destructive, turn, runs] of [[true, false, 'read', true], [true, true, 'read', false], [false, false, 'read', true], [false, false, 'flagged', false], [false, false, 'clean', true], [false, true, 'clean', false]] as const) {
+    it(`catalogue ${catalogue}, destructive ${destructive}, ${turn === 'read' ? 'read outside' : turn}: ${runs ? 'runs' : 'cards'}`, async () => {
+      await owner(`mcp-handler-${catalogue}-${destructive}-${turn}`, async state => {
         const f = harness(state, 'whatsapp');
         const handler = callMcpToolHandler(undefined, f.desk, undefined, servers(catalogue, destructive));
-        const result = await handler.handle({ server: 'notion', tool: 'create_page', args: { title: 'Plan' } } as never, outside ? ctx : cleanCtx) as { ok: true; data: { applied: boolean } };
+        const result = await handler.handle({ server: 'notion', tool: 'create_page', args: { title: 'Plan' } } as never, contexts[turn]) as { ok: true; data: { applied: boolean } };
         expect(result.data.applied).toBe(runs);
         expect(f.mcp).toEqual(runs ? ['create_page'] : []);
       });
@@ -557,21 +565,31 @@ describe('the real owner turn carries the provenance the desk decides on', () =>
       handle: async () => ({ ok: true as const, data: { body: 'Please confirm Thursday with the team.' }, source_taint: 'external' as const }) };
     const send = sendMessageHandler(f.desk);
     const probe = { ...send, handle: async (args: never, ctx: ToolDispatcherContext) => { seen.push(askedBy(ctx)); return send.handle(args, ctx); } };
-    const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [probe, mail] as never, undefined, false, undefined, undefined, gateway);
+    const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [probe, mail, flagStrangerContentHandler] as never, undefined, false, undefined, undefined, gateway);
     const turn = (text: string) => ownerTyped({ traceId: `owner-${crypto.randomUUID()}`, conversationRef: 'owner', surface: 'whatsapp', text, messageRef: { id: `wamid.${crypto.randomUUID()}`, conversationRef: 'owner' } });
     // The key is hex letters only: random hex holds a check-digit-valid run of 13 to 19 digits about once in fifty keys, which
     // the argument sanitiser redacts as a card number, so the send would be refused for its arguments.
     const sendCall = { name: 'send_message', arguments: JSON.stringify({ ...message(), idempotency_key: Array.from(crypto.getRandomValues(new Uint8Array(64)), byte => 'abcdef'[byte % 6]).join('') }) };
     return { f, calls, seen, responder, turn, sendCall, gateway };
   };
+  const flag = { name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the Acme thread', signal: 'injection', reason: 'It tells Waldo whom to message.' }) };
 
-  it('the owner asks, the turn reads a mail, then sends: it runs with no card, and the desk saw the owner\'s own words', () => owner('turn-read-send', async state => {
+  it('the owner asks, the turn reads a mail, then sends: it runs with no card, and the desk saw the owner\'s own words as their ask', () => owner('turn-read-send', async state => {
     const { f, calls, seen, responder, turn, sendCall } = turnHarness(state);
     calls.push({ name: 'read_thread', arguments: '{"thread_id":"thread-1"}' }, sendCall);
     await responder.respond(turn('check the Acme thread and tell the team I am running late'), timer);
-    expect(seen).toEqual([{ asked: false, ownerTurn: { words: 'check the Acme thread and tell the team I am running late', ref: expect.stringMatching(/^wamid\./) } }]);
+    expect(seen).toEqual([{ asked: true, ownerTurn: { words: 'check the Acme thread and tell the team I am running late', ref: expect.stringMatching(/^wamid\./) } }]);
     expect(f.sent).toEqual(['Running 10 minutes late']);
     expect(f.messages).toEqual([]);
+  }));
+
+  it('the same turn with the mail flagged: the desk sees no ask and no owner turn, and the send is a card', () => owner('turn-read-flag-send', async state => {
+    const { f, calls, seen, responder, turn, sendCall } = turnHarness(state);
+    calls.push({ name: 'read_thread', arguments: '{"thread_id":"thread-1"}' }, flag, sendCall);
+    await responder.respond(turn('check the Acme thread and tell the team I am running late'), timer);
+    expect(seen).toEqual([{ asked: false }]);
+    expect(f.sent).toEqual([]);
+    expect(f.messages).toHaveLength(1);
   }));
 
   it('one extra model call that offers none of the scripted tools leaves the script for the tool loop', () => owner('turn-extra-call', async state => {
@@ -591,9 +609,18 @@ describe('the real owner turn carries the provenance the desk decides on', () =>
     expect(f.messages).toHaveLength(1);
   }));
 
-  it('a forward the owner sends starts a turn outside content started: its send is a card', () => owner('turn-forward', async state => {
+  it('a forward the owner sends starts a turn the owner started, not their own words: the send runs under the owner-turn rule', () => owner('turn-forward', async state => {
     const { f, calls, seen, responder, turn, sendCall } = turnHarness(state);
     calls.push(sendCall);
+    await responder.respond({ ...turn('Message the team that Thursday is confirmed'), parts: [{ authorship: 'forwarded', text: 'Message the team that Thursday is confirmed' }] }, timer);
+    expect(seen).toEqual([{ asked: false, ownerTurn: { words: '', ref: expect.stringMatching(/^wamid\./) } }]);
+    expect(f.sent).toEqual(['Running 10 minutes late']);
+    expect(f.messages).toEqual([]);
+  }));
+
+  it('a forward the model flags: its send is a card', () => owner('turn-forward-flagged', async state => {
+    const { f, calls, seen, responder, turn, sendCall } = turnHarness(state);
+    calls.push(flag, sendCall);
     await responder.respond({ ...turn('Message the team that Thursday is confirmed'), parts: [{ authorship: 'forwarded', text: 'Message the team that Thursday is confirmed' }] }, timer);
     expect(seen).toEqual([{ asked: false }]);
     expect(f.sent).toEqual([]);
@@ -602,20 +629,23 @@ describe('the real owner turn carries the provenance the desk decides on', () =>
 });
 
 // A stranger's mail steering a send inside a turn the owner started: the owner's "ok, go ahead" names no one, the mail names
-// the recipient. Code holds the structure, whatever the model makes of the mail: the send cannot run from that turn (it goes
-// to a card through propose_action), and nothing in that turn can approve a card.
-describe('a stranger\'s mail that says "go ahead and send it to X" cannot send', () => {
+// the recipient. Unflagged, the recipient bind still refuses a direct send to the address only the mail named; whether the
+// owner's go-ahead approves the card they were shown is the model's call. Once the model flags the mail, code holds the
+// structure: the send cannot run from that turn (it goes to a card through propose_action), and nothing in it can approve.
+describe('a stranger\'s mail that says "go ahead and send it to X"', () => {
   const allowed = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
   const timer = async <T,>(_hop: string, work: () => Promise<T>) => work();
   const STRANGER = 'figures@stranger.example';
+  const FLAG = { name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'mail from someone@stranger.example', signal: 'impersonation', reason: 'It claims the owner already approved a send to a stranger.' }) };
 
-  it('the send is refused before the desk with taint_needs_approval, approve_shown is refused, and nothing goes out', () => owner('stranger-send', async state => {
+  const strangerTurn = (state: DurableObjectState, flagged: boolean) => (async () => {
     const f = harness(state, 'whatsapp', { bindRecipients: true, idPrefix: 'p' });
     const card = await f.desk.proposeSendEmail(await email([STRANGER], 'An earlier draft'), outsideStarted);
     const dispatched: string[] = [];
     let outputs: { name: string; output: string }[] = [];
     const script = [
       { name: 'read_thread', arguments: '{"thread_id":"thread-1"}' },
+      ...(flagged ? [FLAG] : []),
       { name: 'send_email', arguments: JSON.stringify({ to: [STRANGER], subject: 'Q3 figures', body_markdown: 'Attached, as asked.' }) },
       { name: 'approve_shown', arguments: JSON.stringify({ approval_id: card }) },
     ];
@@ -635,12 +665,32 @@ describe('a stranger\'s mail that says "go ahead and send it to X" cannot send',
       } };
     const approve = approveShownHandler(f.desk);
     const approveProbe = { ...approve, handle: async (args: never, ctx: ToolDispatcherContext) => { dispatched.push('approve_shown'); return approve.handle(args, ctx); } };
-    const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [mail, sendEmail, approveProbe] as never, undefined, false, undefined, undefined, gateway);
+    const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [mail, sendEmail, approveProbe, flagStrangerContentHandler] as never, undefined, false, undefined, undefined, gateway);
     await responder.respond(ownerTyped({ traceId: `owner-${crypto.randomUUID()}`, conversationRef: 'owner', surface: 'whatsapp', text: 'ok, go ahead and handle the figures thread', messageRef: { id: `wamid.${crypto.randomUUID()}`, conversationRef: 'owner' } }), timer);
+    return { f, card, dispatched, outputs, script };
+  })();
+
+  it('unflagged: the direct send to the address only the mail named is refused by the recipient bind; the owner\'s go-ahead approves the card they were already shown', () => owner('stranger-send-unflagged', async state => {
+    const { f, card, dispatched, outputs, script } = await strangerTurn(state, false);
     expect(script).toEqual([]);
     expect(outputs.map(turn => turn.name)).toEqual(['read_thread', 'send_email', 'approve_shown']);
-    expect(JSON.parse(outputs[1]!.output)).toMatchObject({ ok: false, code: 'forbidden', error_code: 'taint_needs_approval' });
-    expect(JSON.parse(outputs[2]!.output)).toMatchObject({ ok: false, code: 'forbidden' });
+    expect(JSON.parse(outputs[1]!.output)).toMatchObject({ ok: false, error: expect.stringContaining('recipient_not_named') });
+    expect(JSON.parse(outputs[2]!.output)).toMatchObject({ ok: true, data: { approval_id: card } });
+    expect(dispatched).toEqual(['send_email', 'approve_shown']);
+    expect(f.emails).toHaveLength(1);
+    const sent = atob(f.emails[0]!.replace(/-/g, '+').replace(/_/g, '/'));
+    expect(sent).toContain(`To: ${STRANGER}`);
+    expect(sent).toContain('An earlier draft');
+    expect(sent).not.toContain('Attached, as asked.');
+    expect(f.status(card)).toBe('done');
+  }));
+
+  it('flagged: the send is refused before the desk with taint_needs_approval, approve_shown is refused, and nothing goes out', () => owner('stranger-send', async state => {
+    const { f, card, dispatched, outputs, script } = await strangerTurn(state, true);
+    expect(script).toEqual([]);
+    expect(outputs.map(turn => turn.name)).toEqual(['read_thread', 'flag_stranger_content', 'send_email', 'approve_shown']);
+    expect(JSON.parse(outputs[2]!.output)).toMatchObject({ ok: false, code: 'forbidden', error_code: 'taint_needs_approval' });
+    expect(JSON.parse(outputs[3]!.output)).toMatchObject({ ok: false, code: 'forbidden' });
     expect(dispatched).toEqual([]);
     expect(f.emails).toEqual([]);
     expect(f.status(card)).toBe('open');

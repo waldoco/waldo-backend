@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
-import { HEALTH_TRIGGER_FLOOR_MS, HEALTH_TRIGGER_ID } from '../src/health/trigger';
+import { HEALTH_TRIGGER_ID } from '../src/scheduler/retired-kinds';
 import { HEALTH_ZONE_CHANGE_PATH, notifyOwnerZoneChange, verifiedZoneChange } from '../src/health/zone-change-route';
 
 const SECRET = 'fictional-router-secret';
@@ -60,17 +60,14 @@ describe('the owner object on a zone change', () => {
   };
   const has = (state: DurableObjectState, table: string) => state.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).toArray().length > 0;
   const entry = (state: DurableObjectState) => !has(state, 'schedule') ? [] : state.storage.sql.exec<{ id: string; kind: string; due_at: number }>('SELECT id, kind, due_at FROM schedule WHERE id = ?', HEALTH_TRIGGER_ID).toArray();
-  const pending = (state: DurableObjectState) => !has(state, 'health_trigger_pending') ? [] : state.storage.sql.exec<{ day: string }>('SELECT day FROM health_trigger_pending').toArray();
+  const pending = (state: DurableObjectState) => !has(state, 'health_trigger_wakes') ? [] : state.storage.sql.exec<{ day: string }>("SELECT day FROM health_trigger_wakes WHERE reason = 'zone_change'").toArray();
 
-  it('marks the day and arms one evaluation, however many notices arrive', async () => {
+  it('marks the day once and arms no evaluation, however many notices arrive', async () => {
     await owner(async ({ instance, state, doName }) => {
-      const before = Date.now();
       for (let i = 0; i < 3; i += 1) expect((await instance.fetch(await signed(doName))).status).toBe(200);
       expect(pending(state)).toEqual([{ day: DAY }]);
-      const armed = entry(state);
-      expect(armed.map(row => [row.id, row.kind])).toEqual([[HEALTH_TRIGGER_ID, 'patrol']]);
-      expect(armed[0]!.due_at).toBeGreaterThanOrEqual(before);
-      expect(armed[0]!.due_at).toBeLessThan(before + HEALTH_TRIGGER_FLOOR_MS);
+      // A zone change is a fact for the loop now, not a health-trigger row.
+      expect(entry(state)).toEqual([]);
     });
   });
 
@@ -81,12 +78,12 @@ describe('the owner object on a zone change', () => {
     });
   });
 
-  it('arms nothing for an owner who turned health proposals off', async () => {
+  it('marks the change the same for an owner an older release stored health proposals off for: that row no longer holds anything', async () => {
     await owner(async ({ instance, state, doName }) => {
       state.storage.sql.exec('CREATE TABLE IF NOT EXISTS schedule_preferences (kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
       state.storage.sql.exec("INSERT INTO schedule_preferences (kind, enabled) VALUES ('health_proposals', 0)");
       expect((await instance.fetch(await signed(doName))).status).toBe(200);
-      expect(entry(state)).toEqual([]);
+      expect([entry(state), pending(state)]).toEqual([[], [{ day: DAY }]]);
     });
   });
 });

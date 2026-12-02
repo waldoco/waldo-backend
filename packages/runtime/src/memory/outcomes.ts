@@ -12,10 +12,9 @@ import { heldTopicsOf, holdsIn } from './forget-guard';
 // nightly pass reads what ended since its own mark, and the model may add patterns across them as Waldo's own reads, which
 // every later turn sees as correctable context. Rows are read where they live, never copied; nothing here stores a health value.
 // A row drawn from outside content (a card raised by a run that read it, a follow-up opened from mail, an update card, a day
-// card written after reading mail) goes to the model apart from Waldo's own rows, its adds stay untrusted, and the body never
-// sits beside it. With the body read (MEMORY_BODY_PATTERNS, only while the owner shares health with memory), each of Waldo's
-// own rows also gives the owner's Recovery and Form zone words on the day it ended and the next, so a pattern may say how the
-// body tended to respond. Words only: no score reaches the model.
+// card written after reading mail) goes to the model apart from Waldo's own rows, and its adds stay untrusted. With the body
+// read (MEMORY_BODY_PATTERNS, only while the owner shares health with memory), each row also gives the owner's Recovery and
+// Form zone words on the day it ended and the next, so a pattern may say how the body tended to respond.
 export const OUTCOMES_THROUGH_KEY = 'nightly_outcomes_through_v1';
 // The ids of the claims this pass wrote from Waldo's own rows: ids only, so a claim the owner corrects, dismisses or forgets
 // leaves the reads by its own status.
@@ -113,7 +112,7 @@ const bodyLine = (day: string, zones: ReadonlyMap<string, DayZones>): string | n
 const readBody = async (rows: readonly OutcomeRow[], deps: OutcomesDeps, trace: string): Promise<ReadonlyMap<string, DayZones> | null> => {
   if (!deps.readZones || !deps.health) return null;
   const today = localIso(deps.now(), deps.timezone).slice(0, 10);
-  const earliest = localIso(rows[0]!.at, deps.timezone).slice(0, 10), floor = shiftDay(today, 1 - ZONE_WINDOW_DAYS);
+  const earliest = localIso(Math.min(...rows.map(row => row.at)), deps.timezone).slice(0, 10), floor = shiftDay(today, 1 - ZONE_WINDOW_DAYS);
   try {
     const answer = zonesAnswer.safeParse(await deps.readZones(earliest > floor ? earliest : floor, today));
     if (!answer.success) throw new Error('zones answer of another shape');
@@ -129,7 +128,7 @@ const nextWrote = (row: OutcomeRow, timezone: string, now: number): string =>
   row.ownerNext ? `The owner next wrote to Waldo at ${localIso(row.ownerNext, timezone)}.` : `The owner has not written to Waldo since (as of ${localIso(now, timezone)}).`;
 const outcomeLine = (row: OutcomeRow, timezone: string, now: number, body: ReadonlyMap<string, DayZones> | null): string => {
   const when = (at: number) => `[${localIso(at, timezone)}]`;
-  const after = body && !row.outside ? bodyLine(localIso(row.at, timezone).slice(0, 10), body) : null;
+  const after = body ? bodyLine(localIso(row.at, timezone).slice(0, 10), body) : null;
   const lines = row.source === 'card' ? [`${when(row.created_at)} Waldo suggested: ${row.text}`, `${when(row.at)} Then ${CARD_ENDED[row.status as keyof typeof CARD_ENDED]}.`]
     : row.source === 'loop' ? [`${when(row.created_at)} Waldo set itself to follow up on: ${row.text}`, `${when(row.at)} Then ${LOOP_ENDED[row.status as keyof typeof LOOP_ENDED]}.`]
     : row.source === 'message' ? [`${when(row.at)} Waldo sent the owner its day card "${row.label}" unasked:`, row.text, nextWrote(row, timezone, now)]
@@ -180,15 +179,15 @@ export const consolidateOutcomes = async (deps: OutcomesDeps, trace: string): Pr
   if (!kept.length) return deps.transaction(settle) ? 'consolidated' : raced();
   const started = deps.now();
   try {
-    const body = own.length ? await readBody(own, deps, trace) : null;
+    const body = await readBody([...own, ...outside], deps, trace);
     const ownLines = own.map(row => outcomeLine(row, deps.timezone, started, body)).join('\n');
-    const outsideLines = outside.map(row => outcomeLine(row, deps.timezone, started, null)).join('\n');
+    const outsideLines = outside.map(row => outcomeLine(row, deps.timezone, started, body)).join('\n');
     const reply = async (lines: string, policy: OutcomesPolicy) => {
       const ops = sourceClaimOps(await deps.ask(lines, policy));
       return deps.health ? ops : withoutHealthClaims(ops);
     };
     const ownOps = own.length ? await reply(ownLines, { health: deps.health, body: body !== null, outside: false }) : null;
-    const outsideReply = outside.length ? await reply(outsideLines, { health: deps.health, body: false, outside: true }) : null;
+    const outsideReply = outside.length ? await reply(outsideLines, { health: deps.health, body: body !== null, outside: true }) : null;
     // The two calls read memory before either writes, so a pattern both groups show is kept once, as Waldo's own read.
     const ownTexts = new Set(ownOps ? addedTexts(ownOps) : []);
     const outsideOps = outsideReply && ownTexts.size ? withoutAdds(outsideReply, ownTexts) : outsideReply;

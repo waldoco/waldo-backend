@@ -12,7 +12,7 @@ const FILES = `${MEMORY_FILES_LEAD}\n<profile revision="2" tokens="5" budget_tok
 const OWNER = `${OWNER_TEXT_LEAD}\nAlways cc Sam.`;
 const withFiles = `${HEAD}\n\n${FILES}\n\n${OWNER}`;
 const without = `${HEAD}\n\n${OWNER}`;
-const EPHEMERAL = { type: 'ephemeral' };
+const HOUR = { type: 'ephemeral', ttl: '1h' };
 
 const request = (system: string): LLMGatewayRequest => {
   const step = { provider: ANTHROPIC_PROVIDER, model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, cache: 'anthropic_native' as const };
@@ -31,13 +31,12 @@ const markedMessages = (body: Record<string, unknown>) => (body.messages as Arra
 
 describe('the memory files on the Anthropic wire', () => {
   it('the files get their own cached block between the head and the owner text, and the blocks join to the exact system text', () => {
-    const blocks = systemPrompt(withFiles, true, false) as Array<{ text: string; cache_control?: unknown }>;
-    expect(blocks.map(block => block.cache_control ?? null)).toEqual([EPHEMERAL, EPHEMERAL, null]);
+    // Both kept an hour, as the head alone is: the longer-lived markers stand ahead of the message ones.
+    const blocks = systemPrompt(withFiles, true) as Array<{ text: string; cache_control?: unknown }>;
+    expect(blocks.map(block => block.cache_control ?? null)).toEqual([HOUR, HOUR, null]);
     expect(blocks.map(block => block.text).join('')).toBe(withFiles);
     expect(blocks[1]!.text.startsWith(`\n\n${MEMORY_FILES_LEAD}`)).toBe(true);
     expect(blocks[2]!.text.startsWith(`\n\n${OWNER_TEXT_LEAD}`)).toBe(true);
-    // A scheduled run keeps both an hour, the longer-lived markers ahead of the message ones.
-    expect((systemPrompt(withFiles, true, true) as Array<{ cache_control?: unknown }>).slice(0, 2).map(block => block.cache_control)).toEqual([{ type: 'ephemeral', ttl: '1h' }, { type: 'ephemeral', ttl: '1h' }]);
   });
 
   it('with files, two rolling message markers; four in all', async () => {
@@ -48,7 +47,7 @@ describe('the memory files on the Anthropic wire', () => {
 
   it('without files, the wire is as before: one system marker and three rolling ones', async () => {
     const body = await sent(without);
-    expect(body.system).toEqual([{ type: 'text', text: HEAD, cache_control: EPHEMERAL }, { type: 'text', text: `\n\n${OWNER}` }]);
+    expect(body.system).toEqual([{ type: 'text', text: HEAD, cache_control: HOUR }, { type: 'text', text: `\n\n${OWNER}` }]);
     expect(markedMessages(body)).toEqual(['2.0', '3.0', '4.0']);
     expect(markers(body)).toBe(4);
   });

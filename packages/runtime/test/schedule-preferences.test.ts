@@ -57,17 +57,19 @@ describe('schedule preferences', () => {
     await withOwner(async ({ prefs, ctx, call, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       const armed = ids();
-      // heartbeat is retired: turning it off answers so and changes nothing.
-      expect(await call({ action: 'off', kind: 'heartbeat' })).toMatchObject({ ok: true, data: { said: 'That one is retired; nothing changed.' } });
+      // heartbeat is retired: the tool no longer takes it, and nothing changes.
+      expect(() => call({ action: 'off', kind: 'heartbeat' })).toThrow();
       expect(ids()).toEqual(armed);
       expect(ids()).toContain(NIGHTLY_ID);
       await call({ action: 'off', kind: 'daily_brief' });
       expect(ids().some((id) => id.startsWith('card:'))).toBe(false);
-      await call({ action: 'off', kind: 'nightly' });
-      expect(ids()).toEqual([]);
+      // The overnight memory pass is Waldo's own thinking: the tool takes no switch for it and it stays armed.
+      expect(() => call({ action: 'off', kind: 'nightly' })).toThrow();
+      expect(ids()).toEqual([NIGHTLY_ID]);
       const line = schedulePreferencesLine(prefs.all());
-      // heartbeat is retired: an old value is kept, but the owner is not offered it.
+      // heartbeat and nightly are retired: an old value is kept, but the owner is not offered them.
       expect(line).not.toContain('heartbeat');
+      expect(line).not.toContain('nightly');
       expect(line).toContain('followups (mail and calendar follow-ups) on');
     });
   });
@@ -84,9 +86,8 @@ describe('schedule preferences', () => {
 
   it('on re-arms, and reset restores every default including followups', async () => {
     await withOwner(async ({ prefs, ctx, call, ids }) => {
-      for (const kind of SCHEDULE_KINDS) await call({ action: 'off', kind });
-      expect(ids()).toEqual([]);
-      await call({ action: 'on', kind: 'nightly' });
+      await applySchedulePreferences(prefs.all(), ctx);
+      for (const kind of LIVE_KINDS) await call({ action: 'off', kind });
       expect(ids()).toEqual([NIGHTLY_ID]);
       await call({ action: 'reset' });
       expect(Object.values(prefs.all()).every(Boolean)).toBe(true);
@@ -96,27 +97,21 @@ describe('schedule preferences', () => {
     });
   });
 
-  it('keeps the health proposal mode as the owner set it, shows it in the ledger line, and reset returns it to auto', async () => {
+  it('takes no health proposal kind or mode: the health trigger is retired, and a stored row of it is ignored', async () => {
     await withOwner(async ({ prefs, call }) => {
-      expect(prefs.healthMode()).toBe('auto');
-      expect(schedulePreferencesLine(prefs.all(), prefs.healthMode())).toContain('health_proposals (one proposed plan change when a health zone change meets a coming decision) on, auto');
-      await call({ action: 'on', kind: 'health_proposals', mode: 'shadow' });
-      expect([prefs.healthMode(), prefs.enabled('health_proposals')]).toEqual(['shadow', true]);
-      expect(schedulePreferencesLine(prefs.all(), prefs.healthMode())).toContain('on, shadow');
-      await call({ action: 'off', kind: 'health_proposals' });
-      expect([prefs.healthMode(), prefs.enabled('health_proposals')]).toEqual(['shadow', false]);
-      expect(schedulePreferencesLine(prefs.all(), prefs.healthMode())).toContain('health_proposals (one proposed plan change when a health zone change meets a coming decision) off');
-      await call({ action: 'reset' });
-      expect([prefs.healthMode(), prefs.enabled('health_proposals')]).toEqual(['auto', true]);
+      expect(() => call({ action: 'off', kind: 'health_proposals' })).toThrow();
+      expect(() => call({ action: 'on', kind: 'followups', mode: 'shadow' })).toThrow();
+      expect(Object.keys(prefs.all())).not.toContain('health_proposals');
+      expect(schedulePreferencesLine(prefs.all())).not.toContain('health');
     });
   });
 
-  it('event briefs are retired like heartbeat: on or off answers so, arms and cancels nothing, and the owner is not offered them', async () => {
+  it('event briefs are retired like heartbeat: the tool refuses them, nothing is armed or cancelled, and the owner is not offered them', async () => {
     await withOwner(async ({ scheduler, prefs, ctx, call, ids }) => {
       await applySchedulePreferences(prefs.all(), ctx);
       const armed = ids();
       for (const action of ['off', 'on'] as const) {
-        expect(await call({ action, kind: 'event_briefs' })).toMatchObject({ ok: true, data: { said: 'That one is retired; nothing changed.' } });
+        expect(() => call({ action, kind: 'event_briefs' })).toThrow();
         expect(ids()).toEqual(armed);
       }
       expect(scheduler.read(OLD_BRIEF_SWEEP_ID)).toBeNull();
@@ -141,7 +136,6 @@ describe('schedule preferences', () => {
 describe('schedule preferences survive an interrupt between the save and the cancel', () => {
   const KIND_CASES = [
     { kind: 'daily_brief', id: DAY_CARDS[1]!.id, sched: 'brief', recurrence: null },
-    { kind: 'nightly', id: NIGHTLY_ID, sched: 'dreaming', recurrence: { type: 'interval', every_ms: 86_400_000, phase_ms: 0 } },
   ] as const;
   for (const c of KIND_CASES) {
     it(`does not run a due ${c.kind} entry that the owner already turned off, and clears it`, async () => {
@@ -167,23 +161,25 @@ describe('schedule preferences survive an interrupt between the save and the can
     });
   }
 
-  it.each([['a nightly catch-up', NIGHTLY_CATCH_UP_ID], ['a daytime memory pass', MEMORY_DAYTIME_ID]])('%s follows the nightly preference: off clears a due one unrun, and turning nightly off cancels it', async (_label, id) => {
+  it.each([['the nightly pass', NIGHTLY_ID], ['a nightly catch-up', NIGHTLY_CATCH_UP_ID], ['a daytime memory pass', MEMORY_DAYTIME_ID]])('%s runs and stays armed under an old stored nightly off: no preference holds the memory pass', async (_label, id) => {
     await withOwner(async ({ scheduler, prefs, ctx }) => {
-      const catchUp = () => scheduler.schedule({ id, kind: 'dreaming', payloadRefs: { id }, occurrenceAt: NOW, dueAt: NOW, recurrence: null });
+      const arm = () => scheduler.schedule({ id, kind: 'dreaming', payloadRefs: { id }, occurrenceAt: NOW, dueAt: NOW, recurrence: null });
       const ran: string[] = [];
-      const executors = gateScheduleExecutors({ dreaming: async (entry: { id: string }) => { ran.push(entry.id); } } as ScheduleExecutors, prefs, scheduler);
       prefs.set('nightly', false);
-      await catchUp();
-      await scheduler.dispatchDue(executors);
-      expect([ran, scheduler.read(id)]).toEqual([[], null]);
-      await catchUp();
+      await arm();
       await reconcileSchedulePreferences(prefs.all(), ctx);
-      expect(scheduler.read(id)).toBeNull();
-      prefs.set('nightly', true);
-      await catchUp();
-      prefs.set('nightly', false);
       await applySchedulePreferences(prefs.all(), ctx, 'nightly');
-      expect(scheduler.read(id)).toBeNull();
+      expect(scheduler.read(id)).not.toBeNull();
+      await scheduler.dispatchDue(gateScheduleExecutors({ dreaming: async (entry: { id: string }) => { ran.push(entry.id); } } as ScheduleExecutors, prefs, scheduler));
+      expect(ran).toEqual([id]);
+    });
+  });
+
+  it('arms the nightly pass on a full apply even when an older release stored it off', async () => {
+    await withOwner(async ({ prefs, ctx, ids }) => {
+      prefs.set('nightly', false);
+      await applySchedulePreferences(prefs.all(), ctx);
+      expect(ids()).toEqual([NIGHTLY_ID]);
     });
   });
 
@@ -198,11 +194,12 @@ describe('schedule preferences survive an interrupt between the save and the can
   });
 
   it('a save that fails to apply is retried by the same tool call, preferences stay as saved', async () => {
-    await withOwner(async ({ prefs, ctx }) => {
-      prefs.set('nightly', false);
-      expect(prefs.all().nightly).toBe(false);
+    await withOwner(async ({ prefs, ctx, ids }) => {
+      await applySchedulePreferences(prefs.all(), ctx);
+      prefs.set('daily_brief', false);
+      expect(prefs.all().daily_brief).toBe(false);
       await reconcileSchedulePreferences(prefs.all(), ctx);
-      expect(ctx.scheduler.read(NIGHTLY_ID)).toBeNull();
+      expect(ids()).toEqual([NIGHTLY_ID]);
     });
   });
 });

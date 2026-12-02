@@ -2,7 +2,6 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HEALTH_RECOMPUTE_ID, HEALTH_RECOMPUTE_WINDOW_MS } from '../src/health/recompute';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { callOwnerProvider } from '../src/health/providers/provider-route';
 import { WHOOP_SYNC_ID } from '../src/health/providers/whoop-owner';
 import { armAlarm } from '../src/scheduler/alarm-slot';
@@ -110,7 +109,7 @@ describe('WHOOP on the owner object', () => {
     }, { WHOOP_CLIENT_ID: undefined });
   });
 
-  it('links on the callback, arms a sync, and real alarm passes read the month, recompute the owner\'s rows and arm the health trigger', async () => {
+  it('links on the callback, arms a sync, and real alarm passes read the month, recompute the owner\'s rows', async () => {
     for (let i = 0; i < 30; i += 1) addNight(world, i);
     const printed: string[] = [];
     for (const method of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { printed.push(args.map(String).join(' ')); });
@@ -132,13 +131,11 @@ describe('WHOOP on the owner object', () => {
       await pass();
       expect(written).toHaveLength(2);
       for (const payload of written) expect(JSON.parse(payload).basis).toEqual([{ source: 'whoop', consent_epoch: 1 }]);
-      // The writer said a pillar moved zone: the owner object marked the day and armed the health trigger, with no signed hop in between.
-      expect(state.storage.sql.exec('SELECT day FROM health_trigger_pending').toArray()).toEqual([{ day: '2026-10-21' }]);
-      expect(row(HEALTH_TRIGGER_ID)).toMatchObject({ kind: 'patrol' });
+      // The writer said a pillar moved zone: the owner object marked the day, with no signed hop in between.
+      expect(state.storage.sql.exec("SELECT day FROM health_trigger_wakes WHERE reason = 'zone_change'").toArray()).toEqual([{ day: '2026-10-21' }]);
       expect(row(WHOOP_SYNC_ID)!.due_at).toBeGreaterThan(Date.now());
-      // The sync and the recompute call no model. The app runtime the recompute runs in plans its day when it starts, and
-      // that is the only call there is.
-      expect(models.formats.every(format => format === 'day_plan')).toBe(true);
+      // The sync and the recompute call no model. The one loop's own baseline runs reply without a structured format; no structured call (a plan, an evaluation) is made.
+      expect(models.formats.every(format => format === undefined)).toBe(true);
       expect(dump(state), 'the dump reads the real tables').toContain(WHOOP_SYNC_ID);
       for (const sentinel of SENTINELS) for (const [where, text] of [['tables and storage', dump(state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${sentinel} in ${where}`).not.toContain(sentinel);
       const status = await (await call('status')).json() as { providers: { state: string; last_sync_at: string }[] };

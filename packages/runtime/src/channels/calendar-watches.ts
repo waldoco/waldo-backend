@@ -1,4 +1,4 @@
-import { calendarChannelToken, CALENDAR_PUSH_PATH, startCalendarWatch, stopChannel, watchDue, type CalendarWatch, type CalendarWatchState } from '../connectors/google-push';
+import { calendarChannelToken, CALENDAR_PUSH_PATH, pushUnsupported, startCalendarWatch, stopChannel, watchDue, type CalendarWatch, type CalendarWatchState } from '../connectors/google-push';
 import type { CalendarListItem } from '../connectors/google';
 import type { McpGoogleResolution } from '../tools/live/mcp';
 import type { CalendarPushBook } from './calendar-push';
@@ -10,7 +10,7 @@ import { capCalendars, readableCalendars, type CalendarSet } from './calendar-se
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): unknown }>;
 // lastFailedAt: a renewal failed while this channel was still live; the channel is kept until Google's expiration.
 type Live = CalendarWatch & Readonly<{ connection: string | null; highest: number; lastFailedAt?: number }>;
-type Entry = Live | Readonly<{ failedAt: number }>;
+type Entry = Live | Readonly<{ failedAt: number; unsupported?: true }>;
 type Entries = Record<string, Record<string, Entry>>;
 const KEY = 'calendar_channels_v1';
 
@@ -29,7 +29,7 @@ export const calendarChannelsBook = (kv: Kv) => {
     state: (account: string, calendarId: string): CalendarWatchState | null => {
       const entry = read()[account]?.[calendarId];
       if (!entry) return null;
-      if (!live(entry)) return { failedAt: entry.failedAt };
+      if (!live(entry)) return { failedAt: entry.failedAt, ...(entry.unsupported ? { unsupported: true as const } : {}) };
       return entry.lastFailedAt !== undefined ? { failedAt: entry.lastFailedAt } : { channelId: entry.channelId, resourceId: entry.resourceId, expiration: entry.expiration };
     },
     live: (account: string, calendarId: string): Live | null => { const entry = read()[account]?.[calendarId]; return live(entry) ? entry : null; },
@@ -38,6 +38,8 @@ export const calendarChannelsBook = (kv: Kv) => {
       const entry = read()[account]?.[calendarId];
       put(account, calendarId, live(entry) && entry.expiration > now ? { ...entry, lastFailedAt: now } : { failedAt: now });
     },
+    // Google does not push this calendar: no channel to keep, retried weekly, and never counted as a failed watch.
+    unsupported: (account: string, calendarId: string, now: number) => put(account, calendarId, { failedAt: now, unsupported: true }),
     // Live channels whose renewal failed and that lapse within `within` ms: pushes stop at expiration, so these need an alert.
     expiring: (now: number, within: number): readonly Readonly<{ account: string; calendarId: string; expiration: number; failedAt: number }>[] =>
       Object.entries(read()).flatMap(([account, entries]) => Object.entries(entries).flatMap(([calendarId, entry]) =>
@@ -60,7 +62,7 @@ export const calendarChannelsBook = (kv: Kv) => {
     },
     // Each account with a calendar whose start failed, and the earliest such failure.
     failures: (): readonly Readonly<{ account: string; at: number }>[] => Object.entries(read()).flatMap(([account, entries]) => {
-      const failed = Object.values(entries).filter((entry): entry is Readonly<{ failedAt: number }> => !live(entry)).map(entry => entry.failedAt);
+      const failed = Object.values(entries).filter((entry): entry is Readonly<{ failedAt: number; unsupported?: true }> => !live(entry) && !entry.unsupported).map(entry => entry.failedAt);
       return failed.length ? [{ account, at: Math.min(...failed) }] : [];
     }),
     // The calendar a push is for. Message numbers only grow per channel: a repeat or an older number is a redelivery.
@@ -85,7 +87,7 @@ type WatchProxy = Readonly<{
 // A calendar-scoped account to watch: how to reach Google as it (a throw is a failed start for each calendar due), whether it
 // is held the older way (a raw token in this object), and its calendar list (null or a throw keeps its set as it was).
 export type WatchAccount = Readonly<{ id: string; local: boolean; route(): Promise<McpGoogleResolution | null>; listCalendars(): Promise<readonly CalendarListItem[] | null> }>;
-export type WatchesOutcome = Readonly<{ started: number; failed: number; fresh: number; stopped: number }> | 'skipped';
+export type WatchesOutcome = Readonly<{ started: number; failed: number; unsupported: number; fresh: number; stopped: number }> | 'skipped';
 
 export const ensureCalendarWatches = async (deps: Readonly<{
   book: CalendarChannelsBook; legacy: CalendarPushBook; set: CalendarSet; now: number;
@@ -109,7 +111,7 @@ export const ensureCalendarWatches = async (deps: Readonly<{
   const heirs = legacy ? accounts.filter(account => legacy.connection === null ? account.local : account.id === legacy.connection) : [];
   const heir = heirs.length === 1 ? heirs[0] : undefined;
   if (legacy && heir && !book.live(heir.id, 'primary')) book.record(heir.id, 'primary', legacy, legacy.connection);
-  let started = 0, failed = 0, fresh = 0, stopped = 0;
+  let started = 0, failed = 0, unsupported = 0, fresh = 0, stopped = 0;
   for (const account of accounts) {
     const calendars = deps.set.calendars(account.id);
     const due = calendars.filter(id => watchDue(book.state(account.id, id), now));
@@ -141,6 +143,7 @@ export const ensureCalendarWatches = async (deps: Readonly<{
         if (previous) await stop(previous);
       } catch (error) {
         deps.log?.(account.id, error);
+        if (pushUnsupported(error)) { book.unsupported(account.id, calendarId, now); unsupported += 1; continue; }
         book.fail(account.id, calendarId, now);
         failed += 1;
       }
@@ -158,5 +161,5 @@ export const ensureCalendarWatches = async (deps: Readonly<{
     for (const calendarId of book.calendars(account)) deps.dropSource(account, calendarId);
     book.forgetAccount(account);
   }
-  return { started, failed, fresh, stopped };
+  return { started, failed, unsupported, fresh, stopped };
 };

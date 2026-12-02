@@ -47,7 +47,7 @@ describe('the health intake: what the brain writes', () => {
   const question = { department: 'mind_cognition', area: 'mind', entry: 'question', text: 'Ask whether the quieter evenings since October were on purpose.', confidence: 'low', confidence_reason: 'Only mindful minutes speak to it.' };
   const io = (onSettle: () => void) => ({ trace: 't', current: async () => undefined, settle: onSettle });
 
-  it('a baseline becomes its department\'s standing baseline; other proposals are filed under their department; readings, unknown departments and repeats are dropped', async () => {
+  it('a baseline becomes its department\'s standing baseline; other proposals are filed under their department; a reading is kept, unknown departments and repeats are dropped', async () => {
     await withSql(async (sql, transaction) => {
       const claims = claimStore(sql, transaction);
       let settled = 0;
@@ -62,11 +62,14 @@ describe('the health intake: what the brain writes', () => {
       ]), io(() => { settled += 1; }))).toBe('skipped');
       expect(settled).toBe(1);
       const baseline = claims.claims().filter(claim => claim.baseline === 1);
-      expect(baseline.map(claim => [claim.department, claim.kind, claim.area, claim.origin, claim.confidence, claim.text])).toEqual([['sleep', 'health', 'body', 'agent', 'medium', sleepBaseline.text]]);
+      expect(baseline.map(claim => [claim.department, claim.kind, claim.area, claim.origin, claim.confidence, claim.text])).toEqual(expect.arrayContaining([
+        ['sleep', 'health', 'body', 'agent', 'medium', sleepBaseline.text],
+        ['recovery_autonomic', 'health', 'body', 'agent', 'medium', 'Resting heart rate sits at 52 bpm.'],
+      ]));
+      expect(baseline).toHaveLength(2);
       expect(evidenceRefsOf(baseline[0]!)).toEqual([{ kind: 'health', ref: 'query_health:aggregate:sleep_duration:dow', label: 'sleep by day of week over the whole history' }]);
       const filed = claims.claims().filter(claim => claim.origin === 'health_intake');
       expect(filed.map(claim => [claim.kind, claim.department, claim.area, claim.confidence])).toEqual([['followup', 'mind_cognition', 'mind', 'low']]);
-      expect(claims.claims().some(claim => /52/.test(claim.text))).toBe(false);
     });
   });
 

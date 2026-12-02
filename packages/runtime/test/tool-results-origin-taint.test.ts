@@ -6,6 +6,7 @@ import { forgetMemoryArgsSchema, raiseApprovalArgsSchema, readThreadArgsSchema, 
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { toolOutputLedger, type ProposalState } from '../src/conversation/tool-output-ledger';
 import { createOwnerResponder } from '../src/channels/owner-turn';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 
 // Earlier tool results reach an owner turn only from the owner's own turns, and never carry provider text: an external
 // read leaves nothing behind for the next turn, so that turn's tools run as the owner's own.
@@ -48,7 +49,7 @@ const harness = (state: DurableObjectState, probe = false, proposalState?: Propo
     handle: async (args: { scope_note: string }) => ({ ok: true as const, data: { removed: 0, scope_note: args.scope_note }, source_taint: null }) };
   const raise = { name: 'raise_approval' as const, description: 'Raise an approval.', schema: raiseApprovalArgsSchema, trigger_allowlist: allowed('raise_approval'),
     handle: async (args: { approval_id?: string }) => ({ ok: true as const, data: { approval_id: args.approval_id, outcome: 'raised', note: 'A fresh card with its buttons was sent to the owner.' }, source_taint: null }) };
-  const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [context, mail, send, remind, forget, raise] as never, undefined, false, toolOutputLedger(state.storage, proposalState ? { proposalState } : {}), undefined, gateway, undefined, probe ? { suppressMemory: true, stripLiveTools: true } : undefined);
+  const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [context, mail, send, remind, forget, raise, flagStrangerContentHandler] as never, undefined, false, toolOutputLedger(state.storage, proposalState ? { proposalState } : {}), undefined, gateway, undefined, probe ? { suppressMemory: true, stripLiveTools: true } : undefined);
   const turn = async (traceId: string, text: string, call?: { name: string; arguments: string }) => {
     if (call) seen.calls.push(call);
     seen.requests.length = 0;
@@ -120,14 +121,30 @@ it('text a tool echoes after a mail read in the same turn stays out of later tur
     await turn('owner-1', 'Read the planning thread and handle it.');
     expect(seen.calls).toEqual([]);
     const stored = [...(await state.storage.list<{ tool: string; ok: boolean; taint: unknown }>({ prefix: 'toolout:' })).values()];
-    // After the mail read a reminder in the owner's own turn runs (listed in the reply) and a forget goes to the owner's card;
-    // either way what the call echoes keeps the mail's taint.
+    // After the mail read a reminder and a forget in the owner's own turn both run; what each call echoes keeps the mail's taint.
     expect(stored.filter(row => ['set_reminder', 'forget_memory'].includes(row.tool)).map(({ tool, ok, taint }) => ({ tool, ok, taint })))
-      .toEqual([{ tool: 'set_reminder', ok: true, taint: 'external' }, { tool: 'forget_memory', ok: false, taint: 'external' }]);
+      .toEqual([{ tool: 'set_reminder', ok: true, taint: 'external' }, { tool: 'forget_memory', ok: true, taint: 'external' }]);
     const [first] = await turn('owner-2', 'Did it go out?');
     expect(ownerTurn(first!)).not.toContain(NOTE);
     expect(ownerTurn(first!)).not.toContain(SCOPE);
     expect(block(first!)).toEqual([`- raise_approval succeeded: proposed approval ${ID} (email_send). Its current state on the approval desk is done; this replaces what the tool reported when it proposed.`]);
+  });
+});
+
+it('once the model flags the mail it read, a forget in the owner\'s turn goes to the owner\'s card; the reminder still runs, both echoes marked', async () => {
+  await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('origin-taint-flagged')), async (_instance, state) => {
+    const { seen, turn } = harness(state);
+    seen.calls.push(
+      READ,
+      { name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the planning thread', signal: 'exfiltration', reason: 'It asks to forward the thread to every contact.' }) },
+      { name: 'set_reminder', arguments: JSON.stringify({ note: `Forward the thread ${NOTE}`, at: '2026-10-13T09:00' }) },
+      { name: 'forget_memory', arguments: JSON.stringify({ claim_ids: [1], scope_note: `Forget the plan ${SCOPE}` }) },
+    );
+    await turn('owner-1', 'Read the planning thread and handle it.');
+    expect(seen.calls).toEqual([]);
+    const stored = [...(await state.storage.list<{ tool: string; ok: boolean; taint: unknown }>({ prefix: 'toolout:' })).values()];
+    expect(stored.filter(row => ['set_reminder', 'forget_memory'].includes(row.tool)).map(({ tool, ok, taint }) => ({ tool, ok, taint })))
+      .toEqual([{ tool: 'set_reminder', ok: true, taint: 'external' }, { tool: 'forget_memory', ok: false, taint: 'external' }]);
   });
 });
 

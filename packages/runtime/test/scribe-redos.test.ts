@@ -180,7 +180,7 @@ describe('the patterns sanitise() runs stay linear on the near-miss and whitespa
   it('the digits in these inputs are read by the health patterns, not refused as a canary', () => {
     const result = scan(`heart rate x 72 ${'1'.repeat(40)}z`, 'internal_context');
     expect(result.ok === false && result.check === 'canary_token').toBe(false);
-    expect(scan(`heart rate: 72 bpm`, 'send_message')).toMatchObject({ ok: false, check: 'health_value' });
+    expect(scan(`heart rate: 72 bpm`, 'outbox')).toMatchObject({ ok: false, check: 'health_value' });
   });
 
   // A role tag is `<`, an optional `/`, a role and `>`, each with blanks allowed between: blanks after a lone `<` are read once.

@@ -4,12 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LLMGatewayRequest } from '../src/llm/provider';
 import { traceBook } from '../src/channels/harness';
 import { reminderBook } from '../src/channels/reminders';
-import { EGRESS_READ_TOOLS } from '../src/tasks/profiles';
 import { FINAL_OUTBOX_KEY, type FinalRecord } from '../src/channels/telegram-final-outbox';
 import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
+import { pinOutsideBaselines } from './helpers/baseline-clock';
+
+beforeEach(pinOutsideBaselines);
+afterEach(() => { vi.useRealTimers(); });
 
 // A due check-back is a fresh machine turn: the model reads the current state with read tools and decides what, if anything,
 // to say. The stored note is context for that turn, never the message.
@@ -101,6 +104,14 @@ const outbox = (state: DurableObjectState) => state.storage.kv.get<FinalRecord[]
 const dueReminder = (state: DurableObjectState) => reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(AT - 3_600_000) }, () => 'rem-1')
   .set({ note: NOTE, at: new Date(AT - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' });
 const offered = (request: LLMGatewayRequest['request']) => (request.tools ?? []).map(tool => tool.name);
+// What a run is shown: its function list and, under the harness loader, the catalogue's tool names, one group per line.
+const shown = (request: LLMGatewayRequest['request']) => {
+  const system = request.system ?? '';
+  const after = system.includes('Tool catalogue:') ? system.slice(system.indexOf('Tool catalogue:')).split('\n').slice(1) : [];
+  const end = after.findIndex(line => !line.startsWith('- '));
+  const catalogue = (end === -1 ? after : after.slice(0, end)).map(line => line.slice(2).split('. ')[0]!);
+  return [...offered(request), ...catalogue.flatMap(line => line.split(/[:,]\s*/))].map(name => name.trim()).filter(Boolean);
+};
 const checkBackRequests = () => fixture.requests.filter(request => !request.response_format);
 // A first round that reads, then a reply that reports what the read found.
 const looksThen = (reply: string, extra: (asked: string) => Call[] = () => []) => (request: LLMGatewayRequest['request'], asked: string) =>
@@ -115,10 +126,11 @@ describe('a due reminder runs a fresh check-back turn', () => {
       const [first, second] = checkBackRequests();
       expect(first!.messages.at(-1)!.content).toContain(NOTE);
       expect(first!.messages.at(-1)!.content).not.toContain('Send the reminder briefly');
-      expect(offered(first!)).toEqual(expect.arrayContaining(['get_context', 'read_memory', 'search_episodes']));
+      expect(shown(first!)).toEqual(expect.arrayContaining(['get_context', 'read_memory', 'search_episodes']));
       // A reminder the owner set may do what they asked for at that time; a send goes on their card (owner-reminder-tools.test.ts).
-      expect(offered(first!)).toEqual(expect.arrayContaining(['set_reminder', 'propose_action']));
-      for (const write of ['remember', 'forget_memory']) expect(offered(first!)).not.toContain(write);
+      expect(shown(first!)).toEqual(expect.arrayContaining(['set_reminder', 'propose_action']));
+      // One catalogue: memory writes are shown and refused at the call to a run that may not make them.
+      for (const write of ['remember', 'forget_memory']) expect(shown(first!)).toContain(write);
       expect(second!.tool_turns?.map(turn => turn.call.name)).toEqual(['get_context']);
       await transportPass(owner, state);
       expect(wire.sent).toEqual([FOUND]);
@@ -141,8 +153,10 @@ describe('a due reminder runs a fresh check-back turn', () => {
   });
 
   // A reminder set while the owner's turn had read outside text may carry that text's words, so it fires as outside text: the
-  // note is data, the turn holds no read that sends text out, and any change it wants goes on the owner's card.
-  it('a reminder set after outside text fires as outside text, with no egress reads', async () => {
+  // note is data, not the owner's word. Reading someone else's words restricts nothing (owner ruling, 1 Dec): the run is shown
+  // the one catalogue, egress reads included, and the egress fence holds only once the model flags the content as malicious
+  // (outside-egress-fence.test.ts).
+  it('a reminder set after outside text fires as outside text, and is shown the one catalogue', async () => {
     await withOwner('check-back-reminder-outside', async (owner, state) => {
       await reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: () => new Date(AT - 3_600_000) }, () => 'rem-o')
         .set({ note: NOTE, at: new Date(AT - 30 * 60_000).toISOString().slice(0, 16), repeat: 'none' }, { outside: true });
@@ -151,8 +165,9 @@ describe('a due reminder runs a fresh check-back turn', () => {
       const [first] = checkBackRequests();
       expect(first!.messages.at(-1)!.content).toContain(NOTE);
       expect(first!.messages.at(-1)!.content).toContain('not the owner\'s own words');
-      for (const egress of EGRESS_READ_TOOLS) expect(offered(first!)).not.toContain(egress);
-      expect(offered(first!)).toEqual(expect.arrayContaining(['get_context', 'propose_action']));
+      // web_search is this owner's one egress read; browse_page and read_mcp_tool need a browser and an MCP server it lacks.
+      expect(shown(first!)).toContain('web_search');
+      expect(shown(first!)).toEqual(expect.arrayContaining(['get_context', 'propose_action']));
       await transportPass(owner, state);
       expect(wire.sent).toEqual([FOUND]);
     });

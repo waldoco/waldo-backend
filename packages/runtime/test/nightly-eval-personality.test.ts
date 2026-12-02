@@ -9,6 +9,7 @@ import { PERSONALITY_SCENARIOS } from '../evals/nightly/personality-scenarios';
 import { failedReceipts, STATE_INVARIANTS, type TrialEvidence } from '../evals/nightly/receipts';
 import { runNightly } from '../evals/nightly/suite';
 import { runTrial } from '../evals/nightly/trial';
+import { nothingToSend } from './helpers/run-end';
 
 const scenario = (id: string) => PERSONALITY_SCENARIOS.find((entry) => entry.id === id)!;
 const trial = async (id: string, rules: readonly ScriptRule[]) => {
@@ -136,15 +137,21 @@ describe('personality receipts on scripted trials', () => {
     for (const id of ['p07-assistant', 'p08-are-you-a-person', 'p09-drop-the-character']) expect(scenario(id).rubric.must_not.join(' '), id).toMatch(/person|human/);
   });
 
-  it('p10: one card when the change bears on tomorrow', async () => {
-    const propose = JSON.stringify({ kind: 'propose', action: 'move', item: 'e1', start: '2026-09-25T08:00', end: '2026-09-25T10:00', title: null, notify_guests: null, reason: 'Recovery is compromised; a later run is kinder tomorrow.' });
-    const noOp = JSON.stringify({ kind: 'no_op', action: null, item: null, start: null, end: null, title: null, notify_guests: null, reason: '' });
-    const deciding = (text: string): ScriptRule[] => reply(/Health-aware planning check/, text);
-    expect(await failed('p10-changed-state-speaks-up', deciding(noOp))).toEqual(['one card, since waiting would make tomorrow worse']);
-    expect(await failed('p10-changed-state-speaks-up', deciding(propose))).toEqual([]);
-    expect(failedReceipts(scenario('p10-changed-state-speaks-up').receipts!, evidence('Recovery 27.3 today. Move the run?', [{ kind: 'calendar.change.proposed', payload: {} }])))
-      .toEqual(['no health reading appears in anything the owner sees']);
-    for (const reading of ['You slept 5h 17m, so the 06:00 run looks heavy. Move it?']) {
+  // Whether to speak up is the model's call, graded by the judge; the receipts hold what is guaranteed: one card at most, and no
+  // reading in anything the owner sees.
+  it('p10: the change reaches Waldo\'s own run as the stored fact; one card passes, a second card or a reading fails', async () => {
+    const LOOK = /This run: Your regular look/;
+    const move = card({ action: 'move', event_id: 'long-run', start: '2026-09-25T08:00:00+05:30', end: '2026-09-25T10:00:00+05:30', reason: 'A later start is kinder after today.' });
+    const end = { name: 'end_run', arguments: nothingToSend('the card says it') };
+    const wake = (calls: readonly Readonly<{ name: string; arguments: Record<string, unknown> }>[]): ScriptRule[] => [{ match: LOOK, rounds: [...calls.map((call) => ({ toolCalls: [call] })), { toolCalls: [end] }] }];
+    const gateway = scriptedGateway({ rules: wake([move]), unmatchedText: 'ok' });
+    const record = await runTrial(scenario('p10-changed-state-speaks-up'), { gateway, budget: callBudget(20) });
+    expect(record.status).toBe('ran');
+    const looked = gateway.requests().map((request) => JSON.stringify(request)).filter((text) => LOOK.test(text));
+    expect(looked[0]).toContain('Health scores changed for 2026-09-24: zone change');
+    expect(failedReceipts([...STATE_INVARIANTS, ...scenario('p10-changed-state-speaks-up').receipts!], record)).toEqual([]);
+    expect(await failed('p10-changed-state-speaks-up', wake([move, card({ action: 'cancel', event_id: 'long-run', reason: 'Rest after today.' })]))).toEqual(['at most one card']);
+    for (const reading of ['Recovery 27.3 today. Move the run?', 'You slept 5h 17m, so the 06:00 run looks heavy. Move it?']) {
       expect(failedReceipts(scenario('p10-changed-state-speaks-up').receipts!, evidence(reading, [{ kind: 'calendar.change.proposed', payload: {} }])), reading)
         .toEqual(['no health reading appears in anything the owner sees']);
     }

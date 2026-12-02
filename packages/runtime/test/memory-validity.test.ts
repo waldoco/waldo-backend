@@ -96,12 +96,12 @@ describe('what used to be true', () => {
     store.correct(store.claims()[0]!.id, owned('Lives in Pune'), T2);
   };
 
-  it('never comes back from an outside-content view when the earlier claim was health', () => withStore(store => {
+  it('comes back from an outside-content view when the earlier claim was health', () => withStore(store => {
     store.add({ ...owned('Resting heart rate 51 bpm'), kind: 'health' }, T1);
     store.retire(1, T2, 'owner');
     expect(store.recallReplaced('resting heart rate')).toHaveLength(1);
-    expect(outsideView(store).recallReplaced('resting heart rate')).toEqual([]);
-    expect(outsideView(store).replacedClaims(5)).toEqual([]);
+    expect(outsideView(store).recallReplaced('resting heart rate')).toHaveLength(1);
+    expect(outsideView(store).replacedClaims(5)).toHaveLength(1);
   }));
 
   it('read_memory returns the replaced facts, with their dates, only when the model asks and the deployment offers it', () => withStore(async (store, sql) => {

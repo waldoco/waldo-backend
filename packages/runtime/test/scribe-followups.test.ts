@@ -3,7 +3,7 @@
 // booking references, amounts, timestamps, dates). Every number and reading is synthetic.
 import type { SanitiseDestination } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import { HEALTH_SPAN_MARKER, numericHealthIn, redactNumericHealth, sanitise } from '../src/scribe/sanitiser';
+import { numericHealthIn, redactNumericHealth, sanitise } from '../src/scribe/sanitiser';
 import { asciiDigits } from '../src/security/decimal-digits';
 
 const CANARIES = ['a1b2c3d4e5f60718', '0f1e2d3c4b5a6978', '9a8b7c6d5e4f3021'];
@@ -118,13 +118,13 @@ describe('a phone number written in digits that are not ASCII', () => {
 const COMPACT = ['sleep: 7h30m', 'slept 7h30m', 'slept ~7h', 'sleep ~ 7h', 'sleep 7h22', 'slept: ~7h 5m', 'deep sleep 1h20m'];
 
 describe('compact wearable durations', () => {
-  it.each(COMPACT)('%s is refused where it would leave, and withheld where it reaches the model', (reading) => {
-    for (const destination of ['send_message', 'memory_block'] as const) {
-      expect(run(`last night: ${reading}.`, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
+  // Owner ruling, 1 December 2026: the model reads outside content whole.
+  it.each(COMPACT)('%s is refused where it would leave, and reaches the model whole', (reading) => {
+    const text = `last night: ${reading}.`;
+    for (const destination of ['outbox', 'memory_block'] as const) {
+      expect(run(text, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
     }
-    const withheld = bodyOf(run(`last night: ${reading}.`, 'internal_context'));
-    expect(withheld).toContain(HEALTH_SPAN_MARKER);
-    expect(withheld.replaceAll(HEALTH_SPAN_MARKER, '')).not.toMatch(/\d/);
+    expect(bodyOf(run(text, 'internal_context'))).toBe(text);
   });
 
   it.each(COMPACT)('%s is a reading for the floor that guards memory writes, and is redacted whole for traces', (reading) => {
@@ -149,24 +149,28 @@ describe('a reading written in digits that are not ASCII', () => {
     ['fullwidth', `hrv ${fullwidth('45')} ms`],
     ['Devanagari', `slept ${devanagari('7')}h`],
     ['mathematical', `resting heart rate ${mathematical('58')} bpm`],
-  ])('is refused, withheld and read by the memory floor: %s', (_script, reading) => {
-    expect(run(`today ${reading}.`, 'send_message')).toMatchObject({ ok: false, reason: 'health_value_leak' });
-    expect(bodyOf(run(`today ${reading}.`, 'internal_context'))).toContain(HEALTH_SPAN_MARKER);
+  ])('is refused, read whole by the model, found by the egress fence and read by the memory floor (owner ruling, 1 December 2026): %s', (_script, reading) => {
+    expect(run(`today ${reading}.`, 'outbox')).toMatchObject({ ok: false, reason: 'health_value_leak' });
+    expect(bodyOf(run(`today ${reading}.`, 'internal_context'))).toBe(`today ${reading}.`);
     expect(numericHealthIn(reading)).toBe(true);
     expect(redactNumericHealth(`today ${reading}.`, '[h]')).toBe('today [h].');
   });
 
+  // Owner ruling, 1 December 2026: the model reads it whole, and the egress fence finds it as it finds the ASCII one.
   it.each([
     ['fullwidth', { hrv: fullwidth('45') }],
     ['Devanagari', { hrv: devanagari('45') }],
     ['Devanagari, beside the metric name', { metric: 'hrv', value: devanagari('45') }],
     ['mathematical', { resting_heart_rate: mathematical('58') }],
-  ])('is refused in a structured payload like an ASCII one: %s', (_script, payload) => {
+  ])('is refused in a structured payload where it would leave like an ASCII one, and reaches the model whole: %s', (_script, payload) => {
     const ascii = JSON.parse(asciiDigits(JSON.stringify(payload))) as Record<string, string>;
-    for (const destination of ['send_message', 'memory_block', 'internal_context'] as const) {
-      const send = (body: Record<string, string>) => sanitise({ payload: body, destination, canary_tokens: [...CANARIES], source_taint: 'external' });
-      expect(send(ascii), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
-      expect(send(payload), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
+    const send = (body: Record<string, string>, destination: SanitiseDestination) => sanitise({ payload: body, destination, canary_tokens: [...CANARIES], source_taint: 'external' });
+    for (const destination of ['outbox', 'memory_block'] as const) {
+      expect(send(ascii, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
+      expect(send(payload, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
+    }
+    for (const body of [ascii, payload]) {
+      expect(send(body, 'internal_context')).toEqual({ ok: true, payload: body, source_taint: 'external', redactions: [] });
     }
   });
 

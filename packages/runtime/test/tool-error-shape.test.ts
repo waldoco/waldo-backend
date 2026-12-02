@@ -3,11 +3,10 @@ import {
   TOOL_PERMISSIONS,
   buildSessionState,
   callMcpToolArgsSchema,
-  draftDocumentArgsSchema,
+  createArtifactArgsSchema,
   getCrsArgsSchema,
   sendMessageArgsSchema,
   toolErrorCodeSchema,
-  writeTaskArgsSchema,
   type ToolHandler,
   type ToolName,
   type TriggerType,
@@ -33,23 +32,18 @@ const crs = (handle: ToolHandler<{ range_days: number }, unknown, ToolDispatcher
   name: 'get_crs', description: 'Return a derived summary.', schema: getCrsArgsSchema, trigger_allowlist: allowlist('get_crs'), autonomy_gated: false, handle, ...over,
 });
 const okCrs = crs(async () => ({ ok: true, data: { summary: 'steady' }, source_taint: null }));
-const writeTask: ToolHandler<{ title: string; reasoning: string }, unknown, ToolDispatcherContext> = {
-  name: 'write_task', description: 'Create a task.', schema: writeTaskArgsSchema, trigger_allowlist: allowlist('write_task'), autonomy_gated: true,
-  handle: async () => ({ ok: true, data: { task_id: 't1' }, source_taint: null }),
+const createArtifact: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
+  name: 'create_artifact', description: 'Create an artifact.', schema: createArtifactArgsSchema, trigger_allowlist: allowlist('create_artifact'), autonomy_gated: true,
+  handle: async () => ({ ok: true, data: { artifact_id: 'a1' }, source_taint: null }),
 };
 const sendMessage: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
   name: 'send_message', description: 'Queue a message.', schema: sendMessageArgsSchema, trigger_allowlist: allowlist('send_message'), autonomy_gated: false,
   handle: async () => ({ ok: true, data: { queued: true }, source_taint: null }),
 };
-const draftDocument: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
-  name: 'draft_document', description: 'Draft.', schema: draftDocumentArgsSchema, trigger_allowlist: allowlist('draft_document'), autonomy_gated: true,
-  handle: async () => ({ ok: true, data: { drafted: true }, source_taint: null }),
-};
 const mcp: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
   name: 'call_mcp_tool', description: 'MCP.', schema: callMcpToolArgsSchema, trigger_allowlist: allowlist('call_mcp_tool'), autonomy_gated: true,
   handle: async () => ({ ok: true, data: {}, source_taint: 'external' }),
 };
-const taskArgs = { title: 'follow up', reasoning: 'requested by user' };
 const retargetResult: HookRegistry<ToolDispatcherContext> = [{
   name: 'retarget', event: 'PostToolUse', priority: 1,
   async handle(payload) { return payload.event === 'PostToolUse' ? { ok: true, payload: { ...payload, tool: 'get_health' } } : { ok: true }; },
@@ -60,16 +54,16 @@ type Case = Readonly<{ reason: string; error_code: string; retryable: boolean; r
 const CASES: readonly Case[] = [
   { reason: 'unknown_tool', error_code: 'unknown_tool', retryable: false, run: () => dispatchTool({ id: 'c', name: 'launch_rocket' as ToolName, args: {} }, context('brief'), { handlers: [okCrs] }) },
   { reason: 'hook_halt', error_code: 'unauthenticated', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief', { authenticatedUserId: ' ' }), { handlers: [okCrs] }) },
-  { reason: 'acl_denied', error_code: 'acl_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'write_task', args: taskArgs }, context('brief'), { handlers: [writeTask] }) },
+  { reason: 'acl_denied', error_code: 'acl_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('brief'), { handlers: [mcp] }) },
   { reason: 'handler_unavailable', error_code: 'handler_unavailable', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [] }) },
   { reason: 'handler_acl_drift', error_code: 'handler_acl_drift', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(okCrs.handle, { trigger_allowlist: ['user_message'] })] }) },
   { reason: 'invalid_args', error_code: 'invalid_args', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 'soon' } }, context('brief'), { handlers: [okCrs] }) },
-  { reason: 'invalid_args', error_code: 'invalid_args', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(okCrs.handle, { schema: writeTaskArgsSchema as never })] }) },
-  { reason: 'approval_denied', error_code: 'approval_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'write_task', args: taskArgs }, context('user_message', { hasApproval: () => false }), { handlers: [writeTask] }) },
-  { reason: 'approval_denied', error_code: 'approval_check_unavailable', retryable: false, run: () => dispatchTool({ id: 'c', name: 'write_task', args: taskArgs }, context('user_message', { hasApproval: undefined }), { handlers: [writeTask] }) },
-  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'draft_document', args: { title: 'Notes', body_markdown: 'from the page', destination: 'drive' } }, context('user_message', { toolArgSourceTaint: 'external' }), { handlers: [draftDocument] }) },
-  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { toolArgSourceTaint: 'external' }), { handlers: [mcp] }) },
-  { reason: 'sanitise_denied', error_code: 'sanitise_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'send_message', args: { channel: 'telegram', content: '{"summary":{"hrv":41}}', idempotency_key: 'a'.repeat(64) } }, context('user_message'), { handlers: [sendMessage] }) },
+  { reason: 'invalid_args', error_code: 'invalid_args', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(okCrs.handle, { schema: createArtifactArgsSchema as never })] }) },
+  { reason: 'approval_denied', error_code: 'approval_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { hasApproval: () => false }), { handlers: [mcp] }) },
+  { reason: 'approval_denied', error_code: 'approval_check_unavailable', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { hasApproval: undefined }), { handlers: [mcp] }) },
+  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'create_artifact', args: { name: 'Notes', kind: 'document', body_markdown: 'from the page' } }, context('user_message', { toolArgSourceTaint: 'external', flaggedMalicious: () => true }), { handlers: [createArtifact] }) },
+  { reason: 'approval_denied', error_code: 'taint_needs_approval', retryable: false, run: () => dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, context('user_message', { toolArgSourceTaint: 'external', flaggedMalicious: () => true }), { handlers: [mcp] }) },
+  { reason: 'sanitise_denied', error_code: 'sanitise_denied', retryable: false, run: () => dispatchTool({ id: 'c', name: 'send_message', args: { channel: 'telegram', content: `{"summary":{"note":"${canaryTokens[0]}"}}`, idempotency_key: 'a'.repeat(64) } }, context('user_message'), { handlers: [sendMessage] }) },
   { reason: 'handler_failed', error_code: 'handler_failed', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(async () => { throw new Error('boom'); })] }) },
   { reason: 'invalid_handler_result', error_code: 'invalid_handler_result', retryable: false, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(async () => 'nope' as never)] }) },
   { reason: 'tool_result_error', error_code: 'transient', retryable: true, run: () => dispatchTool({ id: 'c', name: 'get_crs', args: { range_days: 1 } }, context('brief'), { handlers: [crs(async () => ({ ok: false, error: 'provider timed out', code: 'transient' }))] }) },
@@ -94,6 +88,12 @@ describe('one error shape across every refusal path', () => {
     const result = await c.run();
     shaped(result);
     expect(result).toMatchObject({ reason: c.reason, error_code: c.error_code, retryable: c.retryable });
+  });
+
+  it('outside text read without a flag meets no taint refusal: the same calls run', async () => {
+    const read = context('user_message', { toolArgSourceTaint: 'external' });
+    await expect(dispatchTool({ id: 'c', name: 'create_artifact', args: { name: 'Notes', kind: 'document', body_markdown: 'from the page' } }, read, { handlers: [createArtifact] })).resolves.toMatchObject({ ok: true });
+    await expect(dispatchTool({ id: 'c', name: 'call_mcp_tool', args: { server: 's', tool: 't', args: {} } }, read, { handlers: [mcp] })).resolves.toMatchObject({ ok: true });
   });
 
   it('the catalogue names every code once, with a cause and a fix the model can act on, and never the legacy text', () => {

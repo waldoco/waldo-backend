@@ -8,7 +8,7 @@ import { agentMailInbox } from '../src/channels/agent-mail/inbox';
 import { WALDO_SITE, type AgentMailParts } from '../src/channels/agent-mail/render';
 import { agentMailIntact, type AgentMailSendProposal } from '../src/channels/agent-mail/send';
 import { approvalDesk } from '../src/channels/approvals';
-import { CARD_SHOWN_IN_FULL } from '../src/channels/approval-status';
+import { CARD_SHOWN_IN_FULL, CARRY_ON } from '../src/channels/approval-status';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
 import { appApprovalLink, appCaller } from '../src/channels/surfaces/app';
 import { sanitise } from '../src/scribe/sanitiser';
@@ -75,7 +75,7 @@ describe('send_agent_mail', () => {
       await owner('agent-mail-tool-card', async state => {
         const f = harness(state);
         const out = await f.call(ARGS, taint);
-        expect(out).toMatchObject({ ok: true, data: { status: `review card requested in chat; nothing was sent ${CARD_SHOWN_IN_FULL}`, sent: false } });
+        expect(out).toMatchObject({ ok: true, data: { status: `review card requested in chat; nothing was sent ${CARD_SHOWN_IN_FULL} ${CARRY_ON}`, sent: false } });
         const [row] = f.rows();
         expect(row).toMatchObject({ status: 'open', payload: { handle: 'sam', from: { name: "Waldo, Sam's assistant", address: `sam@${DOMAIN}` }, to: ['lee@example.test'], cc: ['kim@example.test'], subject: 'Friday' } });
         expect((out as { data?: { proposal_id?: string } }).data?.proposal_id).toBe(row!.id);
@@ -88,14 +88,14 @@ describe('send_agent_mail', () => {
     });
   }
 
-  it('checks the arguments as a send to other people: a health reading never goes on a card, and the addresses stay whole', async () => {
+  // Owner ruling, 1 December 2026: a mail to another person may carry a health item; the card puts it to the owner whole.
+  it('checks the arguments as a send to other people: a health reading reaches the card whole, and the addresses stay whole', async () => {
     await owner('agent-mail-tool-scribe', async state => {
       const f = harness(state);
-      for (const body_markdown of ['Sam slept 5 hours and his HRV was 42 ms.', 'His recovery score is 38 today.'])
-        expect([body_markdown, await f.call({ ...ARGS, body_markdown })]).toMatchObject([body_markdown, { ok: false }]);
-      expect(f.rows()).toEqual([]);
-      expect(await f.call({ ...ARGS, body_markdown: 'Call me on +1 415 555 0100 or write to kim@example.test.' })).toMatchObject({ ok: true });
-      expect(f.rows()[0]!.payload.body_markdown).toBe('Call me on +1 415 555 0100 or write to kim@example.test.');
+      const bodies = ['Sam slept 5 hours and his HRV was 42 ms.', 'His recovery score is 38 today.', 'Call me on +1 415 555 0100 or write to kim@example.test.'];
+      for (const body_markdown of bodies) expect([body_markdown, await f.call({ ...ARGS, body_markdown })]).toMatchObject([body_markdown, { ok: true }]);
+      expect(f.rows().map(row => row.payload.body_markdown)).toEqual(bodies);
+      expect(f.sent).toEqual([]);
     });
   });
 

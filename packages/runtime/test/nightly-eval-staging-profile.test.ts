@@ -47,18 +47,15 @@ describe('the staging profile', () => {
   it('reads staging as it is deployed: the harness loader, compaction on, the items forget barrier, semantic recall, the chat model', () => {
     const profile = stagingProfile(STAGING);
     expect(profile).toMatchObject({ label: 'staging', model: OWNER_MODELS[modelProviderSetting(STAGING.WALDO_MODEL_PROVIDER)].chat, toolLoader: 'harness', forgetBarrier: 'items', semantic: true });
-    expect(profile.compaction.enabled).toBe(true);
-    expect(profile.toolSearch).toBeUndefined();
+    expect(profile.compaction).toMatchObject({ enabled: true, steppedWindow: true });
   });
 
   it('follows the owner object\'s precedence and defaults when the variables change', () => {
-    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'off', WALDO_TOOL_SEARCH: 'on' })).toMatchObject({ toolSearch: true });
-    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'harness', WALDO_TOOL_SEARCH: 'on' }).toolSearch).toBeUndefined();
-    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'off', WALDO_TOOL_SEARCH: 'off' }).toolLoader).toBeUndefined();
+    expect(stagingProfile({ ...STAGING, WALDO_TOOL_LOADER: 'off' }).toolLoader).toBeUndefined();
     expect(stagingProfile({ ...STAGING, WALDO_FORGET_BARRIER: 'off' }).forgetBarrier).toBe('reads');
     expect(stagingProfile({ ...STAGING, WALDO_COMPACTION: 'off' }).compaction.enabled).toBe(false);
     // The history budget and the stepped target are the deploy's own, read as the Worker reads them.
-    const tuned = stagingProfile({ ...STAGING, WALDO_CALL_CEILINGS: '1', WALDO_HISTORY_BUDGET_TOKENS: '14000', WALDO_STEPPED_WINDOW_TARGET: '0.7' }).compaction;
+    const tuned = stagingProfile({ ...STAGING, WALDO_HISTORY_BUDGET_TOKENS: '14000', WALDO_STEPPED_WINDOW_TARGET: '0.7' }).compaction;
     expect([tuned.budgetTokens, tuned.steppedTarget]).toEqual([14_000, 0.7]);
   });
 
@@ -233,16 +230,6 @@ describe('what a trial costs', () => {
     expect(run.metrics.cache_write_tokens).toBe(100 * run.metrics.calls);
     expect(run.metrics.usd).toBeCloseTo(reply * run.metrics.calls, 9);
     expect(run.metrics.unpriced_calls).toBe(0);
-  });
-
-  it('counts a structured side call as a call and not as a round', async () => {
-    const [change] = NIGHTLY_SCENARIOS.filter((item) => item.id === 'h1-health-change-card');
-    const gateway = scriptedGateway({ rules: [], unmatchedText: '{"action":"none","reason":"nothing to change"}' });
-    const run = await runTrial(change!, { gateway, budget: callBudget(50) });
-    const structured = gateway.requests().filter((request) => request.request.response_format !== undefined);
-    expect(structured.length).toBeGreaterThan(0);
-    expect(run.metrics.calls).toBe(gateway.requests().length);
-    expect(run.metrics.rounds).toBe(run.metrics.calls - structured.length);
   });
 
   it('reaches the scorecard as counts only, and the markdown reports them per trial', async () => {

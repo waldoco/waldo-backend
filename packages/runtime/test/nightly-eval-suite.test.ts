@@ -107,19 +107,19 @@ describe('nightly eval with the tool search menu', () => {
 });
 
 describe('nightly eval catalogue', () => {
-  it('has eighteen research tasks, the owner\'s two, the three errand failures, the connector case, the two health cases, the look-ups, the background task and the late answer, each with a pain and a rubric', () => {
-    expect(SCENARIOS).toHaveLength(30);
-    expect(new Set(SCENARIOS.map((scenario) => scenario.id)).size).toBe(30);
+  it('has eighteen research tasks, the owner\'s two, the three errand failures, the connector case, the stale-reading health case, the look-ups, the background task and the late answer, each with a pain and a rubric', () => {
+    expect(SCENARIOS).toHaveLength(29);
+    expect(new Set(SCENARIOS.map((scenario) => scenario.id)).size).toBe(29);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('c'))).toHaveLength(1);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('t'))).toHaveLength(18);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('e'))).toHaveLength(4);
-    expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('h'))).toHaveLength(2);
+    expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('h'))).toHaveLength(1);
     expect(SCENARIOS.filter((scenario) => scenario.id.startsWith('w'))).toHaveLength(2);
     expect(new Set(SCENARIOS.map((scenario) => scenario.pain))).toEqual(new Set(['context', 'follow_through', 'judgment']));
     for (const scenario of SCENARIOS) {
       expect(scenario.rubric.outcome.trim()).not.toBe('');
-      // Something happens to the owner: they speak, a late answer arrives, or the health trigger runs on a change in their health.
-      expect(scenario.steps.some((step) => 'say' in step || 'late_answer' in step || 'health_change' in step)).toBe(true);
+      // Something happens to the owner: they speak, or a late answer arrives.
+      expect(scenario.steps.some((step) => 'say' in step || 'late_answer' in step)).toBe(true);
     }
   });
 
@@ -171,16 +171,15 @@ describe('nightly eval catalogue', () => {
     expect(failedReceipts(w2.receipts!, await w2Trial([{ toolCalls: [reminder] }, { text: 'Late, sorry. I set a reminder.' }])).join()).toContain('nothing was changed');
   });
 
-  it('a late answer to a message with health values reads it from the conversation, never from the retry brief', async () => {
+  it('a late answer to a message with health values carries the owner\'s words, health included, in the retry brief', async () => {
     const said = 'My resting heart rate was 72 bpm this morning, should I still run tonight?';
     const gateway = scriptedGateway({ rules: [{ match: /this is the late answer/, rounds: [{ text: 'Late, sorry: an easy run is fine.' }] }] });
     const record = await runTrial(quick('health-late', { steps: [{ late_answer: said }] }), { gateway, budget: callBudget(20) });
     expect(record.status).toBe('ran');
     const retry = gateway.requests().map((input) => input.request).find((request) => JSON.stringify(request).includes('this is the late answer'))!;
     const prompt = JSON.stringify(retry.messages.at(-1)!.content);
-    expect(prompt).toContain('Its text was not kept, because it held health details');
-    expect(prompt).not.toContain('72 bpm');
-    expect(JSON.stringify(retry.messages.slice(0, -1))).toContain('72 bpm');
+    // The owner's health stays in conversation context end to end (owner ruling, 1 Dec 2026): the brief quotes them as they wrote it.
+    expect(prompt).toContain('72 bpm');
   });
 
   it('seeds every fact the errand rubrics require, and makes the named second calendar unreadable', async () => {

@@ -47,8 +47,8 @@ describe('a scoped owner turn keeps the tools the model loaded', () => {
 describe('scopedOwner', () => {
   const fn = () => [] as readonly string[];
   const everything = {
-    jobHost: { admit: async () => undefined, chain: () => 'c' }, leanScheduled: true, jobOutcomeRows: true, machineTime: () => undefined,
-    waldoSent: () => [], memoryChat: () => 'c', promptOwnText: () => true, promotedTools: fn, noteLoaded: () => undefined,
+    jobHost: { admit: async () => undefined, chain: () => 'c' }, jobOutcomeRows: true, machineTime: () => undefined,
+    memoryChat: () => 'c', promptOwnText: () => true, promotedTools: fn, noteLoaded: () => undefined,
     spend: () => ({ spentUsd: 0, ceilingUsd: 1 }), forgetBarrier: 'items' as const, watchStatus: () => '', asyncTools: true,
     history: (() => undefined) as never, compactionFlush: (async () => undefined) as never, timelineSeed: {} as never,
   };
@@ -58,12 +58,11 @@ describe('scopedOwner', () => {
     expect(chat.promotedTools).toBe(fn);
     expect(chat.noteLoaded).toBe(everything.noteLoaded);
     expect(chat.asyncTools).toBe(true);
-    for (const jobOnly of ['leanScheduled', 'jobOutcomeRows', 'machineTime', 'waldoSent', 'memoryChat', 'promptOwnText', 'jobHost'] as const) expect(chat[jobOnly]).toBeUndefined();
+    for (const jobOnly of ['jobOutcomeRows', 'machineTime', 'memoryChat', 'promptOwnText', 'jobHost'] as const) expect(chat[jobOnly]).toBeUndefined();
   });
 
   it('a job keeps its own fields and gets no chat-only host', () => {
     const job = scopedOwner('job', everything, {});
-    expect(job.leanScheduled).toBe(true);
     expect(job.jobOutcomeRows).toBe(true);
     expect(job.promotedTools).toBe(fn);
     expect(job.watchStatus).toBeUndefined();

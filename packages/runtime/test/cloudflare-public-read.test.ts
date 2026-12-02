@@ -6,6 +6,7 @@ import { runToolLoop } from '../src/conversation/tool-loop';
 import { sanitise } from '../src/scribe/sanitiser';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { readToolOutputHandler } from '../src/tools/read-tool-output';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 const args = { url: 'https://example.com/menu', instruction: 'Find vegetarian options' };
 const context = { authenticatedUserId: 'owner-a', egressAllowlist: ['*'], assertTaskSourceCurrent: async () => {} } as never;
@@ -79,7 +80,9 @@ it('in the tool loop, a refused address is not fetched again this turn while a d
   f.page.url = () => last;
   const handler = browsePageHandler(undefined, undefined, undefined, (async () => { throw Error('paid fallback'); }) as typeof fetch, { cloudflare: cloudflarePublicRead({ binding: {} as never, loadSdk: async () => f.sdk as never }), allowBrowserbase: false });
   const canaries = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
-  const ctx = { authenticatedUserId: 'owner-a', egressAllowlist: ['*'], assertTaskSourceCurrent: async () => {}, trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, sanitise, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
+  // The owner's own turn, naming both pages: after the first read, a page opens only as a link the turn read or the owner gave.
+  const ownerMessage = { messageRef: 'm1', receivedAt: 0, words: `Read ${args.url}, or failing that https://example.com/other` };
+  const ctx = { authenticatedUserId: 'owner-a', egressAllowlist: ['*'], assertTaskSourceCurrent: async () => {}, trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, ownerInitiated: true, ownerMessage, sanitise, runTools: OWNER_CHAT_RUN, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
   const calls = [args, args, { ...args, url: 'https://example.com/other' }].map(call => JSON.stringify(call));
   const outputs: string[] = []; let step = 0;
   await runToolLoop({ handlers: [handler as never], ctx, maxSteps: 5, onTool: event => outputs.push(event.output), step: async tools => tools && step < calls.length ? { text: '', tool_calls: [{ call_id: `call-${step}`, name: 'browse_page', arguments: calls[step++]! }] } : { text: 'Done' } });
@@ -544,7 +547,7 @@ it('in the tool loop, a long page comes back as its first window with an outline
   const f = fake(); f.page.locator = () => ({ innerText: async () => body });
   const handler = browsePageHandler(undefined, undefined, undefined, (async () => { throw Error('paid fallback'); }) as typeof fetch, { cloudflare: cloudflarePublicRead({ binding: {} as never, loadSdk: async () => f.sdk as never }), allowBrowserbase: false });
   const canaries = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
-  const ctx = { authenticatedUserId: 'owner-a', egressAllowlist: ['*'], assertTaskSourceCurrent: async () => {}, trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, sanitise, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
+  const ctx = { authenticatedUserId: 'owner-a', egressAllowlist: ['*'], assertTaskSourceCurrent: async () => {}, trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, sanitise, runTools: OWNER_CHAT_RUN, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 0 }) };
   const offload = inMemoryToolOutputStore();
   const outputs: string[] = []; let step = 0;
   await runToolLoop({ handlers: [handler as never, readToolOutputHandler(offload) as never], ctx, offload, maxSteps: 5, onTool: event => outputs.push(event.output), step: async tools => {
@@ -563,7 +566,7 @@ it('in the tool loop, a long page comes back as its first window with an outline
   expect(body.startsWith(page.text)).toBe(true);
   expect(page.total_chars).toBe(body.length);
   // Every outline offset is where its line starts in the stored copy, so a read from it lands on that section.
-  const stored = offload.read(page.stored_output, 0, page.total_chars)!.text;
+  const stored = (await offload.read(page.stored_output, 0, page.total_chars))!.text;
   const entries = (page.outline as string).split('\n').map((line) => /^at (\d+): (.*)$/.exec(line)!);
   expect(entries.length).toBeGreaterThan(10);
   for (const [, offset, line] of entries) expect(stored.startsWith(line!, Number(offset))).toBe(true);

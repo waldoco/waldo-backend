@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CONVERSATION_INPUT_BUDGET_TOKENS, estimateMessageTokens, windowModelMessages } from '../src/conversation/window';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, usableContextTokens, WORKERS_AI_GEMMA_4_26B_MODEL } from '@waldo/contracts';
+import { CONVERSATION_INPUT_BUDGET_TOKENS, conversationInputBudgetTokens, estimateMessageTokens, HISTORY_TOKENS, windowModelMessages } from '../src/conversation/window';
 
 const msg = (chars: number, role: 'user' | 'assistant' = 'user') => ({ role, content: 'x'.repeat(chars) });
 
@@ -39,9 +40,12 @@ describe('conversation input window (F1)', () => {
     expect(windowModelMessages([msg(40)], 100).messages).toHaveLength(1);
   });
 
-  it('ships a deliberate default budget far under the chat model window', () => {
-    // The 400,000-byte wire ceiling, counted at 2.8 bytes per token, with tighten-only per-model derivation
-    // (contracts/model/context-budget pattern); headroom covers system prompt, tool turns and the output pin.
-    expect(CONVERSATION_INPUT_BUDGET_TOKENS).toBe(142_857);
+  it('holds history to the cost choice on a large window, and to half the usable window on a small one', () => {
+    expect(HISTORY_TOKENS).toBe(120_000);
+    expect(CONVERSATION_INPUT_BUDGET_TOKENS).toBe(HISTORY_TOKENS);
+    expect(conversationInputBudgetTokens(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL)).toBe(120_000);
+    expect(conversationInputBudgetTokens(WORKERS_AI_GEMMA_4_26B_MODEL)).toBe(Math.floor(usableContextTokens(WORKERS_AI_GEMMA_4_26B_MODEL) / 2));
+    expect(conversationInputBudgetTokens(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, 200_000)).toBe(200_000);
+    expect(conversationInputBudgetTokens(WORKERS_AI_GEMMA_4_26B_MODEL, 200_000)).toBe(Math.floor(usableContextTokens(WORKERS_AI_GEMMA_4_26B_MODEL) / 2));
   });
 });

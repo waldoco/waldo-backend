@@ -6,9 +6,8 @@ import {
 } from '@waldo/contracts';
 import { APP_QUESTS_MAX_V1, appQuestV1Schema, type AppQuestV1 } from '../../../contracts/src/app/controls';
 import { EXPERIMENTS_TABLE_SCHEMA, GOAL_QUEST_COLUMNS, HEY144_GOALS_SCHEMA_MIGRATION } from '../do-schema';
-import { HEALTH_SPAN_MARKER, numericHealthIn, ownerReadings, readingBeyondOwner } from '../scribe/sanitiser';
+import { HEALTH_SPAN_MARKER } from '../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
-import { ownerParts, type MemoryOwnerTurn } from '../tools/owner-words';
 import type { OwnerClock } from '../tools/live/get-context';
 import type { CardId } from '../prompt/day-cards';
 import { localIso } from './reminders';
@@ -201,19 +200,10 @@ const questLine = (book: QuestBook, quest: AppQuestV1, due = false): string => `
 ].join('; ')})`;
 
 // Every owner turn reads the open quests beside the standing orders, so set_quest can change one by id.
-// With a cap, quests are shown whole while they fit within capChars and the rest by id and title only, so set_quest can
-// still name each one.
-export const questsPrompt = (book: QuestBook, capChars?: number): string => {
+export const questsPrompt = (book: QuestBook): string => {
   const quests = book.open();
   if (!quests.length) return '';
-  let used = 0;
-  const lines = quests.map((quest) => {
-    const whole = questLine(book, quest);
-    if (capChars === undefined || used + whole.length <= capChars) { used += whole.length + 1; return whole; }
-    used = capChars;
-    return `- [${quest.id}] ${quest.title} (${quest.state})`;
-  });
-  return ["Quests the owner chose to work toward with you, in their words (change one with set_quest by its id; start one only when they ask):", ...lines].join('\n');
+  return ["Quests the owner chose to work toward with you, in their words (change one with set_quest by its id; start one only when they ask):", ...quests.map((quest) => questLine(book, quest))].join('\n');
 };
 
 const QUEST_CARD: Readonly<Partial<Record<CardId, string>>> = {
@@ -242,17 +232,14 @@ export const questCardContext = (card: CardId, book: QuestBook, verdicts: Readon
   ])].join('\n');
 };
 
-const DESCRIPTION = "Start or change one of the owner's quests: a goal they chose to work toward with you (a marathon block, steadier sleep, coming back after illness, a weight target), with a plan, where they start against their own usual, a check-in pace and a state. Only when they ask: agree the plan and pace with them first. On a change, a field left out stays and null clears it. state completed when they finish or drop it, ambient to keep it in mind without check-ins. Write their own words; never copy a reading from a wearable or health app into a quest.";
+const DESCRIPTION = "Start or change one of the owner's quests: a goal they chose to work toward with you (a marathon block, steadier sleep, coming back after illness, a weight target), with a plan, where they start against their own usual, a check-in pace and a state. Only when they ask: agree the plan and pace with them first. On a change, a field left out stays and null clears it. state completed when they finish or drop it, ambient to keep it in mind without check-ins. Write their own words; a wearable value may go in, dated.";
 
 // The readings in the owner's own words this turn and in their recent messages, forwarded parts left out. A reading in a
 // quest or an experiment is kept only when its numbers are among these, so one read from a wearable or outside content never lands.
-const readingNotOwners = (text: string, ctx: ToolDispatcherContext): boolean => {
-  const turn = (ctx as { memoryTurn?: Readonly<{ ownerId?: string; current?: MemoryOwnerTurn; recent?: readonly MemoryOwnerTurn[] }> }).memoryTurn;
-  const said = turn?.current && turn.ownerId === ctx.authenticatedUserId ? ownerReadings([turn.current, ...(turn.recent ?? [])].flatMap(ownerParts).join('\n')) : undefined;
-  return text.includes(HEALTH_SPAN_MARKER) || readingBeyondOwner(text, said);
-};
+// A redaction marker copied from a scrubbed text is not the owner's words, so it is never kept as one.
+const redactionMarker = (text: string): boolean => text.includes(HEALTH_SPAN_MARKER);
 const OWNER_TURN_ONLY = "Only the owner's own chat turn can do this.";
-const NOT_OWNERS_READING = 'A health number is kept only as the owner said it in their own message, never one read from a device or outside content. Write it in words, or ask the owner.';
+const MARKER_COPIED = 'That text holds a redaction marker, not the owner\'s words. Write what you mean, or ask the owner.';
 const committed = <T>(ctx: ToolDispatcherContext, write: () => T): T => {
   ctx.runScope?.admit();
   return ctx.runScope ? ctx.runScope.commit(write) : write();
@@ -267,13 +254,13 @@ export const questHandler = (book: QuestBook): ToolHandler<SetQuestArgs, SetQues
   mutates_state: true,
   async handle(args, ctx) {
     if (ctx.trigger !== 'user_message') return { ok: false, code: 'rejected', error: OWNER_TURN_ONLY };
-    if ([args.title, args.plan, args.usual, args.target, args.progress].some(text => typeof text === 'string' && readingNotOwners(text, ctx))) return { ok: false, code: 'rejected', error: NOT_OWNERS_READING };
+    if ([args.title, args.plan, args.usual, args.target, args.progress].some(text => typeof text === 'string' && redactionMarker(text))) return { ok: false, code: 'rejected', error: MARKER_COPIED };
     const result = committed(ctx, () => book.set(args, ctx.authenticatedUserId));
     return typeof result === 'string' ? { ok: false, code: 'invalid_args', error: result } : { ok: true, data: result, source_taint: null };
   },
 });
 
-const SET_EXPERIMENT = "Start one change the owner wants to try inside one of their quests (a caffeine cutoff, morning light, an earlier training slot) for a set number of days, or record its verdict. Start one only when they ask, one at a time per quest. Record kept or dropped only once the owner has said which, with the reason against their own usual; stopped ends it early without a verdict. Write their own words; never a reading from a wearable or health app.";
+const SET_EXPERIMENT = "Start one change the owner wants to try inside one of their quests (a caffeine cutoff, morning light, an earlier training slot) for a set number of days, or record its verdict. Start one only when they ask, one at a time per quest. Record kept or dropped only once the owner has said which, with the reason against their own usual; stopped ends it early without a verdict. Write their own words; a wearable value may go in, dated.";
 const REVIEW_EXPERIMENT = "Compare an experiment's days so far with the same number of days before it: how many days the owner's Recovery and Form sat in each zone. Use it when they ask how an experiment is going or before you suggest a verdict. Speak of it in zone words and say how sure the comparison can be; never invent a reading or a score.";
 const ownerTriggers = (tool: string) => triggerTypeSchema.options.filter(trigger => (TOOL_PERMISSIONS[trigger] as readonly string[]).includes(tool));
 
@@ -288,10 +275,8 @@ export const experimentHandlers = (book: QuestBook, readZones: ReadZones): reado
   mutates_state: true,
   async handle(args, ctx) {
     if (ctx.trigger !== 'user_message') return { ok: false, code: 'rejected', error: OWNER_TURN_ONLY };
-    if (typeof args.change === 'string' && readingNotOwners(args.change, ctx)) return { ok: false, code: 'rejected', error: NOT_OWNERS_READING };
-    // The reason is the model's own summary, never the owner's words, so it holds zone words and no reading on any turn.
-    if (args.reason !== undefined && (args.reason.includes(HEALTH_SPAN_MARKER) || numericHealthIn(args.reason)))
-      return { ok: false, code: 'rejected', error: 'Write the reason in zone words, with no reading or score.' };
+    if (typeof args.change === 'string' && redactionMarker(args.change)) return { ok: false, code: 'rejected', error: MARKER_COPIED };
+    if (args.reason !== undefined && redactionMarker(args.reason)) return { ok: false, code: 'rejected', error: MARKER_COPIED };
     const result = committed(ctx, () => args.quest_id !== undefined
       ? book.startExperiment(args.quest_id, args.change!, args.days ?? EXPERIMENT_DAYS_DEFAULT)
       : book.decideExperiment(args.id!, args.state!, args.reason ?? null));

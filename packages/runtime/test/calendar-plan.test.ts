@@ -51,12 +51,12 @@ const calendar = (): Fake & { client: GoogleClient } => {
   return Object.assign(fake, { client });
 };
 
-const harness = (state: DurableObjectState, fake: ReturnType<typeof calendar>, now = () => NOW) => {
+const harness = (state: DurableObjectState, fake: ReturnType<typeof calendar>, now = () => NOW, autonomous = false) => {
   let n = 0;
   const cards: string[] = [], notices: string[] = [];
   const desk = approvalDesk(state.storage.sql, {
     notice: async (_key: string, text: string) => { notices.push(text); },
-    owner: OWNER, surface: 'telegram', appIdentity: () => true,
+    owner: OWNER, surface: 'telegram', appIdentity: () => true, autonomous: () => autonomous,
     call: async (method: string, body: object) => { if (method === 'sendMessage') cards.push((body as { text: string }).text); return { message_id: cards.length, chat: { id: OWNER } }; },
     google: async () => fake.client, newId: () => String(++n), now, timezone: 'Asia/Kolkata', log: () => undefined,
     commit: work => state.storage.transactionSync(work), effects: ownerEffectLedger(state.storage, now),
@@ -117,6 +117,22 @@ describe('the day plan card', () => {
       // A second tap is answered, and adds nothing.
       expect((await h.desk.decide(id, 'a', 'trace', { surface: 'telegram' })).toast).toBe('Already handled.');
       expect(fake.creates).toBe(3);
+    });
+  });
+
+  // A day plan only adds blocks to the owner's own calendar and invites no one, so under their "Just do it" it is made at once
+  // in any run, with an undo (ADR-0090 D1).
+  it('with Just do it on, a plan Waldo made on its own adds every block with no card, and its undo takes them off', async () => {
+    await owner(async state => {
+      const fake = calendar(), h = harness(state, fake, () => NOW, true);
+      const id = await h.desk.proposeCalendarPlan(PLAN);
+      expect(h.cards).toEqual([]);
+      expect(h.status(id)).toBe('done');
+      expect(h.live()).toEqual(PLAN.blocks.map(block => block.title));
+      expect(h.desk.askedOutcome(id)).toMatchObject({ state: 'done', undo: true });
+      await h.desk.decide(id, 'u', 'trace', { surface: 'app' });
+      expect(h.live()).toEqual([]);
+      expect(h.status(id)).toBe('undone');
     });
   });
 
@@ -417,12 +433,12 @@ describe('propose_calendar_plan', () => {
     expect(proposed[0]).toMatchObject({ day: '2026-11-05', time_zone: 'Asia/Kolkata', account: 'owner@example.test', blocks: [{ start: '2026-11-05T09:30:00+05:30' }, { block: 'rest' }] });
     expect(fake.creates).toBe(0);
   });
-  it('refuses a title that names the owner\'s health, and one it could not check', async () => {
-    const fake = calendar();
-    const desk = { proposeCalendarPlan: async () => { throw new Error('must not propose'); } } as never;
-    for (const verdict of ['refused', 'unchecked'] as const) {
-      const result = await calendarPlanHandler(access(fake.client), desk, clock, { check: async () => verdict }).handle(args, { turnId: 't1' } as never);
-      expect(result).toMatchObject({ ok: false, code: 'rejected' });
-    }
+  // The owner's calendar is their own (owner ruling, 1 December 2026): a block may name their health as they put it.
+  it('keeps a title that names the owner\'s health as written', async () => {
+    const fake = calendar(), proposed: StoredPlan[] = [];
+    const desk = { proposeCalendarPlan: async (plan: StoredPlan) => { proposed.push(plan); return 'p1'; } } as never;
+    const walk = { ...args, blocks: [{ title: 'Recovery walk: HRV 48 ms is low', start: '13:00', end: '13:30', block: 'rest' as const }] };
+    expect(await calendarPlanHandler(access(fake.client), desk, clock).handle(walk, { turnId: 't1' } as never)).toMatchObject({ ok: true });
+    expect(proposed[0]!.blocks.map(block => block.title)).toEqual(['Recovery walk: HRV 48 ms is low']);
   });
 });

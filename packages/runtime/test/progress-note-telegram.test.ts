@@ -30,6 +30,13 @@ vi.mock('../src/channels/telegram-api', async load => { const original = await l
   return { message_id, chat: { id: body.chat_id, type: 'private' }, text: body.text };
 } }; });
 const { OwnerDO } = await import('../src/channels/owner-do');
+// What a request shows the model: its function list and, under the harness loader, the catalogue's tool names (one group per line).
+const shown = (request: LLMGatewayRequest['request']): string[] => {
+  const after = (request.system ?? '').split('Tool catalogue:\n')[1]?.split('\n') ?? [];
+  const end = after.findIndex(line => !line.startsWith('- '));
+  const groups = (end === -1 ? after : after.slice(0, end)).map(line => line.slice(2).split('. ')[0]!);
+  return [...(request.tools ?? []).map(tool => tool.name), ...groups.flatMap(line => line.split(/[:,]\s*/)).map(name => name.trim()).filter(Boolean)];
+};
 
 const OWNER_ID = '5c2e66cc-bab5-47a4-83f9-5d8fde89849c';
 const directory = { SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable', WALDO_ROUTER_HMAC_SECRET: 'synthetic-router-secret' };
@@ -86,9 +93,9 @@ const stored = (state: DurableObjectState) => {
 it('the note reaches the Telegram chat while the turn runs, before the reply leaves', async () => {
   await telegramOwner('progress-note-telegram-order', async owner => {
     expect(await owner.send(950001, 'Find me a hotel near the station for Friday.')).toBe('awaiting_delivery');
-    expect(world.requests[0]!.tools?.map(tool => tool.name)).toContain('send_progress_note');
-    // Telegram finals leave through the outbox, which carries no files, so the tool is not offered here.
-    expect(world.requests[0]!.tools?.map(tool => tool.name)).not.toContain('attach_file');
+    expect(shown(world.requests[0]!)).toContain('send_progress_note');
+    // Telegram finals leave through the outbox, which carries no files, so the tool is not offered here, in the list or catalogue.
+    expect(shown(world.requests[0]!)).not.toContain('attach_file');
     // The turn has finished thinking; only the note has reached the chat so far.
     expect(world.sends).toEqual([{ text: NOTE, chat: 42 }]);
     expect(JSON.stringify(world.requests[1]!.tool_turns)).toContain('\\"sent\\":true');

@@ -57,7 +57,7 @@ export type HealthAggregateQuery = z.infer<typeof healthAggregateQuerySchema>;
 // The tool's args are flat: a loaded tool definition is replayed inside a tool-search round, and the scribe's depth bound
 // for model context leaves no room for nested objects in the schema.
 export const queryHealthArgsSchema = z.strictObject({
-  view: z.enum(['aggregate', 'daily']).describe('aggregate: one metric bucketed by grain. daily: per day, source and method rows for up to eight signals.'),
+  view: z.enum(['aggregate', 'daily', 'form']).describe('aggregate: one metric bucketed by grain. daily: per day, source and method rows for up to eight signals. form: one day\'s Form curve, measured points so far and, for today, projected points for the rest of it; from and to are that day.'),
   from: healthDay,
   to: healthDay,
   metric: z.enum(HEALTH_QUERY_METRICS).optional().describe('aggregate only.'),
@@ -71,6 +71,11 @@ export const queryHealthArgsSchema = z.strictObject({
 }).superRefine((args, ctx) => {
   const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
   const span = spanDays(args.from, args.to);
+  if (args.view === 'form') {
+    if ([args.metric, args.method, args.grain, args.stats, args.compare_metric, args.compare_method, args.lag_days, args.signals].some(value => value !== undefined)) fail('form takes only from and to');
+    if (args.from !== args.to) fail('form reads one day: from and to are that day');
+    return;
+  }
   if (args.view === 'daily') {
     if (!args.signals) fail('daily needs signals');
     if ([args.metric, args.method, args.grain, args.stats, args.compare_metric, args.compare_method, args.lag_days].some(value => value !== undefined)) fail('daily takes only from, to and signals');

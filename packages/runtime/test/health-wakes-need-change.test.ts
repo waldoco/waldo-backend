@@ -33,9 +33,9 @@ const world = (nights: (day: string) => number, engine: string | undefined) => {
       compute: dailyScoresFor(engine),
     },
     wakes: {
-      enabled: () => true,
       readContext: async () => (rows.has(today()) ? { context: rows.get(today()) } : null),
-      woken: async (day, reasons) => { woken.push([day, reasons]); },
+      // The wakes that name a reason: every day a recompute changes also wakes, with none.
+      woken: async (day, reasons) => { if (reasons.length) woken.push([day, reasons]); },
     },
   });
   // The owner states a need at this moment; the next run computes on it.

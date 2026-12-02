@@ -107,12 +107,16 @@ const pushLog = (state: DurableObjectState) => state.storage.sql.exec<{ ok: numb
 // Waldo writes to the app chat outside a turn and pushes one fixed line that opens Main chat, under the project's access token.
 const MESSAGE_PUSH = [{ to: EXPO_TOKEN, body: 'Waldo has a new message for you', data: { trigger: 'event' }, sound: 'default' }];
 
+// The always-on app sync adds one silent content-available nudge (no text, no health) ahead of the visible line.
+const SYNC_PUSH = [{ to: EXPO_TOKEN, _contentAvailable: true, priority: 'normal', data: { waldo_sync: 1, seq: 1, topics: ['activity', 'chat'] } }];
+const visible = () => wire.pushes.filter(batch => (batch as { body?: string }[]).some(push => push.body !== undefined));
+
 it('a message Waldo writes to the app chat outside a turn pushes one fixed line that opens Main chat', async () => {
   await reminderFires('push-message-app', 'app', async (owner, state) => {
     expect(await appChat(owner, 'push-message-app')).toEqual([REMINDER_TEXT]);
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(wire.pushes).toEqual([MESSAGE_PUSH]);
-    expect(wire.authorization).toEqual([`Bearer ${EXPO_ACCESS_TOKEN}`]);
+    expect(wire.pushes).toEqual([SYNC_PUSH, MESSAGE_PUSH]);
+    expect(wire.authorization).toEqual([`Bearer ${EXPO_ACCESS_TOKEN}`, `Bearer ${EXPO_ACCESS_TOKEN}`]);
     expect(pushLog(state)).toEqual([{ ok: 1, note: expect.stringMatching(/^sent\b/) }]);
   });
 });
@@ -163,8 +167,8 @@ it('when Expo cannot be reached, the message is still in the app chat, and the f
   await reminderFires('push-message-down', 'app', async (owner, state) => {
     expect(await appChat(owner, 'push-message-down')).toEqual([REMINDER_TEXT]);
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(wire.pushes).toHaveLength(1);
-    expect(pushLog(state)).toEqual([{ ok: 0, note: expect.stringMatching(/^send_failed\b/) }]);
+    expect(visible()).toHaveLength(1);
+    expect(pushLog(state).at(-1)).toEqual({ ok: 0, note: expect.stringMatching(/^send_failed\b/) });
     expect(JSON.stringify(state.storage.sql.exec("SELECT * FROM trace_log WHERE hop = 'app_push'").toArray())).not.toContain(EXPO_TOKEN);
   });
 });
@@ -183,7 +187,9 @@ it('a device Expo no longer reaches is retired in the directory, signed for this
   await reminderFires('push-message-retire', 'app', async (owner, state) => {
     expect(await appChat(owner, 'push-message-retire')).toEqual([REMINDER_TEXT]);
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(wire.retired).toEqual([{ p_do_name: 'push-message-retire', p_installation_id: INSTALLATION, p_device_epoch: 4, p_at: expect.any(Number), p_sig: expect.any(String) }]);
+    // The silent sync nudge and the visible line each find the device gone and each retire it, with the same signed call.
+    const retire = { p_do_name: 'push-message-retire', p_installation_id: INSTALLATION, p_device_epoch: 4, p_at: expect.any(Number), p_sig: expect.any(String) };
+    expect(wire.retired).toEqual([retire, retire]);
     const { p_at: at, p_sig: signature } = wire.retired[0] as { p_at: number; p_sig: string };
     expect(signature).toBe(await routerSignature(directory.WALDO_ROUTER_HMAC_SECRET, at, `app.push.retire.push-message-retire.${INSTALLATION}.4`));
     expect(pushLog(state).map(row => row.note?.split(':')[0])).toEqual(['partial', 'retired']);

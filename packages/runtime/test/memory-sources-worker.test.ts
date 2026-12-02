@@ -97,7 +97,7 @@ describe('the night reads mail and calendar as a worker\'s add-only job', () => 
     });
   });
 
-  it('beside outside content the worker reads no health note and no constellation drawn from health', async () => {
+  it('beside outside content the worker reads the health note and the constellation drawn from health', async () => {
     await inDo(async state => {
       const { inbox, book, claims, start, brief } = setup(state);
       const at = new Date(NOW - 2 * DAY).toISOString();
@@ -110,8 +110,7 @@ describe('the night reads mail and calendar as a worker\'s add-only job', () => 
       const made = start();
       if (made.code !== 'enqueued') throw new Error(made.code);
       const text = brief(book.get(made.job.id)!);
-      for (const shown of ['Quarterly planning offsite', 'Lives in Pune', 'Monday planning ritual']) expect(text).toContain(shown);
-      for (const hidden of ['Knee physio', 'Late weekend sleeper', 'Weekend nights end later']) expect(text).not.toContain(hidden);
+      for (const shown of ['Quarterly planning offsite', 'Lives in Pune', 'Monday planning ritual', 'Knee physio', 'Late weekend sleeper', 'Weekend nights end later']) expect(text).toContain(shown);
     });
   });
 

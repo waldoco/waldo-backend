@@ -45,7 +45,7 @@ export type ProposeEventArgs = z.infer<typeof proposeEventArgsSchema>;
 
 // Proposal-only is the current write ceiling (ADR-0040: no auto-rescheduling without confirm).
 // status is literal-pinned, and no event_id exists here — a provider event id only comes into
-// being after the user confirms the propose_schedule card (connector_write, ADR-0021).
+// being after the user confirms the proposal (connector_write, ADR-0021).
 export const eventProposalSchema = z.strictObject({
   status: z.literal('proposed'),
   title: z.string().min(1),

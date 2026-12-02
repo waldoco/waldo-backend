@@ -69,12 +69,11 @@ const baseConfig = (env: Env, stagingVars: () => StagingVars): NightlyRun => {
   if (mode !== 'recorded' && mode !== 'live') throw new Error('WALDO_EVAL_MODE must be recorded or live');
   const profile = profileOf(env, stagingVars);
   const trials = positive(env, 'WALDO_EVAL_TRIALS', '3');
-  // WALDO_EVAL_TOOL_SEARCH=on runs the brain's flag-on menu (core tools up front, the rest found by tool search), as
-  // WALDO_TOOL_SEARCH=on does for an owner; the scorecard names it so the two menus' results are never mixed up.
-  const toolSearch = profile ? profile.toolSearch === true : env.WALDO_EVAL_TOOL_SEARCH === 'on';
+  // WALDO_EVAL_TOOL_SEARCH=on runs the provider tool-search menu (core tools up front, the rest found by tool search), which
+  // no owner runs; the scorecard names it so the two menus' results are never mixed up.
+  const toolSearch = !profile && env.WALDO_EVAL_TOOL_SEARCH === 'on';
   const menu = {
-    ...(profile ? { ...(profile.toolSearch ? { toolSearch: true } : {}), ...(profile.toolLoader ? { toolLoader: profile.toolLoader } : {}), forgetBarrier: profile.forgetBarrier, profile: profile.label,
-      ...(profile.leanScheduled ? { leanScheduled: true as const } : {}), ...(profile.modelSetWakes ? { modelSetWakes: true as const } : {}) }
+    ...(profile ? { ...(profile.toolLoader ? { toolLoader: profile.toolLoader } : {}), forgetBarrier: profile.forgetBarrier, profile: profile.label }
       : toolSearch ? { toolSearch: true } : {}),
   };
   // WALDO_EVAL_COMPACTION=on runs every trial's chat on the canonical store with compaction on, as WALDO_COMPACTION=on does

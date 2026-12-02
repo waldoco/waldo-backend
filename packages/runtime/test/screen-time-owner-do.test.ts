@@ -1,5 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import { OwnerDO } from '../src/channels/owner-do';
 import { presenceAuthority } from './helpers/directory-presence';
 
@@ -40,7 +41,16 @@ const toolOutput = (callId: string) => {
 };
 // Declared to the model: a function in the request's tools, or one inside a tool-search namespace.
 const declared = (tools: unknown): boolean => Array.isArray(tools) && tools.some((tool: { name?: string; tools?: unknown }) => tool?.name === 'get_screen_time' || declared(tool?.tools));
-const offered = () => proof.requests.some(request => declared((JSON.parse(request) as { tools?: unknown }).tools));
+// Or named in the harness loader's catalogue, one group of tool names per line.
+const catalogued = (system: string | undefined): boolean => {
+  const after = (system ?? '').split('Tool catalogue:\n')[1]?.split('\n') ?? [];
+  const end = after.findIndex(line => !line.startsWith('- '));
+  return (end === -1 ? after : after.slice(0, end)).some(line => line.slice(2).split('. ')[0]!.split(/[:,]\s*/).some(name => name.trim() === 'get_screen_time'));
+};
+const offered = () => proof.requests.some(request => {
+  const body = JSON.parse(request) as { tools?: unknown; instructions?: string; system?: string };
+  return declared(body.tools) || catalogued(body.instructions ?? body.system);
+});
 const text = (update_id: number, words: string) => ({ update_id, message: { message_id: update_id, from: { id: 7, is_bot: false }, chat: { id: 7, type: 'private' }, text: words } });
 
 const withOwner = async (flag: string | undefined, body: (deliver: (update: unknown) => Promise<void>, state: DurableObjectState) => Promise<void>) => {
@@ -51,7 +61,7 @@ const withOwner = async (flag: string | undefined, body: (deliver: (update: unkn
     Date.now = () => now;
     const owner = new OwnerDO(state, { ...env, ...directory, WALDO_OWNER_TELEGRAM_ID: '7', WALDO_OWNER_TIMEZONE: 'UTC', TELEGRAM_BOT_TOKEN: '7:synthetic-fixture', OPENAI_API_KEY: 'synthetic-fixture', WALDO_EGRESS_ALLOWLIST: '*', WALDO_TOOL_OFFLOAD: '0', COMMON_OWNER_TASKS: '0', BROWSER: undefined,
       ...(flag === undefined ? {} : { SCREEN_TIME: flag }) } as never);
-    state.storage.kv.put('do_name', name); state.storage.kv.put('telegram_subject', '7'); state.storage.kv.put('origin', 'https://owner.fixture.invalid');
+    state.storage.kv.put('do_name', name); setHealthModelUse(state.storage.kv, true); state.storage.kv.put('telegram_subject', '7'); state.storage.kv.put('origin', 'https://owner.fixture.invalid');
     const deliver = async (update: unknown) => {
       expect((await owner.fetch(new Request('https://owner.invalid/turn', { method: 'POST', body: JSON.stringify(update) }))).status).toBe(200);
       for (let i = 0; i < 3; i++) { now += 61_000; state.storage.kv.put('owner_alarm_last_v1', 0); await owner.alarm(); }

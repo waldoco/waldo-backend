@@ -14,6 +14,7 @@ import {
 import { AnthropicMessagesAdapter } from './anthropic';
 import { validModelCredential } from './credential-shape';
 import { OpenAIResponsesAdapter, type OpenAIResponseMetadata } from './openai';
+import { withCallCeiling } from './call-ceiling';
 import { routedGateway, type CircuitBreaker, type LLMAttempt, type LLMGatewayAdapter } from './provider';
 import type { ContextBudget } from '../conversation/context-budget';
 
@@ -26,8 +27,9 @@ import type { ContextBudget } from '../conversation/context-budget';
 // `health` is the owner's provider breaker, kept by the owner's Durable Object so misses count across turns and channels;
 // without it each responder starts with every provider closed.
 // `text` is the message as the model read it, with any words someone else wrote in their labelled blocks; `taint` is
-// 'external' when the turn carried such words, so a retry of it runs under the same taint.
-export type FloorTurn = Readonly<{ traceId: string; conversationRef: string; surface: string; text: string; taint: 'external' | null; messageRef?: string; receivedAt: number }>;
+// 'external' when the turn carried such words, so a retry of it runs under the same taint; `flagged` when the model had
+// flagged stranger content in it as malicious, so the retry starts under the same flag.
+export type FloorTurn = Readonly<{ traceId: string; conversationRef: string; surface: string; text: string; taint: 'external' | null; flagged?: true; messageRef?: string; receivedAt: number }>;
 export type FloorPromise = Readonly<{ promise(turn: FloorTurn): string }>;
 // toolSearch: the brain's reply loads core tools up front and the rest through the provider's tool search, with strict
 // schemas where the provider allows them. Off by default until a staging smoke shows both providers take the request.
@@ -39,11 +41,10 @@ export type FloorPromise = Readonly<{ promise(turn: FloorTurn): string }>;
 export type OwnerModelAccess = Readonly<{ openaiApiKey: string; anthropicApiKey?: string; primary?: ModelProvider; floorReply?: boolean | FloorPromise; health?: CircuitBreaker; toolSearch?: boolean; toolLoader?: 'harness';
   // The owner's own medicine labels as they stored them, which a reply may repeat as said (delivery-gate/dosing-fence.ts).
   ownerSources?: () => Promise<readonly string[]>;
-  // WALDO_CONTEXT_CAPS: an owner turn clears its tool results down to the latest few once they pass a size.
-  contextCaps?: Pick<ContextBudget, 'clearAtChars' | 'keepLatest'>;
-  // WALDO_CALL_CEILINGS: each call is measured against its class's ceiling, and an owner turn clears earlier tool results
-  // once they would carry the call past the hard ceiling.
-  callCeilings?: Pick<ContextBudget, 'chatCeilingTokens' | 'jobCeilingTokens' | 'hardCeilingTokens'>;
+  // The deploy's context budget; absent, the default one (CONTEXT_BUDGET). Each call is measured against its ceiling, and an
+  // owner turn clears its tool results down to the latest few past a size, and every one but the newest round's once they
+  // would carry the call past the ceiling.
+  contextBudget?: Pick<ContextBudget, 'ceilingTokens' | 'clearAtChars' | 'keepLatest'>;
   // WALDO_THINKING_REPLAY: Claude's thinking is replayed through a turn's tool loop, which keeps one tool list to its close.
   thinkingReplay?: boolean;
   // WALDO_STRONG_ROLES: the runs that decide something or write memory run on the chat model, planning runs at
@@ -110,36 +111,16 @@ export const ownerRoutePolicy = (primary: ModelName, chatModel: ModelName, acces
   });
 };
 
-// The light model's first step of the owner's reply (WALDO_LIGHT_CHAT): one attempt, with the reply's cache, output capped at
-// maxTokens (thinking included), and no fallback of its own. A light step that fails hands the turn to the chat route, whose fallback is the other
-// provider's chat model, so an outage never answers the owner on a second light model.
-export const lightRoutePolicy = (light: ModelName, maxTokens: number): RoutingPolicy => routingPolicySchema.parse({
-  routes: [{ trigger: 'user_message', primary: { ...ownerStep(light, true), max_tokens: maxTokens }, fallback: [], floor: 'template' }],
-  escalation: [],
-  template_fallback: true,
-});
-
-// The strong role's route on a light-chat turn: its model, then its fallback (by default the other provider's chat model)
-// when that provider's key is deployed, then the floor. With neither set it is the chat route ownerRoutePolicy builds.
-export const strongRoutePolicy = (strong: ModelName, fallback: ModelName | undefined, access: OwnerModelAccess): RoutingPolicy => {
-  const second = fallback ?? OWNER_MODELS[otherProvider(PROVIDER_OF[strong] === ANTHROPIC_PROVIDER ? ANTHROPIC_PROVIDER : OPENAI_PROVIDER)].chat;
-  const provider = PROVIDER_OF[second] === ANTHROPIC_PROVIDER ? ANTHROPIC_PROVIDER : OPENAI_PROVIDER;
-  return routingPolicySchema.parse({
-    routes: [{ trigger: 'user_message', primary: ownerStep(strong, true), fallback: second !== strong && validModelCredential(keyOf(access, provider)) ? [ownerStep(second, true)] : [], floor: 'template' }],
-    escalation: [],
-    template_fallback: true,
-  });
-};
-
-// One gateway for the owner path: each attempt goes to its step's provider. A provider whose key is not deployed fails
-// its step as auth_failed without a network call, so the route reaches the floor as fast as it did with one provider.
+// One gateway for the owner path: each attempt is held to its model's window, then goes to its step's provider. A provider
+// whose key is not deployed fails its step as auth_failed without a network call, so the route reaches the floor as fast
+// as it did with one provider.
 export const ownerModelGateway = (access: OwnerModelAccess, options: Readonly<{
   timeoutMs?: number;
   onOpenAIMetadata?: (metadata: OpenAIResponseMetadata) => void;
 }> = {}): LLMGatewayAdapter => {
   const timeout = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
-  return routedGateway({
+  return withCallCeiling(routedGateway({
     [OPENAI_PROVIDER]: new OpenAIResponsesAdapter({ apiKey: access.openaiApiKey, ...timeout, ...(options.onOpenAIMetadata ? { onResponseMetadata: options.onOpenAIMetadata } : {}) }),
     [ANTHROPIC_PROVIDER]: new AnthropicMessagesAdapter({ ...(access.anthropicApiKey === undefined ? {} : { apiKey: access.anthropicApiKey }), ...timeout, ...(access.thinkingReplay ? { replayThinking: true } : {}) }),
-  });
+  }));
 };

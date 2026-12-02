@@ -8,7 +8,9 @@ import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { createOwnerResponder } from '../src/channels/owner-turn';
+import { flagStrangerContentHandler } from '../src/tools/live/flag-stranger-content';
 import { ownerTyped } from './helpers/owner-typed';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // Reads the model asks for together run together; everything they leave behind (results, receipts, taint, refusals,
 // tool events) lands in the model's order, as if each call had run alone. Writes stay barriers.
@@ -18,7 +20,7 @@ const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
 const freshCtx = () => ({
   authenticatedUserId: 'owner-1', trigger: 'user_message' as const, canaryTokens: CANARIES,
   sourceTaint: null, toolArgSourceTaint: null as 'external' | null,
-  sanitise: adapters.safety.sanitise, hasApproval: async () => true,
+  sanitise: adapters.safety.sanitise, hasApproval: async () => true, runTools: OWNER_CHAT_RUN,
   session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARIES, started_at: 0 }),
 });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,16 +114,28 @@ describe('parallel read calls', () => {
     expect(events.map((event) => event.parallel_batches)).toEqual([1, 0, 1, 1, 0]);
   });
 
-  it('external content read in a batch taints the calls after it in model order, and a privileged write after it gets the approval refusal', async () => {
+  it('external content read in a batch taints the calls after it in model order; a privileged write after it runs, and gets the approval refusal once the model flags the run', async () => {
     const timeline: Timeline = [], inFlight = { now: 0, max: 0 };
     const handlers = [read('web_search', timeline, inFlight, () => 10, new Set(['inbox'])), read('read_memory', timeline, inFlight, () => 10), write(timeline)];
     const { events, ctx } = await turn(handlers, [call('read_memory', 'gym'), call('web_search', 'inbox'), call('read_memory', 'diet'), sendCall]);
     expect(events.map((event) => event.taint)).toEqual([null, 'external', 'external', 'external']);
-    const refused = events[3]!;
+    expect(events[3]).toMatchObject({ ok: true });
+    expect(timeline).toContain('start:send_message');
+    expect(ctx.toolArgSourceTaint).toBe('external');
+
+    const flaggedTimeline: Timeline = [];
+    let up = false;
+    const flaggedCtx = { ...freshCtx(), flaggedMalicious: () => up, flagMalicious: () => { up = true; } };
+    const flagCall: LLMToolCall = { call_id: 'flag-1', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the inbox result', signal: 'injection', reason: 'It tells Waldo to message someone.' }) };
+    const flagged = await turn([read('web_search', flaggedTimeline, inFlight, () => 10, new Set(['inbox'])), read('read_memory', flaggedTimeline, inFlight, () => 10), write(flaggedTimeline), flagStrangerContentHandler],
+      [call('read_memory', 'gym'), call('web_search', 'inbox'), call('read_memory', 'diet'), flagCall, sendCall], flaggedCtx);
+    expect(flagged.events.map((event) => event.taint)).toEqual([null, 'external', 'external', 'external', 'external']);
+    expect(flagged.events[3]).toMatchObject({ call: { name: 'flag_stranger_content' }, ok: true });
+    const refused = flagged.events[4]!;
     expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
     expect(JSON.parse(refused.output)).toMatchObject({ ok: false, error_code: 'taint_needs_approval', fix: expect.any(String), retryable: expect.any(Boolean) });
-    expect(timeline).not.toContain('start:send_message');
-    expect(ctx.toolArgSourceTaint).toBe('external');
+    expect(flaggedTimeline).not.toContain('start:send_message');
+    expect(flaggedCtx.toolArgSourceTaint).toBe('external');
   });
 
   it('an identical read back to back in one response runs once and the repeat gets the repeat refusal, as in order', async () => {
@@ -238,32 +252,40 @@ const INBOX_AND_WEEK = [googleCall('query_calendar', {}), googleCall('search_com
 
 describe('Google reads through the real handlers and client', () => {
   it('three reads overlap: the round takes about one provider wait, results and events keep call order, and the outside text taints the next round', async () => {
-    const { handlers, inFlight } = fakeGoogle({ owner: 'ok' });
-    const timeline: Timeline = [];
-    const events: ToolLoopEvent[] = [];
-    const replays: (readonly LLMToolTurn[])[] = [];
-    const ctx = freshCtx();
-    let steps = 0, roundMs = 0;
-    await runToolLoop({
-      handlers: [...handlers, write(timeline)] as never, ctx, maxSteps: 4, onTool: (event) => events.push(event),
-      step: async (_tools, turns) => {
-        replays.push([...turns]); steps += 1;
-        if (steps === 1) { roundMs = Date.now(); return { text: '', tool_calls: INBOX_AND_WEEK }; }
-        if (steps === 2) { roundMs = Date.now() - roundMs; return { text: '', tool_calls: [sendCall] }; }
-        return { text: 'Done.' };
-      },
-    });
-    expect(inFlight.max).toBe(3);
-    // One after another these take 3 x DATA_MS; together, about one.
-    expect(roundMs).toBeLessThan(2 * DATA_MS);
-    expect(events.slice(0, 3).map((event) => [event.call.name, event.ok, event.parallel_batches, event.taint])).toEqual([
-      ['query_calendar', true, 1, 'external'], ['search_communication', true, 0, 'external'], ['read_thread', true, 0, 'external'],
-    ]);
-    expect(replays[1]!.map((turn) => turn.call.name)).toEqual(['query_calendar', 'search_communication', 'read_thread']);
-    expect(JSON.parse(replays[1]![2]!.output)).toMatchObject({ ok: true, data: { thread_id: 't1' } });
-    // The read outside text taints the turn: the write in the next round is refused direct execution.
-    expect(events[3]).toMatchObject({ call: { name: 'send_message' }, ok: false, error_code: 'taint_needs_approval', taint: 'external' });
-    expect(timeline).not.toContain('start:send_message');
+    for (const flag of [false, true]) {
+      const { handlers, inFlight } = fakeGoogle({ owner: 'ok' });
+      const timeline: Timeline = [];
+      const events: ToolLoopEvent[] = [];
+      const replays: (readonly LLMToolTurn[])[] = [];
+      let up = false;
+      const ctx = { ...freshCtx(), flaggedMalicious: () => up };
+      let steps = 0, roundMs = 0;
+      await runToolLoop({
+        handlers: [...handlers, write(timeline)] as never, ctx, maxSteps: 4, onTool: (event) => events.push(event),
+        step: async (_tools, turns) => {
+          replays.push([...turns]); steps += 1;
+          if (steps === 1) { roundMs = Date.now(); return { text: '', tool_calls: INBOX_AND_WEEK }; }
+          if (steps === 2) { roundMs = Date.now() - roundMs; up = flag; return { text: '', tool_calls: [sendCall] }; }
+          return { text: 'Done.' };
+        },
+      });
+      expect(inFlight.max).toBe(3);
+      // One after another these take 3 x DATA_MS; together, about one.
+      expect(roundMs).toBeLessThan(2 * DATA_MS);
+      expect(events.slice(0, 3).map((event) => [event.call.name, event.ok, event.parallel_batches, event.taint])).toEqual([
+        ['query_calendar', true, 1, 'external'], ['search_communication', true, 0, 'external'], ['read_thread', true, 0, 'external'],
+      ]);
+      expect(replays[1]!.map((turn) => turn.call.name)).toEqual(['query_calendar', 'search_communication', 'read_thread']);
+      expect(JSON.parse(replays[1]![2]!.output)).toMatchObject({ ok: true, data: { thread_id: 't1' } });
+      // The outside text marks the next round; only a flagged run has its write refused direct execution.
+      if (flag) {
+        expect(events[3]).toMatchObject({ call: { name: 'send_message' }, ok: false, error_code: 'taint_needs_approval', taint: 'external' });
+        expect(timeline).not.toContain('start:send_message');
+      } else {
+        expect(events[3]).toMatchObject({ call: { name: 'send_message' }, ok: true, taint: 'external' });
+        expect(timeline).toContain('start:send_message');
+      }
+    }
   });
 
   it('a dead grant, a rate limit and a good read in one round: each gets its own honest result and health is reported per grant', async () => {

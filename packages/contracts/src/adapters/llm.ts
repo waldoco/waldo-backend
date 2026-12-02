@@ -3,11 +3,6 @@ import { z } from 'zod';
 import type { AdapterResult } from '../core/error';
 import { modelNameSchema, PROVIDER_OF, reasoningEffortSchema } from '../model/roster';
 
-export const llmMessageSchema = z.strictObject({
-  role: z.enum(['user', 'assistant']),
-  content: z.string().min(1),
-});
-export type LLMMessage = z.infer<typeof llmMessageSchema>;
 
 export const llmAttachmentSchema = z.strictObject({
   kind: z.enum(['image', 'file']),
@@ -87,6 +82,20 @@ export const llmToolTurnSchema = z.strictObject({
 });
 export type LLMToolTurn = z.infer<typeof llmToolTurnSchema>;
 
+// The tool calls an earlier assistant reply made before it was written, with their results as a later turn may read them, so
+// the model keeps what its tools read and the ids it may act on again. Only call records: a round's provider items (its
+// reasoning, its signed thinking) never cross turns.
+export const llmHistoryRoundSchema = llmToolTurnSchema.omit({ prior_items: true });
+export type LLMHistoryRound = z.infer<typeof llmHistoryRoundSchema>;
+
+export const llmMessageSchema = z.strictObject({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().min(1),
+  // On an assistant message: the rounds that reply ran, rendered before its words.
+  prior_rounds: z.array(llmHistoryRoundSchema).optional(),
+});
+export type LLMMessage = z.infer<typeof llmMessageSchema>;
+
 // No credential field exists here by design: provider keys live in the gateway BYOK store,
 // never in the contract or Worker env (ADR-0069 §5.2).
 // Cap on declared tools per request. Must stay >= the largest TOOL_PERMISSIONS ACL
@@ -100,6 +109,9 @@ export const LLM_TOOL_TURNS_MAX = 64;
 export const llmRequestSchema = z.strictObject({
   model: modelNameSchema,
   system: z.string().min(1).optional(),
+  // Where the per-owner text starts in `system`, so a provider that caches by marked prefix (Anthropic) places its marker on
+  // the head every owner shares without searching the text. An offset outside the text leaves the system prompt one block.
+  system_owner_from: z.int().min(1).optional(),
   messages: z.array(llmMessageSchema).min(1),
   // Wire ceiling only (ego-audit S5): 128,000 matches the largest published output limit of
   // a roster provider. It is not a request default - surfaces pin their own (telegram chat

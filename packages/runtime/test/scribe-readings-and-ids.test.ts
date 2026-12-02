@@ -2,7 +2,7 @@
 // from outside the US) and what it hides that it should not (a build number read as a card). Every reading is synthetic.
 import type { SanitiseDestination } from '@waldo/contracts';
 import { describe, expect, it } from 'vitest';
-import { HEALTH_SPAN_MARKER, numericHealthIn, sanitise } from '../src/scribe/sanitiser';
+import { CREDENTIAL_MARKER, numericHealthIn, sanitise } from '../src/scribe/sanitiser';
 
 const CANARIES = ['a1b2c3d4e5f60718', '0f1e2d3c4b5a6978', '9a8b7c6d5e4f3021'];
 const run = (text: string, destination: SanitiseDestination, taint: 'external' | null = 'external') =>
@@ -29,13 +29,13 @@ const READINGS = [
 ];
 
 describe('readings the free-text floor used to miss', () => {
-  it.each(READINGS)('%s is refused where it would leave, and withheld where it reaches the model', reading => {
-    for (const destination of ['send_message', 'memory_block'] as const) {
-      expect(run(`last night: ${reading}.`, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
+  // Owner ruling, 1 December 2026: the model reads outside content whole.
+  it.each(READINGS)('%s is refused where it would leave, and reaches the model whole', reading => {
+    const text = `last night: ${reading}.`;
+    for (const destination of ['outbox', 'memory_block'] as const) {
+      expect(run(text, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
     }
-    const withheld = bodyOf(run(`last night: ${reading}.`, 'internal_context'));
-    expect(withheld).toContain(HEALTH_SPAN_MARKER);
-    expect(withheld.replace(/\[health value withheld\]/g, '')).not.toMatch(/\d/);
+    expect(bodyOf(run(text, 'internal_context'))).toBe(text);
   });
 
   it.each(READINGS)('%s is still a reading for the floor that guards memory writes', reading => {
@@ -130,8 +130,21 @@ describe('phone numbers outside the US', () => {
 describe('a token glued to a letter or an underscore', () => {
   const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijk';
   it.each([['a'], ['_'], ['Zq9'], ['x-'], ['tok='], [' '], ['']])('is refused after %j', glue => {
-    for (const destination of ['send_message', 'internal_context', 'memory_block'] as const) {
+    for (const destination of ['send_message', 'memory_block'] as const) {
       expect(run(`token ${glue}${JWT} end`, destination), destination).toMatchObject({ ok: false, reason: 'secret_leak' });
+    }
+  });
+
+  // Owner ruling, 1 December 2026: what the model reads and what the owner is told lose the token, not the whole text.
+  it.each([['a'], ['_'], ['Zq9'], ['x-'], ['tok='], [' '], ['']])('is removed in place after %j where the model and the owner read', glue => {
+    for (const destination of ['internal_context', 'owner_reply'] as const) {
+      const result = run(`token ${glue}${JWT} end`, destination);
+      expect(result, destination).toMatchObject({ ok: true, redactions: [{ kind: 'credential', count: 1 }] });
+      const body = bodyOf(result);
+      expect(body).toContain(CREDENTIAL_MARKER);
+      expect(body).not.toContain('eyJ');
+      expect(body.startsWith('token ')).toBe(true);
+      expect(body.endsWith(' end')).toBe(true);
     }
   });
 

@@ -7,11 +7,12 @@ import { dispatchTool } from '../src/tools/dispatcher';
 import { sanitise } from '../src/scribe/sanitiser';
 import { claimStore, memoryPrompt } from '../src/memory/claims';
 import { importHandlers, quotedIn, readExport } from '../src/memory/imports';
-import { outsideSafe } from '../src/memory/outside-view';
+import { healthNote } from '../src/memory/outside-view';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 import { claimHeldAs, appClaimActions } from '../src/channels/dashboard-memory-actions';
 import { TOOL_RECORDS } from '../src/tools/records';
 import { OPEN_PUBLIC } from '../src/hooks/egress-policy';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 // Synthetic exports in each assistant's shape. The assistant's replies carry words the owner never said, an instruction and a
 // reading, so a test fails if any of them reaches the model or memory through the import.
@@ -61,10 +62,12 @@ const setup = async (storage: DurableObjectStorage) => {
   ];
   const runScope = { runId: `run-${sequence}`, attempt: 'a1', deadline: Date.now() + 60_000, signal: new AbortController().signal, admit: () => {}, commit: <T>(work: () => T) => storage.transactionSync(work) };
   const context = (ownerSaid: string): MemoryToolContext => ({
-    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope,
+    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope, runTools: OWNER_CHAT_RUN,
     session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
     memoryTurn: { ownerId: OWNER, conversationRef: 'app:main', current: { message_ref: 'm1', text: ownerSaid }, recent: [] },
-  });
+    // The owner's own chat turn, as the responder marks it: their message, in their own words.
+    ownerMessage: { messageRef: 'm1', receivedAt: 1, ownWordsOnly: true, words: ownerSaid }, runOrigin: 'owner',
+  } as MemoryToolContext);
   let call = 0;
   // The turn has read the export by the time it imports, so every call after the first runs with outside text in the turn.
   const run = (name: ToolName, args: unknown, ownerSaid = 'Here is my ChatGPT export, bring in what matters.', taint: 'external' | null = 'external') =>
@@ -194,17 +197,20 @@ describe('importing memories from the export', () => {
 
   it('runs in a turn that read outside text without a card, because it never writes the owner\'s word', () => {
     expect(TOOL_RECORDS.import_memories.tainted).toMatchObject({ exempt: 'honest_origin' });
-    expect(TOOL_RECORDS.import_memories.ownerTurnOnly).toBe(true);
     expect(TOOL_RECORDS.read_import).toMatchObject({ claim: null, scope: 'deny' });
   });
 
-  it('refuses outside an owner turn', () => withStorage(async storage => {
+  it('imports in a run Waldo started with no owner message, and refuses a turn held for another owner', () => withStorage(async storage => {
     const t = await setup(storage);
     const file = await t.upload('uploads/x/conversations.json', bytes(chatgptExport));
     const [, importer] = importHandlers({ open: async () => t.workspace, store: t.claims, sql: storage.sql });
-    const result = await importer!.handle({ source: 'chatgpt', file_id: file.file_id, revision: 1, claims: [run] }, { authenticatedUserId: OWNER } as MemoryToolContext);
-    expect(result).toMatchObject({ ok: false, code: 'forbidden' });
+    const args = { source: 'chatgpt' as const, file_id: file.file_id, revision: 1, claims: [run] };
+    const other = await importer!.handle(args, { authenticatedUserId: OWNER, memoryTurn: { ownerId: 'someone-else', conversationRef: 'app:main', current: { message_ref: 'm1', text: 'x' }, recent: [] } } as unknown as MemoryToolContext);
+    expect(other).toMatchObject({ ok: false, code: 'forbidden' });
     expect(t.claims.claims()).toHaveLength(0);
+    const waldo = await importer!.handle(args, { authenticatedUserId: OWNER } as MemoryToolContext);
+    expect(dataOf<Imported>(waldo as Awaited<ReturnType<typeof dispatchTool>>).results).toMatchObject([{ status: 'stored' }]);
+    expect(t.claims.claims()).toHaveLength(1);
   }));
 });
 
@@ -305,7 +311,7 @@ describe('what a re-import, a pasted log, a pasted secret and loose quoting cann
     expect(results.map(r => r.status)).toEqual(['stored', 'refused']);
     const kept = t.claims.claims()[0]!;
     expect(kept.kind).toBe('health');
-    expect(outsideSafe(kept)).toBe(false);
+    expect(healthNote(kept)).toBe(true);
   }));
 
   it('takes a quote only as the owner wrote it, on word edges, and stores it that way', () => {

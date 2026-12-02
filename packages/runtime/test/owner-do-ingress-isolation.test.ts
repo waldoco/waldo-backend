@@ -3,6 +3,7 @@
 import { env } from 'cloudflare:workers';
 import { WALDO_CHAT_MODEL } from '@waldo/contracts';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
+import { skipBaselines } from './helpers/baseline-clock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INTERRUPTED_NOTICES } from '../src/prompt/fixed-lines';
 import type { OwnerDirectory, OwnerRoute } from '../src/identity/owner-directory';
@@ -88,7 +89,8 @@ vi.mock('openai', () => ({
       const input = JSON.stringify(body);
       const wantsMail = input.includes('Read the fixture inbox');
       const wantsProposal = input.includes('Propose a fixture calendar event') && !input.includes('REPLY_FIXTURE_TARGET');
-      const hasToolOutput = input.includes('function_call_output');
+      // Rounds of earlier turns are carried into the request, so only this turn's own last item says a tool just answered.
+      const hasToolOutput = (body as { input?: { type?: string }[] }).input?.at(-1)?.type === 'function_call_output';
       const output = name === 'task_source_scope' || name === 'claim_ops' || hasToolOutput ? []
         : wantsProposal ? [{ type: 'function_call', call_id: 'fixture-calendar-proposal', name: 'propose_calendar_change', arguments: JSON.stringify({ action: 'create', title: 'Fixture meeting', start: '2026-10-01T10:00:00+05:30', end: '2026-10-01T10:30:00+05:30', reason: 'test-only owner request' }) }]
         : wantsMail ? [{ type: 'function_call', call_id: 'fixture-mail-read', name: 'get_communication', arguments: '{}' }]
@@ -193,9 +195,10 @@ it.each(['2026-10-04T12:00:00.000Z', '2026-10-04T18:29:00.000Z', '2026-10-04T18:
   // Evict the registered DO itself: recovery must not depend on its in-memory attempt set.
   await runInDurableObject(stub, async (instance, state) => {
     await state.storage.put({ telegram_subject: String(subject), do_name: route(subject).doName });
-    // Before setup, which would otherwise arm the nightly job, heartbeat, brief sweep and day cards and plan the pinned day.
+    // Before setup, which would otherwise arm the heartbeat, brief sweep and day cards and plan the pinned day. The nightly
+    // memory pass is armed whatever the owner's settings; its row is dropped with the pinned world below.
     const preferences = schedulePreferences(state.storage.sql, loopBook(state.storage.sql, { newId: () => crypto.randomUUID(), now: Date.now }));
-    for (const kind of ['nightly', 'heartbeat', 'event_briefs', 'daily_brief'] as const) preferences.set(kind, false);
+    for (const kind of ['heartbeat', 'event_briefs', 'daily_brief'] as const) preferences.set(kind, false);
     const runtime = instance as unknown as { setup(channel: string): { ready: Promise<void> }; serial(work: () => Promise<void>): Promise<void> };
     await runtime.setup('telegram').ready;
     await runtime.serial(async () => undefined);
@@ -236,14 +239,19 @@ it.each(['2026-10-04T12:00:00.000Z', '2026-10-04T18:29:00.000Z', '2026-10-04T18:
     expect(outbox.filter(item => item.method === 'sendMessage' && String(item.body.text).includes(INTERRUPTED_NOTICES.uncertain))).toHaveLength(1);
     expect(state.storage.kv.get<number>('interruption-fixture-effect-count')).toBe(1);
     expect(state.storage.sql.exec("SELECT trace, ok, note FROM trace_log WHERE hop = 'turn_aborted'").toArray()).toHaveLength(1);
-    // With scheduled behaviors off nothing else calls the model, so any call after the crash cut is a replay.
-    expect(modelInputs.slice(callsBefore).map(describeCall), worldNote(state)).toEqual([]);
+    // The only model calls after the crash cut are Waldo-started loop runs (the baseline close, at 23:59 local in one case); a call
+    // that is not one would be the owner's interrupted turn run again.
+    expect(modelInputs.slice(callsBefore).filter(body => !JSON.stringify((body as { input?: unknown }).input ?? '').includes('This run:')).map(describeCall), worldNote(state)).toEqual([]);
     expect(await new TelegramOwnerInbox(state.storage, persistInboxWake).claim(`hermetic-test-bot-token:telegram:${updateId}`, 'retry', 'retry-run', Date.now() + 150_000)).toBeNull();
     await state.storage.deleteAlarm();
   });
   } finally { vi.useRealTimers(); }
   // Back on the real clock, nothing armed at the pinned instant may be due, or a stray alarm runs it during a later test.
+  // The one loop plans its baseline runs for the pinned day and the nightly memory pass is armed for the pinned night, both long
+  // passed on the real clock; they are dropped with the world.
+  const { NIGHTLY_ID } = await import('../src/channels/episodes');
   await runInDurableObject(stub, async (_instance, state) => {
+    state.storage.sql.exec("DELETE FROM schedule WHERE (kind = 'loop_run' OR id = ?) AND due_at <= ?", NIGHTLY_ID, Date.now());
     expect(state.storage.sql.exec('SELECT id, due_at FROM schedule WHERE due_at <= ?', Date.now()).toArray()).toEqual([]);
   });
 });
@@ -372,11 +380,13 @@ it('actual eviction with a committed final reconciles delivery without a competi
   outbox.length = 0;
   try {
   await runInDurableObject(stub, async (instance, state) => {
-    // The pinned-clock cases above can leave this owner's nightly job overdue on the real clock and no day plan for the real date,
-    // so setup and alarm() start scheduled model work beside delivery. With the owner's scheduled behaviors off, any model call
-    // after eviction is a replay.
+    // The pinned-clock cases above can leave no day plan for the real date, so setup and alarm() would start scheduled model work
+    // beside delivery. With the owner's scheduled behaviors off, any model call after eviction is a replay. The nightly memory
+    // pass runs whatever the settings; those cases drop its row with their pinned world, so none is overdue here.
     const owned = preferences(state.storage.sql);
-    for (const kind of ['nightly', 'heartbeat', 'event_briefs', 'daily_brief'] as const) owned.set(kind, false);
+    for (const kind of ['heartbeat', 'event_briefs', 'daily_brief'] as const) owned.set(kind, false);
+    // So is a Brief, Check-in or Close slot that passed within the hour on the real clock: it would run beside delivery.
+    await skipBaselines(state, state.storage.kv.get<string>('timezone') ?? 'UTC');
     const { TelegramOwnerInbox } = await import('../src/channels/telegram-owner-inbox');
     const { persistInboxWake, armAlarm } = await import('../src/scheduler/alarm-slot');
     const inbox = new TelegramOwnerInbox(state.storage, persistInboxWake);
@@ -451,7 +461,9 @@ describe('real owner-DO ingress in a sealed test world', () => {
       // workerd fires alarms on the real clock. A wake already due on it fires at once, and a pass that
       // re-arms the same overdue wake fires again with no pacing, during this test and after it.
       // Read it before the world clock is released, so no real-clock pass can retire it first.
+      // A fact a run wrote arms a loop run at once, and this world's schedule never serves one, so it is dropped with the world.
       for (const subject of [81101, 81102]) await vi.waitFor(() => runInDurableObject(doStub(subject), async (_instance, state) => {
+        state.storage.sql.exec("DELETE FROM schedule WHERE kind = 'loop_run' AND due_at <= ?", Date.now());
         const wakes = [...state.storage.kv.list<number | null>()].filter(([key]) => key.endsWith('_due_v1'));
         const schedule = state.storage.sql.exec<{ bound: number | null }>("SELECT MIN(CASE WHEN status = 'armed' THEN due_at ELSE quarantined_until END) AS bound FROM schedule").one().bound;
         const overdue = [...wakes, ['schedule', schedule] as const].filter(([, at]) => typeof at === 'number' && at <= Date.now());
@@ -971,7 +983,7 @@ it('an owner command typed as a reply to a forward still runs: the text is the o
     const sam = { id: 4242, is_bot: false, first_name: 'Sam' };
     const forwardedNote = { message_id: updateId - 1, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: 'Synthetic forwarded note.', forward_origin: { type: 'user', date: 1_700_000_000, sender_user: sam }, forward_from: sam, forward_date: 1_700_000_000 };
     const before = outbox.length;
-    const response = await instance.fetch(new Request('https://telegram-owner/enqueue', { method: 'POST', headers: { 'x-waldo-inbox-secret': 'hermetic-test-webhook-secret', 'x-waldo-telegram-subject': String(subject), 'x-waldo-do-name': route(subject).doName }, body: JSON.stringify({ update_id: updateId, message: { message_id: updateId, date: 1_700_000_100, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: '/fire nightly', reply_to_message: forwardedNote } }) }));
+    const response = await instance.fetch(new Request('https://telegram-owner/enqueue', { method: 'POST', headers: { 'x-waldo-inbox-secret': 'hermetic-test-webhook-secret', 'x-waldo-telegram-subject': String(subject), 'x-waldo-do-name': route(subject).doName }, body: JSON.stringify({ update_id: updateId, message: { message_id: updateId, date: 1_700_000_100, from: { id: subject, is_bot: false }, chat: { id: subject, type: 'private' }, text: '/usage', reply_to_message: forwardedNote } }) }));
     expect(response.status).toBe(200);
     await internal.drainInbox();
     await vi.waitFor(async () => {
@@ -1036,7 +1048,10 @@ it('a quote inside the owner\'s mid-turn message reaches the model labelled, and
     }, { timeout: 20_000, interval: 50 });
     expect.soft(steers).toBe(1);
     expect.soft(JSON.stringify(modelInputs)).toContain(JSON.stringify(JSON.stringify(`[Quoted by the owner; not their words:]\n${JSON.stringify(quoted)}\n[End of quote.]`).slice(1, -1)).slice(1, -1));
-    expect.soft(claimStore(state.storage.sql).allClaims().map(claim => claim.text)).not.toContain('Is allergic to peanuts');
+    // A note learned from quoted words may be kept, labelled as outside content (owner ruling, 30 November 2026); it never
+    // stands as the owner's own word.
+    const peanuts = claimStore(state.storage.sql).allClaims().filter(claim => /peanuts/.test(claim.text));
+    expect.soft(peanuts.filter(claim => claim.origin === 'owner' || claim.source === 'stated' || claim.source === 'confirmed')).toEqual([]);
     await state.storage.deleteAlarm();
   });
 }, 30_000);
@@ -1228,8 +1243,7 @@ it('real webhook/inbox/turn path emits each verified owner email in Worker logs 
     });
     for (const [id, identity] of [[994901, a], [994902, b], [994903, { ...a, owner_email: 'trace-new@test.invalid' }]] as const) {
       const hops = rows.filter(row => row.trace === `tg-${id}`);
-      expect(hops.some(row => row.hop === 'turn')).toBe(true);
-      expect(hops.length).toBeGreaterThan(1);
+      expect(hops.some(row => row.hop === 'run_end')).toBe(true);
       for (const hop of hops) expect(hop).toMatchObject({ ...identity, owner_identity: 'verified' });
       expect(JSON.stringify(hops)).not.toMatch(/hermetic-test-(bot-token|webhook-secret|model-key)|hermetic-google-secret/);
     }

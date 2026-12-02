@@ -33,6 +33,7 @@ import { replyChartSeriesPartV1Schema } from '../../../contracts/src/app/parts';
 import type { ChartSeriesPart } from '../tools/live/show-chart';
 import { appDeviceMutationResultV1Schema, appDeviceRegisterV1Schema, appDeviceRevokeV1Schema, appDevicesResultV1Schema } from '../../../contracts/src/app/devices';
 import { APP_ONBOARDING_PATHS } from './app-onboarding';
+import { APP_FILES_PATH } from './app-files';
 import { APP_PROVIDERS_PATH, handleAppHealthProviders } from '../health/providers/app-providers';
 import { fenceSession } from './session-fence';
 import { CONSOLE_AUTH_WINDOW_SECONDS, CONSOLE_OTP_SEND_LIMIT, CONSOLE_OTP_VERIFY_LIMIT } from './console-signin';
@@ -42,6 +43,10 @@ import { openSignupFor, openSignupOn, type OpenSignupEnv } from '../identity/ope
 import { markOpenOwner } from '../identity/open-owner-hold';
 import { APP_DEVICE_CALENDAR_PATH } from './device-calendar';
 import { DEVICE_CALENDAR_MAX_REQUEST_BYTES_V1 } from '../../../contracts/src/app/device-context';
+import { APP_WEATHER_PATH_V1 } from '../../../contracts/src/app/weather';
+import { cacheApiWeatherCache, weatherKit, weatherKitCredentials, type WeatherKitEnv } from '../connectors/weatherkit';
+import { weatherPlaceBook } from '../tools/live/weather';
+import { handleAppWeather } from './app-weather';
 // HEALTH_FORM_V11: with HEALTH_PROVISIONAL_SCORES, the row's Form is form.v11 (owner ruling 17). Off unless "1".
 type FormSwitchEnv = Readonly<{ HEALTH_FORM_V11?: string }>;
 
@@ -59,7 +64,7 @@ const MAX_BODY_BYTES = 8192;
 const authRevision = (request: Request) => appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'auth');
 
 // APP_ID_TOKEN_SIGNIN "1" serves Sign in with Apple and Google; otherwise the route answers 404 and the app offers the email code.
-type AppEnv = OwnerDirectoryEnv & PublicOriginEnv & OpenSignupEnv & EdgeQueueEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; SCREEN_TIME?: string; PHONE_CONTEXT?: string; DEVICE_SIGNALS?: string; APP_CONTEXT_RATE_LIMITER?: RateLimit; DEVICE_PLACE?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string }>;
+type AppEnv = OwnerDirectoryEnv & PublicOriginEnv & OpenSignupEnv & EdgeQueueEnv & WeatherKitEnv & Readonly<{ OWNER_DO?: DurableObjectNamespace; RESPONSIBILITY_RATE_LIMITER?: RateLimit; IMESSAGE_WALDO_ADDRESS?: string; APP_ID_TOKEN_SIGNIN?: string; HEALTH_PROVISIONAL_SCORES?: string; HEALTH_TRAINING_LOAD?: string; HEALTH_SCORE_PARTS?: string; HEALTH_USUAL?: string; HEALTH_DAY_LOAD?: string; HEALTH_PASSIVE_LOAD?: string; HEALTH_STRESS_CURVE?: string; HEALTH_FORM_CURVE?: string; HEALTH_COACHING?: string; HEALTH_WEAR_HRV?: string; HEALTH_WEAR_ALL_DAY?: string; SCREEN_TIME?: string; PHONE_CONTEXT?: string; DEVICE_SIGNALS?: string; APP_CONTEXT_RATE_LIMITER?: RateLimit; DEVICE_PLACE?: string; DEVICE_WEATHER?: string; DEVICE_CALENDAR?: string; WAKE_BRIEF?: string; WAKE_BRIEF_FRESH_MIN?: string; APP_CHAT_ATTACHMENTS?: string; WORKOUT_WAKE?: string; ARRIVAL_LOOK?: string }>;
 
 const UPLOAD_READ_MS = 60_000;
 // Errors before authentication share one shape so the app cannot learn who is invited.
@@ -336,12 +341,12 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
       onboardingFacts: async facts => { if (!ownerFacts?.appendFacts) throw new Error('owner object unavailable'); await ownerFacts.appendFacts(facts); },
       healthModelUse: async on => { const owner = ownerFacts as { setHealthModelUse?(on: boolean): Promise<void> } | undefined; if (!owner?.setHealthModelUse) throw new Error('owner object unavailable'); await owner.setHealthModelUse(on); },
       healthStorageWithdrawn: async () => { const owner = ownerFacts as { healthStorageWithdrawn?(): Promise<void> } | undefined; if (!owner?.healthStorageWithdrawn) throw new Error('owner object unavailable'); await owner.healthStorageWithdrawn(); },
-      providerConsentWithdrawn: async source => { const owner = ownerFacts as { providerConsentWithdrawn?(source: string): Promise<unknown> } | undefined; if (!owner?.providerConsentWithdrawn) throw new Error('owner object unavailable'); await owner.providerConsentWithdrawn(source); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES, (env as AppEnv & FormSwitchEnv).HEALTH_FORM_V11), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1',
+      providerConsentWithdrawn: async source => { const owner = ownerFacts as { providerConsentWithdrawn?(source: string): Promise<unknown> } | undefined; if (!owner?.providerConsentWithdrawn) throw new Error('owner object unavailable'); await owner.providerConsentWithdrawn(source); }, compute: dailyScoresFor(env.HEALTH_PROVISIONAL_SCORES, (env as AppEnv & FormSwitchEnv).HEALTH_FORM_V11), trainingLoad: env.HEALTH_TRAINING_LOAD === '1', scoreParts: env.HEALTH_SCORE_PARTS === '1', usual: env.HEALTH_USUAL === '1', dayLoad: env.HEALTH_DAY_LOAD === '1', passiveLoad: passiveLoadSources(env.HEALTH_PASSIVE_LOAD), stressCurve: env.HEALTH_STRESS_CURVE === '1', formCurve: env.HEALTH_FORM_CURVE === '1', coaching: env.HEALTH_COACHING === '1', wearHrv: env.HEALTH_WEAR_HRV === '1', wearAllDay: env.HEALTH_WEAR_ALL_DAY === '1',
       ...(env.WAKE_BRIEF === '1' ? { wakeFreshMs: wakeFreshMs(env.WAKE_BRIEF_FRESH_MIN) } : {}),
       ...(env.WORKOUT_WAKE === '1' ? { workoutWake: true } : {}),
       ...(secret ? { readDemand: (range: { from: string; to: string; timezone: string }) => readOwnerDemand(owners, secret, doName, range),
         notifyZoneChange: (day: string) => notifyOwnerZoneChange(owners, secret, doName, day),
-        // ONE_LOOP with the ingress queue: the same notice through the queue; otherwise the signed call to the owner object.
+        // With the ingress queue: the same notice through the queue; otherwise the signed call to the owner object.
         ...(() => { const notify = healthNotifier(env, doName, { samples: (woke, workout) => notifyOwnerHealthSamples(owners, secret, doName, 'readings', woke, workout), settings: () => notifyOwnerHealthSamples(owners, secret, doName, 'settings') });
           return { notifySamples: notify.samples, notifySettings: notify.settings }; })() } : {}) });
   }
@@ -398,6 +403,15 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-device-context:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
     const secret = env.WALDO_ROUTER_HMAC_SECRET;
     return handleAppDeviceContext({ request, url, doName: who.doName, rpc: signedRpc(env), readBody: readBoundedBody, ...(secret ? { moved: () => notifyOwnerPlaceMoved(owners, secret, who.doName) } : {}), ...(secret && env.ARRIVAL_LOOK === '1' ? { arrived: (place: ArrivalPlace) => notifyOwnerPlaceArrived(owners, secret, who.doName, place) } : {}), ...(defer ? { defer } : {}) });
+  }
+  // The date card's weather spends its own per-owner budget. Without the place and weather switches and the WeatherKit key the
+  // route is not there, as get_weather is not offered.
+  if (url.pathname === APP_WEATHER_PATH_V1) {
+    const credentials = env.DEVICE_PLACE === '1' && env.DEVICE_WEATHER === '1' ? weatherKitCredentials(env) : null;
+    if (!credentials) return fail(404);
+    if (request.method !== 'GET') return fail(405);
+    try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-weather:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
+    return handleAppWeather({ book: weatherPlaceBook(signedRpc(env), who.doName), provider: weatherKit(credentials, typeof caches === 'undefined' ? null : cacheApiWeatherCache(caches.default)), now: () => Date.now() });
   }
   if (url.pathname === APP_CHAT_UPLOAD_PATH) return forwardAppUpload(request, { owners, limiter: env.RESPONSIBILITY_RATE_LIMITER, on: env.APP_CHAT_ATTACHMENTS === '1' }, who.doName, await linkCodeHash(sessionIdOf(who.credential)!));
   // The phone's calendar spends its own per-owner budget and is answered by the owner's object, which holds its consent and
@@ -500,9 +514,10 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
     return appToday((path, signal) => owner.fetch(new Request(`https://telegram-owner${path}`, { headers, signal })));
   }
 
-  if (url.pathname === APP_CHAT_PATH || url.pathname === APP_CHAT_SEND_PATH || url.pathname.startsWith(`${APP_CHAT_SEND_PATH}/`) || url.pathname === APP_THREADS_PATH || url.pathname.startsWith(`${APP_THREADS_PATH}/`) || url.pathname === `${APP_PATH}/controls` || url.pathname === `${APP_PATH}/actions` || url.pathname.startsWith(`${APP_PATH}/actions/`) || (url.pathname === APP_DEVICE_TIMEZONE_PATH && request.method === 'POST') || url.pathname === APP_APPROVALS_PATH || url.pathname === APP_APPROVAL_DECISIONS_PATH || url.pathname === APP_AUTONOMY_PATH || url.pathname === APP_AUTONOMY_CHANGES_PATH || url.pathname === APP_CALENDAR_DAY_PATH || url.pathname === APP_HOME_CARD_PATH || url.pathname === APP_CALENDAR_PROPOSALS_PATH || url.pathname.startsWith(`${APP_GOOGLE_PICTURE_PATH_V1}/`) || url.pathname === APP_WATCHING_PATH || url.pathname.startsWith(`${APP_WATCHING_PATH}/`) || onboarding) {
+  const fileRead = url.pathname.startsWith(`${APP_FILES_PATH}/`);
+  if (fileRead || url.pathname === APP_CHAT_PATH || url.pathname === APP_CHAT_SEND_PATH || url.pathname.startsWith(`${APP_CHAT_SEND_PATH}/`) || url.pathname === APP_THREADS_PATH || url.pathname.startsWith(`${APP_THREADS_PATH}/`) || url.pathname === `${APP_PATH}/controls` || url.pathname === `${APP_PATH}/actions` || url.pathname.startsWith(`${APP_PATH}/actions/`) || (url.pathname === APP_DEVICE_TIMEZONE_PATH && request.method === 'POST') || url.pathname === APP_APPROVALS_PATH || url.pathname === APP_APPROVAL_DECISIONS_PATH || url.pathname === APP_AUTONOMY_PATH || url.pathname === APP_AUTONOMY_CHANGES_PATH || url.pathname === APP_CALENDAR_DAY_PATH || url.pathname === APP_HOME_CARD_PATH || url.pathname === APP_CALENDAR_PROPOSALS_PATH || url.pathname.startsWith(`${APP_GOOGLE_PICTURE_PATH_V1}/`) || url.pathname === APP_WATCHING_PATH || url.pathname.startsWith(`${APP_WATCHING_PATH}/`) || onboarding) {
     const sending = url.pathname === APP_CHAT_SEND_PATH;
-    if ((rating ? request.method !== 'PUT' : !['GET', 'POST'].includes(request.method)) || ((url.pathname === APP_CHAT_PATH || url.pathname === APP_APPROVALS_PATH || url.pathname === APP_AUTONOMY_PATH || url.pathname === APP_CALENDAR_DAY_PATH || url.pathname === APP_HOME_CARD_PATH) && request.method !== 'GET') || ((sending || url.pathname === APP_APPROVAL_DECISIONS_PATH || url.pathname === APP_AUTONOMY_CHANGES_PATH || url.pathname === APP_CALENDAR_PROPOSALS_PATH) && request.method !== 'POST')) return fail(405);
+    if ((rating ? request.method !== 'PUT' : !['GET', 'POST'].includes(request.method)) || ((fileRead || url.pathname === APP_CHAT_PATH || url.pathname === APP_APPROVALS_PATH || url.pathname === APP_AUTONOMY_PATH || url.pathname === APP_CALENDAR_DAY_PATH || url.pathname === APP_HOME_CARD_PATH) && request.method !== 'GET') || ((sending || url.pathname === APP_APPROVAL_DECISIONS_PATH || url.pathname === APP_AUTONOMY_CHANGES_PATH || url.pathname === APP_CALENDAR_PROPOSALS_PATH) && request.method !== 'POST')) return fail(405);
     const mutating = request.method === 'POST' || request.method === 'PUT';
     const maxBytes = APP_SEND_MAX_WIRE_BYTES;
     const length = request.headers.get('content-length');
@@ -565,7 +580,7 @@ export const appTranscriptPageRows = (entries: readonly ConversationEntry[], cur
 export const appTranscriptPage = (entries: readonly ConversationEntry[], cursor: string | null, limit: number, cards: (parentId: string) => AppApprovalCards = () => NO_CARDS,
   consoleLink: (parentId: string) => string | null = () => null, rating: (messageId: string) => 'up' | 'down' | undefined = () => undefined,
   memoryUsed: (turnId: string) => readonly Readonly<{ id: string; text: string }>[] | undefined = () => undefined, charts = false,
-  healthCharts: (chart: ConversationHealthChart) => ChartSeriesPart | undefined = () => undefined): Readonly<{ messages: readonly AppMessage[]; next_cursor: string | null }> => {
+  healthCharts: (chart: ConversationHealthChart) => ChartSeriesPart | undefined = () => undefined, files = false): Readonly<{ messages: readonly AppMessage[]; next_cursor: string | null }> => {
   const { shown, start, end } = transcriptWindow(entries, cursor, limit);
   const newestReply = new Map(shown.filter(entry => entry.role === 'assistant' && entry.parentId).map(entry => [entry.parentId!, entry.id]));
   const messages = shown.slice(start, end).reverse().map(entry => {
@@ -593,8 +608,9 @@ export const appTranscriptPage = (entries: readonly ConversationEntry[], cursor:
     const replies = entry.quickReplies?.length ? [appQuickRepliesPart(entry.quickReplies)].filter(part => part !== null) : [];
     const chartParts = charts ? drawn.flatMap(({ part }) => part.success ? [part.data] : []) : [];
     const rated = entry.role === 'assistant' ? rating(entry.id) : undefined;
+    const fileParts = files ? (entry.files ?? []).map(file => ({ type: 'file' as const, file_ref: file.ref, name: file.name, mime: file.mime, bytes: file.bytes, sha256: file.sha256, fallback_text: `${file.name} (PDF)` })) : [];
     const used = entry.role === 'assistant' && entry.parentId ? memoryUsed(entry.parentId) : undefined;
-    return { id: entry.id, role: entry.role, text, parts: [{ type: 'text' as const, text }, ...operation, ...presented.live, ...(presented.offers ?? []), ...replies, ...chartParts, ...receipt], channel: entry.surface, parent_id: entry.parentId,
+    return { id: entry.id, role: entry.role, text, parts: [{ type: 'text' as const, text }, ...operation, ...presented.live, ...(presented.offers ?? []), ...replies, ...chartParts, ...fileParts, ...receipt], channel: entry.surface, parent_id: entry.parentId,
       ...(entry.createdAt === undefined ? {} : { created_at: entry.createdAt }), ...(rated === undefined ? {} : { rating: rated }), ...(used === undefined ? {} : { memory_used: [...used] }) };
   });
   return { messages, next_cursor: start > 0 ? `before:${shown[start]!.id}` : null };

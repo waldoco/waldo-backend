@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEND_NOW_ONLY } from '../src/channels/delivery-routes';
 import { traceBook } from '../src/channels/harness';
 import { reminderBook } from '../src/channels/reminders';
+import { skipBaselines } from './helpers/baseline-clock';
 import { schedulePreferences } from '../src/channels/schedule-preferences';
 import { loopBook } from '../src/channels/loops';
 import { claimStore } from '../src/memory/claims';
@@ -51,6 +52,8 @@ beforeEach(() => {
     if (fn === 'assert_channel_presence') return Response.json(!wire.unlinked);
     if (fn === 'presence_hint') return Response.json(!wire.unlinked && String(init?.body).includes('"p_provider":"whatsapp"') ? '1111' : null);
     if (fn === 'unlink_presence') { wire.unlinked = true; return Response.json(true); }
+    // Every alarm reports one signed heartbeat to the directory for the Cron sweeper; it is not provider traffic.
+    if (fn === 'owner_heartbeat') return Response.json(null);
     if (fn === 'health_context_read') return Response.json(null);
     if (fn === 'health_night_read') return Response.json({ night: null });
     if (url === 'https://graph.facebook.com/v26.0/fictional-phone-id/messages') {
@@ -94,6 +97,8 @@ const drive = async (name: string, script: (steps: Readonly<{
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
     claimStore(state.storage.sql);
     ensureSchema(state.storage);
+    // The real clock: a Brief, Check-in or Close slot passed within the hour would run beside the reminder and be counted with it.
+    await skipBaselines(state, 'UTC');
     traceBook(state.storage.sql);
     const clockBack = (ms: number) => () => new Date(Date.now() - ms);
     const book = reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: clockBack(3_600_000) }, () => 'rem-1');

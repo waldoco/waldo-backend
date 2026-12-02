@@ -46,3 +46,10 @@ export const forgetMemoryArgsSchema = z.strictObject({
 }).refine(args => args.claim_ids !== undefined || args.topic !== undefined || args.source !== undefined || args.import_source !== undefined || args.person !== undefined || args.plan_id !== undefined, 'a forget selector is required')
   .refine(args => args.plan_id === undefined || (args.claim_ids === undefined && args.topic === undefined && args.source === undefined && args.import_source === undefined && args.person === undefined), 'plan_id is given alone');
 export type ForgetMemoryArgs = z.infer<typeof forgetMemoryArgsSchema>;
+
+// join_life_model: the model starts the join of spots into constellations whenever it judges a pattern has formed (the end of
+// onboarding, a week of the same reading). A worker proposes; the brain applies the proposal once.
+export const joinLifeModelArgsSchema = z.strictObject({
+  reason: z.string().trim().min(1).max(200).describe('What pattern you think has formed, in a few words.'),
+});
+export type JoinLifeModelArgs = z.infer<typeof joinLifeModelArgsSchema>;

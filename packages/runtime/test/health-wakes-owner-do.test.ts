@@ -4,8 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarItem } from '../src/connectors/google';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { HEALTH_RECOMPUTE_WINDOW_MS } from '../src/health/recompute';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
+import { HEALTH_TRIGGER_ID } from '../src/scheduler/retired-kinds';
 import { notifyOwnerHealthSamples } from '../src/health/zone-change-route';
+import { setHealthModelUse } from '../src/ingress/health-consent';
+import { inboxFactBodySchema } from '@waldo/contracts';
+import { loopInboxPort } from '../src/inbox/loop-port';
+import { inboxStore } from '../src/inbox/store';
 import { armAlarm } from '../src/scheduler/alarm-slot';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
@@ -19,13 +23,14 @@ const NOW = Date.parse('2026-10-21T08:00:00Z'); // 13:30 in Kolkata
 const TODAY = '2026-10-21';
 const LEAKS = ['183.5', '91.5', '41.5', '63.5'];
 const REVIEW: CalendarItem = { id: 'gcal-review-1', title: 'Quarterly board review', status: 'confirmed', start: '2026-10-21T17:00:00+05:30', end: '2026-10-21T18:30:00+05:30', all_day: false, etag: 'r1' };
-const SENTENCE = 'Sleep debt has been building over the last few days.';
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 const plane = vi.hoisted(() => ({
   rows: new Map<string, Record<string, unknown>>(), debt: new Map<string, number>(), drivers: new Map<string, string[]>(), consent: true,
   event: null as unknown, requests: [] as LLMGatewayRequest[], decision: '' as string,
   calls: [] as string[], written: [] as Record<string, unknown>[], settings: null as unknown,
+  // Added to the newest day's resting heart rate, so a later upload can carry a different reading for today.
+  restingShift: 0,
 }));
 vi.mock('../src/connectors/google', async load => {
   const original = await load<typeof import('../src/connectors/google')>();
@@ -60,7 +65,7 @@ const series = (to: string) => ({
       { signal: 'sleep_duration', day, start_at, end_at, timezone: 'Asia/Kolkata', value: 440 + (i % 5) * 6, method: 'asleep_duration' },
       { signal: 'sleep_midpoint', day, start_at, end_at, timezone: 'Asia/Kolkata', value: 180 + (i % 3) * 7 },
       { signal: 'overnight_hrv', day, start_at, end_at, timezone: 'Asia/Kolkata', value: 52 + (i % 4) * 3, method: 'rmssd' },
-      { signal: 'resting_heart_rate', day, start_at: `${day}T03:00:00.000Z`, end_at: `${day}T04:00:00.000Z`, timezone: 'Asia/Kolkata', value: 55 + (i % 2) },
+      { signal: 'resting_heart_rate', day, start_at: `${day}T03:00:00.000Z`, end_at: `${day}T04:00:00.000Z`, timezone: 'Asia/Kolkata', value: 55 + (i % 2) + (i === 0 ? plane.restingShift : 0) },
     ];
   }).flat() }],
 });
@@ -73,7 +78,7 @@ let sequence = 0;
 const printed: string[] = [];
 beforeEach(() => {
   plane.rows.clear(); plane.debt.clear(); plane.drivers.clear(); plane.consent = true; plane.event = REVIEW; plane.requests = []; printed.length = 0;
-  plane.calls = []; plane.written = []; plane.settings = null;
+  plane.calls = []; plane.written = []; plane.settings = null; plane.restingShift = 0;
   plane.decision = move;
   for (const day of [-3, -2]) plane.rows.set(addDays(TODAY, day), { recovery: pillar, form: pillar, weight: { reason: 'calendar_demand_unavailable' } });
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
@@ -133,38 +138,27 @@ const withOwner = (work: (o: { state: DurableObjectState; upload(): Promise<void
 const evaluations = () => plane.requests.filter(r => r.request.response_format?.name === 'health_proposal');
 const runs = (state: DurableObjectState) => state.storage.sql.exec<{ local_day: string; outcome: string; approval_id: string | null }>('SELECT local_day, outcome, approval_id FROM health_trigger_runs').toArray();
 const wakes = (state: DurableObjectState) => state.storage.sql.exec<{ day: string; reason: string; taken: number }>('SELECT day, reason, taken FROM health_trigger_wakes ORDER BY reason').toArray();
+const healthFacts = (state: DurableObjectState) => state.storage.sql.exec<{ body: string }>("SELECT body FROM inbox_facts WHERE dedupe_key LIKE 'health_changed:%' ORDER BY seq").toArray().map(row => inboxFactBodySchema.parse(JSON.parse(row.body)));
+const factsRunArmed = (state: DurableObjectState) => state.storage.sql.exec("SELECT id FROM loop_timer_notes WHERE status = 'armed' AND id LIKE 'facts:%'").toArray().length > 0;
 const triggerEntry = (state: DurableObjectState) => state.storage.sql.exec('SELECT kind FROM schedule WHERE id = ?', HEALTH_TRIGGER_ID).toArray();
 
 describe('a wake beyond a zone change, on the owner object', () => {
-  it('turns sleep debt building into one evaluation and one approval card, in words with no figure', async () => {
+  it('notes sleep debt building as one wake for the day, with no figure kept', async () => {
     building(183.5, 91.5, 41.5, 63.5);
-    await withOwner(async ({ state, pass, recompute }) => {
+    await withOwner(async ({ state, recompute }) => {
       await recompute();
       expect(wakes(state)).toEqual([{ day: TODAY, reason: 'sleep_debt_building', taken: 0 }]);
-      expect(triggerEntry(state)).toHaveLength(1);
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      const sent = JSON.stringify(evaluations()[0]!.request);
-      expect(sent).toContain(SENTENCE);
-      expect(sent).toContain('Quarterly board review');
-      expect(runs(state)).toMatchObject([{ local_day: TODAY, outcome: 'proposed' }]);
-      expect(runs(state)[0]!.approval_id).toBeTruthy();
-      for (const leak of LEAKS) for (const [where, text] of [['the model request', sent], ['tables and storage', dump(state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
+      for (const leak of LEAKS) for (const [where, text] of [['tables and storage', dump(state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
     });
   });
 
-  it('wakes once for a day however many uploads find the same debt', async () => {
+  it('notes one wake for a day however many uploads find the same debt', async () => {
     building(183.5, 91.5, 41.5, 63.5);
-    await withOwner(async ({ state, pass, recompute }) => {
-      await recompute();
-      await pass();
-      expect(evaluations()).toHaveLength(1);
+    await withOwner(async ({ state, recompute }) => {
       await recompute();
       await recompute();
-      expect(triggerEntry(state)).toEqual([]);
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      expect(wakes(state)).toEqual([{ day: TODAY, reason: 'sleep_debt_building', taken: 1 }]);
+      await recompute();
+      expect(wakes(state)).toEqual([{ day: TODAY, reason: 'sleep_debt_building', taken: 0 }]);
     });
   });
 
@@ -187,25 +181,58 @@ describe('a wake beyond a zone change, on the owner object', () => {
     });
   });
 
-  it('wakes on a driver that appeared since the last row, and shows the model the signals in words', async () => {
+  it('notes a wake on a driver that appeared since the last row', async () => {
     plane.rows.set(addDays(TODAY, -1), { recovery: pillar, form: pillar, weight: { reason: 'calendar_demand_unavailable' } });
     plane.drivers.set(TODAY, ['wrist temperature above usual']);
-    await withOwner(async ({ state, pass, recompute }) => {
+    await withOwner(async ({ state, recompute }) => {
       await recompute();
       expect(wakes(state)).toEqual([{ day: TODAY, reason: 'driver_appeared', taken: 0 }]);
-      await pass();
-      expect(JSON.stringify(evaluations()[0]!.request)).toContain('Signals outside the owner\'s usual range now: wrist temperature above usual.');
     });
   });
 
-  it('keeps the owner\'s own off switch: no check and no wake while health proposals are off', async () => {
+  it('notes the debt with health proposals off too: that setting changes how Waldo speaks, not what it sees', async () => {
     building(183.5, 91.5, 41.5, 63.5);
     await withOwner(async ({ state, recompute }) => {
       state.storage.sql.exec('CREATE TABLE IF NOT EXISTS schedule_preferences (kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
       state.storage.sql.exec("INSERT INTO schedule_preferences (kind, enabled) VALUES ('health_proposals', 0)");
       await recompute();
-      expect([wakes(state), triggerEntry(state)]).toEqual([[], []]);
-      expect(printed.join('\n')).not.toContain(SENTENCE);
+      expect([wakes(state), triggerEntry(state)]).toEqual([[{ day: TODAY, reason: 'sleep_debt_building', taken: 0 }], []]);
+    });
+  });
+});
+
+describe('a recompute that changed a day, as a fact for the loop', () => {
+  it('lands each day it wrote anew as a fact with no zone change needed, and arms a run to read it', async () => {
+    await withOwner(async ({ state, recompute }) => {
+      setHealthModelUse(state.storage.kv, true);
+      await recompute();
+      expect(healthFacts(state)).toEqual([addDays(TODAY, -1), TODAY].map(day => ({ kind: 'health_changed', day, reasons: [] })));
+      expect(factsRunArmed(state)).toBe(true);
+      // What the next loop run reads: a pointer to get_health for each day, with no reading in it.
+      const read = loopInboxPort(inboxStore(state.storage.sql, Date.now)).since(null, 10).facts.filter(fact => fact.kind === 'health');
+      expect(read.map(fact => [fact.summary, fact.read_with])).toEqual([addDays(TODAY, -1), TODAY].map(day => [`Health scores changed for ${day}`, 'get_health']));
+      for (const leak of LEAKS) expect(dump(state), leak).not.toContain(leak);
+    });
+  });
+
+  it('lands a later change to a day again, and nothing for a recompute that wrote the same rows', async () => {
+    await withOwner(async ({ state, recompute }) => {
+      setHealthModelUse(state.storage.kv, true);
+      await recompute();
+      await recompute();
+      expect(healthFacts(state)).toHaveLength(2);
+      plane.restingShift = 9;
+      await recompute();
+      expect(healthFacts(state).slice(2)).toEqual([{ kind: 'health_changed', day: TODAY, reasons: [] }]);
+    });
+  });
+
+  it('lands nothing while the owner has not let Waldo use their health', async () => {
+    await withOwner(async ({ state, recompute }) => {
+      await recompute();
+      setHealthModelUse(state.storage.kv, false);
+      await recompute();
+      expect(healthFacts(state)).toEqual([]);
     });
   });
 });
@@ -215,28 +242,20 @@ describe('a wake beyond a zone change, on the owner object', () => {
 describe('a finished workout on the owner object (WORKOUT_WAKE)', () => {
   const ON = { ...CONFIG, WORKOUT_WAKE: '1' };
   const WORDS = 'The owner just finished a workout.';
-  it('wakes the health trigger once that day; the model sees the workout in words and the day ahead, and decides', async () => {
+  it('notes one workout wake that day, handed on once', async () => {
     await withOwner(async ({ state, pass, finished }) => {
       await finished();
       // Nothing wakes until the recompute this upload asked for has written today's row.
-      expect([wakes(state), triggerEntry(state)]).toEqual([[], []]);
+      expect(wakes(state)).toEqual([]);
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
       await pass();
       expect(wakes(state)).toEqual([{ day: TODAY, reason: 'workout_ended', taken: 0 }]);
-      // Handed to the trigger once, so no later recompute today hands it again.
       expect(state.storage.kv.get('health_workout_noted_v1')).toBeUndefined();
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      const sent = JSON.stringify(evaluations()[0]!.request);
-      expect(sent).toContain(WORDS);
-      expect(sent).toContain('Quarterly board review');
-      expect(runs(state)).toMatchObject([{ local_day: TODAY, outcome: 'proposed' }]);
-      // A second workout the same day finds the day's wake already taken.
+      // A second workout the same day finds the day's wake already noted.
       await finished();
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
       await pass();
-      expect(triggerEntry(state)).toEqual([]);
-      expect(evaluations()).toHaveLength(1);
+      expect(wakes(state)).toEqual([{ day: TODAY, reason: 'workout_ended', taken: 0 }]);
       for (const leak of LEAKS) expect(dump(state), leak).not.toContain(leak);
     }, ON);
   });
@@ -257,19 +276,7 @@ describe('a finished workout on the owner object (WORKOUT_WAKE)', () => {
     }, ON);
   });
 
-  it('stays silent when the model finds nothing to change', async () => {
-    plane.decision = JSON.stringify({ kind: 'no_op', action: null, item: null, start: null, end: null, title: null, block: null, notify_guests: null, reason: '' });
-    await withOwner(async ({ state, pass, finished }) => {
-      await finished();
-      vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
-      await pass();
-      await pass();
-      expect(evaluations()).toHaveLength(1);
-      expect(runs(state)).toMatchObject([{ local_day: TODAY, outcome: 'no_op' }]);
-    }, ON);
-  });
-
-  it('wakes nothing with the switch off, or while the owner\'s health proposals are off', async () => {
+  it('wakes nothing with the switch off, and notes the workout with health proposals off', async () => {
     const finishedThenRecomputed = async ({ finished, pass }: { finished(): Promise<void>; pass(): Promise<void> }) => {
       await finished();
       vi.setSystemTime(Date.now() + HEALTH_RECOMPUTE_WINDOW_MS);
@@ -283,7 +290,7 @@ describe('a finished workout on the owner object (WORKOUT_WAKE)', () => {
       o.state.storage.sql.exec('CREATE TABLE IF NOT EXISTS schedule_preferences (kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
       o.state.storage.sql.exec("INSERT INTO schedule_preferences (kind, enabled) VALUES ('health_proposals', 0)");
       await finishedThenRecomputed(o);
-      expect([wakes(o.state), triggerEntry(o.state), evaluations()]).toEqual([[], [], []]);
+      expect([wakes(o.state), triggerEntry(o.state), evaluations()]).toEqual([[{ day: TODAY, reason: 'workout_ended', taken: 0 }], [], []]);
     }, ON);
   });
 });

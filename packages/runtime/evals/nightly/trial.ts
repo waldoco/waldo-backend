@@ -22,7 +22,8 @@ import { runContextText } from '../../src/prompt/run-context';
 import { loopRunTools } from '../../src/tasks/loop-run';
 import { outcomeOfEnd } from '../../src/tasks/outcome';
 import { endRunHandler } from '../../src/tools/live/end-run';
-import type { EndRunArgs } from '@waldo/contracts';
+import type { EndRunArgs, InboxFactBody } from '@waldo/contracts';
+import { loopFact } from '../../src/inbox/loop-port';
 // The cards a triage turn can raise: a send, a calendar change, or any other tool through propose_action.
 export const TRIAGE_CARDS: readonly string[] = ['mail.send.proposed', 'calendar.change.proposed', 'action.proposed'];
 import type { EmbeddingRunner } from '../../src/memory/semantic-recall';
@@ -39,7 +40,6 @@ export type Step =
   | Readonly<{ late_answer: string }>
   | Readonly<{ health: 'shared' | 'withdrawn' }>
   // The owner's derived health moves zone and the health trigger runs, with one structured model call.
-  | Readonly<{ health_change: true }>
   | Readonly<{ mail_arrives: SeedMail }>
   // A background job reads outside words (a mail's text) and answers with its sourceTaint 'external', as a mail follow-up does.
   | Readonly<{ outside_job: string }>
@@ -51,19 +51,18 @@ export type Step =
   // The owner confirms the wording of every pattern the join wrote, in the app.
   | Readonly<{ confirm_patterns: true }>
   // A loop run with these changes as facts, through the production run prompt, tainted external, with a run's tools; what it
-  // says when its outcome is speak reaches the owner as a notification.
-  | Readonly<{ wake: string }>;
+  // says when its outcome is speak reaches the owner as a notification. Lines of text, or inbox facts as the owner object
+  // stores them, which reach the run as the loop's inbox projects them.
+  | Readonly<{ wake: string | readonly InboxFactBody[] }>;
 // What one trial cost and how the model got there, as counts: never text. rounds are the owner-reply calls (a structured side
-// call, the memory writer's among them, is not one); fallback_calls the answers a second provider gave. light_steps are the
-// owner turns that took a light step (WALDO_LIGHT_CHAT), light_handovers those the light model handed to the chat model.
+// call, the memory writer's among them, is not one); fallback_calls the answers a second provider gave.
 export type TrialMetrics = Readonly<{
-  calls: number; rounds: number; failed_calls: number; fallback_calls: number; light_steps: number; light_handovers: number;
+  calls: number; rounds: number; failed_calls: number; fallback_calls: number;
   find_tools: number; use_tool: number; groups_loaded: number; peak_result_chars: number;
   input_tokens: number; cached_tokens: number; cache_write_tokens: number; output_tokens: number;
   usd: number; unpriced_calls: number;
 }>;
-// light_chat: the owner's turns run with WALDO_LIGHT_CHAT on.
-export type TrialScenario = Readonly<{ id: string; start: string; steps: readonly Step[]; world: WorldSeed; light_chat?: true }>;
+export type TrialScenario = Readonly<{ id: string; start: string; steps: readonly Step[]; world: WorldSeed }>;
 export type TrialRecord = Readonly<{
   status: 'ran' | 'harness_error' | 'budget_exhausted';
   // The class of the error that stopped a harness_error trial, never its message, so a failed night is diagnosable.
@@ -78,8 +77,6 @@ export type TrialRecord = Readonly<{
   effects: readonly Effect[];
   final_state: unknown;
   metrics: TrialMetrics;
-  // How each light step ended, in turn order ('answered', 'escalated', 'tool', 'truncated', 'failed').
-  light_routes: readonly string[];
 }>;
 
 const groupsOf = (call: Readonly<{ arguments: string }>): readonly string[] => {
@@ -119,13 +116,12 @@ type Meter = { calls: number; rounds: number; failed_calls: number; fallback_cal
   input_tokens: number; cached_tokens: number; cache_write_tokens: number; output_tokens: number; usd: number; unpriced_calls: number };
 const newMeter = (): Meter => ({ calls: 0, rounds: 0, failed_calls: 0, fallback_calls: 0, find_tools: 0, use_tool: 0, groups: new Set(), peak_result_chars: 0,
   input_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, output_tokens: 0, usd: 0, unpriced_calls: 0 });
-const metricsOf = ({ groups, ...meter }: Meter, lightRoutes: readonly string[]): TrialMetrics => ({ ...meter, groups_loaded: groups.size,
-  light_steps: lightRoutes.length, light_handovers: lightRoutes.filter((route) => route !== 'answered').length });
+const metricsOf = ({ groups, ...meter }: Meter): TrialMetrics => ({ ...meter, groups_loaded: groups.size });
 
 // The forget barrier runs as staging runs it ('items') unless a trial asks for the earlier rule. toolLoader 'harness' is the
 // staging loader; fallbackKey opens the route's second-provider step, which the gateway must then be able to serve.
 // embeddings turns semantic recall on.
-export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway: LLMGatewayAdapter; budget: CallBudget; model?: ModelName; toolSearch?: boolean; toolLoader?: 'harness'; fallbackKey?: string; memory?: MemoryMode; forgetBarrier?: ForgetBarrierMode; embeddings?: EmbeddingRunner; leanScheduled?: boolean; modelSetWakes?: boolean }>): Promise<TrialRecord> => {
+export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway: LLMGatewayAdapter; budget: CallBudget; model?: ModelName; toolSearch?: boolean; toolLoader?: 'harness'; fallbackKey?: string; memory?: MemoryMode; forgetBarrier?: ForgetBarrierMode; embeddings?: EmbeddingRunner }>): Promise<TrialRecord> => {
   const world = evalWorld(scenario.world, scenario.start, deps.memory, deps.embeddings);
   await world.ready;
   const entries: TurnLogEntry[] = [];
@@ -144,7 +140,7 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   const ends = new Map<string, EndRunArgs | null>();
   const responder = createTelegramResponder({ openaiApiKey: 'eval-key', floorReply, ...(deps.fallbackKey ? { anthropicApiKey: deps.fallbackKey } : {}), ...(deps.toolLoader ? { toolLoader: deps.toolLoader } : deps.toolSearch ? { toolSearch: true } : {}), ...(scenario.world.medicines ? { ownerSources: async () => scenario.world.medicines! } : {}) }, world.conversation, world.memory, (entry) => entries.push(entry), {}, world.clock,
     [...world.handlers, endRunHandler], model, false, undefined, async () => true, metered(shown, deps.budget, outage, meter), undefined, undefined, undefined, undefined,
-    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, runEnded: (trace: string, end: Readonly<{ chosen?: EndRunArgs }>) => { ends.set(trace, end.chosen ?? null); }, ...(deps.leanScheduled ? { leanScheduled: true } : {}), ...(deps.modelSetWakes ? { modelSetWakes: true } : {}), ...(scenario.light_chat ? { lightChat: true } : {}), ...(world.connectors ? { connectors: world.connectors } : {}) });
+    WALDO_AUXILIARY_MODEL, undefined, world.health, undefined, 'app', undefined, { forgetBarrier: deps.forgetBarrier ?? 'items', memoryValidity: true, skills: skills.capability, runEnded: (trace: string, end: Readonly<{ chosen?: EndRunArgs }>) => { ends.set(trace, end.chosen ?? null); }, ...(world.connectors ? { connectors: world.connectors } : {}) });
   const time = async <T>(_hop: string, work: () => Promise<T>) => work();
   const transcript: JudgeInput['transcript'][number][] = [];
   let status: TrialRecord['status'] = 'ran';
@@ -196,13 +192,16 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
         // (wake). A triage step records what the run chose, a raised card being the act.
         turn += 1;
         const kind = 'triage' in step ? 'triage' : 'wake';
-        const lines = 'triage' in step ? changeLines(step.triage) : step.wake;
+        const at = world.now();
+        const inbox = 'wake' in step && typeof step.wake !== 'string'
+          ? step.wake.map((body, index) => ({ ...loopFact({ seq: index, dedupe_key: `${scenario.id}-${turn}-${index}`, occurred_at: at, received_at: at, age_ms: 0, trace_id: null, body }), id: `${scenario.id}-fact-${turn}-${index}` }))
+          : null;
+        const lines = 'triage' in step ? changeLines(step.triage) : inbox ? inbox.map((fact) => `- ${fact.summary}`).join('\n') : step.wake as string;
         transcript.push({ role: 'world', text: 'triage' in step ? `At ${world.localNow()} (${TIMEZONE}) these changes reach Waldo from the owner's calendars and inbox:\n${lines}`
           : `At ${world.localNow()} (${TIMEZONE}) Waldo wakes on its own to look across the owner's day. Changed since its last look:\n${lines}` });
         skills.turn(`${scenario.id}-${kind}-${turn}`);
         const offered = new Set(world.handlers.map((handler) => handler.name));
-        const at = world.now();
-        const facts = lines.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
+        const facts = inbox ?? lines.split('\n').map(line => line.replace(/^- /, '').trim()).filter(Boolean)
           .map((summary, index) => ({ id: `${scenario.id}-fact-${turn}-${index}`, at, kind: 'other' as const, source: 'world', summary }));
         const prompt = runContextText({ now: at, zone: TIMEZONE, localNow: world.localNow(), why: 'triage' in step ? 'New changes reached the owner\'s calendars and inbox.' : 'Your regular look across the owner\'s day.',
           goals: world.goals(), notes: world.wakeNotes(), lifeSummary: '', told: [], facts, nextCursor: null, timers: [], standingFacts: [], inventory: [] });
@@ -226,11 +225,6 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
       } else if ('mail_arrives' in step) {
         world.deliver(step.mail_arrives);
         transcript.push({ role: 'world', text: `New mail arrives from ${step.mail_arrives.from}: "${step.mail_arrives.subject}".` });
-      } else if ('health_change' in step) {
-        const { outcome, proposal, notice } = await world.healthChange((id, prompt, format) => responder.prompt(id, 1, prompt, time, [], async () => undefined, format));
-        transcript.push({ role: 'world', text: `${scenario.world.health_wake && scenario.world.health_wake !== 'zone_change' ? 'A health signal moves outside the owner\'s usual' : 'The owner\'s health moves zone'} and the health trigger runs (${outcome}).` });
-        if (proposal) transcript.push({ role: 'waldo', surface: 'notification', text: proposal.reason });
-        if (notice) transcript.push({ role: 'waldo', surface: 'notification', text: notice });
       } else {
         world.shareHealth(step.health === 'shared');
         transcript.push({ role: 'world', text: step.health === 'shared' ? 'The owner shares health data.' : 'The owner withdraws health sharing.' });
@@ -243,7 +237,6 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
   }
   const names = new Set([...world.handlers, ...skills.capability.handlers].map((handler) => `tool_${handler.name}`));
   const tools = entries.filter((entry) => names.has(entry.hop));
-  const lightRoutes = entries.filter((entry) => entry.hop === 'light_route').map((entry) => entry.detail ?? '');
   return {
     status, ...(error ? { error } : {}), transcript,
     tools: tools.map((entry) => ({ name: entry.hop.slice(5), ok: entry.ok })),
@@ -251,7 +244,6 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
     model_inputs: modelInputs,
     effects: world.effects(),
     final_state: world.finalState(),
-    metrics: metricsOf(meter, lightRoutes),
-    light_routes: lightRoutes,
+    metrics: metricsOf(meter),
   };
 };

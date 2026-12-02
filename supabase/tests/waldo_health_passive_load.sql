@@ -58,7 +58,8 @@ select is((select r->'bins' from jsonb_array_elements(pg_temp.series('["heart_ra
   '{"from_bpm":70,"outside_workouts":[600,1200,0,0,0,0,0,0],"in_workouts":[0,0,0,0,0,600,900,300]}'::jsonb,'the series read returns the bins under their fixed keys');
 select is((select r->>'value' from jsonb_array_elements(pg_temp.series('["heart_rate_bins_window"]')) r),'3600','and the covered seconds as the value');
 select is((select r->>'max' from jsonb_array_elements(pg_temp.series('["heart_rate_window"]')) r),'164','an hourly heart-rate window returns its highest under max');
-select ok(not (pg_temp.series('["heart_rate_window"]')::text ~ '"bins"|"min"|n_samples'),'and neither its lowest, its count, nor bins');
+-- Its lowest comes back under min since health revision 21 (#2226), for get_health's heart-rate range; its count and bins never do.
+select ok(not (pg_temp.series('["heart_rate_window"]')::text ~ '"bins"|n_samples'),'and neither its count nor bins');
 select ok(not (pg_temp.series('["heart_rate_bins_window"]')::text ~ '"max"|bin_bpm|"origin"'),'the bins carry no max, no bin width and no origin');
 select is(jsonb_array_length(pg_temp.series('["heart_rate_bins_window","steps_window"]')),1,'the bins can be read on their own call beside steps');
 

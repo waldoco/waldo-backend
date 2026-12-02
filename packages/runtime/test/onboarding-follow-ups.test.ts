@@ -108,7 +108,7 @@ describe('Waldo\'s onboarding follow-ups', () => {
     });
   });
 
-  it('a follow-up drawn from mail never carries a number about the body; one that does is dropped whole', async () => {
+  it('a follow-up drawn from mail may carry a number about the body (owner ruling, 1 December 2026)', async () => {
     await inDo(async state => {
       const { followUps, answer, apply, ledger } = setup(state);
       answer('slips', 'Replies slip when the day fills up.');
@@ -117,8 +117,10 @@ describe('Waldo\'s onboarding follow-ups', () => {
         follow('breaks', 'Your Oura mail says your resting heart rate sits at 52 bpm — do late calls change that?', 'mail'),
         follow('breaks', 'Your inbox shows the most mail on Mondays — is that when replies slip?', 'mail'),
       ]);
-      expect(ledger().pending()).toEqual([expect.objectContaining({ item: 'breaks', basis: 'mail', text: 'Your inbox shows the most mail on Mondays — is that when replies slip?' })]);
-      expect(ledger().pending().some(each => /\d/.test(each.text))).toBe(false);
+      expect(ledger().pending().map(each => each.text)).toEqual([
+        'Your Oura mail says your resting heart rate sits at 52 bpm — do late calls change that?',
+        'Your inbox shows the most mail on Mondays — is that when replies slip?',
+      ]);
     });
   });
 

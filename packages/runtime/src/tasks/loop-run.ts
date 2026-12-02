@@ -1,8 +1,8 @@
 import type { ToolName } from '@waldo/contracts';
 import { OUTSIDE_TEXT_READS } from '../channels/check-back';
 import type { OwnerJobModel } from '../channels/owner-turn-envelope';
+import { runRoleOf, runSpec, type RunSpec } from '../conversation/run-spec';
 import { holdsIn } from '../memory/forget-guard';
-import { numericHealthIn } from '../scribe/sanitiser';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 
@@ -18,10 +18,17 @@ export const loopRunTools = (undoable: boolean): readonly ToolName[] => (undoabl
 const ROLES: Readonly<Record<string, OwnerJobModel>> = { plans: 'plans', decides: 'decides', chat: true, auxiliary: false };
 export const loopRunRole = (raw: string | undefined): OwnerJobModel => (raw !== undefined && Object.hasOwn(ROLES, raw) ? ROLES[raw]! : 'plans');
 
+// A loop run: Waldo-first, over outside facts, with the loop's tools and the task tools that hand long work to a worker. The
+// lease scope is its currentness check, so an owner's message fences it at its next safe point.
+export const loopRunSpec = (run: Readonly<{ trace: string; conversationRef: string; text: string; context?: string; current: () => Promise<void>; undoable: boolean; role: string | undefined }>): RunSpec => runSpec({
+  kind: 'loop', id: run.trace, owner: { conversationRef: run.conversationRef }, input: { said: run.text, ...(run.context ? { context: run.context } : {}) },
+  tools: { names: [...loopRunTools(run.undoable), 'start_task', 'check_task', 'cancel_task', 'request_phone_sync'] },
+  authority: { taint: 'external', current: run.current }, model: { role: runRoleOf(loopRunRole(run.role)) }, waldoFirst: true,
+});
+
 // The changes the owner has not been told yet, one row each in a lazy owner-object table (wake_untold), appended and settled by
 // sequence so a run never drops or repeats a line another wrote meanwhile. A line holding a health reading is kept as a fixed
 // line instead; a forget removes any line carrying what it forgets.
-export const WITHHELD_CHANGE = 'A change whose line held a health reading; it is listed in the app.';
 const exists = (sql: Sql, table: string) => sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", table).one().n > 0;
 const topicsOf = (texts: readonly string[]) => [...new Set(texts.map(text => text.trim()).filter(Boolean))];
 export const untoldBook = (sql: Sql) => ({
@@ -30,7 +37,7 @@ export const untoldBook = (sql: Sql) => ({
   },
   add(lines: readonly string[]): void {
     sql.exec('CREATE TABLE IF NOT EXISTS wake_untold (seq INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL)');
-    for (const line of lines) sql.exec('INSERT INTO wake_untold (line) VALUES (?)', numericHealthIn(line) ? WITHHELD_CHANGE : line);
+    for (const line of lines) sql.exec('INSERT INTO wake_untold (line) VALUES (?)', line);
   },
   // The lines a delivered message carried, up to the last one it read.
   settle(through: number): void { if (exists(sql, 'wake_untold')) sql.exec('DELETE FROM wake_untold WHERE seq <= ?', through); },

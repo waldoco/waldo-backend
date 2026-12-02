@@ -7,11 +7,12 @@ import { productionDeps } from '../src/seams/deps';
 import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
-import { toolNameSchema } from '@waldo/contracts';
-import { fitsPromptBudget } from '../src/prompt/fit-prompt';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, toolNameSchema } from '@waldo/contracts';
+import { fitsPromptBudget, jobPromptChars } from '../src/prompt/fit-prompt';
 import { INBOX_PAGE, RUN_CONTEXT_CAP, quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
 import { outcomeOfEnd } from '../src/tasks/outcome';
 import type { EndRunArgs } from '@waldo/contracts';
+import { OversizeError } from '../src/llm/call-ceiling';
 import { runLease } from '../src/tasks/run-lease';
 import { followsUp, nothingToSend, sends } from './helpers/run-end';
 
@@ -210,6 +211,44 @@ describe('one loop pass: a long backlog pages, never drops', () => {
       expect(h.deps.lease.cursor()).toBe(`f${shown.length}`);
       expect(h.rows[0]!.facts).toBe(shown.length);
     });
+
+    await inObject('page-oversize', async (sql, storage) => {
+      // A call over its model's window comes back oversize: the run tries again on half the page, and the cursor moves only
+      // past what the run that answered was shown. What the attempt that failed read past its page stays unread.
+      const facts = (text: string) => [...text.matchAll(/mail (\d+) /g)].length;
+      const prompts: string[] = [];
+      const h = harness(sql, storage, () => nothingToSend(), {
+        run: async (_t, text, scope) => {
+          prompts.push(text);
+          if (facts(text) <= 12) return nothingToSend('nothing to say');
+          if (prompts.length === 1) scope.readFacts?.(INBOX_PAGE, INBOX_PAGE + 3);
+          throw new OversizeError();
+        },
+      });
+      for (let i = 1; i <= INBOX_PAGE + 3; i += 1) h.inbox.push({ id: String(i), at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} short` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(prompts.map(facts)).toEqual([50, 25, 12]);
+      expect(h.rows).toHaveLength(1);
+      expect(h.rows[0]).toMatchObject({ outcome: 'silent', facts: 12 });
+      expect(h.deps.lease.cursor()).toBe('12');
+      expect(prompts.at(-1)).toContain('cursor 12');
+    });
+
+    await inObject('page-model', async (sql, storage) => {
+      // The page is sized from the model that runs it, so a large window sees more of the same facts.
+      const model = ANTHROPIC_CLAUDE_SONNET_5_5_MODEL;
+      expect(jobPromptChars(model)).toBeGreaterThan(RUN_CONTEXT_CAP * 2);
+      const h = harness(sql, storage, () => nothingToSend('nothing to say'), { model });
+      const wide = 'x'.repeat(Math.ceil(RUN_CONTEXT_CAP / 20));
+      for (let i = 1; i <= INBOX_PAGE; i += 1) h.inbox.push({ id: `f${i}`, at: T0, kind: 'mail', source: 'gmail', summary: `mail ${i} ${wide}` });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      const prompt = h.prompts[0]!;
+      expect(fitsPromptBudget(prompt, jobPromptChars(model))).toBe(true);
+      expect(fitsPromptBudget(prompt, RUN_CONTEXT_CAP)).toBe(false);
+      expect(h.rows[0]!.facts).toBe(INBOX_PAGE);
+    });
   });
 });
 
@@ -253,15 +292,16 @@ describe('one loop pass', () => {
       expect(h.outbox.sent).toHaveLength(0);
     });
   });
-  it('quiet hours hold the run itself until they end, with no model run', async () => {
+  it('quiet hours: the run goes ahead, and its message waits in the outbox until they end', async () => {
     await inObject('pass-3', async (sql, storage) => {
       const quietEnd = zonedMinute('2026-11-30', 9 * 60, ZONE);
       const h = harness(sql, storage, () => sends('A thing'), { quietUntil: () => quietEnd });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
-      expect(h.prompts).toHaveLength(0);
-      expect(h.rows[0]!.outcome).toBe('held_quiet');
-      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'armed', due_at: quietEnd });
+      expect(h.prompts).toHaveLength(1);
+      expect(h.outbox.sent).toMatchObject([{ words: 'A thing', deliverAt: quietEnd }]);
+      expect(h.rows[0]!.outcome).toBe('speak');
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'done' });
     });
   });
   it('speech that meets quiet hours begun during the run waits for their end', async () => {
@@ -271,16 +311,17 @@ describe('one loop pass', () => {
       const h = harness(sql, storage, () => { quiet = true; return sends('A thing'); }, { quietUntil: () => (quiet ? quietEnd : null) });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
-      expect(h.outbox.sent).toHaveLength(0);
-      expect(h.deps.jobs.get('defer:baseline:brief:2026-11-30')).toMatchObject({ due_at: quietEnd });
+      expect(h.outbox.sent).toMatchObject([{ words: 'A thing', deliverAt: quietEnd }]);
+      expect(h.deps.jobs.get('defer:baseline:brief:2026-11-30')).toBeNull();
     });
   });
-  it('follow-ups off: nothing Waldo starts runs, and speech decided while they turned off stays unsent', async () => {
+  it('follow-ups off: the run still happens and only its message is held, including speech decided while they turned off', async () => {
     await inObject('pass-3c', async (sql, storage) => {
       const off = harness(sql, storage, () => sends('x'), { consent: () => false });
       off.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await off.pass();
-      expect(off.prompts).toHaveLength(0);
+      expect(off.prompts).toHaveLength(1);
+      expect(off.outbox.sent).toHaveLength(0);
       expect(off.rows[0]!.outcome).toBe('held_consent');
     });
     await inObject('pass-3d', async (sql, storage) => {
@@ -308,10 +349,11 @@ describe('one loop pass', () => {
       expect(starts).toEqual(['baseline', 'facts', 'timer', 'timer'].map(trigger => ({ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger, held: null })));
       starts.length = 0;
       const held = async (id: string) => { await h.deps.jobs.arm({ id, kind: 'follow_up', due_at: at, note: 'n', set_by: 'model' }); await runLoopTimer(h.deps, id); };
+      // Quiet hours and follow-ups off hold only what a run would say, so those runs start unheld.
       quiet = h.clock.now + 60_000; await held('follow_up:q:0');
-      consent = false; await held('follow_up:c:0');
+      quiet = null; consent = false; await held('follow_up:c:0');
       spent = true; await held('follow_up:s:0');
-      expect(starts).toEqual(['quiet', 'consent', 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
+      expect(starts).toEqual([null, null, 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
     });
   });
   it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {
@@ -466,14 +508,6 @@ describe('loop breaker', () => {
   });
 });
 
-describe('ONE_LOOP switches', () => {
-  it('brings the second-message, async-task and task-pickup switches on with it, and only with it', async () => {
-    const { withSwitches } = await import('../src/switches');
-    expect(withSwitches({ ONE_LOOP: '1', WALDO_ASYNC_TOOLS: '0' })).toMatchObject({ WALDO_SECOND_MESSAGE: '1', WALDO_ASYNC_TOOLS: '1', WALDO_TASK_PICKUP: '1' });
-    expect(withSwitches({ WALDO_SWITCHES: '{"ONE_LOOP":"1"}' })).toMatchObject({ WALDO_TASK_PICKUP: '1' });
-    expect(withSwitches({ WALDO_ASYNC_TOOLS: '0' })).toEqual({ WALDO_ASYNC_TOOLS: '0' });
-  });
-});
 
 describe('merge window', () => {
   it('a burst of facts makes one wake', async () => {

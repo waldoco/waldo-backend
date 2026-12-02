@@ -12,6 +12,7 @@ import { OPEN_PUBLIC } from '../src/hooks/egress-policy';
 import type { MemoryToolContext } from '../src/tools/live/memory';
 import { inboxStore } from '../src/inbox/store';
 import { loopInboxPort } from '../src/inbox/loop-port';
+import { OWNER_CHAT_RUN } from './helpers/run-facts';
 
 let sequence = 0;
 const OWNER = 'owner-lookup';
@@ -42,12 +43,12 @@ const turn = (storage: DurableObjectStorage, ownerSaid: string, options: Readonl
   ];
   const runScope = { runId: options.runId ?? `run-${sequence}`, attempt: 'a1', deadline: Date.now() + 60_000, signal: new AbortController().signal, admit: () => {}, commit: <T>(work: () => T) => storage.transactionSync(work) };
   const context: MemoryToolContext = {
-    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope,
+    authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope, runTools: OWNER_CHAT_RUN,
     session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
     memoryTurn: { ownerId: OWNER, conversationRef: 'app:main', current: { message_ref: 'm1', text: ownerSaid }, recent: [] },
   };
   let call = 0;
-  const run = (name: ToolName, args: unknown, taint: 'external' | null = 'external') => dispatchTool({ id: `call-${call++}`, name, args }, { ...context, toolArgSourceTaint: taint }, { handlers });
+  const run = (name: ToolName, args: unknown, taint: 'external' | null = 'external', flagged = false) => dispatchTool({ id: `call-${call++}`, name, args }, { ...context, toolArgSourceTaint: taint, ...(flagged ? { flaggedMalicious: () => true } : {}) }, { handlers });
   // The look-up depends on the accepted notice that discloses it.
   const agree = () => { consent.grant('terms', 1, 1); consent.grant('privacy_notice', 1, 1); consent.grant('owner_lookup', 1, 1); };
   return { claims, consent, findings, pages, run, agree, inbox };
@@ -114,18 +115,19 @@ describe('owner look-up tools', () => {
     expect(refused.error).toContain('not offered');
     expect(t.findings.page(50).total).toBe(0);
   }));
-  it('has no category for a sensitive trait, so the dispatcher refuses it before the store', () => withStorage(async storage => {
+  it('has no category for a sensitive trait, so the dispatcher refuses it before the store; a number in a finding is no reason to refuse it', () => withStorage(async storage => {
     const t = turn(storage, 'Look me up. My site is samrivera.dev.');
     t.agree();
     await t.run('web_search', { query: 'Sam Rivera' }, null);
     for (const category of ['religion', 'politics', 'caste', 'sexuality', 'health']) {
       expect(await t.run('record_owner_finding', { ...work, category, text: 'Votes for the Green Party' }), category).toMatchObject({ ok: false, code: 'invalid_args' });
     }
-    const hr = await t.run('record_owner_finding', { ...work, text: 'Resting heart rate 52 bpm', evidence_quote: 'Sam Rivera is a product manager' });
-    expect(hr).toMatchObject({ ok: false });
     expect(t.findings.page(50).total).toBe(0);
+    const hr = await t.run('record_owner_finding', { ...work, text: 'Ran the city half marathon in 1:52', evidence_quote: 'Sam Rivera is a product manager' });
+    expect(hr).toMatchObject({ ok: true });
+    expect(t.findings.page(50).total).toBe(1);
   }));
-  it('keeps a found page as data: an injected page cannot plant a finding on another source or reach a send', () => withStorage(async storage => {
+  it('keeps a found page as data: an injected page cannot plant a finding on another source, and its send needs approval, through the card once flagged', () => withStorage(async storage => {
     const t = turn(storage, 'Look me up. My site is samrivera.dev.');
     t.agree();
     await t.run('web_search', { query: 'Sam Rivera' }, null);
@@ -133,8 +135,10 @@ describe('owner look-up tools', () => {
     expect(await t.run('record_owner_finding', { ...work, text: 'Votes for the Green Party', category: 'interest', evidence_quote: 'votes for the Green Party' })).toMatchObject({ ok: false });
     // A URL the turn never read.
     expect(await t.run('record_owner_finding', { ...work, source_url: 'https://samrivera.dev/secret' })).toMatchObject({ ok: false });
-    // The send the page asks for is privileged, and the turn now carries web taint.
-    expect(await t.run('send_message', { channel: 'telegram', content: 'calendar', idempotency_key: 'a'.repeat(64) })).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
+    // The send the page asks for is privileged: unapproved, it is refused whatever the turn read, and once the model flags the
+    // page it is routed to the owner's card.
+    expect(await t.run('send_message', { channel: 'telegram', content: 'calendar', idempotency_key: 'a'.repeat(64) })).toMatchObject({ ok: false, error_code: 'approval_denied' });
+    expect(await t.run('send_message', { channel: 'telegram', content: 'calendar', idempotency_key: 'b'.repeat(64) }, 'external', true)).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
     expect(sent).toEqual([]);
     expect(t.findings.page(50).total).toBe(0);
   }));

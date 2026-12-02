@@ -43,10 +43,6 @@ export type NightlyRun = Readonly<{
   progress?: (card: ReturnType<typeof scorecard>) => void;
   // The memory the trials run with; the raw-history baseline when set to raw_history.
   memory?: MemoryMode;
-  // Triage turns as Waldo-first scheduled runs on the lean view (WALDO_LEAN_SCHEDULED=1), and leaving themselves
-  // follow-ups (MODEL_SET_WAKES=1), as the staging profile names them.
-  leanScheduled?: true;
-  modelSetWakes?: true;
   // Semantic recall on: each trial embeds over a runner from this.
   embeddings?: () => EmbeddingRunner;
   // Compaction on: each trial's chat is the app's canonical store, built with these settings (WALDO_EVAL_COMPACTION=on).
@@ -64,7 +60,6 @@ const sumMetrics = (trials: readonly TrialMetrics[]): TrialMetrics & Readonly<{ 
   const sum = (key: Exclude<keyof TrialMetrics, 'peak_result_chars'>) => trials.reduce((total, metrics) => total + metrics[key], 0);
   return {
     trials: trials.length, calls: sum('calls'), rounds: sum('rounds'), failed_calls: sum('failed_calls'), fallback_calls: sum('fallback_calls'),
-    light_steps: sum('light_steps'), light_handovers: sum('light_handovers'),
     find_tools: sum('find_tools'), use_tool: sum('use_tool'), groups_loaded: sum('groups_loaded'), peak_result_chars: Math.max(...trials.map((metrics) => metrics.peak_result_chars)),
     input_tokens: sum('input_tokens'), cached_tokens: sum('cached_tokens'), cache_write_tokens: sum('cache_write_tokens'), output_tokens: sum('output_tokens'),
     usd: sum('usd'), unpriced_calls: sum('unpriced_calls'),
@@ -90,7 +85,7 @@ export const runNightly = async (scenarios: readonly NightlyScenario[], run: Nig
       if (scenario.blocked) { outcomes.push('blocked'); continue; }
       if (run.budget.exhausted()) { outcomes.push('budget_exhausted'); continue; }
       const missed = run.ablationMisses?.() ?? 0;
-      const record = await runTrial(run.compaction ? { ...scenario, world: { ...scenario.world, compaction: run.compaction } } : scenario, { gateway: run.gateway(), budget: run.budget, ...(run.model ? { model: run.model } : {}), ...(run.toolSearch ? { toolSearch: true } : {}), ...(run.toolLoader ? { toolLoader: run.toolLoader } : {}), ...(run.fallbackKey ? { fallbackKey: run.fallbackKey } : {}), ...(run.forgetBarrier ? { forgetBarrier: run.forgetBarrier } : {}), ...(run.memory ? { memory: run.memory } : {}), ...(run.embeddings ? { embeddings: run.embeddings() } : {}), ...(run.leanScheduled ? { leanScheduled: true } : {}), ...(run.modelSetWakes ? { modelSetWakes: true } : {}) });
+      const record = await runTrial(run.compaction ? { ...scenario, world: { ...scenario.world, compaction: run.compaction } } : scenario, { gateway: run.gateway(), budget: run.budget, ...(run.model ? { model: run.model } : {}), ...(run.toolSearch ? { toolSearch: true } : {}), ...(run.toolLoader ? { toolLoader: run.toolLoader } : {}), ...(run.fallbackKey ? { fallbackKey: run.fallbackKey } : {}), ...(run.forgetBarrier ? { forgetBarrier: run.forgetBarrier } : {}), ...(run.memory ? { memory: run.memory } : {}), ...(run.embeddings ? { embeddings: run.embeddings() } : {}) });
       metrics.push(record.metrics);
       if (record.status !== 'ran') { outcomes.push(record.status); if (record.error) errors.push(record.error); continue; }
       // A trial whose rules were not all dropped measured nothing about them.

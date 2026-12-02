@@ -1,5 +1,5 @@
 import {
-  buildSessionState, LLM_TOOL_TURNS_MAX, MODEL_REASONING, taskResultSchema, toolParameters,
+  buildSessionState, LLM_TOOL_TURNS_MAX, MODEL_REASONING, PLANNING_EFFORT, taskResultSchema, toolParameters,
   type LLMTool, type LLMToolCall, type LLMToolTurn, type ModelName, type Provider, type TaskProfile, type TaskResult,
 } from '@waldo/contracts';
 import { DROPPED_STEPS_NOTE, leadingNote, NOTE_END, runToolLoop, type LoopExit, type LoopToolResult, type ToolLoopStep } from '../conversation/tool-loop';
@@ -9,10 +9,11 @@ import { ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess
 import { modelCost } from '../llm/pricing';
 import { OWNER_TURN_CALL_TIMEOUT_MS } from '../llm/time-budget';
 import { InMemoryCircuitBreaker, RuntimeLLMProvider, type BreakerSnapshot, type CircuitBreaker, type LLMGatewayAdapter } from '../llm/provider';
-import { numericHealthInJsonText, numericHealthInValue, sanitise } from '../scribe/sanitiser';
+import { sanitise } from '../scribe/sanitiser';
 import { TASK_LEASE_MS, type TaskBrief, type TaskTicket } from './jobs';
 import { FINISH_TASK, unreplayable } from './profiles';
 import { NUDGE_LINES, type NudgeCode } from './watchdog';
+import { TASK_STEP_RUN } from '../tools/run-authority';
 
 // One attempt of a task, as a worker runs it. The worker holds no handler, owner credential or memory, only the model
 // provider access its own calls need: the brain sends the tool definitions of the job's profile when the worker claims its
@@ -123,8 +124,7 @@ const droppedSteps = (dropped: readonly LLMToolTurn[]): string => {
   for (const turn of dropped) {
     const note = leadingNote(turn.output);
     if (note) carried.push(note.slice(DROPPED_STEPS_NOTE.length, -NOTE_END.length));
-    // The note is checkpointed, and arguments that carry a health reading are not stored.
-    if (unreplayable(turn.call.name)) acted.push(`${turn.call.name} ${numericHealthInJsonText(turn.call.arguments) ? '(arguments not kept)' : turn.call.arguments.slice(0, 300)} (already run; do not run it again)`);
+    if (unreplayable(turn.call.name)) acted.push(`${turn.call.name} ${turn.call.arguments.slice(0, 300)} (already run; do not run it again)`);
     else counts.set(turn.call.name, (counts.get(turn.call.name) ?? 0) + 1);
   }
   // On one line, so the note ends at its first NOTE_END whatever the arguments it quotes hold.
@@ -182,7 +182,7 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
   try {
     const text = await runToolLoop({
       handlers: [],
-      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
+      ctx: { authenticatedUserId: claim.ownerRef, trigger: 'user_message', canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: 'external', runTools: TASK_STEP_RUN, session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: now() }) },
       maxSteps: rounds,
       budget: { remaining: rounds, deadline: claim.deadlineAt },
       // A resumed step whose effect cannot be told apart from a crash is never offered to run again.
@@ -195,8 +195,6 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
             try { args = JSON.parse(call.arguments || '{}'); } catch { args = undefined; }
             const parsed = taskResultSchema.safeParse(args);
             if (!parsed.success) return { ok: false, error: `The result did not match ${FINISH_TASK}: ${parsed.error.issues.map(issue => issue.path.join('.') || 'result').join(', ')}.`, error_code: 'invalid_args', fix: `Call ${FINISH_TASK} again with every field.`, retryable: false, code: 'invalid_args' };
-            // A result is stored until the owner hears it, and the owner's health values are never stored.
-            if (numericHealthInValue(parsed.data)) return { ok: false, error: 'The result names health readings with their numbers, which a task never stores.', error_code: 'invalid_args', fix: `Describe them in words (for example "above the usual range") and call ${FINISH_TASK} again.`, retryable: false, code: 'rejected' };
             finished = parsed.data;
             return { ok: true, data: { recorded: true } };
           }
@@ -245,8 +243,8 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
 
 // The production model step: the owner's route policy on the model the brief asked for, through the scribe, with a call
 // timeout per round. A route that runs out of providers is unavailability, not the task failing.
-// strong: every task runs on the chat model, as it does with WALDO_LIGHT_CHAT on, where the owner's turns start on the lighter
-// one, and with WALDO_STRONG_ROLES on, where a reader job's findings decide what the owner is told.
+// strong: every task runs on the chat model, as it does with WALDO_STRONG_ROLES on, where a reader job's findings decide
+// what the owner is told.
 export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter, strong = false): TaskModel => {
   const health = access.health ?? new InMemoryCircuitBreaker();
   const { chat, auxiliary } = ownerModels(access);
@@ -258,7 +256,9 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
       trigger: 'user_message',
       policy: ownerRoutePolicy(model, chat, access),
       renderRequest: ({ step }) => {
-        const { effort, outputTokens } = MODEL_REASONING[step.model] ?? {};
+        // A deep brief plans on the chat model; a call that falls over to another provider's model keeps that model's own effort.
+        const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
+        const effort = claim.brief.effort === 'deep' && step.model === chat ? PLANNING_EFFORT : modelEffort;
         return {
           cache_key: `waldo-task:${claim.ownerRef}:${claim.profile}`, system, messages: [{ role: 'user' as const, content }],
           max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,

@@ -1,4 +1,5 @@
 import { appControlProjectionV1Schema } from '../../contracts/src/app/controls';
+import { APP_CONTRACT_HEADER } from '../../contracts/src/app/core';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { appControlsRequest, type AppControlsHost } from '../src/channels/app-controls';
@@ -9,8 +10,8 @@ const host = (storage: DurableObjectStorage): AppControlsHost => ({
   csrf: 'csrf-constellation', expires: Date.now() + 60_000, signedInAt: new Date().toISOString(), storage, assertCurrent: async () => {}, sessions: unused, view: unused, act: unused,
   account: { owner: 'owner-constellation', auth: null, purgeOwnerFiles: unused, eraseOwnerStorage: unused }, phone: {}, whatsappUnlinked: unused,
 });
-const get = async (storage: DurableObjectStorage, query: string) => {
-  const response = await appControlsRequest(new Request(`https://app.fixture.invalid/app/v1/controls?${query}`), host(storage));
+const get = async (storage: DurableObjectStorage, query: string, contract?: string) => {
+  const response = await appControlsRequest(new Request(`https://app.fixture.invalid/app/v1/controls?${query}`, contract ? { headers: { [APP_CONTRACT_HEADER]: contract } } : {}), host(storage));
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 };
 const data = (body: Record<string, unknown>) => {
@@ -96,4 +97,27 @@ it('refuses malformed paging and passes the pager errors through', async () => {
 it('fails closed when the memory read throws', async () => {
   const broken = { sql: { exec: () => { throw Error('storage reset'); } } } as unknown as DurableObjectStorage;
   expect(await get(broken, 'view=constellation')).toEqual({ status: 503, body: { error: 'projection_unavailable' } });
+});
+
+it('controls revision 28: a spot carries its date and kind, and a pattern its spot count, span, kinds and last change', async () => {
+  await owner(sql => {
+    graph(sql);
+    sql.exec("UPDATE claims SET on_date = '2026-09-28', kind = 'sleep', last_seen_at = '2026-10-09' WHERE id = 2");
+  }, async storage => {
+    const nodes = data((await get(storage, 'view=constellation&memory_view=interpretations&limit=50', 'controls=28')).body);
+    if (nodes.memory_view !== 'interpretations') throw Error('expected interpretations');
+    for (const node of nodes.items) expect(node).toMatchObject({ spot_count: 2, first_seen: '2026-10-01', last_seen: '2026-10-09', kinds: ['routine', 'sleep'], updated_at: '2026-10-09' });
+    const claims = data((await get(storage, 'view=constellation&memory_view=claims&limit=50', 'controls=28')).body);
+    if (claims.memory_view !== 'claims') throw Error('expected claims');
+    expect(claims.items.map(item => [item.text, item.kind, item.on_date])).toEqual([['Sleeps better after a walk', 'sleep', '2026-09-28'], ['Walks after lunch', 'routine', null]]);
+    const detail = data((await get(storage, `view=constellation&memory_view=detail&id=${nodes.items[0]!.id}`, 'controls=28')).body);
+    expect(detail).toMatchObject({ kind: 'interpretation', item: { spot_count: 2, updated_at: '2026-10-09' } });
+    // A build below 28 reads neither.
+    const older = data((await get(storage, 'view=constellation&memory_view=interpretations&limit=50', 'controls=27')).body);
+    if (older.memory_view !== 'interpretations') throw Error('expected interpretations');
+    for (const node of older.items) expect(node).not.toHaveProperty('spot_count');
+    const olderClaims = data((await get(storage, 'view=constellation&memory_view=claims&limit=50', 'controls=27')).body);
+    if (olderClaims.memory_view !== 'claims') throw Error('expected claims');
+    for (const item of olderClaims.items) expect(item).not.toHaveProperty('on_date');
+  });
 });

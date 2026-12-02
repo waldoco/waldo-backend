@@ -9,6 +9,7 @@ import { APP_CONTRACT_HEADER } from '../../contracts/src/app/core';
 import { OwnerDO } from '../src/channels/owner-do';
 import { handleApp } from '../src/channels/app-api';
 import { cardFor, dayPlanBook } from '../src/channels/day-cards';
+import { NIGHTLY_ID } from '../src/channels/episodes';
 import { schedulePreferences } from '../src/channels/schedule-preferences';
 import { loopBook } from '../src/channels/loops';
 import { questBook } from '../src/channels/quests';
@@ -105,7 +106,6 @@ it('lists the live schedules and the Brief and Close times, never a retired one 
     const day = await dayView(app);
     expect(day.data.schedule_controls).toEqual([
       { id: 'daily_brief', on: true, accepts: 'on_off', time: null, no_later_than: false }, { id: 'followups', on: true, accepts: 'on_off', time: null, no_later_than: false },
-      { id: 'nightly', on: true, accepts: 'on_off', time: null, no_later_than: false },
       { id: 'card:brief', on: true, accepts: 'time', time: cardFor('card:brief')!.defaultTime, no_later_than: false }, { id: 'card:close', on: true, accepts: 'time', time: cardFor('card:close')!.defaultTime, no_later_than: false },
     ]);
     // The strict app.v1 object still names all five, so an older build reads it unchanged.
@@ -120,9 +120,18 @@ it('lists the live schedules and the Brief and Close times, never a retired one 
   }, { revision: APP_CONTROLS_CLAIM_CONTROLS_REVISION });
 });
 
+it('an older build may still store nightly off, and the overnight memory pass stays armed', async () => {
+  await fixture(async ({ app, storage }) => {
+    const day = await dayView(app);
+    expect(receipt((await set(app, 'nightly', 'off', day.revision)).body)).toEqual(APP_SCHEDULE_RECEIPTS_V1.off);
+    expect((await dayView(app)).data.schedules.nightly).toBe(false);
+    expect(new Scheduler(storage.sql, storage, productionDeps()).read(NIGHTLY_ID)).not.toBeNull();
+  });
+});
+
 it('turns each schedule off and back on where the scheduler reads it, with a receipt for each, and says when nothing changed', async () => {
   await fixture(async ({ app }) => {
-    for (const id of ['daily_brief', 'followups', 'nightly']) {
+    for (const id of ['daily_brief', 'followups']) {
       let day = await dayView(app);
       expect([id, receipt((await set(app, id, 'off', day.revision)).body)]).toEqual([id, APP_SCHEDULE_RECEIPTS_V1.off]);
       day = await dayView(app);

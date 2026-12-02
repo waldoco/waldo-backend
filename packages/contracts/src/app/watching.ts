@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// "What I'm keeping an eye on": Waldo's own follow-ups (the open loops a run Waldo started left itself, MODEL_SET_WAKES), which
+// "What I'm keeping an eye on": Waldo's own follow-ups (the open loops a run Waldo started left itself), which
 // the owner can see, close or move. GET /app/v1/watching lists the open ones in due order; POST /app/v1/watching/close and
 // /app/v1/watching/move change one. Additive routes: a build that does not call them sees nothing change. Titles and reasons
 // are the model's words, never a health value; `from_outside` marks one set by a run that had read outside text, whose words

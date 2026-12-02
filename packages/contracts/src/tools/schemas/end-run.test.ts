@@ -17,6 +17,8 @@ describe('end_run arguments', () => {
     expect(endRunArgsSchema.safeParse({ outcome: 'follow_up', reason: 'x', message: 'hi' }).success).toBe(false);
     expect(endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: '   ' }).success).toBe(false);
     expect(endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r'.repeat(END_RUN_REASON_MAX_CHARS + 1) }).success).toBe(false);
+    expect(endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'add', at: '2026-12-01T17:00', note: 'n'.repeat(END_RUN_REASON_MAX_CHARS) }] }).success).toBe(true);
+    expect(endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'skip', id: 'baseline:close:2026-12-01', reason: 'n'.repeat(END_RUN_REASON_MAX_CHARS + 1) }] }).success).toBe(false);
     expect(endRunArgsSchema.safeParse({ outcome: 'skip', reason: 'x' }).success).toBe(false);
     expect(endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'x', at: '17:00' }).success).toBe(false);
   });

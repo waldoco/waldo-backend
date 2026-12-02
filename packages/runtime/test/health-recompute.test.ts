@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { loopBook } from '../src/channels/loops';
 import { HEALTH_RECOMPUTE_ID, HEALTH_RECOMPUTE_WINDOW_MS, healthRecompute } from '../src/health/recompute';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
 import { HEALTH_SAMPLES_PATH, notifyOwnerHealthSamples, verifiedHealthSamples } from '../src/health/zone-change-route';
 import { armAlarm } from '../src/scheduler/alarm-slot';
 import { ensureSchema } from '../src/tracer/schema';
@@ -123,7 +122,7 @@ const entry = (state: DurableObjectState, id = HEALTH_RECOMPUTE_ID) => state.sto
 const seriesReads = (vitals: boolean) => plane.calls.filter(call => call.fn === 'health_series_read' && Array.isArray(call.payload.signals) && call.payload.signals.includes('respiratory_rate') === vitals);
 const reads = () => seriesReads(false);
 const writtenDays = () => plane.calls.filter(call => call.fn === 'health_context_write').map(call => call.payload.day);
-const pending = (state: DurableObjectState) => state.storage.sql.exec<{ day: string }>("SELECT day FROM health_trigger_pending").toArray().map(row => row.day);
+const pending = (state: DurableObjectState) => state.storage.sql.exec<{ day: string }>("SELECT day FROM health_trigger_wakes WHERE reason = 'zone_change'").toArray().map(row => row.day);
 const recomputeLogs = () => printed.flatMap(line => { try { const entry = JSON.parse(line) as Record<string, unknown>; return entry.hop === 'health_recompute' ? [{ ok: entry.ok, code: entry.code, ...('error_code' in entry ? { error_code: entry.error_code } : {}) }] : []; } catch { return []; } });
 const tableExists = (state: DurableObjectState, name: string) => state.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name).toArray().length > 0;
 // Today's row as an earlier upload left it, in another Recovery zone than the readings now give.
@@ -265,10 +264,10 @@ describe('the owner object recomputes the derived rows', () => {
       expect(seriesReads(true)).toHaveLength(1);
       expect(writtenDays()).toEqual(['2026-10-20', '2026-10-21']);
       expect(pending(state)).toEqual(['2026-10-21']);
-      expect(entry(state, HEALTH_TRIGGER_ID)).toMatchObject({ kind: 'patrol' });
       expect(entry(state)).toBeNull();
       for (const leak of LEAKS) for (const [where, text] of [['tables and storage', dump(state)], ['printed lines', printed.join('\n')]] as const) expect(text, `${leak} in ${where}`).not.toContain(leak);
-      expect(recomputeLogs()).toEqual([{ ok: true, code: 'written' }]);
+      // The console prints only failed hops: a recompute that wrote prints nothing.
+      expect(recomputeLogs()).toEqual([]);
     });
   });
 
@@ -287,7 +286,7 @@ describe('the owner object recomputes the derived rows', () => {
     });
   });
 
-  it('recomputes in the owner\'s quiet hours, while the health trigger it arms still waits for them to end', async () => {
+  it('recomputes in the owner\'s quiet hours', async () => {
     earlierToday('2026-10-22');
     vi.setSystemTime(Date.parse('2026-10-21T20:00:00Z')); // 01:30 in Kolkata
     await withOwner(async ({ state, upload, pass }) => {
@@ -297,9 +296,6 @@ describe('the owner object recomputes the derived rows', () => {
       await pass();
       expect(writtenDays()).toEqual(['2026-10-21', '2026-10-22']);
       expect(pending(state)).toEqual(['2026-10-22']);
-      await pass();
-      expect(entry(state, HEALTH_TRIGGER_ID)!.due_at).toBe(Date.parse('2026-10-22T01:30:00Z')); // 07:00 in Kolkata
-      expect(tableExists(state, 'health_trigger_runs') ? state.storage.sql.exec('SELECT 1 FROM health_trigger_runs').toArray() : []).toEqual([]);
     });
   });
 
@@ -375,7 +371,8 @@ describe('the recompute\'s trace', () => {
       await upload();
       vi.setSystemTime(entry(state)!.due_at);
       await pass();
-      expect(recomputeLogs()).toEqual([{ ok: true, code: 'written' }, { ok: false, code: 'failed', error_code: 'series_read:no_answer' }]);
+      // The console prints only the failed run; the machine roots below hold both.
+      expect(recomputeLogs()).toEqual([{ ok: false, code: 'failed', error_code: 'series_read:no_answer' }]);
       expect(roots(state)).toEqual([{ trace: expect.stringMatching(/^health-recompute:/), ok: 1 }, { trace: expect.stringMatching(/^health-recompute:/), ok: 0 }]);
       const recomputeRoots = () => spans().filter(span => span.name.endsWith('.machine') && attribute(span, 'langfuse.observation.metadata.trace_key')?.startsWith('health-recompute:'));
       await vi.waitFor(() => expect(recomputeRoots()).toHaveLength(2));

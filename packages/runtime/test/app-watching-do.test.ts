@@ -34,7 +34,7 @@ it('lists Waldo\'s own follow-up to a signed-in app and a move re-arms its one-l
     });
     const settings = { ...env, OPENAI_API_KEY: 'synthetic-model-key', WALDO_OWNER_TELEGRAM_ID: undefined, COMMON_OWNER_TASKS: '0', COMMON_BROWSER_REGISTRATION: undefined, BROWSER: undefined,
       WALDO_ENVIRONMENT: 'staging', WALDO_OWNER_DO_NAMESPACE: 'watching-app-owner', WALDO_OWNER_TIMEZONE: 'UTC', SUPABASE_PROJECT_URL: DIRECTORY, SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key',
-      WALDO_ROUTER_HMAC_SECRET: 'fictional-watching-router-secret-000000000', RESPONSIBILITY_RATE_LIMITER: { limit: async () => ({ success: true }) }, ONE_LOOP: '1', MODEL_SET_WAKES: '1' };
+      WALDO_ROUTER_HMAC_SECRET: 'fictional-watching-router-secret-000000000', RESPONSIBILITY_RATE_LIMITER: { limit: async () => ({ success: true }) } };
     const instance = new OwnerDO(state, settings as never);
     state.storage.kv.put('do_name', name); state.storage.kv.put('origin', 'https://app.fixture.invalid'); state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
     const routed = { ...settings, OWNER_DO: { idFromName: (n: string) => env.OWNER_DO!.idFromName(n), get: () => ({ fetch: (r: Request) => instance.fetch(r) }) } } as never;

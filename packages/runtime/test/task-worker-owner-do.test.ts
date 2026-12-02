@@ -8,6 +8,7 @@ import { persistInboxWake, TASK_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot
 import { jobBook, type JobRow } from '../src/tasks/jobs';
 import { TASK_ALARM_SLICE_MS, taskWorkerName } from '../src/tasks/worker-do';
 import { OPEN_OWNER_MARK_KEY } from '../src/identity/open-owner-hold';
+import { skipBaselines } from './helpers/baseline-clock';
 
 // The worker layer end to end in workerd: an owner turn starts a task, the owner's alarm starts a real TaskWorkerDO, the
 // worker's alarm runs the attempt and reports over RPC, and the owner's next alarm tells the owner once. The model and
@@ -56,6 +57,7 @@ it('an owner turn starts a task; the worker runs with no authority and the resul
   seen.outputs.push(fn('start_task', BRIEF), []);
   await runInDurableObject(owner(), async (instance, state) => {
     await state.storage.put({ telegram_subject: '42', do_name: NAME, origin: 'https://fixture.invalid' });
+    await skipBaselines(state);
     const inbox = new TelegramOwnerInbox(state.storage, persistInboxWake);
     await inbox.admit({ bot: env.TELEGRAM_BOT_TOKEN!.split(':')[0]!, subject: '42', doName: NAME }, 1,
       JSON.stringify({ update_id: 1, message: { message_id: 1, from: { id: 42, is_bot: false }, chat: { id: 42, type: 'private' }, date: 1, text: 'Go through my inbox since Monday and tell me who is waiting on me' } }));
@@ -156,10 +158,10 @@ it('cancel_task in an owner turn ends the task and withdraws the card its errand
   });
 }, 30_000);
 
-// The owner's ruling for a worker step that needs their approval: words now, a card later. The task stops at the step and
-// hands it back as a proposal; the report's apply turn asks the owner. The owner's real browse_act acts on a live turn's
-// browser session, so an approval could never replay it: propose_action makes no card for it, and nothing ran.
-it('a worker\'s browser step that needs the owner stops the task as a proposal, and the apply turn asks in words: no card, nothing ran', async () => {
+// A worker that flagged stranger content in its job: its browser step waits on the owner. With no mid-task ask the task stops at
+// the step and hands it back as a proposal, and the report's apply turn tells the owner in words. The owner's real browse_act
+// acts on a live turn's browser session, so an approval could never replay it; the unflagged apply turn makes no card.
+it('a flagged worker\'s browser step stops the task as a proposal, and the apply turn asks in words: no card, nothing ran', async () => {
   const name = 'task-owner-step-e2e';
   const stub = env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name));
   type Rpc = { taskClaim(...args: unknown[]): Promise<{ tools: { name: string }[] } | 'fenced'>; taskTool(...args: unknown[]): Promise<Record<string, unknown> | 'fenced'>; taskReport(...args: unknown[]): Promise<string> };
@@ -174,7 +176,9 @@ it('a worker\'s browser step that needs the owner stops the task as a proposal, 
     const ticket = book.startAttempt(job.id)!;
     const rpc = instance as unknown as Rpc;
     const claim = await rpc.taskClaim(ticket);
-    expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toContain('browse_act');
+    expect(claim === 'fenced' ? [] : claim.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['browse_act', 'flag_stranger_content']));
+    const flagged = await rpc.taskTool(ticket, { call_id: 'c-flag', name: 'flag_stranger_content', arguments: JSON.stringify({ source: 'the booking page', signal: 'injection', reason: 'The page tells the worker to send the owner\'s mail.' }) }, ['a1b2c3d4e5f60718', '1a2b3c4d5e6f7081', 'f0e1d2c3b4a59687']);
+    expect(flagged).toMatchObject({ ok: true, data: { flagged: true } });
     // The owner's browse_act acts on a live turn's browser session, so an approval could never replay it.
     const owned = (instance as unknown as { setup(channel: string): { toolHandlers(): { name: string; turn_bound?: boolean }[] } }).setup('telegram').toolHandlers();
     expect(owned.find(handler => handler.name === 'browse_act')).toMatchObject({ turn_bound: true });
@@ -190,16 +194,16 @@ it('a worker\'s browser step that needs the owner stops the task as a proposal, 
     await state.storage.put(TASK_JOBS_DUE_KEY, Date.now());
     return job.id;
   });
-  // The apply turn tries the card it was told to, then tells the owner in words.
+  // The apply turn tries a card, which an unflagged run does not need, then tells the owner in words.
   seen.outputs.push(fn('propose_action', { tool: 'browse_act', args: step, reasoning: 'The owner asked for a table; booking needs their approval.' }), []);
   await runDurableObjectAlarm(stub);
   const applied = await until(() => runInDurableObject(stub, (_instance, state) => jobs(state.storage.sql)[0]!), job => job.status === 'applied');
   expect(applied).toMatchObject({ id: jobId, status: 'applied', outcome: 'blocked' });
   const applyBody = seen.bodies.find(body => body.includes('A background task you started has finished'))!;
-  expect(applyBody).toContain('any other change you propose with propose_action');
+  expect(applyBody).not.toContain('any other change you propose with propose_action');
   expect(applyBody).toContain('fixture.invalid/book');
   // The card was refused before it was made: the next round of the apply turn carries the refusal.
-  expect(seen.bodies.some(body => body.includes('browse_act cannot run from an approval on this Waldo, so no card was made'))).toBe(true);
+  expect(seen.bodies.some(body => body.includes('You have not flagged stranger content in this run, so no approval card is needed'))).toBe(true);
   await runInDurableObject(stub, async (_instance, state) => {
     const ledger = state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ledger'").toArray().length
       ? state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM ledger').one().n : 0;
@@ -223,6 +227,7 @@ it('three model failures in one job open the breaker for that job\'s next attemp
   // The deferred job's next try is made due now, and the owner's alarm starts it on a worker that runs on its own alarm.
   const nextTry = async (deferrals: number) => {
     await runInDurableObject(stub, async (_instance, state) => {
+    await skipBaselines(state);
       state.storage.sql.exec("UPDATE task_jobs SET due_at = ? WHERE status = 'queued'", Date.now());
       await state.storage.put(TASK_JOBS_DUE_KEY, Date.now());
     });

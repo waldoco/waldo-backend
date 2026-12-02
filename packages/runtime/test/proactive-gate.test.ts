@@ -22,8 +22,8 @@ describe('proactiveGate', () => {
   it('no Google connection stays closed', () => {
     expect(proactiveGate({ ...base, googleConnected: false })).toEqual({ open: false, reason: 'no_google' });
   });
-  it('volume low and quiet hours close it', () => {
-    expect(proactiveGate({ ...base, proactivity: { ...base.proactivity, volume: 'low' } })).toEqual({ open: false, reason: 'volume_low' });
+  it('quiet hours close it; the volume setting does not', () => {
+    expect(proactiveGate({ ...base, proactivity: { ...base.proactivity, volume: 'low' } })).toEqual({ open: true });
     expect(proactiveGate({ ...base, proactivity: { quiet_start: '11:00', quiet_end: '13:00', volume: 'normal' } })).toEqual({ open: false, reason: 'quiet_hours' });
   });
   it('is re-evaluated at delivery: an owner who disables while work is queued closes it', () => {

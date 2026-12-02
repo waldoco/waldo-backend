@@ -7,7 +7,6 @@ import { ClosedRunError } from '../src/channels/run-effect-scope';
 import type { TaskHost } from '../src/tasks/brain';
 import { jobBook, TASK_LEASE_MS, TASK_MAX_RUNNING, type CreateJob, type JobBook, type TaskBrief, type TaskTicket } from '../src/tasks/jobs';
 import { cardWaitsIn, REPORT_HOLD_MAX_MS, REPORT_HOLD_RECHECK_MS, resultApplyText, runJobsLane, type JobsLaneDeps } from '../src/tasks/lane';
-import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 import { promiseRetry } from '../src/tasks/retry-turn';
 import { fixedReport, progressNote, retryParkedNotice } from '../src/prompt/fixed-lines';
 import { JOB_START_GRACE_MS } from '../src/tasks/jobs';
@@ -445,12 +444,12 @@ describe('a report after the owner may already have heard it', () => {
     });
   });
 
-  it('an exchange that carried outside text runs the report tainted, with the outside-text ceiling and the sends that only raise a card', async () => {
+  it('an exchange that carried outside text marks the report as outside, with the same tools as any report', async () => {
     await withLane(async ({ book, deps }) => {
       reported(book, 'k1');
       const turns: Turn[] = [];
       await runJobsLane(deps({ ...capture(turns), recentExchange: () => ({ text: 'Waldo: the vendor says yes.', outside: true }) }));
-      expect(turns[0]).toMatchObject({ taint: 'external', tools: [...OUTSIDE_TEXT_JOB_TOOLS, 'send_email', 'send_message'] });
+      expect(turns[0]).toMatchObject({ taint: 'external', tools: ['search_communication'] });
     });
   });
 
@@ -553,20 +552,20 @@ describe('R-4: the retried turn', () => {
         expect(text).toMatch(/not shown here/);
         expect(text).not.toMatch(/may be in this conversation|the conversation after it/);
       }
-      expect(asked.find(text => !text.includes('<owner_message>'))).toMatch(/ask them to send it again/);
+      for (const text of asked) expect(text).toContain('<owner_message>');
     });
   });
 
-  it('a message with health values is not kept in the job; the retry says where to find it', async () => {
+  it('a message with health values is kept in the job, and the retry quotes it whole', async () => {
     await withLane(async ({ book, clock, deps }) => {
       promiseRetry(book, { traceId: 'app-8', conversationRef: 'app:owner', surface: 'app', text: 'My HRV was 38 ms today, should I train?', taint: null, receivedAt: clock.at }, 'UTC', clock.at);
       const [job] = book.open();
-      expect(job!.brief_json).not.toContain('38');
+      expect(job!.brief_json).toContain('38 ms');
       clock.at += 2 * 60_000;
       let asked = '';
       await runJobsLane(deps({ turn: async (_job, _trace, text) => { asked = text; return 'ok'; } }));
-      expect(asked).not.toContain('<owner_message>');
-      expect(asked).toContain('ask them to send it again');
+      expect(asked).toContain('<owner_message>');
+      expect(asked).toContain('My HRV was 38 ms today');
     });
   });
 
