@@ -28,9 +28,7 @@ export const capToolOutput = (output: string, offload: ToolOutputStore, callId?:
   // The call id is the provenance the store records (owner re-review on #212): receipts later
   // honor a marker only when the stored record belongs to the call whose text carries it.
   const stored = offload.put(output, callId === undefined ? undefined : { call_id: callId });
-  return stored.truncated
-    ? `${output.slice(0, head)}\n[partial output stored as ${stored.id}: first ${stored.stored_chars} of ${stored.original_chars} characters kept (store bound); the tail is NOT retrievable - re-run the tool with narrower arguments if you need it. call read_tool_output with this id, offset and length to read the stored part]`
-    : `${output.slice(0, head)}\n[full output stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
+  return `${output.slice(0, head)}\n[full output stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
 };
 
 // model: the model that answered, when one did; its provider's cache lifetime decides when old results may be cleared.
@@ -105,7 +103,7 @@ export const clearedToolResult = (name: string, result: ClearedResult): string =
   const head = clearedHead(name, result.ok);
   const receipt = result.receipt ? ` Its link: ${result.receipt}.` : '';
   const back = result.stored
-    ? ` Its full output is stored as ${result.stored.id}${result.stored.truncated ? ` (first ${result.stored.stored_chars} of ${result.stored.original_chars} characters)` : ''}; call read_tool_output with this id to read it again.${result.repeatable ? '' : ' Do not repeat the call.'}`
+    ? ` Its full output is stored as ${result.stored.id}; call read_tool_output with this id to read it again.${result.repeatable ? '' : ' Do not repeat the call.'}`
     : result.repeatable ? ' Run it again if you still need it.' : ' Do not repeat the call; answer from what you know of it.';
   return `${head}${receipt}${back}]`;
 };
