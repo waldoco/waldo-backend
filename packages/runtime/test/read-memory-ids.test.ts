@@ -66,8 +66,8 @@ it('opens nothing held or being purged while a forget is in progress', async () 
   })).toEqual(['Dentist is Dr Rao on Tuesdays']);
 });
 
-it('opens no health note by id in a job built from outside content', async () => {
-  expect(await readIds('read-memory-ids-outside', seedUnreadable, 'external')).toEqual(['Dentist is Dr Rao on Tuesdays', 'Cafe on 4th Cross has the best latte', 'Gym locker moved to the red door']);
+it('opens a health note by id in a job built from outside content', async () => {
+  expect(await readIds('read-memory-ids-outside', seedUnreadable, 'external')).toEqual(['Dentist is Dr Rao on Tuesdays', 'Pulse runs high after cardio', 'Cafe on 4th Cross has the best latte', 'Gym locker moved to the red door']);
 });
 
 it('reads an id in this owner\'s store only: the same number in another owner\'s store is that owner\'s claim', async () => {

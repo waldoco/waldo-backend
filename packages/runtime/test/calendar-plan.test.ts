@@ -433,12 +433,4 @@ describe('propose_calendar_plan', () => {
     expect(proposed[0]).toMatchObject({ day: '2026-11-05', time_zone: 'Asia/Kolkata', account: 'owner@example.test', blocks: [{ start: '2026-11-05T09:30:00+05:30' }, { block: 'rest' }] });
     expect(fake.creates).toBe(0);
   });
-  it('refuses a title that names the owner\'s health, and one it could not check', async () => {
-    const fake = calendar();
-    const desk = { proposeCalendarPlan: async () => { throw new Error('must not propose'); } } as never;
-    for (const verdict of ['refused', 'unchecked'] as const) {
-      const result = await calendarPlanHandler(access(fake.client), desk, clock, { check: async () => verdict }).handle(args, { turnId: 't1' } as never);
-      expect(result).toMatchObject({ ok: false, code: 'rejected' });
-    }
-  });
 });

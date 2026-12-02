@@ -7,7 +7,7 @@ import { fence, type ClaimStore } from '../memory/claims';
 import { heldTopicsOf, holdsIn } from '../memory/forget-guard';
 import { fenced, quoted } from '../prompt/turn-prompt';
 import { importSourceOf } from '../memory/import-ref';
-import { outsideView } from '../memory/outside-view';
+import { withoutHealth } from '../memory/outside-view';
 import { numericHealthIn } from '../scribe/sanitiser';
 import { isSetupRef, QUESTION_REF_PREFIX } from './first-run';
 
@@ -77,8 +77,8 @@ const OWN_FILES = "What the owner wrote about themselves in their own notes or a
 // kept out of memory, no answer about the body and no health read is in it.
 export const summaryInput = (deps: Readonly<{ claims: ClaimStore; healthMemory(): boolean; goal(): string | null; question?(id: string): string | null; asked?(): readonly string[] }>): string => {
   const said = setupText(deps.claims, deps.healthMemory, deps.goal, deps.question);
-  // With health kept out of memory, a constellation drawn from health stays out, as it does for a call built from outside content.
-  const nodes = (deps.healthMemory() ? deps.claims : outsideView(deps.claims)).nodes().filter((node) => node.status === 'active')
+  // With health kept out of memory, a constellation drawn from health stays out.
+  const nodes = (deps.healthMemory() ? deps.claims : withoutHealth(deps.claims)).nodes().filter((node) => node.status === 'active')
     .map((node) => `- ${node.label}: ${node.summary}`);
   // An import is never instructions. What a chat export inferred is evidence about the owner, never their word; a notes or
   // memory file holds the owner's own statements (origin owner), read as their words.

@@ -9,7 +9,6 @@ import { archiveCarries } from '../../history/archive';
 import { HEALTH_SPAN_MARKER, numericHealthIn } from '../../scribe/sanitiser';
 import type { ToolDispatcherContext } from '../dispatcher';
 import { fuseRanked, type NearHit, type SemanticRecall } from '../../memory/semantic-recall';
-import { outsideSafe } from '../../memory/outside-view';
 import { personCard, StalePersonRef, type Person } from '../../memory/people';
 import { ownerParts, type MemoryOwnerTurn } from '../owner-words';
 import { importedQuote, importSourceOf } from '../../memory/import-ref';
@@ -106,9 +105,9 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
   const ready = async (ctx: MemoryToolContext) => { ctx.runScope?.admit(); await ctx.assertTaskSourceCurrent?.(); ctx.runScope?.admit(); };
   const hidden = (claim: Claim) => store.pendingTopics().some(topic => [claim.text, claim.evidence, claim.source_ref, (claim as Claim & { aliases?: string | null }).aliases].some(text => typeof text === 'string' && (carriesTopic(text, topic) || hidesTopic(text, topic))));
   const blocked = (text: string) => store.barred(text);
-  // A claim a turn may read: nothing being forgotten, and in a turn that read outside content nothing fenced from it. A note
-  // learned from outside content reads like any other, with its origin shown. A person is shown only through such a claim.
-  const readableIn = (outside: boolean) => (claim: Claim) => !hidden(claim) && (!outside || outsideSafe(claim));
+  // A claim a turn may read: nothing being forgotten. A note learned from outside content reads like any other, with its origin
+  // shown. A person is shown only through such a claim.
+  const readable = (claim: Claim) => !hidden(claim);
   // A run Waldo started has no owner message, so what it saves is its own read: an agent note sourced to the run, or, once the
   // run has read outside content, a note learned from that content, as in chat. It replaces nothing, names no one and carries
   // no health detail (synced readings are read live and never kept in memory), so it cannot change what the owner told Waldo.
@@ -176,7 +175,7 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         if (outside && [args.text, args.evidence_quote, ...(args.aliases ?? []), ...personTexts].some(text => text.includes(HEALTH_SPAN_MARKER) || numericHealthIn(text))) return fail('This turn read outside content (mail, a web page or a connected tool), so memory stores no health reading from it. Save the note without the reading, or save nothing.');
         const claims = store.claims();
         // Which claim the model means is its call; code only finds the one active claim this turn may read that has that text.
-        const named = args.replaces_text === undefined ? [] : claims.filter(readableIn(ctx.memoryOutside === true || outside))
+        const named = args.replaces_text === undefined ? [] : claims.filter(readable)
           .filter(claim => normalizeForGrounding(claim.text) === normalizeForGrounding(args.replaces_text!));
         if (args.replaces_text !== undefined && named.length !== 1) return fail(named.length
           ? `More than one active claim reads that way (${named.map(claim => `c${claim.id}`).join(', ')}). Pass the one meant as replaces_id.`
@@ -206,7 +205,6 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
           const people = store.people.link(id, links, now());
           // A new person whose name memory already holds: which one is meant is the model's call, so it is shown the others.
           // Like a read, it shows each one only through claims this turn may read.
-          const readable = readableIn(ctx.memoryOutside === true || outside);
           const namesakes = links.flatMap((link, index) => link.name === undefined ? [] : store.people.all()
             .filter(row => row.id !== people[index] && row.name.trim().toLowerCase() === link.name!.trim().toLowerCase())
             .flatMap(row => {
@@ -258,7 +256,6 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         // The DO binds the database to this conversation: an owner turn for another conversation never selects it, even if
         // a model knows a local claim id. A machine turn on this owner's DO (a brief, a mail follow-up) carries no owner turn and reads.
         if (ctx.memoryTurn !== undefined && !admitted(ctx)) return fail('Authenticated owner memory context is unavailable.');
-        const readable = readableIn(ctx.memoryOutside === true);
         if (people === true || person !== undefined) {
           if (!deps.people) return fail(PEOPLE_OFF);
           const today = now().slice(0, 10);

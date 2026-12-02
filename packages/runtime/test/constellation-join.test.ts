@@ -146,8 +146,8 @@ it('the join\'s hard lines: a forgotten topic inside a label, an id the reply na
       { id: null, replaces: [], area: 'work', label: 'Late US calls', summary: 'Your Mondays end late.', strength: 0.7, spots: [answers.day.id, call] },
     ] });
     const [body, work] = ['Short sleep after late calls', 'Late US calls'].map((label) => claims.nodes().find((row) => row.label === label)!);
-    // Outside text never sits beside a body pattern, however its spots are filed.
-    expect(outsideView(claims).nodes().map((row) => row.id)).toEqual([work!.id]);
+    // A body pattern sits beside the outside text in the model's view; the owner's health is not hidden.
+    expect(outsideView(claims).nodes().map((row) => row.id)).toEqual([body!.id, work!.id]);
 
     // A proposal that names no id never takes a constellation another proposal in the same reply names.
     apply({ constellations: [

@@ -7,7 +7,7 @@ import { dispatchTool } from '../src/tools/dispatcher';
 import { sanitise } from '../src/scribe/sanitiser';
 import { claimStore, memoryPrompt } from '../src/memory/claims';
 import { importHandlers, quotedIn, readExport } from '../src/memory/imports';
-import { outsideSafe } from '../src/memory/outside-view';
+import { healthNote } from '../src/memory/outside-view';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 import { claimHeldAs, appClaimActions } from '../src/channels/dashboard-memory-actions';
 import { TOOL_RECORDS } from '../src/tools/records';
@@ -309,7 +309,7 @@ describe('what a re-import, a pasted log, a pasted secret and loose quoting cann
     expect(results.map(r => r.status)).toEqual(['stored', 'refused']);
     const kept = t.claims.claims()[0]!;
     expect(kept.kind).toBe('health');
-    expect(outsideSafe(kept)).toBe(false);
+    expect(healthNote(kept)).toBe(true);
   }));
 
   it('takes a quote only as the owner wrote it, on word edges, and stores it that way', () => {

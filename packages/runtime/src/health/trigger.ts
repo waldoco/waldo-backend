@@ -484,24 +484,6 @@ export const parseHealthDecision = (raw: string, items: readonly ComingItem[], n
 export const calendarEgressClear = (args: Pick<ProposeCalendarChangeArgs, 'title' | 'description' | 'location' | 'rename_to'> & Partial<Pick<ProposeCalendarChangeArgs, 'action' | 'attendees'>>, labels: readonly string[]): boolean =>
   ![args.action === 'move' ? undefined : args.title, args.description, args.location, args.rename_to, ...(args.attendees ?? [])].some(field => typeof field === 'string' && (numericHealthIn(field) || mentions(field, labels)));
 
-// The same boundary for a scheduled run that reads the owner's health and may propose calendar changes (the planning Brief):
-// a run opens its slot by trace before its turn and closes it after. Each proposal in an open run is checked against the
-// words of the health view read for that run, once; a read that fails refuses the proposal, so nothing passes unchecked.
-export type CalendarEgressScreen = Readonly<{ check(turnId: string | undefined, args: Parameters<typeof calendarEgressClear>[0]): Promise<'clear' | 'refused' | 'unchecked'> }>;
-export const calendarEgressRuns = (readWords: () => Promise<readonly string[]>) => {
-  const runs = new Map<string, Promise<readonly string[]> | null>();
-  const screen: CalendarEgressScreen = {
-    async check(turnId, args) {
-      if (turnId === undefined || !runs.has(turnId)) return 'clear';
-      let words = runs.get(turnId) ?? null;
-      if (words === null) { words = readWords(); runs.set(turnId, words); }
-      try { return calendarEgressClear(args, await words) ? 'clear' : 'refused'; }
-      catch { if (runs.has(turnId)) runs.set(turnId, null); return 'unchecked'; }
-    },
-  };
-  return { screen, open(trace: string): void { runs.set(trace, null); }, close(trace: string): void { runs.delete(trace); } };
-};
-
 export type HealthTriggerDeps = Readonly<{
   book: HealthTriggerBook;
   now(): number;

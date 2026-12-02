@@ -53,11 +53,10 @@ import { FIND_TOOLS, harnessToolLoader, META_TOOLS, toolOfCall } from '../tools/
 import { eligibleHandlers } from '../tools/eligibility';
 import { fitPromptToBudget } from '../prompt/fit-prompt';
 import { ownerProfilePrompt } from '../memory/owner-profile';
-import { CONSTELLATION_BLOCK_MAX_CHARS, fence, fittingLines, FORGOTTEN, withoutBringUpLess, applyClaimOps, applyPromotion, CLAIM_OPS_SCHEMA, FLUSH_INSTRUCTION, flushInput, HEALTH_NOTES_OFF, turnMemoryPrompt, MIGRATION_INSTRUCTION, NIGHTLY_MEMORY_INSTRUCTION, nightlyInput, promotionInstruction, PROMOTION_SCHEMA, promotionInput, SOURCE_CLAIMS_SCHEMA, OUTCOME_MEMORY_INSTRUCTION, outcomesInput, withoutHealthClaims, type ClaimStore, RETIRE_RULES } from '../memory/claims';
+import { fence, FORGOTTEN, withoutBringUpLess, applyClaimOps, applyPromotion, CLAIM_OPS_SCHEMA, FLUSH_INSTRUCTION, flushInput, HEALTH_NOTES_OFF, turnMemoryPrompt, MIGRATION_INSTRUCTION, NIGHTLY_MEMORY_INSTRUCTION, nightlyInput, promotionInstruction, PROMOTION_SCHEMA, promotionInput, SOURCE_CLAIMS_SCHEMA, OUTCOME_MEMORY_INSTRUCTION, outcomesInput, withoutHealthClaims, type ClaimStore, RETIRE_RULES } from '../memory/claims';
 import { OWNER_WORDS_CHECK_FORMAT, OWNER_WORDS_CHECK_INSTRUCTION, ownerWordsCheckInput, ownerWordsStated, type OwnerWordsCheck } from '../memory/owner-words-check';
 import { sha256Hex } from '../context-composer/canonical';
-import { confirmedBodyPatterns, outsideView, ownNotesView } from '../memory/outside-view';
-import { HEALTH_PATTERN_MAX_CHARS, HEALTH_PATTERNS_MAX } from '../context-composer/admission';
+import { outsideView, ownNotesView } from '../memory/outside-view';
 import { SUMMARY_INSTRUCTION, SUMMARY_SCHEMA } from '../onboarding/summary';
 import type { ConversationStore, WindowStart } from './conversation-store';
 import { reactionInstruction, reactionSchema } from './reactions';
@@ -562,19 +561,8 @@ export const createOwnerResponder = (
   const forgetBarrierMode: ForgetBarrierMode = privateOwner?.forgetBarrier ?? 'reads';
   const barrier = () => forgetBarrier(heldTopics(), forgetBarrierMode);
   const promptMemory = (): ClaimStore | undefined => memory && barrierMemory(memory, heldTopics);
-  // A run built from outside content, or one whose mark follows what it reads, reads memory through a view that keeps out every
-  // pattern drawn from health. The ones the owner confirmed, in the owner's own wording, ride with the shared health they rest on,
-  // the one block such a run may already hold the owner's body in. They are read on each compose, so a forget made mid-run takes
-  // them out at once.
-  const withPatterns = async (read: Promise<HealthRead>): Promise<HealthRead> => {
-    const shared = await read, view = promptMemory();
-    if (shared === null || shared === 'unreadable' || !view) return shared;
-    const shown = confirmedBodyPatterns(withoutBringUpLess(view)).map(fence).filter((pattern) => pattern.length <= HEALTH_PATTERN_MAX_CHARS);
-    const patterns = fittingLines(shown.slice(0, HEALTH_PATTERNS_MAX), CONSTELLATION_BLOCK_MAX_CHARS);
-    return patterns.length ? { ...shared, patterns } : shared;
-  };
-  // A job built from outside content reads memory without health: no health note, stated reading or node drawn from health, in
-  // any memory block or in recall. Every other turn reads the store as it is.
+  // A job built from outside content reads the whole store, marked so each note shows its origin; one whose mark follows what it
+  // reads is shown the owner's own notes up front.
   // A turn that speaks unprompted never sees a claim the owner asked Waldo to bring up less; the nightly review reads memory whole.
   const memoryFor = (store: ClaimStore): ClaimStore => {
     const read = markFollowsReads ? ownNotesView(store) : backgroundSourceTaint !== 'external' ? store : outsideView(store);
@@ -598,7 +586,7 @@ export const createOwnerResponder = (
     return round;
   };
   // A turn without a composed owner context (tests, probes) composes from the local fixture.
-  const composer = context?.composer ?? localTrustedBriefContextComposer({ ...(privateSystemSkills ? { localSystemSkills: privateSystemSkills } : {}), toolOutputs: recentToolResults, ...(health === undefined ? {} : { health: async () => backgroundSourceTaint === 'external' || markFollowsReads ? withPatterns(health(traceId)) : health(traceId) }),
+  const composer = context?.composer ?? localTrustedBriefContextComposer({ ...(privateSystemSkills ? { localSystemSkills: privateSystemSkills } : {}), toolOutputs: recentToolResults, ...(health === undefined ? {} : { health: async () => health(traceId) }),
     onComposerPhase: (phase, previousMs) => log({ trace: traceId, hop: 'composer_phase', ms: previousMs, ok: true, detail: phase }) });
   const contextInputs = () => ({ ...(context?.snapshot() ?? localTrustedBriefTurnSnapshot()), canary_tokens: CANARIES, replay_context_ref: null });
   // The store a turn reads its chain from carries the settings it read under, so the view and the trigger agree with it.
@@ -1084,7 +1072,7 @@ export const createOwnerResponder = (
       ...(surfaceChain === undefined ? {} : { conversationRef: jobHost.chain(admission, surfaceChain) }),
       ...(privateOwner?.ownerProfile ? { ownerProfile: privateOwner.ownerProfile } : {}),
       toolOutputs: recentToolResults,
-      ...(health ? { health: () => { healthRead ??= health(trace); return outside ? withPatterns(healthRead) : healthRead; } } : {}),
+      ...(health ? { health: () => { healthRead ??= health(trace); return healthRead; } } : {}),
       onPhase: (phase, previousMs) => log({ trace, hop: 'composer_phase', ms: previousMs, ok: true, detail: phase }),
     });
     const jobSkills = jobHost.skills?.(jobContext.invocation.verified_authority.principal_ref, trace, () => jobContext.assertCurrent());

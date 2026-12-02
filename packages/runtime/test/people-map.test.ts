@@ -64,7 +64,7 @@ describe('people map: memory', () => {
     expect(w.store.allClaims()).toHaveLength(before);
   }));
 
-  it('names a namesake only through a claim the turn may read: never a body person in a turn that read outside content; one known from mail is named', () => runInDurableObject(stub('namesake-fence'), async (_instance, state) => {
+  it('names a namesake through any claim the turn may read, a body person in a turn that read outside content and one known from mail included', () => runInDurableObject(stub('namesake-fence'), async (_instance, state) => {
     const w = world(state);
     const said = 'Dr Mehta did my knee surgery';
     await w.data('remember', { kind: 'fact', text: 'Dr Mehta did the owner\'s knee surgery', evidence_quote: said, area: 'body', people: [{ name: 'Dr Mehta', role: 'subject', relation: 'surgeon' }] }, w.ctx(said));
@@ -72,8 +72,7 @@ describe('people map: memory', () => {
     w.store.people.link(2, [{ name: 'Dana', role: 'subject' }], '2026-11-07T08:00:00Z');
     const outside = { toolArgSourceTaint: 'external', memoryOutside: true } as Partial<MemoryToolContext>;
     const mehta = await w.data('remember', { kind: 'fact', text: 'Dr Mehta runs the book club', evidence_quote: 'Dr Mehta runs the book club', people: [{ name: 'Dr Mehta', role: 'subject' }] }, w.ctx('Dr Mehta runs the book club', outside));
-    expect(mehta).not.toHaveProperty('same_name');
-    expect(JSON.stringify(mehta)).not.toContain('surgeon');
+    expect(mehta).toMatchObject({ same_name: [expect.objectContaining({ name: 'Dr Mehta', relations: ['surgeon'] })] });
     // A person learned from mail is part of what Waldo knows (owner ruling, 30 November 2026), so the namesake is named.
     const dana = await w.data('remember', { kind: 'fact', text: 'Dana is my accountant', evidence_quote: 'Dana is my accountant', people: [{ name: 'Dana', role: 'subject' }] }, w.ctx('Dana is my accountant'));
     expect(dana).toMatchObject({ same_name: [expect.objectContaining({ name: 'Dana' })] });
@@ -92,7 +91,7 @@ describe('people map: memory', () => {
     expect(w.store.people.all()).toHaveLength(0);
   }));
 
-  it('shows a person through any claim the turn may read, one known from mail included, but never a body person in an outside turn', () => runInDurableObject(stub('fence'), async (_instance, state) => {
+  it('shows a person through any claim the turn may read, one known from mail and a body person included, in an outside turn too', () => runInDurableObject(stub('fence'), async (_instance, state) => {
     const w = world(state);
     w.store.add({ kind: 'fact', text: 'Dana sends the weekly invoices', source: 'inferred', evidence: 'mail', origin: 'untrusted', source_ref: 'mail:1' }, '2026-11-07T08:00:00Z');
     w.store.people.link(1, [{ name: 'Dana', role: 'subject', addresses: ['dana@vendor.example'] }], '2026-11-07T08:00:00Z');
@@ -100,7 +99,7 @@ describe('people map: memory', () => {
     await w.data('remember', { kind: 'fact', text: 'Rhea had surgery last week', evidence_quote: said, area: 'body', people: [{ name: 'Rhea', role: 'subject' }] }, w.ctx(said));
     const names = async (over: Partial<MemoryToolContext> = {}) => ((await w.data('read_memory', { people: true }, w.ctx('my people', over))).people as Card[]).map(card => card.name);
     expect(await names()).toEqual(['Dana', 'Rhea']);
-    expect(await names({ memoryOutside: true } as never)).toEqual(['Dana']);
+    expect(await names({ memoryOutside: true } as never)).toEqual(['Dana', 'Rhea']);
   }));
 
   it('keeps the people a correction\'s earlier wording named', () => runInDurableObject(stub('correct'), async (_instance, state) => {
