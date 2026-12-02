@@ -88,7 +88,7 @@ export const quotedIn = (said: string, quote: string): boolean => {
   }
   return false;
 };
-const day = (at: number | null) => at === null ? null : new Date(at).toISOString().slice(0, 10);
+const day = (at: number | null) => at === null || at <= 0 ? null : new Date(at).toISOString().slice(0, 10);
 const allowlist = (name: ToolName) => triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name));
 type Taint = 'external' | null;
 const WITHHELD = '[withheld: this message carries a secret]';
