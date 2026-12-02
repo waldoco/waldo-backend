@@ -4234,8 +4234,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
   }
   private async onboardingRun(runtime: OwnerRuntime): Promise<void> {
-    seedKnowTheOwner(this.ctx.storage.sql, Date.now()); const book = loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now);
-    await onboardingArrived(book, Date.now());
+    await onboardingArrived(loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now), Date.now());
   }
   // A fixed one-minute window per owner DO: 90 console reads, 20 console actions.
   private consoleRateLimited(kind: 'read' | 'action'): Response | null {
@@ -6127,7 +6126,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses())), told: standInTold, life: claimsLifeView(memory),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, (send as { deliverAt?: number }).deliverAt); return { queued: true }; } },
       now: Date.now, zone: () => clock.timezone, locale: () => clock.locale(), baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(),
-      notes: () => notesSection(waldoNotesBook(storage.sql).read()), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
+      notes: () => notesSection(seedKnowTheOwner(storage.sql, Date.now())), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
         finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0)].filter(Boolean),
       inventory: async () => [
