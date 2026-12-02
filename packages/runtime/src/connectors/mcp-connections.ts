@@ -165,8 +165,9 @@ export type McpConnectionsDeps = Readonly<{
   proxy: OAuthProxy | null;
   doName: () => string | null;
   stateSecret?: string;
-  fetcher: typeof fetch;
-  now: () => number;
+  // The global fetch and clock unless a caller passes its own.
+  fetcher?: typeof fetch;
+  now?: () => number;
   // Server names already taken by deploy-configured MCP servers, so a model-facing name is never ambiguous.
   reserved?: () => readonly string[];
   log?: (entry: Readonly<{ hop: string; ok: boolean; code?: string; ms: number }>) => void;
@@ -240,7 +241,8 @@ const directCause = (error: unknown, server: string): McpRefusal => {
 // One refresh per connection at a time inside this owner object, the one retry owner for its tokens.
 const REFRESHING = new WeakMap<object, Map<string, Promise<void>>>();
 
-export const mcpConnections = (deps: McpConnectionsDeps) => {
+export const mcpConnections = (input: McpConnectionsDeps) => {
+  const deps = { ...input, fetcher: input.fetcher ?? ((url: RequestInfo | URL, init?: RequestInit) => fetch(url, init)), now: input.now ?? Date.now };
   const { sql } = deps;
   sql.exec(`CREATE TABLE IF NOT EXISTS mcp_connections (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, server_url TEXT NOT NULL, auth TEXT NOT NULL, registration TEXT NOT NULL,
     issuer TEXT, scopes TEXT NOT NULL DEFAULT '', step_up TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, era TEXT, version TEXT, expires_at INTEGER, tools_fetched_at INTEGER, tools_ttl_ms INTEGER,
