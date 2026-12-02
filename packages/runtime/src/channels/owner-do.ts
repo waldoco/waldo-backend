@@ -14,7 +14,7 @@ import { weeklyReviewApplier } from '../memory/weekly-review';
 import { joinLifeModelHandler, nightUpkeep } from '../memory/night-upkeep';
 import { onboardingGoal } from '../onboarding/goal';
 import { setupJoinContext, summaryQuestion } from '../onboarding/summary';
-import { BACKFILL_STARTED_KEY } from '../onboarding/report-gate';
+import { BACKFILL_STARTED_KEY, SETUP_REDO_AT_KEY } from '../onboarding/report-gate';
 import { firstReportAfter } from '../onboarding/first-report-after';
 import { chatChannelLinks } from './chat-channel-links';
 import type { IMessageProof, WhatsAppProof } from './dashboard-phone';
@@ -276,6 +276,7 @@ import { forgetWhatsAppContext, noteWhatsAppReaction, recordWhatsAppSent, takeWh
 import { SEND_UNASKED, bindWhatsAppNumber, deliverHeldWhatsApp, deliverWhatsAppFileInWindow, forgetHeldWhatsApp, whatsappHeld, whatsappKnock, whatsappKnockArrived, whatsappKnockFailed, whatsappKnockFailure, whatsappFailureReason, recordWhatsAppInbound, releaseWhatsAppOutbox, templateFor, whatsappWindowCaller, whatsappWindowOpen, whatsappWindowRefused, whatsappWindowRoute, whatsappTemplates, markWindowPushed, windowPushed } from './whatsapp-window';
 import { readDriveHandler } from '../tools/live/drive';
 import { mcpServers, callMcpToolHandler, readMcpToolHandler, searchMcpToolsHandler, executeMcp, McpConnectError, type McpGoogleAuth, type McpGoogleResolution } from '../tools/live/mcp';
+import { connectionAddedFact, withConnectionFacts } from './connection-facts';
 import { connectorsLine, googleConnectionFacts, mcpConnections, McpRefusal, McpToolFailed, MCP_FINISH_PATH, MCP_START_PATH, type ConnectOutcome, type McpConnections } from '../connectors/mcp-connections';
 import { catalogueTiles, MCP_CATALOGUE } from '../connectors/mcp-catalogue';
 import { oauthProxy } from '../connectors/oauth-proxy-client';
@@ -646,14 +647,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // The owner's MCP connections: one registry per owner object, shared by every channel's runtime.
   private mcp(): McpConnections {
     const stateSecret = oauthStateSecret(this.env);
-    return this.mcpRegistry ??= mcpConnections({
+    return this.mcpRegistry ??= withConnectionFacts(mcpConnections({
       sql: this.ctx.storage.sql, transaction: (work) => this.ctx.storage.transactionSync(work),
       proxy: oauthProxy(this.env), doName: () => this.ctx.storage.kv.get<string>('do_name') ?? null,
       ...(stateSecret ? { stateSecret } : {}),
-      fetcher: (input, init) => fetch(input, init), now: () => Date.now(),
       reserved: () => mcpServers(this.env.WALDO_MCP_SERVERS).map((server) => server.name),
       log: (entry) => console.log(JSON.stringify({ trace: 'mcp', ...entry })),
-    });
+    }), fact => { this.loopInbox().append(fact); }, Date.now);
   }
   // The owner's Granola connection: the reviewed one when there is one, else any on a Granola host.
   private granolaConnection() {
@@ -1555,7 +1555,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const sql = this.ctx.storage.sql;
     return { admit: () => this.admitOwnerJob(), chain,
       // The job reads the book the owner's chat turns read: the custody key their rows were seeded under.
-      skills: (owner, turnId, assertCurrent) => createJobSkillCapability(sql, { owner, custodyKey: seededSkillCustody(sql) ?? owner, turnId, trigger: 'user_message', ownerText: '', assertCurrent, catalog: curatedCatalog(this.env.HEALTH_ACTIONS === '1', this.env.CALENDAR_COVERAGE === '1' || this.env.FREE_WINDOW_OFFERS === '1') }) };
+      skills: (owner, turnId, assertCurrent) => createJobSkillCapability(sql, { owner, custodyKey: seededSkillCustody(sql) ?? owner, turnId, trigger: 'user_message', ownerText: '', assertCurrent, catalog: curatedCatalog(this.env.CALENDAR_COVERAGE === '1' || this.env.FREE_WINDOW_OFFERS === '1') }) };
   }
 
   // A chat turn (WhatsApp, Telegram) runs on the owner's own chain only while the owner's proactive work lands in their app
@@ -2214,7 +2214,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             chat:chatChannelLinks({env:this.env,kv:this.ctx.storage.kv,doName:name,auth:consoleAuth(this.env)}),bothDefault:proactiveBothDefault(this.env),
             signedInRecently:async()=>signedInRecently((await consoleAuth(this.env)!.listSessions(name)).find(row=>row.session===hash)?.signed_in_at,Date.now()),
             act:action=>this.setup('app').act(action,current),
-            setupDone:(rerun)=>{this.bindAppSubject(name);const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,rerun===true).catch(()=>undefined));if(rerun)this.ctx.waitUntil(this.startHealthIntake(true));this.reconcileLookup(runtime);},
+            setupDone:(rerun)=>{this.bindAppSubject(name);if(rerun)this.ctx.storage.kv.put(SETUP_REDO_AT_KEY,Date.now());const runtime=this.setup('app');this.ctx.waitUntil(this.onboardingRun(runtime,rerun===true).catch(()=>undefined));if(rerun)this.ctx.waitUntil(this.startHealthIntake(true));this.reconcileLookup(runtime);},
             lookupChanged:()=>{this.bindAppSubject(name);this.reconcileLookup(this.setup('app'));},
             admit:async(client,text)=>{
               this.bindAppSubject(name);
@@ -3704,7 +3704,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     return outcome;
   }
   // The first report, once its gate opens (onboarding/report-gate.ts).
-  private firstReportAfter(runStartedAt: number): void { firstReportAfter(this.ctx.storage.sql, this.ctx.storage.kv, this.jobs(), this.ctx.storage.kv.get<number>(HEALTH_INTAKE_STARTED_KEY) ?? null, runStartedAt, Date.now()); }
+  private firstReportAfter(runStartedAt: number): void { firstReportAfter(this.ctx.storage.sql, this.ctx.storage.kv, runStartedAt, Date.now()); }
   // The BackfillWorkflow's page reads (inbox/backfill-workflow.ts). Facts it builds come back through appendFacts.
   async backfillMailPage(account: string, query: string, limit: number, pageToken?: string): Promise<BackfillPage<MailItem>> {
     return this.setup(this.taskChannel()).backfill.mailPage(account, query, limit, pageToken);
@@ -4232,8 +4232,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // The first constellation is the first ordinary loop run, started once the core set is answered; every later answer or
   // batch wakes another run through the merge window.
-  private continueWelcome(runtime: OwnerRuntime): void {
-    this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }));
+  private continueWelcome(runtime: OwnerRuntime, thenAppend?: () => void): void {
+    this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }).then(thenAppend));
   }
   private async onboardingRun(runtime: OwnerRuntime, rerun = false): Promise<void> {
     await onboardingArrived(loopJobs(this.ctx.storage.sql, runtime.scheduler, Date.now), Date.now(), rerun);
@@ -4939,7 +4939,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     };
     const googleEnvironment = this.env;
     // The look-up waits for a name, and Google's, from this connect, may be the first it has; the first-week read waits for Google.
-    const welcomeAfterConnect = (linked: Readonly<{ email: string | null; scopes: readonly string[] }>) => { this.continueWelcome(runtime); this.reconcileLookup(runtime); const backfill = (this.env as { BACKFILL?: BackfillWorkflowBinding }).BACKFILL, doName = identity.get<string>('do_name'); if (doName) { if (identity.get(BACKFILL_STARTED_KEY) === undefined) identity.put(BACKFILL_STARTED_KEY, Date.now()); this.ctx.waitUntil(startBackfills({ workflow: backfill, append: facts => this.appendFacts(facts), log }, { do_name: doName, account: linked.email, kinds: (['mail', 'calendar'] as const).filter(kind => googleHas(linked.scopes, kind)), connected_at: Date.now(), trace_id: newTraceId() }).catch(error => log({ trace: 'backfill:start', hop: 'backfill_start', ms: 0, ok: false, error: String(error) }))); } };
+    const welcomeAfterConnect = (linked: Readonly<{ email: string | null; scopes: readonly string[] }>) => { this.continueWelcome(runtime, () => { this.loopInbox().append(connectionAddedFact('google', linked.email?.toLowerCase() ?? 'google', linked.email ?? 'a Google account', Date.now())); }); this.reconcileLookup(runtime); const backfill = (this.env as { BACKFILL?: BackfillWorkflowBinding }).BACKFILL, doName = identity.get<string>('do_name'); if (doName) { if (identity.get(BACKFILL_STARTED_KEY) === undefined) identity.put(BACKFILL_STARTED_KEY, Date.now()); this.ctx.waitUntil(startBackfills({ workflow: backfill, append: facts => this.appendFacts(facts), log }, { do_name: doName, account: linked.email, kinds: (['mail', 'calendar'] as const).filter(kind => googleHas(linked.scopes, kind)), connected_at: Date.now(), trace_id: newTraceId() }).catch(error => log({ trace: 'backfill:start', hop: 'backfill_start', ms: 0, ok: false, error: String(error) }))); } };
     // Ingress reads and watches every connected account that holds a feature, the first MAX_ACCOUNTS_PER_READ.
     const realtimeAccounts = async (feature: 'calendar' | 'mail') => (await accounts()).filter(account => googleHas(account.scopes, feature)).slice(0, MAX_ACCOUNTS_PER_READ);
     // How push upkeep reaches Google as one account: a raw token held here mints a bearer, a Vault-held grant goes through the proxy.
@@ -5438,7 +5438,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       const assertSkillOwnerCurrent = async () => { scope.admit(); };
       // The receipt read runs on every tool round; one failure line per turn keeps the bounded trace table readable.
       let receiptsUnavailableLogged = false;
-      const capability = createScopedCuratedSkillCapability(storage.sql, { owner: skillOwner, custodyKey: seededSkillCustody(storage.sql) ?? custodyFallback, catalog: curatedCatalog(this.env.HEALTH_ACTIONS === '1', this.env.CALENDAR_COVERAGE === '1' || this.env.FREE_WINDOW_OFFERS === '1'), turnId: turn.traceId,
+      const capability = createScopedCuratedSkillCapability(storage.sql, { owner: skillOwner, custodyKey: seededSkillCustody(storage.sql) ?? custodyFallback, catalog: curatedCatalog(this.env.CALENDAR_COVERAGE === '1' || this.env.FREE_WINDOW_OFFERS === '1'), turnId: turn.traceId,
         trigger: 'user_message', ownerText: turn.text, assertCurrent: assertSkillOwnerCurrent, assertDispatch }, scope);
       return Object.freeze({ ...capability, ...(admission ? { admission } : {}), taskContext: async (assertSourceCurrent?: () => Promise<void>) => {
         await assertSkillOwnerCurrent();

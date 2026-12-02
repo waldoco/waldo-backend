@@ -4,14 +4,15 @@ import { OwnerDO } from '../src/channels/owner-do';
 import { inboxStore } from '../src/inbox/store';
 import { onboardingFact } from '../src/inbox/onboarding';
 import { claimStore } from '../src/memory/claims';
-import { BACKFILL_STARTED_KEY, FIRST_REPORT_BACKSTOP_MS, firstReportGate, SETUP_DONE_AT_KEY } from '../src/onboarding/report-gate';
+import { BACKFILL_STARTED_KEY, FIRST_REPORT_BACKSTOP_MS, firstReportGate, SETUP_DONE_AT_KEY, SETUP_REDO_AT_KEY } from '../src/onboarding/report-gate';
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import { firstReport } from '../src/output/first-report';
 import { toldToday } from '../src/output/told-today';
 import { onboardingGoal } from '../src/onboarding/goal';
 import { questBook } from '../src/channels/quests';
 
-// The first report waits only on the sources started for this owner, has a 24-hour backstop, and never comes for an owner who
-// used Waldo before setup was recorded. Every claim is synthetic.
+// The first report waits only on the backfill the server started, has a 24-hour backstop, comes for an owner however long they
+// have used Waldo, and comes again after the owner sets up again. Every claim is synthetic.
 const T = Date.parse('2026-11-29T09:00:00Z'), SETUP = T - 3_600_000;
 // The gate's backstop reads the clock, so the clock is fixed an hour after setup.
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T); });
@@ -53,12 +54,11 @@ describe('first report trigger', () => {
   });
 });
 
-describe('the 24-hour backstop and existing owners', () => {
+describe('the 24-hour backstop, health and existing owners', () => {
   it('a day after setup, the report is taken with what exists, and its activity entry names what was missing', () => {
-    const base = { setupAt: SETUP, oldestMemoryAt: T, backfillStarted: true, sharesHealth: false, intakePending: false, lastFinishedAt: null, runStartedAt: SETUP + 10, progress: [] };
+    const base = { setupAt: SETUP, backfillStarted: true, lastFinishedAt: null, runStartedAt: SETUP + 10, progress: [] };
     expect(firstReportGate({ ...base, now: SETUP + FIRST_REPORT_BACKSTOP_MS - 1 })).toEqual({ kind: 'wait' });
     expect(firstReportGate({ ...base, now: SETUP + FIRST_REPORT_BACKSTOP_MS })).toEqual({ kind: 'take', missing: ['mail', 'calendar'] });
-    expect(firstReportGate({ ...base, sharesHealth: true, intakePending: true, now: SETUP + FIRST_REPORT_BACKSTOP_MS })).toEqual({ kind: 'take', missing: ['mail', 'calendar', 'health', 'health_intake'] });
   });
 
   it('through the owner object, the backstop takes the report and records one activity entry', async () => {
@@ -81,13 +81,46 @@ describe('the 24-hour backstop and existing owners', () => {
     });
   });
 
-  it('an owner whose memory is older than setup by more than two days, or with no setup recorded, never gets one', async () => {
+  // Health is read by the first run as far as it reaches, and the health read runs beside it: neither the history upload's
+  // finish (which no app build sends) nor the health read holds the report back.
+  it('an owner who shares health gets the report from the first run after setup, with no health upload finished', async () => {
+    await world('first-report-health', ({ owner, state, report }) => {
+      setHealthModelUse(state.storage.kv, true);
+      state.storage.kv.put('health_intake_started', SETUP);
+      state.storage.kv.put(SETUP_DONE_AT_KEY, SETUP);
+      owner.firstReportAfter(SETUP + 1);
+      expect(report()).toEqual(['Works at Acme']);
+    });
+  });
+
+  it('with no setup recorded there is none; an owner whose memory is weeks older than setup still gets one', async () => {
     await world('first-report-existing', ({ owner, state, report }) => {
       owner.firstReportAfter(T + 1);
       expect(report()).toBeNull();
-      state.storage.kv.put(SETUP_DONE_AT_KEY, T + 3 * 86_400_000);
-      owner.firstReportAfter(T + 4 * 86_400_000);
-      expect(report()).toBeNull();
+      state.storage.kv.put(SETUP_DONE_AT_KEY, T + 30 * 86_400_000);
+      owner.firstReportAfter(T + 30 * 86_400_000 + 1);
+      expect(report()).toEqual(['Works at Acme']);
+    });
+  });
+
+  it('after the owner sets up again, the next run that started after it replaces the report, once', async () => {
+    await world('first-report-redo', ({ owner, state, report }) => {
+      state.storage.kv.put(SETUP_DONE_AT_KEY, SETUP);
+      owner.firstReportAfter(SETUP + 1);
+      const first = firstReport(state.storage.sql).read([], T)!.taken_at;
+      claimStore(state.storage.sql).add({ kind: 'fact', text: 'Moved to Pune', source: 'inferred', evidence: 'address change' }, new Date(T).toISOString());
+      const redo = T + 30 * 86_400_000;
+      state.storage.kv.put(SETUP_REDO_AT_KEY, redo);
+      vi.setSystemTime(redo + 60_000);
+      owner.firstReportAfter(redo - 1);
+      expect(firstReport(state.storage.sql).read([], redo)!.taken_at).toBe(first);
+      owner.firstReportAfter(redo + 1);
+      const second = firstReport(state.storage.sql).read([], redo)!.taken_at;
+      expect(second).toBe(redo + 60_000);
+      expect(report()).toEqual(expect.arrayContaining(['Moved to Pune', 'Works at Acme']));
+      vi.setSystemTime(redo + 120_000);
+      owner.firstReportAfter(redo + 90_000);
+      expect(firstReport(state.storage.sql).read([], redo)!.taken_at).toBe(second);
     });
   });
 });

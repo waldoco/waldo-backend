@@ -6,7 +6,7 @@ import { knowsPage } from './screen-routes';
 
 // The first report (owner ruling, 29 Nov): a dated snapshot of what Waldo knew when onboarding ended. The loop takes it once, when
 // the first run that started after every onboarding source was done or skipped has finished (take); nothing else takes it, and
-// it is never retaken. Reading never takes it. Only the owner's corrections change it:
+// it is retaken only after the owner sets up again. Reading never takes it. Only the owner's corrections change it:
 // an entry the owner corrected since (a newer owner-set claim superseding it) shows the correction, marked corrected by you.
 type Sql = Pick<SqlStorage, 'exec'>;
 const DDL = 'CREATE TABLE IF NOT EXISTS first_report (slot INTEGER PRIMARY KEY CHECK (slot = 1), taken_at INTEGER NOT NULL, claims_json TEXT NOT NULL)';
@@ -20,9 +20,12 @@ export const firstReport = (sql: Sql) => {
   const held = () => sql.exec<{ taken_at: number; claims_json: string }>('SELECT taken_at, claims_json FROM first_report WHERE slot = 1').toArray()[0];
   return {
     // Takes the snapshot; true only the first time, so the caller announces it exactly once. goal: the owner's setup goal as
-    // its line (onboarding/goal.ts), or null when none is open.
-    take(claims: readonly Claim[], now: number, goal: string | null = null): boolean {
-      if (held()) return false;
+    // its line (onboarding/goal.ts), or null when none is open. replaceBefore: the owner set up again at this time, so a
+    // snapshot taken before it is replaced, once.
+    take(claims: readonly Claim[], now: number, goal: string | null = null, replaceBefore?: number): boolean {
+      const before = held();
+      if (before && (replaceBefore === undefined || before.taken_at >= replaceBefore)) return false;
+      if (before) sql.exec('DELETE FROM first_report WHERE slot = 1');
       const snap: Snap[] = [
         ...(goal ? [{ id: GOAL_ENTRY_ID, kind: 'goal', text: goal, source: 'stated', last_seen_at: new Date(now).toISOString() }] : []),
         ...claims.filter(claim => !claim.retired_at).slice(0, 200).map(c => ({ id: c.id, kind: c.kind, text: c.text, source: c.source, last_seen_at: c.last_seen_at })),
