@@ -82,7 +82,8 @@ export const appOnboardingProgressV1Schema = z.strictObject({
     .refine(rows => new Set(rows.map(row => row.source)).size === rows.length, { error: 'one row per source' }),
 });
 // The first report: a dated snapshot of the life model taken when onboarding ends. Only the owner's corrections change it; a
-// corrected entry says so and keeps its history. The live map keeps growing and is read through "What Waldo knows".
+// corrected entry says so and keeps its history. When the owner sets up again, the redo's first run takes it afresh, with a
+// later taken_at. The live map keeps growing and is read through "What Waldo knows".
 export const appFirstReportV1Schema = z.strictObject({
   taken_at: epochMsV1Schema,
   entries: z.array(z.strictObject({ entry: appKnowsEntryV1Schema, corrected_by_owner: z.boolean() })).max(200),

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(49);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -81,7 +81,7 @@ select is(pg_temp.ingest('st-owner-a','ingest-0004',1,'5e900000-0000-0000-0000-0
 select is((select count(*)::int from waldo.screen_time_days where owner_id='5e300000-0000-0000-0000-0000000000a3'),2,'and replaces the earlier copy rather than adding one');
 
 select is((select count(*)::int from unnest(array[
-  jsonb_build_array(pg_temp.day(1) || '{"platform":"ios"}'),
+  jsonb_build_array(pg_temp.day(1) || '{"platform":"windows"}'),
   jsonb_build_array(pg_temp.day(1) || '{"top_apps":[{"package":"com.example.app","minutes":30}]}'),
   jsonb_build_array(pg_temp.day(1) || '{"timezone":"Mars/Olympus"}'),
   jsonb_build_array(pg_temp.day(1) || '{"coverage":"most"}'),
@@ -97,6 +97,8 @@ select is((select v->'days'->1->'summary'->'screen_on_minutes' from own),'321'::
 select ok((select bool_and(d ? 'device_id' and d ? 'received_at' and d->>'device' = '1') from own, jsonb_array_elements(v->'days') d),'with its device and when it arrived');
 select is(pg_temp.read('st-owner-b','owner'),'{"error":"consent_required"}'::jsonb,'another owner without consent is refused');
 select is((pg_temp.grant_('st-owner-b','grant-b-store','storage_compute',0) is not null, pg_temp.read('st-owner-b','owner')->'days')::text,'(t,[])','and with consent of their own still never sees it');
+select is(pg_temp.ingest('st-owner-b','ingest-ios-0001',1,'5e900000-0000-0000-0000-000000000009',jsonb_build_array(pg_temp.day(1) || '{"platform":"ios"}'))->'results'->0->>'status','accepted','an iPhone day is accepted like an Android one');
+delete from waldo.screen_time_days where device_id='5e900000-0000-0000-0000-000000000009';
 select is(pg_temp.read('st-owner-a','model'),'{"error":"consent_required"}'::jsonb,'the agent cannot read it with storage consent alone');
 select is(pg_temp.st('days_read','st-owner-a','{"from":"2026-01-01","to":"2026-02-15","purpose":"model"}'),'{"error":"invalid_request"}'::jsonb,'a read spans at most 31 days');
 

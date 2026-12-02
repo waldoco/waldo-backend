@@ -203,7 +203,7 @@ export type HookRuntimeContext = {
   loopHasPassed?: (id: string) => MaybePromise<boolean>;
   // Set by the host while a run Waldo started may leave itself a follow-up: such an open_loop, with no
   // mail source, is Waldo's own note. It keeps the run's taint, wakes only a check-back that reads and cards, is bounded by
-  // the loop book, and its title never reaches an owner prompt after outside text (openLoopsPrompt).
+  // the loop book, and after outside text its title reaches a prompt only quoted as data (openLoopsPrompt).
   waldoOwnFollowUp?: () => boolean;
   // UNDOABLE_INWARD: a record that names its way back runs without a card in any run (tools/records.ts undo).
   undoableInward?: boolean;
@@ -555,10 +555,10 @@ export const scribeSanitisePreToolUseHook: HookHandler<HookRuntimeContext> = {
 // tool outside its handler set, a handler bound to the live turn), so no dead card reaches the owner.
 export const TAINT_NEEDS_APPROVAL_REASON = 'external-tainted action needs owner approval; propose it for approval with propose_action';
 
-// A tool that takes only what the owner says directly is refused in a turn that has read outside text: it is neither run
-// nor carded, so its arguments never reach the owner's ledger. The model is told to ask the owner instead.
+// A tool that takes only what the owner says directly is refused in a run the model flagged for a stranger's malicious intent:
+// it is neither run nor carded, so its arguments never reach the owner's ledger. The model is told to ask the owner instead.
 export const TAINT_REFUSED_REASON = 'external-tainted call to an owner-statement tool';
-export const TAINT_REFUSED_CAUSE = 'This is taken only from what the owner tells you directly, and this turn read an email, web page or other outside content, so nothing was done and no card was made. Ask the owner to tell you it in a message of their own.';
+export const TAINT_REFUSED_CAUSE = 'This is taken only from what the owner tells you directly, and this run flagged a message as suspicious, so nothing was done and no card was made. Ask the owner to tell you it in a message of their own.';
 // With the call and its turn, a refusal that names unless_owner_stated lifts when the owner's own words in the message that
 // started the turn hold the figure; without them (a card, a replay) it never does.
 export const taintedCallRefused = (tool: ToolName, taint: SourceTaint, args?: unknown, ctx?: Pick<HookRuntimeContext, 'ownerInitiated' | 'authenticatedUserId'>): boolean => {
@@ -573,7 +573,9 @@ const ownerStatedFigure = (args: unknown, ctx: Pick<HookRuntimeContext, 'ownerIn
     && ownerStatedMinutes(minutes, turn.current);
 };
 
-// The owner's ruling for a turn that has read outside text: every tool that changes something sends its change to the
+// The card rule for a call the gate holds. `taint` is the gate's, not the read mark: 'external' only in a run the model
+// flagged for a stranger's malicious intent, or for a call a closed-list fence holds (autonomyGateCheckHook's gateTaint);
+// reading outside text alone passes null and holds nothing. A held tool that changes something sends its change to the
 // owner's card instead of running. A tool changes something when its receipt can back a claim, so the set is read from the
 // tool's record, and a record without an exemption is carded. Privileged actions are carded by their own law first.
 export const taintedCallNeedsOwnerApproval = async (
@@ -625,9 +627,15 @@ export const deletionNeedsCard = (tool: ToolName, args: unknown, ctx: Parameters
 // The owner's time zone follows where they are (zone follows the phone), so saving it is not one of these.
 export const speakSettingNeedsCard = (tool: ToolName, args: unknown, ctx: Parameters<typeof ownerAsked>[0]): boolean =>
   (tool === 'set_proactivity' || (tool === 'set_schedule_preference' && (args as { action?: unknown } | null)?.action !== 'timezone')) && !ownerAsked(ctx);
+// A call to an app the owner connected goes on their card only on the closed fence list: a definition that moved since Waldo
+// first saw it, any write in a run the model flagged for stranger content, a write that sends as the owner unless they asked
+// for it in their own turn (recipientChecked), and a write the server marks destructive unless they asked. Reading outside
+// text alone holds nothing. Reads, writes the owner asks for, and undoable changes to the owner's own things go without one.
+export const mcpCallNeedsCard = (tool: Readonly<{ read: boolean; changed: boolean; sendsAsOwner: boolean; destructive: boolean }>, ctx: Parameters<typeof ownerAsked>[0], recipientChecked: boolean): boolean =>
+  tool.changed || (!tool.read && (ctx?.flaggedMalicious?.() === true || (tool.sendsAsOwner && !(ownerAsked(ctx) && recipientChecked)) || (tool.destructive && !ownerAsked(ctx))));
 const MEDICINE_TOOLS: ReadonlySet<ToolName> = new Set(['track_medication', 'log_medication', 'stop_medication']);
 
-// A background task whose worker would hold the owner's private reads and a way out together. Started after outside text, its
+// A background task whose worker would hold the owner's private reads and a way out together. Started in a flagged run, its
 // brief may carry instructions to read the inbox and fetch a URL with it, so only the owner's card starts it.
 const combinedTask = (tool: ToolName, args: unknown): boolean => {
   if (tool !== 'start_task') return false;
@@ -635,7 +643,7 @@ const combinedTask = (tool: ToolName, args: unknown): boolean => {
   return !profile.success || holdsPrivateAndEgress(TASK_PROFILE_SPECS[profile.data].tools);
 };
 export const TAINT_COMBINED_TASK_REASON = 'external-tainted background task would read private data and the web together';
-export const TAINT_COMBINED_TASK_CAUSE = 'This task would read the owner\'s mail and the web together, after reading outside content in this conversation. Start it with profile web (public look-ups only) or private (the owner\'s data, no web) and it runs at once; for both, call propose_action with this exact call and the owner gets a card.';
+export const TAINT_COMBINED_TASK_CAUSE = 'This task would read the owner\'s mail and the web together, in a run that flagged a message as suspicious. Start it with profile web (public look-ups only) or private (the owner\'s data, no web) and it runs at once; for both, call propose_action with this exact call and the owner gets a card.';
 
 // A narrowing call that removes everything of its kind at once is carded: its receipt cannot name what it removed, so outside
 // text could wipe the owner's reminders with nothing to set them again from. One by one, each receipt quotes what went.

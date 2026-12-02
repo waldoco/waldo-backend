@@ -34,12 +34,15 @@ export const coreSetAnswered = (claims: readonly SetupClaim[], goal: string | nu
 };
 
 export const FIRST_RUN_ID = 'onboarding:first';
-export const FIRST_RUN_NOTE = "The owner just created their login. This is your first run for them: work toward the standing goal in your notes, read whatever is already connected, and decide what to say. Answers, connections and history arrive as facts on later runs.";
+export const FIRST_RUN_NOTE = "This is your first run since the owner set up Waldo (or set it up again). Work toward the standing goal in your notes: read what is connected, as far back as you need, and what you already know of them, then decide what to say. Answers, connections and history arrive as facts on later runs.";
 
 // The owner's login starts the first run at once; every later onboarding answer or batch wakes a run through the merge window.
 // Nothing waits for answers or connections: the run reads what is there and asks about the rest. Safe to call on every arrival.
-export const onboardingArrived = async (book: Pick<LoopJobs, 'get' | 'arm' | 'factsArrived'>, now: number): Promise<'first_run' | 'woke'> => {
-  if (book.get(FIRST_RUN_ID) !== null) { await book.factsArrived(); return 'woke'; }
-  await book.arm({ id: FIRST_RUN_ID, kind: 'facts', due_at: now, note: FIRST_RUN_NOTE, set_by: 'baseline' });
+// rerun: the owner started setup again after finishing it. That arms a first run of its own (onboarding:first:<time>, so a
+// finished one never blocks it), unless one is still waiting to run.
+export const onboardingArrived = async (book: Pick<LoopJobs, 'get' | 'arm' | 'factsArrived' | 'armedWith'>, now: number, rerun = false): Promise<'first_run' | 'woke'> => {
+  const first = book.get(FIRST_RUN_ID) === null ? FIRST_RUN_ID : rerun && book.armedWith(FIRST_RUN_ID).length === 0 ? `${FIRST_RUN_ID}:${now}` : null;
+  if (first === null) { await book.factsArrived(); return 'woke'; }
+  await book.arm({ id: first, kind: 'facts', due_at: now, note: FIRST_RUN_NOTE, set_by: 'baseline' });
   return 'first_run';
 };

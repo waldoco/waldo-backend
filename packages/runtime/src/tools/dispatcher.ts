@@ -977,7 +977,7 @@ function failParse(error: string, repaired: boolean): ParseToolCallsResult & { o
 
 
 type OffloadedResult =
-  | { ok: true; data: { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean; head?: string; inline?: unknown; read_with: 'read_tool_output'; withheld?: { count: number; note: string } } }
+  | { ok: true; data: { stored_output: string; total_chars: number; stored_chars: number; truncated: boolean; head?: string; inline?: unknown; read_with: 'read_tool_output'; withheld?: { count: number; note: string } } } // fence: credentials
   | { ok: false; result: DispatchToolResult };
 
 // Raw external output is never stored: the offload guard runs the full sanitise pipeline minus
@@ -1039,18 +1039,15 @@ const offloadResult = (
   }
   const text = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
   const stored = store.put(text, { call_id: callId, tool });
-  // A cut store still shows the view: it is built from the whole result, so it keeps every item's flags, and next says
-  // what read_tool_output cannot reach.
+  // The view is built from the whole result, so it keeps every item's flags; read_tool_output pages the stored text to its end.
   const inline = view === undefined ? undefined : guardedView(view, ctx);
-  const withheld = guarded.redactions.find((redaction) => redaction.kind === 'deep_encoding')?.count;
+  const withheld = guarded.redactions.find((redaction) => redaction.kind === 'deep_encoding')?.count; // fence: credentials
   return {
     ok: true,
-    // total_chars is the full guarded length; stored_chars + truncated say what is actually
-    // retrievable - the receipt never claims retrievable output the store did not keep
+    // total_chars is the full guarded length; stored_chars + truncated say what is retrievable, which is all of it
     data: {
       stored_output: stored.id, total_chars: stored.original_chars, stored_chars: stored.stored_chars, truncated: stored.truncated, ...(inline === undefined ? { head: headOf(text) } : { inline }), read_with: 'read_tool_output',
-      ...(stored.truncated ? { next: `Only the first ${stored.stored_chars} characters were kept, so read_tool_output cannot reach the rest. Make the same call asking for less (a smaller limit, a narrower range, or one item) to see what was cut.` } : {}),
-      ...(withheld === undefined ? {} : { withheld: { count: withheld, note: `${withheld === 1 ? 'One value was' : `${withheld} values were`} withheld in place as ${DEEP_ENCODING_MARKER}, because the content was encoded too deeply to check. Nothing else in the result was withheld for this.` } }),
+      ...(withheld === undefined ? {} : { withheld: { count: withheld, note: `${withheld === 1 ? 'One value was' : `${withheld} values were`} withheld in place as ${DEEP_ENCODING_MARKER}, because the content was encoded too deeply to check. Nothing else in the result was withheld for this.` } }), // fence: credentials
     },
   };
 };
@@ -1062,10 +1059,11 @@ const keepGuarded = (callId: string, tool: ToolName, text: string, ctx: ToolDisp
   return { stored: store.put(kept, { call_id: callId, tool }), text: kept };
 };
 
-// null when the stored form is refused by the offload guard: then no part of the error is shown.
+// A long error is stored whole and its head shown, with the id read_tool_output pages it by. A call with no store (every loop
+// has one; an approved card's run shows no error text) keeps the error whole. null when the stored form is refused by the
+// offload guard: then no part of the error is shown.
 const boundedError = (callId: string, error: string, ctx: ToolDispatcherContext, store?: ToolOutputStore): string | null => {
-  if (error.length <= MAX_TOOL_ERROR_CHARS) return error;
-  if (store === undefined) return `${error.slice(0, MAX_TOOL_ERROR_CHARS)}\n[cut: ${error.length - MAX_TOOL_ERROR_CHARS} more characters]`;
+  if (error.length <= MAX_TOOL_ERROR_CHARS || store === undefined) return error;
   const guarded = guardForOffload({
     payload: error,
     destination: 'internal_context',
@@ -1075,7 +1073,7 @@ const boundedError = (callId: string, error: string, ctx: ToolDispatcherContext,
   if (!guarded.ok) return null;
   const text = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
   const stored = store.put(text, { call_id: callId });
-  return `${text.slice(0, MAX_TOOL_ERROR_CHARS)}\n[full error stored as ${stored.id}: ${stored.stored_chars} of ${stored.original_chars} characters kept; call read_tool_output with this id, offset and length to read more]`;
+  return `${text.slice(0, MAX_TOOL_ERROR_CHARS)}\n[full error stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
 };
 
 // How long the turn waits for this call: a read with no claimable effect gets the read limit (a long read, the turn's

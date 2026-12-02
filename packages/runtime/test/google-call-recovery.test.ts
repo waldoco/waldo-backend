@@ -121,18 +121,19 @@ describe('Inline & Spill: the view shown for a result too long to show', () => {
     }
   });
 
-  it('a result too long for the store shows its view, flags of the cut items included, and says how to reach what was cut', async () => {
+  it('a long result is stored whole and shows its view, every item\'s flags included', async () => {
     const huge = { messages: Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, body: 'lorem ipsum '.repeat(60), quarantined: ['otp'] })) };
     const view = (data: unknown) => ({ messages: (data as typeof huge).messages.map(({ id, quarantined }) => ({ id, quarantined })) });
     const result = await dispatchTool({ id: 'c1', name: 'search_communication', args: { query: 'sam' } }, ctx, {
       handlers: [{ ...spilling(view), handle: async () => ({ ok: true, data: huge, source_taint: 'external' }) as never }], offload: inMemoryToolOutputStore(),
     });
-    const shown = (result as { data: { truncated: boolean; stored_chars: number; head?: string; inline?: { messages: { id: string; quarantined: string[] }[] }; next?: string } }).data;
-    expect(shown.truncated).toBe(true);
-    expect(shown.stored_chars).toBe(65_536);
+    const shown = (result as { data: { truncated: boolean; stored_chars: number; total_chars: number; head?: string; inline?: { messages: { id: string; quarantined: string[] }[] }; next?: string } }).data;
+    expect(shown.truncated).toBe(false);
+    expect(shown.stored_chars).toBe(shown.total_chars);
+    expect(shown.stored_chars).toBeGreaterThan(65_536);
     expect(shown.head).toBeUndefined();
     expect(shown.inline!.messages.at(-1)).toEqual({ id: 'm199', quarantined: ['otp'] });
-    expect(shown.next).toContain('smaller limit');
+    expect(shown.next).toBeUndefined();
   });
 
   it('the raw head never ends inside a character that takes two code units', async () => {
@@ -183,12 +184,12 @@ describe('the read_thread index on a long thread', () => {
 
   it('drops the openings, then the recipients, before the bodies\' positions and flags', () => {
     const wide = Array.from({ length: 5 }, (_, k) => `a-rather-long-mailbox-name-number-${k}@a-long-company-domain.example.test`);
-    const messages = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, from: 'sender@example.test', at, subject: 'Notes', body: 'x'.repeat(500), to: wide, cc: wide, recipients_capped: true, body_source: 'snippet', body_next_offset: 500, body_total_chars: 900 }));
+    const messages = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, from: 'sender@example.test', at, subject: 'Notes', body: 'x'.repeat(500), to: wide, cc: wide, body_source: 'snippet', body_next_offset: 500, body_total_chars: 900 }));
     const view = spillOf(messages);
     expect(view.messages.map((m) => m.id)).toEqual(messages.map((m) => m.id));
     expect(view.messages[0]).not.toHaveProperty('opening');
     expect(view.messages[0]).not.toHaveProperty('to');
-    expect(view.messages[0]).toMatchObject({ recipients_capped: true, body_source: 'snippet', body_next_offset: 500, body_chars_here: 500 });
+    expect(view.messages[0]).toMatchObject({ body_source: 'snippet', body_next_offset: 500, body_chars_here: 500 });
     expect(view.next).toContain('body_message_id');
     expect(JSON.stringify(view).length).toBeLessThanOrEqual(TOOL_SPILL_VIEW_MAX_CHARS);
   });
@@ -205,12 +206,12 @@ describe('the read_thread index on a long thread', () => {
   it('the last step keeps what makes a message different to read: withheld, quarantined, truncated, attachments', () => {
     const long = 'x'.repeat(300);
     const messages = Array.from({ length: 20 }, (_, i) => ({
-      id: `m${i}`, from: long, at, subject: long, body: '', recipients_capped: true, body_source: 'snippet',
+      id: `m${i}`, from: long, at, subject: long, body: '', body_source: 'snippet',
       body_withheld: 'scribe_refused', quarantined: ['otp'], body_truncated: true, attachments: [{}, {}],
     }));
     const view = spillOf(messages);
     expect(view.next).toContain('id, sender, time and subject');
-    expect(view.messages[0]).toMatchObject({ recipients_capped: true, body_source: 'snippet', body_withheld: 'scribe_refused', quarantined: ['otp'], body_truncated: true, attachments: 2 });
+    expect(view.messages[0]).toMatchObject({ body_source: 'snippet', body_withheld: 'scribe_refused', quarantined: ['otp'], body_truncated: true, attachments: 2 });
     expect(JSON.stringify(view).length).toBeLessThanOrEqual(TOOL_SPILL_VIEW_MAX_CHARS);
   });
 
@@ -232,7 +233,7 @@ describe('the read_thread index on a long thread', () => {
   it('the last step gives the room short subjects leave to long senders, so a sender keeps its address', () => {
     const sender = 'Priyanka Ramasubramanian-Venkataraman <priyanka.ramasubramanian@a-long-company-domain.example.test>';
     const messages = Array.from({ length: 20 }, (_, i) => ({
-      id: `m${i}`, from: sender, at, subject: i === 0 ? 'x'.repeat(3_000) : 'Notes', body: '', recipients_capped: true, body_source: 'snippet',
+      id: `m${i}`, from: sender, at, subject: i === 0 ? 'x'.repeat(3_000) : 'Notes', body: '', body_source: 'snippet',
       body_withheld: 'scribe_refused', quarantined: ['otp'], body_truncated: true, attachments: [{}, {}],
     }));
     const view = spillOf(messages);
@@ -245,7 +246,7 @@ describe('the read_thread index on a long thread', () => {
   it('the last step fits under the cap for any mix of sender and subject lengths and escapes', () => {
     for (const n of [10, 15, 20]) for (const kind of ['a', '"', '\u0001']) for (const senderChars of [20, 60, 120, 200]) for (const subjectChars of [20, 60, 200]) {
       const messages = Array.from({ length: n }, (_, i) => ({
-        id: `m${i}`, from: kind.repeat(senderChars), at, subject: kind.repeat(i === 0 ? 8_000 : subjectChars), body: '', recipients_capped: true, body_source: 'snippet',
+        id: `m${i}`, from: kind.repeat(senderChars), at, subject: kind.repeat(i === 0 ? 8_000 : subjectChars), body: '', body_source: 'snippet',
         body_withheld: 'scribe_refused', quarantined: ['otp'], body_truncated: true, attachments: [{}, {}],
       }));
       const view = spillOf(messages);
@@ -283,10 +284,10 @@ describe('the read_thread index on a long thread', () => {
 
   it('flags a preview-only body and a capped recipient list', () => {
     const view = spillOf([
-      { id: 'm0', from: 'a@example.test', at, subject: 'Notes', body: 'preview', body_source: 'snippet', recipients_capped: true },
+      { id: 'm0', from: 'a@example.test', at, subject: 'Notes', body: 'preview', body_source: 'snippet' },
       { id: 'm1', from: 'a@example.test', at, subject: 'Notes', body: 'whole', body_source: 'plain' },
     ]);
-    expect(view.messages[0]).toMatchObject({ body_source: 'snippet', recipients_capped: true });
+    expect(view.messages[0]).toMatchObject({ body_source: 'snippet' });
     expect(view.messages[1]).not.toHaveProperty('body_source');
   });
 });

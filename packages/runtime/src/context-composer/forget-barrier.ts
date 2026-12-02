@@ -5,8 +5,8 @@ import { toolOfCall } from '../tools/loader';
 
 // The one place the model's view is cut for topics the owner asked to forget whose purge has not finished. A forget is a
 // privacy boundary, so the cut is deterministic; its cost lands on the forgotten words, not on the reads around them.
-//   items: owner memory drops the matching item; other text has the words replaced and keeps the rest. Nothing is withheld whole.
-//   reads: the earlier rule, kept as the flag-off path: a held string or key outside a list withholds the whole read.
+//   items: owner memory drops the matching item; other text has the words replaced and keeps the rest. Nothing is withheld whole. (fence: forget)
+//   reads: the earlier rule, kept as the flag-off path: a held string or key outside a list withholds the whole read. (fence: forget)
 export type ForgetBarrierMode = 'items' | 'reads';
 // code: text this repository wrote, never cut (a forget of "team" must not break the behaviour prompt).
 // owner_record: the owner's own conversation, standing orders and loops; owner_store: memory Waldo keeps about the owner.
@@ -17,7 +17,7 @@ export type ResultOrigin = Extract<ViewOrigin, 'owner_store' | 'external'>;
 export type BarrierTally = { dropped: number; redacted: number };
 
 export const FORGET_MARKER = '[forgotten]';
-export const WITHHELD_OUTPUT = '[waldo: this tool returned data that mentions a topic the owner asked to forget, so it is withheld. The tool DID return data - do not report it as empty or failed; say that part is withheld.]';
+export const WITHHELD_OUTPUT = '[waldo: this tool returned data that mentions a topic the owner asked to forget, so it is withheld. The tool DID return data - do not report it as empty or failed; say that part is withheld.]'; // fence: forget
 const OWNER_STORE_TOOLS: ReadonlySet<string> = new Set(['read_memory', 'search_episodes', 'search_history']);
 export const resultOrigin = (tool: string): ResultOrigin => (OWNER_STORE_TOOLS.has(tool) ? 'owner_store' : 'external');
 
@@ -69,7 +69,7 @@ export const forgetBarrier = (held: readonly string[], mode: ForgetBarrierMode =
   };
 
   // A structured result. Owner memory drops list items that carry a topic; any other list keeps its items with the words
-  // replaced. undefined means the whole value is withheld, which items mode never returns.
+  // replaced. undefined means the whole value is withheld, which items mode never returns. (fence: forget)
   const structured = <T,>(value: T, origin: ResultOrigin, tally: BarrierTally, depth = 0): T | undefined => {
     if (typeof value === 'string') return text(value, tally) as T | undefined;
     if (value === null || typeof value !== 'object') return value;
@@ -180,7 +180,7 @@ export const applyForgetBarrier = <V extends Record<string, ViewFragment>>(view:
 };
 
 // The owner's memory as the model may see it while a forget finishes: claims and recall without the items that carry a held
-// topic, and interpretations built on them withheld with them. It is cut at the store, not as rendered lines, because the
+// topic, and interpretations built on them withheld with them. It is cut at the store, not as rendered lines, because the (fence: forget)
 // cascade from a claim to the nodes and edges that rest on it needs the store's structure, and the room budget is then spent
 // on what survives. held is read on each call, so a forget made mid-turn applies at once.
 export const barrierMemory = (store: ClaimStore, held: () => readonly string[]): ClaimStore => {
@@ -190,13 +190,13 @@ export const barrierMemory = (store: ClaimStore, held: () => readonly string[]):
     const holds = holdsIn(topics);
     const all = store.allClaims();
     const known = new Set(all.map((claim) => claim.id));
-    const withheld = new Set(all.filter(claimHolds(holds)).map((claim) => claim.id));
+    const withheld = new Set(all.filter(claimHolds(holds)).map((claim) => claim.id)); // fence: forget
     // While a topic is held, support naming a claim that does not exist has unknown provenance, so it fails closed like
     // unreadable support.
     const supportHeld = (raw: string): boolean => {
       try {
         const spots: unknown = JSON.parse(raw);
-        return !Array.isArray(spots) || spots.some((id) => typeof id !== 'number' || withheld.has(id) || (topics.length > 0 && !known.has(id)));
+        return !Array.isArray(spots) || spots.some((id) => typeof id !== 'number' || withheld.has(id) || (topics.length > 0 && !known.has(id))); // fence: forget
       } catch { return true; }
     };
     return store.nodes().filter((node) => !holds(...structuredStrings(node)) && !supportHeld(node.supporting_spots));

@@ -113,7 +113,8 @@ describe('taint goes to a card', () => {
     expect(sent).toEqual([args]);
   });
 
-  it('offers propose_action only once the run is flagged, not when it merely read outside text', async () => {
+  // The model may put an action on the owner's card whenever it judges they should decide, so it is offered on every round.
+  it('offers propose_action on every round of every run, flagged, read outside text or neither', async () => {
     await runInDurableObject(stub('offer'), async (_instance, state) => {
       const { desk } = deskIn(state);
       const offered: (readonly string[] | undefined)[] = [];
@@ -122,16 +123,13 @@ describe('taint goes to a card', () => {
         handlers: [mail, createArtifact, proposeActionHandler(desk), flagStrangerContentHandler], ctx: flaggable(), maxSteps: 4,
         step: async (tools) => { offered.push(tools?.map((t) => t.name)); round += 1; return tools && round === 1 ? { text: '', tool_calls: [readMail] } : tools && round === 2 ? { text: '', tool_calls: [flagMail] } : { text: 'done' }; },
       });
-      expect(offered[0]).not.toContain('propose_action');
-      expect(offered[1]).not.toContain('propose_action');
-      expect(offered[2]).toContain('propose_action');
-      // A run flagged from the start offers it from the first round; one that only starts out having read outside text does not.
+      for (const menu of offered.filter(Boolean)) expect(menu).toContain('propose_action');
       const seeded: (readonly LLMTool[] | undefined)[] = [];
       await runToolLoop({ handlers: [createArtifact, proposeActionHandler(desk)], ctx: flagged(), maxSteps: 2, step: async (tools) => { seeded.push(tools); return { text: 'done' }; } });
       expect(seeded[0]!.map((t) => t.name)).toContain('propose_action');
       const read: (readonly LLMTool[] | undefined)[] = [];
       await runToolLoop({ handlers: [createArtifact, proposeActionHandler(desk)], ctx: context({ toolArgSourceTaint: 'external' }), maxSteps: 2, step: async (tools) => { read.push(tools); return { text: 'done' }; } });
-      expect(read[0]!.map((t) => t.name)).not.toContain('propose_action');
+      expect(read[0]!.map((t) => t.name)).toContain('propose_action');
     });
   });
 
@@ -225,17 +223,12 @@ describe('taint goes to a card', () => {
     expect(artifactCalls).toEqual([artifactArgs]);
   });
 
-  it('refuses to propose what needs no approval or what the target tool would reject', async () => {
+  it('refuses only a card that could never run or that the target tool would reject; any other call the run asks about goes on a card', async () => {
     await runInDurableObject(stub('refuse'), async (_instance, state) => {
       const { desk, rows } = deskIn(state);
       const propose = proposeActionHandler(desk);
-      // An untainted turn needs no card: the tool is called directly. The menu offers propose_action every round when the
-      // tool list is kept stable, so this refusal is what keeps it a taint-only route.
-      expect(await propose.handle(proposal as never, context())).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('call the tool directly') });
-      expect(await propose.handle(proposal as never, context({ toolArgSourceTaint: 'external' }))).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('not flagged stranger content') });
-      expect(await propose.handle({ tool: 'get_context', args: {}, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: false, code: 'rejected' });
       expect(await propose.handle({ tool: 'create_artifact', args: { name: '' }, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: false, code: 'invalid_args' });
-      // A card that could never run is refused before it reaches the owner: the Mac needs an untainted owner turn,
+      // A card that could never run is refused before it reaches the owner: the Mac needs the owner's own turn,
       // the host may not hold the tool, and the host's own approval line may never admit it.
       expect(await propose.handle({ tool: 'use_mac', args: {}, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: false, code: 'rejected' });
       expect(await proposeActionHandler(desk, { replayable: () => false }).handle(proposal as never, flagged())).toMatchObject({ ok: false, code: 'rejected' });
@@ -245,6 +238,10 @@ describe('taint goes to a card', () => {
       expect(await propose.handle(proposal as never, flagged({ hasApproval: () => false }))).toMatchObject({ ok: false, code: 'forbidden' });
       expect(await propose.handle(proposal as never, flagged({ hasApproval: () => { throw new Error('down'); } }))).toMatchObject({ ok: false, code: 'forbidden' });
       expect(rows('tainted_action')).toEqual([]);
+      // Unflagged, or a call that needs no approval: the run judged the owner should decide, so the card is raised.
+      expect(await propose.handle(proposal as never, context())).toMatchObject({ ok: true });
+      expect(await propose.handle({ tool: 'get_context', args: {}, reasoning: 'r' } as never, flagged({ toolCallId: 'p-read' }))).toMatchObject({ ok: true });
+      expect(rows('tainted_action').length).toBeGreaterThan(0);
     });
   });
 
@@ -338,7 +335,7 @@ describe('taint goes to a card', () => {
     });
   });
 
-  it('a loop bound to an observed mail source needs no card; a loop that is not needs one', async () => {
+  it('a loop bound to an observed mail source needs no card but may still go on one; a loop that is not needs one', async () => {
     await runInDurableObject(stub('loops'), async (_instance, state) => {
       const opened: unknown[] = [];
       const loop: ToolHandler<unknown, unknown, ToolDispatcherContext> = {
@@ -351,7 +348,7 @@ describe('taint goes to a card', () => {
       expect(await dispatchTool({ id: 'c2', name: 'open_loop', args: standing }, flagged(), { handlers: [loop] })).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
       expect(opened).toEqual([sourced]);
       const { desk } = deskIn(state);
-      expect(await proposeActionHandler(desk).handle({ tool: 'open_loop', args: sourced, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('call it directly') });
+      expect(await proposeActionHandler(desk).handle({ tool: 'open_loop', args: sourced, reasoning: 'r' } as never, flagged())).toMatchObject({ ok: true });
       expect(await proposeActionHandler(desk).handle({ tool: 'open_loop', args: standing, reasoning: 'r' } as never, flagged({ toolCallId: 'p2' }))).toMatchObject({ ok: true });
     });
   });
@@ -384,7 +381,7 @@ describe('taint goes to a card', () => {
 
       expect(await dispatchTool({ id: 'c2', name: 'close_loop', args: close(sourced.id) }, read(), { handlers })).toMatchObject({ ok: true, data: { id: sourced.id, closed: true } });
       expect(status(sourced.id)).toBe('done');
-      expect(await propose.handle({ tool: 'close_loop', args: close(sourced.id), reasoning: 'r' } as never, read())).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('call it directly') });
+      expect(await propose.handle({ tool: 'close_loop', args: close(sourced.id), reasoning: 'r' } as never, read())).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('already closed') });
 
       expect(await dispatchTool({ id: 'c3', name: 'close_loop', args: close('o-unknown') }, read(), { handlers })).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
       expect(await propose.handle({ tool: 'close_loop', args: close('o-unknown'), reasoning: 'r' } as never, read({ toolCallId: 'p3' }))).toMatchObject({ ok: false, code: 'invalid_args' });
@@ -756,13 +753,13 @@ describe('a deletion that cannot be undone goes on the owner\'s card unless they
   const all = { call_id: 'c-all', name: 'cancel_reminder', arguments: '{"all":true}' };
   const card = { call_id: 'p-all', name: 'propose_action', arguments: JSON.stringify({ tool: 'cancel_reminder', args: { all: true }, reasoning: 'The run thinks every reminder is stale.' }) };
 
-  it('Waldo started it, unflagged and with no outside text: cancel-all waits, propose_action joins the menu, and its card is raised', async () => {
+  it('Waldo started it, unflagged and with no outside text: cancel-all waits, propose_action is on the menu, and its card is raised', async () => {
     await runInDurableObject(stub('delete-waldo'), async (_instance, state) => {
       cancelled.length = 0;
       const { desk, rows } = deskIn(state);
       const { outputs, menus } = await run(context(waldoRun), [all, card], desk);
       expect(outputs[0]).toContain('taint_needs_approval');
-      expect(menus[0]).not.toContain('propose_action');
+      expect(menus[0]).toContain('propose_action');
       expect(menus[1]).toContain('propose_action');
       expect(JSON.parse(outputs[1]!)).toMatchObject({ ok: true });
       expect(cancelled).toEqual([]);
@@ -791,10 +788,10 @@ describe('a deletion that cannot be undone goes on the owner\'s card unless they
     });
   });
 
-  it('propose_action still refuses a card nothing needs in an unflagged run', async () => {
+  it('propose_action raises a card nothing needs when an unflagged run asks for one', async () => {
     await runInDurableObject(stub('delete-none'), async (_instance, state) => {
       const { desk } = deskIn(state);
-      expect(await proposeActionHandler(desk).handle({ tool: 'cancel_reminder', args: { all: true }, reasoning: 'x' } as never, context(ownerWords) as never)).toMatchObject({ ok: false, code: 'rejected' });
+      expect(await proposeActionHandler(desk).handle({ tool: 'cancel_reminder', args: { all: true }, reasoning: 'x' } as never, context(ownerWords) as never)).toMatchObject({ ok: true });
     });
   });
 });

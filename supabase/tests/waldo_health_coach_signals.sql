@@ -70,7 +70,7 @@ select is(pg_temp.stored('o-ok'),null,'and stores nothing');
 -- Deletions name the new signals, and the table still refuses a signal outside the list.
 select is(pg_temp.h('ingest','coach-owner',pg_temp.batch('coach-del-000001','[]',jsonb_build_array(jsonb_build_object('sample_id','lean','signal','lean_body_mass','revision',2))))->>'deleted',
   '1','a deletion of a new signal removes it');
-select throws_ok($$ insert into waldo.health_samples(owner_id,source,signal,sample_id,revision,epoch,payload,deleted_at) values ('3c300000-0000-0000-0000-0000000000c3','apple','blood_glucose','x',1,1,null,now()) $$,
+select throws_ok($$ insert into waldo.health_samples(owner_id,source,signal,sample_id,revision,epoch,payload,deleted_at) values ('3c300000-0000-0000-0000-0000000000c3','apple','insulin_dose','x',1,1,null,now()) $$,
   '23514',null,'the table still refuses a signal outside the list');
 
 -- The series read takes all twenty-three signals and returns a workout's detail, and only a workout's.

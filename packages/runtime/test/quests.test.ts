@@ -3,7 +3,8 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { reviewExperimentResultSchema, setExperimentResultSchema, setQuestResultSchema } from '@waldo/contracts';
 import { applyDoMigration, GOAL_QUESTS_MIGRATION, HEY144_GOALS_SCHEMA_MIGRATION } from '../src/do-schema';
-import { compareExperiment, experimentHandlers, questBook, questCardContext, questHandler, questsPrompt, QUESTS_OPEN_MAX, type ReadZones } from '../src/channels/quests';
+import { onboardingGoal } from '../src/onboarding/goal';
+import { compareExperiment, experimentHandlers, questBook, questCardContext, questHandler, questsPrompt, type ReadZones } from '../src/channels/quests';
 import type { ToolDispatcherContext } from '../src/tools/dispatcher';
 import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 
@@ -39,13 +40,26 @@ describe('quest book', () => {
     });
   });
 
-  it('bounds the open quests, while a completed one can still be changed', async () => {
+  it('takes any number of open quests: no count refuses a new one or reopens a completed one, and every turn reads them all', async () => {
     await runInDurableObject(stub(), (_instance, state) => {
       const book = questBook(state.storage.sql, clockAt('2026-11-06T20:00:00Z'), ids());
-      for (let n = 0; n < QUESTS_OPEN_MAX; n += 1) book.set({ title: `Quest ${n}` }, 'owner-1');
-      expect(book.set({ title: 'One more' }, 'owner-1')).toMatch(/already has 12 open quests/);
+      for (let n = 0; n < 30; n += 1) book.set({ title: `Quest ${n}` }, 'owner-1');
+      expect(book.set({ title: 'One more' }, 'owner-1')).toMatchObject({ status: 'started' });
       expect(book.set({ title: 'Already done', state: 'completed' }, 'owner-1')).toMatchObject({ status: 'started' });
-      expect(book.set({ id: `quest:q${QUESTS_OPEN_MAX + 1}`, state: 'active' }, 'owner-1')).toMatch(/already has 12 open quests/);
+      expect(book.set({ id: 'quest:q32', state: 'active' }, 'owner-1')).toMatchObject({ status: 'changed' });
+      expect(book.open()).toHaveLength(32);
+      expect(questsPrompt(book)).toContain('Quest 29');
+    });
+  });
+
+  it('holds the owner\'s setup goal however many quests are already open', async () => {
+    await runInDurableObject(stub(), (_instance, state) => {
+      const book = questBook(state.storage.sql, clockAt('2026-11-06T20:00:00Z'), ids());
+      for (let n = 0; n < 15; n += 1) book.set({ title: `Quest ${n}` }, 'owner-1');
+      const goal = onboardingGoal(state.storage.kv, book, () => 'owner-1');
+      goal.set({ own_words: 'Run a half marathon', by: null });
+      expect(goal.held()).toBe(true);
+      expect(goal.line()).toContain('Run a half marathon');
     });
   });
 
@@ -79,10 +93,10 @@ describe('quest book', () => {
     await runInDurableObject(stub(), (_instance, state) => {
       const book = questBook(state.storage.sql, clockAt('2026-11-06T10:00:00Z'), ids());
       for (let n = 0; n < 10; n += 1) book.set({ title: `Done ${n}`, state: 'completed' }, 'owner-1');
-      for (let n = 0; n < QUESTS_OPEN_MAX; n += 1) book.set({ title: `Open ${n}` }, 'owner-1');
+      for (let n = 0; n < 12; n += 1) book.set({ title: `Open ${n}` }, 'owner-1');
       const shown = book.shown();
       expect(shown).toHaveLength(20);
-      expect(shown.slice(0, QUESTS_OPEN_MAX).every(quest => quest.state === 'active')).toBe(true);
+      expect(shown.slice(0, 12).every(quest => quest.state === 'active')).toBe(true);
     });
   });
 

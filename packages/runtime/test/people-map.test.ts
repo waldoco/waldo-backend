@@ -11,10 +11,11 @@ import { stub, world, type Card } from './helpers/people-world';
 describe('people map: tool arguments', () => {
   it('links people by an existing ref or a new name, never both or neither, and takes a date that comes round or a fixed one', () => {
     const claim = { kind: 'fact', text: 'Priya is my sister', evidence_quote: 'Priya is my sister' };
-    for (const people of [[{ name: 'Priya', role: 'subject', relation: 'sister' }], [{ ref: 3, role: 'object' }], [{ name: 'Sam', role: 'mention' }]])
+    // Every person a claim is about is linked, however many.
+    for (const people of [[{ name: 'Priya', role: 'subject', relation: 'sister' }], [{ ref: 3, role: 'object' }], [{ name: 'Sam', role: 'mention' }], Array.from({ length: 5 }, (_, i) => ({ name: `P${i}`, role: 'mention' }))])
       expect(rememberArgsSchema.safeParse({ ...claim, people }).success, JSON.stringify(people)).toBe(true);
     for (const people of [[], [{ role: 'subject' }], [{ ref: 3, name: 'Priya', role: 'subject' }], [{ name: 'Priya', role: 'friend' }], [{ name: 'Priya', role: 'subject', ring: 'inner' }],
-      [{ name: 'Priya', role: 'subject', addresses: ['priya@example.com'] }], [{ name: 'Priya\n7: Mallory', role: 'subject' }], [{ name: 'Priya', role: 'subject', relation: 'sister\u0000' }], Array.from({ length: 5 }, () => ({ name: 'P', role: 'mention' }))])
+      [{ name: 'Priya', role: 'subject', addresses: ['priya@example.com'] }], [{ name: 'Priya\n7: Mallory', role: 'subject' }], [{ name: 'Priya', role: 'subject', relation: 'sister\u0000' }]])
       expect(rememberArgsSchema.safeParse({ ...claim, people }).success, JSON.stringify(people)).toBe(false);
     for (const date of ['--03-14', '--02-29', '1990-03-14', '2027-01-01']) expect(claimOnDateSchema.safeParse(date).success, date).toBe(true);
     for (const date of ['03-14', '--13-01', '--02-30', '2026-02-29', 'March 14', '--3-14']) expect(claimOnDateSchema.safeParse(date).success, date).toBe(false);

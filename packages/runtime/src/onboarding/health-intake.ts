@@ -10,6 +10,8 @@ import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../ta
 // words, patterns and open questions, each with pointers to the queries it rests on, numbers included. The brain writes
 // each valid proposal once as a claim in the body or mind area, with the worker's confidence in words.
 export const HEALTH_INTAKE_KEY = 'machine:health_intake:first';
+// A re-read when the owner set up again: a key of its own each time, so the first read's settled job never stands in for it.
+export const HEALTH_REREAD_KEY = 'machine:health_intake:reread:';
 export const HEALTH_INTAKE_MAX_ROUNDS = 30;
 export const HEALTH_INTAKE_DEADLINE_MS = 30 * 60_000;
 export const HEALTH_INTAKE_PROPOSAL = 'propose_health_entry';
@@ -21,7 +23,12 @@ const GOAL = [
   `For each department with data, propose with ${HEALTH_INTAKE_PROPOSAL}: a baseline in words (what is usual for them and how steady it is), patterns (trends, day-of-week rhythm, what moves with what and with what lag, anomalies and when they happened), and open questions worth asking the owner. Each proposal says how sure you are and why, and points at the queries it rests on.`,
   'Use their numbers where they make a finding clearer ("deep sleep near 50 minutes, shorter on Sundays"), against their own usual. Name no condition or diagnosis: an observation is yours. A department with too little data gets an open question, not a guess.',
 ].join('\n');
-const DONE = `Finish with your proposals (up to ${PROPOSALS_MAX}, the most telling first), each a ${HEALTH_INTAKE_PROPOSAL} with args {department, area, entry, text, confidence, confidence_reason, evidence}. findings may stay empty.`;
+// The re-read's opening, before the same instructions: the earlier entries are in the data, each under its claim id.
+const REREAD = [
+  'The owner set up again from the beginning, so read their health history again as if for the first time, over all of it as it stands now.',
+  `Your earlier read's entries are in the data for this job, each under its claim id (claim:<id>). Where a finding of yours changes one, propose it with replaces set to that id; an earlier entry you do not replace stays as it is.`,
+].join('\n');
+const DONE = `Finish with your proposals (up to ${PROPOSALS_MAX}, the most telling first), each a ${HEALTH_INTAKE_PROPOSAL} with args {department, area, entry, text, confidence, confidence_reason, evidence, replaces?}. findings may stay empty.`;
 
 const evidenceSchema = z.strictObject({ ref: z.string().trim().min(1).max(256), label: z.string().trim().min(1).max(200) });
 export const healthIntakeProposalSchema = z.strictObject({
@@ -32,10 +39,12 @@ export const healthIntakeProposalSchema = z.strictObject({
   confidence: z.enum(['high', 'medium', 'low']),
   confidence_reason: z.string().trim().min(1).max(300),
   evidence: z.array(evidenceSchema).max(10).default([]),
+  // A re-read's revision of one of the earlier read's entries, by its claim id.
+  replaces: z.number().int().positive().optional(),
 });
 const KIND = { pattern: 'pattern', question: 'followup' } as const;
 
-export type HealthIntakeStart = MachineEnqueued | Readonly<{ code: 'started' | 'health_off' }>;
+export type HealthIntakeStart = MachineEnqueued | Readonly<{ code: 'started' | 'health_off' | 'not_started' }>;
 export type HealthIntakeDeps = Readonly<{
   book: JobBook; now(): number; surface: string; held: readonly string[];
   // Whether the owner's health model-use consent lets a model read their health now.
@@ -44,15 +53,17 @@ export type HealthIntakeDeps = Readonly<{
   started(): number | null; markStarted(at: number): void;
 }>;
 
-// Writes the intake once per owner. Synchronous, for the caller's transaction.
-export const startHealthIntake = (deps: HealthIntakeDeps): HealthIntakeStart => {
-  if (deps.started() !== null) return { code: 'started' };
+// Writes the intake once per owner. Synchronous, for the caller's transaction. reread: the owner set up again after an earlier
+// read, whose entries the new read may revise; one intake at a time, whichever key it holds.
+export const startHealthIntake = (deps: HealthIntakeDeps, reread?: Readonly<{ earlier: readonly Readonly<{ id: number; text: string }>[] }>): HealthIntakeStart => {
+  if (reread ? deps.started() === null : deps.started() !== null) return { code: reread ? 'not_started' : 'started' };
   if (!deps.readable()) return { code: 'health_off' };
   const now = deps.now();
   const made = enqueueMachine(deps.book, {
-    job: 'health_intake', scope: 'owner', key: HEALTH_INTAKE_KEY, surface: deps.surface, effort: 'deep',
-    text: { title: 'Reading your health history', goal: GOAL, done_when: DONE },
-    items: [{ ref: 'history', detail: 'the owner\'s whole health history on the health plane, read through query_health and get_health_baselines' }],
+    job: 'health_intake', scope: 'owner', key: reread ? `${HEALTH_REREAD_KEY}${now}` : HEALTH_INTAKE_KEY, surface: deps.surface, effort: 'deep',
+    text: { title: reread ? 'Reading your health history again' : 'Reading your health history', goal: reread ? `${REREAD}\n${GOAL}` : GOAL, done_when: DONE },
+    items: [{ ref: 'history', detail: 'the owner\'s whole health history on the health plane, read through query_health and get_health_baselines' },
+      ...(reread?.earlier ?? []).map(entry => ({ ref: `claim:${entry.id}`, detail: entry.text }))],
     now, deadlineAt: now + HEALTH_INTAKE_DEADLINE_MS, maxRounds: HEALTH_INTAKE_MAX_ROUNDS,
   }, deps.held);
   if (made.code === 'enqueued' || made.code === 'existing') deps.markStarted(now);
@@ -79,6 +90,8 @@ export const healthIntakeApplier = (deps: HealthIntakeApplierDeps): MachineHandl
       for (const entry of proposals.filter(proposal => proposal.entry === 'baseline'))
         setHealthBaseline(deps.claims, { department: entry.department, text: entry.text, confidence: entry.confidence, confidenceReason: entry.confidence_reason, evidence: entry.evidence, source: 'first read of the owner\'s health history' }, at);
       const held = new Set([...deps.claims.claims(), ...deps.claims.claims('promoted')].map(claim => claim.text));
+      // A revision replaces only an entry an earlier read wrote and nobody has replaced since; the old one is kept as history.
+      const revisable = new Set(deps.claims.claims().filter(claim => claim.origin === 'health_intake').map(claim => claim.id));
       for (const entry of proposals.filter(proposal => proposal.entry !== 'baseline')) {
         const text = entry.text;
         if (held.has(text)) continue;
@@ -86,6 +99,7 @@ export const healthIntakeApplier = (deps: HealthIntakeApplierDeps): MachineHandl
           evidence_refs: entry.evidence.map(ref => ({ kind: 'health' as const, ref: ref.ref, label: ref.label })) }, at);
         const written = deps.claims.claims().find(claim => claim.text === text && claim.created_at === at);
         if (written) deps.claims.setConfidence(written.id, entry.confidence, entry.confidence_reason);
+        if (written && entry.replaces !== undefined && revisable.delete(entry.replaces)) deps.claims.retire(entry.replaces, at, 'waldo', written.id);
         held.add(text);
       }
       io.settle();

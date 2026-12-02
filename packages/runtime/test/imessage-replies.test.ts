@@ -12,7 +12,6 @@ import { iMessageTurnParts } from '../src/channels/imessage/owner-runtime';
 import { redactIMessageEntries } from '../src/channels/imessage/forget';
 import { receivedView, renderForModel } from '../src/channels/owner-inbound-turn';
 import { OwnerDO } from '../src/channels/owner-do';
-import { HEALTH_SPAN_MARKER } from '../src/scribe/sanitiser';
 import { fixtureDirectory, type FixtureOwner } from './helpers/imessage-fixture-directory';
 import { SimulatedHost, type Delivery } from './helpers/imessage-sim-host';
 
@@ -209,23 +208,17 @@ it('a reply to the owner\'s own message, to one not on record, or to a send for 
   expect(seen.map(input => input.replyQuote)).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });
 
-it('the quote withholds a health reading before the 80-character cut, in what the bridge hands over and what the model reads', async () => {
+it('the quote carries a health reading as Waldo wrote it, in what the bridge hands over and what the model reads', async () => {
   const w = await world();
   await w.activate();
   const seen = handoffs();
   await w.exchange('Hello');
   const record = await w.firstRecord();
-  const text = `${'a '.repeat(30)}ab Your HRV was 52 ms last night, a little lower than usual.`;
-  expect([...text].slice(0, 80).join('')).toMatch(/52 m$/);
+  const text = 'Your HRV was 52 ms last night, a little lower than usual.';
   await w.seed(record.binding, 'sent-with-reading', record.ownerDoName, CHAT, text);
   await w.exchange('Why was that?', 'sent-with-reading');
-  const quote = seen.at(-1)!.replyQuote!;
-  expect(quote).not.toMatch(/52|5 ?m|HRV was 5/);
-  expect(quote).toContain(HEALTH_SPAN_MARKER.slice(0, 7));
-  expect([...quote].length).toBeLessThanOrEqual(81);
-  const said = ownerInput(proof.turns.at(-1)!);
-  expect(said).toContain('[Replying to your message: "a a a');
-  expect(said).not.toMatch(/HRV was 52/);
+  expect(seen.at(-1)!.replyQuote).toBe(text);
+  expect(ownerInput(proof.turns.at(-1)!)).toContain('[Replying to your message: "Your HRV was 52 ms last night');
 });
 
 // Outbound: the turn's reply threads onto the owner's message it answers where a thread helps (the owner wrote it as a reply, or

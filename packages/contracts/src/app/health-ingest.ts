@@ -291,6 +291,144 @@ type WorkoutShape = { start_at: string; end_at: string; avg_hr_bpm?: number | un
 const isOneSession = (workout: WorkoutShape): boolean =>
   (workout.avg_hr_bpm === undefined || workout.max_hr_bpm === undefined || workout.avg_hr_bpm <= workout.max_hr_bpm)
   && (!workout.hr_zones || workout.hr_zones.seconds.reduce((a, b) => a + b, 0) <= (Date.parse(workout.end_at) - Date.parse(workout.start_at)) / 1000 + 60);
+// Health revision 22: the kinds the phone's health store holds beyond revisions 1 to 21, so the owner's own data is not left
+// on the phone. Hourly totals and means, single readings, blood pressure, the watch's alerts and ECG result, State of Mind and
+// a workout's route. They are stored in the health plane under the owner's existing health consent, read only through
+// get_health and query_health, and never reach memory, logs, traces' labels or R2. A workout's route is location: it is
+// coarsened on the phone to at most 500 points at about 11 metres, with no altitude. Nothing here carries free text: a food's
+// name, a note or a label the owner typed never travels, and an ECG's voltages and a route's exact path stay on the phone.
+// Cycle tracking (menstrual flow, ovulation tests, cervical mucus) is not here: it needs its own consent, which no ruling writes yet.
+// Bounds are plausibility limits that catch unit mistakes, never medical thresholds.
+export const HEALTH_MORE_KINDS_REVISION_V1 = 22;
+
+/** One kind's unit and plausible range. `whole` kinds are counts and are sent as integers. */
+interface Rule { unit: string; min: number; max: number; whole?: boolean }
+
+// Hourly totals, each the platform's own sum for one local hour (phone and watch already merged), as steps_window is.
+export const HEALTH_MORE_SUM_SIGNALS_V1 = {
+  flights_climbed_window: { unit: 'count', min: 0, max: 10_000, whole: true },
+  basal_energy_window: { unit: 'kilocalories', min: 0, max: 1_000 },
+  total_energy_window: { unit: 'kilocalories', min: 0, max: 30_000 },
+  move_time_window: { unit: 'minutes', min: 0, max: 60 },
+  stand_time_window: { unit: 'minutes', min: 0, max: 60 },
+  wheelchair_pushes_window: { unit: 'count', min: 0, max: 100_000, whole: true },
+  water_window: { unit: 'millilitres', min: 0, max: 20_000 },
+  caffeine_window: { unit: 'milligrams', min: 0, max: 5_000 },
+  fiber_window: { unit: 'grams', min: 0, max: 1_000 },
+  sugar_window: { unit: 'grams', min: 0, max: 1_000 },
+  sodium_window: { unit: 'milligrams', min: 0, max: 50_000 },
+  saturated_fat_window: { unit: 'grams', min: 0, max: 1_000 },
+  cholesterol_window: { unit: 'milligrams', min: 0, max: 10_000 },
+  alcoholic_drinks_window: { unit: 'count', min: 0, max: 100 },
+} as const satisfies Record<string, Rule>;
+
+
+// Hourly mean, low and high of the store's readings of one kind, and how many there were, as heart_rate_window is. These kinds arrive many times
+// an hour (each walk, each noise reading), so a reading each would swamp the batch for no gain.
+export const HEALTH_MORE_MEAN_SIGNALS_V1 = {
+  walking_speed_window: { unit: 'metres_per_second', min: 0, max: 10 },
+  walking_step_length_window: { unit: 'centimetres', min: 0, max: 300 },
+  walking_asymmetry_window: { unit: 'percent', min: 0, max: 100 },
+  walking_double_support_window: { unit: 'percent', min: 0, max: 100 },
+  running_speed_window: { unit: 'metres_per_second', min: 0, max: 15 },
+  cycling_speed_window: { unit: 'metres_per_second', min: 0, max: 40 },
+  speed_window: { unit: 'metres_per_second', min: 0, max: 100 },
+  steps_cadence_window: { unit: 'steps_per_minute', min: 0, max: 400 },
+  cycling_cadence_window: { unit: 'revolutions_per_minute', min: 0, max: 300 },
+  environmental_audio_window: { unit: 'decibels_a', min: 0, max: 200 },
+  headphone_audio_window: { unit: 'decibels_a', min: 0, max: 200 },
+  physical_effort_window: { unit: 'kilocalories_per_hour_kilogram', min: 0, max: 30 },
+} as const satisfies Record<string, Rule>;
+
+// A reading the store keeps once, under its own id.
+export const HEALTH_MORE_POINT_SIGNALS_V1 = {
+  height: { unit: 'metres', min: 0.4, max: 2.8 },
+  body_mass_index: { unit: 'kilograms_per_square_metre', min: 5, max: 100 },
+  waist_circumference: { unit: 'centimetres', min: 20, max: 300 },
+  bone_mass: { unit: 'kilograms', min: 0, max: 20 },
+  body_water_mass: { unit: 'kilograms', min: 1, max: 200 },
+  basal_metabolic_rate: { unit: 'kilocalories_per_day', min: 300, max: 10_000 },
+  body_temperature: { unit: 'celsius', min: 30, max: 45 },
+  basal_body_temperature: { unit: 'celsius', min: 30, max: 45 },
+  blood_glucose: { unit: 'millimoles_per_litre', min: 0.5, max: 50 },
+  atrial_fibrillation_burden: { unit: 'percent', min: 0, max: 100 },
+  six_minute_walk_distance: { unit: 'metres', min: 0, max: 1_500 },
+  walking_steadiness: { unit: 'percent', min: 0, max: 100 },
+  stair_ascent_speed: { unit: 'metres_per_second', min: 0, max: 5 },
+  stair_descent_speed: { unit: 'metres_per_second', min: 0, max: 5 },
+  breathing_disturbances: { unit: 'count_per_hour', min: 0, max: 200 },
+  uv_exposure: { unit: 'uv_index', min: 0, max: 20 },
+} as const satisfies Record<string, Rule>;
+
+export type HealthMoreSumSignalV1 = keyof typeof HEALTH_MORE_SUM_SIGNALS_V1;
+export type HealthMoreMeanSignalV1 = keyof typeof HEALTH_MORE_MEAN_SIGNALS_V1;
+export type HealthMorePointSignalV1 = keyof typeof HEALTH_MORE_POINT_SIGNALS_V1;
+const RULES: Readonly<Record<string, Rule>> = { ...HEALTH_MORE_SUM_SIGNALS_V1, ...HEALTH_MORE_MEAN_SIGNALS_V1, ...HEALTH_MORE_POINT_SIGNALS_V1 };
+
+const enumOf = <T extends Record<string, Rule>>(table: T) => z.enum(Object.keys(table) as [keyof T & string, ...(keyof T & string)[]]);
+const value = z.number().finite();
+
+// Alerts the Watch or the phone raised. Each is the alert itself, never the readings behind it.
+export const healthAlertKindV1Schema = z.enum([
+  'high_heart_rate', 'low_heart_rate', 'irregular_rhythm', 'low_cardio_fitness', 'low_walking_steadiness', 'loud_environment', 'loud_headphones',
+]);
+// An ECG recording's result and the average heart rate during it, as the Watch classified it. Never the voltages.
+export const healthEcgClassificationV1Schema = z.enum([
+  'sinus_rhythm', 'atrial_fibrillation', 'inconclusive_low_heart_rate', 'inconclusive_high_heart_rate', 'inconclusive_poor_reading', 'inconclusive_other', 'unrecognized',
+]);
+// A State of Mind log: how pleasant it felt (-1 very unpleasant to 1 very pleasant), whether it was a moment or the day, and the platform's own
+// fixed label and association names. Never a note.
+export const healthPlatformNameV1 = z.string().regex(/^[a-z][a-z_]{0,39}$/);
+// A workout's route, coarsened on the phone: at most 500 points, evenly spaced along it, each [seconds from the route's start, latitude,
+// longitude] with latitude and longitude rounded to 4 decimal places (about 11 metres). The exact path and altitude stay on the phone.
+// A route is location.
+export const HEALTH_ROUTE_MAX_POINTS_V1 = 500;
+const routePoint = z.tuple([z.int().min(0).max(172_800), z.number().finite().min(-90).max(90), z.number().finite().min(-180).max(180)]);
+
+/** The variants a health sample may take at revision 22, built on the caller's shared fields. */
+export const healthMoreVariantsV1 = <Common extends z.ZodRawShape>(common: Common) => [
+  z.strictObject({ ...common, signal: enumOf(HEALTH_MORE_SUM_SIGNALS_V1), unit: z.string(), value }),
+  z.strictObject({ ...common, signal: enumOf(HEALTH_MORE_MEAN_SIGNALS_V1), unit: z.string(), value, min: value, max: value, n_samples: z.int().min(1).max(100_000) }),
+  z.strictObject({ ...common, signal: enumOf(HEALTH_MORE_POINT_SIGNALS_V1), unit: z.string(), value }),
+  z.strictObject({ ...common, signal: z.literal('blood_pressure'), unit: z.literal('millimetres_of_mercury'), value: z.number().finite().min(40).max(300), diastolic: z.number().finite().min(20).max(200) }),
+  z.strictObject({ ...common, signal: z.literal('health_alert'), unit: z.literal('count'), value: z.literal(1), kind: healthAlertKindV1Schema }),
+  z.strictObject({ ...common, signal: z.literal('ecg'), unit: z.literal('count'), value: z.literal(1), classification: healthEcgClassificationV1Schema, avg_hr_bpm: z.number().finite().positive().max(300).optional() }),
+  z.strictObject({
+    ...common, signal: z.literal('state_of_mind'), unit: z.literal('valence'), value: z.number().finite().min(-1).max(1),
+    kind: z.enum(['momentary_emotion', 'daily_mood']), labels: z.array(healthPlatformNameV1).max(40), associations: z.array(healthPlatformNameV1).max(40),
+  }),
+  z.strictObject({
+    ...common, signal: z.literal('workout_route'), unit: z.literal('count'), value: z.int().min(1).max(HEALTH_ROUTE_MAX_POINTS_V1),
+    workout_id: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), points: z.array(routePoint).min(1).max(HEALTH_ROUTE_MAX_POINTS_V1),
+  }),
+] as const;
+
+export const HEALTH_MORE_WINDOW_SIGNALS_V1: readonly string[] = [...Object.keys(HEALTH_MORE_SUM_SIGNALS_V1), ...Object.keys(HEALTH_MORE_MEAN_SIGNALS_V1)];
+export const HEALTH_MORE_SIGNALS_V1 = [
+  ...enumOf(HEALTH_MORE_SUM_SIGNALS_V1).options, ...enumOf(HEALTH_MORE_MEAN_SIGNALS_V1).options, ...enumOf(HEALTH_MORE_POINT_SIGNALS_V1).options,
+  'blood_pressure', 'health_alert', 'ecg', 'state_of_mind', 'workout_route',
+] as const;
+
+type Loose = { signal: string; unit: string; value: number; start_at: string; end_at: string; utc_offset_minutes: number; [key: string]: unknown };
+/** Whether a revision-22 sample is within its kind's rule: its unit and range, a local-hour bucket for a window, a mean inside its range, a route that counts. */
+export const healthMoreSampleOkV1 = (sample: { signal: string }): boolean => {
+  if (!(HEALTH_MORE_SIGNALS_V1 as readonly string[]).includes(sample.signal)) return true;
+  const s = sample as Loose;
+  const rule = RULES[s.signal];
+  if (rule && !(s.unit === rule.unit && s.value >= rule.min && s.value <= rule.max && (!rule.whole || Number.isInteger(s.value)))) return false;
+  if (HEALTH_MORE_WINDOW_SIGNALS_V1.includes(s.signal)) {
+    const start = Date.parse(s.start_at);
+    if (Date.parse(s.end_at) - start !== HOUR_MS || (start + s.utc_offset_minutes * 60_000) % HOUR_MS !== 0) return false;
+  }
+  if (s.signal in HEALTH_MORE_MEAN_SIGNALS_V1 && !((s.min as number) <= s.value && s.value <= (s.max as number))) return false;
+  if (s.signal === 'blood_pressure' && !((s.diastolic as number) < s.value)) return false;
+  if (s.signal === 'workout_route') {
+    const points = s.points as readonly (readonly number[])[];
+    return s.value === points.length && points.every((p, i, all) => i === 0 || all[i - 1]![0]! <= p[0]!);
+  }
+  return true;
+};
+
 // Bounds are plausibility limits that catch unit mistakes. They are not medical thresholds.
 export const healthSampleV1Schema = z.discriminatedUnion('signal', [
   z.strictObject({ ...sampleCommon, signal: z.literal('sleep_duration'), unit: z.literal('minutes'), method: z.enum(['asleep_duration', 'time_in_bed', 'unknown']).optional(), value: z.number().finite().min(0).max(1440), stages: healthSleepStagesV1Schema.optional() }),
@@ -337,8 +475,11 @@ export const healthSampleV1Schema = z.discriminatedUnion('signal', [
     from_bpm: z.int().min(30).max(HEALTH_HR_BINS_TOP_BPM_V1).refine(bpm => bpm % HEALTH_HR_BIN_BPM_V1 === 0, 'bins start on a multiple of 5 bpm'),
     bin_bpm: z.literal(HEALTH_HR_BIN_BPM_V1), outside_workouts: binSeconds, in_workouts: binSeconds,
   }).refine(binsAddUp, 'heart-rate bins are two equal arrays below the top bin whose seconds add up to value'),
+  // Revision 22: the kinds beyond these (health-more-kinds.ts).
+  ...healthMoreVariantsV1(sampleCommon),
 ]).refine(sample => Date.parse(sample.start_at) <= Date.parse(sample.end_at), 'sample end precedes start')
-  .refine(sample => !WINDOW_SIGNALS.includes(sample.signal) || isLocalHourBucket(sample), 'window signals are fixed local-hour buckets')
+  .refine(sample => !(WINDOW_SIGNALS.includes(sample.signal) || HEALTH_MORE_WINDOW_SIGNALS_V1.includes(sample.signal)) || isLocalHourBucket(sample), 'window signals are fixed local-hour buckets')
+  .refine(healthMoreSampleOkV1, 'unit or value outside the kind\'s rule, a mean outside its range, or a route that does not count')
   .refine(sample => sample.signal !== 'heart_rate_window' || (sample.min <= sample.value && sample.value <= sample.max), 'heart-rate window mean outside its range')
   .refine(sample => sample.signal !== 'sleep_duration' || stagesMatchContext(sample), 'sleep stages disagree with their intervals')
   .refine(isWearReading, 'the watch origin is a kind Waldo\'s watch app sends, from Waldo\'s package');
@@ -347,6 +488,7 @@ export const healthSignalV1Schema = z.enum([
   'heart_rate_window', 'hrv_window', 'spo2', 'respiratory_rate', 'steps_window', 'active_energy_window', 'workout',
   'wrist_temperature', 'walking_heart_rate_average', 'vo2_max', 'heart_rate_recovery', 'mindful_duration',
   'body_mass', 'body_fat_percentage', 'lean_body_mass', 'stand_hour', 'nutrition', 'heart_rate_bins_window',
+  ...HEALTH_MORE_SIGNALS_V1,
 ]);
 export const healthSampleDeletionV1Schema = z.strictObject({ sample_id: sampleIdV1, signal: healthSignalV1Schema, revision: epochV1 });
 // anchor_before and anchor_after form an opaque compare-and-set cursor of at most 2048 characters; the app keeps its
@@ -759,3 +901,11 @@ export type HealthSampleV1 = z.infer<typeof healthSampleV1Schema>;
 export type HealthScoresV1 = z.infer<typeof healthScoresV1Schema>;
 export type HealthScoresResponseV1 = z.infer<typeof healthScoresResponseV1Schema>;
 export type HealthSettingsV1 = z.infer<typeof healthSettingsV1Schema>;
+
+// The health revision this backend serves and the handshake advertises: the highest of the revision constants above. A new
+// revision constant joins this list, and a test keeps the advertised number at or above every HEALTH_*_REVISION_V1 export.
+export const HEALTH_CONTRACT_REVISION_V1 = Math.max(
+  HEALTH_PROVIDER_REVISION_V1, HEALTH_SELF_REPORT_REVISION_V1, HEALTH_COACH_REVISION_V1, HEALTH_OBSERVED_PEAK_REVISION_V1, HEALTH_NUTRITION_REVISION_V1,
+  HEALTH_WEAR_SENSOR_REVISION_V1, HEALTH_WEAR_ALL_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_PER_SAMPLE_REVISION_V1, HEALTH_BASELINE_REVISION_V1,
+  HEALTH_PARTS_REVISION_V1, HEALTH_BODY_DAY_REVISION_V1, HEALTH_MORE_KINDS_REVISION_V1,
+);

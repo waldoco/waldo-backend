@@ -122,10 +122,10 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
 
   // One bounded pass: embed recallable claims with no vector for this model. It is the only writer of claim_vectors and the
   // only retry owner; a failed call leaves the rows missing, and the next kick picks them up. Lexical recall never waits on it.
-  const syncOnce = async (batch: number): Promise<Readonly<{ embedded: number; withheld: number; due: number }>> => {
+  const syncOnce = async (batch: number): Promise<Readonly<{ embedded: number; withheld: number; due: number }>> => { // fence: credentials
     const due = sql.exec<Snapshot>(`SELECT c.id AS id, c.text AS text, c.aliases AS aliases FROM claims c LEFT JOIN claim_vectors v ON v.claim_id = c.id AND v.model = ?
       WHERE v.claim_id IS NULL AND ${RECALLABLE} ORDER BY c.id LIMIT ?`, model, batch).toArray();
-    if (!due.length) return { embedded: 0, withheld: 0, due: 0 };
+    if (!due.length) return { embedded: 0, withheld: 0, due: 0 }; // fence: credentials
     const inputs = due.map((row) => embeddingText(claimInput(row.text, row.aliases)));
     const sending = due.flatMap((row, index) => inputs[index] === null ? [] : [{ row, input: inputs[index]! }]);
     let vectors: readonly (readonly number[])[] = [];
@@ -135,7 +135,7 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
       log?.({ ...embedded.sent, detail: `sweep texts=${sending.length}` });
     }
     const at = Date.now();
-    let embedded = 0, withheld = 0;
+    let embedded = 0, withheld = 0; // fence: credentials
     // The claim may have been forgotten, corrected or retired while the call was out: write only for the words embedded.
     transaction(() => {
       const current = (row: Snapshot) => sql.exec<Snapshot>(`SELECT c.id AS id, c.text AS text, c.aliases AS aliases FROM claims c WHERE c.id = ? AND ${RECALLABLE}`, row.id).toArray()[0];
@@ -143,7 +143,7 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
       due.forEach((row, index) => {
         if (inputs[index] !== null || !unchanged(row)) return;
         sql.exec('INSERT OR REPLACE INTO claim_vectors (claim_id, model, dims, vector, embedded_at) VALUES (?, ?, 0, NULL, ?)', row.id, model, at);
-        withheld += 1;
+        withheld += 1; // fence: credentials
       });
       sending.forEach(({ row }, index) => {
         if (!unchanged(row)) return;
@@ -152,18 +152,18 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
         embedded += 1;
       });
     });
-    return { embedded, withheld, due: due.length };
+    return { embedded, withheld, due: due.length }; // fence: credentials
   };
 
   // The backfill and the write hook are the same sweep, bounded per kick.
-  const sync = async (batch = SYNC_BATCH, rounds = SYNC_ROUNDS): Promise<Readonly<{ embedded: number; withheld: number }>> => {
-    let embedded = 0, withheld = 0;
+  const sync = async (batch = SYNC_BATCH, rounds = SYNC_ROUNDS): Promise<Readonly<{ embedded: number; withheld: number }>> => { // fence: credentials
+    let embedded = 0, withheld = 0; // fence: credentials
     for (let round = 0; round < rounds; round += 1) {
       const pass = await syncOnce(batch);
-      embedded += pass.embedded; withheld += pass.withheld;
+      embedded += pass.embedded; withheld += pass.withheld; // fence: credentials
       if (pass.due < batch) break;
     }
-    return { embedded, withheld };
+    return { embedded, withheld }; // fence: credentials
   };
 
   let running: Promise<unknown> | undefined;
@@ -179,7 +179,7 @@ export const semanticRecall = ({ sql, transaction, embedder, sweepEmbedder = emb
     running = sync().then(
       (done) => {
         if (retryAt() !== undefined) setRetryAt(undefined);
-        if (done.embedded || done.withheld) log?.({ hop: 'memory_embed', ok: true, detail: `embedded=${done.embedded} withheld=${done.withheld}` });
+        if (done.embedded || done.withheld) log?.({ hop: 'memory_embed', ok: true, detail: `embedded=${done.embedded} withheld=${done.withheld}` }); // fence: credentials
       },
       () => {
         setRetryAt(now() + SWEEP_RETRY_MS);

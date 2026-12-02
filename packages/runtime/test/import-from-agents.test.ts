@@ -292,14 +292,15 @@ describe('what a re-import, a pasted log, a pasted secret and loose quoting cann
     expect(seen.join('')).toBe(log.trim());
   }));
 
-  it('withholds only the message that carries a secret, so the rest of the conversation still reads', () => withStorage(async storage => {
+  it('withholds only the part of a message that carries a secret, so the rest of it and of the conversation still reads', () => withStorage(async storage => {
     const t = await setup(storage);
     const key = `sk-proj-${'A1b2C3d4'.repeat(6)}`;
     const file = await t.upload('uploads/x/conversations.json', bytes([{ uuid: 'c', name: 'Deploy help', created_at: '2026-01-01T00:00:00Z', chat_messages: [
       { sender: 'human', text: `My config is OPENAI_API_KEY=${key} and it fails` }, { sender: 'human', text: 'I am moving my startup to Bengaluru next spring.' },
     ] }]));
     const data = dataOf<{ messages: { text: string }[] }>(await t.run('read_import', { source: 'claude', file_id: file.file_id, revision: 1, conversation_ids: ['c'] }));
-    expect(data.messages.map(m => m.text)).toEqual(['[withheld: this message carries a secret]', 'I am moving my startup to Bengaluru next spring.']);
+    expect(data.messages.map(m => m.text)).toEqual(['My config is [withheld: this part carries a secret] and it fails', 'I am moving my startup to Bengaluru next spring.']);
+    expect(JSON.stringify(data)).not.toContain(key);
   }));
 
   it('keeps a health condition and a reading the owner wrote as kind health, the reading dated', () => withStorage(async storage => {

@@ -5,9 +5,11 @@ import { appSubjectFor } from '../src/channels/app-api';
 import { traceBook } from '../src/channels/harness';
 import { claimStore } from '../src/memory/claims';
 import { loopBook } from '../src/channels/loops';
+import { setHealthModelUse } from '../src/ingress/health-consent';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
-import { loopJobs } from '../src/tasks/loop-jobs';
+import { BEAT_NOTE, BEAT_PREFIX, loopJobs } from '../src/tasks/loop-jobs';
+import { COST_MONTH_KEY } from '../src/observability/cost-rollup';
 import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
 import { presenceAuthority } from './helpers/directory-presence';
@@ -57,6 +59,7 @@ beforeEach(() => {
     if (fn === 'common_owner_authority') return presenceAuthority(OWNER_ID, init?.body);
     if (fn === 'app_session_authority') { const asked = JSON.parse(String(init?.body)) as { p_do_name: string; p_session_hash: string }; return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 }); }
     if (fn === 'health_context_read') return Response.json(null);
+    if (fn === 'console_session_inventory') return Response.json([{ session: 'a'.repeat(64), created_at: new Date(NOW).toISOString(), last_seen_at: new Date(Date.now()).toISOString(), expires_at: new Date(Date.now() + 12 * 3_600_000).toISOString(), rotated_to: null, signed_in_at: new Date(NOW).toISOString() }]);
     if (fn === 'health_night_read') return Response.json({ night: null });
     if (fn === 'route_agent_mail') return Response.json(mailRoute.doName ? [{ do_name: mailRoute.doName, timezone: 'UTC', owner_id: OWNER_ID, owner_email: 'owner@owner.test' }] : []);
     return new Response('unexpected', { status: 500 });
@@ -130,6 +133,17 @@ describe('the one loop through the owner object', () => {
     expect(ahead).toContain(`Open loops: 1 due by 2031-03-19, the first ${DAY} 15:00`);
     expect(ahead).not.toContain('Priya');
     expect(run).toContain('Open loops Waldo is on');
+  });
+  it('a run Waldo starts sees a mail follow-up, quoted as data, and with health on, the health history reads', async () => {
+    await drive('one-loop-mail-loop-health', false, false, false, state => {
+      setHealthModelUse(state.storage.kv, true);
+      const loops = loopBook(state.storage.sql, { newId: () => 'mail-1', now: Date.now });
+      state.storage.sql.exec('INSERT INTO observed_mail (source_ref, thread_id, observed_at, message_id, update_id) VALUES (?, ?, ?, ?, ?)', 'gmail:thread-1', 'thread-1', NOW, 'm-1', 1);
+      loops.open({ title: 'Confirm the venue with Priya', due: `${DAY}T16:00`, source_ref: 'gmail:thread-1' });
+    });
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    expect(run).toContain('mail follow-up, completion unknown: \\"Confirm the venue with Priya\\"');
+    expect(run).toContain(': query_health');
   });
   it('with a Google account connected, the run is told contacts exist and the tool that reads them', async () => {
     await drive('one-loop-inventory-google', false, true);
@@ -419,5 +433,127 @@ describe('the owner turned the daily Brief off', () => {
         expect(hops).toContainEqual({ note: 'held_consent' });
       } finally { await state.storage.deleteAlarm(); }
     });
+  });
+});
+
+// The heartbeat through the real owner object: one beat is always armed at the rhythm Waldo sets (two hours in the owner's day,
+// six outside it by default), any run that settles moves it out, quiet hours hold only its message, and the spend stop holds it.
+const HOUR = 3_600_000;
+const at = (hhmm: string) => Date.parse(`${DAY}T${hhmm}:00Z`);
+const beating = <T>(name: string, work: (h: Readonly<{ state: DurableObjectState; owner: InstanceType<typeof OwnerDO>; book: () => ReturnType<typeof loopJobs>; alarmAt: (when: number) => Promise<void>; beat: () => ReturnType<ReturnType<typeof loopJobs>['get']>[] }>) => Promise<T>, setup?: (state: DurableObjectState) => void) =>
+  runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+    claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
+    state.storage.kv.put('do_name', name);
+    state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+    state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
+    setup?.(state);
+    const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
+    const book = () => loopJobs(state.storage.sql, scheduler, Date.now);
+    const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined });
+    // A pass that delivers first (a message an earlier run left) re-arms a moment later for the schedule, as the real alarm would.
+    const alarmAt = async (when: number) => {
+      vi.setSystemTime(when);
+      for (let pass = 0; pass < 4; pass += 1) {
+        await state.storage.deleteAlarm(); await owner.alarm();
+        const next = await state.storage.getAlarm();
+        if (next === null || next > when + 1_000) break;
+        vi.setSystemTime(Math.max(next, Date.now()));
+      }
+    };
+    const beat = () => book().armedWith(BEAT_PREFIX).map(id => book().get(id));
+    try { return await work({ state, owner, book, alarmAt, beat }); } finally { await state.storage.deleteAlarm(); }
+  });
+const beatRuns = () => model.requests.filter(text => text.includes('This run: Heartbeat:'));
+
+describe('the heartbeat', () => {
+  it('keeps one beat armed: six hours out before the Brief, two hours after a run in the owner\'s day, and the beat runs', async () => {
+    await beating('beat-rhythm', async ({ alarmAt, beat }) => {
+      await alarmAt(at('05:00'));
+      expect(beat()).toEqual([expect.objectContaining({ kind: 'baseline', due_at: at('11:00'), note: BEAT_NOTE, set_by: 'baseline' })]);
+      await alarmAt(at('07:30'));
+      expect(beat()).toEqual([expect.objectContaining({ due_at: at('09:30') })]);
+      await alarmAt(at('09:30'));
+      expect(beatRuns()).toHaveLength(1);
+      expect(beat()).toEqual([expect.objectContaining({ due_at: at('11:30') })]);
+    });
+  });
+
+  it('takes the rhythm Waldo sets in a run, and the next runs keep it', async () => {
+    model.end = JSON.stringify({ outcome: 'nothing_to_send', reason: 'a quiet week', timers: [{ op: 'rhythm', day_minutes: 240, night_minutes: 720, reason: 'nothing needs them this week' }] });
+    await beating('beat-set-rhythm', async ({ alarmAt, beat, book }) => {
+      await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
+      await alarmAt(at('05:00'));
+      expect(book().rhythm()).toEqual({ day_minutes: 240, night_minutes: 720 });
+      expect(beat()).toEqual([expect.objectContaining({ due_at: at('05:00') + 12 * HOUR })]);
+      model.end = SPEAK;
+      await alarmAt(at('07:30'));
+      expect(beat()).toEqual([expect.objectContaining({ due_at: at('07:30') + 4 * HOUR })]);
+    });
+  });
+
+  it('moves out when a facts run comes first, so a busy hour makes no extra beat', async () => {
+    await beating('beat-facts', async ({ alarmAt, beat, book }) => {
+      await alarmAt(at('05:00'));
+      expect(beat()).toEqual([expect.objectContaining({ due_at: at('11:00') })]);
+      vi.setSystemTime(at('10:00'));
+      const facts = await book().factsArrived();
+      await alarmAt(facts.due_at!);
+      expect(book().get(facts.id)).toMatchObject({ status: 'done' });
+      expect(beat()).toEqual([expect.objectContaining({ due_at: facts.due_at! + 2 * HOUR })]);
+      expect(beatRuns()).toHaveLength(0);
+    });
+  });
+
+  it('in quiet hours the beat runs and its message waits for their end', async () => {
+    let held: { deliverAt?: number } | undefined;
+    await beating('beat-quiet', async ({ alarmAt, state, beat, book }) => {
+      await alarmAt(at('05:00'));
+      const [armed] = beat();
+      await book().move(armed!.id, at('06:00'), 'model');
+      await alarmAt(at('06:00'));
+      expect(beatRuns()).toHaveLength(1);
+      held = (state.storage.kv.get<{ id: string; deliverAt?: number }[]>('telegram_final_outbox_v1') ?? []).find(record => record.id === `loop:${armed!.id}`);
+    }, state => { loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '04:00', quiet_end: '12:00', volume: 'high' }); });
+    expect(held).toMatchObject({ deliverAt: at('12:00') });
+  });
+
+  it('at the monthly spend stop the beat is held, no model call is made, and the next beat is armed', async () => {
+    await beating('beat-spend', async ({ alarmAt, beat, state, book }) => {
+      await alarmAt(at('05:00'));
+      const [armed] = beat();
+      await book().move(armed!.id, at('06:00'), 'model');
+      await alarmAt(at('06:00'));
+      expect(beatRuns()).toHaveLength(0);
+      expect(book().get(armed!.id)).toMatchObject({ status: 'done', reason: 'monthly spend limit' });
+      expect(state.storage.sql.exec<{ note: string | null }>("SELECT note FROM trace_log WHERE hop = 'one_loop'").toArray()).toContainEqual({ note: 'held_spend' });
+      expect(beat()).toEqual([expect.objectContaining({ due_at: at('12:00') })]);
+    }, state => {
+      state.storage.kv.put('owner_principal_ref', `prn_${OWNER_ID.replaceAll('-', '')}`);
+      state.storage.kv.put(COST_MONTH_KEY, { month: DAY.slice(0, 7), usd: 60 });
+    });
+  });
+});
+
+// The app's Patrol reads the owner's activity list: every run of the brain is one row there, with when it started and ended and
+// how it settled in the host's own words.
+describe('the Patrol through the app route', () => {
+  it('lists a follow-up, the Brief and a heartbeat, newest first, each with its start, end and how it settled', async () => {
+    type Run = { kind: string; status: string; summary: string | null; started: string; ended: string | null };
+    const runs = await beating('patrol-runs', async ({ alarmAt, book, owner }) => {
+      await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
+      await alarmAt(at('05:00'));
+      await alarmAt(at('07:30'));
+      await alarmAt(at('09:30'));
+      const response = await owner.fetch(new Request('https://telegram-owner/app/v1/controls?view=activity', { headers: { 'x-waldo-do-name': 'patrol-runs', 'x-waldo-app-session-hash': 'a'.repeat(64) } }));
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { data: { runs: Run[] } }).data.runs;
+    });
+    const loopRuns = runs.filter(run => run.kind === 'loop' || run.kind === 'heartbeat');
+    expect(loopRuns.map(run => [run.kind, run.status, run.summary])).toEqual([
+      ['heartbeat', 'completed', 'Heartbeat: told the owner'],
+      ['loop', 'completed', 'Brief: told the owner'],
+      ['loop', 'completed', 'Follow-up: told the owner'],
+    ]);
+    expect(loopRuns.every(run => run.started !== '' && run.ended !== null)).toBe(true);
   });
 });

@@ -4,7 +4,7 @@ import { b64url, googleClient } from '../src/connectors/google';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { sanitise } from '../src/scribe/sanitiser';
 import { dispatchTool, type ToolDispatcherContext } from '../src/tools/dispatcher';
-import { googleHandlers, type ArtifactRelay } from '../src/tools/live/google';
+import { googleHandlers, WITHHELD_SPAN, type ArtifactRelay } from '../src/tools/live/google';
 
 // Synthetic mail only. The chunk and attachment cases follow draft #1042's mail tests; here every read
 // prepares the whole body before any chunk is cut.
@@ -160,7 +160,7 @@ describe('read_thread body chunks', () => {
     expect(text.length).toBeGreaterThan(390_000);
   });
 
-  it('omits an unbroken run longer than 2,048 characters from the body and the link scan, and still relays a real link', async () => {
+  it('keeps an unbroken run of any length in the body, leaves an over-long target out of the relay, and still relays a real link', async () => {
     const hostile = 'https://a'.repeat(2_300);
     const relays: unknown[] = [];
     const client = thread([{ id: 'm1', internalDate: '1791417600000', payload: { mimeType: 'text/html', headers: [], body: { data: encode(`<p>Before ${hostile} after.</p><a href="https://auth.example.com/auth/v1/verify?token=synthetic-token-7f3a">Sign in</a>`) } } }]);
@@ -171,8 +171,10 @@ describe('read_thread body chunks', () => {
       return { ...page, messages: page.messages.map(message => ({ ...message, artifact_scan: `${hostile}/auth/v1/verify?token=x\n${message.artifact_scan}` })) };
     } } as typeof client;
     const [message] = shown(await reader(uncapped, async (_from, artifacts) => { relays.push(artifacts); return true; }).handle({ thread_id: 't', limit: 10 } as never));
-    expect(message!.body).toContain(`Before [${hostile.length} characters of unbroken text omitted] after.`);
-    expect(message!.body).not.toContain('https://ahttps://a');
+    // The run is kept whole: the first chunk is its uncut start, and the rest follows by offset.
+    expect(`Before ${hostile} after.`.startsWith(message!.body)).toBe(true);
+    expect(message!.body.length).toBeGreaterThan(2_048);
+    expect(message).toHaveProperty('body_next_offset');
     expect(relays).toEqual([[{ kind: 'magic_link', value: 'https://auth.example.com/auth/v1/verify?token=synthetic-token-7f3a' }]]);
   });
 
@@ -239,16 +241,22 @@ describe('read_thread arguments', () => {
 describe('a body the scribe refuses', () => {
   const encoded = btoa(`token ghp_${'A'.repeat(30)} end`);
   const hidden = `Quarterly figures attached. Ref ${encoded} thanks.`;
-  it('is withheld on its own, and the other messages in the thread are still read', async () => {
+  it('withholds only the part that carries the secret, keeps the rest of the message, and still reads the others', async () => {
     const result = await reader(thread([plain('m1', hidden), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10 } as never);
     expect(result).toMatchObject({ ok: true });
     const [first, second] = shown(result) as (Shown & { body_withheld?: string })[];
+    expect(first!.body).toBe(`Quarterly figures attached. Ref ${WITHHELD_SPAN} thanks.`);
+    expect(first!.body).not.toContain(encoded);
+    expect(first).not.toHaveProperty('body_withheld');
+    expect(second).toMatchObject({ id: 'm2', body: 'short note' });
+  });
+
+  it('withholds a body that is nothing but the secret whole, and still reads the other messages', async () => {
+    const result = await reader(thread([plain('m1', encoded), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10 } as never);
+    const [first, second] = shown(result) as (Shown & { body_withheld?: string })[];
     expect(first!.body_withheld).toBe('scribe_refused');
-    expect(first!.body).toContain('withheld');
-    expect(first!.body).not.toMatch(/Quarterly figures|ghp_/);
     expect(first!.body).not.toContain(encoded);
     expect(second).toMatchObject({ id: 'm2', body: 'short note' });
-    expect(second).not.toHaveProperty('body_withheld');
   });
 
   it('is logged once with the scribe\'s check and reason, and nothing of the message', async () => {
@@ -262,8 +270,11 @@ describe('a body the scribe refuses', () => {
     expect(withheld[0]).not.toContain(encoded);
   });
 
-  it('is refused, not retried as transient, when its continuation is asked for', async () => {
-    const result = await reader(thread([plain('m1', hidden), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10, body_message_id: 'm1', body_offset: 0 } as never);
+  it('reads its continuation without the secret, and refuses one whose body is nothing but the secret, not as transient', async () => {
+    const narrowed = await reader(thread([plain('m1', hidden), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10, body_message_id: 'm1', body_offset: 0 } as never);
+    expect(narrowed).toMatchObject({ ok: true });
+    expect(JSON.stringify(narrowed)).not.toContain(encoded);
+    const result = await reader(thread([plain('m1', encoded), plain('m2', 'short note')])).handle({ thread_id: 't', limit: 10, body_message_id: 'm1', body_offset: 0 } as never);
     expect(result).toMatchObject({ ok: false, code: 'rejected' });
     expect(JSON.stringify(result)).not.toMatch(/Quarterly figures|ghp_/);
     expect(JSON.stringify(result)).not.toContain(encoded);

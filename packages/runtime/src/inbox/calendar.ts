@@ -40,7 +40,8 @@ export const calendarFactInput = (account: string, calendarId: string, event: Ca
     occurred_at: Number.isFinite(starts) && starts > 0 ? starts : 0,
     ...(traceId ? { trace_id: traceId } : {}),
     body: {
-      kind: 'calendar', account: account.toLowerCase(), calendar_id: calendarId, event_id: event.id, change, title: event.title.slice(0, 1024),
+      kind: 'calendar', account: account.toLowerCase(), calendar_id: calendarId, event_id: event.id, change,
+      title: event.title.slice(0, 8_192), // fence: schema (only a title past the fact's bound)
       starts_at: event.start ? event.start.slice(0, 40) : null, ends_at: event.end ? event.end.slice(0, 40) : null,
       ...(previous ? { previous_starts_at: previous.starts_at, previous_ends_at: previous.ends_at } : {}),
       ...(event.waldo_block ? { waldo_block: event.waldo_block } : {}),

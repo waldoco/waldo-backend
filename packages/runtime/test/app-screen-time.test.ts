@@ -74,6 +74,16 @@ describe('app screen-time routes', () => {
     expect(call!.body.p_sig).toBe(await routerSignature(SECRET, Number(call!.body.p_at), `screen_time.ingest.owner-1.${md5Hex(payload)}`));
   });
 
+  it('signs an iPhone day the same way, and refuses a platform that is neither phone', async () => {
+    const { unlocks: _none, ...phone } = day;
+    const ios = { ...upload, days: [{ ...phone, platform: 'ios', categories: [{ category: 'entertainment', minutes: 40 }] }] };
+    rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+    expect((await post('/app/v1/screen-time/days', ios)).status).toBe(200);
+    expect(JSON.parse(String(rpcs[0]!.body.p_payload))).toEqual(ios);
+    expect((await post('/app/v1/screen-time/days', { ...ios, days: [{ ...ios.days[0], platform: 'windows' }] })).status).toBe(400);
+    expect(rpcs).toHaveLength(1);
+  });
+
   it('refuses a body outside the contract before any database call', async () => {
     for (const bad of [
       { ...upload, owner: 'someone-else' },
