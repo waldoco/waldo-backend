@@ -158,8 +158,8 @@
     "count_cap": 1
   },
   "packages/runtime/src/channels/owner-turn.ts": {
-    "withholding": 23,
-    "text_cut": 6
+    "withholding": 18,
+    "text_cut": 5
   },
   "packages/runtime/src/channels/proactive-surface.ts": {
     "count_cap": 1
