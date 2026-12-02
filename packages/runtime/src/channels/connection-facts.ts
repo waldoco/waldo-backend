@@ -5,7 +5,7 @@ import type { McpConnections } from '../connectors/mcp-connections';
 // and judges what to explore with the tool that reads it. Code picks nothing to read.
 export const connectionAddedFact = (provider: 'google' | 'mcp', connectionId: string, name: string, at: number): InboxFactInput => ({
   dedupe_key: inboxDedupeKey.connectionAdded(provider, connectionId, at), occurred_at: at,
-  body: { kind: 'connection_added', provider, connection_id: connectionId, name: name.slice(0, 200) },
+  body: { kind: 'connection_added', provider, connection_id: connectionId, name },
 });
 
 // The MCP registry with a fact added on each way a server finishes connecting: at once (no sign-in), on the sign-in callback,

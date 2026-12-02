@@ -4231,7 +4231,6 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // The first constellation is the first ordinary loop run, started once the core set is answered; every later answer or
   // batch wakes another run through the merge window.
-  // A fact written after the run is armed joins that run rather than arming a second one.
   private continueWelcome(runtime: OwnerRuntime, thenAppend?: () => void): void {
     this.ctx.waitUntil(this.onboardingRun(runtime).catch(() => { console.error(JSON.stringify({ hop: 'onboarding_run', ok: false })); }).then(thenAppend));
   }

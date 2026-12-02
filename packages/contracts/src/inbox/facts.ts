@@ -153,7 +153,7 @@ const finding = z.object({ kind: z.literal('finding'), finding_id: id, category:
 // The owner connected an app: a Google account or an MCP server (Notion, Slack, Linear, any server by address), and any later
 // connector. Its name and which connection, so the run can choose what to explore with the tool that reads it.
 export const CONNECTION_PROVIDERS = ['google', 'mcp'] as const;
-const connectionAdded = z.object({ kind: z.literal('connection_added'), provider: z.enum(CONNECTION_PROVIDERS), connection_id: id, name: text(200) }).strict();
+const connectionAdded = z.object({ kind: z.literal('connection_added'), provider: z.enum(CONNECTION_PROVIDERS), connection_id: id, name: text(320) }).strict();
 
 export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, healthChanged, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval, connectionAdded]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
