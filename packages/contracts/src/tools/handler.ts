@@ -149,9 +149,13 @@ export const EXTERNAL_ORIGIN_TOOLS: readonly ToolName[] = [
 // import, or with no recorded origin is not. list_reminders: a reminder set while reading outside content may carry its words.
 // list_health_logs: so may a meal or workout logged while reading outside content.
 // read_notes, memory_files: Waldo's own notes and files are outside text where a run that had read someone else's words wrote them.
+// skills_load: a reviewed skill and one Waldo or the owner wrote are their own words; one Waldo wrote after reading outside
+// content may carry that content's words.
+// list_loops: a mail follow-up's title was written from someone else's mail, and Waldo's own follow-up set after reading
+// outside content may carry its words.
 // read_import: a memory or notes document the owner gave (uploaded or pasted) is their own import; a chat export's titles are
 // the other assistant's words, and the owner's own messages there may paste anyone's.
-export const VARYING_ORIGIN_TOOLS: readonly ToolName[] = ['raise_approval', 'extract_archive', 'get_weather', 'search_episodes', 'search_history', 'read_memory', 'list_reminders', 'list_health_logs', 'read_notes', 'memory_files', 'whats_new_since', 'person_view', 'read_import'];
+export const VARYING_ORIGIN_TOOLS: readonly ToolName[] = ['raise_approval', 'extract_archive', 'get_weather', 'search_episodes', 'search_history', 'read_memory', 'list_reminders', 'list_health_logs', 'read_notes', 'memory_files', 'whats_new_since', 'person_view', 'read_import', 'skills_load', 'list_loops'];
 
 // A privileged action is any DIRECT external mutation or send (ADR-0049) — the conservative
 // superset the taint gate blocks, in tool-union order: the memory/Scribe write, execute_action,

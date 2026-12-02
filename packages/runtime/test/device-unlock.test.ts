@@ -16,7 +16,7 @@ const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
 const inSignals = (work: (post: (body: unknown) => Promise<Response>, facts: () => readonly { occurred_at: number; body: Record<string, unknown> }[], summaries: () => readonly string[]) => Promise<void>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`device-unlock-${n += 1}`)), async (_i, state) => {
     const sql = state.storage.sql, inbox = inboxStore(sql, () => NOW);
-    const signals = deviceSignals(sql, { now: () => NOW, inbox, healthReadable: () => false });
+    const signals = deviceSignals(sql, { now: () => NOW, inbox: () => inbox, healthReadable: () => false });
     const post = (body: unknown) => deviceSignalsRequest(new Request(`https://telegram-owner${APP_DEVICE_UNLOCK_PATH}`, { method: 'POST', body: JSON.stringify(body) }), signals, w => state.storage.transactionSync(w));
     await work(post, () => inbox.listSince(0, 100).facts as never, () => loopInboxPort(inbox).since(null, 100).facts.map(fact => fact.summary));
   });

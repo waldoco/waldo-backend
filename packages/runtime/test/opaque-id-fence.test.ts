@@ -79,7 +79,7 @@ describe('which arguments are opaque ids', () => {
       'raise_approval.approval_id', 'read_drive.file_id', 'read_mail_attachment.part_id', 'remember.replaces_id', 'review_experiment.id', 'search_history.cursor', 'send_agent_mail.replaces',
       'send_email.replaces', 'send_message.idempotency_key', 'set_experiment.id', 'set_experiment.quest_id', 'set_proactivity.quiet_end', 'set_proactivity.quiet_start', 'set_quest.deadline',
       'set_quest.id', 'set_reminder.at', 'set_schedule_preference.time', 'set_standing_order.at', 'skills_disable.name', 'skills_install.name', 'skills_load.name', 'steer_task.job_id',
-      'track_medication.times[]', 'track_responsibility.next_check_at', 'use_mac.session_id',
+      'track_medication.times[]', 'track_responsibility.next_check_at', 'use_mac.session_id', 'write_skill.name',
     ]);
   });
 

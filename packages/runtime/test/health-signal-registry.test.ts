@@ -1,5 +1,5 @@
 import { HEALTH_SCORE_INPUTS, HEALTH_SIGNAL_NAMES, HEALTH_SIGNALS } from '@waldo/contracts';
-import { HEALTH_MORE_MEAN_SIGNALS_V1, HEALTH_MORE_POINT_SIGNALS_V1, HEALTH_MORE_SIGNALS_V1, HEALTH_MORE_SUM_SIGNALS_V1, healthSampleV1Schema } from '../../contracts/src/app/health-ingest';
+import { HEALTH_MORE_MEAN_SIGNALS_V1, HEALTH_MORE_POINT_SIGNALS_V1, HEALTH_MORE_SUM_SIGNALS_V1, healthSampleV1Schema } from '../../contracts/src/app/health-ingest';
 import { describe, expect, it } from 'vitest';
 import { SIGNALS as READ_SIGNALS } from '../src/tools/live/health';
 import { INGEST_SIGNALS, INGEST_UNITS, SAMPLE_CHECK_SIGNALS, SERIES_READ_SIGNALS, WRITER_USED_SIGNALS } from './support/migration-lists';
@@ -38,12 +38,8 @@ describe('the health signal registry', () => {
     expect(sorted(WRITER_USED_SIGNALS)).toEqual(sorted(Object.keys(HEALTH_SCORE_INPUTS)));
   });
 
-  // The kinds of revision 22 are stored and come back from the series read with their own keys under detail; get_health and
-  // query_health do not read them yet. This list is that gap and shrinks to nothing when the read tool takes them.
-  it('leaves no stored kind the read tool cannot read, except the revision-22 kinds still waiting on it', () => {
+  it('leaves no stored kind the read tool cannot read', () => {
     const readable = new Set(Object.values(READ_SIGNALS).map(spec => spec.stored));
-    const waiting = new Set<string>(HEALTH_MORE_SIGNALS_V1);
-    expect(HEALTH_SIGNAL_NAMES.filter(signal => !readable.has(signal) && !waiting.has(signal))).toEqual([]);
-    expect([...waiting].filter(signal => readable.has(signal as never))).toEqual([]);
+    expect(HEALTH_SIGNAL_NAMES.filter(signal => !readable.has(signal))).toEqual([]);
   });
 });

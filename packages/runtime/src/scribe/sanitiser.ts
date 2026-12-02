@@ -1,5 +1,6 @@
 import { validId } from '@waldo/workspace';
 import { asciiDigits } from '../security/decimal-digits';
+import { KIND_READINGS } from './health-kind-readings';
 import {
   DERIVED_SCORE_PATTERNS,
   HEALTH_DESTINATION_RULES,
@@ -213,6 +214,7 @@ const LAB_READINGS: readonly RegExp[] = [
 // count only with a score, a unit or a plausible value, so "Form 16", "Laundry load at 6" or a meeting with HR at a
 // clock time are not readings.
 const OWNER_HEALTH_READINGS: readonly RegExp[] = [
+  ...KIND_READINGS,
   reading(String.raw`\b${READING_NUMBER}\s*(?:bpm|beats\s+per\s+minute)\b`),
   reading(String.raw`\b${READING_NUMBER}\s*mm\s*hg\b`),
   reading(String.raw`\b${READING_NUMBER}\s*(?:mg\s*\/\s*dl|mmol\s*\/\s*l)\b`),

@@ -37,7 +37,7 @@ describe("what's ahead", () => {
     ];
     const lines = whatsAhead({ now, zone: 'UTC', inventory: NO_CALENDAR, loops, extra: ['Reminders set: 2, the first 2026-12-02 18:00 (list_reminders)'] });
     expect(lines).toEqual([
-      'Open loops: 2 due by 2026-12-09, the first 2026-12-02 15:00; 1 already past due. Each is listed with its due under "Open loops Waldo is on".',
+      'Open loops: 2 due by 2026-12-09, the first 2026-12-02 15:00; 1 already past due. Each is listed with its due under "Open loops Waldo is on"; list_loops pages the whole ledger.',
       'Reminders set: 2, the first 2026-12-02 18:00 (list_reminders)',
     ]);
     expect(lines.join('\n')).not.toMatch(/outside sender|instructions|dentist/);

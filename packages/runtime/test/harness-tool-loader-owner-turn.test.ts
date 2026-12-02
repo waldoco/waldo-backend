@@ -276,7 +276,8 @@ describe('the harness tool loader on the owner turn', () => {
     expect(report.openai_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
     expect(report.anthropic_tokens_est).toBeLessThan(TOOL_DEFINITION_BUDGET_TOKENS);
     // The deep reads and the phone sync are always on, so the catalogue also carries the inbox group (227 bytes, 81 tokens est).
-    expect(report.system_added_tokens_est).toBeLessThan(1_100);
+    // Each tool is named once in its group's catalogue line: list_loops and write_skill added about 20 tokens between them.
+    expect(report.system_added_tokens_est).toBeLessThan(1_150);
     expect(report.before_tokens_est).toBeGreaterThan((report.openai_tokens_est + report.system_added_tokens_est) * 2);
   });
 });
