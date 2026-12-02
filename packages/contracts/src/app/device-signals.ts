@@ -30,6 +30,7 @@ export const APP_DEVICE_POWER_PATH = '/app/v1/device/power' as const;
 export const APP_DEVICE_APP_OPEN_PATH = '/app/v1/device/app-open' as const;
 export const APP_DEVICE_SLEEP_PLAN_PATH = '/app/v1/device/sleep-plan' as const;
 export const APP_DEVICE_UNLOCK_PATH = '/app/v1/device/unlock' as const;
+// fence: loop backstop. Opens or unlocks from one phone inside these windows are one fact, a cost and loop backstop (answered `coalesced`).
 export const APP_DEVICE_APP_OPEN_COALESCE_MS_V1 = 5 * 60_000;
 export const APP_DEVICE_UNLOCK_COALESCE_MS_V1 = 30 * 60_000;
 // The app's own top-level screens. `other` covers a screen this list does not name yet.

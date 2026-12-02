@@ -89,6 +89,10 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     followUpsReady(): void {
       host.ctx.waitUntil(requestSync(['activity']).catch(() => undefined));
     },
+    // A run wrote the Home card: an open app re-reads Home (the today topic); the sync carries no content.
+    homeCardWritten(): void {
+      host.ctx.waitUntil(requestSync(['today']).catch(() => undefined));
+    },
     // B's trigger: the first loop run after every onboarding source ended has finished. The first successful take is the only
     // one that announces the report (constellation_first: once ever, by the snapshot's slot and the outbox record's fixed id).
     async takeFirstReport(claims: Parameters<ReturnType<typeof firstReport>['take']>[0]): Promise<boolean> {

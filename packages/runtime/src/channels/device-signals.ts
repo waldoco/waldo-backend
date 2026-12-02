@@ -8,6 +8,10 @@ import { md5Hex } from './md5';
 // The owner object's side of the device contract (contracts app/device-signals.ts): power and app-open facts, the sleep plan
 // the owner set on each phone, and the phone's locale. Codes only ever reach a log; times and the locale never do.
 const DAY_MS = 24 * 60 * 60_000;
+// The owner opening the app or unlocking the phone is the owner here now: the fact wakes a run within this window rather than the
+// usual merge window, so Home is fresh while they look. It is long enough to take in what the app sends as it comes to the
+// foreground (health, place, screen time) in the same run.
+export const PRESENT_WAKE_MS = 15_000;
 const LOCALE_KEY = 'device_locale_v1';
 type Kv = Readonly<{ get<T>(key: string): T | undefined; put(key: string, value: unknown): void }>;
 type Inbox = Readonly<{ append(fact: InboxFactInput): unknown }>;
@@ -26,7 +30,8 @@ export type DeviceSignals = Readonly<{
   forgetSleepPlans(): void;
 }>;
 
-export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => number; inbox?: Inbox; healthReadable: () => boolean }>): DeviceSignals => {
+// `inbox` takes the wake window for the fact it appends; none means the usual merge window.
+export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => number; inbox?: (windowMs?: number) => Inbox; healthReadable: () => boolean }>): DeviceSignals => {
   sql.exec('CREATE TABLE IF NOT EXISTS device_signal_requests (request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL, at INTEGER NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS device_app_opens (device_id TEXT PRIMARY KEY, observed_at INTEGER NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS device_unlocks (device_id TEXT PRIMARY KEY, observed_at INTEGER NOT NULL)');
@@ -42,14 +47,16 @@ export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => numbe
     return answer;
   };
   const receipt = (request_id: string, status: DeviceSignalReceiptV1['status']): DeviceSignalReceiptV1 => ({ request_id, replayed: false, status });
-  // One phone's signals of a kind within the window are one fact: true when this one falls inside it; otherwise it is the new mark.
+  // fence: loop backstop. One phone's signals of a kind within the window are one fact (a cost and loop backstop, not a judgment of
+  // what an open means): true when this one falls inside it; otherwise it is the new mark.
   const coalesced = (table: 'device_app_opens' | 'device_unlocks', device: string, at: number, windowMs: number): boolean => {
     const last = sql.exec<{ observed_at: number }>(`SELECT observed_at FROM ${table} WHERE device_id = ?`, device).toArray()[0]?.observed_at;
     if (last !== undefined && Math.abs(at - last) < windowMs) return true;
     sql.exec(`INSERT INTO ${table} (device_id, observed_at) VALUES (?, ?) ON CONFLICT (device_id) DO UPDATE SET observed_at = excluded.observed_at`, device, at);
     return false;
   };
-  const fact = (device: string, event: string, at: number, body: InboxFactInput['body']) => deps.inbox?.append({ dedupe_key: inboxDedupeKey.app(device, event), occurred_at: at, body });
+  const fact = (device: string, event: string, at: number, body: InboxFactInput['body'], windowMs?: number) =>
+    deps.inbox?.(windowMs).append({ dedupe_key: inboxDedupeKey.app(device, event), occurred_at: at, body });
   return {
     power(raw, digest) {
       const body = devicePowerV1Schema.safeParse(raw);
@@ -65,7 +72,7 @@ export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => numbe
       if (!body.success) return null;
       const { request_id, device_id, screen, observed_at } = body.data;
       return once(request_id, digest, () => coalesced('device_app_opens', device_id, Date.parse(observed_at), APP_DEVICE_APP_OPEN_COALESCE_MS_V1) ? receipt(request_id, 'coalesced')
-        : (fact(device_id, `open:${request_id}`, Date.parse(observed_at), { kind: 'app_open', device_id, ...(screen ? { screen } : {}) }), receipt(request_id, 'accepted')));
+        : (fact(device_id, `open:${request_id}`, Date.parse(observed_at), { kind: 'app_open', device_id, ...(screen ? { screen } : {}) }, PRESENT_WAKE_MS), receipt(request_id, 'accepted')));
     },
     unlock(raw, digest) {
       const body = deviceUnlockV1Schema.safeParse(raw);
@@ -73,7 +80,7 @@ export const deviceSignals = (sql: SqlStorage, deps: Readonly<{ now: () => numbe
       const { request_id, device_id, locked_minutes, observed_at } = body.data;
       return once(request_id, digest, () => coalesced('device_unlocks', device_id, Date.parse(observed_at), APP_DEVICE_UNLOCK_COALESCE_MS_V1) ? receipt(request_id, 'coalesced')
         : (fact(device_id, `unlock:${request_id}`, Date.parse(observed_at), { kind: 'device', device_id, event: 'unlocked',
-          ...(locked_minutes === undefined ? {} : { detail: `after ${locked_minutes} minutes locked` }) }), receipt(request_id, 'accepted')));
+          ...(locked_minutes === undefined ? {} : { detail: `after ${locked_minutes} minutes locked` }) }, PRESENT_WAKE_MS), receipt(request_id, 'accepted')));
     },
     sleepPlan(raw, digest) {
       const body = deviceSleepPlanV1Schema.safeParse(raw);

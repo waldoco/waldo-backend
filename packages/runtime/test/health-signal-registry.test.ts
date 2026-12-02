@@ -1,5 +1,5 @@
 import { HEALTH_SCORE_INPUTS, HEALTH_SIGNAL_NAMES, HEALTH_SIGNALS } from '@waldo/contracts';
-import { healthSampleV1Schema } from '../../contracts/src/app/health-ingest';
+import { HEALTH_MORE_MEAN_SIGNALS_V1, HEALTH_MORE_POINT_SIGNALS_V1, HEALTH_MORE_SUM_SIGNALS_V1, healthSampleV1Schema } from '../../contracts/src/app/health-ingest';
 import { describe, expect, it } from 'vitest';
 import { SIGNALS as READ_SIGNALS } from '../src/tools/live/health';
 import { INGEST_SIGNALS, INGEST_UNITS, SAMPLE_CHECK_SIGNALS, SERIES_READ_SIGNALS, WRITER_USED_SIGNALS } from './support/migration-lists';
@@ -8,7 +8,13 @@ import { INGEST_SIGNALS, INGEST_UNITS, SAMPLE_CHECK_SIGNALS, SERIES_READ_SIGNALS
 // or is checked here: a kind the phone may send but the database refuses, or a score name the writer refuses, stops uploads or
 // scores for every owner who has it, and nothing but a failed write says so.
 const sorted = (names: readonly string[]) => [...names].sort();
-const contractUnit = new Map(healthSampleV1Schema.options.map(option => [option.shape.signal.value, option.shape.unit.value] as const));
+const moreUnits: Readonly<Record<string, { unit: string }>> = { ...HEALTH_MORE_SUM_SIGNALS_V1, ...HEALTH_MORE_MEAN_SIGNALS_V1, ...HEALTH_MORE_POINT_SIGNALS_V1 };
+// A kind's unit in the app contract: the literal of a one-kind variant, or the table's unit for the revision-22 kinds that share a variant.
+const contractUnit = new Map(healthSampleV1Schema.options.flatMap(option => {
+  const signal = option.shape.signal as { value?: string; options?: readonly string[] };
+  const unit = option.shape.unit as { value?: string };
+  return (signal.options ?? [signal.value!]).map(name => [name, moreUnits[name]?.unit ?? unit.value] as const);
+}));
 
 describe('the health signal registry', () => {
   it.each([

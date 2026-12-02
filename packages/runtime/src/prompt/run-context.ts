@@ -62,7 +62,7 @@ export const whatsAhead = (input: Readonly<{ now: number; zone: string; inventor
   const past = dated.filter(due => (due.length === 10 ? due < today : due < localNow));
   const coming = dated.filter(due => !past.includes(due) && due.slice(0, 10) <= last).sort();
   const loops = coming.length || past.length
-    ? `Open loops: ${coming.length} due by ${last}${coming.length ? `, the first ${coming[0]!.replace('T', ' ')}` : ''}${past.length ? `; ${past.length} already past due` : ''}. Each is listed with its due under "Open loops Waldo is on".`
+    ? `Open loops: ${coming.length} due by ${last}${coming.length ? `, the first ${coming[0]!.replace('T', ' ')}` : ''}${past.length ? `; ${past.length} already past due` : ''}. Each is listed with its due under "Open loops Waldo is on"; list_loops pages the whole ledger.`
     : '';
   return [calendar, loops, ...(input.extra ?? [])].filter(Boolean);
 };

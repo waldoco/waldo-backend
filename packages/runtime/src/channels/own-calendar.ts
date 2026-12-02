@@ -7,6 +7,16 @@ export const GRANT_UNDO_MAX_MS = 24 * 60 * 60_000;
 // or a move or cancel of an event read before the change and found with none. It is the owner's own thing and can be put
 // back, so it runs with no card in any run, whoever started it and whatever it read (ADR-0090 D1); a cancel also needs an
 // undo, which the desk checks.
+// A move that keeps the event where it was (both times read before the change), so it only renames it or sets its notes.
+const instant = (a: string, b: string) => a === b || Date.parse(a) === Date.parse(b);
+export const sameSlot = (p: Readonly<{ action: string; start?: string; end?: string; seen_start?: string; seen_end?: string }>): boolean =>
+  p.action === 'move' && p.seen_start !== undefined && p.seen_end !== undefined && instant(p.seen_start, p.start!) && instant(p.seen_end, p.end!);
+// The connector's options for a move or its undo: the calendar and emailing choice, with the title and notes it writes, if any.
+// No edit sends the target as it was, so a plain move keeps its intent bytes.
+export const moveOptions = <T extends object>(target: T | undefined, edits: Readonly<{ title?: string; description?: string }>) =>
+  edits.title === undefined && edits.description === undefined ? target
+    : { ...target, ...(edits.title ? { title: edits.title } : {}), ...(edits.description !== undefined ? { description: edits.description } : {}) };
+
 export type OwnCalendarChange = Readonly<{ action?: string; calendar_id?: string; attendees?: readonly string[]; seen_etag?: string; seen_guests?: number }>;
 export const ownCalendarOnly = (kind: string, payloadJson: string): boolean => {
   if (kind === 'calendar_plan') return true;

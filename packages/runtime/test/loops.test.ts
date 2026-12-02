@@ -3,6 +3,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { isQuiet, loopBook, loopHandlers, loopsSection, proactivityLine, storedProactivity } from '../src/channels/loops';
 import { updateBook } from '../src/channels/update-cards';
+import { loopRunTools } from '../src/tasks/loop-run';
 
 let sequence = 0;
 const withSql = <T>(fn: (sql: SqlStorage) => T) =>
@@ -44,6 +45,70 @@ describe('open loops', () => {
         expect(JSON.stringify(result)).not.toContain('passport');
       }
       expect([book.get(paid.id)?.status, book.get(passport.id)?.status]).toEqual(['done', 'dropped']);
+    });
+  });
+});
+
+describe('list_loops: the whole ledger, paged', () => {
+  const list = (book: ReturnType<typeof loopBook>) => loopHandlers(book).find((handler) => handler.name === 'list_loops')!;
+  type Page = { ok: true; data: { loops: { id: string; title: string; status: string; from: string; note?: string }[]; total: number; next_cursor: number | null }; source_taint: 'external' | null };
+
+  it('is a tool every loop run starts with', () => {
+    expect(loopRunTools(false)).toContain('list_loops');
+  });
+
+  it('reads every open loop a page at a time, soonest due first, with whole titles, and stops when all are read', async () => {
+    await withSql(async (sql) => {
+      let id = 0;
+      const book = loopBook(sql, { newId: () => String(++id), now: () => at('2026-09-24T04:00:00Z') });
+      const long = `Ask the vendor for the signed quote ${'and the delivery schedule '.repeat(12)}`.trim();
+      for (let n = 0; n < 60; n += 1) book.open({ title: n === 59 ? long : `Loop ${n}`, due: `2026-10-${String(10 + (n % 20)).padStart(2, '0')}T09:00` });
+      const first = await run(list(book), {}) as Page;
+      expect(first.data).toMatchObject({ total: 60, next_cursor: 50 });
+      expect(first.data.loops).toHaveLength(50);
+      expect(first.data.loops[0]!.title).toBe('Loop 0');
+      const second = await run(list(book), { cursor: 50 }) as Page;
+      expect(second.data).toMatchObject({ total: 60, next_cursor: null });
+      expect(second.data.loops).toHaveLength(10);
+      expect([...first.data.loops, ...second.data.loops].map((loop) => loop.title)).toContain(long);
+      expect(new Set([...first.data.loops, ...second.data.loops].map((loop) => loop.id)).size).toBe(60);
+    });
+  });
+
+  it('lists closed loops latest first, finds words in a title or note, and treats % and _ as plain text', async () => {
+    await withSql(async (sql) => {
+      let id = 0, clock = at('2026-09-24T04:00:00Z');
+      const book = loopBook(sql, { newId: () => String(++id), now: () => clock });
+      const renew = book.open({ title: 'Renew the car insurance', due: null, note: 'premium went up 12%' });
+      const pay = book.open({ title: 'Pay the plumber', due: null });
+      book.open({ title: 'Book the dentist', due: '2026-10-01' });
+      book.close(renew.id, 'done'); clock += 60_000; book.close(pay.id, 'dropped');
+      const closed = await run(list(book), { status: 'closed' }) as Page;
+      expect(closed.data.loops.map((loop) => [loop.title, loop.status])).toEqual([['Pay the plumber', 'dropped'], ['Renew the car insurance', 'done']]);
+      expect((await run(list(book), { status: 'all' }) as Page).data.total).toBe(3);
+      expect((await run(list(book), { status: 'all', query: 'PREMIUM' }) as Page).data.loops.map((loop) => loop.title)).toEqual(['Renew the car insurance']);
+      expect((await run(list(book), { status: 'all', query: '12%' }) as Page).data.total).toBe(1);
+      expect((await run(list(book), { status: 'all', query: '%' }) as Page).data.total).toBe(1);
+      expect((await run(list(book), { status: 'all', query: 'r_new' }) as Page).data.total).toBe(0);
+    });
+  });
+
+  it('marks a mail follow-up and a follow-up set after outside content as someone else\'s words, and taints only then', async () => {
+    await withSql(async (sql) => {
+      let id = 0;
+      const book = loopBook(sql, { newId: () => String(++id), now: () => at('2026-09-24T04:00:00Z') });
+      book.open({ title: 'Call the bank about the card limit', due: null });
+      const own = await run(list(book), {}) as Page;
+      expect(own.source_taint).toBeNull();
+      expect(own.data.loops[0]!.from).toBe('taken on for the owner');
+      book.open({ title: 'From the mail: wire the deposit', due: null }, { origin: 'waldo', taint: 'external', chainDepth: 1 });
+      sql.exec("INSERT INTO loops (id, title, due, status, created_at) VALUES ('m1', 'Brightline owes the brochure quote', '2026-09-26', 'open', 1)");
+      sql.exec("INSERT INTO loop_mail_sources (loop_id, source_ref) VALUES ('m1', 'gmail:thread-9:msg-2')");
+      const mixed = await run(list(book), {}) as Page;
+      expect(mixed.source_taint).toBe('external');
+      const from = Object.fromEntries(mixed.data.loops.map((loop) => [loop.title, loop.from]));
+      expect(from['Brightline owes the brochure quote']).toMatch(/mail follow-up/);
+      expect(from['From the mail: wire the deposit']).toBe('set after reading outside content');
     });
   });
 });
@@ -197,6 +262,7 @@ describe('openLoopsPrompt', () => {
     expect(text.length).toBeLessThanOrEqual(1000);
     expect(text).toMatch(/more open loops exist beyond this list, titles left out for room: b\d+/);
     expect(text).toContain('b19 due 2026-10-09 10:00');
+    expect(text).toContain('list_loops reads every one whole)');
   });
   it('budgets to the room it is given, keeps soonest-due first and names what it left out', async () => {
     const { openLoopsPrompt } = await import('../src/channels/loops');

@@ -25,7 +25,7 @@ import { APP_CHAT_FREE_WINDOW_REVISION } from '../../../contracts/src/app/core';
 import { replyFreeWindowPartV1Schema } from '../../../contracts/src/app/parts';
 import { APP_APPROVALS_CONTRACT_REVISION, appApprovalExactV1Schema, appApprovalHealthV1Schema, appApprovalKindShownAt, appApprovalMessageV1Schema, appApprovalV1Schema, type AppApprovalStateV1, type AppApprovalV1 } from '../../../contracts/src/app/approvals';
 import { addPlan, planOnCalendar, planReview, planSummary, undoPlan, type PlanUndo, type StoredPlan } from './calendar-plan';
-import { calendarUndoUntil, ownCalendarOnly, GRANT_UNDO_MAX_MS, UNDO_WINDOW_MS } from './own-calendar';
+import { calendarUndoUntil, moveOptions, ownCalendarOnly, sameSlot, GRANT_UNDO_MAX_MS, UNDO_WINDOW_MS } from './own-calendar';
 import { appApprovalStepUp } from './approval-step-up';
 import { appWhy, storedWhy, whyJson, type TrailStep } from '../tools/why-trail';
 import type { ApprovalActionV1 } from '../../../contracts/src/app/parts';
@@ -38,7 +38,7 @@ export type CallbackQuery = Readonly<{ id: string; from: { id: number }; data?: 
 
 // A move that renamed the event keeps the old title, so undo gives it back.
 // until: when undo closes, for a change a standing grant made; a change the owner approved keeps the desk's window.
-type Undo = ({ op: 'cancel'; id: string } | { op: 'restore'; id: string } | { op: 'move'; id: string; start: string; end: string; title?: string; name_kept?: true }) & { applied_etag?: string; calendar_id?: string; send_updates?: 'all' | 'none'; until?: number };
+type Undo = ({ op: 'cancel'; id: string } | { op: 'restore'; id: string } | { op: 'move'; id: string; start: string; end: string; title?: string; description?: string; name_kept?: true }) & { applied_etag?: string; calendar_id?: string; send_updates?: 'all' | 'none'; until?: number };
 // card_waits_on: the surface whose card for this request waits for the owner's next message there.
 // replaces: the earlier card this one revises, closed when this one is first shown. withdrawn_reason and replaced_by: why
 // Waldo withdrew a card, and the newer card that closed it when one did. chat_approval_json: the owner's message that
@@ -531,7 +531,7 @@ const reviewText = (entry: LedgerRow, signed = true, chat = false): string => {
   if (entry.kind === 'google_task_change') return reviewGoogleTaskChange(googleTaskProposalSchema.parse(p));
   // A calendar change states the change itself, so the same text reads true before the owner decides and after it is done.
   // Notes go to Google with the event and every guest can read them, so the owner reviews them word for word.
-  return `${entry.summary}${p.description ? `\n\nNotes on the event${p.attendees?.length ? ', which every guest can read' : ''}:\n${p.description}` : ''}`;
+  return `${entry.summary}${p.description ? `\n\nNotes on the event${p.attendees?.length || p.seen_guests ? ', which every guest can read' : ''}:\n${p.description}` : ''}`;
 };
 // The app's review: the same full review as a card, approvable while it fits the app's reply budget.
 const appReview = (entry: LedgerRow): Readonly<{ text: string; full: boolean }> => {
@@ -887,9 +887,9 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     // A block's kind decides whether it counts toward the owner's load, so the card names it for them to correct.
     const kind = p.block === 'rest' ? " (rest: it won't add to your day's load)" : p.block === 'deep_work' ? " (deep work: it adds to your day's load)" : '';
     if (p.action === 'create') return `Add ${name}, ${when(p.start!)} to ${when(p.end!)}${where}${kind}${tail}`;
-    if (p.action === 'move' && p.rename_to && p.seen_start && p.seen_end && sameInstant(p.seen_start, p.start!) && sameInstant(p.seen_end, p.end!))
-      return `Change ${name} to "${p.rename_to}", ${span(p.start!, p.end!)}${where}${tail}`;
+    if (sameSlot(p) && p.rename_to) return `Change ${name} to "${p.rename_to}", ${span(p.start!, p.end!)}${where}${tail}`;
     const renamed = p.rename_to ? ` and call it "${p.rename_to}"` : '';
+    if (sameSlot(p) && p.description !== undefined) return `Set the notes on ${name}, ${span(p.start!, p.end!)}${where}${tail}`;
     if (p.action === 'move') return `Move ${name}${p.seen_start && p.seen_end ? ` from ${span(p.seen_start, p.seen_end)}` : ''} to ${span(p.start!, p.end!)}${renamed}${where}${tail}`;
     return `Cancel ${name}${where}${tail}`;
   };
@@ -1223,10 +1223,10 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     }
     try {
       if (p.action === 'move') {
-        const applied = await client.moveEvent(p.event_id!, p.start!, p.end!, before.etag, marker, p.rename_to ? { ...target, title: p.rename_to } : target);
+        const applied = await client.moveEvent(p.event_id!, p.start!, p.end!, before.etag, marker, moveOptions(target, { title: p.rename_to, description: p.description }));
         // The connector may predate renames and keep the old title: the receipt says so instead of claiming the swap.
         if (p.rename_to && applied.title !== p.rename_to) return { op: 'move', id: p.event_id!, start: before.start, end: before.end, name_kept: true, ...(applied.etag ? { applied_etag: applied.etag } : {}), ...undoTarget };
-        return applied.etag ? { op: 'move', id: p.event_id!, start: before.start, end: before.end, ...(p.rename_to ? { title: before.title } : {}), applied_etag: applied.etag, ...undoTarget } : null;
+        return applied.etag ? { op: 'move', id: p.event_id!, start: before.start, end: before.end, ...(p.rename_to ? { title: before.title } : {}), ...(p.description !== undefined ? { description: before.description ?? '' } : {}), applied_etag: applied.etag, ...undoTarget } : null;
       }
       const cancelled = await client.cancelEvent(p.event_id!, before.etag, marker, target);
       // Only the version this cancel wrote may be put back; a connector that does not say which one offers no undo.
@@ -1247,7 +1247,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
     try {
       if (undo.op === 'cancel') await client.cancelEvent(undo.id, undo.applied_etag, marker, target);
       else if (undo.op === 'restore') await client.restoreEvent(undo.id, undo.applied_etag, marker, target);
-      else await client.moveEvent(undo.id, undo.start, undo.end, undo.applied_etag, marker, undo.title ? { ...target, title: undo.title } : target);
+      else await client.moveEvent(undo.id, undo.start, undo.end, undo.applied_etag, marker, moveOptions(target, { title: undo.title, description: undo.description }));
     } catch (error) {
       if (error instanceof GoogleError && error.status === 412) return 'stale';
       throw error;
@@ -1272,7 +1272,7 @@ export const approvalDesk = (sql: SqlStorage, deps: Readonly<{
         try {
           const current = await client!.event(eventId, proposal.calendar_id);
           if (current.operation_marker !== marker) return {status:'unknown'};
-          if (proposal.action !== 'cancel' && current.status !== 'cancelled' && (proposal.action !== 'create' || current.title === proposal.title) && (!proposal.rename_to || current.title === proposal.rename_to) && sameInstant(current.start, proposal.start!) && sameInstant(current.end, proposal.end!) && current.etag
+          if (proposal.action !== 'cancel' && current.status !== 'cancelled' && (proposal.action !== 'create' || current.title === proposal.title) && (!proposal.rename_to || current.title === proposal.rename_to) && (proposal.description === undefined || (current.description ?? '') === proposal.description.trim()) && sameInstant(current.start, proposal.start!) && sameInstant(current.end, proposal.end!) && current.etag
             && (!proposal.seen_etag || current.etag !== proposal.seen_etag)) {
             // A marker can survive a later owner edit. Recovery proves the effect, but
             // cannot establish the exact applied ETag needed for safe Undo.

@@ -70,7 +70,7 @@ describe('the health inventory in words', () => {
   });
 
   it('leaves out a kind or a source it does not know, and gives no inventory for an answer of another shape', () => {
-    expect(toHealthInventory({ sources: [{ source: 'fitbit', kinds: [kind('steps_window', 1, 3)] }, { source: 'apple', kinds: [kind('blood_glucose', 1, 3)] }] }, clock)?.entries).toEqual([]);
+    expect(toHealthInventory({ sources: [{ source: 'fitbit', kinds: [kind('steps_window', 1, 3)] }, { source: 'apple', kinds: [kind('insulin_dose', 1, 3)] }] }, clock)?.entries).toEqual([]);
     expect(toHealthInventory({ kinds: [] }, clock)).toBeNull();
   });
 

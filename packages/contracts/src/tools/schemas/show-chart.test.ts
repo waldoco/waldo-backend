@@ -32,7 +32,7 @@ describe('show_health_chart arguments', () => {
     expect(showHealthChartArgsSchema.safeParse(query).success).toBe(true);
     expect(showHealthChartArgsSchema.safeParse({ ...query, signal: 'steps', from: '2026-09-14', to: '2026-10-14' }).success).toBe(true);
     for (const bad of [
-      { ...query, signal: 'workouts' }, { ...query, signal: 'blood_glucose' }, { ...query, to: '2026-10-01' }, { ...query, from: '2026-10-15' },
+      { ...query, signal: 'workouts' }, { ...query, signal: 'insulin_dose' }, { ...query, to: '2026-10-01' }, { ...query, from: '2026-10-15' },
       { ...query, from: '2026-09-13', to: '2026-10-14' }, { ...query, from: '2026-10-1' }, { ...query, alt_text: ' ' }, (({ alt_text: _a, ...rest }) => rest)(query),
       { ...query, title: 'x'.repeat(121) }, { ...query, series: chart.series }, { ...query, unit: 'ms' }, { ...query, signals: ['hrv'] },
     ]) expect(showHealthChartArgsSchema.safeParse(bad).success, JSON.stringify(bad).slice(0, 80)).toBe(false);

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(30);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -67,6 +67,17 @@ select pg_temp.at('apple','resting_heart_rate','r1','2026-11-05',6,50), pg_temp.
 select is(pg_temp.q('{"metric":"resting_heart_rate"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-05','n',1,'mean',60)),'a newest-reading signal takes the day''s latest reading, as get_health does');
 select ok(pg_temp.q('{"metric":"steps_window","grain":"week","from":"1990-01-01","to":"2026-11-15"}') ? 'buckets','a week, weekday or hour grain takes the whole history in one call');
 select is(pg_temp.q('{"metric":"sleep_midpoint","grain":"week"}'),'{"error":"invalid_request","reason":"sleep_midpoint_by_day_only"}'::jsonb,'a sleep midpoint is never averaged across midnight: by day only');
+-- Health revision 22 kinds: hourly totals add up, hourly means average, single readings take the newest, and a workout route's
+-- coarse points are not queried.
+select pg_temp.at('apple','water_window','wa1','2026-11-09',8,300), pg_temp.at('apple','water_window','wa2','2026-11-09',9,450),
+  pg_temp.at('apple','walking_speed_window','ws1','2026-11-09',8,1.0), pg_temp.at('apple','walking_speed_window','ws2','2026-11-09',9,2.0),
+  pg_temp.at('apple','height','h1','2026-11-09',8,1.77), pg_temp.at('apple','height','h2','2026-11-09',9,1.78),
+  pg_temp.at('apple','health_alert','al1','2026-11-09',8,1), pg_temp.at('apple','health_alert','al2','2026-11-09',9,1);
+select is(pg_temp.q('{"metric":"water_window"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-09','n',1,'mean',750)),'an hourly total is the day''s sum');
+select is(pg_temp.q('{"metric":"walking_speed_window"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-09','n',1,'mean',1.5)),'an hourly mean is the day''s mean');
+select is(pg_temp.q('{"metric":"height"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-09','n',1,'mean',1.78)),'a single reading is the day''s newest');
+select is(pg_temp.q('{"metric":"health_alert"}')->'buckets',jsonb_build_array(jsonb_build_object('key','2026-11-09','n',1,'mean',2)),'alerts are counted by the day');
+select is(pg_temp.q('{"metric":"workout_route"}'),'{"error":"invalid_request"}'::jsonb,'a workout route is location and is not queried');
 -- As the role the Worker's router calls with (anon), not the superuser: the read creates nothing, so it needs no TEMP right.
 select set_config('t.body', jsonb_build_object('metric','steps_window','from','2026-11-02','to','2026-11-15','grain','week','stats',jsonb_build_array('mean'))::text, true),
   set_config('t.at', extract(epoch from now())::bigint::text, true);

@@ -47,19 +47,19 @@ describe('sync contract and version handshake', () => {
     const handshake = appSyncHandshake('health=5,chat=7', T);
     expect(appSyncHandshakeV1Schema.safeParse(handshake).success).toBe(true);
     const health = handshake.contracts.find(c => c.contract === 'health')!, chat = handshake.contracts.find(c => c.contract === 'chat')!;
-    expect([health.state, health.app, health.server, health.changes.map(c => c.revision)]).toEqual(['behind', 5, 21, [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]]);
+    expect([health.state, health.app, health.server, health.changes.map(c => c.revision)]).toEqual(['behind', 5, 22, [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]);
     expect(health.changes.find(c => c.revision === 9)!.summary).toBeNull();
     expect(chat.changes.map(c => c.revision)).toEqual([8, 9, 10, 11, 12]);
     expect(handshake.update_recommended).toBe(true);
   });
   it('a current app is told nothing changed; an unknown contract name is kept; a bad header reads every contract at 1', () => {
-    const current = appSyncHandshake('health=21,chat=12,approvals=10,auth=2,autonomy=1,controls=28,onboarding=8,activity=1,cards=1,sync=1,screens=1,phone_context=2,device_calendar=2,device=2,future=3', T);
+    const current = appSyncHandshake('health=22,chat=12,approvals=10,auth=2,autonomy=1,controls=28,onboarding=8,activity=1,cards=1,sync=1,screens=1,phone_context=2,device_calendar=2,device=2,future=3', T);
     expect(current.update_recommended).toBe(false);
     expect(current.contracts.find(c => c.contract === 'future')!.state).toBe('unknown_to_server');
     expect(current.contracts.every(c => c.contract === 'future' || c.state === 'current')).toBe(true);
     expect(appSyncHandshake('garbage', T).contracts.find(c => c.contract === 'health')!.app).toBe(1);
     // A build that never sent contacts is behind on phone_context, and is not told to update for it.
-    expect(appSyncHandshake('health=21,chat=12', T).update_recommended).toBe(false);
+    expect(appSyncHandshake('health=22,chat=12', T).update_recommended).toBe(false);
   });
   it('the change history has an entry, known or null, for every revision it serves', () => {
     for (const [contract, revisions] of Object.entries(APP_CONTRACT_CHANGES)) {

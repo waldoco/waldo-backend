@@ -31,9 +31,15 @@ export type GetHealthBaselinesArgs = z.infer<typeof getHealthBaselinesArgsSchema
 // blend. The database checks the same bounds; this schema refuses a bad query before the call.
 export const HEALTH_QUERY_METRICS = ['sleep_duration', 'sleep_efficiency', 'sleep_midpoint', 'overnight_hrv', 'resting_heart_rate', 'daylight_duration', 'movement_duration', 'heart_rate_window', 'hrv_window',
   'spo2', 'respiratory_rate', 'steps_window', 'active_energy_window', 'workout', 'wrist_temperature', 'walking_heart_rate_average', 'vo2_max', 'heart_rate_recovery', 'mindful_duration',
-  'body_mass', 'body_fat_percentage', 'lean_body_mass', 'stand_hour', 'nutrition'] as const;
+  'body_mass', 'body_fat_percentage', 'lean_body_mass', 'stand_hour', 'nutrition',
+  'flights_climbed_window', 'basal_energy_window', 'total_energy_window', 'move_time_window', 'stand_time_window', 'wheelchair_pushes_window', 'water_window', 'caffeine_window', 'fiber_window', 'sugar_window', 'sodium_window', 'saturated_fat_window', 'cholesterol_window', 'alcoholic_drinks_window', 'walking_speed_window', 'walking_step_length_window', 'walking_asymmetry_window', 'walking_double_support_window', 'running_speed_window', 'cycling_speed_window', 'speed_window', 'steps_cadence_window', 'cycling_cadence_window', 'environmental_audio_window', 'headphone_audio_window', 'physical_effort_window', 'height', 'body_mass_index', 'waist_circumference', 'bone_mass', 'body_water_mass', 'basal_metabolic_rate', 'body_temperature', 'basal_body_temperature', 'blood_glucose', 'atrial_fibrillation_burden', 'six_minute_walk_distance', 'walking_steadiness', 'stair_ascent_speed', 'stair_descent_speed', 'breathing_disturbances', 'uv_exposure', 'blood_pressure', 'health_alert', 'ecg', 'state_of_mind', 'heart_rate_bins_window'] as const;
 // health_daily_read answers numeric day values only: no workouts, nutrition, or the wrapping sleep midpoint.
 const DAILY_METRICS = HEALTH_QUERY_METRICS.filter(metric => metric !== 'workout' && metric !== 'nutrition' && metric !== 'sleep_midpoint');
+type QueryMetric = typeof HEALTH_QUERY_METRICS[number];
+// The tool's args name the metric list once, on `metric`; the second metric and the daily signals take the same names, checked here,
+// so the definition the model reads each round carries the long list a single time.
+const isQueryMetric = (value: string): value is QueryMetric => (HEALTH_QUERY_METRICS as readonly string[]).includes(value);
+const isDailyMetric = (value: string): value is typeof DAILY_METRICS[number] => (DAILY_METRICS as readonly string[]).includes(value);
 const METHODED: readonly string[] = ['overnight_hrv', 'hrv_window', 'wrist_temperature'];
 const healthDay = z.iso.date();
 const healthMethod = z.enum(['rmssd', 'sdnn', 'absolute', 'baseline_delta']);
@@ -64,10 +70,10 @@ export const queryHealthArgsSchema = z.strictObject({
   method: healthMethod.optional().describe('Required for overnight_hrv, hrv_window and wrist_temperature; never otherwise.'),
   grain: z.enum(['day', 'week', 'month', 'dow', 'hour']).optional().describe('aggregate only. day covers at most 400 days; week, month, dow and hour any window, so month reads the whole history in one call.'),
   stats: z.array(z.enum(['mean', 'median', 'p10', 'p90', 'count', 'trend'])).min(1).max(6).optional().describe('aggregate only.'),
-  compare_metric: z.enum(HEALTH_QUERY_METRICS).optional().describe('aggregate only: a second metric to correlate with, shifted by lag_days.'),
+  compare_metric: z.string().refine(isQueryMetric, { error: 'not a health metric' }).optional().describe('aggregate only: a second metric to correlate with, shifted by lag_days. Takes the names metric takes.'),
   compare_method: healthMethod.optional(),
   lag_days: z.int().min(-30).max(30).optional(),
-  signals: z.array(z.enum(DAILY_METRICS as [typeof DAILY_METRICS[number], ...typeof DAILY_METRICS[number][]])).min(1).max(8).optional().describe('daily only.'),
+  signals: z.array(z.string().refine(isDailyMetric, { error: 'not a daily health metric' })).min(1).max(8).optional().describe('daily only. Names metric takes, except workout, nutrition and sleep_midpoint.'),
 }).superRefine((args, ctx) => {
   const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
   const span = spanDays(args.from, args.to);

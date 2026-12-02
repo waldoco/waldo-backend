@@ -15,7 +15,7 @@ type Ctx = Readonly<{ signals: DeviceSignals; facts: () => readonly { occurred_a
 const inSignals = <T>(work: (ctx: Ctx) => Promise<T>) =>
   runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName(`device-signals-${n += 1}`)), async (_i, state) => {
     const sql = state.storage.sql, inbox = inboxStore(sql, () => NOW), health = { on: true };
-    const signals = deviceSignals(sql, { now: () => NOW, inbox, healthReadable: () => health.on });
+    const signals = deviceSignals(sql, { now: () => NOW, inbox: () => inbox, healthReadable: () => health.on });
     const post = (path: string, body: unknown) => deviceSignalsRequest(new Request(`https://telegram-owner${path}`, { method: 'POST', body: JSON.stringify(body) }), signals, w => state.storage.transactionSync(w));
     return work({ signals, health, post, kv: state.storage.kv, facts: () => inbox.listSince(0, 100).facts as never });
   });
