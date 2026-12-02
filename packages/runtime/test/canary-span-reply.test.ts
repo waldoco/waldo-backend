@@ -53,3 +53,22 @@ it.each([
   const tail = secret.slice(-8);
   expect(sent).not.toContain(tail);
 });
+
+// A canary inside a written key: every pattern reads the reply as the model wrote it, so the key goes whole, not just the canary.
+it('a key with a canary inside it loses the whole key, its tail included', async () => {
+  const tail = 'Z9y8X7w6'.repeat(3);
+  const key = `sk-proj-${'Q7w8E9r0'.repeat(2)}${CANARY}${tail}`;
+  const sent = textOf(await reply('canary-in-key', `The vendor pasted ${key} into the thread; ask them to rotate it.`));
+  expect(sent).toContain('ask them to rotate it');
+  expect(sent).toContain(CREDENTIAL_MARKER);
+  expect(sent).not.toContain(tail);
+  expect(sent).not.toContain('sk-proj-');
+});
+
+it('a Slack token the model repeats is replaced in the reply, and the rest arrives', async () => {
+  const token = ['xo', 'xb', '-2847561930-', 'Q7w8E9r0'.repeat(3)].join('');
+  const sent = textOf(await reply('slack-span', `The bot's token is ${token}; ask Ana to revoke it.`));
+  expect(sent).toContain('ask Ana to revoke it.');
+  expect(sent).toContain(CREDENTIAL_MARKER);
+  expect(sent).not.toContain('2847561930');
+});
