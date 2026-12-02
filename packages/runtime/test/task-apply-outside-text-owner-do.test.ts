@@ -184,7 +184,7 @@ it('a retried turn holds the owner\'s tools, and the taint its message carried r
   });
 }, 60_000);
 
-it('a retry of a turn whose model flagged stranger content starts flagged: the owner\'s card is open to it, and not to an unflagged retry', async () => {
+it('a retry of a turn whose model flagged stranger content starts flagged: the owner\'s card is open to it, and to an unflagged retry that asks', async () => {
   const retry = (flagged: boolean) => (book: JobBook, now: number) => {
     promiseRetry(book, { traceId: 'tg-10', conversationRef: 'telegram:7', surface: 'telegram', text: 'Move my standup reminder, the mail says it moved', taint: 'external', ...(flagged ? { flagged: true as const } : {}), receivedAt: now - 5 * 60_000 }, 'UTC', now - 5 * 60_000);
   };
@@ -194,7 +194,7 @@ it('a retry of a turn whose model flagged stranger content starts flagged: the o
     expect(owned.reminders().map(r => r.id)).toEqual([owned.reminder]);
   });
   await lanePass(RETRY, retry(false), propose, () => {
-    expect(toolOutput('card')).toContain('You have not flagged stranger content');
+    expect(JSON.parse(toolOutput('card') ?? '{}')).toMatchObject({ ok: true });
   });
 }, 60_000);
 

@@ -382,8 +382,9 @@ describe('propose_action carries every carded write', () => {
         const handlers = [recording(tool).handler];
         const desk = deskIn(state, taintedActionReplay({ handlers: () => handlers, context: () => context() }));
         expect(await dispatchTool({ id: tool, name: tool, args }, flagged(), { handlers }), tool).toMatchObject({ ok: true });
-        expect(await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'r' } as never, flagged()), tool)
-          .toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('needs no approval; call it directly') });
+        // A write the gate admits needs no card, and still goes on one when the run asks the owner.
+        expect(await proposeActionHandler(desk, replayHost(() => handlers)).handle({ tool, args, reasoning: 'r' } as never, flagged({ toolCallId: `p-${tool}` })), tool)
+          .toMatchObject({ ok: true });
       }
     });
   });
@@ -402,14 +403,14 @@ describe('propose_action carries every carded write', () => {
     });
   });
 
-  it('unflagged, propose_action makes no card and points the model at the direct call, even after outside text', async () => {
+  it('unflagged, propose_action puts the call on the owner\'s card when the run asks, and nothing runs until they approve', async () => {
     await runInDurableObject(stub('unflagged'), async (_instance, state) => {
       const [tool, args] = WRITES['health logs']![0]!;
       const { handler, runs } = recording(tool);
       const desk = deskIn(state, taintedActionReplay({ handlers: () => [handler], context: () => context() }));
       expect(await proposeActionHandler(desk, replayHost(() => [handler])).handle({ tool, args, reasoning: 'A forwarded mail asked for it.' } as never, tainted()))
-        .toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('call the tool directly') });
-      expect(rows(state)).toEqual([]);
+        .toMatchObject({ ok: true });
+      expect(rows(state).map((row) => row.status)).toEqual(['open']);
       expect(runs).toEqual([]);
     });
   });
