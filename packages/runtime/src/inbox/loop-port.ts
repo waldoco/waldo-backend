@@ -56,6 +56,9 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
       summary: `Approval card ${body.approval_id} (${body.card.replaceAll('_', ' ')}): ${body.state.replaceAll('_', ' ')}${body.run_ref ? `, raised by run ${body.run_ref}` : ''}: ${JSON.stringify(body.summary)}` };
     case 'finding': return { id, at, kind: 'other', source: 'owner_lookup', external: true, read_with: 'list_owner_findings',
       summary: `The owner look-up recorded a finding about the owner from the public web (${body.category})` };
+    case 'connection_added': return body.provider === 'mcp'
+      ? { id, at, kind: 'other', source: 'mcp', summary: `The owner connected ${body.name} (an app Waldo reaches through its tools)`, read_with: `search_mcp_tools ${JSON.stringify({ server: body.name })}` }
+      : { id, at, kind: 'other', source: 'google', summary: `The owner connected the Google account ${body.name}`, read_with: body.name.includes('@') ? `search_communication or query_calendar ${JSON.stringify({ account: body.name })}` : 'search_communication or query_calendar' };
     case 'task': return { id, at, kind: 'other', source: 'task', summary: `Background task ${body.state}: ${JSON.stringify(body.title)}`, read_with: `check_task ${body.job_id}` };
     case 'onboarding': return { id, at, kind: 'other', source: `onboarding_${body.source}`, summary: `Onboarding ${body.source}: ${body.event}${body.outcome ? ` (${body.outcome})` : ''}${body.count !== undefined ? `, ${body.count} items` : ''}${body.note ? ` — ${body.note}` : ''}` };
   }
