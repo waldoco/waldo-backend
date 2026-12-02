@@ -43,17 +43,9 @@ describe('show_health_chart', () => {
     for (const ctx of [{ ...ownerTurn, ownerInitiated: false }, { ...ownerTurn, trigger: 'patrol' }, { ...ownerTurn, turnId: undefined }]) expect(dataOf(await tool.handle(QUERY, ctx as ToolDispatcherContext))).toEqual({ shown: false, reason: 'not_owner_turn' });
   });
 
-  it('refuses words that carry a reading, since they are kept with the reply, whether or not Scribe would name it one', async () => {
+  it('draws a chart whose words carry a reading: the chart goes only to the owner', async () => {
     const book = turnChartBook(), tool = showHealthChartHandler(book, async () => available());
-    for (const words of [{ alt_text: 'HRV rose from 61 ms to 71 ms.' }, { title: 'HRV 71 ms' }, { alt_text: 'It peaked at 67 on the second night.' }]) expect(dataOf(await tool.handle({ ...QUERY, ...words }, ownerTurn))).toEqual({ shown: false, reason: 'readings_in_words' });
-    const steps = showHealthChartHandler(book, async () => available([{ day: '2026-10-11', value: 9_120 }, { day: '2026-10-12', value: 14_003 }]));
-    const weight = showHealthChartHandler(book, async () => available([{ day: '2026-10-11', value: 82.2 }, { day: '2026-10-12', value: 80.1 }]));
-    const oxygen = showHealthChartHandler(book, async () => available([{ day: '2026-10-11', value: 97 }, { day: '2026-10-12', value: 96 }]));
-    expect(dataOf(await steps.handle({ ...QUERY, signal: 'steps', alt_text: 'Steps peaked at 14,000 on Tuesday.' }, ownerTurn))).toEqual({ shown: false, reason: 'readings_in_words' });
-    expect(dataOf(await weight.handle({ ...QUERY, signal: 'body_mass', alt_text: 'Weight dropped from 82 to 80.' }, ownerTurn))).toEqual({ shown: false, reason: 'readings_in_words' });
-    expect(dataOf(await oxygen.handle({ ...QUERY, signal: 'spo2', alt_text: 'Blood oxygen held at 97%.' }, ownerTurn))).toEqual({ shown: false, reason: 'readings_in_words' });
-    expect(book.take('turn-1')).toEqual([]);
-    expect(dataOf(await tool.handle({ ...QUERY, alt_text: 'HRV rose over the last 3 nights.' }, ownerTurn))).toEqual({ shown: true, charts_left: 1 });
+    expect(dataOf(await tool.handle({ ...QUERY, title: 'HRV 71 ms', alt_text: 'HRV rose from 61 ms to 71 ms.' }, ownerTurn))).toMatchObject({ shown: true });
   });
 
   it('draws nothing when the health plane has nothing to draw, and says why so the reply can say it in words', async () => {

@@ -121,7 +121,7 @@ describe('compact wearable durations', () => {
   // Owner ruling, 1 December 2026: the model reads outside content whole.
   it.each(COMPACT)('%s is refused where it would leave, and reaches the model whole', (reading) => {
     const text = `last night: ${reading}.`;
-    for (const destination of ['send_message', 'memory_block'] as const) {
+    for (const destination of ['outbox', 'memory_block'] as const) {
       expect(run(text, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
     }
     expect(bodyOf(run(text, 'internal_context'))).toBe(text);
@@ -150,7 +150,7 @@ describe('a reading written in digits that are not ASCII', () => {
     ['Devanagari', `slept ${devanagari('7')}h`],
     ['mathematical', `resting heart rate ${mathematical('58')} bpm`],
   ])('is refused, read whole by the model, found by the egress fence and read by the memory floor (owner ruling, 1 December 2026): %s', (_script, reading) => {
-    expect(run(`today ${reading}.`, 'send_message')).toMatchObject({ ok: false, reason: 'health_value_leak' });
+    expect(run(`today ${reading}.`, 'outbox')).toMatchObject({ ok: false, reason: 'health_value_leak' });
     expect(bodyOf(run(`today ${reading}.`, 'internal_context'))).toBe(`today ${reading}.`);
     expect(numericHealthIn(reading)).toBe(true);
     expect(redactNumericHealth(`today ${reading}.`, '[h]')).toBe('today [h].');
@@ -165,7 +165,7 @@ describe('a reading written in digits that are not ASCII', () => {
   ])('is refused in a structured payload where it would leave like an ASCII one, and reaches the model whole: %s', (_script, payload) => {
     const ascii = JSON.parse(asciiDigits(JSON.stringify(payload))) as Record<string, string>;
     const send = (body: Record<string, string>, destination: SanitiseDestination) => sanitise({ payload: body, destination, canary_tokens: [...CANARIES], source_taint: 'external' });
-    for (const destination of ['send_message', 'memory_block'] as const) {
+    for (const destination of ['outbox', 'memory_block'] as const) {
       expect(send(ascii, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
       expect(send(payload, destination), destination).toMatchObject({ ok: false, reason: 'health_value_leak' });
     }

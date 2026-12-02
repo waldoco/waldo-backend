@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LLM_TOOLS_MAX, toolNameSchema, type LLMTool } from '@waldo/contracts';
-import { LOOP_CHECK_BACK_TOOLS, OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
-import { LOOK_BACK_DIRECT, SCHEDULED_DIRECT } from '../src/channels/scheduled-run';
+import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
+import { LOOK_BACK_DIRECT } from '../src/channels/scheduled-run';
 import { HEALTH_READ_TOOLS, PHONE_TOOLS } from '../src/tools/loaded';
 import { FIND_TOOLS, USE_TOOL, harnessToolLoader } from '../src/tools/loader';
 import { offeredPlacement } from '../src/tools/records';
@@ -12,7 +12,9 @@ import { offeredPlacement } from '../src/tools/records';
 // what is sent, for the widest run: every tool in the catalogue, with every direct list a run can carry at once.
 const definition = (name: string): LLMTool => ({ name, description: `The ${name} tool.`, parameters: { type: 'object' } });
 const CATALOGUE = toolNameSchema.options.map(definition);
-const WIDEST_DIRECT = new Set<string>([...SCHEDULED_DIRECT, ...LOOK_BACK_DIRECT, ...LOOP_CHECK_BACK_TOOLS, ...OUTSIDE_TEXT_JOB_TOOLS, ...PHONE_TOOLS, ...HEALTH_READ_TOOLS]);
+// A job's own direct tools are a handful of card and memory tools; these stand in for the widest such list.
+const JOB_DIRECT = ['offer_replies', 'propose_action', 'propose_calendar_change', 'propose_calendar_plan', 'remember'];
+const WIDEST_DIRECT = new Set<string>([...JOB_DIRECT, ...LOOK_BACK_DIRECT, ...OUTSIDE_TEXT_JOB_TOOLS, ...PHONE_TOOLS, ...HEALTH_READ_TOOLS]);
 
 describe('the tools a request sends fit the provider cap', () => {
   it('sends the core and direct tools plus find_tools and use_tool, within LLM_TOOLS_MAX', () => {

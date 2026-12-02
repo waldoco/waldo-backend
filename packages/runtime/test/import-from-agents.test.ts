@@ -65,7 +65,9 @@ const setup = async (storage: DurableObjectStorage) => {
     authenticatedUserId: OWNER, trigger: 'user_message', sourceTaint: null, toolArgSourceTaint: null, egressAllowlist: [OPEN_PUBLIC], hasApproval: () => false, sanitise, runScope, runTools: OWNER_CHAT_RUN,
     session: buildSessionState({ trigger: 'user_message', canary_tokens: ['1111111111111111', '2222222222222222', '3333333333333333'], started_at: 1 }),
     memoryTurn: { ownerId: OWNER, conversationRef: 'app:main', current: { message_ref: 'm1', text: ownerSaid }, recent: [] },
-  });
+    // The owner's own chat turn, as the responder marks it: their message, in their own words.
+    ownerMessage: { messageRef: 'm1', receivedAt: 1, ownWordsOnly: true, words: ownerSaid }, runOrigin: 'owner',
+  } as MemoryToolContext);
   let call = 0;
   // The turn has read the export by the time it imports, so every call after the first runs with outside text in the turn.
   const run = (name: ToolName, args: unknown, ownerSaid = 'Here is my ChatGPT export, bring in what matters.', taint: 'external' | null = 'external') =>

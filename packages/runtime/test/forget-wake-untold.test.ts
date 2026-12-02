@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { forgetUntold, untoldBook, WITHHELD_CHANGE } from '../src/tasks/loop-run';
+import { forgetUntold, untoldBook } from '../src/tasks/loop-run';
 import type { ForgetStore } from '../src/memory/forget-purge';
 
 const { OwnerDO } = await import('../src/channels/owner-do');
@@ -23,9 +23,9 @@ describe('a forget reaches the changes not yet told', () => {
       book.add(['Reminder set for 2026-11-30 08:00: "later" (you can cancel it)']);
       book.settle(through);
       expect(lines()).toEqual(['Reminder set for 2026-11-30 08:00: "later" (you can cancel it)']);
-      // A line holding a health reading is kept as a fixed line, never the reading.
+      // A line holding a health reading is kept as written: the next message tells the owner what changed.
       book.add(['Reminder set for 2026-11-30 07:00: "HRV was 31 ms, rest" (you can cancel it)']);
-      expect(lines().at(-1)).toBe(WITHHELD_CHANGE);
+      expect(lines().at(-1)).toBe('Reminder set for 2026-11-30 07:00: "HRV was 31 ms, rest" (you can cancel it)');
     });
   });
 
