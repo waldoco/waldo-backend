@@ -348,10 +348,10 @@ export async function runToolLoop(input: Readonly<{
     const roundsAvailable = round < input.maxSteps && (input.budget === undefined || input.budget.remaining > 0);
     // A tool round starts only while one full model call is left for the final answer.
     const timeAvailable = timeLeft >= FINAL_ANSWER_RESERVE_MS && !(round > 0 && input.yieldNow?.() === true);
-    // propose_action is the route for a call that needs the owner's card: it is on the menu while the run is flagged, and once a
-    // call came back needing the owner's approval (a deletion the owner did not ask for); the browse tools leave it once browsing is withheld.
+    // propose_action is on every round of every run: the model puts an action on the owner's card whenever it judges the owner
+    // should decide. The browse tools leave the menu once browsing is withheld.
+    const roundTools = input.stableMenu ? tools : tools.filter((tool) => !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const tainted = cardAsked || actsOnOutside(input.ctx as { flaggedMalicious?: () => boolean });
-    const roundTools = input.stableMenu ? tools : tools.filter((tool) => (tool.name !== 'propose_action' || tainted) && !(browsingWithheld && BROWSE_TOOLS.has(tool.name)));
     const offer = roundTools.length > 0 && roundsAvailable && timeAvailable;
     // An initially empty authority ceiling can reject an illegal request once and
     // give the model a final closing step. This consumes a round and performs no I/O.

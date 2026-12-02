@@ -139,12 +139,13 @@ describe('a run Waldo starts proposes with the steps behind it', () => {
     expect(approvals[0]!.why?.map(step => step.label)).toEqual(['Read your goal for the half', 'Moved 2 meetings to protect your form']);
   });
 
-  it('unflagged, the run raises no card: reading the club email alone does not make propose_action its route', async () => {
+  // The run may put an action on the owner's card whenever it judges they should decide, flagged or not.
+  it('unflagged, a run that asks raises its card with the steps behind it', async () => {
     fixture.flag = false;
-    const { approvals, rows } = await checkBack('why-brief-unflagged', '1', CLAIMED);
-    expect(fixture.requests.at(-1)).toContain('You have not flagged stranger content in this run');
-    expect(rows).toHaveLength(0);
-    expect(approvals).toHaveLength(0);
+    const { approvals } = await checkBack('why-brief-unflagged', '1', CLAIMED);
+    expect(fixture.requests.at(-1)).not.toContain('You have not flagged stranger content in this run');
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]!.why?.length).toBeGreaterThan(0);
   });
 
   it('with the switch off the tool takes no steps: its definition is as before and a call carrying them proposes nothing', async () => {
