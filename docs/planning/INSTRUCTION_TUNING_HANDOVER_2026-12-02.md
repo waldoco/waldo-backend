@@ -88,7 +88,7 @@ To change what Waldo does for one owner, don't edit code. The owner says it, or 
 6. **Keep worked examples off scored subjects.**
    - A new example needs its subject words in `test/nightly-eval-prompt-examples.test.ts` `SUBJECTS`.
    - No scored task may use those words. A deck and a landlord both failed this; check with `grep -rliw <word> evals/nightly evals/one-loop`.
-7. **Watch the size budget.** `test/messaging-behavior.test.ts` caps every delivered text; it is 21,000 bytes at version 17. Raise it only with a written reason in the test comment. Trim duplication first.
+7. **Watch the size budget.** `test/messaging-behavior.test.ts` caps every delivered text; it is 21,000 bytes at version 18. Raise it only with a written reason in the test comment. Trim duplication first.
 8. **Run the local gate** in the locked environment (`npx -y pnpm@10.34.4`):
    - typecheck;
    - the affected tests;
@@ -116,6 +116,26 @@ Keep these. They pin structure and behaviour:
 - **`test/night.test.ts`.** Asserts behaviour: the night line names night, says a message may wake the owner, points at end_run and holds no numbers.
 
 Don't add a test that asserts a phrase of the prompt, except to pin a fence or a contract (1 Nov owner ruling: no wording protections). Behaviour is proven by scenario evals through the real loop. Per the 2 Dec ruling, live evals run by hand at milestones.
+
+## What S7 added last (2 December)
+
+| What | Where | Deploy |
+|---|---|---|
+| `list_loops`: the whole ledger of loops, open and closed, searchable, 50 per page with `next_cursor` and no cap. A mail follow-up or a loop set after outside content is labelled as someone else's words. | `runtime/src/channels/loops.ts`; contracts `schemas/loops.ts`; pointers in the run's loop list, "What's ahead" and the inventory. #2473 (37d63f2c1). | 10 |
+| Waldo's own skills in every run: `skills_list` names them after the reviewed catalogue, `skills_load` loads them, and `write_skill` (brain-only) writes or revises them. | `runtime/src/skills/curated-host.ts`, `owner-skills.ts`; contracts `schemas/skills.ts`. Branch `claude/s7-own-skills`. | after 10 |
+| Fence on `write_skill`: the model's malicious-intent flag. Outside text alone doesn't block a write; it marks the version `from_outside`, and a later load of it is quoted as data. | `tainted: { refused: 'flagged' }` in `tools/records.ts`; `TAINT_FLAG_REFUSED_REASON` in `hooks/registry.ts`. | after 10 |
+| The owner's skill controls: read, edit, accept or reject Waldo's proposal, and remove. A removal locks the skill, so Waldo can't write it back; only the owner's own edit restores it. | `POST /app/v1/skills/edit` (`output/screen-routes.ts`); the app guide's skills row. | after 10 |
+| Base version 18: when the owner opens the app, make Home current and act on anything due. | `messaging-behavior.ts` "Between their messages"; structure test in `one-loop-reads-owner-do.test.ts`. | after 10 |
+
+Two things to know when tuning around them:
+- Each new tool adds its name to its group's catalogue line. `harness-tool-loader-owner-turn.test.ts` caps the catalogue at 1,150 tokens (est.); it measured about 1,120 with both tools.
+- There are fewer than 10 tools per namespace (`brain-tool-surface`). list_loops sits in `memory` because `reminders` was full.
+
+Still open, from the S7 parity table (shared notes, `s7-harness-parity-2026-12-02.md`):
+- Steer and stop a reply or run in progress from the app, WhatsApp and iMessage. Background tasks stop from the app from deploy 10.
+- Ledger fields for direction and "what shows it's done". These need a loops migration.
+- A code sandbox (ruling 15: later).
+- Worker context kept whole on resume.
 
 ## Ownership at handover
 
