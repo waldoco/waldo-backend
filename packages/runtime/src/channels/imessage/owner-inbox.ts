@@ -36,7 +36,7 @@ export type IMessageInboxRecord = {
   unreadable?: true;
   /** Tapback lines taken for this turn when it started; cleared with its text. */
   reactions?: string[];
-  /** The line naming the message of Waldo's this one replies to, its health readings withheld; cleared with its text. */
+  /** The line naming the message of Waldo's this one replies to; cleared with its text. */
   replyNote?: string;
   state: 'admitted' | 'running' | 'completed' | 'interrupted' | 'revoked';
   attempt?: string; deadline?: number; closedAt?: number;

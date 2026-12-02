@@ -12,7 +12,6 @@ import { BridgeStore, BridgeStoreError, parseStoredEvent, type DeliveryRow } fro
 import { mintHostKey, sha256Hex, signCommitment, signS2, unwrapCredential, verifyS2, type S2Headers } from './crypto';
 import { iMessageDirectory, IMessageDirectoryUnavailable, type BridgeAuthority, type SenderAuthority } from './directory';
 import { parseIMessageConnectorPolicy, type IMessageConnectorPolicy } from './policy';
-import { HEALTH_SPAN_MARKER, redactNumericHealth } from '../../scribe/sanitiser';
 import { PhotonTokens, photonConfig, photonDoName, type PhotonEnv, type PhotonFinish, type PhotonStatus } from './photon';
 import { iMessageMediaOf, type IMessageMedia, type PhotonMediaEnv } from './photon-media';
 import type { TranscriberEnv } from '../../llm/transcriber';
@@ -636,14 +635,14 @@ export class IMessageBridgeDO extends DurableObject<IMessageEnv> {
 }
 
 /**
- * The opening of a message Waldo sent this owner DO in this chat, health readings withheld before the cut. Null for any other
+ * The opening of a message Waldo sent this owner DO in this chat. Null for any other
  * message: the owner's own, one sent to another owner or chat, a tapback, or one the bridge has no send on record for.
  */
 const quoteSent = (store: BridgeStore, messageGuid: string, ownerDoName: string, chatGuid: string): string | null => {
   const commandId = store.sentCommandFor(messageGuid), sent = commandId ? store.delivery({ commandId }) : null;
   const command = sent ? iMessageCommandSchema.parse(JSON.parse(sent.body)) : null;
   if (!sent || command?.operation !== 'send' || sent.ownerDoName !== ownerDoName || command.target.chatGuid !== chatGuid) return null;
-  const words = [...redactNumericHealth(command.text, HEALTH_SPAN_MARKER)];
+  const words = [...command.text];
   return words.length > QUOTE_CHARS ? `${words.slice(0, QUOTE_CHARS).join('')}…` : words.join('');
 };
 
