@@ -99,7 +99,8 @@ export type ToolRecord = Readonly<{
 //                 (conversation/inward-receipts). Anything that reaches another person, spends, deletes or cannot be undone has
 //                 no undo and keeps its card or its fence. With the switch off the exemption answers as before.
 // unless_owner_stated: the refusal lifts for a figure the owner typed in their own words in the message that started this turn.
-export type TaintedWriteRefusal = Readonly<{ refused: 'owner_statement'; reason: string; unless_owner_stated?: 'minutes' }>;
+// flagged: the tool is refused in a run the model flagged for a stranger's malicious intent, with nothing put on a card.
+export type TaintedWriteRefusal = Readonly<{ refused: 'owner_statement' | 'flagged'; reason: string; unless_owner_stated?: 'minutes' }>;
 export type TaintedWriteExemption = Readonly<{ exempt: 'draft' | 'honest_origin' | 'source_bound' | 'own_card' | 'commits_on_card' | 'instructions_only' | 'narrows' | 'owner_inward'; reason: string; undo?: string }>;
 
 const read = (basis = 'no claimable effect; handler only reads'): ToolReplayRow => ({ replay: 'safe_read', basis });
@@ -171,6 +172,7 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   workspace_search: { brain: 'workspace', scope: 'deny', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   skills_list: { brain: 'skills', scope: 'allow', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   // claim: loading selects ephemeral catalog metadata; it does not certify instruction admission.
+  write_skill: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_written', tainted: { refused: 'flagged', reason: 'a skill steers every later run that loads it, so a run that flagged a stranger\'s content as trying to steer Waldo writes none' }, replay: unknown(NOT_INSPECTED) },
   skills_install: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_enabled', replay: unknown(NOT_INSPECTED) },
   skills_disable: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_disabled', replay: unknown(NOT_INSPECTED) },
   // core: a skill fits a turn the owner never shaped for it, so the model must be able to load one without a search first.
@@ -316,7 +318,7 @@ const TOOL_ACTIVITY: Readonly<Record<ToolName, AppChatActivityKind>> = {
   set_reminder: 'reminders', list_reminders: 'reminders', cancel_reminder: 'reminders', open_loop: 'reminders', close_loop: 'reminders', track_responsibility: 'reminders', list_responsibilities: 'reminders', close_responsibility: 'reminders',
   create_artifact: 'artifacts', revise_artifact: 'artifacts', restore_artifact: 'artifacts', export_artifact: 'artifacts', list_artifacts: 'artifacts', read_artifact: 'artifacts',
   set_proactivity: 'settings', set_schedule_preference: 'settings', set_quest: 'health', set_experiment: 'health', review_experiment: 'health', set_standing_order: 'settings', cancel_standing_order: 'settings', list_standing_orders: 'settings', propose_standing_grant: 'calendar', revoke_standing_grant: 'settings', pause_autonomy: 'settings', send_console_link: 'settings', connect_app: 'settings',
-  search_tools: 'skills', skills_list: 'skills', skills_load: 'skills', skills_install: 'skills', skills_disable: 'skills',
+  search_tools: 'skills', skills_list: 'skills', skills_load: 'skills', write_skill: 'skills', skills_install: 'skills', skills_disable: 'skills',
   send_message: 'actions', propose_action: 'actions', raise_approval: 'actions', approve_shown: 'actions', send_progress_note: 'actions', owner_message_heard: 'working', attach_file: 'actions', react_to_message: 'actions', offer_replies: 'actions', end_run: 'working', flag_stranger_content: 'working', show_chart: 'actions', show_health_chart: 'actions', use_mac: 'actions', update_todo: 'actions', execute_action: 'actions', execute_code: 'actions',
   get_context: 'working', connect_service: 'working', delegate_task: 'working', start_task: 'working', cancel_task: 'working', check_task: 'working', steer_task: 'working',
 };
