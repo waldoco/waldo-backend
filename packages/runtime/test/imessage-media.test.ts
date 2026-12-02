@@ -28,6 +28,13 @@ const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const UNOPENED = "I got your photo but couldn't open it here; send it in the app.";
 type Attached = { id: string; name: string; mimeType: string; bytes: Uint8Array };
+// The owner object's alarm also runs Waldo's own baseline runs (Brief 07:30, Check-in 13:00, Close 21:00 in the owner's zone),
+// and a new owner's slot up to an hour past still runs. The owner's zone is one where it is now 03:00, so the model turns
+// counted here are the owner's alone, whatever hour the suite runs.
+const nightZone = (at = new Date()) => {
+  const ahead = (27 - at.getUTCHours()) % 24, offset = ahead > 14 ? ahead - 24 : ahead;
+  return offset === 0 ? 'Etc/GMT' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
+};
 
 afterEach(() => { vi.restoreAllMocks(); proof.turns = []; });
 
@@ -71,6 +78,7 @@ async function world(o: Readonly<{ admin?: boolean }> = {}) {
   let session = '', csrf = '';
   await runInDurableObject(ownerStub, async (_i, state) => {
     state.storage.kv.put('do_name', ownerName);
+    state.storage.kv.put('timezone', nightZone());
     session = await consoleAccess(state.storage).grant();
     csrf = (await consoleAccess(state.storage).session(session))!.csrf;
   });
