@@ -66,7 +66,16 @@ Everything in this section must exist before the cutover.
 - [~] B9. Long work leaves `OwnerDO` (d1, d7):
   - done under `ONE_LOOP`: the nightly memory pass, the source read and the constellation join run as worker jobs from the loop's life_review timers (`722eb3532`);
   - stranger mail goes to a reader worker (in flight, local only).
-- [ ] B10. Rewrite the behaviour prompt (HEY-331, 332, 334–338, 424, 425):
+- [~] B10. Rewrite the behaviour prompt (HEY-331, 332, 334–338, 424, 425). Done by S7 on 2 Dec:
+  - the instructions review (#2403);
+  - the job, escalation and runs between messages (#2421);
+  - contradictions and stale lines removed (#2425);
+  - one map of where the person needs help, with owned commitments (#2429);
+  - tool descriptions and the night line (#2432);
+  - what's ahead (#2438);
+  - day-run purposes, plus `docs/planning/INSTRUCTION_TUNING_HANDOVER_2026-12-02.md`.
+
+  What's left is instruction tuning against traces:
   - a short cached base;
   - the lens, already in from #2263;
   - fences stated as facts, with dosing, credentials, egress and cards kept;
