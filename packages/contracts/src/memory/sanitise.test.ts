@@ -111,7 +111,7 @@ describe('sanitise destination structural policy', () => {
         max_chars: MODEL_CONTEXT_MAX_CHARS,
         max_depth: 4,
         max_object_fields: 16,
-        max_array_items: 25,
+        max_array_items: 72,
         max_key_chars: 128,
       },
       internal_context: {

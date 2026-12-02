@@ -57,7 +57,7 @@ select is(pg_temp.h('history_progress','long-owner')-'kinds','{"horizon":null,"l
 select is(pg_temp.h('history_progress','long-owner')->'kinds',jsonb_build_array(jsonb_build_object('source','apple','kind','resting_heart_rate','cursor','2018-06','chunks',2,'samples',3)),'progress per kind: the last cursor, chunks and samples, the replay not counted');
 select is((select anchor from waldo.health_anchors where owner_id='a8000000-0000-0000-0000-0000000000a8' and source='apple'),'l2','the live sync anchor is untouched');
 select is(pg_temp.h('ingest','long-owner',pg_temp.hist('hist-0003','x',jsonb_build_array()) || '{"anchor_after":"z"}')->>'error','invalid_request','a history chunk carries no anchor');
-select is(pg_temp.h('ingest','long-owner',jsonb_set(pg_temp.hist('hist-0004','x',jsonb_build_array()),'{history,kind}','"blood_glucose"'))->>'error','invalid_request','a history chunk names a known kind');
+select is(pg_temp.h('ingest','long-owner',jsonb_set(pg_temp.hist('hist-0004','x',jsonb_build_array()),'{history,kind}','"insulin_dose"'))->>'error','invalid_request','a history chunk names a known kind');
 select throws_ok($$ select waldo.health_history_progress('long-owner','{}',extract(epoch from now())::bigint,'0') $$,'42501',null,'an unsigned progress read is refused');
 
 -- Withdrawn: back to 90 days at the next sweep.

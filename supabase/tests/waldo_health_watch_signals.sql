@@ -64,14 +64,14 @@ select ok((select r from mixed)::text !~ '95|1441','the receipt carries no value
 select is(pg_temp.h('ingest','watch-owner',pg_temp.batch('watch-old-bad01',jsonb_build_array(pg_temp.point('o-ok','vo2_max','ml_per_kg_min',40),pg_temp.point('o-bad','wrist_temperature','celsius',95,'{"method":"absolute"}'))))->>'error',
   'invalid_request','an older build''s batch with one bad new reading is refused whole');
 select is(pg_temp.stored('o-ok'),null,'and stores nothing');
-select is(pg_temp.h('ingest','watch-owner',pg_temp.batch('watch-unknown-01',jsonb_build_array('{"rejected":"unsupported_signal","signal":"blood_glucose"}'::jsonb),'[]',true))->>'error',
+select is(pg_temp.h('ingest','watch-owner',pg_temp.batch('watch-unknown-01',jsonb_build_array('{"rejected":"unsupported_signal","signal":"insulin_dose"}'::jsonb),'[]',true))->>'error',
   'invalid_request','a Worker rejection naming a signal the backend still does not know is a fault');
 
 -- Deletions name the new signals.
 select is(pg_temp.h('ingest','watch-owner',pg_temp.batch('watch-del-000001','[]',jsonb_build_array(jsonb_build_object('sample_id','vo2','signal','vo2_max','revision',2),jsonb_build_object('sample_id','mind','signal','mindful_duration','revision',2))))->>'deleted',
   '2','a deletion of a new signal removes it');
 select ok(pg_temp.stored('vo2') is null and pg_temp.stored('mind') is null,'the deleted readings are gone');
-select throws_ok($$ insert into waldo.health_samples(owner_id,source,signal,sample_id,revision,epoch,payload,deleted_at) values ('3a300000-0000-0000-0000-0000000000a3','apple','blood_glucose','x',1,1,null,now()) $$,
+select throws_ok($$ insert into waldo.health_samples(owner_id,source,signal,sample_id,revision,epoch,payload,deleted_at) values ('3a300000-0000-0000-0000-0000000000a3','apple','insulin_dose','x',1,1,null,now()) $$,
   '23514',null,'the table still refuses a signal outside the list');
 
 -- The series read takes every signal at once and returns the new ones with their methods.
