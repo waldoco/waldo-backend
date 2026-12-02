@@ -56,7 +56,7 @@ export const focusReport = (kv: Kv, report: Readonly<{ state: FocusState; at: st
 
 // The line a run Waldo started reads: night, with what goes and what waits, or that there is no signal yet. Never a time.
 export const nightLine = (fact: NightFact): string => fact.night
-  ? `It is night for the owner now (${fact.source === 'focus' ? 'their phone\'s sleep focus is on' : 'it is their usual time asleep'}). Only what cannot wait for the morning goes to them now. Anything else waits for their morning Brief: leave yourself a follow-up for then (open_loop) so it is not lost. Say in end_run why what you sent could not wait, or what you held for the morning.`
+  ? `It is night for the owner now (${fact.source === 'focus' ? 'their phone\'s sleep focus is on' : 'it is their usual time asleep'}). A message now may wake them: weigh that against what it is worth to them now, keep what can wait as an open loop (open_loop) for their morning so it is not lost, and say in end_run what you sent or held and why.`
   : fact.source === 'none'
     ? 'Waldo cannot tell yet whether it is night for the owner: no focus report from their phone and no sleep pattern.'
     : '';
