@@ -226,8 +226,9 @@ describe('setting up again on a finished account', () => {
     });
   });
 
-  // An owner who has used Waldo for a month sets up again: the first run after that start takes the first report again, with
-  // what Waldo knows now, without waiting on a health upload's finish, replacing the report taken before the redo.
+  // An owner who has used Waldo for a month sets up again: the first run after that start takes the first report, with what
+  // Waldo knows now, old memory included, without waiting on a health upload's finish. Replacing an earlier report is in
+  // one-loop-first-report.test.ts.
   it('an owner with month-old memory who starts again gets a first report from the redo\'s first run', async () => {
     await freshAccount(async ({ state, owner, start }) => {
       claimStore(state.storage.sql, (work) => state.storage.transactionSync(work)).add({ kind: 'fact', text: 'Works at Halden.', source: 'stated', evidence: 'said in chat' }, new Date(Date.now() - 30 * 86_400_000).toISOString());
