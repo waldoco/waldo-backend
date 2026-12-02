@@ -16,7 +16,6 @@ import { renderOwnerMail } from '../../channels/agent-mail/render';
 import { ApprovalReplaceError, EmailProposalError, RecipientNotNamedError, askedStatus, askedBy, turnReadOutside, callWhy, type ApprovalDesk, type CardPlacement, type EmailSendProposal, type ProposeOptions, type RecordedLedgerKind, type Replacement } from '../../channels/approvals';
 import { recipientRefusal, proposalStatus, replaceRefusal, replacementStatus } from '../../channels/approval-status';
 import type { ToolDispatcherContext } from '../dispatcher';
-import type { CalendarEgressScreen } from '../../health/trigger';
 import type { OwnerClock } from './get-context';
 import { planBlocks } from '../../channels/calendar-plan';
 import { connectNeededText } from './connect-text';
@@ -450,7 +449,7 @@ const loggedCalendarRead = <T>(operation: QueryCalendarArgs['operation'], result
 
 // ownerName: the name the owner gave, whose first word signs every email Waldo writes for them.
 // CALENDAR_PLAN: the day's new blocks on one card. It only proposes; the owner's tap adds every block or none.
-export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pick<ApprovalDesk, 'proposeCalendarPlan'>, clock: OwnerClock, calendarEgress?: CalendarEgressScreen) => ({
+export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pick<ApprovalDesk, 'proposeCalendarPlan'>, clock: OwnerClock) => ({
   name: 'propose_calendar_plan',
   description: "Add a day plan's new blocks of time to the owner's own calendar in one go. Give the day and each block in their local time, in order; leave out events already on the calendar. No one is invited, so the blocks are added at once and can be undone; the result says so, or that they went to the owner as one card when the owner keeps changes for their approval. A title goes to Google: keep any mention of health out of it.",
   schema: proposeCalendarPlanArgsSchema,
@@ -461,11 +460,6 @@ export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pic
   mutates_state: true,
   proposal_only: true,
   async handle(args: ProposeCalendarPlanArgs, ctx?: ToolDispatcherContext) {
-    for (const block of args.blocks) {
-      const screened = await calendarEgress?.check(ctx?.turnId, { title: block.title });
-      if (screened === 'refused') return { ok: false, code: 'rejected', error: "Nothing was proposed: a word about the owner's health is in a block's title, and the calendar is read by others. Propose it again without it.", source_taint: null };
-      if (screened === 'unchecked') return { ok: false, code: 'rejected', error: "Nothing was proposed: the owner's health context could not be read to check the titles before they reach their calendar.", source_taint: null };
-    }
     const timezone = clock.timezone, blocks = planBlocks(args, timezone);
     if (typeof blocks === 'string') return { ok: false, code: 'rejected', error: `Nothing was proposed: ${blocks} in ${timezone}. Propose it again.`, source_taint: null };
     const result = await withGoogle(google, 'calendar', ctx, async client => {
@@ -486,7 +480,7 @@ export const calendarPlanHandler = (google: GoogleAccess, desk: EffectDesk & Pic
   },
 }) satisfies ToolHandler<ProposeCalendarPlanArgs, unknown, ToolDispatcherContext>;
 
-export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: OwnerClock, relayArtifact?: ArtifactRelay, effects?: OwnerEffectLedger, ownerName: () => string | null = () => null, calendarEgress?: CalendarEgressScreen) => [
+export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: OwnerClock, relayArtifact?: ArtifactRelay, effects?: OwnerEffectLedger, ownerName: () => string | null = () => null) => [
   {
     name: 'query_calendar',
     description: "Read a bounded page of events, now through the next 24 hours by default. list_calendars lists each account's other calendars (id, name, access role, time zone; visible unless include_hidden); read one with its calendar_id and account. Continue next_page_token with that account and the same date_range, calendar_id, limit and include_declined. Each result holds only its current page, not a complete window. Legacy adapters report unknown account and incomplete coverage.",
@@ -702,9 +696,6 @@ export const googleHandlers = (google: GoogleAccess, desk: EffectDesk, clock: Ow
     mutates_state: true,
     proposal_only: true,
     async handle(args: ProposeCalendarChangeArgs, ctx?: ToolDispatcherContext) {
-      const screened = await calendarEgress?.check(ctx?.turnId, args);
-      if (screened === 'refused') return { ok: false, code: 'rejected', error: "Nothing was proposed: a word about the owner's health is in the title, notes, place or a guest's address, and the calendar is read by others. Propose it again without it.", source_taint: null };
-      if (screened === 'unchecked') return { ok: false, code: 'rejected', error: "Nothing was proposed: the owner's health context could not be read to check this change before it reaches their calendar.", source_taint: null };
       // replaces is the desk's to act on, never part of the change the owner approves.
       const { replaces, ...change } = args;
       const result = await withGoogle(google, 'calendar', ctx, async client => {
