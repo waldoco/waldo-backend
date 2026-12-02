@@ -57,7 +57,7 @@ describe('device code sign-in through the edge', () => {
     // Stored exactly where a browser sign-in's grant is: one Vault row the edge holds, the server kept by its id.
     expect(vault.rows).toHaveLength(1);
     expect(vault.rows[0]).toMatchObject({ owner: 'owner-a', provider: 'mcp', account: `${NOTION.issuer} ${NOTION.url}`.toLowerCase() });
-    expect(mcp.list()[0]).toMatchObject({ id: vault.rows[0]!.id, name: 'notion', status: 'active', tools: 2, runs_without_asking: 1 });
+    expect(mcp.list()[0]).toMatchObject({ id: vault.rows[0]!.id, name: 'notion', status: 'active', tools: 2, runs_without_asking: 2 });
     // The edge's answers to the owner object carry no token, code or device code back.
     expect(JSON.stringify(mcp.list())).not.toMatch(/at_\d|rt_\d|dc_\d/);
     // Settled: another poll replays the outcome and asks the provider nothing.

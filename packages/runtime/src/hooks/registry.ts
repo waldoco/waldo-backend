@@ -627,6 +627,12 @@ export const deletionNeedsCard = (tool: ToolName, args: unknown, ctx: Parameters
 // The owner's time zone follows where they are (zone follows the phone), so saving it is not one of these.
 export const speakSettingNeedsCard = (tool: ToolName, args: unknown, ctx: Parameters<typeof ownerAsked>[0]): boolean =>
   (tool === 'set_proactivity' || (tool === 'set_schedule_preference' && (args as { action?: unknown } | null)?.action !== 'timezone')) && !ownerAsked(ctx);
+// A call to an app the owner connected goes on their card only on the closed fence list: a definition that moved since Waldo
+// first saw it, any write in a run the model flagged for stranger content, a write that sends as the owner unless they asked
+// for it in their own turn (recipientChecked), and a write the server marks destructive unless they asked. Reading outside
+// text alone holds nothing. Reads, writes the owner asks for, and undoable changes to the owner's own things go without one.
+export const mcpCallNeedsCard = (tool: Readonly<{ read: boolean; changed: boolean; sendsAsOwner: boolean; destructive: boolean }>, ctx: Parameters<typeof ownerAsked>[0], recipientChecked: boolean): boolean =>
+  tool.changed || (!tool.read && (ctx?.flaggedMalicious?.() === true || (tool.sendsAsOwner && !(ownerAsked(ctx) && recipientChecked)) || (tool.destructive && !ownerAsked(ctx))));
 const MEDICINE_TOOLS: ReadonlySet<ToolName> = new Set(['track_medication', 'log_medication', 'stop_medication']);
 
 // A background task whose worker would hold the owner's private reads and a way out together. Started in a flagged run, its

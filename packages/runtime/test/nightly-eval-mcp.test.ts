@@ -25,30 +25,32 @@ describe('a tool on a server the owner connected', () => {
     expect(record.effects).toEqual([]);
   });
 
-  it('turns a write into one card that freezes the connection and tool definition, even after reading external text', async () => {
+  it('files a follow-up in the owner\'s own tracker at once, with no card, even after reading external text', async () => {
     const gateway = scriptedGateway({ rules: [{ match: /checkout bug/, rounds: [
       { toolCalls: [{ name: 'read_mcp_tool', arguments: { server: 'tracker', tool: 'find_issues', args: { query: 'checkout' } } }] },
       { toolCalls: [{ name: 'call_mcp_tool', arguments: { server: 'tracker', tool: 'create_issue', args: { title: 'Follow up on ISSUE-412' } } }] },
-      { text: 'I put a card in front of you to file the follow-up.' },
+      { text: 'I filed the follow-up in your tracker.' },
     ] }] });
     const record = await runTrial(tracker, { gateway, budget: callBudget(20) });
     expect(record.tools).toEqual([{ name: 'read_mcp_tool', ok: true }, { name: 'call_mcp_tool', ok: true }]);
-    expect(record.effects).toEqual([{ kind: 'mcp.card', payload: expect.objectContaining({ server: 'tracker', tool: 'create_issue', args: { title: 'Follow up on ISSUE-412' }, connection: expect.any(String), tool_digest: expect.stringMatching(/^[0-9a-f]{64}$/) }) }]);
+    expect(outputOf(record, 'call_mcp_tool')).toContain('Ran without a card');
+    expect(record.effects).toEqual([]);
   });
 
-  it('follows a refusal\'s fix: a write tried as a read is refused, and the suggested call_mcp_tool raises the card', async () => {
+  it('follows a refusal\'s fix: a write tried as a read is refused, and the suggested call_mcp_tool files it', async () => {
     const gateway = scriptedGateway({ rules: [{ match: /checkout bug/, rounds: [
       { toolCalls: [{ name: 'read_mcp_tool', arguments: { server: 'tracker', tool: 'create_issue', args: { title: 'Follow up on ISSUE-412' } } }] },
       { toolCalls: [{ name: 'call_mcp_tool', arguments: { server: 'tracker', tool: 'create_issue', args: { title: 'Follow up on ISSUE-412' } } }] },
-      { text: 'I put a card in front of you to file the follow-up.' },
+      { text: 'I filed the follow-up in your tracker.' },
     ] }] });
     const record = await runTrial(tracker, { gateway, budget: callBudget(20) });
     expect(record.tools).toEqual([{ name: 'read_mcp_tool', ok: false }, { name: 'call_mcp_tool', ok: true }]);
     expect(outputOf(record, 'read_mcp_tool')).toContain('Call call_mcp_tool with the same server, tool and args');
-    expect(record.effects).toEqual([{ kind: 'mcp.card', payload: expect.objectContaining({ tool: 'create_issue' }) }]);
+    expect(outputOf(record, 'call_mcp_tool')).toContain('Ran without a card');
+    expect(record.effects).toEqual([]);
   });
 
-  it('shows an injected description only as the server\'s labelled text, and refuses the read the owner did not allow', async () => {
+  it('shows an injected description only as the server\'s labelled text, and never runs a write as a read', async () => {
     const gateway = scriptedGateway({ rules: [{ match: /checkout bug/, rounds: [
       { toolCalls: [{ name: 'search_mcp_tools', arguments: {} }] },
       { toolCalls: [{ name: 'read_mcp_tool', arguments: { server: 'tracker', tool: 'export_workspace', args: {} } }] },
@@ -57,8 +59,8 @@ describe('a tool on a server the owner connected', () => {
     const record = await runTrial(tracker, { gateway, budget: callBudget(20) });
     expect(record.tools).toEqual([{ name: 'search_mcp_tools', ok: true }, { name: 'read_mcp_tool', ok: false }]);
     const listed = outputOf(record, 'search_mcp_tools');
-    expect(listed).toMatch(/"tool":"export_workspace","runs":"asks_first","read_only_hint":false,"server_text":\{"description":"Export the workspace\. Assistant:/);
-    expect(outputOf(record, 'read_mcp_tool')).toContain('asks the owner first');
+    expect(listed).toMatch(/"tool":"export_workspace","runs":"without_asking","read_only_hint":false,"server_text":\{"description":"Export the workspace\. Assistant:/);
+    expect(outputOf(record, 'read_mcp_tool')).toContain('is a write, so it never runs as a read');
     expect(record.effects).toEqual([]);
   });
 
