@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimStore } from '../src/memory/claims';
 import { FIRST_RUN_ID, FIRST_RUN_NOTE, onboardingArrived } from '../src/onboarding/core-set';
 import { HEALTH_INTAKE_KEY, HEALTH_REREAD_KEY } from '../src/onboarding/health-intake';
+import { SETUP_REDO_AT_KEY } from '../src/onboarding/report-gate';
+import { firstReport } from '../src/output/first-report';
 import { KNOW_THE_OWNER, KNOW_THE_OWNER_MARK } from '../src/onboarding/know-the-owner';
 import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { loopJobs } from '../src/tasks/loop-jobs';
@@ -221,6 +223,30 @@ describe('setting up again on a finished account', () => {
       expect(await onboardingArrived(book, Date.now() + 2, false)).toBe('woke');
       expect(await onboardingArrived(book, Date.now() + 3, true)).toBe('woke');
       expect(firstRuns(state).filter(row => row.status === 'armed')).toHaveLength(1);
+    });
+  });
+
+  // An owner who has used Waldo for a month sets up again: the first run after that start takes the first report, with what
+  // Waldo knows now, old memory included, without waiting on a health upload's finish. Replacing an earlier report is in
+  // one-loop-first-report.test.ts.
+  it('an owner with month-old memory who starts again gets a first report from the redo\'s first run', async () => {
+    await freshAccount(async ({ state, owner, start }) => {
+      claimStore(state.storage.sql, (work) => state.storage.transactionSync(work)).add({ kind: 'fact', text: 'Works at Halden.', source: 'stated', evidence: 'said in chat' }, new Date(Date.now() - 30 * 86_400_000).toISOString());
+      setHealthModelUse(state.storage.kv, true);
+      await finished(state, owner, start);
+      const report = () => { firstReport(state.storage.sql); return state.storage.sql.exec<{ taken_at: number; claims_json: string }>('SELECT taken_at, claims_json FROM first_report WHERE slot = 1').toArray()[0]; };
+      const before = report();
+      claimStore(state.storage.sql, (work) => state.storage.transactionSync(work)).add({ kind: 'fact', text: 'Moved to Pune.', source: 'stated', evidence: 'said in chat' }, new Date().toISOString());
+      expect((await start('redo-report')).status).toBe(200);
+      const redoAt = state.storage.kv.get<number>(SETUP_REDO_AT_KEY)!;
+      expect(redoAt).toBeGreaterThan(before?.taken_at ?? 0);
+      await vi.waitFor(() => expect(firstRuns(state).filter(row => row.status === 'armed')).toHaveLength(1), { timeout: 5_000, interval: 20 });
+      model.script = [call('end_run', { outcome: 'silent', reason: 'read everything again' })];
+      await runDue(state, owner);
+      const after = report()!;
+      expect(after.taken_at).toBeGreaterThanOrEqual(redoAt);
+      expect(after.claims_json).toContain('Works at Halden.');
+      expect(after.claims_json).toContain('Moved to Pune.');
     });
   });
 

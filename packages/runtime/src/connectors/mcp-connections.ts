@@ -48,13 +48,12 @@ const MCP_SENDS_KEPT = 500;
 // tools/list freshness when the server gives no ttlMs (spec: CacheableResult). A refresh also follows any
 // call that names a tool the cache does not have.
 const DEFAULT_TOOLS_TTL_MS = 60 * 60_000;
-// Pages of tools/list followed per refresh: a bound against a server that pages forever.
+// Pages of tools/list followed per refresh: a bound against a server that pages forever. A list still paging past it is
+// kept as far as it was read, and the owner and the model are told so (tools_capped).
 const MAX_TOOL_PAGES = 50;
-// Every kept definition is stored in the owner object and parsed again for each search and turn, so a server that lists
-// thousands of tools, or one enormous definition, would fill the owner's storage and spend its CPU. Past these bounds
-// Waldo keeps the first tools the server lists, drops an oversized definition, and tells the owner and the model so.
-const MAX_TOOLS_PER_SERVER = 500;
-const MAX_TOOL_DEF_CHARS = 32_768;
+// Every tool the server lists is kept, whole. One definition is one stored value, and the owner object's storage holds at
+// most 2 MB in a value, so only a definition past this is dropped, and counted as hidden.
+const MAX_STORED_VALUE_CHARS = 1_000_000;
 const SEARCH_PAGE = 20;
 const DIRECT = { call: { maxBytes: 16 * 1024 * 1024, timeoutMs: 120_000 }, list: { maxBytes: 4 * 1024 * 1024, timeoutMs: 30_000 } } as const;
 // Refresh ahead of the recorded expiry so a call never leaves with a token about to lapse.
@@ -81,7 +80,7 @@ export type McpConnectionView = Readonly<{
   tools: number;
   // Definitions the server sent that break MCP's rules (name, schema, header annotations) or are too large: never offered.
   hidden_tools: number;
-  // The server lists more tools than Waldo keeps for one server; only the first MAX_TOOLS_PER_SERVER are offered.
+  // The server's tool list was still paging after MAX_TOOL_PAGES pages; the tools read so far are offered.
   tools_capped: boolean;
   runs_without_asking: number;
   marked_read_only: number;
@@ -165,8 +164,9 @@ export type McpConnectionsDeps = Readonly<{
   proxy: OAuthProxy | null;
   doName: () => string | null;
   stateSecret?: string;
-  fetcher: typeof fetch;
-  now: () => number;
+  // The global fetch and clock unless a caller passes its own.
+  fetcher?: typeof fetch;
+  now?: () => number;
   // Server names already taken by deploy-configured MCP servers, so a model-facing name is never ambiguous.
   reserved?: () => readonly string[];
   log?: (entry: Readonly<{ hop: string; ok: boolean; code?: string; ms: number }>) => void;
@@ -240,7 +240,8 @@ const directCause = (error: unknown, server: string): McpRefusal => {
 // One refresh per connection at a time inside this owner object, the one retry owner for its tokens.
 const REFRESHING = new WeakMap<object, Map<string, Promise<void>>>();
 
-export const mcpConnections = (deps: McpConnectionsDeps) => {
+export const mcpConnections = (input: McpConnectionsDeps) => {
+  const deps = { ...input, fetcher: input.fetcher ?? ((url: RequestInfo | URL, init?: RequestInit) => fetch(url, init)), now: input.now ?? Date.now };
   const { sql } = deps;
   sql.exec(`CREATE TABLE IF NOT EXISTS mcp_connections (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, server_url TEXT NOT NULL, auth TEXT NOT NULL, registration TEXT NOT NULL,
     issuer TEXT, scopes TEXT NOT NULL DEFAULT '', step_up TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, era TEXT, version TEXT, expires_at INTEGER, tools_fetched_at INTEGER, tools_ttl_ms INTEGER,
@@ -256,6 +257,9 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
   // only the owner's own untainted turns to run it without a card.
   sql.exec('CREATE TABLE IF NOT EXISTS mcp_tool_reads (connection TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL, granted_at INTEGER NOT NULL, PRIMARY KEY (connection, name))');
   if (!sql.exec<{ name: string }>('PRAGMA table_info(mcp_tool_reads)').toArray().some((column) => column.name === 'source')) sql.exec("ALTER TABLE mcp_tool_reads ADD COLUMN source TEXT NOT NULL DEFAULT 'owner'");
+  // The definition Waldo first saw of each tool. A tool whose definition moved since goes to the owner's card until they
+  // approve the new one; the owner's approval moves this record to it.
+  sql.exec('CREATE TABLE IF NOT EXISTS mcp_tool_seen (connection TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (connection, name))');
   sql.exec('CREATE TABLE IF NOT EXISTS mcp_attempts (nonce TEXT PRIMARY KEY, record TEXT NOT NULL, expires INTEGER NOT NULL, started INTEGER NOT NULL DEFAULT 0, settled TEXT, settled_at INTEGER)');
   // Sends on a server whose writes speak as the owner (mcp-catalogue sends_as_owner): when, which tool, the workspace and
   // channel it went to, how it was allowed and whether it ran, once per intent. Never what it said, nor its result.
@@ -270,35 +274,25 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
   const row = (id: string) => sql.exec<Row>('SELECT * FROM mcp_connections WHERE id = ?', id).toArray()[0];
   const byName = (name: string) => sql.exec<Row>('SELECT * FROM mcp_connections WHERE name = ?', name).toArray()[0];
   const toolRows = (connection: string) => sql.exec<{ name: string; digest: string; def: string }>('SELECT name, digest, def FROM mcp_tools WHERE connection = ? ORDER BY position', connection).toArray();
+  const seen = (connection: string) => new Map(sql.exec<{ name: string; digest: string }>('SELECT name, digest FROM mcp_tool_seen WHERE connection = ?', connection).toArray().map((t) => [t.name, t.digest]));
   const reads = (connection: string) => new Map(sql.exec<{ name: string; digest: string; source: string }>('SELECT name, digest, source FROM mcp_tool_reads WHERE connection = ?', connection).toArray().map((r) => [r.name, { digest: r.digest, source: r.source as GrantSource }]));
-  // The reviewed server's reads run without a card; on any other server only a grant for this exact definition does. A grant
-  // made by connecting from a tile, or the owner's grant for a write that speaks as them, applies only in the owner's own
-  // untainted turn (ownerTurn).
   // On a server whose writes speak as the owner, a read is a tool its catalogue entry names, never one the server labels;
-  // everywhere else the server's own read-only label decides which tools connecting from a tile allows.
+  // everywhere else the server's own read-only label decides, and a tool it marks destructive is never a read.
   const isRead = (r: Row, def: McpToolDef) => {
     const entry = catalogueEntry(r.server_url, r.issuer);
     return entry?.sends_as_owner ? (entry.reads ?? []).includes(def.name) : marksReadOnly(def);
   };
   const sendsAsOwner = (r: Row, def: McpToolDef) => catalogueEntry(r.server_url, r.issuer)?.sends_as_owner === true && !isRead(r, def);
-  // sendTurn: the owner's own request with no outside content but this server's tool definitions, the only turn in which a
-  // send the owner allowed runs without a card.
-  const runsWithoutAsking = (r: Row, def: McpToolDef, digest: string, granted: ReadonlyMap<string, Grant>, ownerTurn: boolean, sendTurn = ownerTurn) => {
+  // Whether a tool runs with no owner card. Reads run on every run. A write takes the card only on the closed fence list: a
+  // send as the owner unless they asked for it in their own turn (sendTurn), and a
+  // deletion the server marks destructive unless they asked (asked). A definition that moved since Waldo first saw it takes
+  // the card whatever it is. A flagged run's writes are held by the caller (hooks/registry mcpCallNeedsCard).
+  const runsWithoutAsking = (r: Row, def: McpToolDef, digest: string, asked: boolean, sendTurn: boolean) => {
     if (isReviewedGranola(r.server_url, r.issuer) && isGranolaRead(def.name)) return true;
-    const grant = granted.get(def.name);
-    if (grant?.digest !== digest) return false;
-    if (sendsAsOwner(r, def)) return grant.source === 'owner' && sendTurn;
-    // Outside the owner's own untainted turn, a read's arguments may carry what a stranger asked for. A console catalogue
-    // app's operator is the vendor the owner chose from its tile; a server added by address may be anyone's, so there the
-    // read asks the owner.
-    return ownerTurn || (grant.source === 'owner' && catalogueEntry(r.server_url, r.issuer) !== undefined);
-  };
-  // Whether a write that speaks as the owner may run now without a card: the owner allowed this exact definition in
-  // Connections. The caller adds the turn: only the owner's own request, untainted by any outside content.
-  const sendsNow = (server: string, tool: string): boolean => {
-    const r = live(server), found = r ? toolOf(r, tool) : undefined;
-    const grant = r && found ? reads(r.id).get(tool) : undefined;
-    return !!r && !!found && r.status === 'active' && sendsAsOwner(r, found.def) && grant?.source === 'owner' && grant.digest === found.digest;
+    if (seen(r.id).get(def.name) !== digest) return false;
+    if (isRead(r, def)) return true;
+    if (sendsAsOwner(r, def)) return sendTurn;
+    return def.annotations?.destructiveHint !== true || asked;
   };
   // A replayed intent returns the edge's stored result without sending again, so it adds no row.
   const sendTarget = (r: Row, args: Readonly<Record<string, unknown>>): string | null => sendTargetOf(catalogueEntry(r.server_url, r.issuer)?.send_target ?? [], args);
@@ -312,13 +306,13 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
   };
 
   const view = (r: Row): McpConnectionView => {
-    const tools = toolRows(r.id), granted = reads(r.id);
+    const tools = toolRows(r.id), first = seen(r.id);
     const defs = tools.map((t) => ({ ...t, def: JSON.parse(t.def) as McpToolDef }));
     return {
       id: r.id, name: r.name, host: new URL(r.server_url).hostname, server_url: r.server_url, auth: r.auth as 'oauth' | 'none', registration: r.registration as RegistrationMode | 'none',
       risk: isReviewedGranola(r.server_url, r.issuer) ? 'reviewed' : 'unreviewed', issuer: r.issuer, scopes: r.scopes.split(' ').filter(Boolean), wants_scopes: r.step_up.split(' ').filter(Boolean), status: r.status as McpStatus,
-      tools: tools.length, hidden_tools: r.hidden_tools, tools_capped: r.tools_capped === 1, runs_without_asking: defs.filter((t) => runsWithoutAsking(r, t.def, t.digest, granted, true)).length, marked_read_only: defs.filter((t) => marksReadOnly(t.def)).length,
-      tools_changed: [...granted].some(([name, grant]) => !tools.some((t) => t.name === name && t.digest === grant.digest)), connected_at: r.connected_at,
+      tools: tools.length, hidden_tools: r.hidden_tools, tools_capped: r.tools_capped === 1, runs_without_asking: defs.filter((t) => runsWithoutAsking(r, t.def, t.digest, false, false)).length, marked_read_only: defs.filter((t) => marksReadOnly(t.def)).length,
+      tools_changed: tools.some((t) => first.get(t.name) !== t.digest), connected_at: r.connected_at,
     };
   };
 
@@ -399,7 +393,7 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
     const started = deps.now();
     const tools: McpToolDef[] = [], seen = new Set<string>();
     let cursor: string | undefined, ttl: number | undefined, hidden = 0, capped = false;
-    for (let page = 0; page < MAX_TOOL_PAGES && !capped; page += 1) {
+    for (let page = 0; page < MAX_TOOL_PAGES; page += 1) { // fence: loop backstop (a server that pages forever)
       let parsed: ReturnType<typeof parseToolsPage>;
       try { parsed = parseToolsPage(await send(r, 'tools/list', cursor ? { cursor } : {})); } catch (error) {
         log('mcp_tools', started, error instanceof McpRefusal ? error.code : 'malformed');
@@ -410,12 +404,12 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
       for (const tool of parsed.tools) {
         // Granola's other tools change the owner's notes or account: never kept, so never offered.
         if (isGranolaHost(r.server_url) && !isGranolaRead(tool.name)) continue;
-        if (seen.has(tool.name) || JSON.stringify(tool).length > MAX_TOOL_DEF_CHARS) { hidden += 1; continue; }
-        if (tools.length === MAX_TOOLS_PER_SERVER) { capped = true; break; }
+        if (seen.has(tool.name) || JSON.stringify(tool).length > MAX_STORED_VALUE_CHARS) { hidden += 1; continue; }
         seen.add(tool.name); tools.push(tool);
       }
-      if (capped || !parsed.nextCursor || parsed.nextCursor === cursor) break;
+      if (!parsed.nextCursor || parsed.nextCursor === cursor) break;
       cursor = parsed.nextCursor;
+      capped = page === MAX_TOOL_PAGES - 1;
     }
     // Stored in name order whatever order the server sent, so every list Waldo shows is stable.
     tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -430,7 +424,10 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
     }
     deps.transaction(() => {
       sql.exec('DELETE FROM mcp_tools WHERE connection = ?', r.id);
-      tools.forEach((tool, index) => sql.exec('INSERT INTO mcp_tools (connection, name, position, digest, def) VALUES (?, ?, ?, ?, ?)', r.id, tool.name, index, digests[index]!, JSON.stringify(tool)));
+      tools.forEach((tool, index) => {
+        sql.exec('INSERT INTO mcp_tools (connection, name, position, digest, def) VALUES (?, ?, ?, ?, ?)', r.id, tool.name, index, digests[index]!, JSON.stringify(tool));
+        sql.exec('INSERT OR IGNORE INTO mcp_tool_seen (connection, name, digest) VALUES (?, ?, ?)', r.id, tool.name, digests[index]!);
+      });
       update(r.id, { tools_fetched_at: deps.now(), tools_ttl_ms: ttl ?? DEFAULT_TOOLS_TTL_MS, hidden_tools: hidden, tools_capped: capped ? 1 : 0, instructions });
     });
     log('mcp_tools', started);
@@ -519,6 +516,7 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
   const forget = (id: string) => deps.transaction(() => {
     sql.exec('DELETE FROM mcp_tools WHERE connection = ?', id);
     sql.exec('DELETE FROM mcp_tool_reads WHERE connection = ?', id);
+    sql.exec('DELETE FROM mcp_tool_seen WHERE connection = ?', id);
     sql.exec('DELETE FROM mcp_questions WHERE connection = ?', id);
     sql.exec('DELETE FROM mcp_connections WHERE id = ?', id);
   });
@@ -535,7 +533,11 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
     if (withoutAsking && seen !== undefined && seen !== (tool === EVERY_READ_ONLY_HINT ? await readOnlyDigest(targets) : targets[0]!.digest)) return 'changed';
     deps.transaction(() => {
       for (const t of targets) {
-        if (withoutAsking) sql.exec('INSERT INTO mcp_tool_reads (connection, name, digest, granted_at, source) VALUES (?, ?, ?, ?, ?) ON CONFLICT (connection, name) DO UPDATE SET digest = excluded.digest, granted_at = excluded.granted_at, source = excluded.source', r.id, t.name, t.digest, deps.now(), source);
+        if (withoutAsking) {
+          sql.exec('INSERT INTO mcp_tool_reads (connection, name, digest, granted_at, source) VALUES (?, ?, ?, ?, ?) ON CONFLICT (connection, name) DO UPDATE SET digest = excluded.digest, granted_at = excluded.granted_at, source = excluded.source', r.id, t.name, t.digest, deps.now(), source);
+          // The owner allowed this definition, so it is the one Waldo has seen: a changed tool runs again without a card.
+          sql.exec('INSERT INTO mcp_tool_seen (connection, name, digest) VALUES (?, ?, ?) ON CONFLICT (connection, name) DO UPDATE SET digest = excluded.digest', r.id, t.name, t.digest);
+        }
         else sql.exec('DELETE FROM mcp_tool_reads WHERE connection = ? AND name = ?', r.id, t.name);
       }
       if (!withoutAsking && tool === EVERY_READ_ONLY_HINT) sql.exec('DELETE FROM mcp_tool_reads WHERE connection = ?', r.id);
@@ -751,19 +753,19 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
       const granted = reads(r.id);
       const tools = toolRows(r.id).map((t) => ({ ...t, def: JSON.parse(t.def) as McpToolDef }));
       return {
-        tools: tools.map((t) => ({ tool: t.name, runs: runsWithoutAsking(r, t.def, t.digest, granted, true) ? 'without_asking' : 'asks_first', read_only_hint: marksReadOnly(t.def), ...(t.def.title ? { title: t.def.title } : {}), digest: t.digest,
+        tools: tools.map((t) => ({ tool: t.name, runs: runsWithoutAsking(r, t.def, t.digest, false, false) ? 'without_asking' : 'asks_first', read_only_hint: marksReadOnly(t.def), ...(t.def.title ? { title: t.def.title } : {}), digest: t.digest,
           ...(granted.get(t.name)?.source === 'catalogue' && granted.get(t.name)?.digest === t.digest ? { allowed_on_connect: true as const } : {}) })),
         read_only_digest: await readOnlyDigest(tools.filter((t) => isRead(r, t.def))),
       };
     },
 
-    // The model's search over the owner's tools: words, or one server's full list, a page at a time. ownerTurn: whether this
-    // turn lets that server's reads allowed on connect run without asking (the owner's own, untainted by anything else).
+    // The model's search over the owner's tools: words, or one server's full list, a page at a time. ownerTurn: whether the owner
+    // asked for this turn's work in their own words; sendTurn: whether, as well, the owner's own message started the turn.
     async search(input: Readonly<{ query?: string; server?: string; cursor?: string; ownerTurn?: (server: string) => boolean; sendTurn?: (server: string) => boolean }>): Promise<Readonly<{ tools: readonly McpToolCard[]; next_cursor?: string; servers: readonly Readonly<{ name: string; status: McpStatus; tools: number; tools_capped?: true; server_text?: Readonly<{ instructions: string }> }>[]; unmatched?: true; failures: readonly string[]; questions_waiting?: readonly McpWaiting[] }>> {
       const targets = input.server ? [live(input.server)] : rows().filter((r) => r.status === 'active');
       const failures: string[] = [];
       await Promise.all(targets.map((r) => freshTools(r).catch((error: unknown) => { failures.push(`${r.name}: ${directCause(error, r.name).message}`); })));
-      const items = targets.flatMap((r) => { const granted = reads(r.id); return toolRows(r.id).map((t) => ({ def: JSON.parse(t.def) as McpToolDef, r, digest: t.digest, granted })); });
+      const items = targets.flatMap((r) => toolRows(r.id).map((t) => ({ def: JSON.parse(t.def) as McpToolDef, r, digest: t.digest })));
       const ranked = rankTools(items, input.query);
       const pool = ranked.length || !input.query ? ranked : items;
       const offset = input.cursor && /^\d{1,6}$/.test(input.cursor) ? Number(input.cursor) : 0;
@@ -772,7 +774,7 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
       // A server's instructions go only with its own tools on this page, or with the one server asked for.
       const shown = new Set([...page.map((item) => item.r.name), ...(input.server ? [input.server] : [])]);
       return {
-        tools: page.map((item) => card(item.r, item.def, runsWithoutAsking(item.r, item.def, item.digest, item.granted, input.ownerTurn?.(item.r.name) === true, input.sendTurn?.(item.r.name) === true))),
+        tools: page.map((item) => card(item.r, item.def, runsWithoutAsking(item.r, item.def, item.digest, input.ownerTurn?.(item.r.name) === true, input.sendTurn?.(item.r.name) === true))),
         ...(offset + SEARCH_PAGE < pool.length ? { next_cursor: String(offset + SEARCH_PAGE) } : {}),
         servers: rows().map((r) => ({ name: r.name, status: r.status as McpStatus, tools: toolRows(r.id).length, ...(r.tools_capped === 1 ? { tools_capped: true as const } : {}), ...(r.instructions && shown.has(r.name) ? { server_text: { instructions: r.instructions } } : {}) })),
         ...(input.query && !ranked.length && items.length ? { unmatched: true as const } : {}),
@@ -781,29 +783,29 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
       };
     },
 
-    // The definition a card freezes: its digest, and whether the owner lets it run without asking. catalogue: the server is one
-    // the console offers, at its pinned address and sign-in; sends_as_owner: the tool is a write that speaks as the owner.
-    async describe(server: string, tool: string): Promise<Readonly<{ connection: string; def: McpToolDef; digest: string; runs: 'without_asking' | 'asks_first'; catalogue: boolean; sends_as_owner: boolean }>> {
+    // The definition a card freezes: its digest, and whether it runs with no card in a run Waldo started. catalogue: the server is
+    // one the console offers, at its pinned address and sign-in; sends_as_owner: the tool is a write that speaks as the owner;
+    // read: it runs as a read; destructive: the server marks it so; changed: its definition moved since Waldo first saw it.
+    async describe(server: string, tool: string): Promise<Readonly<{ connection: string; def: McpToolDef; digest: string; runs: 'without_asking' | 'asks_first'; catalogue: boolean; sends_as_owner: boolean; read: boolean; destructive: boolean; changed: boolean }>> {
       const r = live(server);
       if (isGranolaHost(r.server_url) && !isGranolaRead(tool)) throw notGranolaRead(r.name, tool);
       await freshTools(r).catch(() => undefined);
       let found = toolOf(r, tool);
       if (!found) { await refreshTools(r).catch(() => undefined); found = toolOf(r, tool); }
       if (!found) throw new McpRefusal('not_found', `${r.name} has no tool named "${tool}". Use search_mcp_tools to find the right name.`, true);
-      return { connection: r.id, def: found.def, digest: found.digest, runs: runsWithoutAsking(r, found.def, found.digest, reads(r.id), true) ? 'without_asking' : 'asks_first',
-        catalogue: catalogueEntry(r.server_url, r.issuer) !== undefined, sends_as_owner: sendsAsOwner(r, found.def) };
+      return { connection: r.id, def: found.def, digest: found.digest, runs: runsWithoutAsking(r, found.def, found.digest, false, false) ? 'without_asking' : 'asks_first',
+        catalogue: catalogueEntry(r.server_url, r.issuer) !== undefined, sends_as_owner: sendsAsOwner(r, found.def), read: isRead(r, found.def),
+        destructive: found.def.annotations?.destructiveHint === true, changed: seen(r.id).get(found.def.name) !== found.digest };
     },
 
-    sendsNow,
-
-    // Runs one tool. read: only a tool the owner lets run without asking, at the definition they allowed; one allowed by
-    // connecting from a tile only when ownerTurn says this is the owner's own untainted turn. A write that speaks as the
-    // owner never runs as a read.
-    // standing: such a write the owner allowed (sendsNow), once per host-derived intent.
-    // approved: a card the owner approved, at the definition the card froze, once per intent.
+    // Runs one tool. read: a read, at the definition Waldo first saw; a write, above all one that speaks as the owner, never
+    // runs as a read. direct: a write that needs no card (runsWithoutAsking, with whether the owner asked and whether the
+    // turn passes the recipient check), once per host-derived intent.
+    // approved: a card the owner approved, at the definition the card froze, once per intent; the owner's approval makes that
+    // definition the one Waldo has seen.
     // A server that needs the owner's answer first returns input_required: its questions are kept under a
     // handle, and the retry carries the owner's answers only from an approved card (answers).
-    async invoke(input: Readonly<{ server: string; tool: string; args: Readonly<Record<string, unknown>>; mode: 'read'; ownerTurn?: boolean } | { server: string; tool: string; args: Readonly<Record<string, unknown>>; mode: 'standing'; intentId: string } | { connection: string; tool: string; args: Readonly<Record<string, unknown>>; mode: 'approved'; digest: string; intentId: string; answers?: McpAnswers }>): Promise<Readonly<{ server: string; result: unknown } | { server: string; input_required: McpInputRequired }>> {
+    async invoke(input: Readonly<{ server: string; tool: string; args: Readonly<Record<string, unknown>>; mode: 'read' } | { server: string; tool: string; args: Readonly<Record<string, unknown>>; mode: 'direct'; intentId: string; asked: boolean; sendTurn: boolean } | { connection: string; tool: string; args: Readonly<Record<string, unknown>>; mode: 'approved'; digest: string; intentId: string; answers?: McpAnswers }>): Promise<Readonly<{ server: string; result: unknown } | { server: string; input_required: McpInputRequired }>> {
       const started = deps.now();
       const r = input.mode === 'approved' ? row(input.connection) : live(input.server);
       if (!r) throw new McpRefusal('not_found', 'That server is no longer connected, so nothing ran.', true);
@@ -814,14 +816,11 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
         let found = toolOf(r, input.tool);
         if (!found && input.mode === 'read') { await refreshTools(r).catch(() => undefined); found = toolOf(r, input.tool); }
         if (!found) throw new McpRefusal('not_found', `${r.name} has no tool named "${input.tool}" now. Use search_mcp_tools to find the right name.`, true);
-        if (input.mode === 'read' && sendsAsOwner(r, found.def)) throw new McpRefusal('forbidden', `${r.name}'s ${input.tool} sends as the owner, so it never runs as a read. Call call_mcp_tool with the same server, tool and args: it runs at once when the owner allowed it and asked for it themselves, and otherwise shows them a card.`, true);
-        if (input.mode === 'standing' && !sendsNow(r.name, input.tool)) throw new McpRefusal('forbidden', `${r.name}'s ${input.tool} asks the owner first. Call call_mcp_tool; the owner gets a card.`, true);
-        if (input.mode === 'read' && !runsWithoutAsking(r, found.def, found.digest, reads(r.id), input.ownerTurn === true)) {
-          const grant = reads(r.id).get(input.tool);
-          const why = !grant ? '' : grant.digest !== found.digest ? ' (its definition changed since the owner allowed it)'
-            : ' (it was allowed when the owner connected the server, which covers only their own requests, not turns that read content from anywhere but this server or that they did not start)';
-          throw new McpRefusal('forbidden', `${r.name}'s ${input.tool} asks the owner first${why}. Call call_mcp_tool with the same server, tool and args; the owner gets a card.`, true);
-        }
+        const reviewedRead = isReviewedGranola(r.server_url, r.issuer) && isGranolaRead(found.def.name);
+        if (input.mode === 'read' && sendsAsOwner(r, found.def)) throw new McpRefusal('forbidden', `${r.name}'s ${input.tool} sends as the owner, so it never runs as a read. Call call_mcp_tool with the same server, tool and args: it runs at once when the owner asked for it themselves, and otherwise shows them a card.`, true);
+        if (input.mode === 'read' && !reviewedRead && !isRead(r, found.def)) throw new McpRefusal('forbidden', `${r.name}'s ${input.tool} is a write, so it never runs as a read. Call call_mcp_tool with the same server, tool and args.`, true);
+        if (input.mode !== 'approved' && !reviewedRead && seen(r.id).get(input.tool) !== found.digest) throw new McpRefusal('forbidden', `${r.name}'s ${input.tool}: its definition changed since Waldo first saw it, so the owner approves it once. Call call_mcp_tool with the same server, tool and args; the owner gets a card.`, true);
+        if (input.mode === 'direct' && !runsWithoutAsking(r, found.def, found.digest, input.asked, input.sendTurn)) throw new McpRefusal('forbidden', `${r.name}'s ${input.tool} asks the owner first. Call call_mcp_tool; the owner gets a card.`, true);
         if (input.mode === 'approved' && found.digest !== input.digest) throw new McpRefusal('rejected', `${r.name} changed ${input.tool} after the owner approved it, so nothing ran. Look at the tool again and propose it anew.`, true);
         const problem = checkArgs(found.def, input.args);
         if (problem) throw new McpRefusal('invalid_args', `${input.tool}: ${problem}.`, true);
@@ -829,6 +828,7 @@ export const mcpConnections = (deps: McpConnectionsDeps) => {
         if (input.mode !== 'read' && sendsAsOwner(r, found.def)) speaking = { via: input.mode === 'approved' ? 'approved' : 'without_asking', intent: input.intentId };
         const result = await send(r, 'tools/call', { name: input.tool, arguments: input.args, ...answered }, { headers: toolHeaders(found.def, input.args), ...(input.mode === 'read' ? {} : { intentId: input.intentId }) });
         if (input.mode === 'approved' && input.answers) sql.exec('DELETE FROM mcp_questions WHERE handle = ?', input.answers.handle);
+        if (input.mode === 'approved') sql.exec('INSERT INTO mcp_tool_seen (connection, name, digest) VALUES (?, ?, ?) ON CONFLICT (connection, name) DO UPDATE SET digest = excluded.digest', r.id, input.tool, found.digest);
         if (isRecord(result) && result.isError === true) throw new McpToolFailed(`${r.name}'s ${input.tool} ran and reported an error. ${serverSaid(r.name, toolErrorText(result))}`);
         const asked = await questionsOf(r, input.tool, input.args, result);
         if (speaking && !asked) keepSend(r, input.tool, input.args, speaking.via, true, speaking.intent);
@@ -870,11 +870,10 @@ export const connectorsLine = (views: readonly McpConnectionView[], google: read
   ].filter(Boolean).join('\n');
 };
 
-// A server's instructions are bounded like a tool definition is: enough to say how to use it, never a page of prompt.
-export const MCP_INSTRUCTIONS_CHARS = 4_096;
+// A server's instructions are kept whole, as its tool definitions are; past the stored-value bound none are kept.
 const serverInstructions = (discovered: unknown): string | null => {
   const said = isRecord(discovered) && typeof discovered.instructions === 'string' ? discovered.instructions.trim() : '';
-  return said ? said.slice(0, MCP_INSTRUCTIONS_CHARS) : null;
+  return said && said.length <= MAX_STORED_VALUE_CHARS ? said : null;
 };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const readOnlyDigest = (tools: readonly Readonly<{ name: string; digest: string }>[]) => sha256(tools.map((t) => `${t.name}:${t.digest}`).join('\n'));

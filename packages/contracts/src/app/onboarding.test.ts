@@ -9,7 +9,7 @@ import {
   APP_ONBOARDING_SETUP_ANSWERS_REVISION_V1, APP_ONBOARDING_SETUP_TRAINING_REVISION_V1, APP_ONBOARDING_SETUP_GOAL_REVISION_V1, APP_SETUP_TRAINING_SPOTS_V1,
   appOnboardingSummaryV1Schema, appOnboardingSummaryRequestV1Schema, appOnboardingSummaryResultV1Schema, appOnboardingQuestionActionV1Schema, appOnboardingQuestionResultV1Schema,
   appOnboardingFollowUpsV1Schema, appOnboardingWayOutRequestV1Schema, appOnboardingWayOutResultV1Schema,
-  appOnboardingMemoryFileRequestV1Schema, appOnboardingMemoryFileResultV1Schema, APP_ONBOARDING_MEMORY_FILES_REVISION_V1, appOnboardingMemorySourceV1Schema, appOnboardingUploadIdV1Schema,
+  appOnboardingMemoryFileRequestV1Schema, appOnboardingMemoryFileResultV1Schema, APP_ONBOARDING_MEMORY_FILES_REVISION_V1, APP_MEMORY_IMPORT_PATH_V1, APP_MEMORY_IMPORT_REVISION_V1, APP_MEMORY_IMPORT_TEXT_MAX_V1, appMemoryImportRequestV1Schema, appMemoryImportResultV1Schema, appMemoryImportStatusV1Schema, appOnboardingMemorySourceV1Schema, appOnboardingUploadIdV1Schema,
   APP_ONBOARDING_SUMMARY_MAX_CHARS_V1, APP_ONBOARDING_QUESTIONS_MAX_V1, APP_ONBOARDING_QUESTION_MAX_CHARS_V1, APP_ONBOARDING_QUESTION_ANSWER_MAX_CHARS_V1, APP_SETUP_ANSWERS_MAX_REQUEST_BYTES_V1, APP_ONBOARDING_CONSENT_VERSION_REVISION_V1, appConsentListAtRevision,
 } from './onboarding';
 import { appChatUploadIdV1Schema, appJsonWireBytes } from './core';
@@ -531,5 +531,16 @@ describe('onboarding follow-ups, revision 6', () => {
     expect(appOnboardingMemorySourceV1Schema.options).toEqual(importSourceSchema.options);
     for (const id of [upload, 'up_short', 'up_' + 'A'.repeat(23)]) expect(appOnboardingUploadIdV1Schema.safeParse(id).success).toBe(appChatUploadIdV1Schema.safeParse(id).success);
     expect(appOnboardingRoutesV1.find(route => route.path === '/app/v1/onboarding/memory-files')).toMatchObject({ method: 'POST', idempotency_field: 'request_id' });
+  });
+  it('memory pasted in place is its text with where it came from; the answer says received, with the id of the kept copy', () => {
+    accepted(appMemoryImportRequestV1Schema, [{ request_id: 'paste-0001', text: '## About me\nI run a studio in Pune.' }, { request_id: 'paste-0001', source: 'chatgpt', text: 'x'.repeat(200_000) }]);
+    rejected(appMemoryImportRequestV1Schema, [{ request_id: 'paste-0001', text: '   ' }, { request_id: 'paste-0001', source: 'copilot', text: 'notes' },
+      { request_id: 'paste-0001', text: 'x'.repeat(APP_MEMORY_IMPORT_TEXT_MAX_V1 + 1) }, { request_id: 'short', text: 'notes' }, { request_id: 'paste-0001', upload_id: 'up_' + 'A'.repeat(22), text: 'notes' }]);
+    accepted(appMemoryImportResultV1Schema, [{ request_id: 'paste-0001', status: 'received', import_id: 'f-1:1', replayed: false }]);
+    rejected(appMemoryImportResultV1Schema, [{ request_id: 'paste-0001', status: 'imported', import_id: 'f-1:1', replayed: false }, { request_id: 'paste-0001', status: 'received', replayed: false }]);
+    accepted(appMemoryImportStatusV1Schema, [{ version: 1, available: true }]);
+    rejected(appMemoryImportStatusV1Schema, [{ version: 2, available: true }, { available: true }]);
+    expect(APP_MEMORY_IMPORT_REVISION_V1).toBe(8);
+    expect(appOnboardingRoutesV1.filter(route => route.path === APP_MEMORY_IMPORT_PATH_V1).map(route => route.method)).toEqual(['GET', 'POST']);
   });
 });

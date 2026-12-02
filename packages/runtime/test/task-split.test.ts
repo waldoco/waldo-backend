@@ -116,7 +116,7 @@ describe('a tainted owner turn starting background work', () => {
     const refused = await directStart(book, 'reader');
     expect(refused).toMatchObject({ ok: false, error_code: 'taint_needs_approval' });
     expect(JSON.stringify(refused)).toContain(JSON.stringify(TAINT_COMBINED_TASK_CAUSE).slice(1, -1));
-    expect(TAINT_COMBINED_TASK_CAUSE).toMatch(/^This task would read the owner's mail and the web together, after reading outside content/);
+    expect(TAINT_COMBINED_TASK_CAUSE).toMatch(/^This task would read the owner's mail and the web together, in a run that flagged a message as suspicious/);
     expect(book.open().filter((row) => row.kind === 'task')).toHaveLength(0);
   }));
 

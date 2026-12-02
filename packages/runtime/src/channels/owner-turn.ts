@@ -1290,9 +1290,10 @@ export const createOwnerResponder = (
       markFollowsReads = sourceTaint === 'as_read';
       backgroundOwnerModel = ownerModel === true || ownerModel === 'plans' || (ownerModel === 'decides' && strongRoles);
       planningRun = ownerModel === 'plans';
-      // Cards read in seconds, so a job's prompt gets half the provider budget; the guard keeps the opening and closing and cuts the data between.
+      // Cards read in seconds, so a job's prompt gets half the provider budget; past it, the opening and closing are shown and
+      // the data between is paged from the run's store with read_tool_output.
       const messageChars = deriveContextBudgetChars(auxiliaryModel, SANITISE_DESTINATION_POLICIES.internal_context.max_chars);
-      const said = fitPromptToBudget(jobText, Math.floor(messageChars / 2));
+      const said = fitPromptToBudget(jobText, Math.floor(messageChars / 2), offloadStore);
       backgroundCurrent = current; backgroundScope = runScope;
       transientDecision = decision !== undefined;
       try {

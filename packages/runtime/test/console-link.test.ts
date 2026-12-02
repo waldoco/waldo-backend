@@ -55,10 +55,12 @@ describe('send_console_link handler: the deterministic owner-typed gate', () => 
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('never mints in a turn that carries outside content: a reply to someone else, or something read this turn', async () => {
+  it('mints for the owner\'s own request after the turn read outside content, and never in a run that flagged a message as suspicious', async () => {
     const send = vi.fn(async () => sent());
-    expect(await consoleLinkHandler(send).handle({}, ownerTurn({ toolArgSourceTaint: 'external' }))).toEqual({ ok: true, data: { sent: false, reason: 'outside_content' }, source_taint: null });
-    expect(send).not.toHaveBeenCalled();
+    expect(await consoleLinkHandler(send).handle({}, ownerTurn({ toolArgSourceTaint: 'external' }))).toEqual({ ok: true, data: { sent: true, surface: 'telegram' }, source_taint: null });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await consoleLinkHandler(send).handle({}, ownerTurn({ toolArgSourceTaint: 'external', flaggedMalicious: () => true }))).toEqual({ ok: true, data: { sent: false, reason: 'outside_content' }, source_taint: null });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('turns a failed send into a typed reason and never throws its text to the turn', async () => {

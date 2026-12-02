@@ -1,5 +1,5 @@
 import { clientMetadataDocument, MCP_CALLBACK_PATH } from '../connectors/mcp-oauth';
-import { MCP_CATALOGUE } from '../connectors/mcp-catalogue';
+import { MCP_CATALOGUE, MCP_RUNS_CONSENT, tileConsent } from '../connectors/mcp-catalogue';
 import { MCP_ATTEMPT_TTL_MS, MCP_FINISH_PATH, readMcpState, type ConnectOutcome } from '../connectors/mcp-connections';
 import { checkBrowser, releaseBrowser, startRedirect } from '../connectors/oauth-browser-binding';
 import { oauthStateSecret, type OAuthStateEnv } from '../connectors/oauth-state-secret';
@@ -14,7 +14,7 @@ export const handleMcpClientMetadata = (request: Request): Response => Response.
 });
 
 const COPY: Record<ConnectOutcome['kind'], Readonly<{ status: number; title: string; body: string }>> = {
-  linked: { status: 200, title: 'Server connected', body: 'Waldo can now see this server\'s tools. Each one asks you first until you choose otherwise in Connections. You can close this tab.' },
+  linked: { status: 200, title: 'Server connected', body: `Waldo can now use this server. Waldo reads it ${MCP_RUNS_CONSENT} You can close this tab.` },
   denied: { status: 400, title: 'Server was not connected', body: 'Access was not granted. Connect it again from Connections whenever you want.' },
   expired: { status: 410, title: 'This link has expired', body: 'Connect links last 15 minutes. Start again from Connections.' },
   invalid: { status: 400, title: 'This link is not valid', body: 'It may have been used already or copied incompletely. Start again from Connections.' },
@@ -26,7 +26,7 @@ const GRANOLA_LINKED = { status: 200, title: 'Granola connected', body: 'Waldo c
 // An official server's page, worded from the catalogue entry the owner object names, never from text the outcome carries.
 const officialLinked = (id: string | undefined) => {
   const entry = MCP_CATALOGUE.find((candidate) => candidate.id === id);
-  return entry && { status: 200, title: `${entry.label} connected`, body: `Waldo can now use ${entry.label}. Tools ${entry.label} labels read-only run without asking when you ask Waldo yourself; everything else asks you first. You can change either in Connections. You can close this tab.` };
+  return entry && { status: 200, title: `${entry.label} connected`, body: [`Waldo can now use ${entry.label}.`, tileConsent(entry), 'You can close this tab.'].filter(Boolean).join(' ') };
 };
 
 const UNBOUND = { status: 403, title: 'Start the connection again', body: 'This sign-in came back to a different browser from the one that started it, or it took too long, so nothing was connected. Connect the server again from Connections in this browser.' };

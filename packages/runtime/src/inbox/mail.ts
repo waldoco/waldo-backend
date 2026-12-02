@@ -11,7 +11,7 @@ export const mailFactInput = (account: string, item: MailFactItem, traceId?: str
   ...(traceId ? { trace_id: traceId } : {}),
   body: {
     kind: 'mail', account: account.toLowerCase(), message_id: item.id, thread_id: item.thread_id || item.id, history_id: /^\d{1,30}$/.test(item.history_id) ? item.history_id : '0',
-    from: item.from.slice(0, 320), subject: item.subject.slice(0, 998), labels: item.labels.slice(0, 64).map(label => label.slice(0, 128)), first_lines: item.snippet.slice(0, 500),
+    from: item.from.slice(0, 320), subject: item.subject.slice(0, 998), labels: item.labels.slice(0, 64).map(label => label.slice(0, 128)), first_lines: item.snippet,
   },
 });
 

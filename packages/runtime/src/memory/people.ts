@@ -1,4 +1,4 @@
-import { PERSON_ADDRESSES_MAX, type PersonLink, type PersonRing, type PersonWrite } from '@waldo/contracts';
+import { type PersonLink, type PersonRing, type PersonWrite } from '@waldo/contracts';
 import { carriesTopic, forgettableTopic } from './forget-guard';
 import type { Claim } from './claims';
 
@@ -51,14 +51,14 @@ export const peopleTables = (sql: Sql) => {
     // Refs that name no person in this owner's memory. Checked before the claim is written, so a bad ref writes nothing.
     unknownRefs: (links: readonly PersonLink[]): number[] => links.flatMap(link => link.ref !== undefined && person(link.ref) === undefined ? [link.ref] : []),
     // Links a written claim to its people, creating each new one. What the model sets about a person (ring) never overrides what
-    // the owner set; addresses are merged, at most PERSON_ADDRESSES_MAX. Returns the people linked, in order.
+    // the owner set; addresses are merged, every one kept. Returns the people linked, in order.
     link(claimId: number, links: readonly PersonWrite[], at: string): number[] {
       return links.map(link => {
         const id = link.ref ?? sql.exec<{ id: number }>("INSERT INTO entities (kind, name, created_at, last_seen_at) VALUES ('person', ?, ?, ?) RETURNING id", link.name!, at, at).one().id;
         // A new person has no claim yet; a ref must still be a living person when the write commits.
         const row = link.ref === undefined ? sql.exec<Person>('SELECT * FROM entities WHERE id = ?', id).one() : person(id);
         if (!row) throw new StalePersonRef(id);
-        const addresses = [...new Set([...listOf(row.addresses), ...(link.addresses ?? []).map(addressKey)])].slice(0, PERSON_ADDRESSES_MAX);
+        const addresses = [...new Set([...listOf(row.addresses), ...(link.addresses ?? []).map(addressKey)])];
         const ring = link.ring !== undefined && row.ring_by !== 'owner' ? link.ring : row.ring;
         sql.exec('UPDATE entities SET last_seen_at = ?, addresses = ?, ring = ?, ring_by = CASE WHEN ? THEN \'model\' ELSE ring_by END WHERE id = ?',
           at, addresses.length ? JSON.stringify(addresses) : null, ring, link.ring !== undefined && row.ring_by !== 'owner' ? 1 : 0, id);
