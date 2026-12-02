@@ -91,7 +91,7 @@ it('a forgotten topic and a forgotten finding are excluded', () => withOwner(o =
   expect(profile).not.toContain('Northwind');
 }));
 
-it('carries no health number: a stated reading stays out, a health pattern in words stays in, and the gap is said', () => withOwner(o => {
+it('carries the owner\'s health as they said it, numbers included, beside their other words', () => withOwner(o => {
   say(o.claims, 'health', 'On 22 Oct said resting HR was 52', 'tg-1');
   say(o.claims, 'health', 'Slept 5 hours last night', 'tg-2');
   say(o.claims, 'health', 'Sleeps badly before long flights', 'tg-3');
@@ -99,12 +99,8 @@ it('carries no health number: a stated reading stays out, a health pattern in wo
   // Today's renderer carries the reading on every turn.
   expect(block(turnMemoryPrompt(o.claims, 'hi'))).toContain('resting HR was 52');
   const profile = block(ownerProfilePrompt(o.claims, 'hi'));
-  expect(profile).not.toContain('52');
-  expect(profile).not.toMatch(/Slept \d/);
-  expect(profile).toContain('Sleeps badly before long flights');
-  // A number that is not a health value is the owner's words like any other.
-  expect(profile).toContain('Gym at 7 most weekdays');
-  expect(profile).toMatch(/2 health readings the owner stated are left out/);
+  for (const said of ['On 22 Oct said resting HR was 52', 'Slept 5 hours last night', 'Sleeps badly before long flights', 'Gym at 7 most weekdays']) expect(profile).toContain(said);
+  expect(profile).not.toContain('left out');
   // Recall still finds what they said.
   expect(o.claims.recall('resting HR').some(claim => claim.text.includes('52'))).toBe(true);
 }));

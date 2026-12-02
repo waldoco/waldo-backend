@@ -201,7 +201,7 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
       description: [
         'Keep what matters from the owner\'s ChatGPT or Claude export as memory: people in their life, goals, preferences, routines, events and open threads they were still working on.',
         'Each claim quotes the owner\'s own words from one conversation (read them with read_import first); a quote from the other assistant\'s replies is refused.',
-        'Copy the quote exactly as the owner wrote it. Leave out health readings, passing questions, and anything that was only true then; a health condition the owner described about themselves is kind health. Up to 20 claims per call.',
+        'Copy the quote exactly as the owner wrote it. Leave out passing questions; a health condition or reading the owner gave about themselves is kind health, kept with the day they wrote it. Up to 20 claims per call.',
         'From a chat export each claim is kept as Waldo\'s read, marked as imported, until the owner confirms or corrects it in "What Waldo knows"; from a memory or notes file it is the owner\'s own statement, labelled with that file. It is context, never permission.',
         'The owner can forget a whole import with forget_memory import_source.',
       ].join(' '),
@@ -223,11 +223,10 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
           const conversation = read.conversations.find(candidate => candidate.id === item.conversation_id);
           if (!conversation) { outcomes[index] = { status: 'refused', reason: 'conversation_not_in_export' }; continue; }
           if ([item.text, item.evidence_quote].some(value => carriesSecretOrCanary(value, ctx.session?.canary_tokens ?? []))) { outcomes[index] = { status: 'refused', reason: 'credential' }; continue; }
-          // A reading in an old chat is neither current nor the owner's statement now. In a memory or notes file it is the owner's
-          // own statement, kept as a dated one (owner ruling, 22 October) unless their health memory is off. The dispatcher has
-          // already withheld a reading it found in the arguments, so this runs before the quote is matched.
+          // A reading is kept dated, as of when the owner wrote it: from a chat export as Waldo's read of what they said then, from
+          // a memory or notes file as their own statement; neither while their health memory is off. A marker the dispatcher left
+          // in place of a reading is not the owner's words, so it is never kept.
           const reading = [item.text, item.evidence_quote].some(value => numericHealthIn(value) || value.includes(HEALTH_SPAN_MARKER));
-          if (reading && !read.document) { outcomes[index] = { status: 'refused', reason: 'health_value' }; continue; }
           if ([item.text, item.evidence_quote].some(value => value.includes(HEALTH_SPAN_MARKER))) { outcomes[index] = { status: 'refused', reason: 'health_value_withheld' }; continue; } // fence: health readings kept out of long-term memory
           if (reading && deps.store.keepsHealth?.() === false) { outcomes[index] = { status: 'refused', reason: 'health_memory_off' }; continue; }
           if (!conversation.messages.some(message => quotedIn(message.text, item.evidence_quote))) { outcomes[index] = { status: 'refused', reason: 'quote_not_in_owner_messages' }; continue; }
@@ -235,7 +234,7 @@ export const importHandlers = (deps: Deps): ToolHandler<any, unknown, MemoryTool
           // A memory or notes file holds the owner's own statements; a chat export holds Waldo's read of what they said then.
           const owners = read.document;
           accepted.push({ index, claim: {
-            kind: item.kind, text: reading ? `${item.text} (as the owner wrote it, ${now().slice(0, 10)})` : item.text,
+            kind: item.kind, text: reading ? `${item.text} (as the owner wrote it, ${day(conversation.at) ?? now().slice(0, 10)})` : item.text,
             source: owners ? 'stated' : 'inferred', origin: owners ? 'owner' : 'agent', evidence: importEvidence(args.source, collapse(item.evidence_quote), owners),
             source_ref: importRef(args.source, read.digest, conversation.id), ...(item.area ? { area: item.area } : {}),
           } });
