@@ -11,7 +11,8 @@ export type RunSource = Readonly<{ what: string; tools: readonly string[]; shows
 // and screen time are consented on the health plane, which the tool asks on every call, so those lines show while the tool
 // is offered and the tool answers whether they are shared.
 // sleepPlans: the phones' kept sleep plans (DEVICE_SIGNALS), counting none while the owner does not share health; absent while off.
-export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () => number; google: () => Promise<boolean>; sleepPlans?: () => number }>): readonly RunSource[] => [
+// health: whether the owner lets Waldo use their health (the consent ledger's health row); absent, no health line shows.
+export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () => number; google: () => Promise<boolean>; sleepPlans?: () => number; health?: () => boolean }>): readonly RunSource[] => [
   { what: 'Drive and Docs', tools: ['read_drive', 'read_document'] },
   { what: 'look-up findings about the owner from the web (outside content)', tools: ['list_owner_findings'], shows: deps.lookup, count: deps.findings },
   { what: 'memory the owner imported from another assistant', tools: ['read_import'] },
@@ -20,6 +21,20 @@ export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () 
   { what: 'screen time, where the owner shares it', tools: ['get_screen_time'] },
   { what: 'contacts and the people the owner has emailed', tools: ['search_contacts'], shows: deps.google },
   ...(deps.sleepPlans ? [{ what: "the phone's next alarm and bedtime, while the owner shares health", tools: ['get_device_context'], count: deps.sleepPlans }] : []),
+  { what: 'mail attachments', tools: ['read_mail_attachment'] },
+  { what: 'past conversations with the owner on every surface', tools: ['search_history', 'search_episodes'] },
+  { what: 'every fact Waldo was told, back to the first, by cursor', tools: ['whats_new_since'] },
+  { what: 'one person across contacts, mail and calendar', tools: ['person_view'] },
+  { what: "one day of the owner's phone: places, weather, device events and app opens", tools: ['device_day'] },
+  { what: 'files the owner shared and artifacts Waldo made', tools: ['workspace_list', 'list_artifacts'] },
+  { what: "the owner's standing orders", tools: ['list_standing_orders'] },
+  { what: 'background tasks Waldo started and their results', tools: ['check_task'] },
+  { what: 'memory topic files on people, projects and health threads', tools: ['memory_files'] },
+  { what: 'skills Waldo can load', tools: ['skills_list'] },
+  { what: "the owner's Google Tasks", tools: ['get_tasks'] },
+  { what: 'health history back as far as it exists, and the owner\'s usual ranges', tools: ['query_health', 'get_health_baselines'], shows: () => deps.health?.() === true },
+  { what: 'meals and workouts the owner logged', tools: ['list_health_logs'], shows: () => deps.health?.() === true },
+  { what: 'medicines the owner tracks', tools: ['list_medications'], shows: () => deps.health?.() === true },
 ];
 
 // A check that throws keeps its tool, as the turn's own eligibility pass does: the call itself is still gated. A source
