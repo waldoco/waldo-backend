@@ -132,7 +132,7 @@ describe('sanitise destination structural policy', () => {
       },
       draft_email: {
         payload_kind: 'text_or_structured',
-        max_chars: 10_240,
+        max_chars: 51_200,
         max_depth: 4,
         max_object_fields: 12,
         max_array_items: 50,
@@ -164,7 +164,7 @@ describe('sanitise destination structural policy', () => {
       },
       skill_body: {
         payload_kind: 'text_or_structured',
-        max_chars: 5_120,
+        max_chars: 40_000,
         max_depth: 8,
         max_object_fields: 64,
         max_array_items: 128,
@@ -554,8 +554,8 @@ describe('check 5 — size caps', () => {
       memory_block: 2_048,
       sandbox_stdout: 10_240,
       draft_document: 51_200,
-      draft_email: 10_240,
-      skill_body: 5_120,
+      draft_email: 51_200,
+      skill_body: 40_000,
     });
   });
 
