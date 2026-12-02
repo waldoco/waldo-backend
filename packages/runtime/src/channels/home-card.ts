@@ -38,7 +38,8 @@ export const homeCardAnswer = (card: HomeCard | null, today: string): AppHomeCar
   appHomeCardV1Schema.parse(card && card.day === today ? { state: 'written', card_id: card.card_id, text: card.text, written_at: card.written_at, day: card.day, from_outside: card.outside } : { state: 'none' });
 
 const allowlist = triggerTypeSchema.options.filter(trigger => (TOOL_PERMISSIONS[trigger] as readonly string[]).includes('write_home_card'));
-export const homeCardHandler = (book: ReturnType<typeof homeCardBook>, clock: Readonly<{ now(): number; today(): string; newId?(): string }>) => ({
+// `written` tells the open app the card changed (owner output asks it to re-read Home).
+export const homeCardHandler = (book: ReturnType<typeof homeCardBook>, clock: Readonly<{ now(): number; today(): string; newId?(): string }>, written?: () => void) => ({
   name: 'write_home_card',
   description: 'Write the one card the owner sees first on Home: what matters now, in a few plain lines, replacing the card before. Write it when what matters has changed.',
   schema: writeHomeCardArgsSchema,
@@ -54,6 +55,7 @@ export const homeCardHandler = (book: ReturnType<typeof homeCardBook>, clock: Re
     const now = clock.now();
     const card: HomeCard = { card_id: `home:${clock.newId?.() ?? crypto.randomUUID()}`, text, written_at: now, day: clock.today(), outside: ctx?.toolArgSourceTaint === 'external' || ctx?.carriedOutside === true };
     book.write(card);
+    written?.();
     return { ok: true, data: { card_id: card.card_id, written: true }, source_taint: null };
   },
 } satisfies ToolHandler<WriteHomeCardArgs, { card_id: string; written: true }, ToolDispatcherContext>);
