@@ -14,13 +14,13 @@ export { holdsPrivateAndEgress, MACHINE_READER, TASK_PROFILE_SPECS, type Profile
 export const LOOKUP_READER: readonly ToolName[] = ['list_owner_findings', 'web_search', 'browse_page', 'record_owner_finding', 'read_tool_output'];
 export const LOOKUP_ORIGIN = `${MACHINE_ORIGIN}owner_lookup`;
 // The health intake's worker (onboarding/health-intake.ts): the turn-only health reads and nothing else, so it holds no way
-// out and no other private read. Their outputs are never kept in its checkpoint (brain.ts keptTurn).
+// out and no other private read.
 export const HEALTH_INTAKE_READER: readonly ToolName[] = ['query_health', 'get_health_baselines'];
 export const HEALTH_INTAKE_ORIGIN = `${MACHINE_ORIGIN}health_intake`;
 // The memory workers' reader (owner ruling, 30 November 2026): the weekly review, the nightly passes and the constellation
 // join read what Waldo knows and check it against the sources (mail with its files, both calendars, health under the owner's
 // consent) before they strengthen or retire a claim. No write, send, approve or way out: what they learn comes back as a
-// proposal the brain applies. Health outputs are never kept in a checkpoint (brain.ts keptTurn).
+// proposal the brain applies.
 export const MEMORY_READER: readonly ToolName[] = [
   'read_memory', 'read_tool_output', 'get_communication', 'search_communication', 'read_thread', 'read_mail_attachment',
   'query_calendar', 'query_phone_calendar', 'query_health', 'get_health_baselines',
