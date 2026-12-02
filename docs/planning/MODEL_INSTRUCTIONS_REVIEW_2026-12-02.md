@@ -89,6 +89,26 @@ The base was written for an owner turn in chat. Loop runs, which are most of wha
 | 3.7 | **Learning from reactions** (ruling 17). Only "offer to keep that as a standing preference" after a refusal (H:41). | "Every reply, reaction, ignore, edit and undo tells you something about how they want things done: keep what you learn in your memory files." | S7 |
 | 3.8 | **Memory files as the home of what Waldo knows** (30 Nov ruling 6, `MEMORY_FILES=1` in staging). Remembering (H:91–93) is written for `remember` and "the bounded owner profile". | See 4.3. | S7 |
 
+### 3a. A general map of where the person needs help (orchestrator follow-up, 2 December)
+
+The owner's rule: Waldo works out for itself where the person needs help, rather than from features added one case at a time. Checked at `a154efede`:
+- **No map, only fragments.** The base has three:
+  - the identity's "calendar, mail, people, commitments and body";
+  - "fixed, free, owed and clashing" in "Know their day";
+  - lens 1–6.
+
+  None is a question the model asks on every run, and open loops, trends and what lies behind are missing.
+- **Form and Weight are defined, but not why they matter.** H:44 defines them as words. Nothing says that the gap between readiness and demand, and how each moves across days against what's coming, is where help starts. A change in Form arrives as a fact with no reasoning attached.
+- **Nothing owns follow-through.** Nothing makes what Waldo planned or promised in one run the work of the next. The owner's complaint: a plan made in the morning that Waldo didn't follow.
+
+**Fix, in VOICE 15.** "Between their messages" becomes the one place for all three:
+- the questions every run asks: who is this person, what's coming, what's open, what did I say I'd do, what has changed in their body or their world;
+- the map;
+- commitments Waldo owns, kept as open loops that silence never closes;
+- Form against Weight at three scales, read as trends against the owner's own usual.
+
+It names no case and no trigger. The beat it mentions is S6's self-adjusting heartbeat.
+
 ## 4. Contradictions between the prompt, the tool descriptions and the rulings
 
 | # | Where | Contradiction | Fix | Owner |
