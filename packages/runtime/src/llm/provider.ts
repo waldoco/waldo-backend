@@ -1784,12 +1784,10 @@ async function sanitiseRequest(
       if (stat === null || stat.call_id === undefined || stat.call_id !== turn.call.call_id) return null;
       return stat;
     };
-    const retrievalClause = (stored: { id: string; stored_chars: number; original_chars: number; truncated: boolean } | null): string =>
+    const retrievalClause = (stored: { id: string } | null): string =>
       stored === null
         ? 'No retrievable copy exists (the output was not stored); ask to narrow the request and re-run the tool.]'
-        : stored.truncated
-          ? `A partial guarded copy is stored as ${stored.id} (first ${stored.stored_chars} of ${stored.original_chars} characters); page THAT part with read_tool_output - the tail was never stored and is NOT retrievable; re-run the tool with narrower arguments if you need it.]`
-          : `The guarded output is stored as ${stored.id}; page it with read_tool_output, or ask to narrow the request.]`;
+        : `The guarded output is stored as ${stored.id}; page it with read_tool_output, or ask to narrow the request.]`;
     // Dispatcher-derived provenance: a tool turn's taint is the stamp the dispatcher put on its result, not a blanket
     // assignment - mutation acks keep the run taint, outside text carries 'external'. An always-external tool can never
     // return a clean result, so its turn without a stamp (one recorded before turns carried it) still reads external.
@@ -1855,9 +1853,7 @@ async function sanitiseRequest(
       const receipt =
         stored === null
           ? `\n[waldo: this tool output was reduced by the scribe (${reason}); showing ${head.length} of ${turn.output.length} characters. The tool DID return data - do not report it as empty. The remainder was not stored and is NOT retrievable; ask to narrow the request and re-run the tool.]`
-          : stored.truncated
-            ? `\n[waldo: this tool output was reduced by the scribe (${reason}); showing ${head.length} of ${turn.output.length} characters. The tool DID return data - do not report it as empty. A partial guarded copy is stored as ${stored.id} (first ${stored.stored_chars} of ${stored.original_chars} characters); page THAT part with read_tool_output - the tail was never stored and is NOT retrievable.]`
-            : `\n[waldo: this tool output was reduced by the scribe (${reason}); showing ${head.length} of ${turn.output.length} characters. The tool DID return data - do not report it as empty. The guarded output is stored as ${stored.id}; page the rest with read_tool_output, or ask to narrow the request.]`;
+          : `\n[waldo: this tool output was reduced by the scribe (${reason}); showing ${head.length} of ${turn.output.length} characters. The tool DID return data - do not report it as empty. The guarded output is stored as ${stored.id}; page the rest with read_tool_output, or ask to narrow the request.]`;
       const reduced = await sanitiseValue([{ ...turn, output: `${head}${receipt}` }], 'internal_context', taintAt(index));
       if (reduced.ok && Array.isArray(reduced.payload) && reduced.payload.length === 1) {
         kept.push(reduced.payload[0] as LLMToolTurn);
@@ -1909,8 +1905,6 @@ async function sanitiseRequest(
           `${kept[pick]!.output.slice(0, COMPACT_HEAD)}\n[waldo: this tool output was reduced by the scribe to fit the request budget; showing ${COMPACT_HEAD} characters. The tool DID return data - do not report it as empty. ` +
           (compactedStore === null
             ? retrievalClause(null)
-            : compactedStore.truncated
-            ? `A partial guarded copy is stored as ${compactedStore.id} (first ${compactedStore.stored_chars} of ${compactedStore.original_chars} characters); page THAT part with read_tool_output - the tail was never stored and is NOT retrievable.]`
             : `The guarded output is stored as ${compactedStore.id}; page it with read_tool_output, or ask to narrow the request.]`),
       };
       const checkedItem = await sanitiseValue([compacted], 'internal_context', taintAt(pick));

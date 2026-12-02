@@ -5,7 +5,7 @@ import { APP_AUTONOMY_CONTRACT_REVISION } from './autonomy';
 import { APP_CARDS_CONTRACT_REVISION } from './cards';
 import { PHONE_CONTEXT_REVISION_V2 } from './contacts-location';
 import { APP_AUTH_CONTRACT_REVISION, APP_CHAT_LONG_TEXT_REVISION } from './core';
-import { HEALTH_SELF_REPORT_REVISION_V1 } from './health-ingest';
+import { HEALTH_CONTRACT_REVISION_V1 } from './health-ingest';
 import { APP_CONTROLS_CONSTELLATION_SPAN_REVISION } from './controls';
 import { APP_DEVICE_CONTRACT_REVISION } from './device-signals';
 import { APP_DEVICE_CALENDAR_CONTRACT_REVISION } from './device-context';
@@ -19,7 +19,7 @@ import { APP_SYNC_CONTRACT_REVISION } from './sync';
 // each revision added, taken from the revision notes beside each
 // constant. A revision whose note was never written is null: the handshake says the shape is unknown rather than inventing it.
 export const APP_SERVED_REVISIONS: Readonly<Record<string, number>> = {
-  health: HEALTH_SELF_REPORT_REVISION_V1, chat: APP_CHAT_LONG_TEXT_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
+  health: HEALTH_CONTRACT_REVISION_V1, chat: APP_CHAT_LONG_TEXT_REVISION, approvals: APP_APPROVALS_CONTRACT_REVISION,
   auth: APP_AUTH_CONTRACT_REVISION, autonomy: APP_AUTONOMY_CONTRACT_REVISION,
   controls: APP_CONTROLS_CONSTELLATION_SPAN_REVISION, onboarding: APP_MEMORY_IMPORT_REVISION_V1,
   activity: APP_ACTIVITY_CONTRACT_REVISION, cards: APP_CARDS_CONTRACT_REVISION, sync: APP_SYNC_CONTRACT_REVISION, screens: APP_SCREENS_CONTRACT_REVISION,
@@ -42,6 +42,10 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     14: 'The day\'s load as a score and today\'s hourly stress curve.',
     15: 'Hourly heart-rate bins split by workout cover, and a day load counting every observed minute.',
     16: 'The owner\'s own word in the app is a health source, app, with its own consent rows.',
+    17: null, 18: null,
+    19: 'The night\'s heart-rate variability from Waldo\'s own watch app, in the Health Connect batch.',
+    20: null,
+    21: 'The watch app\'s all-day heart rate, steps, blood oxygen and resting heart rate, in the same batch.',
   },
   approvals: {
     2: 'A calendar change shows its guests, place, calendar, account and time zone.',

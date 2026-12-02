@@ -1,6 +1,5 @@
 import { ownerEffectOperationRef, type OwnerEffectLedger } from '../../channels/owner-effect-ledger';
 import { taskSourceClient } from '../task-source-io';
-import { MAX_STORED_ITEM_CHARS } from '../../conversation/tool-output-store';
 import { availabilityWindows, ownerWindows } from './availability';
 import type { ProxyIntent } from '../../connectors/proxy-intent';
 import { artifactMarker, extractArtifacts, quarantineArtifacts, type ArtifactKind, type ExtractedArtifact } from '../../security/artifact-hygiene';
@@ -261,9 +260,9 @@ export type ArtifactRelay = (from: string, artifacts: readonly ExtractedArtifact
 // message is cut silently; the rest of each body is read by offset.
 const BODY_CHUNK = 12_000;
 export const READ_BODY_BUDGET = 40_000;
-// A page whose headers are long (many recipients) gets less body, so the whole result stays within what the tool-output
-// store keeps; a cut store would leave the later messages' ids out of reach. The rest of each body follows by offset.
-const READ_RESULT_MAX_CHARS = MAX_STORED_ITEM_CHARS - 8_000;
+// The size of one page of a read, headers included: a page whose headers are long (many recipients) gets less body.
+// Nothing is lost: the rest of each body follows by offset.
+const READ_RESULT_MAX_CHARS = 57_536;
 const pageBodyBudget = (messages: readonly ThreadMessage[]) => {
   const headers = JSON.stringify(messages.map(({ body: _body, artifact_scan: _scan, ...shown }) => shown)).length;
   return Math.max(0, Math.min(READ_BODY_BUDGET, READ_RESULT_MAX_CHARS - headers));

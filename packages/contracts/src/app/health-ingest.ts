@@ -759,3 +759,11 @@ export type HealthSampleV1 = z.infer<typeof healthSampleV1Schema>;
 export type HealthScoresV1 = z.infer<typeof healthScoresV1Schema>;
 export type HealthScoresResponseV1 = z.infer<typeof healthScoresResponseV1Schema>;
 export type HealthSettingsV1 = z.infer<typeof healthSettingsV1Schema>;
+
+// The health revision this backend serves and the handshake advertises: the highest of the revision constants above. A new
+// revision constant joins this list, and a test keeps the advertised number at or above every HEALTH_*_REVISION_V1 export.
+export const HEALTH_CONTRACT_REVISION_V1 = Math.max(
+  HEALTH_PROVIDER_REVISION_V1, HEALTH_SELF_REPORT_REVISION_V1, HEALTH_COACH_REVISION_V1, HEALTH_OBSERVED_PEAK_REVISION_V1, HEALTH_NUTRITION_REVISION_V1,
+  HEALTH_WEAR_SENSOR_REVISION_V1, HEALTH_WEAR_ALL_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_PER_SAMPLE_REVISION_V1, HEALTH_BASELINE_REVISION_V1,
+  HEALTH_PARTS_REVISION_V1, HEALTH_BODY_DAY_REVISION_V1,
+);
