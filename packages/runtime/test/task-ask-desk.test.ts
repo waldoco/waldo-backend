@@ -71,9 +71,7 @@ const withDesk = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
       },
     });
     const host = taskHost({
-      // Production's task context (owner-do taskContext) carries no flag yet, so a worker cannot raise one; this injects it to
-      // exercise the mid-task ask the flag leads to.
-      book, now: () => T0, handlers: () => [browseAct] as never, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['tables.example.com'], flaggedMalicious: () => flag.on }),
+      book, now: () => T0, handlers: () => [browseAct] as never, context: () => ({ authenticatedUserId: 'owner-1', sanitise, egressAllowlist: ['tables.example.com'] }),
       serialBrowser: (scope, run) => serial(async () => {
         const previous = active;
         active = scope;
@@ -94,7 +92,10 @@ const withDesk = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
     });
     const task = () => {
       const { job } = book.create({ kind: 'task', profile: 'errand', idempotencyKey: `k${n += 1}`, origin: 'app-1', surface: 'app', brief, dueAt: T0, deadlineAt: T0 + 3_600_000 });
-      return book.startAttempt(job.id)!;
+      const started = book.startAttempt(job.id)!;
+      // The job's own flag, as a worker's flag_stranger_content call raises it (tasks/brain.ts jobFlag).
+      if (flag.on) book.flag(started);
+      return started;
     };
     const pass = async () => { await runJobsLane({
       book, host, now: () => T0, timezone: 'UTC', surface: 'app', quiet: () => false, log: entry => { log.push(entry); },

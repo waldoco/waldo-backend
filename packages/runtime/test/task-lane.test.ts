@@ -552,20 +552,20 @@ describe('R-4: the retried turn', () => {
         expect(text).toMatch(/not shown here/);
         expect(text).not.toMatch(/may be in this conversation|the conversation after it/);
       }
-      expect(asked.find(text => !text.includes('<owner_message>'))).toMatch(/ask them to send it again/);
+      for (const text of asked) expect(text).toContain('<owner_message>');
     });
   });
 
-  it('a message with health values is not kept in the job; the retry says where to find it', async () => {
+  it('a message with health values is kept in the job, and the retry quotes it whole', async () => {
     await withLane(async ({ book, clock, deps }) => {
       promiseRetry(book, { traceId: 'app-8', conversationRef: 'app:owner', surface: 'app', text: 'My HRV was 38 ms today, should I train?', taint: null, receivedAt: clock.at }, 'UTC', clock.at);
       const [job] = book.open();
-      expect(job!.brief_json).not.toContain('38');
+      expect(job!.brief_json).toContain('38 ms');
       clock.at += 2 * 60_000;
       let asked = '';
       await runJobsLane(deps({ turn: async (_job, _trace, text) => { asked = text; return 'ok'; } }));
-      expect(asked).not.toContain('<owner_message>');
-      expect(asked).toContain('ask them to send it again');
+      expect(asked).toContain('<owner_message>');
+      expect(asked).toContain('My HRV was 38 ms today');
     });
   });
 

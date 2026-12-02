@@ -5,7 +5,6 @@ import { md5Hex } from '../channels/md5';
 import { ownerModels, ownerRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
 import { fenced } from '../prompt/turn-prompt';
 import { PARK_WORDS } from '../prompt/fixed-lines';
-import { numericHealthInJsonText } from '../scribe/sanitiser';
 import { deferDelay, TURN_OUTCOME } from './brain';
 import { applyInterrupted, carriesForgotten, jobResult, MACHINE_ORIGIN, taskBrief, type JobBook, type JobRow, type MachineBrief, type MachineJob, type TaskBrief } from './jobs';
 
@@ -16,10 +15,6 @@ import { applyInterrupted, carriesForgotten, jobResult, MACHINE_ORIGIN, taskBrie
 // One piece of data a job was started on: a ref the brain and the worker can both name (a loop id, a message id) and the
 // words that go with it.
 export type MachineItem = Readonly<{ ref: string; detail: string }>;
-// A brief persists with its job, and the owner's health values are never stored: an item that carries one keeps its ref,
-// so the worker can still look it up, and drops its words.
-export const HEALTH_DETAIL_DROPPED = '(detail not kept: it carries health values; read it by its ref if you need it)';
-const keptItem = (item: MachineItem): MachineItem => numericHealthInJsonText(item.detail) ? { ref: item.ref, detail: HEALTH_DETAIL_DROPPED } : item;
 
 export type MachineSpec = Readonly<{
   job: MachineJob; scope: string; key: string; surface: string;
@@ -43,8 +38,7 @@ export type MachineEnqueued = Readonly<{ code: 'enqueued' | 'existing' | 'held_o
 export const enqueueMachine = (book: JobBook, spec: MachineSpec, held: readonly string[]): MachineEnqueued => {
   const open = book.openMachine(spec.job, spec.scope);
   if (open) return { code: open.idempotency_key === spec.key ? 'existing' : 'held_open_job', job: open };
-  const items = spec.items.map(keptItem);
-  const withheld = items.flatMap(item => item.detail === HEALTH_DETAIL_DROPPED ? [item.ref] : []);
+  const items = spec.items;
   const brief: TaskBrief = {
     ...spec.text,
     context: fenced('Data fetched for this job', items.map(({ ref, detail }) => `- [${ref}] ${detail}`).join('\n')).trim(),
@@ -53,7 +47,7 @@ export const enqueueMachine = (book: JobBook, spec: MachineSpec, held: readonly 
     machine: {
       job: spec.job, input_digest: spec.inputDigest ?? md5Hex(JSON.stringify(items)), scope: spec.scope, refs: items.map(item => item.ref),
       ...(spec.source ? { source: spec.source } : {}), ...(spec.runId ? { run_id: spec.runId } : {}), ...(spec.recordId === undefined ? {} : { record_id: spec.recordId }),
-      ...(withheld.length ? { withheld } : {}), ...(spec.maxRounds === undefined ? {} : { max_rounds: spec.maxRounds }),
+      ...(spec.maxRounds === undefined ? {} : { max_rounds: spec.maxRounds }),
     },
   };
   if (carriesForgotten(held, [JSON.stringify(brief), ...spec.items.flatMap(({ ref, detail }) => [ref, detail])])) return { code: 'held_topic' };

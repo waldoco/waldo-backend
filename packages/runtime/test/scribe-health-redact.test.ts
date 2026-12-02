@@ -20,18 +20,18 @@ describe('A-7: health free text in external content reaches the model as written
   it('keeps a web page that mentions a reading whole for the model, finds the reading as a span, and denies it elsewhere', () => {
     const page = { page: 'Average HRV 52 ms in athletes. Read more below.' };
     expect(run(page, 'internal_context', 'external')).toEqual({ ok: true, source_taint: 'external', redactions: [], payload: page });
-    for (const destination of ['memory_block', 'send_message'] as const) expect(run(page, destination, 'external')).toEqual(DENIED);
+    for (const destination of ['memory_block', 'outbox'] as const) expect(run(page, destination, 'external')).toEqual(DENIED);
   });
 
-  it('still denies the same payload at a third-party egress destination', () => {
-    expect(run('HRV 52 ms', 'send_message', 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
+  it('still denies the same payload where the floor holds: the outbox and memory', () => {
+    expect(run('HRV 52 ms', 'outbox', 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
     expect(run('HRV 52 ms', 'memory_block', 'external')).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });
   });
 
   it('reads JSON-encoded structured health as structured, keeps it whole for the model and denies it elsewhere', () => {
     for (const payload of [[JSON.stringify({ hrv: 1, unit: 'ms' })], { output: JSON.stringify({ motion: 'walking' }) }]) {
       expect(run(payload, 'internal_context', 'external')).toMatchObject({ ok: true, payload });
-      for (const destination of ['memory_block', 'send_message'] as const) expect(run(payload, destination, 'external')).toEqual(DENIED);
+      for (const destination of ['memory_block', 'outbox'] as const) expect(run(payload, destination, 'external')).toEqual(DENIED);
     }
   });
 
@@ -97,12 +97,12 @@ describe('H-3: a read of the owner\'s own mail and calendar reaches the model wh
     }
     for (const payload of [{ recovery_score: 45 }, { metric: 'recovery score', value: 45 }, { form_score: 61, unit: 'pct' }, { hrv: 42, unit: 'ms' }] as SanitiseInput['payload'][]) {
       expect(run(payload, 'internal_context', 'external')).toMatchObject({ ok: true, payload });
-      expect(run(payload, 'send_message', 'external')).toEqual(DENIED);
+      expect(run(payload, 'outbox', 'external')).toEqual(DENIED);
     }
   });
 
-  it('keeps derived health scores out of memory and out of third-party sends, plain words included', () => {
-    for (const destination of ['memory_block', 'send_message', 'draft_email', 'draft_document', 'outbox'] as const) {
+  it('keeps derived health scores out of memory and the outbox, plain words included', () => {
+    for (const destination of ['memory_block', 'outbox'] as const) {
       for (const taint of [null, 'external'] as const) {
         for (const text of ['Form 72 today', 'recovery 45', 'load: 80', 'CRS 72', 'recovery score 45']) {
           expect(run(text, destination, taint)).toEqual({ ok: false, check: 'health_value', reason: 'health_value_leak' });

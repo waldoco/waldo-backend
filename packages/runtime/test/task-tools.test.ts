@@ -91,28 +91,18 @@ describe('start_task', () => {
     ctx: { authenticatedUserId: 'owner-1', trigger: 'user_message', canaryTokens: CANARY_TOKENS, sourceTaint: null, toolArgSourceTaint: null, sanitise, turnId: 'turn-1',
       session: buildSessionState({ trigger: 'user_message', canary_tokens: CANARY_TOKENS, started_at: T0 }) } as ToolDispatcherContext,
   });
-  it('refuses a brief with health values, saying to put them in words and call again; the same brief in words then starts', async () => {
-    await withTools(async ({ book, start, cancel }) => {
-      const refused = await dispatched([start, cancel], 'call-1', { ...args, context: 'The owner slept 5 hours, so keep the list short.' });
-      expect(refused).toMatchObject({ ok: false, error_code: 'invalid_args', error: expect.stringContaining('Describe them in words'), fix: expect.stringContaining('call again') });
-      expect(refused.fix).not.toMatch(/Do not repeat/);
-      expect(book.open()).toHaveLength(0);
-      expect(await dispatched([start, cancel], 'call-2', { ...args, context: 'The owner had a short night, so keep the list short.' })).toMatchObject({ ok: true, data: { status: 'started' } });
-    });
-  });
-
-  // The scan reads each field as the model wrote it. Run over the brief's JSON, a quote or a tab before the number became an
-  // escape the check did not see past, and the title then reached the stored brief and the reply's receipt line.
+  // A task is Waldo's own run: a brief keeps the owner's readings as the model wrote them (owner ruling, 1 December 2026).
   it.each([
+    ['a reading in the context', { context: 'The owner slept 5 hours, so keep the list short.' }],
     ['a quoted reading in the title', { title: 'Why HRV "38 ms" dropped' }],
     ['a tab before the reading in the title', { title: 'Why HRV\t38 ms dropped' }],
     ['a tab before a percentage in the goal', { goal: 'Explain why recovery\t34% was low.' }],
     ['a quoted heart rate in done_when', { done_when: 'Say why resting HR "52 bpm" rose.' }],
-  ])('refuses a brief with %s and stores nothing', async (_name, field) => {
+  ])('starts a brief with %s and keeps it as written', async (_name, field) => {
     await withTools(async ({ book, start, cancel }) => {
-      const refused = await dispatched([start, cancel], 'call-1', { ...args, ...field });
-      expect(refused).toMatchObject({ ok: false, error_code: 'invalid_args', error: expect.stringContaining('Describe them in words') });
-      expect(book.open()).toHaveLength(0);
+      expect(await dispatched([start, cancel], 'call-1', { ...args, ...field })).toMatchObject({ ok: true, data: { status: 'started' } });
+      expect(book.open()).toHaveLength(1);
+      for (const value of Object.values(field)) expect(book.open()[0]!.brief_json).toContain(JSON.stringify(value).slice(1, -1));
     });
   });
 
@@ -307,12 +297,10 @@ describe('steer_task', () => {
     });
   });
 
-  it('refuses an instruction with health values, saying to put them in words; the same change in words is kept', async () => {
+  it('keeps an instruction that carries a reading', async () => {
     await withTools(async (h) => {
       const id = await startedId(h);
-      expect(await h.steer.handle({ ...correction(id), instruction: 'Skip mornings when HRV was 38 ms.' }, ctx({ toolCallId: 's1' }))).toMatchObject({ ok: false, code: 'invalid_args', error: expect.stringMatching(/in words/) });
-      expect(h.book.get(id)!.checkpoint_json).toBeNull();
-      expect(await h.steer.handle({ ...correction(id), instruction: 'Skip low-recovery mornings.' }, ctx({ toolCallId: 's2' }))).toMatchObject({ ok: true });
+      expect(await h.steer.handle({ ...correction(id), instruction: 'Skip mornings when HRV was 38 ms.' }, ctx({ toolCallId: 's1' }))).toMatchObject({ ok: true });
     });
   });
 

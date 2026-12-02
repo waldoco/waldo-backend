@@ -1757,13 +1757,14 @@ function withoutCredentialSpans(payload: JsonValue, canaryTokens: readonly strin
 // the final pass re-redacted it at 'external', the assembled prompt no longer matched, and every
 // turn failed with sanitisation_failed until the fragment left the window. Deny-level guards stay:
 // canary/secret, health leak and destination policy all still fail closed.
-// Owner-ruled scope: the owner's own wearable readings and health context may reach the model and
-// owner-channel replies. Third-party sends, drafts, memory, audit, R2 and the outbox keep the
-// health denial, and so does anything of external provenance.
 // What the model reads and what the owner is told are never blanked or refused for health, outside content included (owner
-// rulings, 1 December 2026: "we should have nothing to hide from model"). Every other destination keeps the floor.
+// rulings, 1 December 2026: "we should have nothing to hide from model"). A mail or message to another person may carry a
+// health item too: the owner's word or their card decides that send, as it does any other, with recipient binding and the
+// malicious-intent fence on egress (owner ruling, 1 December 2026). A document Waldo drafts is the owner's own; sharing it is a
+// send, which those rules decide. Logs, audit, R2, the outbox and memory keep the floor.
+const HEALTH_DESTINATIONS: ReadonlySet<SanitiseDestination> = new Set(['internal_context', 'owner_reply', 'draft_email', 'draft_document', 'send_message']);
 function ownerHealthAllowed(input: { destination: SanitiseDestination; source_taint: 'external' | null }): boolean {
-  return input.destination === 'internal_context' || input.destination === 'owner_reply' || (input.source_taint === null && input.destination === 'system_prompt');
+  return HEALTH_DESTINATIONS.has(input.destination) || (input.source_taint === null && input.destination === 'system_prompt');
 }
 
 export function sanitiseVerifyOnly(raw: SanitiseInput): SanitiseResult {

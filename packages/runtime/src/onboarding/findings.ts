@@ -5,7 +5,7 @@ import {
 import { APP_FINDING_UNCONFIRMED_DAYS_V1, type AppFindingCategoryV1, type AppFindingV1 } from '../../../contracts/src/app/onboarding';
 import { FORGOTTEN, textFingerprint, type ClaimStore } from '../memory/claims';
 import { refPointers, refSource, supportIds, writtenOn } from '../memory/node-sources';
-import { HEALTH_SPAN_MARKER, numericHealthIn } from '../scribe/sanitiser';
+import { HEALTH_SPAN_MARKER } from '../scribe/sanitiser';
 import type { MemoryToolContext } from '../tools/live/memory';
 import type { ConsentLedger } from './consent-ledger';
 
@@ -213,7 +213,7 @@ const REFUSAL: Readonly<Record<RecordRefusal, string>> = {
   consent_required: 'The owner has not agreed to Waldo looking them up, or withdrew it. Nothing was stored. Ask them before looking them up again.',
   source_not_observed: 'That URL was not returned by a search or page read in this turn. Cite only a page you read in this turn.',
   quote_not_on_page: 'The evidence quote does not appear in what that page returned. Quote the page exactly.',
-  health_value: 'Findings never hold health values. Nothing was stored.',
+  health_value: 'The finding holds a redaction marker, not the page\'s words. Nothing was stored.',
   forgotten: 'The owner asked Waldo to forget this, or withdrew the look-up that found it. Nothing was stored.',
   url_too_long: 'That page address is too long to keep. Nothing was stored.',
 };
@@ -246,8 +246,8 @@ export const ownerLookupHandlers = (deps: Deps): ToolHandler<any, unknown, Memor
         const run = runKey(ctx), page = run === null ? undefined : deps.pages.get(run, args.source_url);
         if (!page) return refuse('source_not_observed');
         if (!squash(`${page.title}\n${page.text}`).includes(squash(args.evidence_quote))) return refuse('quote_not_on_page');
-        // The dispatcher has already withheld a health value it found in the arguments; what is left is not worth keeping either.
-        if ([args.text, args.evidence_quote].some(text => numericHealthIn(text) || text.includes(HEALTH_SPAN_MARKER))) return refuse('health_value');
+        // A redaction marker copied from scrubbed text is not what the page says.
+        if ([args.text, args.evidence_quote].some(text => text.includes(HEALTH_SPAN_MARKER))) return refuse('health_value');
         await ready(ctx);
         // Consent is read again inside the commit that writes, so a withdrawal during the turn wins.
         const at = now(), write = () => deps.store.record(args, page.title, at);

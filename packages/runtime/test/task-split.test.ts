@@ -170,7 +170,7 @@ describe('a tainted owner turn starting background work', () => {
     expect(made.ok).toBe(true);
     const row = book.open().find((job) => job.kind === 'task')!;
     expect(JSON.parse(row.brief_json)).toMatchObject({ outside_text: true, owner_approved: true });
-    expect(jobTools(row)).toEqual(TASK_PROFILE_SPECS.reader.tools);
+    expect(jobTools(row)).toEqual([...TASK_PROFILE_SPECS.reader.tools, 'flag_stranger_content']);
   }));
 });
 
@@ -229,8 +229,8 @@ describe('the brain holds the split on every worker call', () => {
   }));
 
   it('a web-only or private-only job keeps its own tools after outside text', () => withHost(async ({ book }) => {
-    expect(jobTools(book.get(job(book, 'web', { outside_text: true }).jobId)!)).toEqual(TASK_PROFILE_SPECS.web.tools);
-    expect(jobTools(book.get(job(book, 'private', { outside_text: true }).jobId)!)).toEqual(TASK_PROFILE_SPECS.private.tools);
+    expect(jobTools(book.get(job(book, 'web', { outside_text: true }).jobId)!)).toEqual([...TASK_PROFILE_SPECS.web.tools, 'flag_stranger_content']);
+    expect(jobTools(book.get(job(book, 'private', { outside_text: true }).jobId)!)).toEqual([...TASK_PROFILE_SPECS.private.tools, 'flag_stranger_content']);
   }));
 
   it('start_task records the exemption the gate reads', () => {

@@ -5,11 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { TOOL_PERMISSIONS, triggerTypeSchema, type CancelTaskArgs, type TaskResult, type ToolName } from '@waldo/contracts';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
-import { numericHealthIn, sanitise } from '../src/scribe/sanitiser';
+import { sanitise } from '../src/scribe/sanitiser';
 import { noteDue, taskHost, type TaskHost, type TaskHostDeps } from '../src/tasks/brain';
 import { isMachine, jobBook, MACHINE_MAX_RUNNING, MACHINE_SETTLED_KEPT, MACHINE_SETTLED_KEPT_MS, TASK_MAX_RUNNING, TASK_SETTLED_KEPT, taskBrief, type JobBook, type TaskBrief } from '../src/tasks/jobs';
 import { runJobsLane, type JobsLaneDeps } from '../src/tasks/lane';
-import { enqueueMachine, HEALTH_DETAIL_DROPPED, workerRouteDown, type MachineApplier, type MachineEnqueued, type MachineSpec } from '../src/tasks/machine';
+import { enqueueMachine, workerRouteDown, type MachineApplier, type MachineEnqueued, type MachineSpec } from '../src/tasks/machine';
 import { InMemoryCircuitBreaker } from '../src/llm/provider';
 import { ClosedRunError } from '../src/channels/run-effect-scope';
 import { taintedCallNeedsOwnerApproval } from '../src/hooks/registry';
@@ -154,7 +154,7 @@ describe('a machine job is written', () => {
     });
   });
 
-  it('an item carrying a health value keeps its ref and drops its detail; nothing stored carries a reading', async () => {
+  it('an item carrying a health value keeps its ref and its detail', async () => {
     await withBook(async ({ book }) => {
       const made = enqueue(book, spec({ items: [
         { ref: 'l1', detail: 'Ask the coach about my HRV 38 ms this week' },
@@ -162,10 +162,8 @@ describe('a machine job is written', () => {
       ] }));
       const brief = taskBrief(made.job);
       expect(brief.context).toContain('[l1]');
-      expect(brief.context).toContain(HEALTH_DETAIL_DROPPED);
-      expect(brief.context).not.toContain('38 ms');
+      expect(brief.context).toContain('[l1] Ask the coach about my HRV 38 ms this week');
       expect(brief.context).toContain('[l2] Send Asha the signed quote');
-      expect(numericHealthIn(made.job.brief_json)).toBe(false);
     });
   });
 });
@@ -400,10 +398,11 @@ describe('applying a machine job', () => {
     });
   });
 
-  it('an item the worker was not shown (its words carry health values) goes to the brain\'s apply even when the worker found nothing', async () => {
+  it('an item whose words carry health values is shown to the worker whole, so a worker that found nothing settles quietly', async () => {
     await withBook(async (h) => {
       const id = reportMachine(h.book, nothing, { items: [{ ref: 'l1', detail: 'Book the follow-up: BP was 150/95' }, { ref: 'l2', detail: 'Send the deck' }] });
-      expect(taskBrief(h.book.get(id)!).machine!.withheld).toEqual(['l1']);
+      expect(taskBrief(h.book.get(id)!).machine!.withheld).toBeUndefined();
+      expect(taskBrief(h.book.get(id)!).context).toContain('BP was 150/95');
       const seen: TaskResult[] = [];
       let quiet = 0;
       const l = lane(h);
@@ -411,8 +410,7 @@ describe('applying a machine job', () => {
         apply: async (_row, got, io) => { seen.push(got); h.transaction(io.settle); return 'skipped'; },
         noNews: (_row, settle) => { quiet += 1; h.transaction(settle); },
       } } }));
-      expect([seen, quiet]).toEqual([[nothing], 0]);
-      expect(hops(l.log, 'machine_skipped')).toHaveLength(1);
+      expect([seen, quiet]).toEqual([[], 1]);
     });
   });
 

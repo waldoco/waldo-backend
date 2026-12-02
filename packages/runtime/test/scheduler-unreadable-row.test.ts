@@ -7,7 +7,7 @@ import { reminderBook, reminderHandlers, unreadableRemindersLine } from '../src/
 import { applySchedulePreferences, reconcileSchedulePreferences } from '../src/channels/schedule-preferences';
 import { standingOrderBook, standingOrderHandlers, standingOrdersPrompt } from '../src/channels/standing-orders';
 import { DAY_CARDS } from '../src/prompt/day-cards';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
+import { HEALTH_TRIGGER_ID } from '../src/scheduler/retired-kinds';
 import { Scheduler, UnreadableScheduleRowError } from '../src/scheduler/multiplexer';
 import type { Deps } from '../src/seams/deps';
 
