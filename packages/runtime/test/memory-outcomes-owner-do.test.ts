@@ -114,8 +114,9 @@ const twoMornings = (state: DurableObjectState, outside = false) => {
   }
 };
 const HEALTH_NOTE = 'Has a recurring knee strain that flares after long runs';
-const kept = (state: DurableObjectState) => JSON.stringify([claimStore(state.storage.sql).allClaims(), [...state.storage.kv.list()],
-  state.storage.sql.exec('SELECT * FROM trace_log').toArray()]);
+// The trace log never carries a health reading; memory and the conversation may (owner rulings, 1 December 2026).
+const kept = (state: DurableObjectState) => JSON.stringify(state.storage.sql.exec('SELECT * FROM trace_log').toArray());
+const reading = (state: DurableObjectState) => claimStore(state.storage.sql).allClaims().find(claim => claim.text.includes('52 bpm'));
 
 describe('outcome learning on the owner object', { timeout: 30_000 }, () => {
   it('two skipped morning-run suggestions reach the nightly pass, and the third morning\'s reminder reads what it learned', async () => {
@@ -130,7 +131,9 @@ describe('outcome learning on the owner object', { timeout: 30_000 }, () => {
       expect(read).toContain('The owner has not written to Waldo since');
       const stored = claimStore(state.storage.sql).claims().find(claim => claim.text === READ);
       expect(stored).toMatchObject({ source: 'inferred', origin: 'agent' });
-      // A health reading in Waldo's own Brief is never kept: not in memory, the owner object's KV, or a trace.
+      // A health reading in Waldo's own Brief is kept in memory as Waldo's read, never as the owner's words, and never reaches
+      // a trace.
+      expect(reading(state)).toMatchObject({ kind: 'health', source: 'inferred', origin: 'agent' });
       expect(kept(state)).not.toContain('52 bpm');
       await reminder();
       expect(model.runs).toHaveLength(1);
@@ -150,6 +153,7 @@ describe('outcome learning on the owner object', { timeout: 30_000 }, () => {
       expect(model.outcomes[0]).toContain(HEALTH_NOTE);
       expect(model.outcomes[0]).not.toContain('The owner\'s body');
       expect(claimStore(state.storage.sql).claims().find(claim => claim.text === READ)).toMatchObject({ source: 'inferred', origin: 'untrusted' });
+      expect(reading(state)).toMatchObject({ kind: 'health', source: 'inferred', origin: 'untrusted' });
       expect(kept(state)).not.toContain('52 bpm');
     });
   });

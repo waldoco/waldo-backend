@@ -13,8 +13,11 @@ export type RunEffectScope = Readonly<{
   // A loop run's inbox read past its page: every fact after `from` through `through` was read. The loop moves its cursor
   // over each read that joins what it already covered; other runs have no cursor and leave this out.
   readFacts?(from: number, through: number): void;
-  // A loop run carrying on from its checkpoint (tasks/loop-checkpoint.ts): the tool turns it starts from. Other runs leave it out.
-  resume?: Readonly<{ turns: readonly LLMToolTurn[]; repeatable(name: string): boolean }>;
+  // A loop run carrying on from its checkpoint (tasks/loop-checkpoint.ts): the tool turns it starts from, and whether the run it
+  // carries on was flagged, so it starts flagged. Other runs leave it out.
+  resume?: Readonly<{ turns: readonly LLMToolTurn[]; repeatable(name: string): boolean; flagged?: boolean }>;
+  // A loop run's note that the model flagged stranger content in it (flag_stranger_content, a delegated child's included).
+  flagged?(): void;
   // A loop run's record of each round it runs, kept as its checkpoint while a card it raised waits on the owner.
   ranTool?(round: Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'> & Readonly<{ liveOnly?: boolean }>): void;
 }>;

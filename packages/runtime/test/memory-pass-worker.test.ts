@@ -197,21 +197,21 @@ describe('health in the worker pass', () => {
     });
   });
 
-  it('holds a reading that only forwarded text carries, whatever the evidence quotes', async () => {
+  it('keeps a reading that only forwarded text carries as Waldo\'s read, whatever the evidence quotes', async () => {
     await inDo(async state => {
       const { claims } = await pass(state, [['tg-1', 'owner', 'Lab report. Resting HR 58 bpm'], ['tg-2', OWNER_SAID, 'Keep this for me please']],
         { add: [health('Resting HR 58 bpm', 'Keep this for me please')] });
-      expect(claims.claims()).toEqual([]);
-      expect(claims.holds().map(hold => [hold.kind, hold.reason])).toEqual([['health', 'numeric-health']]);
+      expect(claims.claims().map(claim => [claim.kind, claim.source, claim.origin === 'owner'])).toEqual([['health', 'inferred', false]]);
+      expect(claims.holds()).toEqual([]);
     });
   });
 
-  it('holds a relayed reading whose numbers the owner typed only about other things', async () => {
+  it('keeps a relayed reading whose numbers the owner typed only about other things as Waldo\'s read', async () => {
     await inDo(async state => {
       const { claims } = await pass(state, [['app-1', OWNER_SAID, 'Laundry at 6, then the 16 bus home.'], ['app-2', OWNER_SAID, 'How did I sleep?'], ['app-2-reply', 'waldo', 'You slept 6 hours and your HRV was 16.']],
         { add: [health('On 13 Oct slept 6 hours, HRV 16', 'How did I sleep?')] });
-      expect(claims.claims()).toEqual([]);
-      expect(claims.holds().map(hold => [hold.kind, hold.reason])).toEqual([['health', 'numeric-health']]);
+      expect(claims.claims().map(claim => [claim.kind, claim.source, claim.origin === 'owner'])).toEqual([['health', 'inferred', false]]);
+      expect(claims.holds()).toEqual([]);
     });
   });
 });
