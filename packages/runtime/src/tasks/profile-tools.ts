@@ -38,5 +38,3 @@ export const TASK_PROFILE_SPECS: Readonly<Record<TaskProfile, ProfileSpec>> = {
 
 // Whether a profile holds both halves: a private read and a way out.
 export const holdsPrivateAndEgress = (tools: readonly ToolName[]): boolean => tools.some((name) => PRIVATE_READS.has(name)) && tools.some((name) => EGRESS.has(name));
-// The web tools a job loses when its instructions came after outside text and its profile holds both halves.
-export const withoutEgress = (tools: readonly ToolName[]): readonly ToolName[] => tools.filter((name) => !EGRESS.has(name));
