@@ -166,6 +166,28 @@ describe('a task worker attempt', () => {
   });
 });
 
+describe('a worker paging a result the brain stored', () => {
+  it('offers the brain\'s read_tool_output from the first round and sends a read of a brain id to the brain', async () => {
+    const read = { name: 'read_tool_output', description: 'Read a stored output.', parameters: { type: 'object', properties: {} } };
+    const browse = { name: 'browse_page', description: 'Read a page.', parameters: { type: 'object', properties: {} } };
+    const fake = fakeBrain({ tools: [browse, read] });
+    const log = fake.log;
+    const id = `${ticket.jobId}.1.to-1`;
+    const brain: TaskBrainPort = { ...fake.brain, tool: async (_ticket, call) => {
+      log.tools.push(call);
+      return call.name === 'browse_page'
+        ? { ok: true, data: { stored_output: id, total_chars: 40_000, stored_chars: 40_000, truncated: false, head: 'Opening hours', read_with: 'read_tool_output' }, source_taint: 'external' }
+        : { ok: true, data: { text: 'Closed on Sundays.', total: 40_000, original_chars: 40_000, truncated: false, next_offset: null }, source_taint: 'external' };
+    } };
+    const seen: Parameters<typeof scripted>[1] = [];
+    const outcome = await runTaskAttempt(ticket, { brain, model: scripted([{ call: 'browse_page', args: { url: 'https://example.com' } }, { call: 'read_tool_output', args: { id, offset: 39_000 } }, { call: FINISH_TASK, args: result }], seen), sliceEnd: Date.now() + 60_000 });
+    expect(outcome).toBe('reported');
+    expect(seen[0]!.tools).toContain('read_tool_output');
+    expect(log.tools.map(call => call.name)).toEqual(['browse_page', 'read_tool_output']);
+    expect(seen[2]!.turns.at(-1)!.output).toContain('Closed on Sundays.');
+  });
+});
+
 describe('a resumed attempt whose earlier results get cleared', () => {
   // The shape of a long reader job continued after a slice or a crash: eleven resumed reads of 16,000 characters, more
   // than the loop keeps, with the first carrying the note of an errand step already run.
@@ -193,6 +215,26 @@ describe('a resumed attempt whose earlier results get cleared', () => {
     const checkpoint = log.checkpoints[0]!.turns;
     expect(checkpoint[0]!.output).toContain('already run; do not run it again');
     expect(checkpoint).toHaveLength(12);
+  });
+
+  it('a read of an id the worker stored itself is served by the worker, even when the brain offers a reader', async () => {
+    const read = { name: 'read_tool_output', description: 'Read a stored output.', parameters: { type: 'object', properties: {} } };
+    const { brain, log } = fakeBrain({ turns: resumed, seq: 3, tools: [search, read] });
+    let page = '';
+    let round = 0;
+    const model: TaskModel = async ({ turns }) => {
+      round += 1;
+      const event: TurnLogEntry = { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true, job_id: ticket.jobId, job_profile: 'reader', cost_kind: 'worker' };
+      if (round === 1) {
+        const id = /stored as (run-[\w-]+)/.exec(turns[0]!.output)![1]!;
+        return { response: { text: '', tool_calls: [{ call_id: 'own', name: 'read_tool_output', arguments: JSON.stringify({ id, offset: 0, length: 40 }) }] }, event };
+      }
+      if (round === 2) page = turns.at(-1)!.output;
+      return { response: { text: '', tool_calls: [{ call_id: 'end', name: FINISH_TASK, arguments: JSON.stringify(result) }] }, event };
+    };
+    expect(await runTaskAttempt(ticket, { brain, model, sliceEnd: Date.now() + 60_000 })).toBe('reported');
+    expect(log.tools).toEqual([]);
+    expect(page).toContain('{\\"ok\\":true');
   });
 
   it('a resumed finish_task that was refused, once cleared, may still be called again', async () => {
