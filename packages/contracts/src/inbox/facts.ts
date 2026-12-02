@@ -6,7 +6,7 @@ import { appFindingCategoryV1Schema } from '../app/onboarding';
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'health_changed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding', 'approval'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'health_changed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding', 'approval', 'connection_added'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
@@ -150,8 +150,12 @@ const approval = z.object({ kind: z.literal('approval'), approval_id: id, card: 
 // The owner's look-up recorded a finding about them from the public web: which one and its category, never its words or page,
 // so nothing here outlives the finding. The run reads it with list_owner_findings, whose answer is outside content.
 const finding = z.object({ kind: z.literal('finding'), finding_id: id, category: appFindingCategoryV1Schema }).strict();
+// The owner connected an app: a Google account or an MCP server (Notion, Slack, Linear, any server by address), and any later
+// connector. Its name and which connection, so the run can choose what to explore with the tool that reads it.
+export const CONNECTION_PROVIDERS = ['google', 'mcp'] as const;
+const connectionAdded = z.object({ kind: z.literal('connection_added'), provider: z.enum(CONNECTION_PROVIDERS), connection_id: id, name: text(200) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, healthChanged, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, healthChanged, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval, connectionAdded]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -183,4 +187,6 @@ export const inboxDedupeKey = {
   approvedCall: (approvalId: string) => `approved_call:${approvalId}`,
   finding: (findingId: string) => `finding:${findingId}`,
   approval: (approvalId: string, state: string) => `approval:${approvalId}:${state}`,
+  // A reconnect is a new fact: `at` is when this connect finished.
+  connectionAdded: (provider: string, connectionId: string, at: number) => `connection_added:${provider}:${connectionId}:${at}`,
 } as const;
