@@ -25,7 +25,7 @@ const mail = z.object({
   from: text(320),
   subject: text(998),
   labels: z.array(text(128)).max(64),
-  first_lines: text(500),
+  first_lines: text(2_000),
 }).strict();
 
 // What the owner did with a mail: read it, archived it, starred it. A fact, never a judgment.
@@ -54,7 +54,7 @@ const calendar = z.object({
   event_id: id,
   // moved: the start or end differs from the event's last fact, whose times ride along as previous_*.
   change: z.enum(['created', 'updated', 'moved', 'cancelled']),
-  title: text(1024),
+  title: text(8_192),
   starts_at: z.string().max(40).nullable(),
   ends_at: z.string().max(40).nullable(),
   previous_starts_at: z.string().max(40).nullable().optional(),
@@ -97,7 +97,7 @@ const appOpen = z.object({ kind: z.literal('app_open'), device_id: id, screen: t
 // From the phone's address book or Google contacts; seeds the People map as evidence the brain weighs, never authority.
 const contact = z.object({
   kind: z.literal('contact'), origin: z.enum(['phone', 'google']).optional(), change: z.enum(['added', 'updated', 'removed']), contact_ref: id, display_name: text(200), label: text(100).optional(),
-  emails: z.array(z.string().max(320)).max(10).optional(), phones: z.array(z.string().max(32)).max(10).optional(), organisation: text(200).optional(),
+  emails: z.array(z.string().max(320)).optional(), phones: z.array(z.string().max(32)).optional(), organisation: text(200).optional(),
 }).strict();
 
 const location = z.object({
