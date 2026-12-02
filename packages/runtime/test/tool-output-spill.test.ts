@@ -5,7 +5,6 @@
 import { env } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
 import { ownerFilePrefixes } from '../src/channels/owner-files-purge';
-import { MAX_STORED_ITEM_CHARS } from '../src/conversation/tool-output-store';
 import { spilledToolOutputStore, toolOutputSpillPrefix } from '../src/conversation/tool-output-spill';
 import { readToolOutputHandler } from '../src/tools/read-tool-output';
 
@@ -18,7 +17,7 @@ const long = (word: string) => JSON.stringify({ ok: true, data: { pages: Array.f
 describe('tool output spill', () => {
   it('keeps a large output whole and reads it back to the end in a later turn', async () => {
     const doId = owner(1), output = long('Venue');
-    expect(output.length).toBeGreaterThan(MAX_STORED_ITEM_CHARS * 4);
+    expect(output.length).toBeGreaterThan(260_000);
     const turn = spilledToolOutputStore(bucket, doId);
     const put = turn.put(output, { call_id: 'call-1', tool: 'search_communication' });
     expect(put).toMatchObject({ truncated: false, stored_chars: output.length, original_chars: output.length, call_id: 'call-1' });
@@ -35,11 +34,12 @@ describe('tool output spill', () => {
   it('never writes a health result to R2, and keeps it for the turn only', async () => {
     const doId = owner(3);
     const turn = spilledToolOutputStore(bucket, doId);
-    const fromHealthTool = turn.put(JSON.stringify({ ok: true, data: { days: 'x'.repeat(MAX_STORED_ITEM_CHARS * 2) } }), { call_id: 'h1', tool: 'get_health' });
+    const fromHealthTool = turn.put(JSON.stringify({ ok: true, data: { days: `${'x'.repeat(131_062)} last line` } }), { call_id: 'h1', tool: 'get_health' });
     const withReading = turn.put(JSON.stringify({ ok: true, data: { note: `Resting heart rate was 52 bpm. ${'x'.repeat(40_000)}` } }), { call_id: 'm1', tool: 'search_communication' });
     await turn.settled();
     expect(await keys(doId)).toEqual([]);
-    expect(fromHealthTool).toMatchObject({ truncated: true, stored_chars: MAX_STORED_ITEM_CHARS });
+    expect(fromHealthTool).toMatchObject({ truncated: false, stored_chars: fromHealthTool.original_chars });
+    expect((await turn.read(fromHealthTool.id, fromHealthTool.stored_chars - 20, 100))!.text).toContain('last line');
     expect((await turn.read(withReading.id, 0, 60))!.text).toContain('Resting heart rate');
     expect(await spilledToolOutputStore(bucket, doId).read(withReading.id, 0, 30)).toBeNull();
   });

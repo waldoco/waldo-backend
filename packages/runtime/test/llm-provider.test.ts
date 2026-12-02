@@ -2466,13 +2466,12 @@ describe('sanitiseRequest structural degradation', () => {
     expect(outputs).not.toMatch(/page (it|THAT part) with read_tool_output/);
   });
 
-  it('says the stored copy is partial when the store truncated it', async () => {
-    // The store keeps at most MAX_STORED_ITEM_CHARS per output; receipts for such an entry
-    // must offer paging of the STORED part only and say the tail is not retrievable.
+  it('promises paging to the end for an output far past the old per-item bound', async () => {
+    // The store keeps every output whole, so a 70,000-character result is pageable to its last character.
     const store = inMemoryToolOutputStore();
     const stored = store.put(`head ${'z'.repeat(70_000)}`, { call_id: 'c1' });
-    expect(stored.truncated).toBe(true);
-    const big = JSON.stringify({ ok: true, data: { stored_output: stored.id, total_chars: stored.original_chars, stored_chars: stored.stored_chars, truncated: true, head: 'head', read_with: 'read_tool_output' } });
+    expect(stored).toMatchObject({ truncated: false, stored_chars: stored.original_chars });
+    const big = JSON.stringify({ ok: true, data: { stored_output: stored.id, total_chars: stored.original_chars, stored_chars: stored.stored_chars, truncated: false, head: 'head', read_with: 'read_tool_output' } });
     const pad = 'q'.repeat(19_500);
     const other = JSON.stringify({ events: [{ id: 'e1', summary: 'y'.repeat(19_500) }] });
     const gateway = new ScriptedGateway((request) => ({ ok: true, data: response(request.request.model) }));
@@ -2495,9 +2494,8 @@ describe('sanitiseRequest structural degradation', () => {
     expect(result.ok).toBe(true);
     const compacted = gateway.requests[0]!.request.tool_turns!.find((t) => t.output.includes('reduced by the scribe'));
     expect(compacted).toBeDefined();
-    expect(compacted!.output).toContain(`partial guarded copy is stored as ${stored.id}`);
-    expect(compacted!.output).toContain('NOT retrievable');
-    expect(compacted!.output).not.toContain('page the rest');
+    expect(compacted!.output).toContain(`The guarded output is stored as ${stored.id}; page it with read_tool_output`);
+    expect(compacted!.output).not.toContain('NOT retrievable');
   });
 
   it('omission receipts never carry the rejected call arguments to the gateway', async () => {
