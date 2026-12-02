@@ -6,6 +6,7 @@ import { GOOGLE_CONSENT_SCOPES } from '../src/connectors/google';
 import { traceBook } from '../src/channels/harness';
 import { inboxStore } from '../src/inbox/store';
 import { loopBook } from '../src/channels/loops';
+import { KNOW_THE_OWNER } from '../src/onboarding/know-the-owner';
 import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { reminderBook } from '../src/channels/reminders';
 import { claimStore } from '../src/memory/claims';
@@ -160,7 +161,7 @@ describe('a loop run inside the owner\'s quiet hours', () => {
     let notes = '', held: { deliverAt?: number; dueAt?: number } | undefined;
     const result = await run('quiet-run-thinks', [
       { name: 'read_notes', arguments: '{}' },
-      { name: 'rewrite_notes', arguments: JSON.stringify({ text: 'Evening arrivals noted at Place 1 to 3.', revision: 0 }) },
+      { name: 'rewrite_notes', arguments: JSON.stringify({ text: `${KNOW_THE_OWNER}\n\nEvening arrivals noted at Place 1 to 3.`, revision: 1 }) },
       endRunCall(sends(said)),
     ], quiet, {}, state => {
       notes = waldoNotesBook(state.storage.sql).read().text;
@@ -168,7 +169,7 @@ describe('a loop run inside the owner\'s quiet hours', () => {
     });
     expect(result.left).toBe(0);
     expect(model.requests.filter(sent => sent.includes('This run:')).length).toBeGreaterThan(0);
-    expect(notes).toBe('Evening arrivals noted at Place 1 to 3.');
+    expect(notes).toBe(`${KNOW_THE_OWNER}\n\nEvening arrivals noted at Place 1 to 3.`);
     expect(held).toMatchObject({ deliverAt: quietEnd });
     expect(held!.dueAt).toBeGreaterThanOrEqual(quietEnd);
   });
