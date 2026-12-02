@@ -7,8 +7,7 @@ import { DASHBOARD_HELD_CHANGES_PATH, heldChangesSchema, readHeldChanges } from 
 import { updateBook, type Change } from '../src/channels/update-cards';
 
 // The console Today view's held changes: what the sweep recorded on the owner's day that never reached them. Times, kind, a
-// calendar title, a mail's sender and subject; never a snippet, description, location or attendee, and a field carrying a
-// health value is withheld whole.
+// calendar title, a mail's sender and subject; never a snippet, description, location or attendee.
 const root = 'https://telegram-owner';
 const HOUR = 60 * 60_000;
 const calendar = (over: Record<string, unknown>, kind: Change['kind'] = 'changed', before?: Change['before']): Change => ({
@@ -66,16 +65,15 @@ describe('the held-changes read', () => {
     for (const leak of ['lab results', 'Agenda', 'Hill Road', 'attendees', 'title_changed', 'Delivered one', 'Folded into a card', 'Yesterday', 'e-1', 'm-1']) expect(text).not.toContain(leak);
   });
 
-  it('withholds a title or subject that carries a health value, and keeps the rest', async () => {
+  it('shows a title or subject that carries a health value, as the owner\'s own console may', async () => {
     const o = await owner('held-health');
     const now = Date.now();
     await o.record(now - HOUR, [calendar({ title: 'Review glucose 9.8 mmol/L with Dr Rao' }), mail('Your resting HR was 48 bpm')]);
     const { changes } = await (await o.read()).json() as { changes: Record<string, unknown>[] };
     expect(changes).toEqual([
-      expect.objectContaining({ source: 'calendar', title: null, start: '2026-10-20T15:00:00Z' }),
-      expect.objectContaining({ source: 'mail', subject: null, from: 'Asha <asha@client.example>' }),
+      expect.objectContaining({ source: 'calendar', title: 'Review glucose 9.8 mmol/L with Dr Rao', start: '2026-10-20T15:00:00Z' }),
+      expect.objectContaining({ source: 'mail', subject: 'Your resting HR was 48 bpm', from: 'Asha <asha@client.example>' }),
     ]);
-    expect(JSON.stringify(changes)).not.toMatch(/9\.8 mmol|48 bpm/);
   });
 
   it('a cancelled event comes without times', async () => {
