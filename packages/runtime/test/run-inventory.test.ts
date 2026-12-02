@@ -64,4 +64,10 @@ describe('the run inventory', () => {
     expect(await inventoryOf(health, sources({ health: () => false }))).toEqual([]);
     expect(await inventoryOf(health, sources())).toEqual([]);
   });
+
+  it('names the approval cards still waiting on the owner while some wait, and none otherwise', async () => {
+    expect((await inventoryOf(offered('raise_approval'), sources({ approvals: () => 2 })))).toEqual([{ what: expect.stringContaining('approval cards'), count: 2, read_with: 'raise_approval' }]);
+    expect(await inventoryOf(offered('raise_approval'), sources({ approvals: () => 0 }))).toEqual([]);
+    expect(await inventoryOf(offered('raise_approval'), sources())).toEqual([]);
+  });
 });

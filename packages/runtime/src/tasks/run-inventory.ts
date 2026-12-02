@@ -12,7 +12,8 @@ export type RunSource = Readonly<{ what: string; tools: readonly string[]; shows
 // is offered and the tool answers whether they are shared.
 // sleepPlans: the phones' kept sleep plans (DEVICE_SIGNALS), counting none while the owner does not share health; absent while off.
 // health: whether the owner lets Waldo use their health (the consent ledger's health row); absent, no health line shows.
-export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () => number; google: () => Promise<boolean>; sleepPlans?: () => number; health?: () => boolean }>): readonly RunSource[] => [
+// approvals: how many of Waldo's approval cards still wait on the owner; none, or absent, leaves the line out.
+export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () => number; google: () => Promise<boolean>; sleepPlans?: () => number; health?: () => boolean; approvals?: () => number }>): readonly RunSource[] => [
   { what: 'Drive and Docs', tools: ['read_drive', 'read_document'] },
   { what: 'look-up findings about the owner from the web (outside content)', tools: ['list_owner_findings'], shows: deps.lookup, count: deps.findings },
   { what: 'memory the owner imported from another assistant', tools: ['read_import'] },
@@ -31,6 +32,7 @@ export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () 
   { what: 'background tasks Waldo started and their results', tools: ['check_task'] },
   { what: 'memory topic files on people, projects and health threads', tools: ['memory_files'] },
   { what: 'skills Waldo can load', tools: ['skills_list'] },
+  ...(deps.approvals ? [{ what: 'approval cards Waldo raised that still wait on the owner (raise_approval list shows each with its exact words)', tools: ['raise_approval'], count: deps.approvals }] : []),
   { what: "the owner's Google Tasks", tools: ['get_tasks'] },
   { what: 'health history back as far as it exists, and the owner\'s usual ranges', tools: ['query_health', 'get_health_baselines'], shows: () => deps.health?.() === true },
   { what: 'meals and workouts the owner logged', tools: ['list_health_logs'], shows: () => deps.health?.() === true },
