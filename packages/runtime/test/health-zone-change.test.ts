@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { OwnerDO } from '../src/channels/owner-do';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
+import { HEALTH_TRIGGER_ID } from '../src/scheduler/retired-kinds';
 import { HEALTH_ZONE_CHANGE_PATH, notifyOwnerZoneChange, verifiedZoneChange } from '../src/health/zone-change-route';
 
 const SECRET = 'fictional-router-secret';

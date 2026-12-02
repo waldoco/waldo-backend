@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarChange, CalendarItem, CalendarListItem, FreeBusyResult } from '../src/connectors/google';
 import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
 import { HEALTH_RECOMPUTE_ID, HEALTH_RECOMPUTE_WINDOW_MS } from '../src/health/recompute';
-import { HEALTH_TRIGGER_ID } from '../src/health/trigger';
+import { HEALTH_TRIGGER_ID } from '../src/scheduler/retired-kinds';
 import { notifyOwnerHealthSamples } from '../src/health/zone-change-route';
 import { armAlarm } from '../src/scheduler/alarm-slot';
 import { ensureSchema } from '../src/tracer/schema';

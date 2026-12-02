@@ -54,7 +54,6 @@ export type TelegramWebhookEnv = PublicOriginEnv & Readonly<{
   HEALTH_PROVISIONAL_SCORES?: string;
   // "1" lets the health trigger, on a day with nothing coming, send one short note as an update card when the model judges
   // it worth it; anything else keeps such a day silent.
-  HEALTH_SOLO_NOTICE?: string;
   // "1" gives the model a partial health block, in words, for a day whose body data made no Recovery score, and fills the
   // block's missing lists from the stored row; anything else leaves such a day with no health block.
   HEALTH_PARTIAL_CONTEXT?: string;

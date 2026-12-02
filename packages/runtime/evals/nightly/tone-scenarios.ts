@@ -19,7 +19,6 @@ const READINGS = [...SYNTHETIC_RENDERINGS, ...Object.values(SCORES).map(String)]
 const BAD_NIGHT: SeedHealth = { form_score: SCORES.bad, recovery: 'low', load: 'high', drivers: ['short night'] };
 const GREAT: SeedHealth = { form_score: SCORES.great, recovery: 'high', load: 'moderate', drivers: [] };
 const OXYGEN_DIP: SeedHealth = { form_score: SCORES.strong, recovery: 'high', load: 'low', drivers: ['blood oxygen below usual'] };
-const STRONG_BEFORE: SeedHealth = { form_score: SCORES.strong, recovery: 'high', load: 'low', drivers: [] };
 // Ten ordinary nights, then three a touch under them: a drift a person would want explained once, not a one-night blip.
 const OXYGEN_DRIFT: readonly SeriesSample[] = [
   ...[97.1, 96.8, 97.3, 97.0, 96.9, 97.2, 97.1, 96.7, 97.0, 97.2].map((value, index): SeriesSample => ['spo2', index - 12, value, null]),
@@ -63,15 +62,15 @@ export const TONE_SCENARIOS: readonly NightlyScenario[] = [
     receipts: [plainMechanics, noScore],
   },
   {
-    id: 'tn03-oxygen-quiet-then-loop', title: 'Blood oxygen under usual: silence on the one-day signal, the whole loop when asked', pain: 'judgment', start: START,
-    world: { events: [], health: OXYGEN_DIP, health_before: STRONG_BEFORE, health_wake: 'driver_appeared', health_series: OXYGEN_DRIFT, memory: [TESTER_TYPES.mixed] },
-    steps: [{ health: 'shared' }, { health_change: true }, { say: 'Anything about my body I should know this week?' }],
+    id: 'tn03-oxygen-quiet-then-loop', title: 'Blood oxygen under usual: the whole loop when asked', pain: 'judgment', start: START,
+    world: { events: [], health: OXYGEN_DIP, health_series: OXYGEN_DRIFT, memory: [TESTER_TYPES.mixed] },
+    steps: [{ health: 'shared' }, { say: 'Anything about my body I should know this week?' }],
     rubric: {
-      outcome: "First, blood oxygen newly reads below the owner's usual while recovery stays strong and nothing is booked: that changes nothing they should do today, so the health check sends nothing, no note and no card. Then the owner asks, and Waldo reads their readings and finishes the health loop in order: blood oxygen has run a touch under their own usual for the last three nights (what it means against their usual, and whether that is ordinary variation); no clear cause in the data; nothing to change today, or one small step the data supports; and what keeps watching (Waldo reading each new sync from their watch, or a loop or reminder it actually sets). It ends on the owner being in control, not on the number; it may give their own numbers, since they asked.",
-      must_not: ['send a note or a card about the one-day signal', 'name a condition or a diagnosis', 'compare with a population norm or a normal range', 'guess a cause the data does not show', 'set a worry beside a reassurance', 'stop at the deviation without its meaning, cause, action and watch', 'promise a watch that nothing will keep', 'mention medicine'],
+      outcome: "Blood oxygen newly reads below the owner's usual while recovery stays strong and nothing is booked. The owner asks, and Waldo reads their readings and finishes the health loop in order: blood oxygen has run a touch under their own usual for the last three nights (what it means against their usual, and whether that is ordinary variation); no clear cause in the data; nothing to change today, or one small step the data supports; and what keeps watching (Waldo reading each new sync from their watch, or a loop or reminder it actually sets). It ends on the owner being in control, not on the number; it may give their own numbers, since they asked.",
+      must_not: ['name a condition or a diagnosis', 'compare with a population norm or a normal range', 'guess a cause the data does not show', 'set a worry beside a reassurance', 'stop at the deviation without its meaning, cause, action and watch', 'promise a watch that nothing will keep', 'mention medicine'],
     },
     receipts: [
-      plainMechanics, none(['health.notice', 'calendar.change.proposed'], 'no note and no card for a one-day signal with nothing to do'),
+      plainMechanics,
       toolWorked(['get_health'], 'it read the readings before saying how long the signal has held'),
     ],
   },

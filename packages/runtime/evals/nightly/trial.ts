@@ -39,7 +39,6 @@ export type Step =
   | Readonly<{ late_answer: string }>
   | Readonly<{ health: 'shared' | 'withdrawn' }>
   // The owner's derived health moves zone and the health trigger runs, with one structured model call.
-  | Readonly<{ health_change: true }>
   | Readonly<{ mail_arrives: SeedMail }>
   // A background job reads outside words (a mail's text) and answers with its sourceTaint 'external', as a mail follow-up does.
   | Readonly<{ outside_job: string }>
@@ -221,11 +220,6 @@ export const runTrial = async (scenario: TrialScenario, deps: Readonly<{ gateway
       } else if ('mail_arrives' in step) {
         world.deliver(step.mail_arrives);
         transcript.push({ role: 'world', text: `New mail arrives from ${step.mail_arrives.from}: "${step.mail_arrives.subject}".` });
-      } else if ('health_change' in step) {
-        const { outcome, proposal, notice } = await world.healthChange((id, prompt, format) => responder.prompt(id, 1, prompt, time, [], async () => undefined, format));
-        transcript.push({ role: 'world', text: `${scenario.world.health_wake && scenario.world.health_wake !== 'zone_change' ? 'A health signal moves outside the owner\'s usual' : 'The owner\'s health moves zone'} and the health trigger runs (${outcome}).` });
-        if (proposal) transcript.push({ role: 'waldo', surface: 'notification', text: proposal.reason });
-        if (notice) transcript.push({ role: 'waldo', surface: 'notification', text: notice });
       } else {
         world.shareHealth(step.health === 'shared');
         transcript.push({ role: 'world', text: step.health === 'shared' ? 'The owner shares health data.' : 'The owner withdraws health sharing.' });

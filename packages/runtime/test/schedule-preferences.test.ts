@@ -97,18 +97,12 @@ describe('schedule preferences', () => {
     });
   });
 
-  it('keeps the health proposal mode as the owner set it, shows it in the ledger line, and reset returns it to auto', async () => {
+  it('takes no health proposal kind or mode: the health trigger is retired, and a stored row of it is ignored', async () => {
     await withOwner(async ({ prefs, call }) => {
-      expect(prefs.healthMode()).toBe('auto');
-      expect(schedulePreferencesLine(prefs.all(), prefs.healthMode())).toContain('health_proposals (one proposed plan change when a health zone change meets a coming decision) on, auto');
-      await call({ action: 'on', kind: 'health_proposals', mode: 'shadow' });
-      expect([prefs.healthMode(), prefs.enabled('health_proposals')]).toEqual(['shadow', true]);
-      expect(schedulePreferencesLine(prefs.all(), prefs.healthMode())).toContain('on, shadow');
-      await call({ action: 'off', kind: 'health_proposals' });
-      expect([prefs.healthMode(), prefs.enabled('health_proposals')]).toEqual(['shadow', false]);
-      expect(schedulePreferencesLine(prefs.all(), prefs.healthMode())).toContain('health_proposals (one proposed plan change when a health zone change meets a coming decision) off');
-      await call({ action: 'reset' });
-      expect([prefs.healthMode(), prefs.enabled('health_proposals')]).toEqual(['auto', true]);
+      expect(() => call({ action: 'off', kind: 'health_proposals' })).toThrow();
+      expect(() => call({ action: 'on', kind: 'followups', mode: 'shadow' })).toThrow();
+      expect(Object.keys(prefs.all())).not.toContain('health_proposals');
+      expect(schedulePreferencesLine(prefs.all())).not.toContain('health');
     });
   });
 
