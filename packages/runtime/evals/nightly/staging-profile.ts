@@ -102,7 +102,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   DEVICE_WEATHER: gap('the world serves no weather and the trial offers no get_weather; staging has it on once the WeatherKit secrets are set'),
   ARRIVAL_LOOK: gap('the world serves no device place, so no phone arrives anywhere; staging has it on'),
   ONBOARDING_LOOKUP: gap('no trial runs onboarding or the background owner look-up; staging has it on'),
-  HEALTH_ACTIONS: gap('it gates the health-protocols skill in the owner\'s catalog; the trial\'s skill book always offers it, as staging does'),
   HEALTH_COACHING: gap('the trial offers no set_sleep_need, and the world serves synthetic health with no stated sleep need'),
   HEALTH_WEAR_ALL_DAY: gap('the world serves no readings from Waldo\'s watch app; staging has it on from the deploy that follows migration 20261201130000'),
   HEALTH_WEAR_HRV: gap('the world serves no watch beat intervals; staging has it off until the validation nights the ADR-0081 writer amendment requires are recorded'),

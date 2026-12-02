@@ -50,7 +50,7 @@ it('two skills that together pass one procedure\'s cap both load and both join t
 
 it('the shipped health protocols and day shaping load together in one turn, as a wake reading body and day needs', async () => {
   const { curatedSkills } = await import('../src/skills/curated-owner');
-  const catalog = curatedSkills(true, true);
+  const catalog = curatedSkills(true);
   const health = catalog.find((skill) => skill.name === 'health-protocols')!, shaping = catalog.find((skill) => skill.name === 'day-shaping')!;
   expect(blockBytes([shaping, health])).toBeGreaterThan(BUNDLED_SKILL_MAX_BYTES);
   await withBook('skills-health-shaping', catalog, async (book) => {

@@ -9,7 +9,7 @@ import { localTrustedBriefScheduleInput } from '../../src/llm/run-loop-adapters'
 
 export const trialSkillBook = (sql: SqlStorage) => {
   const owner = localTrustedBriefScheduleInput().admission.verified_authority.principal_ref;
-  const open = (turnId: string) => createJobSkillCapability(sql, { owner, turnId, trigger: 'user_message', ownerText: '', assertCurrent: async () => undefined, catalog: curatedSkills(true) });
+  const open = (turnId: string) => createJobSkillCapability(sql, { owner, turnId, trigger: 'user_message', ownerText: '', assertCurrent: async () => undefined, catalog: curatedSkills() });
   let current = open('trial-start');
   const capability: OwnerSkillCapability = Object.freeze({
     handlers: current.handlers.map(handler => ({ ...handler, handle: (args: never, ctx: never) => current.handlers.find(live => live.name === handler.name)!.handle(args, ctx) })),
