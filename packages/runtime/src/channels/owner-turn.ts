@@ -612,9 +612,9 @@ export const createOwnerResponder = (
       // Owner-turn-only tools: a job prompt never decides to bring back an approval, and only the owner's own turn has a chat waiting on a progress note.
       // A job's tool list names what it may reach; choosing a reviewed procedure reaches nothing, so every job may load one.
       // With the harness loader, a run Waldo started with a list of tools reaches every tool the owner's turn would, through
-      // find_tools: its list only shapes its view (lean or not) and its direct tools. What it may do is checked per call at
+      // find_tools: its list only shapes its direct tools. What it may do is checked per call at
       // dispatch (taint, cards, held tools, the health fence), as in the owner's own turn. Without the loader every admitted
-      // tool would sit in the function list, so a run keeps its list; a lean run is offered the shared menu and may call all of it.
+      // tool would sit in the function list, so a run keeps its list.
       const eligibilityStarted = Date.now();
       const ranTools: string[] = [];
       // One catalogue (ADR-0089): with the loader every run is offered every tool, and a job's names only shape its direct

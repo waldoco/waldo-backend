@@ -106,7 +106,7 @@
       "WHATSAPP_QUIET_MS": "3000",
       "WALDO_COST_LEDGER_SYNC": "off",
       "WALDO_FORGET_BARRIER": "off",
-      "WALDO_TOOL_LOADER": "off",
+      "WALDO_TOOL_LOADER": "harness",
       "WALDO_COMPACTION": "off",
       "WALDO_COMPACTION_WAKE": "0",
       "WALDO_HISTORY_BUDGET_TOKENS": "120000",

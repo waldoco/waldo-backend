@@ -136,7 +136,7 @@ The [harness reading guide](HARNESS_READING_GUIDE_2026-12-02.md) (#2392) audits 
 3. **Worker checkpoint cuts.** `tasks/worker-loop.ts` `NOTE_MAX` (4,000) and `TOOL_OUTPUT_MAX` (32,768) cut what a resumed worker sees. Check whether a resume loses content it needs.
 4. **Quest count cap.** `onboarding/goal.ts` caps how many quests exist. Check it against the closed fence list; remove it if it is not a backstop.
 
-5. **`MODEL_SET_WAKES` switch.** #2391 removed its hold on the `open_loop` menu; the switch itself remains. Off (production's default in `wrangler.jsonc`), a run Waldo starts cannot leave itself a follow-up with no mail behind it (`owner-do.ts` `loopHandlers`, `owner-turn.ts` `waldoOwnFollowUp`, `loops.ts` self-loops, `hooks/registry.ts`). Retire it so self-set follow-ups are always on, keeping the 48-a-day backstop. B's item; the owner chose to leave it for the next account.
-6. **Still in drafts:** `HEALTH_ACTIONS` retirement and production on the harness tool list (#2381); outside-content runs and the `claims.ts` number bans (#2377). None restricts staging today, where the switches are on; all of them restrict production until they land.
+5. **`MODEL_SET_WAKES` switch: done.** B retired it in #2395 (`5b0ffaa0a`). Waldo's own follow-ups are on for every run, flagged runs included with no card, under the 48-a-day backstop alone. Ships in deploy 8.
+6. **Production on the one catalogue: merged** (#2381, `4ff16ff9f`), live at the production go. A run may start, cancel and steer tasks with no extra refusal (orchestrator ruling); the 30-an-hour start backstop holds it. **Still open from #2381's body:** retire `HEALTH_ACTIONS` (it hides the health-protocols skill) and fix the scribe-redos timing test. **Still a draft:** outside-content runs and the `claims.ts` number bans (#2377).
 
 The backstops (120 s turn, 14 min alarm, 200 task rounds, 48 self-set timers a day) are on the fence list and stay.

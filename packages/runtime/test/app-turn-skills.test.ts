@@ -101,7 +101,8 @@ it('the catalog names every reviewed skill by its exact version and purpose, and
     for (const skill of CURATED_SKILLS) expect(system).toContain(`\n- ${skill.name}@${skill.version}: ${skill.trigger_condition}\n`.slice(0, -1));
     expect(system).not.toContain('conservative_utf8_byte_upper_bound');
     expect(system).not.toContain('Tools available in this chat');
-    expect(model.tools[0]).toEqual(expect.arrayContaining(['skills_load', 'skills_list']));
+    // skills_load is in the function list; skills_list, like every tool beyond the core list, is reached through find_tools.
+    expect(model.tools[0]).toEqual(expect.arrayContaining(['skills_load', 'find_tools', 'use_tool']));
   });
 });
 
