@@ -259,7 +259,7 @@ describe('per-sample rejection', () => {
     expect([HEALTH_PROVIDER_REVISION_V1, HEALTH_PER_SAMPLE_REVISION_V1]).toEqual([2, 3]);
   });
   it('reads the envelope strictly and leaves each change to be checked on its own', () => {
-    const changes = [sleep, { signal: 'blood_glucose', value: 'x' }, 7, null];
+    const changes = [sleep, { signal: 'insulin_dose', value: 'x' }, 7, null];
     expect(healthIngestEnvelopeV1Schema.safeParse({ ...batch, samples: changes, deletions: [{ nonsense: true }] }).success).toBe(true);
     // The server sets the per-sample mode itself; a client cannot name it, or any other key.
     rejected(healthIngestEnvelopeV1Schema, [
@@ -272,8 +272,8 @@ describe('per-sample rejection', () => {
     const deletion = { sample_id: 'HK:gone', signal: 'spo2', revision: 3 };
     expect(checkHealthChangeV1('deletion', 0, deletion)).toEqual({ ok: true, change: deletion });
     expect(checkHealthChangeV1('sample', 4, { ...sleep, value: 1441 })).toEqual({ ok: false, rejection: { change: 'sample', index: 4, signal: 'sleep_duration', reason: 'invalid_sample' } });
-    expect(checkHealthChangeV1('sample', 5, { ...sleep, signal: 'blood_glucose', unit: 'mmol_per_l' })).toEqual({ ok: false, rejection: { change: 'sample', index: 5, signal: null, reason: 'unsupported_signal' } });
-    expect(checkHealthChangeV1('deletion', 1, { ...deletion, signal: 'atrial_fibrillation_burden' })).toEqual({ ok: false, rejection: { change: 'deletion', index: 1, signal: null, reason: 'unsupported_signal' } });
+    expect(checkHealthChangeV1('sample', 5, { ...sleep, signal: 'insulin_dose', unit: 'mmol_per_l' })).toEqual({ ok: false, rejection: { change: 'sample', index: 5, signal: null, reason: 'unsupported_signal' } });
+    expect(checkHealthChangeV1('deletion', 1, { ...deletion, signal: 'insulin_dose' })).toEqual({ ok: false, rejection: { change: 'deletion', index: 1, signal: null, reason: 'unsupported_signal' } });
     expect(checkHealthChangeV1('deletion', 2, { ...deletion, revision: -1 })).toEqual({ ok: false, rejection: { change: 'deletion', index: 2, signal: 'spo2', reason: 'invalid_sample' } });
     for (const hostile of [null, 7, 'sleep', [], { signal: 42 }, { signal: '__proto__' }, { ...sleep, extra: 'x' }, { ...sleep, unit: 'hours' }]) {
       const verdict = checkHealthChangeV1('sample', 0, hostile);
@@ -287,7 +287,7 @@ describe('per-sample rejection', () => {
     expect(healthIngestReceiptV1Schema.safeParse({ ...receipt, rejected: [rejection, { ...rejection, change: 'deletion', index: 0, signal: null, reason: 'unsupported_signal' }, { ...rejection, reason: 'revision_conflict' }] }).success).toBe(true);
     rejected(healthIngestReceiptV1Schema, [
       { ...receipt, rejected: [{ ...rejection, value: 97 }] }, { ...receipt, rejected: [{ ...rejection, index: 128 }] }, { ...receipt, rejected: [{ ...rejection, index: -1 }] },
-      { ...receipt, rejected: [{ ...rejection, reason: 'too_high' }] }, { ...receipt, rejected: [{ ...rejection, signal: 'blood_glucose' }] },
+      { ...receipt, rejected: [{ ...rejection, reason: 'too_high' }] }, { ...receipt, rejected: [{ ...rejection, signal: 'insulin_dose' }] },
       { ...receipt, rejected: Array.from({ length: 129 }, () => rejection) },
     ]);
     expect(healthChangeRejectionReasonV1Schema.options).toEqual(['invalid_sample', 'unsupported_signal', 'revision_conflict']);

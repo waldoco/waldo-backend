@@ -43,6 +43,6 @@ describe('the app source: consent at revision 16', () => {
     expect(defined.length).toBeGreaterThan(10);
     for (const [name, value] of defined) expect(APP_SERVED_REVISIONS['health'], name).toBeGreaterThanOrEqual(value);
     expect(APP_SERVED_REVISIONS['health']).toBe(ingest.HEALTH_CONTRACT_REVISION_V1);
-    expect(APP_SERVED_REVISIONS['health']).toBe(21);
+    expect(APP_SERVED_REVISIONS['health']).toBe(22);
   });
 });
