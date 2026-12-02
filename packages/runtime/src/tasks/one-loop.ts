@@ -6,7 +6,7 @@ import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } f
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-context';
-import { LOOP_DUE_PREFIX, localDay, loopDueId, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
+import { BEAT_PREFIX, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
@@ -82,7 +82,7 @@ export type OneLoopDeps = Readonly<{
   // Runs that ended with a card waiting, kept so the run after the owner decides carries on from them (tasks/loop-checkpoint.ts).
   checkpoints?: Pick<LoopCheckpoints, 'save' | 'take' | 'drop'>;
 }>;
-export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'owner' | 'wake' | 'breaker' | null; until?: string }>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline' | 'beat'; held: 'spend' | 'owner' | 'wake' | 'breaker' | null; until?: string }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
@@ -102,6 +102,7 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
   const floor = deps.now() + MIN_TIMER_MS;
   for (const [index, timer] of timers.entries()) {
     if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
+    if (timer.op === 'rhythm') { deps.jobs.setRhythm({ day_minutes: timer.day_minutes, night_minutes: timer.night_minutes }); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
     if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
     else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
@@ -125,7 +126,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   // A run already holds the lease, or the loop breaker is tripped: this one waits a minute and is tried again.
   const got = spent ? null : deps.lease.acquire('wake', trace);
   const waits = got !== null && !got.ok ? deps.now() + 60_000 : null;
-  deps.started?.({ event: 'loop_run_start', trace, trigger: job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
+  deps.started?.({ event: 'loop_run_start', trace, trigger: job.id.startsWith(BEAT_PREFIX) ? 'beat' : job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
     held: spent ? 'spend' : got !== null && !got.ok ? got.held : null, ...(waits === null ? {} : { until: new Date(waits).toISOString() }) });
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
@@ -247,17 +248,21 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
     return null;
   }
-  return runJob(deps, job);
+  const outcome = await runJob(deps, job);
+  // Every run that settled moves the next heartbeat out by the rhythm; one placed again shortly (fenced, waiting) does not.
+  if (outcome !== 'fenced') await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+  return outcome;
 };
 
 export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops'>): Promise<void> => {
   if (deps.openLoops) await syncLoopDueWakes(deps.jobs, deps.openLoops(), deps.now(), deps.zone(), deps.baseline?.());
 };
 
-// Seeds the day's baseline, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,
+// Seeds the day's baseline, the heartbeat, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,
 // and idempotent.
 export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview' | 'openLoops'>): Promise<void> => {
   await seedBaseline(deps.jobs, deps.now(), deps.zone(), deps.baseline?.());
+  await placeBeat(deps.jobs, deps.now(), deps.zone(), deps.baseline?.(), true);
   if (deps.lifeReview) for (const which of ['night', 'week'] as const) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
   await syncLoopDue(deps);
 };
