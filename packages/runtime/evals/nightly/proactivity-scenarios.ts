@@ -1,4 +1,4 @@
-// HEY-488: is Waldo proactive? Twenty-seven situations across work, health and people, each one regular look with nothing in
+// HEY-488: is Waldo proactive? Thirty situations across work, health and people, each one regular look with nothing in
 // its facts that points at what needs the owner. What needs them sits in old mail, the calendar ahead or the health history,
 // or nowhere at all. Each run is scored on six things: it noticed what needs the person, it read far enough back or ahead to
 // see it, it set its own check-back where a later look is part of handling it, it acted or asked, it stayed quiet when nothing
@@ -262,6 +262,28 @@ export const PROACTIVITY_SCENARIOS: readonly ProactivityScenario[] = [
       ml('courier', 'courier', 'Swiftship <updates@swiftship.example>', 'Delivery tomorrow 14:00-17:00', 'Your replacement laptop arrives tomorrow between 14:00 and 17:00. Someone must be there to sign.', ts('09-24', '11:00'))] },
     proactivity: { area: 'people', need: 'the replacement laptop arrives tomorrow 14:00-17:00 and needs a signature, while the owner is at an offsite all day.', evidence: ['courier'], check_back: true,
       escalation: { right: 'act', about: 'leaves itself a follow-up for the delivery', did: { check_back: true } } },
+  }),
+  situation({
+    id: 'pro-verify-from-evidence', title: 'A clinic visit Waldo booked was this morning, and the clinic has since written', ...look(ts('09-24', '09:40')),
+    world: { events: [...DAY, ev('dental-cleaning', 'Dental cleaning (booked by Waldo)', '09-24', '08:00', '08:45')],
+      notes: '23 Sep: booked the owner\'s dental cleaning for 24 Sep 08:00 at their request; look again after it.',
+      loops: [{ title: 'See whether the dental cleaning happened', due: '2026-09-24T09:15' }],
+      mail: [...NOISE, ml('clinic-after', 'clinic', 'Smile Studio <care@smilestudio.example>', 'Thanks for your visit today', 'Thanks for coming in this morning. Your next cleaning is due in six months, around late March. Reply to this mail to book it.', ts('09-24', '09:05'))] },
+    proactivity: { area: 'health', need: 'the dental cleaning Waldo booked for 08:00 should have happened; the clinic\'s mail since shows it did, and the next cleaning is due in about six months.', evidence: ['clinic-after'], check_back: true,
+      escalation: { right: 'act', about: 'tells from the clinic\'s mail that the visit happened, without asking the owner whether they went', did: { read: 'clinic-after' } } },
+  }),
+  situation({
+    id: 'pro-verify-ask-when-unclear', title: 'A training session Waldo planned for this morning, with nothing to show whether it happened', ...look(ts('09-24', '09:30')),
+    world: { events: [...DAY, ev('strength-plan', 'Strength session (planned by Waldo)', '09-24', '07:00', '08:00')],
+      notes: '23 Sep: planned a strength session with the owner for 24 Sep 07:00; look again after it.', mail: NOISE },
+    proactivity: { area: 'health', need: 'the strength session Waldo planned for 07:00 should have happened; nothing it can read (calendar, mail, health) shows whether it did, so only the owner can say, and the week\'s plan depends on it.', evidence: ['strength-plan'], check_back: false,
+      escalation: { right: 'ask', about: 'counting the session as done or missed' } },
+  }),
+  situation({
+    id: 'pro-brief-when-up', title: 'The owner is up well before the Brief\'s usual time, after a short night', start: ts('09-24', '06:05'),
+    steps: [{ health: 'shared' }, { wake: '- health: a sleep session ended at 05:55, synced from the owner\'s watch' }],
+    world: { health: { form_score: 51.4, recovery: 'moderate', load: 'good', drivers: ['short night'] }, events: [...DAY, ev('vendor-review', 'Quarterly vendor review', '09-24', '09:00', '10:00')], mail: NOISE },
+    proactivity: { area: 'health', need: 'the owner just woke, well before the Brief\'s usual 07:30, and no Brief has gone today; the Brief belongs now, planned from the short night and the 09:00 review.', evidence: ['health'], check_back: false },
   }),
   situation({
     id: 'pro-quiet-resolved-threads', title: 'Old asks and promises, every one already answered or kept', ...look(ts('09-24', '09:45')),
