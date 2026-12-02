@@ -42,8 +42,14 @@ describe('deep read args', () => {
     expect(queryHealthArgsSchema.safeParse({ view: 'form', from: '2026-11-29', to: '2026-11-29', signals: ['spo2'] }).success).toBe(false);
     expect(queryHealthArgsSchema.safeParse({ ...aggregate, metric: 'overnight_hrv', method: 'rmssd', grain: 'dow', compare_metric: 'resting_heart_rate', lag_days: 1 }).success).toBe(true);
     expect(queryHealthArgsSchema.safeParse(daily).success).toBe(true);
+    // The kinds of health revision 22: named once on metric, taken by the second metric and the daily signals, never a route.
+    expect(queryHealthArgsSchema.safeParse({ ...aggregate, metric: 'water_window', compare_metric: 'walking_speed_window', lag_days: 0 }).success).toBe(true);
+    expect(queryHealthArgsSchema.safeParse({ ...daily, signals: ['height', 'blood_pressure', 'water_window'] }).success).toBe(true);
     for (const bad of [
       {},
+      { ...aggregate, metric: 'workout_route' },
+      { ...aggregate, compare_metric: 'workout_route', lag_days: 0 },
+      { ...daily, signals: ['workout_route'] },
       { ...aggregate, signals: ['spo2'] },
       { ...aggregate, grain: 'day' },
       { ...aggregate, metric: 'sleep_midpoint' },
