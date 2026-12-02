@@ -1,12 +1,12 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { FACTS_MERGE_MS, loopJobs, zonedMinute } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
-import { runLoopTimer, type OneLoopDeps } from '../src/tasks/one-loop';
+import { runLoopTimer, type LoopRunStart, type OneLoopDeps } from '../src/tasks/one-loop';
 import { runLease } from '../src/tasks/run-lease';
 import { nothingToSend } from './helpers/run-end';
 
@@ -79,6 +79,58 @@ describe('a loop run that keeps failing', () => {
       sql.exec('DELETE FROM schedule WHERE id = ?', facts.id);
       await h.jobs.factsArrived();
       expect(h.row(facts.id)).toMatchObject({ status: 'armed' });
+    });
+  });
+});
+
+describe('the lines a paused, backed-off or resumed wake prints', () => {
+  it('prints the kind, attempts, the time it runs next and the error class, and no id, on each back-off and on recovery', async () => {
+    await inObject('loop-failure-log', async (sql, storage) => {
+      let failing = true;
+      const h = harness(sql, storage, async () => { if (failing) throw new TypeError('provider down'); return nothingToSend('ok'); });
+      const facts = await h.jobs.factsArrived();
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        for (let attempt = 0; attempt < 2; attempt += 1) { h.clock.now = h.row(facts.id)!.due_at; await h.pass(); }
+        failing = false;
+        h.clock.now = h.row(facts.id)!.due_at;
+        await h.pass();
+        const lines = spy.mock.calls.map(([line]) => { try { return JSON.parse(String(line)) as Record<string, unknown>; } catch { return null; } })
+          .filter(line => line !== null && String(line.hop).startsWith('schedule_'));
+        expect(lines).toEqual([
+          { hop: 'schedule_retry', ok: false, code: 'loop_run', detail: 'TypeError', attempts: 1, until: new Date(T0 + FACTS_MERGE_MS + 30_000).toISOString() },
+          { hop: 'schedule_retry', ok: false, code: 'loop_run', detail: 'TypeError', attempts: 2, until: expect.any(String) },
+          { hop: 'schedule_resume', ok: true, code: 'loop_run', detail: 'recovered', attempts: 2, until: expect.any(String) },
+        ]);
+        expect(JSON.stringify(lines)).not.toContain(facts.id);
+      } finally { spy.mockRestore(); }
+    });
+  });
+
+  it('prints when a paused row resumes', async () => {
+    await inObject('loop-failure-reap', async (sql, storage) => {
+      const h = harness(sql, storage, async () => nothingToSend('ok'));
+      await h.scheduler.schedule({ id: 'reminder:paused', kind: 'reminder', occurrenceAt: T0, dueAt: T0, payloadRefs: { id: 'reminder:paused' } });
+      sql.exec("UPDATE schedule SET status = 'quarantined', quarantined_until = ?, attempts = 3 WHERE id = 'reminder:paused'", T0 - 1_000);
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await h.scheduler.dispatchDue({ reminder: async () => undefined });
+        const resumed = spy.mock.calls.map(([line]) => String(line)).filter(line => line.includes('schedule_resume'));
+        expect(resumed.map(line => JSON.parse(line))).toEqual([{ hop: 'schedule_resume', ok: true, code: 'reminder', detail: 'pause_ended', attempts: 3, until: new Date(T0 - 1_000).toISOString() }]);
+      } finally { spy.mockRestore(); }
+    });
+  });
+
+  it('prints the run-start line with what held it when another run holds the lease', async () => {
+    await inObject('loop-failure-lease', async (sql, storage) => {
+      const h = harness(sql, storage, async () => nothingToSend('ok'));
+      const lines: LoopRunStart[] = [];
+      const deps: OneLoopDeps = { ...h.deps, started: line => { lines.push(line); } };
+      expect(h.deps.lease.acquire('owner', 'owner-turn').ok).toBe(true);
+      await h.jobs.arm({ id: 'follow_up:y:0', kind: 'follow_up', due_at: T0, note: 'check back', set_by: 'model' });
+      await h.scheduler.dispatchDue({ loop_run: async entry => { await runLoopTimer(deps, entry.payload_refs.id!); } });
+      expect(lines).toEqual([{ event: 'loop_run_start', trace: expect.any(String), trigger: 'timer', held: 'owner', until: new Date(T0 + 60_000).toISOString() }]);
+      expect(h.row('follow_up:y:0')).toMatchObject({ status: 'armed', due_at: T0 + 60_000 });
     });
   });
 });

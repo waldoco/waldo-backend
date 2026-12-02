@@ -80,7 +80,7 @@ export type OneLoopDeps = Readonly<{
   // Runs that ended with a card waiting, kept so the run after the owner decides carries on from them (tasks/loop-checkpoint.ts).
   checkpoints?: Pick<LoopCheckpoints, 'save' | 'take' | 'drop'>;
 }>;
-export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | null }>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | 'owner' | 'wake' | 'breaker' | null; until?: string }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
@@ -120,12 +120,14 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const at = deps.now(), zone = deps.zone();
   const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
   const spent = deps.spendStop?.('loop_run') === true;
+  // A run already holds the lease, or the loop breaker is tripped: this one waits a minute and is tried again.
+  const got = spent ? null : deps.lease.acquire('wake', trace);
+  const waits = got !== null && !got.ok ? deps.now() + 60_000 : null;
   deps.started?.({ event: 'loop_run_start', trace, trigger: job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
-    held: spent ? 'spend' : null });
+    held: spent ? 'spend' : got !== null && !got.ok ? got.held : null, ...(waits === null ? {} : { until: new Date(waits).toISOString() }) });
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
-  const got = deps.lease.acquire('wake', trace);
-  if (!got.ok) { await deps.jobs.postpone(job.id, deps.now() + 60_000); return 'fenced'; }
+  if (waits !== null) { await deps.jobs.postpone(job.id, waits); return 'fenced'; }
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
   const files = deps.files?.();
   const briefHeld = job.id.startsWith(BRIEF_PREFIX) && deps.briefOff?.() === true;

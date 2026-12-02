@@ -25,6 +25,10 @@ const PRODUCT_RETRY_DELAY_MS = 30_000;
 const DURABILITY_RETRY_CAP_MS = 15 * 60_000;
 export const QUARANTINE_AFTER_ATTEMPTS = 3;
 const QUARANTINE_MS = 24 * 60 * 60_000;
+// One line per pause, back-off and resume: the kind, the attempts so far, when it runs next and the error's class. No ids,
+// no payload, no message text.
+const logSchedule = (hop: 'schedule_retry' | 'schedule_quarantine' | 'schedule_resume', kind: ScheduleKind, detail: string, attempts: number, until: number) =>
+  console.log(JSON.stringify({ hop, ok: hop === 'schedule_resume', code: kind, detail, attempts, until: new Date(until).toISOString() }));
 // A loop run is the brain waking: it is never paused for a day. It retries with doubling waits up to this cap, and a new fact or
 // the model's own timer can place it sooner (loop-jobs.ts).
 const LOOP_RUN_RETRY_CAP_MS = 30 * 60_000;
@@ -285,6 +289,7 @@ export class Scheduler {
             continue;
           }
           this.complete(bumped, now);
+          if (bumped.attempts > 1) logSchedule('schedule_resume', bumped.kind, 'recovered', bumped.attempts - 1, now);
           if (delivery !== 'delivery_pending') this.settleRun(runId, 'ok', null, now);
           else { this.markHeartbeatDecision(runId, 'acted'); this.markDelivery(runId, 'pending'); }
           dispatched.push(bumped);
@@ -390,11 +395,11 @@ export class Scheduler {
     if (entry.kind === 'loop_run') {
       const delay = Math.min(PRODUCT_RETRY_DELAY_MS * 2 ** Math.max(0, entry.attempts - 1), LOOP_RUN_RETRY_CAP_MS);
       this.sql.exec('UPDATE schedule SET due_at = ?, updated_at = ? WHERE id = ? AND updated_at = ?', now + delay, now, entry.id, entry.updated_at);
-      console.log(JSON.stringify({ hop: 'schedule_retry', ok: false, code: 'loop_run_retry', detail: reason, attempts: entry.attempts, ms: delay }));
+      logSchedule('schedule_retry', entry.kind, reason, entry.attempts, now + delay);
       return 'retry';
     }
     if (scheduleKindCanQuarantine(entry.kind) && entry.attempts >= QUARANTINE_AFTER_ATTEMPTS) {
-      console.log(JSON.stringify({ hop: 'schedule_quarantine', ok: false, code: entry.kind, detail: reason, attempts: entry.attempts }));
+      logSchedule('schedule_quarantine', entry.kind, reason, entry.attempts, now + QUARANTINE_MS);
       this.sql.exec(
         `UPDATE schedule
             SET status = 'quarantined',
@@ -421,6 +426,7 @@ export class Scheduler {
       entry.id,
       entry.updated_at,
     );
+    logSchedule('schedule_retry', entry.kind, reason, entry.attempts, now + delay);
     return 'retry';
   }
 
@@ -661,6 +667,9 @@ export class Scheduler {
   }
 
   private reapQuarantine(now: number): void {
+    for (const row of this.sql.exec<{ kind: ScheduleKind; attempts: number; quarantined_until: number }>(`SELECT kind, attempts, quarantined_until FROM schedule WHERE ${PAUSE_ENDED}`, now)) {
+      logSchedule('schedule_resume', row.kind, 'pause_ended', row.attempts, row.quarantined_until);
+    }
     this.sql.exec(
       `UPDATE schedule
           SET status = 'armed',
