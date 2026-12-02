@@ -1059,10 +1059,11 @@ const keepGuarded = (callId: string, tool: ToolName, text: string, ctx: ToolDisp
   return { stored: store.put(kept, { call_id: callId, tool }), text: kept };
 };
 
-// null when the stored form is refused by the offload guard: then no part of the error is shown.
+// A long error is stored whole and its head shown, with the id read_tool_output pages it by. A call with no store (every loop
+// has one; an approved card's run shows no error text) keeps the error whole. null when the stored form is refused by the
+// offload guard: then no part of the error is shown.
 const boundedError = (callId: string, error: string, ctx: ToolDispatcherContext, store?: ToolOutputStore): string | null => {
-  if (error.length <= MAX_TOOL_ERROR_CHARS) return error;
-  if (store === undefined) return `${error.slice(0, MAX_TOOL_ERROR_CHARS)}\n[cut: ${error.length - MAX_TOOL_ERROR_CHARS} more characters]`;
+  if (error.length <= MAX_TOOL_ERROR_CHARS || store === undefined) return error;
   const guarded = guardForOffload({
     payload: error,
     destination: 'internal_context',
@@ -1072,7 +1073,7 @@ const boundedError = (callId: string, error: string, ctx: ToolDispatcherContext,
   if (!guarded.ok) return null;
   const text = typeof guarded.payload === 'string' ? guarded.payload : JSON.stringify(guarded.payload);
   const stored = store.put(text, { call_id: callId });
-  return `${text.slice(0, MAX_TOOL_ERROR_CHARS)}\n[full error stored as ${stored.id}: ${stored.stored_chars} of ${stored.original_chars} characters kept; call read_tool_output with this id, offset and length to read more]`;
+  return `${text.slice(0, MAX_TOOL_ERROR_CHARS)}\n[full error stored as ${stored.id}: ${stored.stored_chars} characters total; call read_tool_output with this id, offset and length to read more]`;
 };
 
 // How long the turn waits for this call: a read with no claimable effect gets the read limit (a long read, the turn's
