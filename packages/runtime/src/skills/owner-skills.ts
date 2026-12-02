@@ -7,7 +7,7 @@ type Sql = Pick<SqlStorage, 'exec'>;
 export type SkillAuthor = 'waldo' | 'owner';
 // from_outside: Waldo wrote this version in a run that had read someone else's words, so it may carry them.
 export type OwnerSkill = Readonly<{ name: string; summary: string; body: string; version: number; set_by: SkillAuthor; locked: boolean; proposal: string | null; retired: boolean; from_outside: boolean }>;
-export type SkillWrite = Readonly<{ ok: true; applied: 'version' | 'proposal'; version: number }> | Readonly<{ ok: false; reason: 'invalid' | 'not_found' | 'no_proposal' }>;
+export type SkillWrite = Readonly<{ ok: true; applied: 'version' | 'proposal'; version: number }> | Readonly<{ ok: false; reason: 'invalid' | 'not_found' | 'no_proposal' | 'removed_by_owner' }>;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_BODY = 40_000;
@@ -51,6 +51,7 @@ export const ownerSkills = (sql: Sql, now: () => number) => {
   const write = (name: string, summary: string, body: string, by: SkillAuthor, outside = false): SkillWrite => {
     if (!NAME.test(name) || summary.trim() === '' || summary.length > MAX_SUMMARY || body.trim() === '' || body.length > MAX_BODY) return { ok: false, reason: 'invalid' };
     const current = row(name);
+    if (current && current.retired === 1 && current.locked === 1 && by === 'waldo') return { ok: false, reason: 'removed_by_owner' };
     if (current && current.locked === 1 && by === 'waldo') {
       sql.exec('UPDATE owner_skills SET proposal = ?, proposal_summary = ? WHERE name = ?', body, summary, name);
       return { ok: true, applied: 'proposal', version: current.version };
@@ -67,7 +68,11 @@ export const ownerSkills = (sql: Sql, now: () => number) => {
       return version(name, current.version + 1, current.proposal_summary ?? current.summary, current.proposal, 'owner', true);
     },
     drop: (name: string) => sql.exec('UPDATE owner_skills SET proposal = NULL, proposal_summary = NULL WHERE name = ?', name).rowsWritten > 0,
-    retire: (name: string, by: SkillAuthor) => sql.exec(`UPDATE owner_skills SET retired = 1 WHERE name = ?${by === 'waldo' ? ' AND locked = 0' : ''}`, name).rowsWritten > 0,
+    // The owner's removal locks the skill as well, so it stays removed until the owner writes it again; Waldo retires only
+    // what the owner never touched, and versions are kept either way.
+    retire: (name: string, by: SkillAuthor) => sql.exec(by === 'owner'
+      ? 'UPDATE owner_skills SET retired = 1, locked = 1, proposal = NULL, proposal_summary = NULL WHERE name = ?'
+      : 'UPDATE owner_skills SET retired = 1 WHERE name = ? AND locked = 0', name).rowsWritten > 0,
     load: (name: string): OwnerSkill | null => { const found = row(name); return found && found.retired === 0 ? toSkill(found) : null; },
     all: (): readonly OwnerSkill[] => sql.exec<Row>('SELECT * FROM owner_skills ORDER BY name').toArray().map(toSkill),
     versions: (name: string) => sql.exec<{ version: number; set_by: SkillAuthor; at: number }>('SELECT version, set_by, at FROM owner_skill_versions WHERE name = ? ORDER BY version', name).toArray(),

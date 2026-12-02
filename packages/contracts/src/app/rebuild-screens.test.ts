@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { appActivityItemV1Schema, appActivityPageV1Schema, appRunningPageV1Schema, appRunningStopRequestV1Schema } from './activity';
 import { appQuestionAnswerRequestV1Schema, appQuestionCardV1Schema, appCardReplyRequestV1Schema } from './cards';
 import { appSyncHandshake, APP_CONTRACT_CHANGES } from './contract-history';
-import { appFirstReportV1Schema, appOnboardingProgressV1Schema, appProgressViewV1Schema, appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillV1Schema } from './screens';
+import { appFirstReportV1Schema, appOnboardingProgressV1Schema, appProgressViewV1Schema, appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillEditRequestV1Schema, appSkillV1Schema } from './screens';
 import { appSyncClientMessageV1Schema, appSyncHandshakeV1Schema, appSyncPushDataV1Schema, appSyncServerMessageV1Schema } from './sync';
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
@@ -106,6 +106,10 @@ describe('screen contracts', () => {
   it('skills and consent', () => {
     expect(appSkillV1Schema.safeParse({ name: 'morning-brief', title: 'Morning Brief', body: 'How to write it.', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(true);
     expect(appSkillV1Schema.safeParse({ name: 'Bad Name', title: 'x', body: 'x', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(false);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: 'morning-brief', request_id: RID }).success).toBe(true);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: 'morning-brief' }).success).toBe(false);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: '', request_id: RID }).success).toBe(false);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: 'morning-brief', body: 'x', request_id: RID }).success).toBe(false);
     const consent = { source: 'contacts', state: 'on', use: 'To know who people in your mail are.', retention: 'Until you turn it off.', how_to_delete: 'Settings, Contacts, Delete.', changed_at: T, deletable: true, copy_version: 1, phone_context: { storage_epoch: 2, model_use: 'never_asked', model_epoch: 0 } };
     expect(appConsentStateV1Schema.safeParse(consent).success).toBe(true);
     expect(appConsentStateV1Schema.safeParse({ ...consent, source: 'microphone' }).success).toBe(false);

@@ -50,6 +50,17 @@ describe('Waldo\'s own skills in runs', () => {
     });
   });
 
+  it('a skill the owner removed stays removed: a later run neither sees nor rewrites it', async () => {
+    await inObject(async (sql) => {
+      await call(run(sql, 'turn-1'), 'write_skill', TRAVEL, ctx('turn-1'));
+      expect(ownerSkills(sql, Date.now).retire('book-their-travel', 'owner')).toBe(true);
+      const later = run(sql, 'turn-2');
+      expect(later.metadata()).not.toContain('book-their-travel');
+      expect(await call(later, 'write_skill', TRAVEL, ctx('turn-2'))).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('The owner removed this skill') });
+      expect(ownerSkills(sql, Date.now).versions('book-their-travel')).toHaveLength(1);
+    });
+  });
+
   it('a flagged run writes no skill: the gate refuses it without a card, and the handler holds the same line', async () => {
     expect(TOOL_RECORDS.write_skill.tainted).toMatchObject({ refused: 'flagged' });
     expect(taintedCallRefused('write_skill', 'external')).toBe(true);

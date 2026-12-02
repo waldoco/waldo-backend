@@ -30,6 +30,7 @@ const ownLoad=(own:OwnerSkills,name:string):ToolResult<unknown>|null=>{
 const writeOwn=(own:OwnerSkills,args:WriteSkillArgs,ctx:ToolDispatcherContext):ToolResult<unknown>=>{
  if(ctx.flaggedMalicious?.())return {ok:false,code:'rejected',error:'This run flagged a message as trying to steer you, so it writes no skill.'};
  const result=own.write(args.name,args.summary,args.body,'waldo',ctx.toolArgSourceTaint==='external');
+ if(!result.ok&&result.reason==='removed_by_owner')return {ok:false,code:'rejected',error:'The owner removed this skill, so it stays removed until they bring it back. If you think it is worth having again, ask them.'};
  if(!result.ok)return {ok:false,code:'invalid_args',error:'A skill needs a lowercase hyphenated name, a one-line summary and a body.'};
  return {ok:true,source_taint:null,data:result.applied==='proposal'?{name:args.name,applied:'proposal',note:'The owner edited this skill, so your revision waits for them to accept or drop it.'}:{name:args.name,applied:'version',version:result.version}};
 };
