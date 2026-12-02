@@ -1,12 +1,13 @@
 name: verify
 
 on:
+  # Draft PRs run nothing; marking one ready runs it once, and each push to a ready PR runs it again.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   push:
     branches:
       - beta-mvp
-      - greenfield/harness-foundation
       - main
 
 permissions:
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   verify:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # A run takes 12 to 17 minutes; past 45 something is hung, and failing then frees the runner instead of holding it for 6 hours.
     timeout-minutes: 45
@@ -112,6 +114,7 @@ jobs:
   # Falsifier for coverage: the shard totals must sum to the full runtime test count.
   verify-runtime:
     name: Runtime tests (shard ${{ matrix.shard }}/4)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # All shards remain diagnostic on failure, but a failed shard must fail CI.
     timeout-minutes: 30
@@ -145,6 +148,7 @@ jobs:
 
   verify-supabase:
     name: Supabase migrate-from-zero and pgTAP
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

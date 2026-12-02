@@ -49,4 +49,19 @@ describe('the run inventory', () => {
     const tools = new Set<string>(toolNameSchema.options);
     expect(sources().flatMap(source => source.tools).filter(name => !tools.has(name))).toEqual([]);
   });
+
+  it('names the owner\'s history, people, phone days, files, orders, tasks and skills when their tools are offered', async () => {
+    const lines = await inventoryOf(offered('read_mail_attachment', 'search_history', 'search_episodes', 'whats_new_since', 'person_view', 'device_day', 'workspace_list', 'list_artifacts', 'list_standing_orders', 'check_task', 'memory_files', 'skills_list', 'get_tasks'), sources());
+    expect(lines.map(line => line.read_with)).toEqual([
+      'read_mail_attachment', 'search_history or search_episodes', 'whats_new_since', 'person_view', 'device_day',
+      'workspace_list or list_artifacts', 'list_standing_orders', 'check_task', 'memory_files', 'skills_list', 'get_tasks',
+    ]);
+  });
+
+  it('names health history, logs and medicines only while the owner lets Waldo use their health', async () => {
+    const health = offered('query_health', 'get_health_baselines', 'list_health_logs', 'list_medications');
+    expect((await inventoryOf(health, sources({ health: () => true }))).map(line => line.read_with)).toEqual(['query_health or get_health_baselines', 'list_health_logs', 'list_medications']);
+    expect(await inventoryOf(health, sources({ health: () => false }))).toEqual([]);
+    expect(await inventoryOf(health, sources())).toEqual([]);
+  });
 });

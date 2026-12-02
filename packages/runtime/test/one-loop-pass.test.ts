@@ -356,16 +356,20 @@ describe('one loop pass', () => {
       expect(starts).toEqual([null, null, 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
     });
   });
-  it('daily Brief off: the Brief row is skipped with the owner\'s reason and no model run; Check-in and Close still run', async () => {
+  it('daily Brief off: the Brief still runs and is told the setting, and only its message is held; Check-in and Close speak as usual', async () => {
     await inObject('pass-brief-off', async (sql, storage) => {
-      const h = harness(sql, storage, () => nothingToSend('nothing new'), { briefOff: () => true });
+      const h = harness(sql, storage, () => sends('Morning. The deck is due at noon.'), { briefOff: () => true });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
-      expect(h.prompts).toHaveLength(0);
-      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'skipped', set_by: 'owner', reason: 'the owner turned the daily Brief off' });
+      expect(h.prompts).toHaveLength(1);
+      expect(h.prompts[0]).toContain('The owner turned the daily Brief off');
+      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.rows.at(-1)).toMatchObject({ outcome: 'held_consent', reason: 'the owner turned the daily Brief off' });
+      expect(h.deps.jobs.get('baseline:brief:2026-11-30')).toMatchObject({ status: 'done' });
       h.clock.now = zonedMinute('2026-11-30', 13 * 60 + 1, ZONE);
       await h.pass();
-      expect(h.prompts).toHaveLength(1);
+      expect(h.prompts).toHaveLength(2);
+      expect(h.outbox.sent).toHaveLength(1);
       expect(h.deps.jobs.get('baseline:check_in:2026-11-30')).toMatchObject({ status: 'done' });
     });
   });
