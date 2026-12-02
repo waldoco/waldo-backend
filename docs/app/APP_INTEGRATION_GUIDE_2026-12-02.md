@@ -225,6 +225,13 @@ Each item below runs on live routes in staging today. The app only has to call t
   - phone calendar with attendees, notes, links and RSVP (`device_calendar` 2, consent copy 2).
 
   Contacts and location points need the consent screen first (`/phone-context/consent`).
+- **Opening the app refreshes Home.**
+  1. On every foreground, including an open from a notification, send `POST /device/app-open` (`device` 1) with the screen it opened on.
+  2. Waldo starts a run within about 15 seconds. The run reads the day and may write the Home card.
+  3. When the card is written, the sync socket (or the silent push, when the app is closed) asks for the `today` topic.
+  4. On a `today` sync, and on open, re-read `GET /home-card` along with `/today`. `state: 'written'` carries the card's text for the owner's today; `none` means there is no card for today.
+  - Opens from one phone within 5 minutes count as one; the extra calls answer `coalesced`. That is a cost backstop, so keep sending every open.
+  - In the Worker, these routes need `DEVICE_SIGNALS` on. It is on in staging.
 - **Chat uploads.**
   1. `POST /chat/uploads` returns an `upload_id`.
   2. The send carries `attachments: [{ upload_id }]`.
