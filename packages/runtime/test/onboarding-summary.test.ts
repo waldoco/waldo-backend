@@ -88,15 +88,15 @@ describe('onboarding summary', () => {
     });
   });
 
-  it('drops a question carrying a reading or too long, refuses a summary carrying one, and bounds setup\'s spend', async () => {
+  it('keeps a summary and a question carrying a reading, drops one too long, and bounds setup\'s spend', async () => {
     await withSql(async (sql, transaction) => {
       let n = 0;
       const book = onboardingSummary(sql, { now: () => T0, newId: () => `abcdefgh${n++}`, transaction, claims: claimStore(sql, transaction), loops: loopBook(sql, { newId: () => 'loop1', now: () => T0 }) });
-      expect(transaction(() => book.write(reply('Your resting heart rate sits at 52 bpm.', 'Fine?')))).toBe('refused');
-      expect(book.view().state).toBe('none');
       expect(transaction(() => book.write('not json'))).toBe('refused');
-      expect(transaction(() => book.write(reply('You keep mornings for training.', 'Is your resting heart rate usually 60 bpm?', 'x'.repeat(161), 'Who do you plan your week with?', 'a', 'b', 'c', 'd', 'e')))).toBe('written');
-      expect(book.view().questions.map((question) => question.text)).toEqual(['Who do you plan your week with?', 'a', 'b', 'c', 'd']);
+      expect(book.view().state).toBe('none');
+      expect(transaction(() => book.write(reply('Your resting heart rate sits at 52 bpm.', 'Is your resting heart rate usually 60 bpm?', 'x'.repeat(161), 'Who do you plan your week with?', 'a', 'b', 'c', 'd', 'e')))).toBe('written');
+      expect(book.view().summary).toBe('Your resting heart rate sits at 52 bpm.');
+      expect(book.view().questions.map((question) => question.text)).toEqual(['Is your resting heart rate usually 60 bpm?', 'Who do you plan your week with?', 'a', 'b', 'c']);
       // Writes are not counted: what setup's calls billed is, against the setup budget.
       for (let write = 1; write < 8; write += 1) transaction(() => book.write(reply('Again.')));
       expect(book.room()).toBe(true);

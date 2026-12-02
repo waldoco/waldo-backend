@@ -132,7 +132,7 @@ describe('WHOOP on the owner object', () => {
       expect(written).toHaveLength(2);
       for (const payload of written) expect(JSON.parse(payload).basis).toEqual([{ source: 'whoop', consent_epoch: 1 }]);
       // The writer said a pillar moved zone: the owner object marked the day, with no signed hop in between.
-      expect(state.storage.sql.exec('SELECT day FROM health_trigger_pending').toArray()).toEqual([{ day: '2026-10-21' }]);
+      expect(state.storage.sql.exec("SELECT day FROM health_trigger_wakes WHERE reason = 'zone_change'").toArray()).toEqual([{ day: '2026-10-21' }]);
       expect(row(WHOOP_SYNC_ID)!.due_at).toBeGreaterThan(Date.now());
       // The sync and the recompute call no model. The one loop's own baseline runs reply without a structured format; no structured call (a plan, an evaluation) is made.
       expect(models.formats.every(format => format === undefined)).toBe(true);

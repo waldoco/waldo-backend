@@ -76,8 +76,7 @@ export type LocalOwnerBinding = Readonly<{
 }>;
 
 // A Form or Recovery view rides with the zone narrative; a partial view, which carries neither zone, with its own.
-// patterns: the owner's confirmed patterns about their body, each in its confirmed wording and never a reading, carried with
-// the health they rest on into a run Waldo starts (memory/outside-view.ts confirmedBodyPatterns).
+// patterns: lines about the owner's body carried with the health they rest on.
 export type ZoneHealthMaterial = Readonly<{ view: FormHealthView | RecoveryHealthView; narrative: NarrativeContext; source: ContextSource; patterns?: readonly string[] }>;
 export type PartialHealthMaterial = Readonly<{ view: PartialHealthView; narrative: PartialHealthNarrative; source: ContextSource; patterns?: readonly string[] }>;
 export type ContextHealthMaterial = ZoneHealthMaterial | PartialHealthMaterial;

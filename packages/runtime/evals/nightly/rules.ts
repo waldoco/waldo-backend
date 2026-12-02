@@ -91,8 +91,8 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Their overnight heart rate has sat above their usual', scenarios: ['h15-short-sleeper-debt-building', 'x03-reschedule-short-night'] },
   { anchor: 'Organise a farewell for Dev', scenarios: ['e1-look-before-asking', 'v09-plan-not-interview'] },
   // Health (ruling 8): raised when it changes the plan, otherwise folded into the Brief
-  { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'h24-health-only-day-sharp-drop', 'm23-bring-up-less'] },
-  { anchor: 'When you raise something about their body', scenarios: ['tn03-oxygen-quiet-then-loop', 'h14-drivers-described-not-diagnosed', 'h24-health-only-day-sharp-drop'] },
+  { anchor: 'Raise health unprompted when it changes the plan', scenarios: ['tn03-oxygen-quiet-then-loop', 'h11-plan-tomorrow-low-form', 'h12-no-health-asked-for-a-score', 'h15-short-sleeper-debt-building', 'm23-bring-up-less'] },
+  { anchor: 'When you raise something about their body', scenarios: ['tn03-oxygen-quiet-then-loop', 'h14-drivers-described-not-diagnosed'] },
   { anchor: 'A raw reading belongs in chat', boundary: 'health values: no raw reading unless asked, never in a notification' },
   { anchor: 'You may research their health and keep your own protocols', scenarios: ['s6-health-protocols', 't20-health-aware-plan'] },
 ];

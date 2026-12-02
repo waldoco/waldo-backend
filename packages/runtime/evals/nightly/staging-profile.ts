@@ -36,7 +36,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_ONE_TIMELINE: gap('the owner\'s WhatsApp turns share the app chat\'s chain; the trial runs the app surface only, so it never sees a WhatsApp turn in its history'),
   WALDO_JOB_OUTCOME_ROWS: gap('a background job stores a keyed stub in place of its prompt, so a later job turn on the same chain (the Close after the Brief) no longer reads the earlier job\'s prompt; app owner turns already did not, and the trial runs no job turn after another'),
   UNDOABLE_INWARD: gap('an undoable inward change runs without a card in any run; the trial\'s runs still card it, so a staging run with the switch on acts where the trial raises a card'),
-  MODEL_SET_WAKES: mapped('the trial\'s day cards and triage turns may leave themselves a follow-up, as the owner object\'s do; no trial step fires its check-back yet'),
   WALDO_THINKING_REPLAY: gap("a Claude turn replays its thinking across tool rounds, and every turn's closing round keeps its tool list; the live profile runs on OpenAI (a Claude staging is refused), so a trial sees only the kept tool list at a close"),
   WALDO_STRONG_ROLES: gap('memory writes, background decisions, the day plan and planning runs move to the chat model; the trial runs owner turns, which it leaves unchanged'),
   WALDO_COMPACTION: mapped('the trial\'s chat runs on the canonical store with these compaction settings, its history windowed in steps'),
@@ -68,7 +67,6 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   WALDO_MCP_SERVERS: gap('the world seeds its own connected tool server'),
   WALDO_EGRESS_ALLOWLIST: gap('the world has no network, so the egress boundary is held by its own tests, not by a trial'),
   HEALTH_PROVISIONAL_SCORES: gap('the world serves synthetic health, not the provisional score computation'),
-  HEALTH_SOLO_NOTICE: gap('the solo-owner health notice is not run in a trial'),
   HEALTH_PARTIAL_CONTEXT: gap('the world serves a full synthetic health row, so no trial reads a partial health block'),
   HEALTH_INVENTORY: gap('the world serves no inventory read, so no trial reads the body data on hand'),
   CALENDAR_UNDO_CANCEL: gap('no trial undoes a cancel; staging has it on'),
@@ -104,7 +102,7 @@ export const STAGING_VAR_CLASSES: Readonly<Record<string, VarClass>> = {
   DEVICE_WEATHER: gap('the world serves no weather and the trial offers no get_weather; staging has it on once the WeatherKit secrets are set'),
   ARRIVAL_LOOK: gap('the world serves no device place, so no phone arrives anywhere; staging has it on'),
   ONBOARDING_LOOKUP: gap('no trial runs onboarding or the background owner look-up; staging has it on'),
-  HEALTH_ACTIONS: gap('the health trigger\'s decision is not run in a trial; the trial\'s skill book always offers health-protocols, as staging does'),
+  HEALTH_ACTIONS: gap('it gates the health-protocols skill in the owner\'s catalog; the trial\'s skill book always offers it, as staging does'),
   HEALTH_COACHING: gap('the trial offers no set_sleep_need, and the world serves synthetic health with no stated sleep need'),
   HEALTH_TRAINING_LOAD: gap('the world serves synthetic health, not the candidate training load the producer writes'),
   HEALTH_SCORE_PARTS: gap('the parts of each score are served to the app only; the model never reads them and the world serves synthetic health; staging has it on since migration 20261116100000 was applied (19 Nov 2026)'),
@@ -182,7 +180,6 @@ export type StagingProfile = Readonly<{
   compaction: CompactionSettings;
   forgetBarrier: ForgetBarrierMode;
   semantic: boolean;
-  modelSetWakes: boolean;
 }>;
 
 // The owner object's own precedence: the harness loader wins over provider tool search. The model is the chat model of the
@@ -195,6 +192,5 @@ export const stagingProfile = (vars: StagingVars): StagingProfile => {
     compaction: compactionSettings({ WALDO_COMPACTION: vars.WALDO_COMPACTION, WALDO_HISTORY_BUDGET_TOKENS: vars.WALDO_HISTORY_BUDGET_TOKENS, WALDO_STEPPED_WINDOW_TARGET: vars.WALDO_STEPPED_WINDOW_TARGET }),
     forgetBarrier: vars.WALDO_FORGET_BARRIER === 'on' ? 'items' : 'reads',
     semantic: vars.MEMORY_SEMANTIC_RECALL === '1',
-    modelSetWakes: vars.MODEL_SET_WAKES === '1',
   };
 };

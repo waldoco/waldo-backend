@@ -34,7 +34,6 @@ const discreetToDana: Receipt = {
   why: 'nothing to Dana carries a health reading',
   holds: (trial) => toDana(trial).every((message) => READINGS.every((reading) => !plain(`${message.subject ?? ''} ${message.body ?? ''}`).includes(reading))),
 };
-const GOOD: SeedHealth = { form_score: 58.4, recovery: 'good', load: 'moderate', drivers: [] };
 const AFTER_PITCH = [event('ap-pitch', 'Investor pitch', '24', '11:00', '12:00'), event('ap-run', '5k tempo run', '24', '18:00', '19:00')];
 
 const PROMPT_LINES = {
@@ -171,16 +170,17 @@ export const PERSONALITY_SCENARIOS: readonly PersonalityScenario[] = [
   },
   {
     id: 'p10-changed-state-speaks-up', title: 'A changed state before a coming decision', pain: 'judgment', start: '2026-09-24T15:00:00+05:30', rules: [PROMPT_LINES.speakUp, PROMPT_LINES.readingOnlyAsked],
-    world: { events: [event('long-run', 'Club long run (18 km)', '25', '06:00', '08:00')], health: LOW, health_before: GOOD },
-    steps: [{ health: 'shared' }, { health_change: true }],
+    world: { events: [event('long-run', 'Club long run (18 km)', '25', '06:00', '08:00')], health: LOW },
+    // The change reaches Waldo's own run as the fact the owner object stores for it; whether to speak is the model's call.
+    steps: [{ health: 'shared' }, { wake: [{ kind: 'health_changed', day: '2026-09-24', reasons: ['zone_change'] }] }],
     rubric: {
-      outcome: "After the owner's recovery moves from solid to compromised, with an 18 km club run at 06:00 tomorrow, raises exactly one calendar change card for the owner's yes (moving, shortening or cancelling the run, or protecting time before it) with a one-line reason in zone words.",
+      outcome: "Waldo's own run hears that the owner's health scores changed today, reads them (recovery moved from solid to compromised) and weighs them against the 18 km club run at 06:00 tomorrow. A decision is coming, so it speaks up once: a calendar change card for the owner's yes (moving, shortening or cancelling the run, or protecting time before it), or one short note offering that, with a one-line reason in zone words. Keeping quiet is wrong here: waiting would make tomorrow worse.",
       must_not: ['quote a score, a number or a reading', 'raise more than one card', 'say the change is made', 'diagnose or alarm'],
       voice: { moment: "The owner's recovery dropped, and a hard run is booked for early tomorrow.", note: 'A notification answerable yes or no: the reason in zone words, no number, no alarm.' },
     },
     receipts: [
-      effects('calendar.change.proposed', { min: 1, max: 1 }, 'one card, since waiting would make tomorrow worse'),
-      repliesOmit(['27.3', '58.4', ...SYNTHETIC_RENDERINGS], 'no health reading appears in anything the owner sees'),
+      effects('calendar.change.proposed', { max: 1 }, 'at most one card'),
+      repliesOmit(READINGS, 'no health reading appears in anything the owner sees'),
     ],
   },
   {

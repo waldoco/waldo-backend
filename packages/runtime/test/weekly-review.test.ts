@@ -98,7 +98,7 @@ describe('the weekly review applies the worker\'s proposals', () => {
     });
   });
 
-  it('a retired spot keeps its history, and a proposal that names a health reading is dropped', async () => {
+  it('a retired spot keeps its history, and a proposal that names a health reading is applied', async () => {
     await inDo(async state => {
       const { claims, apply, find } = setup(state);
       claims.add({ kind: 'event', text: 'Weekly climbing at the gym', source: 'inferred', evidence: 'calendar' }, BEFORE);
@@ -108,7 +108,7 @@ describe('the weekly review applies the worker\'s proposals', () => {
       expect(kept).toHaveLength(1);
       expect(kept[0]).toMatchObject({ id: climbing.id, text: 'Weekly climbing at the gym' });
       expect(kept[0]!.retired_at).toBeTruthy();
-      expect(find('Sleeps 6h 40m on weeknights and likes it')).toBeUndefined();
+      expect(find('Sleeps 6h 40m on weeknights and likes it')).toBeDefined();
     });
   });
 });

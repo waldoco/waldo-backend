@@ -201,7 +201,7 @@ export type HookRuntimeContext = {
   loopIsSourceBound?: (id: string) => MaybePromise<boolean>;
   // The owner's loop store: whether an open loop's due time is behind the owner's clock. Unwired, no loop has passed.
   loopHasPassed?: (id: string) => MaybePromise<boolean>;
-  // Set by the host only while a run Waldo started may leave itself a follow-up (MODEL_SET_WAKES): such an open_loop, with no
+  // Set by the host while a run Waldo started may leave itself a follow-up: such an open_loop, with no
   // mail source, is Waldo's own note. It keeps the run's taint, wakes only a check-back that reads and cards, is bounded by
   // the loop book, and its title never reaches an owner prompt after outside text (openLoopsPrompt).
   waldoOwnFollowUp?: () => boolean;

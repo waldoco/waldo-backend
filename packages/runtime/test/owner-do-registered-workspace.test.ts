@@ -24,6 +24,14 @@ afterEach(() => { vi.useRealTimers(); });
 
 type InputItem = { type?: string; call_id?: string; name?: string; output?: string };
 type RequestBody = { tools?: { name: string }[]; input: string | InputItem[]; text?: { format?: { name?: string } }; instructions?: string };
+// What a request shows the model: its function list and, under the harness loader, the catalogue's tool names (one group per line).
+const shown = (request: RequestBody): string[] => {
+  const after = (request.instructions ?? '').split('Tool catalogue:\n')[1]?.split('\n') ?? [];
+  const end = after.findIndex(line => !line.startsWith('- '));
+  const groups = (end === -1 ? after : after.slice(0, end)).map(line => line.slice(2).split('. ')[0]!);
+  // A provider-side tool (web search) has no name.
+  return [...(request.tools ?? []).flatMap(tool => tool.name ? [tool.name] : []), ...groups.flatMap(line => line.split(/[:,]\s*/))].map(name => name.trim()).filter(Boolean);
+};
 type Call = { type: 'function_call'; call_id: string; name: string; arguments: string };
 type Result = { ok: boolean; data?: any; source_taint?: string; error?: string; code?: string; reason?: string };
 const model = vi.hoisted(() => ({ sourceDecision: '{"decision":"retain","sources":[]}', requests: [] as RequestBody[], reply: undefined as undefined | ((request: RequestBody) => Promise<Call[] | string> | Call[] | string), telegram: [] as { method: string; body: any }[] }));
@@ -230,8 +238,8 @@ it('default two-argument owner turn advertises, creates, retries, lists and read
     };
     const update = await h.send('Create notes/fixture.txt and verify the saved bytes.');
     const first = replies()[0]!;
-    // Current default responder advertises registered handlers directly; discovery is not simulated.
-    for (const name of ['workspace_write', 'workspace_list', 'workspace_read']) expect(first.tools?.map(tool => tool.name)).toContain(name);
+    // The registered handlers are shown, in the function list or the catalogue; the model calls them by name.
+    for (const name of ['workspace_write', 'workspace_list', 'workspace_read']) expect(shown(first)).toContain(name);
     const result = allOutputs();
     expect(result.create).toMatchObject({ ok: true, data: { revision: 1, byte_size: new TextEncoder().encode(BYTES).length } });
     expect(result.retry).toMatchObject({ ok: true, source_taint: 'external', data: { count: 1, files: [{ path: writeArgs.path, revision: 1, provenance: 'agent_generated' }] } });
@@ -407,7 +415,7 @@ it('scheduled reminder cannot write through the registered workspace closure wit
     expect(allOutputs().scheduled).toMatchObject({ ok: false, code: 'forbidden', reason: 'run_refused', error_code: 'workspace_closed' });
     // The reminder's run is shown the same catalogue as any run; seeing the tool grants nothing.
     const scheduledRequest = replies().find(request => (Array.isArray(request.input) ? JSON.stringify(request.input) : request.input).includes('Scheduled fixture attempts workspace write.'))!;
-    expect(scheduledRequest.tools?.map(tool => tool.name)).toContain('workspace_write');
+    expect(shown(scheduledRequest)).toContain('workspace_write');
     expect(h.puts).toEqual([]); expect(h.gets).toEqual([]); expect(h.rpc.filter(name => name === 'workspace_owner_binding')).toHaveLength(mappings); expect(h.manifest()).toEqual(retained);
     const scheduledContext = h.dispatches.mock.calls.find(([c]) => c.id === 'scheduled')![1];
     expect(scheduledContext.turnId).toBeTypeOf('string'); expect(scheduledContext.turnId!.length).toBeGreaterThan(0);
@@ -425,7 +433,7 @@ it.each([['pdf', undefined], ['docx', undefined], ['docx', 2]] as const)('defaul
       return 'Document fixture reply.';
     };
     await h.send(`Save my document as ${format}.`);
-    expect(replies()[0]!.tools?.map(t=>t.name)).toContain('workspace_render');
+    expect(shown(replies()[0]!)).toContain('workspace_render');
     const rendered = allOutputs().document!;
     expect(rendered).toMatchObject({ok:true,data:{status:'exported',revision:1,delivery:{status:'owner_link',audience:'owner_authenticated'}}});
     expect(rendered.data.delivery.url).toBe(`https://local.invalid/console/workspace/file?id=${rendered.data.file_id}&revision=1`);

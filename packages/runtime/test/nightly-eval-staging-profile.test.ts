@@ -232,16 +232,6 @@ describe('what a trial costs', () => {
     expect(run.metrics.unpriced_calls).toBe(0);
   });
 
-  it('counts a structured side call as a call and not as a round', async () => {
-    const [change] = NIGHTLY_SCENARIOS.filter((item) => item.id === 'h1-health-change-card');
-    const gateway = scriptedGateway({ rules: [], unmatchedText: '{"action":"none","reason":"nothing to change"}' });
-    const run = await runTrial(change!, { gateway, budget: callBudget(50) });
-    const structured = gateway.requests().filter((request) => request.request.response_format !== undefined);
-    expect(structured.length).toBeGreaterThan(0);
-    expect(run.metrics.calls).toBe(gateway.requests().length);
-    expect(run.metrics.rounds).toBe(run.metrics.calls - structured.length);
-  });
-
   it('reaches the scorecard as counts only, and the markdown reports them per trial', async () => {
     const [scenarioOne] = NIGHTLY_SCENARIOS.filter((item) => item.id === 't03-reminder');
     const gateway = () => reporting(scriptedGateway({ rules: [], unmatchedText: 'Recorded reply.' }), { input_tokens: 2000, cache_read_input_tokens: 1000, output_tokens: 100 });

@@ -12,6 +12,8 @@ import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
 import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
+import type { RoundInput } from '../conversation/tool-rounds';
+import type { LoopCheckpoints } from './loop-checkpoint';
 
 // One alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
@@ -27,6 +29,7 @@ export const LOOP_TRACE_PREFIX = 'loop_';
 // A timer the model sets runs no sooner than this: the breaker that keeps a run from re-waking itself in a tight loop.
 export const MIN_TIMER_MS = 5 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
+const CARRY_ON = 'You are carrying on an earlier run of yours whose card the owner has now decided. Its tool calls and their results follow, the card\'s call answered with what the owner decided and what came of it. Finish that work from there; do not do again what it already did.';
 
 export type OneLoopDeps = Readonly<{
   jobs: LoopJobs; lease: RunLease; inbox: InboxPort; told: ToldTodayPort; outbox: OutboxPort; life: LifeView;
@@ -72,6 +75,8 @@ export type OneLoopDeps = Readonly<{
   // Starts the memory upkeep a life_review row names when it comes due: the nightly pass or the weekly review
   // (memory/review-timers.ts); absent, none is armed.
   lifeReview?: (which: MemoryReview) => Promise<void>;
+  // Runs that ended with a card waiting, kept so the run after the owner decides carries on from them (tasks/loop-checkpoint.ts).
+  checkpoints?: Pick<LoopCheckpoints, 'save' | 'take' | 'drop'>;
 }>;
 export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline'; held: 'spend' | null }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
@@ -129,9 +134,12 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
-  let shown = page.facts, text = contextFor(shown);
+  // A run whose card the owner has decided since it ended is carried on: this run starts from its rounds.
+  const resumed = deps.checkpoints?.take() ?? null;
+  const contextOf = (shown: typeof page.facts) => resumed ? `${contextFor(shown)}\n\n${CARRY_ON}` : contextFor(shown);
+  let shown = page.facts, text = contextOf(shown);
   const cap = deps.model === undefined ? RUN_CONTEXT_CAP : jobPromptChars(deps.model);
-  while (shown.length > 0 && !fitsPromptBudget(text, cap)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextFor(shown); }
+  while (shown.length > 0 && !fitsPromptBudget(text, cap)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextOf(shown); }
   let cursor = shown.at(-1)?.id ?? deps.lease.cursor();
   // A run that reads past its page (whats_new_since) moves the cursor over what it read, when the read starts at or before
   // where the cursor stands: a read that jumps ahead skipped facts, which stay unread. Released only with a completed run.
@@ -155,17 +163,23 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     throw error;
   };
   let end: EndRunArgs | null;
+  let ran: RoundInput[] = [];
   // A call over its model's window is tried again on half the page; the facts left out, and any the failed attempt read past
   // its page, are the next run's.
   for (;;) {
-    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts }); break; }
+    ran = [...(resumed?.turns ?? [])];
+    const carry = { ...(resumed ? { resume: resumed } : {}), ranTool: (round: RoundInput) => { ran.push(round); } };
+    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts, ...carry }); break; }
     catch (error) {
       if (!(error instanceof OversizeError) || shown.length === 0) return failed(error);
       shown = shown.slice(0, Math.floor(shown.length / 2));
-      text = contextFor(shown);
+      text = contextOf(shown);
       cursor = shown.at(-1)?.id ?? deps.lease.cursor();
     }
   }
+  // The run it carried on is done with; this run keeps its own rounds while a card it, or that run, raised still waits.
+  if (resumed) deps.checkpoints?.drop(resumed.runRef);
+  deps.checkpoints?.save(trace, ran, resumed?.refs ?? []);
   const made = deps.madeLines?.(trace) ?? [];
   const { outcome, words, timers } = outcomeOfEnd(end);
   await applyTimers(deps, timers, job.id);
