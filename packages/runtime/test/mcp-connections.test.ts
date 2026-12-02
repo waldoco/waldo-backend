@@ -950,7 +950,7 @@ describe('Slack, an official server that signs in only with a pre-registered cli
     expect(posts(rig.world)).toBe(1);
   }));
 
-  it('sends the owner\'s own ask after the turn read Slack messages or the web; cards a send from a turn that started outside or one Waldo started; holds one in a flagged run', withRig('slack-loop-tainted', slack, async (rig) => {
+  it('sends the owner\'s own ask after the turn read Slack messages or the web; cards a send from a turn that started outside, one Waldo started or one whose message is not all the owner\'s words; holds one in a flagged run', withRig('slack-loop-tainted', slack, async (rig) => {
     await linked(rig);
     const readThread = { name: 'read_mcp_tool', arguments: { server: 'slack', tool: 'slack_read_thread', args: { channel: 'C1' } } };
     for (const [calls, over] of [
@@ -967,6 +967,8 @@ describe('Slack, an official server that signs in only with a pre-registered cli
     for (const [calls, over] of [
       [[sendCall], { sourceTaint: 'external' as const }],
       [[sendCall], { ownerInitiated: false, runOrigin: 'waldo', ownerMessage: undefined }],
+      // The ask is keyed on the owner's typed words: a forward or transcript in their message is someone else speaking.
+      [[sendCall], { ownerMessage: { messageRef: 'm1', receivedAt: 1, ownWordsOnly: false } }],
     ] as const) {
       const { steps, proposals } = await slackTurn(rig, calls, over);
       expect(steps.at(-1), JSON.stringify(over)).toEqual(['call_mcp_tool', 'ran']);
