@@ -9,7 +9,8 @@ import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, toolNameSchema } from '@waldo/contracts';
 import { fitsPromptBudget, jobPromptChars } from '../src/prompt/fit-prompt';
-import { INBOX_PAGE, RUN_CONTEXT_CAP, quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
+import { INBOX_PAGE, RUN_CONTEXT_CAP, UNREACHED, quietEndsAt, runLoopTimer, seedLoop, type OneLoopDeps, type OutcomeRow } from '../src/tasks/one-loop';
+import { untoldBook } from '../src/tasks/loop-run';
 import { outcomeOfEnd } from '../src/tasks/outcome';
 import type { EndRunArgs } from '@waldo/contracts';
 import { OversizeError } from '../src/llm/call-ceiling';
@@ -372,6 +373,37 @@ describe('one loop pass', () => {
       expect(h.prompts).toHaveLength(2);
       expect(h.outbox.sent).toHaveLength(1);
       expect(h.deps.jobs.get('baseline:check_in:2026-11-30')).toMatchObject({ status: 'done' });
+    });
+  });
+  it.each([['sends it', sends('Morning. The deck is due at noon.'), 1], ['lets it go', nothingToSend('the deck already went out'), 0]] as const)('no surface reaches the owner: the run happens and is told so, its message is kept, and the first run once a surface returns sees it and %s', async (_case, then, sent) => {
+    await inObject(`pass-unreached-${sent}`, async (sql, storage) => {
+      let reached = false;
+      const h = harness(sql, storage, () => reached ? then : sends('Morning. The deck is due at noon.'), { reached: () => reached, unsent: untoldBook(sql, 'wake_unreached') });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.prompts[0]).toContain(UNREACHED);
+      expect(h.outbox.sent).toHaveLength(0);
+      expect(h.rows.at(-1)).toMatchObject({ outcome: 'held_unreached' });
+      reached = true;
+      h.clock.now = zonedMinute('2026-11-30', 13 * 60 + 1, ZONE);
+      await h.pass();
+      expect(h.prompts[1]).not.toContain(UNREACHED);
+      expect(h.prompts[1]).toContain('Morning. The deck is due at noon.');
+      expect(h.outbox.sent).toHaveLength(sent);
+      // Shown once: the run after it is not shown it again.
+      h.clock.now = zonedMinute('2026-11-30', 21 * 60 + 1, ZONE);
+      await h.pass();
+      expect(h.prompts[2]).not.toContain('Morning. The deck is due at noon.');
+    });
+  });
+  it('no surface reaches the owner and the monthly spend stop holds: no run starts', async () => {
+    await inObject('pass-unreached-spend', async (sql, storage) => {
+      const h = harness(sql, storage, () => sends('x'), { reached: () => false, unsent: untoldBook(sql, 'wake_unreached'), spendStop: () => true });
+      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(0);
+      expect(h.rows.at(-1)).toMatchObject({ outcome: 'held_spend' });
+      expect(untoldBook(sql, 'wake_unreached').read()).toEqual([]);
     });
   });
   it('a fenced run puts its job back and leaves the cursor for the next run', async () => {

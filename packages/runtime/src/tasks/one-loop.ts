@@ -15,6 +15,7 @@ import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence
 import { withCrisisLine, type CrisisPort } from '../delivery-gate/crisis-line';
 import type { RoundInput } from '../conversation/tool-rounds';
 import type { LoopCheckpoints } from './loop-checkpoint';
+import type { LineBook } from './loop-run';
 
 // One alarm pass of the brain's timed runs. Each due job is one plain loop run over the same context every run
 // gets (prompt/run-context.ts); the model's outcome decides what happens. Code keeps only fences: one run at a time (the
@@ -31,6 +32,8 @@ export const LOOP_TRACE_PREFIX = 'loop_';
 export const MIN_TIMER_MS = 5 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
 export const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
+export const UNREACHED = 'No surface reaches the owner right now: no app, chat or message channel is linked. Read, learn and act as usual; anything you say is kept, and you will see it again once a surface returns, to send or let go.';
+const UNREACHED_REASON = 'no surface reaches the owner';
 const BRIEF_OFF_NOTE = 'The owner turned the daily Brief off: read and learn as usual; any message this run decides is held, not sent.';
 const CARRY_ON = 'You are carrying on an earlier run of yours whose card the owner has now decided. Its tool calls and their results follow, the card\'s call answered with what the owner decided and what came of it. Finish that work from there; do not do again what it already did.';
 
@@ -62,7 +65,11 @@ export type OneLoopDeps = Readonly<{
   // Changes the run made with no card (UNDOABLE_INWARD) are never left untold: lines a run made and did not say wait in the
   // untold book and ride the next message.
   madeLines?: (trace: string) => readonly string[];
-  untold?: Readonly<{ read(): readonly Readonly<{ seq: number; line: string }>[]; add(lines: readonly string[]): void; settle(through: number): void }>;
+  untold?: LineBook;
+  // Whether any surface (the app, a chat or a message channel) reaches the owner now. Unreached, the run still runs and is told
+  // so, and what it would say is kept in `unsent`; the first run once a surface returns is shown it, to send or let go.
+  reached?: () => boolean;
+  unsent?: LineBook;
   // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop): true holds this run.
   spendStop?: (work: 'loop_run') => boolean;
   // One log line as each run starts: what started it (its job's kind) and what held it, if anything. A log line only.
@@ -86,7 +93,7 @@ export type OneLoopDeps = Readonly<{
   checkpoints?: Pick<LoopCheckpoints, 'save' | 'take' | 'drop'>;
 }>;
 export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline' | 'beat'; held: 'spend' | 'owner' | 'wake' | 'breaker' | null; until?: string }>;
-export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
+export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'held_unreached' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
 export const quietEndsAt = (start: string | null, end: string | null, now: number, zone: string): number | null => {
@@ -118,6 +125,8 @@ const untoldFact = (deps: OneLoopDeps): readonly string[] => {
   const owed = deps.untold?.read() ?? [];
   return owed.length ? [`Changes you made that the owner has not been told yet; they go under your next message:\n${owed.map(entry => `- ${entry.line}`).join('\n')}`] : [];
 };
+const unsentFact = (kept: readonly Readonly<{ line: string }>[]): readonly string[] => kept.length
+  ? [`While no surface reached the owner you wrote these, and they were not sent. Send what still matters now, or let it go:\n${kept.map(entry => `---\n${entry.line}`).join('\n')}\n---`] : [];
 
 // Every key a run writes is the job's own, so a pass that dies after speaking and is claimed again sends nothing twice and
 // sets no timer twice: the outbox dedupes the message, and arm() keeps the first row of an id.
@@ -138,11 +147,12 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const files = deps.files?.();
   const inventory = await deps.inventory();
   const briefHeld = job.id.startsWith(BRIEF_PREFIX) && deps.briefOff?.() === true;
+  const reached = deps.reached?.() ?? true, kept = reached ? deps.unsent?.read() ?? [] : [];
   const base = {
     now: at, zone, localNow: deps.localNow(at), why: briefHeld ? `${job.note} ${BRIEF_OFF_NOTE}` : job.note,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: await deps.told.today(zone, at),
-    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps)], inventory,
+    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
@@ -209,6 +219,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');
+    } else if (!(deps.reached?.() ?? true)) {
+      deps.unsent?.add([words]);
+      settled = row('held_unreached', UNREACHED_REASON);
     } else {
       const owed = deps.untold?.read() ?? [];
       const lines = [...owed.map(entry => entry.line), ...made];
@@ -225,6 +238,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   }
   if (!told && made.length) deps.untold?.add(made);
   deps.jobs.complete(job.id, settled.reason ?? undefined);
+  if (kept.length) deps.unsent?.settle(kept.at(-1)!.seq);
   deps.lease.release(trace, cursor);
   deps.record(settled);
   // A fact that came in while the run worked joined this run's own row, and a page the run could not show waits past its
@@ -244,6 +258,7 @@ const runLabel = (job: LoopJob): string => {
 const SETTLED: Readonly<Record<OutcomeRow['outcome'], string>> = {
   speak: 'told the owner', act: 'acted, nothing to say', silent: 'nothing to say', defer: 'looks again later',
   held_quiet: 'message held for quiet hours', held_consent: 'message held by the owner\'s setting', held_spend: 'held at the monthly spend limit',
+  held_unreached: 'message kept until a surface reaches the owner',
   fenced: 'paused for the owner\'s message; it runs again shortly', failed: 'did not finish; it is tried again',
 };
 
