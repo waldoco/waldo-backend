@@ -220,7 +220,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');
     } else if (!(deps.reached?.() ?? true)) {
-      deps.unsent?.add([words]);
+      deps.unsent?.add([`Written ${deps.localNow(at)} (${zone}):\n${words}`]);
       settled = row('held_unreached', UNREACHED_REASON);
     } else {
       const owed = deps.untold?.read() ?? [];

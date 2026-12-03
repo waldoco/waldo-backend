@@ -658,7 +658,7 @@ describe('an owner no surface reaches', () => {
     const asked: string[] = [];
     directoryAnswers(() => 'active', asked);
     const card = 'Deck due at noon.';
-    await beating('unreached-runs', async ({ alarmAt, book, state }) => {
+    await beating('unreached-runs', async ({ alarmAt, book, owner, state }) => {
       await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: NOTE, set_by: 'model' });
       model.toolFirst = true; model.toolName = 'write_home_card'; model.toolArgs = JSON.stringify({ text: card });
       await alarmAt(at('05:00'));
@@ -666,8 +666,11 @@ describe('an owner no surface reaches', () => {
       expect(settled(state)).toEqual(['held_unreached']);
       expect(runs()[0]).toContain(UNREACHED);
       expect(homeCardBook(state.storage.sql).read()).toMatchObject({ text: card });
+      // The app's first open reads the card the run wrote.
+      const read = await owner.fetch(new Request('https://telegram-owner/app/v1/home-card', { headers: { 'x-waldo-do-name': 'unreached-runs', 'x-waldo-app-session-hash': 'a'.repeat(64) } }));
+      expect(await read.json()).toMatchObject({ state: 'written', text: card, day: DAY });
       expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'done', reason: expect.stringContaining('surface') });
-      expect(untoldBook(state.storage.sql, 'wake_unreached').read().map(row => row.line)).toEqual(['Morning. The deck is due at noon.']);
+      expect(untoldBook(state.storage.sql, 'wake_unreached').read().map(row => row.line)).toEqual([`Written ${DAY}T05:00 (UTC):\nMorning. The deck is due at noon.`]);
       expect(state.storage.kv.get<unknown[]>('telegram_final_outbox_v1') ?? []).toEqual([]);
 
       state.storage.kv.put('app_subject', String(appSubjectFor('unreached-runs')));
@@ -677,6 +680,7 @@ describe('an owner no surface reaches', () => {
       expect(settled(state)).toEqual(['held_unreached', 'speak']);
       expect(runs()[0]).toContain('While no surface reached the owner you wrote these');
       expect(runs()[0]).toContain('Morning. The deck is due at noon.');
+      expect(runs()[0]).toContain(`Written ${DAY}T05:00 (UTC)`);
       expect(untoldBook(state.storage.sql, 'wake_unreached').read()).toEqual([]);
       expect((state.storage.kv.get<{ id: string }[]>('telegram_final_outbox_v1') ?? []).map(record => record.id)).toContain('loop:defer:later');
     }, unbound);
