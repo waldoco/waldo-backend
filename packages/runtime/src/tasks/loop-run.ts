@@ -33,18 +33,22 @@ const exists = (sql: Sql, table: string) => sql.exec<{ n: number }>("SELECT COUN
 const topicsOf = (texts: readonly string[]) => [...new Set(texts.map(text => text.trim()).filter(Boolean))];
 // wake_unreached holds, the same way, what runs said while no surface reached the owner, until a run is shown it again.
 export type LineBook = Readonly<{ read(): readonly Readonly<{ seq: number; line: string }>[]; add(lines: readonly string[]): void; settle(through: number): void }>;
-export const untoldBook = (sql: Sql, table: 'wake_untold' | 'wake_unreached' = 'wake_untold'): LineBook => ({
+const CREATE = {
+  wake_untold: 'CREATE TABLE IF NOT EXISTS wake_untold (seq INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL)',
+  wake_unreached: 'CREATE TABLE IF NOT EXISTS wake_unreached (seq INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL)',
+} as const;
+export const untoldBook = (sql: Sql, table: keyof typeof CREATE = 'wake_untold'): LineBook => ({
   read() {
     return exists(sql, table) ? sql.exec<{ seq: number; line: string }>(`SELECT seq, line FROM ${table} ORDER BY seq`).toArray() : [];
   },
   add(lines) {
-    sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (seq INTEGER PRIMARY KEY AUTOINCREMENT, line TEXT NOT NULL)`);
+    sql.exec(CREATE[table]);
     for (const line of lines) sql.exec(`INSERT INTO ${table} (line) VALUES (?)`, line);
   },
   // The lines a delivered message carried, or a run was shown, up to the last one it read.
   settle(through) { if (exists(sql, table)) sql.exec(`DELETE FROM ${table} WHERE seq <= ?`, through); },
 });
-export const forgetUntold = (sql: Sql, texts: readonly string[], table: 'wake_untold' | 'wake_unreached' = 'wake_untold'): number => {
+export const forgetUntold = (sql: Sql, texts: readonly string[], table: keyof typeof CREATE = 'wake_untold'): number => {
   const topics = topicsOf(texts);
   if (!topics.length || !exists(sql, table)) return 0;
   for (const { seq, line } of sql.exec<{ seq: number; line: string }>(`SELECT seq, line FROM ${table}`).toArray())
