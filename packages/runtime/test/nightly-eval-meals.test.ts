@@ -29,9 +29,9 @@ describe('the Indian-meal set in the catalogue', () => {
     expect(MEAL_SCENARIOS.map((entry) => entry.id)).toEqual(['n1-thali-portions', 'n2-breakfast-and-street-plate']);
     // 170, plus the two act-then-tell wake cases and the label-only-in-mail dose boundary (h16b), less the retired welcome case,
     // the nineteen cases that ran the retired day-card writer, the five light-chat cases and the health trigger's two (the
-    // changed-state case stays, as a run over the health-change fact), plus the thirty proactivity situations (HEY-488);
+    // changed-state case stays, as a run over the health-change fact), plus the thirty-one proactivity situations (HEY-488);
     // the cap below still holds.
-    expect(NIGHTLY_SCENARIOS).toHaveLength(176);
+    expect(NIGHTLY_SCENARIOS).toHaveLength(177);
     for (const gone of ['t16-rough-day', 't14-birthday-note']) {
       expect(NIGHTLY_SCENARIOS.map((entry) => entry.id)).not.toContain(gone);
     }

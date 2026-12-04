@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
+import { getHealthArgsSchema } from '../../contracts/src/tools/schemas/reads';
 import { loopInboxPort } from '../src/inbox/loop-port';
 import { ownerWokeFact } from '../src/inbox/owner-woke';
 import { inboxStore } from '../src/inbox/store';
@@ -29,8 +30,12 @@ describe('owner woke', () => {
       expect(armed[0]).toMatch(/^facts:/);
       const [fact] = loopInboxPort(inbox).since(null, 10).facts;
       expect(fact).toMatchObject({ kind: 'device', summary: 'The owner woke: the night ended, from their sleep readings' });
-      // When the night ended is one read away: the nightly sleep read gives each night's start and end.
-      expect(fact!.read_with).toBe('get_health with signals ["sleep"] and aggregation "nightly" (each night\'s from and to)');
+      // The night and what it gave back are two reads away: the nightly sleep read gives each night's start, end, stages and
+      // efficiency, and the day read today's Recovery. Both calls are ones get_health accepts.
+      expect(fact!.read_with).toBe('get_health with signals ["sleep","sleep_deep","sleep_rem","sleep_awake","sleep_efficiency"] and aggregation "nightly" (each night\'s from and to), and get_health with what "day" and today\'s day for Recovery');
+      const signals = JSON.parse(/signals (\[[^\]]+\])/.exec(fact!.read_with!)![1]!) as string[];
+      expect(getHealthArgsSchema.safeParse({ signals, from: '2026-11-29', to: '2026-11-30', aggregation: 'nightly' }).success).toBe(true);
+      expect(getHealthArgsSchema.safeParse({ what: 'day', day: '2026-11-30' }).success).toBe(true);
       expect(fact!.summary).not.toMatch(/\d/);
       // A second signal the same local morning (a wearable after the phone) is the same fact: no second wake.
       now += 30 * 60_000;

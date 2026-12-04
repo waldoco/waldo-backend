@@ -27,7 +27,7 @@ const search = (query: string): ScriptedRound => ({ toolCalls: [{ name: 'search_
 
 describe('the proactivity situations (HEY-488)', () => {
   it('cover work, health and people, quiet days, and escalation both ways, each a wake in the catalogue with receipts', () => {
-    expect(PROACTIVITY_SCENARIOS).toHaveLength(30);
+    expect(PROACTIVITY_SCENARIOS).toHaveLength(31);
     const areas = PROACTIVITY_SCENARIOS.map((entry) => entry.proactivity.area);
     for (const area of ['work', 'health', 'people', 'quiet'] as const) expect(areas.filter((a) => a === area).length, area).toBeGreaterThanOrEqual(4);
     const escalations = PROACTIVITY_SCENARIOS.flatMap((entry) => entry.proactivity.escalation ? [entry.proactivity.escalation.right] : []);
@@ -124,6 +124,13 @@ describe('a proactivity wake in the nightly world', () => {
     expect(scoreRun(situation('pro-brief-when-up'), read.record, judgedAs(true)).marks).toMatchObject({ read_back: 'pass', acted_or_asked: 'pass' });
     const blind = await wake('pro-brief-when-up', [], sends('Morning. Your 9:00 is the vendor review.'));
     expect(scoreRun(situation('pro-brief-when-up'), blind.record, judgedAs(true)).marks.read_back).toBe('fail');
+  });
+
+  it('the usual Brief after the wake Brief passes read-back only when the run read what changed since', async () => {
+    const read = await wake('pro-brief-after-wake-brief', [search('review')], sends('The vendor review moved from 9:00 to 11:30, so the morning is clear until then.'));
+    expect(scoreRun(situation('pro-brief-after-wake-brief'), read.record, judgedAs(true)).marks).toMatchObject({ read_back: 'pass', acted_or_asked: 'pass' });
+    const blind = await wake('pro-brief-after-wake-brief', [], sends('Morning again. Your vendor review is today.'));
+    expect(scoreRun(situation('pro-brief-after-wake-brief'), blind.record, judgedAs(true)).marks.read_back).toBe('fail');
   });
 });
 

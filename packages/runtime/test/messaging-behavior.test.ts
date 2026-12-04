@@ -41,6 +41,11 @@ describe('messagingSystemPrompt', () => {
     expect(prompt).toContain('Only claim what your tools can do and what they actually returned.');
   });
 
+  it('leads only the day\'s first Brief with the night and Recovery, read fresh', () => {
+    expect(MESSAGING_BEHAVIOR).toContain('The day\'s first Brief opens with their night (how long and how well they slept, stages, time awake) and Recovery, read fresh with get_health');
+    expect(MESSAGING_BEHAVIOR).toContain('later ones bring the night back only when it changes something or they ask');
+  });
+
   it('save claims require this turn\'s successful tool receipt and deeper recall uses read_memory', () => {
     expect(MESSAGING_BEHAVIOR).toContain('remember stores owner facts or preferences');
     expect(MESSAGING_BEHAVIOR).toContain('Claim a new save or correction only after the tool returned stored or corrected in this turn');
