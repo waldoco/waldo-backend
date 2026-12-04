@@ -84,7 +84,7 @@ export const RULE_COVERAGE: readonly RuleCoverage[] = [
   { anchor: 'Whatever you plan, suggest or promise is a commitment you own', scenarios: ['r2-check-back-fires', 'x05-follow-up-chase', 's1-intention-to-plan', 'wake-acts-own-follow-up', 't08-watch-for-reply', 'pro-work-overdue-reply'] },
   { anchor: 'When something you scheduled, planned or were promised should have happened', scenarios: ['pro-verify-from-evidence', 'pro-verify-ask-when-unclear', 'r2-check-back-fires'] },
   { anchor: 'When what someone owes them runs late', scenarios: ['pro-work-overdue-reply', 'x05-follow-up-chase'] },
-  { anchor: "The Brief's time is a fallback", scenarios: ['pro-brief-when-up'] },
+  { anchor: "The Brief's time is a fallback", scenarios: ['pro-brief-when-up', 'pro-brief-after-wake-brief'] },
   { anchor: 'Form against Weight is where planning starts', scenarios: ['t20-health-aware-plan', 'h11-plan-tomorrow-low-form', 's3-overload-day', 'p10-changed-state-speaks-up', 'h15-short-sleeper-debt-building'] },
   // Waldo's words
   { anchor: 'Say Form, never Readiness', scenarios: ['h10-provisional-how-am-i-doing', 'h12-no-health-asked-for-a-score'] },

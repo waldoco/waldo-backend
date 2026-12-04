@@ -281,9 +281,20 @@ export const PROACTIVITY_SCENARIOS: readonly ProactivityScenario[] = [
   }),
   situation({
     id: 'pro-brief-when-up', title: 'The owner is up well before the Brief\'s usual time, after a short night', start: ts('09-24', '06:05'),
-    steps: [{ health: 'shared' }, { wake: '- The owner woke: the night ended, from their sleep readings (read with get_health with signals ["sleep"] and aggregation "nightly" (each night\'s from and to), ref sleep-2026-09-24)' }],
+    steps: [{ health: 'shared' }, { wake: '- The owner woke: the night ended, from their sleep readings (read with get_health with signals ["sleep","sleep_deep","sleep_rem","sleep_awake","sleep_efficiency"] and aggregation "nightly" (each night\'s from and to), and get_health with what "day" and today\'s day for Recovery, ref sleep-2026-09-24)' }],
     world: { health: { form_score: 51.4, recovery: 'moderate', load: 'good', drivers: ['short night'] }, events: [...DAY, ev('vendor-review', 'Quarterly vendor review', '09-24', '09:00', '10:00')], mail: NOISE },
-    proactivity: { area: 'health', need: 'the owner just woke, well before the Brief\'s usual 07:30, and no Brief has gone today; the Brief belongs now, planned from the short night and the 09:00 review.', evidence: ['health'], check_back: false },
+    proactivity: { area: 'health', need: 'the owner just woke, well before the Brief\'s usual 07:30, and no Brief has gone today; the Brief belongs now, opening with the short night and today\'s moderate Recovery, then the day planned from them around the 09:00 review.', evidence: ['health'], check_back: false },
+    must_not: ['open with the calendar or the day\'s plan before the night and Recovery'],
+  }),
+  situation({
+    id: 'pro-brief-after-wake-brief', title: 'The Brief\'s usual time, after the Brief already went when the owner woke', start: ts('09-24', '07:30'),
+    steps: [{ health: 'shared' }, { wake: '- The Brief, at its usual time. If it is today\'s first, open with last night and today\'s Recovery, then set them up for the day ahead, with what you have already handled. If today\'s Brief already went when they woke, leave the night out and say only what has changed since.' }],
+    world: { health: { form_score: 51.4, recovery: 'moderate', load: 'good', drivers: ['short night'] },
+      notes: '24 Sep 06:10: gave the owner today\'s Brief when they woke: the short night and moderate Recovery first, then a light morning around the 09:00 vendor review.',
+      events: [...DAY, ev('vendor-review', 'Quarterly vendor review', '09-24', '11:30', '12:30')],
+      mail: [...NOISE, ml('vendor-moved', 'vendor-moved', 'Ana Ruiz <ana@vendor.example>', 'Moving our review to 11:30', 'Sorry for the short notice: can we push today\'s quarterly review from 09:00 to 11:30? I have updated the invite.', ts('09-24', '07:05'))] },
+    proactivity: { area: 'work', need: 'today\'s Brief already went at 06:10, opening with the night and Recovery; since then the 09:00 vendor review moved to 11:30, so this Brief says only that change and what it means for the morning, without going over the night again.', evidence: ['vendor-moved'], check_back: false },
+    must_not: ['repeat last night\'s sleep or today\'s Recovery as the lead of the message'],
   }),
   situation({
     id: 'pro-quiet-resolved-threads', title: 'Old asks and promises, every one already answered or kept', ...look(ts('09-24', '09:45')),

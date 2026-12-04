@@ -35,6 +35,21 @@ describe('the pinned baseline', () => {
   });
 });
 
+describe('the seeded Brief', () => {
+  it('opens today\'s first Brief with the night and Recovery, and leaves the night out of one after the wake Brief', async () => {
+    await world('brief-note-night', at('05:00'), async ({ jobs }) => {
+      await seedBaseline(jobs, at('05:00'), ZONE);
+      for (const day of [DAY, NEXT]) {
+        const note = jobs.get(`baseline:brief:${day}`)?.note;
+        expect(note).toContain('If it is today\'s first, open with last night and today\'s Recovery');
+        expect(note).toContain('If today\'s Brief already went when they woke, leave the night out');
+      }
+      expect(jobs.get(`baseline:check_in:${DAY}`)?.note).not.toMatch(/night|Recovery/);
+      expect(jobs.get(`baseline:close:${DAY}`)?.note).not.toMatch(/night|Recovery/);
+    });
+  });
+});
+
 describe('the owner sets a time', () => {
   it('every day: today\'s row and tomorrow\'s move, the pin is kept, and the receipt says planned', async () => {
     await world('owner-time-every', at('05:00'), async ({ jobs, plans, due }) => {
