@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SEND_NOW_ONLY } from '../src/channels/delivery-routes';
+import { APP_ONLY, SEND_NOW_ONLY } from '../src/channels/delivery-routes';
 import { APP_PROACTIVE_SURFACE_RECEIPTS_V1 } from '../../contracts/src/app/controls';
 import { chooseProactiveSurface, PROACTIVE_SURFACE_KEY, PROACTIVE_SURFACES, proactiveReads, proactiveSurfaceChoices, proactiveSurfaceReceipt, WHATSAPP_COPY_PREFIX, WHATSAPP_SUBJECTS_KEY, proactiveSurface, proactiveTargets, rememberWhatsAppSubject, setProactiveSurface, wantedTargets,
   unaskedRecord, waldoFirstWaitingFor, whatsappSubjects, withCopy, type ProactiveSurface } from '../src/channels/proactive-surface';
@@ -214,6 +214,17 @@ describe('the WhatsApp copy of an app message', () => {
     await copied('From bank:\nCode: 482913', { nowOnly: true });
     expect(delivered).toEqual([{ text: 'From bank:\nCode: 482913', nowOnly: true }]);
     expect(queued).toEqual([]);
+  });
+
+  it('is never queued for a check-up, which reaches the phone and watch alone', async () => {
+    const { queued, delivered, deliver } = sends();
+    const copied = withCopy(WHATSAPP_COPY_PREFIX, deliver, async (id, text) => { queued.push({ id, text }); }, () => undefined);
+    await copied('Did the morning run happen?', { appOnly: true });
+    expect(delivered.map(row => row.text)).toEqual(['Did the morning run happen?']);
+    expect(queued).toEqual([]);
+    const seen: (true | undefined)[] = [];
+    await appCaller(() => async (_text, send) => { seen.push(send?.appOnly); return 'scheduled-1'; })('sendMessage', { chat_id: 1, text: 'Check-up.', [APP_ONLY]: true });
+    expect(seen).toEqual([true]);
   });
 
   it('keeps the app message when the copy cannot be queued, and reports it by its code alone', async () => {

@@ -10,6 +10,7 @@ import { claimStore } from '../src/memory/claims';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
 import { loopJobs } from '../src/tasks/loop-jobs';
+import { inboxStore } from '../src/inbox/store';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 
@@ -60,13 +61,14 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 // One due follow-up runs as one loop run over the script; returns the run's outcome hops and what it queued for the owner.
-const run = (name: string, script: readonly Call[]) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
+const run = (name: string, script: readonly Call[], prepare?: (sql: SqlStorage) => void) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => {
   model.script = [...script];
   claimStore(state.storage.sql); ensureSchema(state.storage); traceBook(state.storage.sql);
   state.storage.kv.put('do_name', name); state.storage.kv.put('app_subject', String(appSubjectFor(name)));
   state.storage.kv.put('timezone', 'UTC'); state.storage.kv.put('timezone_confirmed', true);
   const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
-  await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
+  if (prepare) prepare(state.storage.sql);
+  else await loopJobs(state.storage.sql, scheduler, Date.now).arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: NOW - 1_000, note: 'Check whether the deck went out.', set_by: 'model' });
   const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined, TELEGRAM_BOT_TOKEN: undefined, UNDOABLE_INWARD: '1' });
   try {
     await state.storage.deleteAlarm();
@@ -130,6 +132,15 @@ describe('a run Waldo started ends with end_run', () => {
     expect(acted.outcomes).toEqual(['act']);
   });
 
+  it('a check-up half an hour after a calendar event asks on the app with answers to tap, and the record goes to the app alone', async () => {
+    const ends = new Date(NOW - 31 * 60_000).toISOString();
+    const asked = await run('run-end-check-up', [end({ outcome: 'ask_owner', reason: 'no workout on the watch', message: 'Did the run happen?', replies: ['Done', 'Partly', 'Skipped'] })], sql => {
+      inboxStore(sql).append({ dedupe_key: 'cal-run', occurred_at: NOW - 91 * 60_000,
+        body: { kind: 'calendar', account: 'owner@example.com', calendar_id: 'primary', event_id: 'run1', change: 'created', title: 'Morning run', starts_at: new Date(NOW - 91 * 60_000).toISOString(), ends_at: ends } });
+    });
+    expect(asked.outcomes).toEqual(['speak']);
+    expect(JSON.parse(asked.kept)).toEqual([expect.objectContaining({ id: `loop:check_up:run1@${ends}`, replies: ['Done', 'Partly', 'Skipped'], checkUp: true })]);
+  });
   it('a run that closes without end_run sends nothing, whatever it wrote', async () => {
     const result = await run('run-end-none', []);
     expect(result.outcomes).toEqual(['silent']);

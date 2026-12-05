@@ -74,10 +74,10 @@ const loopRun = async (tool: ToolName, taint: 'external' | null = null, flagged 
 const parsed = (event: ToolLoopEvent) => JSON.parse(event.output.split('\n[')[0]!) as Record<string, unknown>;
 
 describe('one catalogue: a run Waldo starts reaches what only the owner\'s turn held', () => {
-  it('names the 23 formerly owner-only tools and the 10 taken only from the owner\'s word', () => {
+  it('names the 23 formerly owner-only tools and the 11 taken only from the owner\'s word', () => {
     expect(FORMERLY_OWNER_TURN_ONLY).toHaveLength(23);
     expect(Object.values(TOOL_RECORDS).filter((record) => 'ownerTurnOnly' in record)).toEqual([]);
-    expect(OWNER_WORD).toEqual(['approve_shown', 'log_medication', 'propose_standing_grant', 'revoke_standing_grant', 'set_proactivity', 'set_schedule_preference', 'set_sleep_need',
+    expect(OWNER_WORD).toEqual(['approve_shown', 'log_medication', 'propose_standing_grant', 'revoke_standing_grant', 'set_check_ups', 'set_proactivity', 'set_schedule_preference', 'set_sleep_need',
       'set_standing_order', 'stop_medication', 'track_medication']);
     expect(Object.keys(ARGS).sort()).toEqual(FORMERLY_OWNER_TURN_ONLY);
   });

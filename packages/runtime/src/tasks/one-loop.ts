@@ -9,6 +9,7 @@ import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-co
 import { BEAT_PREFIX, FACTS_MERGE_MS, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
+import { CHECK_UP_PREFIX, syncCheckUpWakes, type CheckUpBook } from '../channels/check-ups';
 import type { RunLease } from './run-lease';
 import type { RunBook } from '../channels/background-runs';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
@@ -43,6 +44,9 @@ export type OneLoopDeps = Readonly<{
   // The model the run goes to, which sizes its page of new facts.
   model?: ModelName;
   now: () => number; zone: () => string; baseline?: () => BaselineTimes;
+  // The owner's check-ups: each calendar event ending soon wakes a run half an hour after it ends, while the owner can be
+  // reached on the app (check-ups.ts syncCheckUpWakes).
+  checkUps?: Readonly<{ book: CheckUpBook; reachable(): boolean }>;
   // The owner's open loops, whose due times wake runs (loop-jobs.ts syncLoopDueWakes).
   openLoops?: () => readonly DueLoop[];
   localNow: (at: number) => string;
@@ -224,7 +228,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (resumed) deps.checkpoints?.drop(resumed.runRef);
   deps.checkpoints?.save(trace, ran, resumed?.refs ?? [], flagged);
   const made = deps.madeLines?.(trace) ?? [];
-  const { outcome, words, timers } = outcomeOfEnd(end);
+  const { outcome, words, timers, replies } = outcomeOfEnd(end);
   await applyTimers(deps, timers, job.id);
   let settled: OutcomeRow = row(outcome.outcome, outcome.outcome === 'silent' ? outcome.reason : outcome.outcome === 'defer' ? outcome.note : null);
   let told = false;
@@ -248,7 +252,8 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       const message = lines.length ? `${said}\n\n${[INWARD_RECEIPTS_HEADER, ...lines.map(line => `- ${line}`)].join('\n')}` : said;
       // In the owner's quiet hours the message waits in the outbox until they end.
       const quietEnds = deps.quietUntil();
-      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace, ...(quietEnds === null ? {} : { deliverAt: quietEnds }) }); }
+      try { await deps.outbox.speak({ words: message, idempotencyKey: `${LOOP_RECORD_PREFIX}${job.id}`, runId: trace, ...(quietEnds === null ? {} : { deliverAt: quietEnds }),
+        ...(replies?.length ? { replies } : {}), ...(job.id.startsWith(CHECK_UP_PREFIX) ? { checkUp: true as const } : {}) }); }
       catch (error) { return failed(error, made); }
       told = true;
       const through = owed.at(-1)?.seq;
@@ -274,6 +279,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
 const runLabel = (job: LoopJob): string => {
   if (job.id.startsWith(BEAT_PREFIX)) return 'Heartbeat';
   if (job.id.startsWith(LOOP_DUE_PREFIX)) return 'Open loop due';
+  if (job.id.startsWith(CHECK_UP_PREFIX)) return 'Check-up';
   const slot = /^baseline:(brief|check_in|close):/.exec(job.id)?.[1];
   if (slot) return ({ brief: 'Brief', check_in: 'Check-in', close: 'Close' } as const)[slot as 'brief' | 'check_in' | 'close'];
   return ({ facts: 'New facts', follow_up: 'Follow-up', defer: 'Look again', baseline: 'Run', life_review: 'Memory review' } as const)[job.kind];
@@ -323,13 +329,14 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
   return outcome;
 };
 
-export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops'>): Promise<void> => {
+export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops' | 'checkUps'>): Promise<void> => {
   if (deps.openLoops) await syncLoopDueWakes(deps.jobs, deps.openLoops(), deps.now(), deps.zone(), deps.baseline?.());
+  if (deps.checkUps) await syncCheckUpWakes(deps.jobs, deps.checkUps.book, deps.now(), deps.zone(), deps.checkUps.reachable());
 };
 
 // Seeds the day's baseline, the heartbeat, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,
 // and idempotent.
-export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview' | 'openLoops'>): Promise<void> => {
+export const seedLoop = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'lifeReview' | 'openLoops' | 'checkUps'>): Promise<void> => {
   const zone = deps.zone(), was = deps.jobs.seededZone();
   if (was !== null && was !== zone) await rezoneBaseline(deps.jobs, deps.now(), was, zone);
   deps.jobs.setSeededZone(zone);

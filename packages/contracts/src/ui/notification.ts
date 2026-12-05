@@ -16,7 +16,7 @@ import { cardIdSchema } from './card';
 // event's own title. An app that does not know the trigger still shows the text and opens the main chat.
 export const pushNotificationSchema = z
   .strictObject({
-    trigger: triggerTypeSchema.or(z.literal('approval')).or(z.literal('update')).or(z.literal('event')),
+    trigger: triggerTypeSchema.or(z.literal('approval')).or(z.literal('update')).or(z.literal('event')).or(z.literal('check_up')),
     variant: briefVariantSchema.optional(),
     card_ref: cardIdSchema.optional(),
     approval_id: approvalIdV1Schema.optional(),
@@ -48,8 +48,16 @@ export type PushNotification = z.infer<typeof pushNotificationSchema>;
 
 // The notification category an approval push carries (Expo's categoryId; iOS categoryIdentifier). The app registers its
 // approve and decline actions under it; an action answers the approval named by the push's approval_id. No other push
-// carries a category.
+// carries a category but a check-up's.
 export const APPROVAL_PUSH_CATEGORY = 'waldo_approval';
+
+// A check-up push is silent: it lands on the owner's Android channel CHECK_UP_PUSH_CHANNEL (low importance, no sound) and at
+// iOS's passive level, and says only that Waldo checked up. One that asks the owner how an event went carries
+// CHECK_UP_PUSH_CATEGORY, under which the app registers one action per answer in CHECK_UP_PUSH_ANSWERS; an action sends that
+// answer as the owner's message.
+export const CHECK_UP_PUSH_CHANNEL = 'check-ups';
+export const CHECK_UP_PUSH_CATEGORY = 'check_up';
+export const CHECK_UP_PUSH_ANSWERS = ['Done', 'Partly', 'Skipped'] as const;
 
 // ADR-0067 (narrow acceptance): bind/rebind/unlink notices form a standalone,
 // budget-exempt, zero-health delivery class. This module owns the class literal and the

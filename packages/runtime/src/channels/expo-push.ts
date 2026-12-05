@@ -1,6 +1,6 @@
 import { withRequestTimeout } from '../identity/request-timeout';
 import { numericHealthIn } from '../scribe/sanitiser';
-import { APPROVAL_PUSH_CATEGORY, pushNotificationSchema, type PushNotification } from '../../../contracts/src/ui/notification';
+import { APPROVAL_PUSH_CATEGORY, CHECK_UP_PUSH_CATEGORY, CHECK_UP_PUSH_CHANNEL, pushNotificationSchema, type PushNotification } from '../../../contracts/src/ui/notification';
 
 // Expo's push service, which delivers through APNs and FCM. The directory releases only tokens registered under expo.
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
@@ -22,6 +22,10 @@ export const PUSHES = {
   // Waldo's answer to a message the owner sent in the app. The owner just wrote, so quiet hours do not hold it and it has a
   // ceiling of its own; the app decides whether to show it while it is open.
   reply: { body: 'Waldo replied', data: { trigger: 'event' } },
+  // A check-up's message, silent (no sound, Android's low-importance channel, iOS's passive level). One that asks how an event
+  // went carries the check-up category, so the owner can answer from the notification.
+  check_up: { body: 'Waldo checked up on your day', data: { trigger: 'check_up' } },
+  check_up_ask: { body: 'Waldo checked up on your day', data: { trigger: 'check_up' } },
 } as const satisfies Record<string, Readonly<{ body: string; data: Omit<PushNotification, 'approval_id'> }>>;
 export type PushKind = keyof typeof PUSHES;
 
@@ -94,6 +98,10 @@ export const unregistered = (ticket: unknown) => {
   return answer?.status === 'error' && answer.details?.error === 'DeviceNotRegistered';
 };
 
+const SILENT = { priority: 'normal', channelId: CHECK_UP_PUSH_CHANNEL, interruptionLevel: 'passive' } as const;
+const pushStyle = (kind: PushKind) => kind === 'check_up' ? SILENT : kind === 'check_up_ask' ? { ...SILENT, categoryId: CHECK_UP_PUSH_CATEGORY }
+  : { sound: 'default', ...(kind === 'approval' ? { categoryId: APPROVAL_PUSH_CATEGORY } : {}) };
+
 // Sends one push to the owner's Expo devices, never in quiet hours (a reply excepted) and never past the owner's own limits. A
 // push is counted against its backstop before it is sent, so an unknown outcome never lets a retry pass it. Failures are logged as a
 // code and never thrown, so the work that triggered the push is not affected. The send and the read of its receipt are bounded.
@@ -120,7 +128,7 @@ export const ownerPush = (deps: OwnerPushDeps) => async (kind: PushKind, approva
   try {
     response = await withRequestTimeout(signal => deps.send(EXPO_PUSH_URL, { method: 'POST', signal,
       headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${deps.accessToken}` },
-      body: JSON.stringify(devices.map(device => ({ to: device.token, body, data: data.data, sound: 'default', ...(kind === 'approval' ? { categoryId: APPROVAL_PUSH_CATEGORY } : {}) }))) }));
+      body: JSON.stringify(devices.map(device => ({ to: device.token, body, data: data.data, ...pushStyle(kind) }))) }));
   } catch { return deps.log('send_failed', 0); }
   if (!response.ok) return deps.log('send_refused', 0);
   let answer: unknown;

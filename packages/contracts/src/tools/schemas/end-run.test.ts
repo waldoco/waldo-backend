@@ -58,6 +58,19 @@ describe('end_run arguments', () => {
   });
 });
 
+describe('end_run replies', () => {
+  it('takes up to three short answers to tap on a question, and nowhere else', () => {
+    const end = (outcome: string, replies: unknown, message: string | undefined = 'How did the run go?') => endRunArgsSchema.safeParse({ outcome, reason: 'r', ...(message ? { message } : {}), replies }).success;
+    expect(end('ask_owner', ['Done', 'Partly', 'Skipped'])).toBe(true);
+    expect(end('send', ['Done'])).toBe(false);
+    expect(end('nothing_to_send', ['Done'], undefined)).toBe(false);
+    expect(end('ask_owner', [])).toBe(false);
+    expect(end('ask_owner', ['A', 'B', 'C', 'D'])).toBe(false);
+    expect(end('ask_owner', ['Done', 'done'])).toBe(false);
+    expect(end('ask_owner', ['x'.repeat(21)])).toBe(false);
+  });
+});
+
 describe('end_run result', () => {
   it('names the end the run took', () => {
     expect(endRunResultSchema.safeParse({ ended: true, outcome: 'follow_up' }).success).toBe(true);
