@@ -9,8 +9,7 @@ cd "$(dirname "$0")/.."
 cmd=${1:-}; who=${2:-}
 [ -n "$cmd" ] && [ -n "$who" ] || { sed -n '2,6p' "$0" >&2; exit 1; }
 config=$(node scripts/test-worker-config.mjs "$who")
-resource() { node --input-type=module -e "import { testWorkerResources } from './scripts/test-worker-config.mjs'; console.log(testWorkerResources('$who').$1)"; }
-account=$(node --input-type=module -e "import { STAGING_ACCOUNT_ID } from './scripts/test-worker-config.mjs'; console.log(STAGING_ACCOUNT_ID)")
+read -r account queue dlq index < <(node --input-type=module -e "import { STAGING_ACCOUNT_ID, testWorkerResources } from './scripts/test-worker-config.mjs'; const r = testWorkerResources(process.argv[1]); console.log(STAGING_ACCOUNT_ID, r.queue, r.deadLetterQueue, r.recallIndex)" "$who")
 cd packages/runtime
 wrangler() { CLOUDFLARE_ACCOUNT_ID="$account" ./node_modules/.bin/wrangler "$@"; }
 pnpm() { if command -v pnpm >/dev/null; then command pnpm "$@"; else npx -y pnpm@10.34.4 "$@"; fi; }
@@ -18,8 +17,7 @@ create() { local out; if out=$(wrangler "$@" 2>&1); then echo "  created"; elif 
 
 case "$cmd" in
   setup)
-    for queue in "$(resource deadLetterQueue)" "$(resource queue)"; do echo "queue $queue"; create queues create "$queue"; done
-    index=$(resource recallIndex)
+    for name in "$dlq" "$queue"; do echo "queue $name"; create queues create "$name"; done
     echo "recall index $index"; create vectorize create "$index" --dimensions 768 --metric cosine
     echo "Next: scripts/test-worker.sh deploy $who"
     ;;
