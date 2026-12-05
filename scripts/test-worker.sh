@@ -12,7 +12,7 @@ config=$(node scripts/test-worker-config.mjs "$who")
 read -r account queue dlq index < <(node --input-type=module -e "import { STAGING_ACCOUNT_ID, testWorkerResources } from './scripts/test-worker-config.mjs'; const r = testWorkerResources(process.argv[1]); console.log(STAGING_ACCOUNT_ID, r.queue, r.deadLetterQueue, r.recallIndex)" "$who")
 cd packages/runtime
 wrangler() { CLOUDFLARE_ACCOUNT_ID="$account" ./node_modules/.bin/wrangler "$@"; }
-pnpm() { if command -v pnpm >/dev/null; then command pnpm "$@"; else npx -y pnpm@10.34.4 "$@"; fi; }
+pnpm() { if type -P pnpm >/dev/null; then command pnpm "$@"; else npx -y pnpm@10.34.4 "$@"; fi; }
 create() { local out; if out=$(wrangler "$@" 2>&1); then echo "  created"; elif grep -qiE 'already (exists|taken)|duplicate' <<<"$out"; then echo "  already there"; else echo "$out" >&2; exit 1; fi; }
 
 case "$cmd" in
