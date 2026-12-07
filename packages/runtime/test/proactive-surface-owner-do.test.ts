@@ -520,7 +520,7 @@ describe('falling back to the app', { timeout: 20_000 }, () => {
 
 // The rule: the default sends to the app when the owner has an app binding, and otherwise to the owner's only bound surface;
 // an explicit choice overrides the default; a chosen surface that is not bound falls back to the one that is, so nothing is
-// lost. An owner with neither surface gets nothing.
+// lost. An owner with neither surface still has the order run, and its report waits in the app chat for the app's first open.
 describe('where a standing order\'s report goes, for each setting and each binding', { timeout: 20_000 }, () => {
   const bindings = { both: { app: true, whatsapp: true }, app: { app: true, whatsapp: false }, whatsapp: { app: false, whatsapp: true }, neither: { app: false, whatsapp: false } } as const;
   const cases: readonly (readonly [keyof typeof bindings, string | undefined, readonly string[], readonly string[]])[] = [
@@ -531,7 +531,7 @@ describe('where a standing order\'s report goes, for each setting and each bindi
     ...([undefined, 'app', 'whatsapp', 'both'] as const).flatMap(setting => [
       ['app', setting, [ORDER_TEXT], []] as const,
       ['whatsapp', setting, [], [`text:${ORDER_TEXT}`]] as const,
-      ['neither', setting, [], []] as const,
+      ['neither', setting, [ORDER_TEXT], []] as const,
     ]),
   ];
   it.each(cases)('bound on %s, setting %s: the app chat gets %j and WhatsApp %j', async (binding, setting, app, whatsapp) => {

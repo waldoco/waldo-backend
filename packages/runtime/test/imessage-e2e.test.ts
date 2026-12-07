@@ -1570,11 +1570,13 @@ it('an owner who also has the app arms no scheduled work from an iMessage turn',
   expect(await armedKinds(w)).toEqual([]);
 });
 
-// An owner with no surface at all runs no scheduled work and keeps no wake for it. So does one whose iMessage sender the
-// directory no longer binds: the pass asks the directory, finds no owner, and sleeps; and Waldo refuses to promise them a
-// message first.
-it('an owner with no surface keeps no schedule wake and runs nothing that is due', async () => {
+// An owner with no surface whose account the directory does not admit runs no scheduled work and keeps no wake for it. So
+// does one whose iMessage sender the directory no longer binds: the pass asks the directory, finds no owner, and sleeps; and
+// Waldo refuses to promise them a message first.
+it('an owner with no surface and no admitted account keeps no schedule wake and runs nothing that is due', async () => {
   const w = await world();
+  const through = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => String(input instanceof Request ? input.url : input).endsWith('/rpc/owner_runtime_authority') ? Response.json(null) : through(input, init));
   await runInDurableObject(w.ownerStub, async (_i, state) => { state.storage.kv.put('timezone', 'UTC'); await seedDueReminder(state); });
   await runDurableObjectAlarm(w.ownerStub); await w.settle();
   await runInDurableObject(w.ownerStub, async (_i, state) => {

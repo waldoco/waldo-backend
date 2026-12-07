@@ -238,11 +238,11 @@ describe('the surface a caller without one reaches, with the switch on', () => {
     });
   });
 
-  it('opens the console for an owner with no surface bound yet, and sends their event nowhere', async () => {
+  it('opens the console for an owner with no surface bound yet, and runs their event with nothing sent to a chat', async () => {
     await ownerOn('surface-unbound', {}, ON, async (owner, state) => {
       expect((await (await console$(owner, state))(DASHBOARD_OVERVIEW_PATH)).status).toBe(200);
       expect((await event(owner, 'none-1')).status).toBe(200);
-      expect(eventOutcome(state)).toEqual({ runs: ['stopped'], admission: ['undelivered'] });
+      expect(eventOutcome(state)).toEqual({ runs: ['completed'], admission: ['completed'] });
       expect(world.texts).toEqual([]);
       expect(telegram.sends).toEqual([]);
     });

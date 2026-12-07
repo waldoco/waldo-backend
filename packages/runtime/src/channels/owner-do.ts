@@ -1505,12 +1505,12 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private appScheduledOwner(authority: OwnerRuntimeAuthority): ScheduledOwner {
     const kv = this.ctx.storage.kv, doName = authority.doName;
     return { kind: 'admitted', authority, binding: { ownerId: authority.ownerId, bindingRef: `runtime:${doName}`, revision: authority.admissionRevision, physicalDoId: this.ctx.id.toString() },
-      current: () => kv.get<string>('do_name') === doName && this.appBound() };
+      current: () => kv.get<string>('do_name') === doName && (this.appBound() || !this.reached()) };
   }
   private async lookupScheduledOwner(): Promise<ScheduledOwner> {
     const kv = this.ctx.storage.kv, doName = kv.get<string>('do_name'), owners = this.env.OWNER_DO;
     if (!doName || !owners || owners.idFromName(doName).toString() !== this.ctx.id.toString()) return { kind: 'dormant' };
-    if (this.appBound()) {
+    if (this.appBound() || !this.reached()) {
       const found = await this.appOwnerLookup();
       return found.kind === 'admitted' ? this.appScheduledOwner(found.authority) : found;
     }
@@ -1586,6 +1586,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const kv = this.ctx.storage.kv, doName = kv.get<string>('do_name');
     return !!doName && kv.get<boolean>('app_unlinked') !== true && kv.get<string>('app_subject') === String(appSubjectFor(doName));
   }
+  // Whether any surface reaches the owner. With none, an active account still runs (appOwnerLookup); only what it says waits.
+  private reached(): boolean { return this.appBound() || telegramLinked(this.ctx.storage.kv) || this.whatsappBound() || this.imessageBound(); }
   // The local sign that iMessage is one of the owner's surfaces: the composition is deployed and the owner has written from a
   // sender whose message was not revoked. An unlink changes nothing here; the directory, asked for the admission, has it.
   private imessageBound(): boolean {
@@ -1594,9 +1596,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       && new IMessageOwnerInbox(this.ctx.storage).latest() !== null;
   }
   // iMessage is the owner's only surface: no Telegram link and no app or WhatsApp binding.
-  private imessageOnly(): boolean {
-    return !telegramLinked(this.ctx.storage.kv) && !this.appBound() && !this.whatsappBound() && this.imessageBound();
-  }
+  private imessageOnly(): boolean { return !telegramLinked(this.ctx.storage.kv) && !this.appBound() && !this.whatsappBound() && this.imessageBound(); }
   // Scheduled work for an owner whose only surface is iMessage is admitted by the sender they last wrote from, through the
   // same directory read that admits their turns. A newer sender or a revoked message ends it.
   private async imessageScheduledOwner(doName: string): Promise<ScheduledOwner> {
@@ -1661,11 +1661,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       && !!this.env.WHATSAPP_ACCESS_TOKEN && !!this.env.WHATSAPP_PHONE_NUMBER_ID && this.env.OWNER_DO?.idFromName(doName).toString() === this.ctx.id.toString();
   }
 
-  // Scheduled work for an owner with an app binding asks the directory whether the account is still admitted. A revoked or
-  // rejected account runs nothing and stays dormant; a directory outage runs nothing now and asks the alarm to try again.
+  // Scheduled work for an owner with an app binding, or with no surface at all, asks the directory whether the account is still
+  // admitted. A revoked or rejected account runs nothing and stays dormant; an outage runs nothing now and asks again shortly.
   private async appOwnerLookup(): Promise<Readonly<{ kind: 'admitted'; authority: OwnerRuntimeAuthority } | { kind: 'dormant' } | { kind: 'retry' }>> {
     const kv = this.ctx.storage.kv, doName = kv.get<string>('do_name'), owners = this.env.OWNER_DO;
-    if (!doName || !owners || !this.appBound()) return { kind: 'dormant' };
+    if (!doName || !owners || (!this.appBound() && this.reached())) return { kind: 'dormant' };
     try {
       const authority = await ownerRuntimeAuthority(this.env).resolve({ doName, actualDoId: this.ctx.id.toString(), expectedDoId: name => owners.idFromName(name).toString(),
         assertCurrent: () => { if (kv.get<string>('do_name') !== doName || kv.get<boolean>('app_unlinked') === true) throw new ClosedRunError(); } });
@@ -2082,7 +2082,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       { name: 'wake_reasons', run: (texts) => forgetWakeReasons(storage.sql, texts) },
       { name: 'waldo_notes', run: (texts) => forgetWaldoNotes(storage.sql, texts, this.notesAt()) },
       { name: 'home_card', run: (texts) => forgetHomeCard(storage.sql, texts) },
-      { name: 'wake_untold', run: (texts) => forgetUntold(storage.sql, texts) },
+      { name: 'wake_untold', run: (texts) => forgetUntold(storage.sql, texts) + forgetUntold(storage.sql, texts, 'wake_unreached') },
       { name: 'imessage', run: (texts) => redactIMessageEntries(storage, texts, FORGOTTEN).remaining },
       { name: 'thread_titles', run: (texts) => redactThreadTitles(kv, texts, FORGOTTEN).remaining },
       { name: 'agent_mail_kept', run: (texts) => agentMailInbox(storage).forget(texts) }, { name: 'approved_calls', run: (texts) => { inboxStore(storage.sql); return forgetApprovedCalls(storage.sql, texts, FORGOTTEN); } }, contactFactsForgetStore(storage.sql),
@@ -3777,8 +3777,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         const directoryRetry = appOwner?.kind === 'retry' || targets === 'retry';
         telegramAlongside = !!telegramBound && (whatsappTarget !== null || whatsappOnly || imessageOnly) && !!this.env.TELEGRAM_BOT_TOKEN;
         if ((!telegramBound || (!telegramFirst && directoryRetry)) && whatsappTarget === null && !whatsappOnly && !imessageOnly) {
-          // No surface is left to run a transport pass, so a record that ended without its job being settled (an unlink whose
-          // own settle failed) is settled here, and asked for again until it is.
+          // No admitted account is left to run a pass (an active one with no surface still runs, on the app), so a record that
+          // ended without its job being settled (an unlink whose own settle failed) is settled here, and asked for until it is.
           const owing = (): readonly string[] => new TelegramFinalOutbox(this.ctx.storage.kv).records().filter(r => r.status !== 'pending' && r.status !== 'accepted' && r.status !== 'attempting' && r.settled === false).map(r => r.id);
           if (owing().length) await this.settleRetiredWhatsApp(owing(), 'whatsapp');
           const jobsDue = await this.ctx.storage.get<number | null>(TASK_JOBS_DUE_KEY);
@@ -4563,18 +4563,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   private setup(channel: ChannelKind): OwnerRuntime {
     const { TELEGRAM_BOT_TOKEN: token, OPENAI_API_KEY: key } = this.env;
     const identity = this.ctx.storage.kv;
-    const currentOwner = channel === 'whatsapp' || nativeSurface(channel)
-      ? Number(identity.get<string>(`${channel}_subject`) ?? '0') || 0
+    // WhatsApp identity is the E.164-digit subject bound at ingress; a directory-backed DO with no whatsapp_subject resolves
+    // owner 0 and every send drops at the gate. An owner no surface reaches runs on the app as its own app subject.
+    const doName = identity.get<string>('do_name'), owner = channel === 'whatsapp' || nativeSurface(channel)
+      ? Number(channel === 'app' && doName && !this.reached() ? appSubjectFor(doName) : identity.get<string>(`${channel}_subject`) ?? '0') || 0
       : resolveOwnerTelegramId(identity.get<string>('telegram_subject'), this.env, consoleAuth(this.env) !== null);
     const cached = this.runtimes[channel];
     // A cached runtime is current only for the owner it was built for. A turn already running keeps its own runtime object; only later turns see the rebuilt one.
-    if (cached && this.runtimeOwners[channel] === currentOwner) return cached;
+    if (cached && this.runtimeOwners[channel] === owner) return cached;
     // consoleAuth is non-null exactly when the Supabase directory backs this deploy.
-    // WhatsApp identity is the E.164-digit subject bound at ingress; a directory-backed DO with
-    // no whatsapp_subject resolves owner 0 and every send drops at the gate (same rule as d3a050c).
-    const owner = channel === 'whatsapp' || nativeSurface(channel)
-      ? Number(identity.get<string>(`${channel}_subject`) ?? '0') || 0
-      : resolveOwnerTelegramId(identity.get<string>('telegram_subject'), this.env, consoleAuth(this.env) !== null);
     if (channel === 'whatsapp' && (!this.env.WHATSAPP_ACCESS_TOKEN || !this.env.WHATSAPP_PHONE_NUMBER_ID)) throw new Error('whatsapp owner runtime is unconfigured');
     if (channel === 'telegram' && !token) throw new Error('telegram owner runtime is unconfigured');
     // Either provider's key runs the owner path (ownerModels picks the deployed one).
@@ -6145,7 +6142,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
       madeLines: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
-      untold: untoldBook(storage.sql), checkpoints: loopCheckpoints(storage.sql, Date.now), runs,
+      untold: untoldBook(storage.sql), unsent: untoldBook(storage.sql, 'wake_unreached'), reached: () => this.reached(), checkpoints: loopCheckpoints(storage.sql, Date.now), runs,
       // The lease scope is the run's currentness check: the responder checks it before every model call and tool step, so an
       // owner's message fences the wake at its next safe point (ClosedRunError) and the wake is placed again after it.
       run: async (trace, text, scope) => {
@@ -6162,7 +6159,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });
         this.output().loopOutcome(row);
         if (row.outcome === 'speak') announcedSpoke(row.fact_ids ?? []);
-        if (row.outcome !== 'failed' && row.outcome !== 'fenced' && row.outcome !== 'held_quiet' && row.outcome !== 'held_consent' && row.outcome !== 'held_spend') this.firstReportAfter(row.at);
+        if (row.outcome !== 'failed' && row.outcome !== 'fenced' && !row.outcome.startsWith('held_')) this.firstReportAfter(row.at);
       },
       started: line => console.log(JSON.stringify({ ...line, do_name: identity.get<string>('do_name') ?? null })), newId: () => crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     };

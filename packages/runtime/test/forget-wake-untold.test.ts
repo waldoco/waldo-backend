@@ -39,4 +39,14 @@ describe('a forget reaches the changes not yet told', () => {
       expect(JSON.stringify(state.storage.sql.exec('SELECT * FROM wake_untold').toArray())).not.toContain('Priya');
     });
   });
+
+  // wake_unreached: what runs said while no surface reached the owner, kept for the first run once one does.
+  it('a forget reaches the messages kept while no surface reached the owner', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('wake-unreached-forget-stores')), async (_instance, state) => {
+      untoldBook(state.storage.sql, 'wake_unreached').add(['Written 2026-11-30T07:30 (UTC):\nCall Priya Marsh about the lease today.', 'Written 2026-11-30T09:00 (UTC):\nThe deck is due at noon.']);
+      const owner = new OwnerDO(state, { ...env, TELEGRAM_BOT_TOKEN: undefined, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC', WALDO_OWNER_TELEGRAM_ID: undefined } as never);
+      for (const store of (owner as unknown as { forgetStores(): ForgetStore[] }).forgetStores()) await store.run(['Priya Marsh']);
+      expect(untoldBook(state.storage.sql, 'wake_unreached').read().map(entry => entry.line)).toEqual(['Written 2026-11-30T09:00 (UTC):\nThe deck is due at noon.']);
+    });
+  });
 });
