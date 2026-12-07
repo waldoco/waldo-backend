@@ -608,10 +608,12 @@ describe('the owner opens the app', () => {
 // A zone nobody has confirmed is still the best one known: the day runs on it, and each run is told it is unconfirmed, so
 // Waldo can judge whether to ask.
 describe('an app owner whose zone is not confirmed yet', () => {
-  it.each([['not confirmed yet', false], ['confirmed', true]] as const)('gets the Brief, Check-in, Close and beat on the best-known zone, told whether it is confirmed (zone %s)', async (_zone, confirmed) => {
+  it.each([['not confirmed yet', false], ['confirmed', true]] as const)('gets the Brief, Check-in, Close, beat and overnight memory pass on the best-known zone, told whether it is confirmed (zone %s)', async (_zone, confirmed) => {
     const { ZONE_UNCONFIRMED } = await import('../src/prompt/messaging-behavior');
-    await beating(`zone-unconfirmed-${confirmed}`, async ({ alarmAt, book, beat }) => {
+    const { NIGHTLY_ID } = await import('../src/channels/episodes');
+    await beating(`zone-unconfirmed-${confirmed}`, async ({ alarmAt, book, beat, state }) => {
       await alarmAt(at('05:00'));
+      expect(new Scheduler(state.storage.sql, state.storage, productionDeps()).read(NIGHTLY_ID)).toMatchObject({ status: 'armed' });
       expect(book().get(`baseline:brief:${DAY}`)).toMatchObject({ status: 'armed', due_at: at('07:30') });
       expect(book().get(`baseline:check_in:${DAY}`)).toMatchObject({ status: 'armed', due_at: at('13:00') });
       expect(beat()).toHaveLength(1);
