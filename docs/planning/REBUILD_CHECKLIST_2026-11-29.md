@@ -107,7 +107,7 @@ Everything in this section must exist before the cutover.
 - [?] B23. Every entry has: claim, evidence pointers, confidence, last checked, status, and who set it (d11).
 - [ ] B24. Health departments as kinds, each with a baseline in words. Synced readings stay out (d11).
 - [ ] B25. Workers get a compact brief with the relevant claims. The brain rejects proposals that conflict with stronger evidence.
-- [~] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17). Wired to the loop's week timer (`722eb3532`).
+- [~] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17). Wired to the loop's week timer (`722eb3532`). It now starts with the run's inventory and every read in the catalogue (less egress reads, run controls and location points), works across health, calendar, mail, screen time, places, people and open loops, and writes what it connected as pattern entries (`connect`).
 - [~] B27. The first constellation is the first loop run on `complete` (done). The dated first-report snapshot is in flight, local only (FC 1, 4).
 - [x] B28. Joining spots into the map is a brain step, not the nightly code pass (`722eb3532`: a worker proposes, the brain applies once).
 - [x] B29. Owner edits from "What Waldo knows" are applied as owner entries.
