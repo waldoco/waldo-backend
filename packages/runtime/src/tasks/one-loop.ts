@@ -88,7 +88,8 @@ export type OneLoopDeps = Readonly<{
   locale?: () => string | null;
   // Starts the memory upkeep a life_review row names when it comes due: the nightly pass or the weekly review
   // (memory/review-timers.ts); absent, none is armed.
-  lifeReview?: (which: MemoryReview) => Promise<void>;
+  // The weekly review starts with the run's inventory of what exists, as every run does.
+  lifeReview?: (which: MemoryReview, inventory?: readonly InventoryLine[]) => Promise<void>;
   // Runs that ended with a card waiting, kept so the run after the owner decides carries on from them (tasks/loop-checkpoint.ts).
   checkpoints?: Pick<LoopCheckpoints, 'save' | 'take' | 'drop'>;
 }>;
@@ -275,7 +276,9 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
   // Memory upkeep is a worker's, not a run of the brain: the row starts its job and arms the next one.
   if (job.kind === 'life_review') {
     const which = reviewOf(job.id) ?? 'week';
-    if (deps.lifeReview) await deps.lifeReview(which);
+    // An inventory that cannot be built leaves the review to find its sources by tool; it still starts.
+    const inventory = which === 'week' && deps.lifeReview ? await Promise.resolve().then(deps.inventory).catch(() => undefined) : undefined;
+    if (deps.lifeReview) await deps.lifeReview(which, inventory);
     deps.jobs.complete(job.id);
     if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
     return null;
