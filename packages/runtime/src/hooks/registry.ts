@@ -7,6 +7,7 @@ import type {
   HookHandler,
   HookPayload,
   HookResult,
+  LLMResponse,
   SanitiseFailureReason,
   SanitiseDestination,
   SanitiseInput,
@@ -55,6 +56,7 @@ import {
   getCrsArgsSchema,
   getHealthArgsSchema,
   getScreenTimeArgsSchema,
+  getLocationHistoryArgsSchema,
   getDeviceContextArgsSchema,
   queryPhoneCalendarArgsSchema,
   getWeatherArgsSchema,
@@ -239,6 +241,7 @@ export const TOOL_ARG_SCHEMAS: Partial<Record<ToolName, ToolArgSchema>> = Object
   get_crs: getCrsArgsSchema,
   get_health: getHealthArgsSchema,
   get_screen_time: getScreenTimeArgsSchema,
+  get_location_history: getLocationHistoryArgsSchema,
   get_device_context: getDeviceContextArgsSchema,
   query_phone_calendar: queryPhoneCalendarArgsSchema,
   get_weather: getWeatherArgsSchema,
@@ -884,6 +887,8 @@ const hookToolError = (hook: string, reason: string, code: ErrorCode): ToolError
   if (reason === 'unknown tool') return toolError('unknown_tool');
   if (hook === 'egress_allowlist_check') return toolError('egress_denied');
   if (hook === 'acl_check' && code === 'forbidden') return toolError('acl_denied');
+  // Size is not a privacy finding: the model shortens or splits what it sends.
+  if (reason === 'scribe:oversize') return toolError('oversize');
   if (reason.startsWith('scribe:') || reason === 'canary token leaked') return toolError('sanitise_denied');
   if (code === 'invalid_args') return toolError('invalid_args', reason);
   if (code === 'auth_failed') return toolError('unauthenticated');
@@ -1106,6 +1111,14 @@ function decisionToHookResult(
   return halt(decision.reason, decision.code ?? defaultCode);
 }
 
+// The counters and labels of a model response (llmResponseSchema): no prose rides in them. A Record over every other key, so
+// a counter added to the schema fails typecheck here instead of landing in the owner text and tripping its field cap.
+const RESPONSE_ENVELOPE: Readonly<Record<Exclude<keyof LLMResponse, 'text' | 'tool_calls' | 'output_items'>, true>> = {
+  model: true, input_tokens: true, output_tokens: true, cache_read_input_tokens: true, cache_write_input_tokens: true,
+  cache_write_1h_input_tokens: true, latency_ms: true, truncated: true, ttft_ms: true,
+};
+const RESPONSE_ENVELOPE_KEYS: ReadonlySet<string> = new Set(Object.keys(RESPONSE_ENVELOPE));
+
 async function sanitiseHookPayload(
   payload: HookPayload,
   ctx: HookRuntimeContext,
@@ -1129,13 +1142,17 @@ async function sanitiseHookPayload(
     // its own destination, including subagent children, so the per-call check is not repeated
     // here. Canary detection on the whole response stays with canary_leak_check. Any other
     // response shape sanitises whole, as before.
+    // The provider's envelope (model name, token counts, timings) is not text anyone reads: it is set aside so the
+    // destination's field and size caps measure the owner's prose, never how many counters the provider reported.
     const response = payload.response;
-    if (response !== null && typeof response === 'object' && !Array.isArray(response)
-        && Array.isArray((response as { tool_calls?: unknown }).tool_calls)) {
-      const { tool_calls: toolCalls, ...textResponse } = response as { tool_calls: unknown[] } & Record<string, unknown>;
-      const sanitized = await sanitiseCandidate(textResponse, ctx, destination, sourceTaint.data);
+    if (response !== null && typeof response === 'object' && !Array.isArray(response)) {
+      const { tool_calls: toolCalls, ...rest } = response as Record<string, unknown>;
+      const envelope: Record<string, unknown> = {};
+      const content: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(rest)) (RESPONSE_ENVELOPE_KEYS.has(key) && typeof value !== 'object' ? envelope : content)[key] = value;
+      const sanitized = await sanitiseCandidate(content, ctx, destination, sourceTaint.data);
       if (!sanitized.ok) return sanitized.result;
-      return { ok: true, payload: { ...payload, response: { ...(sanitized.payload as Record<string, unknown>), tool_calls: toolCalls } } };
+      return { ok: true, payload: { ...payload, response: { ...(sanitized.payload as Record<string, unknown>), ...envelope, ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }) } } };
     }
     const sanitized = await sanitiseCandidate(response, ctx, destination, sourceTaint.data);
     return sanitized.ok

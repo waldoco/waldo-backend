@@ -197,14 +197,12 @@ export const cardTimesView = (pins: Readonly<Record<string, string>>) => DAY_CAR
   id: card.id, name: card.name, defaultTime: card.defaultTime, time: pins[card.id] ?? card.defaultTime,
   reason: pins[card.id] ? 'pinned by you' : 'default time', sent: false, pin: pins[card.id] ?? null }));
 // The owner's Brief, Check-in or Close time: pinned for every day, or for today only, on the loop's own rows.
-// armable is false while an app owner's zone is unconfirmed: the loop's rows wait for it. With the daily Brief off, a Brief time
-// is kept for when it is back on and today's row is left to the run-time fence.
-export const loopCardTime = async (deps: Readonly<{ jobs: LoopJobs; book: DayPlanBook; timezone: string; now: number; armable?: boolean; briefOff?: boolean; quiet: (at: number) => boolean }>,
+// With the daily Brief off, a Brief time is kept for when it is back on and today's row is left to the run-time fence.
+export const loopCardTime = async (deps: Readonly<{ jobs: LoopJobs; book: DayPlanBook; timezone: string; now: number; briefOff?: boolean; quiet: (at: number) => boolean }>,
   id: CardId, time: string, every: boolean): Promise<CardTimeToday> => {
   if (every && deps.book.pins()[id] === time) return 'unchanged';
   if (every) deps.book.pin(id, time);
   if (deps.briefOff && id === 'card:brief') return 'off';
-  if (deps.armable === false) return 'zone';
   const today = await ownerBaselineTime(deps.jobs, cardFor(id)!.slot, minuteOf(time)!, deps.now, deps.timezone, every);
   return today === 'planned' && deps.quiet(localToEpoch(`${localIso(deps.now, deps.timezone).slice(0, 10)}T${time}`, deps.timezone)) ? 'quiet' : today;
 };

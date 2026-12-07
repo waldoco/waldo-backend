@@ -21,6 +21,8 @@ export type AppDeviceContextInput = Readonly<{
   moved?: () => Promise<void>;
   // ARRIVAL_LOOK: tells the owner's object that a phone just arrived home or at the gym, so its next look comes now.
   arrived?: (place: ArrivalPlace) => Promise<void>;
+  // DEVICE_WEATHER: writes the day's weather where the phone now is as a fact, after a reading with a cell the database took anew.
+  weather?: () => Promise<void>;
   // Runs work after the answer goes (the Worker's waitUntil), so a background upload is not held for the notice.
   defer?: (work: Promise<unknown>) => void;
 }>;
@@ -104,9 +106,11 @@ export const handleAppDeviceContext = async (input: AppDeviceContextInput): Prom
   if (route === '/place' && result && typeof result === 'object' && ('moved' in result || 'arrived' in result)) {
     const { moved, arrived, ...receipt } = result as Record<string, unknown>;
     if (receipt.replayed === false) {
+      const cell = (body.data as { place?: { cell?: string } }).place?.cell !== undefined;
       const told = [
         ...(moved === true && input.moved ? [input.moved().catch(() => console.error('app device context moved notice'))] : []),
         ...((arrived === 'home' || arrived === 'gym') && input.arrived ? [input.arrived(arrived).catch(() => console.error('app device context arrived notice'))] : []),
+        ...(cell && receipt.status === 'accepted' && input.weather ? [input.weather().catch(() => console.error('app device context weather fact'))] : []),
       ];
       if (told.length > 0) { const all = Promise.all(told); if (input.defer) input.defer(all); else await all; }
     }

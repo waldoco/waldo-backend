@@ -52,16 +52,15 @@ export const LIVE_KINDS: readonly ScheduleKind[] = LIVE_SCHEDULE_KINDS;
 export const schedulePreferencesLine = (prefs: SchedulePreferences): string =>
   `Scheduled behaviors (owner can change any with set_schedule_preference): ${LIVE_KINDS.map((kind) => `${kind} (${SCHEDULE_LABELS[kind]}) ${prefs[kind] ? 'on' : 'off'}`).join('; ')}`;
 
-// `armable` says whether a kind may be armed on this surface right now; a kind that is on but not armable is left as is.
 // `cancelMachine` stops the open background jobs of a kind the owner turned off, so no worker keeps reading for it.
-export type ScheduleApplyContext = Readonly<{ scheduler: Scheduler; plans: DayPlanBook; timezone: string; now: number; armable?: (kind: ScheduleKind) => boolean; cancelMachine?: (job: MachineJob) => void }>;
+export type ScheduleApplyContext = Readonly<{ scheduler: Scheduler; plans: DayPlanBook; timezone: string; now: number; cancelMachine?: (job: MachineJob) => void }>;
 
 // Bring the scheduler in line with the preferences: off cancels the entries, on arms them again.
 export const applySchedulePreferences = async (prefs: SchedulePreferences, ctx: ScheduleApplyContext, only?: ScheduleKind): Promise<void> => {
   const { scheduler, timezone, now } = ctx;
-  const want = (kind: ScheduleKind) => (only === undefined || only === kind) && (!prefs[kind] || (ctx.armable?.(kind) ?? true));
+  const want = (kind: ScheduleKind) => only === undefined || only === kind;
   // The overnight memory pass is Waldo's own thinking, so no preference holds it: it is armed wherever proactive work is.
-  if (only === undefined && (ctx.armable?.('nightly') ?? true)) await armNightly(scheduler, timezone, now);
+  if (only === undefined) await armNightly(scheduler, timezone, now);
   // The Brief, Check-in and Close are the loop's baseline (tasks/loop-jobs.ts): on arms nothing here, and off clears any card row
   // an older release left.
   if (want('daily_brief') && !prefs.daily_brief) for (const card of DAY_CARDS) await scheduler.cancelReadable(card.id);

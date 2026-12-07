@@ -15,6 +15,10 @@ import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
 import { MAIL_ONLY_GOOGLE } from './helpers/google-grant';
+// An owner's day is seeded on whatever zone is known, and a Brief, Check-in or Close due within the last hour runs at once, so
+// these tests run at 10:00Z, clear of every slot's hour in the zones they use.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse('2026-12-08T10:00:00Z')); });
+afterEach(() => { vi.useRealTimers(); });
 
 const REMINDER_TEXT = 'Time to call Sam.';
 const model = vi.hoisted(() => ({ calls: 0, requests: [] as string[] }));
@@ -83,7 +87,8 @@ const driveAlarm = async (name: string, identity: Identity) => {
     traceBook(state.storage.sql);
     const clockBack = (ms: number) => () => new Date(Date.now() - ms);
     const book = reminderBook(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), { timezone: 'UTC', now: clockBack(3_600_000) }, () => 'rem-1');
-    const reminder = await book.set({ note: 'call Sam', at: clockBack(30 * 60_000)().toISOString().slice(0, 16), repeat: 'none' });
+    const remindAt = clockBack(30 * 60_000)().toISOString().slice(0, 16);
+    const reminder = await book.set({ note: 'call Sam', at: remindAt, repeat: 'none' });
     state.storage.kv.put('do_name', name);
     // The interval's phase sits on the due occurrence, so no later occurrence has come due yet whatever the wall clock reads.
     const sweepAt = Date.now() - 60_000;
@@ -109,6 +114,7 @@ const driveAlarm = async (name: string, identity: Identity) => {
       const chat = await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main', { headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64) } }));
       const read = chat.status === 200 ? (await chat.json() as { messages: { role: string; text: string; channel: string }[] }).messages.map(({ role, text, channel }) => ({ role, text, channel })) : chat.status;
       return {
+        remindAt,
         askedByAlarm,
         retriesAt: wake === null ? null : wake - Date.now(),
         chat: read,
@@ -121,6 +127,8 @@ const driveAlarm = async (name: string, identity: Identity) => {
         dropped: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM trace_log WHERE hop IN ('scheduled_drop', 'scheduled_hold')").one().n,
         outcomes: state.storage.sql.exec<{ outcome: string }>("SELECT outcome FROM schedule_runs WHERE schedule_id = ?", reminder.id).toArray().map(row => row.outcome),
         episodes: episodeIndex(state.storage.sql).since(0, 100_000).map(({ speaker, text }) => ({ speaker, text })),
+        kept: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'wake_unreached'").one().n
+          ? state.storage.sql.exec<{ line: string }>('SELECT line FROM wake_unreached ORDER BY seq').toArray().map(row => row.line) : [],
       };
     } finally { await state.storage.deleteAlarm(); }
   });
@@ -182,12 +190,13 @@ describe('scheduled work for an owner with no Telegram link', () => {
     });
   });
 
-  // With no surface at all, the account the directory keeps active still runs: the reminder the owner set waits in their app
-  // transcript for the app's first open.
-  it.each([['none'], ['foreign']] as const)('runs the work of an active account no surface reaches, as the directory admits it (%s app binding)', async app => {
+  // With no surface at all, the account the directory keeps active still runs: the reminder the owner set is kept, marked as
+  // theirs with when it came due, for the first run once a surface reaches them.
+  it.each([['none'], ['foreign']] as const)('runs the work of an active account no surface reaches and keeps what it would say (%s app binding)', async app => {
     const outcome = await driveAlarm(`app-unbound-${app}`, { app });
     expect(outcome.askedByAlarm).toContain('owner_runtime_authority');
-    expect(outcome).toMatchObject({ transcript: [{ role: 'assistant', surface: 'app', text: REMINDER_TEXT }], queuedOnTelegram: [], due: [], outcomes: ['ok'] });
+    expect(outcome).toMatchObject({ transcript: [], queuedOnTelegram: [], due: [], outcomes: ['ok'] });
+    expect(outcome.kept).toEqual([`Came due ${outcome.remindAt} (UTC), a reminder the owner asked for:\n${REMINDER_TEXT}`]);
     expect(wire.other).toEqual([]);
   });
 

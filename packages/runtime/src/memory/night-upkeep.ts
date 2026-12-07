@@ -5,6 +5,7 @@ import type { ToldRow } from '../output/told-today';
 import type { JobBook, JobRow } from '../tasks/jobs';
 import { localDay } from '../tasks/loop-jobs';
 import type { MachineEnqueued, MachineHandler } from '../tasks/machine';
+import type { InventoryLine } from '../prompt/run-context';
 import type { MemoryReview } from './review-timers';
 import type { ClaimStore } from './claims';
 import { constellationJoinApplier, startConstellationJoin } from './constellation-join';
@@ -60,9 +61,11 @@ export const nightUpkeep = (deps: NightUpkeepDeps) => {
   return {
     // The join on the model's call (join_life_model), outside the night's order.
     join: startJoin,
-    review: async (which: MemoryReview): Promise<void> => {
+    // inventory: the run's own list of what exists and the tool that reads each, for the weekly review's brief.
+    review: async (which: MemoryReview, inventory?: readonly InventoryLine[]): Promise<void> => {
       if (which === 'night') return startNight();
-      await woke(deps.transaction(() => startWeeklyReview({ book: deps.book(), now: deps.now(), surface: 'app', held: held(), told: deps.told(deps.now() - WEEK_MS), timezone: deps.zone() })));
+      await woke(deps.transaction(() => startWeeklyReview({ book: deps.book(), now: deps.now(), surface: 'app', held: held(), told: deps.told(deps.now() - WEEK_MS), timezone: deps.zone(),
+        ...(inventory ? { inventory } : {}) })));
     },
     brief: (text: string, row: Parameters<typeof memoryBriefFor>[2]) => memoryBriefFor({ claims: () => [...deps.memory.claims(), ...deps.memory.claims('promoted')], visible, setup: deps.setup,
       memoryPass: { episodes: deps.episodes, ...viewOf() }, memorySources: { inbox: deps.inbox, people: deps.flags.people, ...viewOf() }, ...(deps.setupBrief ? { setupFollowUps: deps.setupBrief } : {}) }, text, row),

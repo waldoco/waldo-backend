@@ -2,6 +2,7 @@ import {
   SCREEN_TIME_MAX_REQUEST_BYTES_V1, screenTimeApiErrorV1Schema, screenTimeConsentChangeV1Schema, screenTimeConsentGrantV1Schema, screenTimeConsentListV1Schema,
   screenTimeConsentWithdrawV1Schema, screenTimeDaysQueryV1Schema, screenTimeDaysV1Schema, screenTimeIngestReceiptV1Schema, screenTimeIngestV1Schema, screenTimeStoredDayV1Schema,
 } from '../../../contracts/src/app/screen-time';
+import type { InboxFactInput } from '@waldo/contracts';
 import { md5Hex } from './md5';
 
 // The app's screen-time routes. The Worker checks each body against the app contract and signs a call that binds the operation, the
@@ -13,6 +14,8 @@ type ErrorCode = (typeof screenTimeApiErrorV1Schema.shape.error.options)[number]
 export type AppScreenTimeInput = Readonly<{
   request: Request; url: URL; doName: string; rpc: Rpc | null;
   readBody: (request: Request, max: number) => Promise<Uint8Array | null>;
+  // The owner object's inbox: an upload that landed new days becomes one screen_time_landed fact for the next run.
+  facts?: (facts: readonly InboxFactInput[]) => Promise<unknown>;
 }>;
 
 export const APP_SCREEN_TIME_PATH = '/app/v1/screen-time';
@@ -89,5 +92,20 @@ export const handleAppScreenTime = async (input: AppScreenTimeInput): Promise<Re
   if (request.method !== 'POST') return refuse('unavailable', 405);
   const body = await readJson(request, write.schema, input.readBody);
   if ('response' in body) return body.response;
-  return settle(await invokeScreenTime(rpc, doName, write.operation, JSON.stringify(body.data)), write.response, write.operation);
+  const answer = settle(await invokeScreenTime(rpc, doName, write.operation, JSON.stringify(body.data)), write.response, write.operation);
+  if (route === '/days' && answer.ok && input.facts) await landed(input.facts, body.data as { device_id: string }, await answer.clone().json());
+  return answer;
+};
+
+// Which days an upload landed, by date only: the run reads what they hold with get_screen_time. A replay, or an upload with no
+// day accepted, tells nothing; a fact the owner object cannot take costs the upload nothing.
+const landed = async (facts: NonNullable<AppScreenTimeInput['facts']>, upload: { device_id: string }, receipt: unknown) => {
+  const parsed = screenTimeIngestReceiptV1Schema.safeParse(receipt);
+  if (!parsed.success || parsed.data.replayed) return;
+  const days = parsed.data.results.filter(result => result.status === 'accepted').map(result => result.day);
+  if (!days.length) return;
+  try {
+    await facts([{ dedupe_key: `screen_time:${parsed.data.request_id}`, occurred_at: Date.now(),
+      body: { kind: 'device', device_id: upload.device_id, event: 'screen_time_landed', detail: `days ${days.join(', ')}` } }]);
+  } catch { console.error('app screen time landed fact'); }
 };
