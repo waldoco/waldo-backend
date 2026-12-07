@@ -175,7 +175,10 @@ describe('loop console lines', () => {
     const run = lines.filter(line => String(line.trace).startsWith('loop_') && line.hop !== undefined);
     expect(run.map(line => line.hop)).toEqual(['run_end']);
     expect(lines.filter(line => line.event === 'loop_run_start')).toEqual([expect.objectContaining({ trace: run[0]!.trace, held: null })]);
-    expect(lines.filter(line => line.event === 'model_served').length).toBeGreaterThan(0);
+    // Each model call names the run it served, so its cache split joins what started the run.
+    const served = lines.filter(line => line.event === 'model_served');
+    expect(served.length).toBeGreaterThan(0);
+    expect(served.every(line => line.trace === run[0]!.trace && line.role === 'loop' && typeof line.cache_write_1h === 'number')).toBe(true);
     expect(Object.keys(run[0]!.composer_phase as object).length).toBeGreaterThan(0);
     // The model's reason is the run's record, not a log line.
     expect(run[0]).toMatchObject({ code: 'send' });
