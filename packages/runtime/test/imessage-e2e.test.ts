@@ -1570,9 +1570,7 @@ it('an owner who also has the app arms no scheduled work from an iMessage turn',
   expect(await armedKinds(w)).toEqual([]);
 });
 
-// An owner with no surface whose account the directory does not admit runs no scheduled work and keeps no wake for it. So
-// does one whose iMessage sender the directory no longer binds: the pass asks the directory, finds no owner, and sleeps; and
-// Waldo refuses to promise them a message first.
+// An owner with no surface whose account the directory does not admit runs no scheduled work and keeps no wake for it.
 it('an owner with no surface and no admitted account keeps no schedule wake and runs nothing that is due', async () => {
   const w = await world();
   const through = vi.mocked(globalThis.fetch).getMockImplementation()!;
@@ -1585,16 +1583,29 @@ it('an owner with no surface and no admitted account keeps no schedule wake and 
   });
 });
 
-it('once an iMessage-only owner unlinks, their due reminder does not run, nothing wakes for it, and a new one is refused', async () => {
+// Once the directory no longer resolves an iMessage-only owner's sender (they unlinked), the account it still admits runs as
+// one no surface reaches: the pass that finds the sender gone asks again, and the next runs the due reminder and keeps what it
+// would say, marked as the owner's, until a surface returns. Nothing goes to the sender that left.
+it('once an iMessage-only owner unlinks, their due reminder runs as one no surface reaches and is kept, not sent', async () => {
   const w = await world();
   await iMessageOnly(w);
   expect((await w.action('imessage.unlink')).status).toBe(303);
-  await runInDurableObject(w.ownerStub, async (_i, state) => { await seedDueReminder(state); });
-  await runDurableObjectAlarm(w.ownerStub); await w.settle();
-  await runInDurableObject(w.ownerStub, async (instance, state) => {
-    expect(reminderRuns(state)).toEqual([]);
-    expect(await state.storage.getAlarm()).toBeNull();
-    expect(await (instance as unknown as { proactiveReachable(): Promise<boolean> }).proactiveReachable()).toBe(false);
+  const through = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith('/rpc/owner_runtime_authority')) return Response.json({ owner_id: '10000000-0000-4000-8000-000000000001', auth_user_id: '10000000-0000-4000-8000-000000000001', do_name: w.ownerName, state_version: 1, admission_revision: '5' });
+    if (url.endsWith('/rpc/health_log_recent')) return Response.json([]);
+    return through(input, init);
+  });
+  const due = await runInDurableObject(w.ownerStub, async (_i, state) => (await seedDueReminder(state)).at);
+  await fireDue(w);
+  await fireDue(w);
+  await runInDurableObject(w.ownerStub, async (_i, state) => {
+    expect(reminderRuns(state)).toEqual(['completed']);
+    expect(state.storage.sql.exec<{ line: string }>('SELECT line FROM wake_unreached ORDER BY seq').toArray().map((row) => row.line))
+      .toEqual([`Came due ${due} (UTC), a reminder the owner asked for:\n${REMINDER}`]);
+    expect(reminderRunSummaries(state)).toEqual([{ status: 'completed', summary: 'reminder kept; nothing reached you yet' }]);
+    expect(copies(state)).toEqual([]);
   });
 });
 
