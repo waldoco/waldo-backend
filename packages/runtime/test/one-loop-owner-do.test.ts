@@ -213,6 +213,27 @@ describe('the inbox from lane A', () => {
       expect(wakes).toHaveLength(1);
     });
   });
+  it('a run reaches request_phone_sync by name and is told the ask is best effort', async () => {
+    model.toolFirst = true; model.toolName = 'request_phone_sync'; model.toolArgs = JSON.stringify({ topics: ['health_ingest', 'phone_calendar'], reason: 'Checking how the night went before the 9:00.' });
+    const outcome = await drive('one-loop-phone-pull');
+    expect(outcome.hops).not.toContainEqual(expect.objectContaining({ hop: 'tool_no_such_tool' }));
+    const after = model.requests.filter(sent => sent.includes('This run:')).at(-1) ?? '';
+    expect(after).toContain('best_effort');
+    expect(after).toContain('request_id');
+  });
+
+  it("an upload that answers Waldo's ask for fresh phone data becomes one fact naming the ask, once", async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-sync-answer')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
+      state.storage.kv.put('live_sync_model_requests_v1', [{ seq: 4, at: NOW, open: ['health_ingest', 'contacts'] }]);
+      expect(await owner.phoneSyncAnswered('health_ingest', 5)).toBe(1);
+      expect(await owner.phoneSyncAnswered('health_ingest', 6)).toBe(0);
+      expect(await owner.phoneSyncAnswered('contacts', 3)).toBe(0);
+      const facts = state.storage.sql.exec<{ dedupe_key: string; body: string }>("SELECT dedupe_key, body FROM inbox_facts WHERE dedupe_key LIKE 'phone_sync:%'").toArray();
+      expect(facts.map(fact => [fact.dedupe_key, JSON.parse(fact.body).sync])).toEqual([['phone_sync:sync-4:health_ingest', { request_id: 'sync-4', topic: 'health_ingest' }]]);
+    });
+  });
 });
 
 describe('ingress queue delivery', () => {
@@ -516,6 +537,34 @@ describe('the heartbeat', () => {
       held = (state.storage.kv.get<{ id: string; deliverAt?: number }[]>('telegram_final_outbox_v1') ?? []).find(record => record.id === `loop:${armed!.id}`);
     }, state => { loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '04:00', quiet_end: '12:00', volume: 'high' }); });
     expect(held).toMatchObject({ deliverAt: at('12:00') });
+  });
+
+  it('a run after one that spoke sees its message in told-today while the outbox holds it for the end of quiet hours', async () => {
+    await beating('told-pending', async ({ alarmAt, beat, book }) => {
+      await alarmAt(at('05:00'));
+      const [armed] = beat();
+      await book().move(armed!.id, at('06:00'), 'model');
+      await alarmAt(at('06:00'));
+      model.end = JSON.stringify({ outcome: 'nothing_to_send', reason: 'already said' });
+      await book().arm({ id: 'follow_up:later:0', kind: 'follow_up', due_at: at('06:30'), note: 'Look at the deck again.', set_by: 'model' });
+      await alarmAt(at('06:30'));
+      const later = model.requests.filter(text => text.includes('This run: Look at the deck again.'));
+      expect(later).toHaveLength(1);
+      expect(later[0]).toContain('said on the outbox, not delivered yet: (waits for the end of the owner\'s quiet hours) Morning. The deck is due at noon.');
+    }, state => { loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '04:00', quiet_end: '12:00', volume: 'high' }); });
+  });
+
+  it('rows due at the same minute run as one run that reads each note and settles each row', async () => {
+    await beating('one-moment', async ({ alarmAt, book }) => {
+      await alarmAt(at('05:00'));
+      for (const [id, note] of [['follow_up:a:0', 'Check whether the deck went out.'], ['follow_up:b:0', 'Ask about the venue.']] as const) await book().arm({ id, kind: 'follow_up', due_at: at('06:00'), note, set_by: 'model' });
+      await alarmAt(at('06:00'));
+      const runs = model.requests.filter(text => text.includes('This run: Check whether the deck went out.') || text.includes('This run: Ask about the venue.'));
+      // Each run here ends on its first call, so one request is one run.
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toContain('Also due now, in this run: Ask about the venue.');
+      expect(['follow_up:a:0', 'follow_up:b:0'].map(id => book().get(id)?.status)).toEqual(['done', 'done']);
+    });
   });
 
   it('at the monthly spend stop the beat is held, no model call is made, and the next beat is armed', async () => {

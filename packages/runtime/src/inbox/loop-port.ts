@@ -1,4 +1,5 @@
 import type { InboxFact } from '@waldo/contracts';
+import type { PhonePullTopicV1 } from '../../../contracts/src/app/sync';
 import { INBOUND_LABEL } from '../ingress/email';
 import type { InboxPort, UnreadableFact } from './store';
 
@@ -7,6 +8,14 @@ import type { InboxPort, UnreadableFact } from './store';
 // health reading; external marks content from outside the owner (mail, inbound email).
 // When the night ended stays in the health plane (ADR-0081): the fact points at the read that shows it.
 const WOKE_READ = 'get_health with signals ["sleep"] and aggregation "nightly" (each night\'s from and to)';
+// What an upload in answer to request_phone_sync carried, and the read that shows it.
+const PULL_WHAT: Readonly<Record<PhonePullTopicV1, string>> = {
+  health_ingest: 'its health readings', phone_calendar: 'its calendar', contacts: 'its contacts', location: 'its location points', device: 'its place and time zone', screen_time: 'its screen time',
+};
+const PULL_READ: Readonly<Record<PhonePullTopicV1, string>> = {
+  health_ingest: 'get_health (what: status shows how fresh each kind is)', phone_calendar: 'query_phone_calendar', contacts: 'search_contacts',
+  location: 'get_location_history (owner\'s own turn)', device: 'get_device_context', screen_time: 'get_screen_time',
+};
 export type LoopInboxFact = Readonly<{ id: string; at: number; kind: 'mail' | 'calendar' | 'health' | 'owner_message' | 'device' | 'other'; source: string; summary: string; read_with?: string; external?: boolean; trace_id?: string }>;
 
 // The read that opens a fact's source, as the tool and its arguments: the whole thread of a mail, the window around an event.
@@ -45,7 +54,9 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
     case 'health_changed': return { id, at, kind: 'health', source: 'health', summary: `Health scores changed for ${body.day}${body.reasons.length ? `: ${body.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ')}` : ''}`, read_with: 'get_health' };
     case 'device': return body.event === 'owner_woke'
       ? { id, at, kind: 'device', source: 'health', summary: `The owner woke${body.detail ? `: ${body.detail}` : ''}`, read_with: WOKE_READ }
-      : { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
+      : body.event === 'phone_sync_answered' && body.sync
+        ? { id, at, kind: 'device', source: 'phone', summary: `The phone answered Waldo's request ${body.sync.request_id}: it sent ${PULL_WHAT[body.sync.topic]}`, read_with: PULL_READ[body.sync.topic] }
+        : { id, at, kind: 'device', source: 'phone', summary: `Phone: ${body.event.replaceAll('_', ' ')}${body.detail ? ` (${body.detail})` : ''}` };
     case 'app_open': return { id, at, kind: 'device', source: 'app', summary: `Owner opened the app${body.screen ? ` on ${body.screen}` : ''}` };
     case 'location': return { id, at, kind: 'device', source: 'location', summary: `Location: ${body.change.replaceAll('_', ' ')} ${body.place}` };
     case 'weather': return { id, at, kind: 'other', source: 'weather', summary: `Weather at ${body.place} for ${body.for_hour}: ${body.summary}` };

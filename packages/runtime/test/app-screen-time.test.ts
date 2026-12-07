@@ -14,11 +14,13 @@ const auth = { readAppCredential: async (credential: string) => (credential === 
 const limiterKeys: string[] = [];
 let screenTime: string | undefined = '1';
 const appended: unknown[][] = [];
+const answered: [string, number][] = [];
 let appendFails = false;
 const env = () => ({
   ...(screenTime === undefined ? {} : { SCREEN_TIME: screenTime }),
   OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
-    appendFacts: async (facts: readonly unknown[]) => { if (appendFails) throw new Error('owner object down'); appended.push(facts.map(fact => inboxFactInputSchema.parse(fact))); return facts.length; } }) },
+    appendFacts: async (facts: readonly unknown[]) => { if (appendFails) throw new Error('owner object down'); appended.push(facts.map(fact => inboxFactInputSchema.parse(fact))); return facts.length; },
+    phoneSyncAnswered: async (topic: string, seq: number) => { answered.push([topic, seq]); return 1; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: true }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;
@@ -28,7 +30,7 @@ const rpcs: Rpc[] = [];
 let rpcResult: unknown = {};
 const logged: string[] = [];
 beforeEach(() => {
-  rpcs.length = 0; limiterKeys.length = 0; logged.length = 0; rpcResult = {}; screenTime = '1'; appended.length = 0; appendFails = false;
+  rpcs.length = 0; limiterKeys.length = 0; logged.length = 0; rpcResult = {}; screenTime = '1'; appended.length = 0; answered.length = 0; appendFails = false;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     rpcs.push({ fn: url.split('/rpc/')[1]!, body: JSON.parse(String(init.body)) });
     if (rpcResult instanceof Error) throw rpcResult;
@@ -142,6 +144,24 @@ describe('app screen-time routes', () => {
     rpcResult = { days: [{ device_id: DEVICE, received_at: 'not a time', summary: day }] };
     await get('/app/v1/screen-time/days?from=2026-11-01&to=2026-11-02');
     expect(logged.join('\n')).not.toMatch(/214|Asia\/Kolkata|social/);
+  });
+
+  describe('an upload made in answer to Waldo\'s ask', () => {
+    it('tells the owner object which ask it answers, by the seq the phone echoes', async () => {
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      expect((await post('/app/v1/screen-time/days', upload, { 'x-waldo-sync-seq': '3' })).status).toBe(200);
+      expect(answered).toEqual([['screen_time', 3]]);
+    });
+
+    it('says nothing for an upload without the echo, with a bad echo, that failed, or that answers no topic', async () => {
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      await post('/app/v1/screen-time/days', upload);
+      for (const bad of ['0', '-2', '1.5', 'sync-3', '99999999999999999']) await post('/app/v1/screen-time/days', upload, { 'x-waldo-sync-seq': bad });
+      rpcResult = { consent: consent('model_processing'), replayed: false, deletion_routed: false };
+      await post('/app/v1/screen-time/consents', { request_id: 'st-grant-0001', purpose: 'model_processing', version: 1, expected_epoch: 0 }, { 'x-waldo-sync-seq': '3' });
+      expect((await post('/app/v1/screen-time/days', 'not json', { 'x-waldo-sync-seq': '3' })).ok).toBe(false);
+      expect(answered).toEqual([]);
+    });
   });
 
   describe('screen_time_landed', () => {

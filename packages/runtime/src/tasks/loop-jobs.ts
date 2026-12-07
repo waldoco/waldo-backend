@@ -91,6 +91,10 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
     }
     return arm({ id: `facts:${at}`, kind: 'facts', due_at: at + windowMs, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
   };
+  // Every armed row whose time has come, oldest first: the run that starts now reads them all.
+  const dueBy = (at: number): readonly LoopJob[] =>
+    sql.exec<Row>(`${SELECT} JOIN schedule s ON s.id = n.id WHERE n.status = 'armed' AND s.due_at <= ? ORDER BY s.due_at, n.id`, at)
+      .toArray().map(row => ({ ...row, attempts: row.attempts ?? 0 }));
   const armedWith = (prefix: string): readonly string[] =>
     sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE status = 'armed' AND substr(id, 1, ?) = ?", prefix.length, prefix).toArray().map(row => row.id);
   // The heartbeat's rhythm, as Waldo last set it (end_run's rhythm op), or the default.
@@ -103,7 +107,7 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   sql.exec(SEEDED_ZONE);
   const seededZone = (): string | null => sql.exec<{ zone: string }>('SELECT zone FROM loop_seed_zone WHERE slot = 1').toArray()[0]?.zone ?? null;
   const setSeededZone = (zone: string) => { sql.exec('INSERT INTO loop_seed_zone (slot, zone) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET zone = excluded.zone', zone); };
-  return { arm, get, move, skip, postpone, complete, upcoming, factsArrived, armedWith, rhythm, setRhythm, seededZone, setSeededZone };
+  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, armedWith, rhythm, setRhythm, seededZone, setSeededZone };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 

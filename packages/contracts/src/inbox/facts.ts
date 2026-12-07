@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { appFindingCategoryV1Schema } from '../app/onboarding';
+import { PHONE_PULL_TOPICS } from '../app/sync';
 
 // An inbox fact says that something happened, never what to do about it. Code writes facts; the model judges them.
 // Facts are pointers: a mail fact holds the sender, subject and first lines, the body is read by tool. A health fact says
@@ -89,8 +90,11 @@ const device = z.object({
   device_id: id,
   // unlocked: the owner unlocked the phone (detail: how long it sat locked, when known).
   // owner_woke: the owner's night ended (from their sleep readings); no time, duration or reading rides in it.
-  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed', 'owner_woke', 'sleep_plan_changed', 'unlocked']),
+  // phone_sync_answered: an upload the phone made in answer to one of Waldo's request_phone_sync asks landed; sync names the
+  // ask and the topic it answered. What the upload holds is read with that topic's own tool.
+  event: z.enum(['charging', 'unplugged', 'focus_on', 'focus_off', 'screen_time_landed', 'zone_changed', 'owner_woke', 'sleep_plan_changed', 'unlocked', 'phone_sync_answered']),
   detail: text(200).optional(),
+  sync: z.object({ request_id: z.string().regex(/^sync-[1-9][0-9]{0,15}$/), topic: z.enum(PHONE_PULL_TOPICS) }).strict().optional(),
 }).strict();
 
 const appOpen = z.object({ kind: z.literal('app_open'), device_id: id, screen: text(64).optional() }).strict();
