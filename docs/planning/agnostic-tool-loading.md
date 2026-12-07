@@ -1,6 +1,6 @@
 # Model-agnostic tool loading and turn efficiency
 
-Status: candidate design with a first slice behind `WALDO_TOOL_LOADER` (default `off` in both environments). It is not authority to flip staging or production; that is an owner/gate call.
+Status: `WALDO_TOOL_LOADER` is `harness` in staging and production (`wrangler.jsonc`). On 7 December Claude's native tool search was re-checked against it, and the harness stays (see "Native tool search on Claude, re-checked 7 December").
 
 ## Problem
 
@@ -121,6 +121,26 @@ The probe's six rounds were mostly re-reads.
 4. **A budget hint the model reads.** Keep the existing round notes. Do not add a fixed round cap: when to stop is the model's judgment.
 
 Expected effect [inference]: about 2–3 rounds for this question, about 15 s less tool time, and no repeated thread reads.
+
+## Native tool search on Claude, re-checked 7 December
+
+The question: should Claude runs use Anthropic's `defer_loading` with `tool_search_tool_bm25_20251119` (wired in `llm/anthropic.ts` `toolsParams`, reached when `WALDO_TOOL_SEARCH` is on and the loader is off) instead of `find_tools`/`use_tool`? The bar: adopt only if every per-call check stays intact and the catalogue stays one catalogue.
+
+Docs read on 7 December:
+- [tool search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool). Discovered tools are appended "inline as tool_reference blocks". Every definition is still sent "in the tools array on every request". A deferred tool cannot carry `cache_control` (it gets a 400).
+- [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). The cache order is tools, then system, then messages. "Modifying tool definitions … invalidates the entire cache."
+
+| | Harness loader (live) | Native search on Claude |
+| --- | --- | --- |
+| Per-call checks | Intact. `use_tool` is rewritten to the named call before `dispatchTool`: ACL, held tools, approval, taint and schema. | Intact. The model calls a deferred tool by name, and a direct call meets the same gates. |
+| One catalogue | One shape on every provider. The system prompt lists the same catalogue lines, and the same `find_tools`/`use_tool` sit in history. | One shape per provider: BM25 on Claude, namespaces on OpenAI (that shape got a 400 on staging), and a resend of every tool when either is rejected (`tool_search_degraded`). A fallback to the other provider changes what the model sees mid-turn. |
+| Cache stability | The tools array is the same bytes on every round and every turn. Loaded definitions arrive as tool results after the prefix. | Stable within one turn on Claude. Across turns, `calledWithoutLoading` moves each deferred tool that the replayed history calls up front, because earlier turns and other-provider rounds come back as plain `tool_use`. The tools array changes whenever that set changes, and since tools are first in the cache, the whole prefix is written again. |
+| Tool tokens per round (`HARNESS_TOOL_SURFACE`, 7 Dec, every Google feature) | About 6,680 (Anthropic wire), plus about 1,110 of catalogue in the cached system prompt. The full menu is 85 tools, about 20,800. | Core definitions plus the search tool, and no catalogue line. The saving is at most about 1,110 cached tokens, roughly $0.0001 per call at Sonnet 5.5's cache-read price. Whether undiscovered deferred definitions are billed is not stated in the docs. |
+| Loading round | `find_tools` is one model round, unless the model calls `use_tool` straight from the catalogue. | The server searches, but a response that only searched is continued by a second request (`SEARCH_CONTINUATIONS`), which is also a round. |
+
+Decision: keep the harness loader, and do not adopt native search. It passes the per-call bar but fails the one-catalogue bar. It also re-writes the cached prefix across turns, and its token saving is about $0.0001 a call. `WALDO_TOOL_SEARCH` and the native wiring remain only behind `WALDO_TOOL_LOADER=off`.
+
+Found while checking, for the cache-layout work: `end_run` is offered in full only to runs Waldo starts (`OFFERED_IN_FULL`, `tools/records.ts`). So an owner turn and a loop run send different tools arrays and never share a cache entry, whatever comes after.
 
 ## Rollback and flags
 
