@@ -26,7 +26,14 @@ export const MEMORY_READER: readonly ToolName[] = [
   'query_calendar', 'query_phone_calendar', 'query_health', 'get_health_baselines',
 ];
 export const WEEKLY_REVIEW_ORIGIN = `${MACHINE_ORIGIN}weekly_review`;
-// The weekly review's worker (memory/weekly-review.ts); its week is in its brief.
+// The weekly review's worker (memory/weekly-review.ts): once a week it reasons across every source the owner shares, so it
+// holds every private read the brain holds (the machine reader, the memory reader, the phone, people, open loops and past
+// conversations), each still gated per call by its own consent. Like every memory worker it has no write, send, approve or
+// way out; its week and the inventory of what exists are in its brief.
+export const WEEKLY_REVIEW_READER: readonly ToolName[] = [...new Set<ToolName>([
+  ...MACHINE_READER, ...MEMORY_READER,
+  'get_screen_time', 'get_device_context', 'device_day', 'person_view', 'list_loops', 'list_reminders', 'list_health_logs', 'search_history', 'search_episodes', 'read_notes',
+])];
 // The join's worker (memory/constellation-join.ts) reads the same way: its spots are in its brief at each attempt.
 export const CONSTELLATION_JOIN_ORIGIN = `${MACHINE_ORIGIN}constellation_join`;
 // So does the nightly memory pass (memory/memory-pass.ts): the day's turns are in its brief at each attempt.
@@ -56,7 +63,8 @@ export const unreplayable = (name: string): boolean => {
 export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' | 'checkpoint_json'>): readonly ToolName[] => {
   if (row.origin === LOOKUP_ORIGIN) return LOOKUP_READER;
   if (row.origin === HEALTH_INTAKE_ORIGIN) return HEALTH_INTAKE_READER;
-  if (row.origin === WEEKLY_REVIEW_ORIGIN || row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return MEMORY_READER;
+  if (row.origin === WEEKLY_REVIEW_ORIGIN) return WEEKLY_REVIEW_READER;
+  if (row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return MEMORY_READER;
   if (isMachine(row)) return MACHINE_READER;
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;
