@@ -64,7 +64,7 @@ const TABLES: Record<string, Row> = {
   loop_seed_zone: exempt('the zone the baseline was last placed on, an IANA name, so a zone change moves the rows'),
   mail_weight: gap('Waldo\'s minutes for a mail and its reason in words; deleted with its thread or account and after ninety days; mailWeightBook.forgetCarrying purges a forgotten topic but the forget path does not call it yet'),
   mail_weight_revisions: gap('every earlier figure and reason for a mail; goes with mail_weight on the same deletes, forgetCarrying included'),
-  inbox_facts: gap('every fact the loop was told: mail senders, subjects and first lines, calendar titles, contact names, task titles; owner deletion clears it with storage, a literal forget does not reach it yet'),
+  inbox_facts: gap('every fact the loop was told: mail senders, subjects and first lines, calendar titles, contact names, task titles; owner deletion clears it with storage, a literal forget does not reach it yet, except approved calls\' results and chat facts\' words (forget-chat-facts.test.ts)'),
   inbox_search: gap('the full-text index over inbox_facts, the same words; owner deletion clears it, a literal forget does not reach it yet'),
   loop_timer_notes: gap('the model\'s own note for each loop timer it set, which can quote the owner; owner deletion clears it, a literal forget does not reach it yet'),
   owner_skills: gap('the owner\'s skills in words, written by the owner or proposed by Waldo; owner deletion clears it, a literal forget does not reach it yet'),
