@@ -213,6 +213,27 @@ describe('the inbox from lane A', () => {
       expect(wakes).toHaveLength(1);
     });
   });
+  it('a run reaches request_phone_sync by name and is told the ask is best effort', async () => {
+    model.toolFirst = true; model.toolName = 'request_phone_sync'; model.toolArgs = JSON.stringify({ topics: ['health_ingest', 'phone_calendar'], reason: 'Checking how the night went before the 9:00.' });
+    const outcome = await drive('one-loop-phone-pull');
+    expect(outcome.hops).not.toContainEqual(expect.objectContaining({ hop: 'tool_no_such_tool' }));
+    const after = model.requests.filter(sent => sent.includes('This run:')).at(-1) ?? '';
+    expect(after).toContain('best_effort');
+    expect(after).toContain('request_id');
+  });
+
+  it("an upload that answers Waldo's ask for fresh phone data becomes one fact naming the ask, once", async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('one-loop-sync-answer')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
+      state.storage.kv.put('live_sync_model_requests_v1', [{ seq: 4, at: NOW, open: ['health_ingest', 'contacts'] }]);
+      expect(await owner.phoneSyncAnswered('health_ingest', 5)).toBe(1);
+      expect(await owner.phoneSyncAnswered('health_ingest', 6)).toBe(0);
+      expect(await owner.phoneSyncAnswered('contacts', 3)).toBe(0);
+      const facts = state.storage.sql.exec<{ dedupe_key: string; body: string }>("SELECT dedupe_key, body FROM inbox_facts WHERE dedupe_key LIKE 'phone_sync:%'").toArray();
+      expect(facts.map(fact => [fact.dedupe_key, JSON.parse(fact.body).sync])).toEqual([['phone_sync:sync-4:health_ingest', { request_id: 'sync-4', topic: 'health_ingest' }]]);
+    });
+  });
 });
 
 describe('ingress queue delivery', () => {
