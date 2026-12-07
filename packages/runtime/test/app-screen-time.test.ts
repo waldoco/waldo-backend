@@ -12,9 +12,12 @@ const auth = { readAppCredential: async (credential: string) => (credential === 
 
 const limiterKeys: string[] = [];
 let screenTime: string | undefined = '1';
+const appended: unknown[][] = [];
+let appendFails = false;
 const env = () => ({
   ...(screenTime === undefined ? {} : { SCREEN_TIME: screenTime }),
-  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }) }) },
+  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
+    appendFacts: async (facts: readonly unknown[]) => { if (appendFails) throw new Error('owner object down'); appended.push([...facts]); return facts.length; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: true }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;
@@ -24,7 +27,7 @@ const rpcs: Rpc[] = [];
 let rpcResult: unknown = {};
 const logged: string[] = [];
 beforeEach(() => {
-  rpcs.length = 0; limiterKeys.length = 0; logged.length = 0; rpcResult = {}; screenTime = '1';
+  rpcs.length = 0; limiterKeys.length = 0; logged.length = 0; rpcResult = {}; screenTime = '1'; appended.length = 0; appendFails = false;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     rpcs.push({ fn: url.split('/rpc/')[1]!, body: JSON.parse(String(init.body)) });
     if (rpcResult instanceof Error) throw rpcResult;
@@ -138,5 +141,40 @@ describe('app screen-time routes', () => {
     rpcResult = { days: [{ device_id: DEVICE, received_at: 'not a time', summary: day }] };
     await get('/app/v1/screen-time/days?from=2026-11-01&to=2026-11-02');
     expect(logged.join('\n')).not.toMatch(/214|Asia\/Kolkata|social/);
+  });
+
+  describe('screen_time_landed', () => {
+    it('tells the owner object which days landed, once, with the dates and no number', async () => {
+      const second = { ...day, day: '2026-11-03' };
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }, { day: '2026-11-03', status: 'accepted' }] };
+      expect((await post('/app/v1/screen-time/days', { ...upload, days: [day, second] })).status).toBe(200);
+      expect(appended).toHaveLength(1);
+      expect(appended[0]).toEqual([{ dedupe_key: 'screen_time:st-ingest-0001', occurred_at: expect.any(Number),
+        body: { kind: 'device', device_id: DEVICE, event: 'screen_time_landed', detail: 'days 2026-11-02, 2026-11-03' } }]);
+      expect(JSON.stringify(appended)).not.toMatch(/214|61|48|social/);
+    });
+
+    it('names only the accepted days, and says nothing for a replay or an upload with none accepted', async () => {
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }, { day: '2026-10-01', status: 'rejected', reason: 'out_of_window' }] };
+      await post('/app/v1/screen-time/days', { ...upload, days: [day, { ...day, day: '2026-10-01' }] });
+      expect((appended[0]![0] as { body: { detail: string } }).body.detail).toBe('days 2026-11-02');
+      appended.length = 0;
+      rpcResult = { request_id: 'st-ingest-0001', replayed: true, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      await post('/app/v1/screen-time/days', upload);
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-10-01', status: 'rejected', reason: 'out_of_window' }] };
+      await post('/app/v1/screen-time/days', { ...upload, days: [{ ...day, day: '2026-10-01' }] });
+      rpcResult = { error: 'consent_required' };
+      await post('/app/v1/screen-time/days', upload);
+      expect(appended).toEqual([]);
+    });
+
+    it('costs the upload nothing when the owner object cannot take the fact', async () => {
+      appendFails = true;
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      const response = await post('/app/v1/screen-time/days', upload);
+      expect([response.status, await response.json()]).toEqual([200, rpcResult]);
+      expect(logged.join('\n')).toContain('app screen time landed fact');
+      expect(logged.join('\n')).not.toMatch(/214|2026-11-02/);
+    });
   });
 });
