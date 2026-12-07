@@ -22,6 +22,7 @@ const TABLES: Record<string, Row> = {
   memory_files: purged('forget-memory-files.test.ts'),
   home_card: purged('forget-home-card.test.ts'),
   wake_untold: purged('forget-wake-untold.test.ts'),
+  wake_unreached: purged('forget-wake-untold.test.ts'),
   told_today: purged('forget-told-today.test.ts'),
   first_report: purged('forget-first-report.test.ts'),
   forget_plans: purged('forget-plan-then-yes.test.ts'),

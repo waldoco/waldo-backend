@@ -630,3 +630,102 @@ describe('the owner\'s zone changes', () => {
     });
   });
 });
+
+// An owner whose account the directory keeps active but whom no surface reaches (no app binding, chat or message channel):
+// Waldo still thinks. The run happens, is told so, writes what it writes, and what it would say waits for a surface.
+describe('an owner no surface reaches', () => {
+  const NOTE = 'Check whether the deck went out.';
+  const directoryAnswers = (answer: () => 'active' | 'revoked' | 'outage', asked: string[]) => {
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith('/rest/v1/rpc/owner_runtime_authority')) {
+        asked.push('owner_runtime_authority');
+        if (answer() === 'outage') throw new Error('directory unavailable');
+        if (answer() === 'revoked') return Response.json(null);
+      }
+      return base(input, init);
+    });
+  };
+  const unbound = (state: DurableObjectState) => { state.storage.kv.delete('app_subject'); };
+  const runs = () => model.requests.filter(sent => sent.includes(`This run: ${NOTE}`) || sent.includes('This run: Look again'));
+  const settled = (state: DurableObjectState) => state.storage.sql.exec<{ note: string }>("SELECT note FROM trace_log WHERE hop = 'one_loop' ORDER BY rowid").toArray().map(row => row.note);
+
+  it('runs, is told no surface reaches the owner, writes the Home card and keeps its message; once the app binds, the next run sees the message and sends it', async () => {
+    const { homeCardBook } = await import('../src/channels/home-card');
+    const { untoldBook } = await import('../src/tasks/loop-run');
+    const { UNREACHED } = await import('../src/tasks/one-loop');
+    const asked: string[] = [];
+    directoryAnswers(() => 'active', asked);
+    const card = 'Deck due at noon.';
+    await beating('unreached-runs', async ({ alarmAt, book, owner, state }) => {
+      await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: NOTE, set_by: 'model' });
+      model.toolFirst = true; model.toolName = 'write_home_card'; model.toolArgs = JSON.stringify({ text: card });
+      await alarmAt(at('05:00'));
+      expect(asked).toContain('owner_runtime_authority');
+      expect(settled(state)).toEqual(['held_unreached']);
+      expect(runs()[0]).toContain(UNREACHED);
+      expect(homeCardBook(state.storage.sql).read()).toMatchObject({ text: card });
+      // The app's first open reads the card the run wrote.
+      const read = await owner.fetch(new Request('https://telegram-owner/app/v1/home-card', { headers: { 'x-waldo-do-name': 'unreached-runs', 'x-waldo-app-session-hash': 'a'.repeat(64) } }));
+      expect(await read.json()).toMatchObject({ state: 'written', text: card, day: DAY });
+      expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'done', reason: expect.stringContaining('surface') });
+      expect(untoldBook(state.storage.sql, 'wake_unreached').read().map(row => row.line)).toEqual([`Written ${DAY}T05:00 (UTC):\nMorning. The deck is due at noon.`]);
+      expect(state.storage.kv.get<unknown[]>('telegram_final_outbox_v1') ?? []).toEqual([]);
+
+      state.storage.kv.put('app_subject', String(appSubjectFor('unreached-runs')));
+      model.requests = []; model.toolFirst = false;
+      await book().arm({ id: 'defer:later', kind: 'defer', due_at: at('06:00') - 1_000, note: 'Look again at the deck.', set_by: 'model' });
+      await alarmAt(at('06:00'));
+      expect(settled(state)).toEqual(['held_unreached', 'speak']);
+      expect(runs()[0]).toContain('While no surface reached the owner you wrote these');
+      expect(runs()[0]).toContain('Morning. The deck is due at noon.');
+      expect(runs()[0]).toContain(`Written ${DAY}T05:00 (UTC)`);
+      expect(untoldBook(state.storage.sql, 'wake_unreached').read()).toEqual([]);
+      expect((state.storage.kv.get<{ id: string }[]>('telegram_final_outbox_v1') ?? []).map(record => record.id)).toContain('loop:defer:later');
+    }, unbound);
+  });
+
+  it('at the monthly spend stop the run is held and no model call is made', async () => {
+    directoryAnswers(() => 'active', []);
+    await beating('unreached-spend', async ({ alarmAt, book }) => {
+      await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: NOTE, set_by: 'model' });
+      await alarmAt(at('05:00'));
+      expect(runs()).toHaveLength(0);
+      expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'done', reason: 'monthly spend limit' });
+    }, state => {
+      unbound(state);
+      state.storage.kv.put('owner_principal_ref', `prn_${OWNER_ID.replaceAll('-', '')}`);
+      state.storage.kv.put(COST_MONTH_KEY, { month: DAY.slice(0, 7), usd: 60 });
+    });
+  });
+
+  it('a closed account runs nothing and asks again only on the next wake', async () => {
+    directoryAnswers(() => 'revoked', []);
+    await beating('unreached-revoked', async ({ alarmAt, book }) => {
+      await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: NOTE, set_by: 'model' });
+      await alarmAt(at('05:00'));
+      expect(model.requests).toEqual([]);
+      expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'armed' });
+    }, unbound);
+  });
+
+  it('a directory that cannot answer holds the pass a minute, and the run happens once it answers', async () => {
+    let answer: 'active' | 'outage' = 'outage';
+    directoryAnswers(() => answer, []);
+    await beating('unreached-retry', async ({ alarmAt, book, owner, state }) => {
+      await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: NOTE, set_by: 'model' });
+      vi.setSystemTime(at('05:00'));
+      await state.storage.deleteAlarm(); await owner.alarm();
+      expect(model.requests).toEqual([]);
+      expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'armed' });
+      const retry = await state.storage.getAlarm();
+      expect(retry! - at('05:00')).toBeGreaterThanOrEqual(30_000);
+      expect(retry! - at('05:00')).toBeLessThanOrEqual(60_000);
+      answer = 'active';
+      await alarmAt(retry!);
+      expect(settled(state)).toEqual(['held_unreached']);
+      expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'done' });
+    }, unbound);
+  });
+});

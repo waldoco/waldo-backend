@@ -108,7 +108,8 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       const entry = row.outcome === 'silent' ? { text: 'Stayed quiet', reason: why ?? 'nothing worth telling you' }
         : row.outcome === 'defer' ? { text: 'Kept something to tell you later', reason: why ?? 'later is a better time' }
           : row.outcome === 'held_quiet' ? { text: 'Held a message', reason: 'your quiet hours' }
-            : row.outcome === 'held_consent' ? { text: 'Held a message', reason: row.reason === BRIEF_OFF_REASON ? 'you turned the daily Brief off' : 'follow-ups are off' } : null;
+            : row.outcome === 'held_consent' ? { text: 'Held a message', reason: row.reason === BRIEF_OFF_REASON ? 'you turned the daily Brief off' : 'follow-ups are off' }
+              : row.outcome === 'held_unreached' ? { text: 'Kept a message', reason: 'nothing reached you yet; it waits for the app or a chat' } : null;
       if (entry) told().recordWaldo({ id: `loop:${row.job}:${row.trace}`, at: row.at, surface: null, kind: 'declined', ...entry, runId: row.trace });
     },
     appRated(messageId: string, rating: 'up' | 'down' | null): void {

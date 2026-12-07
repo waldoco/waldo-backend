@@ -60,6 +60,7 @@ beforeEach(() => {
       return Response.json({ owner_id: OWNER_ID, do_name: asked.p_do_name, session_hash: asked.p_session_hash, state_version: 0, admission_revision: '1', expires_at: Date.now() + 3_600_000 });
     }
     if (fn === 'health_context_read') { wire.asked.push(fn); return Response.json(null); }
+    if (fn === 'health_log_recent') return Response.json([]);
     if (fn === 'health_night_read') return Response.json({ night: null });
     if (/^https:\/\/api\.telegram\.org\/bot[^/]+\/sendMessage$/.test(url)) {
       const sent = JSON.parse(String(init?.body)) as { chat_id: number; text: string };
@@ -181,11 +182,22 @@ describe('scheduled work for an owner with no Telegram link', () => {
     });
   });
 
-  it.each([['none'], ['foreign']] as const)('asks the directory nothing and runs nothing without this owner\'s app binding (%s)', async app => {
+  // With no surface at all, the account the directory keeps active still runs: the reminder the owner set waits in their app
+  // transcript for the app's first open.
+  it.each([['none'], ['foreign']] as const)('runs the work of an active account no surface reaches, as the directory admits it (%s app binding)', async app => {
     const outcome = await driveAlarm(`app-unbound-${app}`, { app });
+    expect(outcome.askedByAlarm).toContain('owner_runtime_authority');
+    expect(outcome).toMatchObject({ transcript: [{ role: 'assistant', surface: 'app', text: REMINDER_TEXT }], queuedOnTelegram: [], due: [], outcomes: ['ok'] });
+    expect(wire.other).toEqual([]);
+  });
+
+  it.each([['revoked', false], ['outage', true]] as const)('runs nothing for an owner no surface reaches when the directory says %s, and only an outage asks again', async (authority, asksAgain) => {
+    wire.authority = authority;
+    const outcome = await driveAlarm(`app-unbound-${authority}`, { app: 'none' });
     expect(outcome).toMatchObject({ transcript: [], queuedOnTelegram: [], due: [{ status: 'armed', attempts: 0 }], outcomes: [] });
-    expect(outcome.askedByAlarm).toEqual([]);
     expect(model.calls).toBe(0);
+    if (asksAgain) expect(outcome.retriesAt).toBeGreaterThan(30_000);
+    else expect(outcome.retriesAt).toBeNull();
   });
 
 });
