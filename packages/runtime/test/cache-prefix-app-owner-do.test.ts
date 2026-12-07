@@ -119,7 +119,12 @@ it('an app chat past its budget is cut, then compacted; the turn the summary arr
         const history = replyTo(before).messages.slice(0, -1);
         expect(replyTo(after).messages.slice(0, history.length)).toEqual(history);
         expect(replyTo(after).system).toBe(replyTo(before).system);
+        expect(replyTo(after).tools).toEqual(replyTo(before).tools);
       }
+      // Each owner message carries what exists on itself, after every cache marker; no turn keeps it in the history it carries.
+      for (const text of said) expect(JSON.stringify(replyTo(text).messages.at(-1))).toContain('What exists:');
+      expect(JSON.stringify(replyTo(said[3]!).messages.slice(0, -1))).not.toContain('What exists:');
+      expect(replyTo(said[3]!).system).not.toContain('What exists:');
     } finally { await state.storage.deleteAlarm(); await state.storage.deleteAll(); }
   });
 }, 120_000);

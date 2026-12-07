@@ -48,6 +48,33 @@ export const untoldBook = (sql: Sql, table: keyof typeof CREATE = 'wake_untold')
   // The lines a delivered message carried, or a run was shown, up to the last one it read.
   settle(through) { if (exists(sql, table)) sql.exec(`DELETE FROM ${table} WHERE seq <= ?`, through); },
 });
+// What a scheduled job would have said while no surface reached the owner: when it came due and who set it, for the first run
+// once a surface returns to send or let go (one-loop.ts). Anything not set by the owner is Waldo's own.
+const KEPT_FROM: Readonly<Record<string, string>> = { reminder: 'a reminder the owner asked for', standing_order: 'a standing order the owner set', retry_turn: 'an answer to the owner\'s message', task_report: 'a task\'s report' };
+export const keptLine = (job: string | undefined, due: string, zone: string, text: string): string => `Came due ${due} (${zone}), ${(job && KEPT_FROM[job]) ?? 'Waldo\'s own message'}:\n${text}`;
+// The id a kept message answers in place of an app row's, so the job's run says it was kept rather than sent.
+export const KEPT_PREFIX = 'kept-';
+export const keptUnsent = (ack: unknown): boolean => { const id = (ack as { app_row_id?: unknown } | null)?.app_row_id; return typeof id === 'string' && id.startsWith(KEPT_PREFIX); };
+// What an owner's own turn was shown of the kept lines settles once that turn's reply is out (answered, or frozen for its
+// outbox); a turn that fails, or answers only with the floor's retry promise, leaves them for the next run.
+export const keptForTurns = (sql: Sql) => {
+  const book = untoldBook(sql, 'wake_unreached');
+  let shown = 0;
+  return {
+    read: (): readonly string[] => { const kept = book.read(); shown = kept.at(-1)?.seq ?? 0; return kept.map(row => row.line); },
+    floored: () => { shown = 0; },
+    around: <L extends { handle(turn: never): Promise<string> }>(listener: L): L => {
+      const handle = listener.handle.bind(listener) as (turn: never) => Promise<string>;
+      listener.handle = (async (turn: never) => {
+        shown = 0;
+        const outcome = await handle(turn);
+        if (shown && (outcome === 'answered' || outcome === 'queued')) book.settle(shown);
+        return outcome;
+      }) as L['handle'];
+      return listener;
+    },
+  };
+};
 export const forgetUntold = (sql: Sql, texts: readonly string[], table: keyof typeof CREATE = 'wake_untold'): number => {
   const topics = topicsOf(texts);
   if (!topics.length || !exists(sql, table)) return 0;

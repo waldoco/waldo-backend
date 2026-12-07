@@ -122,9 +122,9 @@ export const llmRequestSchema = z.strictObject({
   // Prompt-cache affinity hint (OpenAI prompt_cache_key): stable per owner, never content,
   // never a credential. Providers without keyed caching ignore it.
   cache_key: z.string().min(1).max(128).optional(),
-  // A scheduled run's cache shape on providers that cache by marked prefix (Anthropic): its tools and system head are the same
-  // for every scheduled run of the owner and are kept an hour, since such runs come minutes to hours apart; its first round's
-  // messages are unique to the run and are not marked, and its later rounds mark as any turn does. Others ignore it.
+  // A run Waldo starts, on providers that cache by marked prefix (Anthropic): its head and the owner's history are what the
+  // next run reads, minutes to hours later, and are kept an hour; its own context and rounds are read only by its later
+  // rounds and are kept five minutes. Others ignore it.
   cache_profile: z.literal('scheduled').optional(),
   // OpenAI reasoning effort for this call; without it the adapter sends the roster's effort for
   // the model (OPENAI_REASONING). Providers without a reasoning effort ignore it.

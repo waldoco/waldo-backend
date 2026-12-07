@@ -148,7 +148,7 @@ describe('sanitise destination structural policy', () => {
       },
       owner_reply: {
         payload_kind: 'text_or_structured',
-        max_chars: 32_768,
+        max_chars: MODEL_CONTEXT_MAX_CHARS,
         max_depth: 4,
         max_object_fields: 8,
         max_array_items: 16,

@@ -6,7 +6,7 @@ import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } f
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-context';
-import { BEAT_PREFIX, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
+import { BEAT_PREFIX, FACTS_MERGE_MS, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
@@ -32,7 +32,7 @@ export const LOOP_TRACE_PREFIX = 'loop_';
 export const MIN_TIMER_MS = 5 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
 export const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
-export const UNREACHED = 'No surface reaches the owner right now: no app, chat or message channel is linked. Read, learn and act as usual; anything you say is kept, and you will see it again once a surface returns, to send or let go.';
+export const UNREACHED = 'No surface reaches the owner right now: no app, chat or message channel is linked. Read, learn and act as usual; anything you say, and any reminder or standing order of theirs that comes due, is kept, and you will see it again once a surface returns, to send or let go.';
 const UNREACHED_REASON = 'no surface reaches the owner';
 const BRIEF_OFF_NOTE = 'The owner turned the daily Brief off: read and learn as usual; any message this run decides is held, not sent.';
 const BRIEF_OFF_IN_RUN = 'The owner turned the daily Brief off: say nothing on the Brief\'s account; speak only for what else is due.';
@@ -115,11 +115,17 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
   for (const [index, timer] of timers.entries()) {
     if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
     if (timer.op === 'rhythm') { deps.jobs.setRhythm({ day_minutes: timer.day_minutes, night_minutes: timer.night_minutes }); continue; }
+    if (timer.op === 'facts_spacing') { deps.jobs.setFactsSpacing(timer.minutes); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
     if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
     else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
   }
 };
+
+// The spacing the model set, so it can see it before changing it.
+const spacingFact = (minutes: number) => minutes === 0
+  ? 'Facts spacing: 0 minutes. The next new fact wakes a run within about two minutes (timers op "facts_spacing").'
+  : `Facts spacing: ${minutes} minutes. A new fact that comes within ${minutes} minutes of a run's start waits until then and is read with the others that came meanwhile; the first after a quiet spell wakes a run within about two minutes (timers op "facts_spacing").`;
 
 // Changes made with no card that no message has carried yet, a run fenced after making them among them: the run sees them,
 // so it does not make one again, and they ride under its next message.
@@ -127,8 +133,9 @@ const untoldFact = (deps: OneLoopDeps): readonly string[] => {
   const owed = deps.untold?.read() ?? [];
   return owed.length ? [`Changes you made that the owner has not been told yet; they go under your next message:\n${owed.map(entry => `- ${entry.line}`).join('\n')}`] : [];
 };
+// Each kept line says when it was written or came due and who set it (owner-do keepUnreached, and runJob's hold below).
 const unsentFact = (kept: readonly Readonly<{ line: string }>[]): readonly string[] => kept.length
-  ? [`While no surface reached the owner you wrote these, and they were not sent. Send what still matters now, or let it go:\n${kept.map(entry => `---\n${entry.line}`).join('\n')}\n---`] : [];
+  ? [`While no surface reached the owner these were kept, not sent. Each says when it was written or came due, and who set it. Anything the owner set or asked for is theirs: send it now if it still matters, and if you let one go, say in what you send now that you could not reach them when it came due. Your own messages: send what still matters now, or let them go:\n${kept.map(entry => `---\n${entry.line}`).join('\n')}\n---`] : [];
 
 // Every key a run writes is the job's own, so a pass that dies after speaking and is claimed again sends nothing twice and
 // sets no timer twice: the outbox dedupes the message, and arm() keeps the first row of an id.
@@ -146,8 +153,10 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
   if (waits !== null) { await deps.jobs.postpone(job.id, waits); return 'fenced'; }
   // Every other row whose time has come joins this run (memory upkeep is a worker's, not a run): one moment is one run, which
-  // reads each note and settles each row, instead of a run per row each blind to what the one before it just said.
-  const joined = deps.jobs.dueBy(at).filter(other => other.id !== job.id && other.kind !== 'life_review');
+  // reads each note and settles each row, instead of a run per row each blind to what the one before it just said. A facts run
+  // still waiting out its spacing joins too: this run reads those facts.
+  const dueNow = deps.jobs.dueBy(at), waitingFacts = deps.jobs.armedWith('facts:').filter(id => !dueNow.some(row => row.id === id)).map(id => deps.jobs.get(id)!);
+  const joined = [...dueNow, ...waitingFacts].filter(other => other.id !== job.id && other.kind !== 'life_review');
   const dueRows = [job, ...joined];
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
   const files = deps.files?.();
@@ -162,7 +171,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: [...await deps.told.today(zone, at), ...(deps.outbox.pending?.() ?? []).map(send => ({ at: send.at, surface: 'the outbox, not delivered yet', kind: 'said' as const,
       words: send.deliverAt === undefined ? send.words : `(waits for the end of the owner's quiet hours) ${send.words}` }))],
-    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
+    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
@@ -230,7 +239,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');
     } else if (!(deps.reached?.() ?? true)) {
-      deps.unsent?.add([`Written ${deps.localNow(at)} (${zone}):\n${words}`]);
+      deps.unsent?.add([`Written ${deps.localNow(at)} (${zone}), Waldo's own message:\n${words}`]);
       settled = row('held_unreached', UNREACHED_REASON);
     } else {
       const owed = deps.untold?.read() ?? [];
@@ -248,12 +257,16 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   }
   if (!told && made.length) deps.untold?.add(made);
   for (const due of dueRows) deps.jobs.complete(due.id, settled.reason ?? undefined);
+  // A run that read the facts starts the spacing for the ones behind it; a fenced or failed run read nothing.
+  deps.jobs.ran(at);
   if (kept.length) deps.unsent?.settle(kept.at(-1)!.seq);
   deps.lease.release(trace, cursor);
   deps.record(settled);
   // A fact that came in while the run worked joined this run's own row, and a page the run could not show waits past its
-  // cursor: either would sit unread until some later fact, so a facts run is placed for them in the usual merge window.
-  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived();
+  // cursor: either would sit unread until some later fact, so a facts run is placed for them. Facts that came in meanwhile wait
+  // out the spacing like any; a backlog the run could not show is read next, in the merge window.
+  const backlog = shown.length < page.facts.length || page.next !== null;
+  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived(backlog ? FACTS_MERGE_MS : undefined);
   return settled.outcome;
 };
 

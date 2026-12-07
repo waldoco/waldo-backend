@@ -25,6 +25,11 @@ export type SetBy = 'baseline' | 'model' | 'owner';
 export const BASELINE_SLOTS = ['brief', 'check_in', 'close'] as const;
 export type BaselineSlot = (typeof BASELINE_SLOTS)[number];
 export const FACTS_MERGE_MS = 2 * 60_000;
+// After a run starts, new facts wait until this long after it, so a steady stream of mail is read together in one run instead
+// of one run per mail; the first fact after a quiet spell still wakes in the merge window. Waldo sets its own (end_run timers
+// op "facts_spacing"); this is where it starts.
+export const DEFAULT_FACTS_SPACING_MINUTES = 15;
+const FACTS_SPACING = 'CREATE TABLE IF NOT EXISTS loop_facts_spacing (slot INTEGER PRIMARY KEY CHECK (slot = 1), minutes INTEGER, last_run_at INTEGER)';
 
 const NOTES = `CREATE TABLE IF NOT EXISTS loop_timer_notes (
   id TEXT PRIMARY KEY,
@@ -43,6 +48,12 @@ const SELECT = 'SELECT n.id, n.kind, n.note, n.status, n.set_by, n.reason, s.due
 
 export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'cancel'>, now: () => number) => {
   sql.exec(NOTES);
+  sql.exec(FACTS_SPACING);
+  const spacing = () => sql.exec<{ minutes: number | null; last_run_at: number | null }>('SELECT minutes, last_run_at FROM loop_facts_spacing WHERE slot = 1').toArray()[0];
+  const factsSpacing = (): number => spacing()?.minutes ?? DEFAULT_FACTS_SPACING_MINUTES;
+  const setFactsSpacing = (minutes: number) => { sql.exec('INSERT INTO loop_facts_spacing (slot, minutes) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET minutes = excluded.minutes', minutes); };
+  // A run of the brain started now: the spacing for the facts behind it counts from here.
+  const ran = (at: number) => { sql.exec('INSERT INTO loop_facts_spacing (slot, last_run_at) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET last_run_at = excluded.last_run_at', at); };
   const get = (id: string): LoopJob | null => {
     const row = sql.exec<Row>(`${SELECT} LEFT JOIN schedule s ON s.id = n.id WHERE n.id = ?`, id).toArray()[0];
     return row ? { ...row, attempts: row.attempts ?? 0 } : null;
@@ -78,18 +89,21 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   const upcoming = (limit = 20): readonly LoopJob[] =>
     sql.exec<Row>(`${SELECT} JOIN schedule s ON s.id = n.id WHERE n.status = 'armed' ORDER BY s.due_at LIMIT ?`, limit)
       .toArray().map(row => ({ ...row, attempts: row.attempts ?? 0 }));
-  // New facts wake the brain once per burst: the first fact places a run a merge window out, and every fact until it runs
-  // joins it. A shorter window (a fact the owner is waiting on, such as a card they just decided) pulls that run forward;
-  // nothing pushes it back. A waiting run whose row is not armed (paused by an older release, or lost) is placed again.
-  const factsArrived = async (windowMs = FACTS_MERGE_MS): Promise<LoopJob> => {
-    const at = now();
+  // New facts wake the brain once per burst. The first fact after a quiet spell places a run a merge window out; a fact soon
+  // after a run waits until the spacing from that run's start has passed; every fact until the run starts joins it. A writer
+  // whose fact the owner is waiting on (an answer, a decided card, the owner waking) names a window: it pulls the run forward
+  // and is not held by the spacing. Nothing pushes a waiting run back. A waiting run whose row is not armed (running, paused by
+  // an older release, or lost) is placed again.
+  const factsArrived = async (windowMs?: number): Promise<LoopJob> => {
+    const at = now(), last = spacing()?.last_run_at ?? null;
+    const due = windowMs !== undefined ? at + windowMs : Math.max(at + FACTS_MERGE_MS, last === null ? 0 : last + factsSpacing() * 60_000);
     const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
     if (waiting) {
       const row = sql.exec<{ status: string; due_at: number }>('SELECT status, due_at FROM schedule WHERE id = ?', waiting.id).toArray()[0];
-      if (!row || row.status !== 'armed' || row.due_at > at + windowMs) await place(waiting.id, at + windowMs);
+      if (!row || row.status !== 'armed' || row.due_at > due) await place(waiting.id, due);
       return get(waiting.id)!;
     }
-    return arm({ id: `facts:${at}`, kind: 'facts', due_at: at + windowMs, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
+    return arm({ id: `facts:${at}`, kind: 'facts', due_at: due, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
   };
   // Every armed row whose time has come, oldest first: the run that starts now reads them all.
   const dueBy = (at: number): readonly LoopJob[] =>
@@ -107,7 +121,7 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   sql.exec(SEEDED_ZONE);
   const seededZone = (): string | null => sql.exec<{ zone: string }>('SELECT zone FROM loop_seed_zone WHERE slot = 1').toArray()[0]?.zone ?? null;
   const setSeededZone = (zone: string) => { sql.exec('INSERT INTO loop_seed_zone (slot, zone) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET zone = excluded.zone', zone); };
-  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, armedWith, rhythm, setRhythm, seededZone, setSeededZone };
+  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, armedWith, rhythm, setRhythm, factsSpacing, setFactsSpacing, ran, seededZone, setSeededZone };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 
