@@ -142,11 +142,11 @@ const announcement = z.object({ kind: z.literal('announcement'), announcement_id
 
 // The owner wrote and Waldo answered, on one surface: the owner's words since Waldo last spoke and Waldo's reply, whole, as
 // the transcript holds them. Never a tool's output: what a turn read stays in its turn. refs open each row of the exchange
-// with search_episodes. read_outside marks an exchange with someone else's words in it (a quote the owner pasted, or a reply
+// with search_episodes, every one of them. read_outside marks an exchange with someone else's words in it (a quote the owner pasted, or a reply
 // written after reading outside content). An exchange too long for one stored row carries no words and says so (paged): the
 // rows its refs open hold them whole.
 const chat = z.object({ kind: z.literal('chat'), surface: text(64).min(1), owner: text(1_000_000), waldo: text(1_000_000),
-  refs: z.array(id).max(200), read_outside: z.literal(true).optional(), paged: z.literal(true).optional() }).strict();
+  refs: z.array(id), read_outside: z.literal(true).optional(), paged: z.literal(true).optional() }).strict();
 
 // A connected-app call the owner approved ran: what the server returned, whole, as outside content for the next run to read.
 // The bound is the store's row size, not a cut of what the model reads.

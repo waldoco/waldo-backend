@@ -8,9 +8,9 @@ import { OWNER_ANSWERED_OUTSIDE, OWNER_SAID, WALDO_READ_OUTSIDE, type EpisodeInd
 type Row = Readonly<{ ref: number; entry_id: string; speaker: string; text: string }>;
 const OWNER_ROWS: ReadonlySet<string> = new Set(['owner', OWNER_SAID, OWNER_ANSWERED_OUTSIDE, 'quoted']);
 const OUTSIDE_ROWS: ReadonlySet<string> = new Set(['quoted', OWNER_ANSWERED_OUTSIDE, WALDO_READ_OUTSIDE]);
-const REFS_MAX = 200;
-// Kept well under the store's row size, so a fact never fails the save of the reply it comes from.
-const WORDS_MAX_BYTES = 1_000_000;
+// Kept well under the store's row size, so a fact never fails the save of the reply it comes from: past it the words are
+// paged to the rows the refs open, never cut.
+const ROW_BYTES = 1_000_000;
 
 // One message's rows are slices of its text in order, so they join back whole; messages are kept apart.
 const words = (rows: readonly Row[]): string => {
@@ -30,11 +30,10 @@ export const withChatFacts = (index: EpisodeIndex, sql: SqlStorage, append: (fac
     // A second reply to words Waldo already answered (a run's own message after the turn) is no new exchange.
     if (!owner.length) return;
     const outside = [...owner, ...reply].some(row => OUTSIDE_ROWS.has(row.speaker));
-    const said = { owner: words(owner), waldo: words(reply) };
-    const paged = new TextEncoder().encode(JSON.stringify(said)).length > WORDS_MAX_BYTES;
-    append({ dedupe_key: inboxDedupeKey.chat(entry.id), occurred_at: at, body: { kind: 'chat', surface: entry.surface, ...(paged ? { owner: '', waldo: '', paged: true as const } : said),
-      // Pointers, not words: the newest rows when a long burst has more than the fact can name.
-      refs: [...owner, ...reply].map(row => String(row.ref)).slice(-REFS_MAX), ...(outside ? { read_outside: true as const } : {}) } });
+    const refs = [...owner, ...reply].map(row => String(row.ref));
+    const said = { kind: 'chat' as const, surface: entry.surface, owner: words(owner), waldo: words(reply), refs, ...(outside ? { read_outside: true as const } : {}) };
+    const paged = new TextEncoder().encode(JSON.stringify(said)).length > ROW_BYTES;
+    append({ dedupe_key: inboxDedupeKey.chat(entry.id), occurred_at: at, body: paged ? { ...said, owner: '', waldo: '', paged: true } : said });
   },
 });
 

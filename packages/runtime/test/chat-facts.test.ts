@@ -29,6 +29,19 @@ describe('a chat fact', () => {
     });
   });
 
+  it('a long burst of the owner\'s messages keeps a ref to every row it wrote', async () => {
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('chat-facts-burst')), async (_instance, state) => {
+      const sql = state.storage.sql;
+      const index = withChatFacts(episodeIndex(sql), sql, fact => { inboxStore(sql).append(fact); });
+      for (let n = 0; n < 250; n += 1) index.add(`owner-${n}`, 'owner', `Item ${n} for the packing list.`, 1_000 + n);
+      index.add('reply-1', 'waldo', 'All 250 are on the list.', 2_000);
+      index.replied!(entry('reply-1', 'owner-249'), 2_000);
+      const [fact] = chatFacts(sql);
+      expect((fact!.refs as string[]).length).toBe(251);
+      expect(fact!.owner).toContain('Item 0 for the packing list.');
+    });
+  });
+
   it('a second message from Waldo after the owner\'s words were answered writes no second fact', async () => {
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('chat-facts-second')), async (_instance, state) => {
       const sql = state.storage.sql;
