@@ -122,6 +122,11 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
   }
 };
 
+// The spacing the model set, so it can see it before changing it.
+const spacingFact = (minutes: number) => minutes === 0
+  ? 'Facts spacing: 0 minutes. The next new fact wakes a run within about two minutes (timers op "facts_spacing").'
+  : `Facts spacing: ${minutes} minutes. A new fact that comes within ${minutes} minutes of a run's start waits until then and is read with the others that came meanwhile; the first after a quiet spell wakes a run within about two minutes (timers op "facts_spacing").`;
+
 // Changes made with no card that no message has carried yet, a run fenced after making them among them: the run sees them,
 // so it does not make one again, and they ride under its next message.
 const untoldFact = (deps: OneLoopDeps): readonly string[] => {
@@ -166,7 +171,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: [...await deps.told.today(zone, at), ...(deps.outbox.pending?.() ?? []).map(send => ({ at: send.at, surface: 'the outbox, not delivered yet', kind: 'said' as const,
       words: send.deliverAt === undefined ? send.words : `(waits for the end of the owner's quiet hours) ${send.words}` }))],
-    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
+    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,

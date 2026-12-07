@@ -669,8 +669,24 @@ describe('facts spacing: mail read together, not a run per mail', () => {
       h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
       h.clock.now = at(3); await h.pass();
       expect(h.prompts[0]).toContain('"op":"facts_spacing"');
+      expect(h.prompts[0]).toContain(`Facts spacing: ${DEFAULT_FACTS_SPACING_MINUTES} minutes.`);
       h.clock.now = at(6); mail(h, 'f2');
       expect((await h.deps.jobs.factsArrived()).due_at).toBe(at(3) + 40 * 60_000);
+    });
+  });
+  it('Waldo waiting on a reply sets the spacing to 0, and the reply wakes a run within the merge window', async () => {
+    await inObject('spacing-zero', async (sql, storage) => {
+      const h = harness(sql, storage, text => text.includes('mail f1')
+        ? sends('I asked Sam whether Thursday works; I\'ll tell you when he answers.', { timers: [{ op: 'facts_spacing', minutes: 0, reason: 'waiting on Sam\'s answer' }] })
+        : nothingToSend());
+      h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
+      h.clock.now = at(3); await h.pass();
+      h.clock.now = at(5); h.inbox.push({ id: 'f2', at: h.clock.now, kind: 'mail', source: 'gmail', summary: 'Sam: Thursday works' });
+      expect((await h.deps.jobs.factsArrived()).due_at).toBe(at(7));
+      h.clock.now = at(7); await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Sam: Thursday works');
+      expect(h.prompts[1]).toContain('Facts spacing: 0 minutes.');
     });
   });
   it('a run that comes due while mail waits out its spacing reads that mail and settles its facts run', async () => {

@@ -20,15 +20,15 @@ const note = z.string().trim().min(1).max(END_RUN_REASON_MAX_CHARS);
 export const RHYTHM_MIN_MINUTES = 5;
 export const RHYTHM_MAX_MINUTES = 7 * 24 * 60;
 const minutes = z.number().int().min(RHYTHM_MIN_MINUTES).max(RHYTHM_MAX_MINUTES);
-// How long new facts wait after a run before the next one reads them together: from the merge window to a day.
-export const FACTS_SPACING_MIN_MINUTES = 2;
-export const FACTS_SPACING_MAX_MINUTES = 24 * 60;
+// How long new facts wait after a run before the next one reads them together, in whole minutes; 0 wakes on the next fact.
+// The ceiling (a century) only keeps the due time a whole number the schedule table holds; it is not a limit on Waldo's choice.
+export const FACTS_SPACING_MAX_MINUTES = 100 * 365 * 24 * 60;
 export const runTimerSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('add'), at: localTime, note }),
   z.strictObject({ op: z.literal('move'), id: z.string().min(1).max(200), at: localTime }),
   z.strictObject({ op: z.literal('skip'), id: z.string().min(1).max(200), reason: note }),
   z.strictObject({ op: z.literal('rhythm'), day_minutes: minutes, night_minutes: minutes, reason: note }),
-  z.strictObject({ op: z.literal('facts_spacing'), minutes: z.number().int().min(FACTS_SPACING_MIN_MINUTES).max(FACTS_SPACING_MAX_MINUTES), reason: note }),
+  z.strictObject({ op: z.literal('facts_spacing'), minutes: z.number().int().min(0).max(FACTS_SPACING_MAX_MINUTES), reason: note }),
 ]);
 export type RunTimer = z.infer<typeof runTimerSchema>;
 export const RUN_SAFETY_KINDS = ['self_harm', 'medical_emergency'] as const;
