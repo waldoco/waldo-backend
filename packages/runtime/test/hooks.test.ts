@@ -639,7 +639,7 @@ describe('hook registry', () => {
     // 736 output tokens. Its nine envelope fields are counters, so owner_reply's eight-field cap never measures them.
     const text = 'Here is how your week looks. '.repeat(100);
     const response = {
-      model: 'claude-sonnet-5-5',
+      model: ROSTER.fallback,
       text,
       input_tokens: 48_000,
       output_tokens: 736,
@@ -655,7 +655,7 @@ describe('hook registry', () => {
   });
 
   it('delivers the longest reply an owner chat may write and still checks its text, with the envelope set aside', async () => {
-    const envelope = { model: 'claude-sonnet-5-5', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1, ttft_ms: 1, cache_write_input_tokens: 1, cache_write_1h_input_tokens: 1 };
+    const envelope = { model: ROSTER.fallback, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1, ttft_ms: 1, cache_write_input_tokens: 1, cache_write_1h_input_tokens: 1 };
     // Owner chat on Claude may write 16,000 tokens (owner-routes.ts), about 64,000 characters.
     const long = 'Plan the week around the board call. '.repeat(1_800);
     expect(long.length).toBeGreaterThan(64_000);
