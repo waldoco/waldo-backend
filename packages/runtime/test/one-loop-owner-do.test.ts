@@ -12,6 +12,7 @@ import { BEAT_NOTE, BEAT_PREFIX, loopJobs } from '../src/tasks/loop-jobs';
 import { COST_MONTH_KEY } from '../src/observability/cost-rollup';
 import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
+import { homeCardBook } from '../src/channels/home-card';
 import { presenceAuthority } from './helpers/directory-presence';
 import { sends } from './helpers/run-end';
 
@@ -113,6 +114,20 @@ describe('the one loop through the owner object', () => {
     expect(outcome.nextBaseline).toMatchObject({ status: 'armed', due_at: Date.parse(`${DAY}T07:30:00Z`) });
     expect(outcome.alarm).not.toBeNull();
     expect(outcome.alarm!).toBeLessThanOrEqual(Date.parse(`${DAY}T07:30:00Z`));
+  });
+  it("the run sees today's Home card: none yet, then the words on it and when it was written", async () => {
+    await drive('one-loop-home-none');
+    const none = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    expect(none).toContain('no card for today');
+    model.requests.length = 0;
+    await drive('one-loop-home-written', false, false, false, state => homeCardBook(state.storage.sql).write({ card_id: 'home:1', text: 'Deck due at noon; you slept short.', written_at: NOW - 30 * 60_000, day: DAY, outside: false }));
+    const written = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    expect(written).toContain('Deck due at noon; you slept short.');
+    expect(written).toContain('04:30');
+    // On the run's menu from its first round, not one find_tools hop away.
+    const menu = (JSON.parse(written) as { request: { tools?: Array<{ name: string; defer_loading?: boolean }> } }).request.tools ?? [];
+    expect(menu.find(tool => tool.name === 'write_home_card')).toMatchObject({ name: 'write_home_card' });
+    expect(menu.find(tool => tool.name === 'write_home_card')?.defer_loading).not.toBe(true);
   });
   it('the run is told where past conversations, every earlier fact, a person and a phone day are read', async () => {
     await drive('one-loop-inventory-history');
