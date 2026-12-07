@@ -353,7 +353,7 @@ import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop'; import { loopCheckpoints } from '../tasks/loop-checkpoint';
 import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
-import { phoneSyncPort } from '../output/live-sync';
+import { phoneSyncAnswerFacts, phoneSyncPort } from '../output/live-sync';
 import { breakerDeferral } from '../delivery-gate/fences';
 import { breakerOrPause, ownerPause } from '../output/pause';
 import { loopToldToday, toldToday } from '../output/told-today';
@@ -3604,6 +3604,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (inputs.some(input => input.dedupe_key === HEALTH_HISTORY_FINISHED)) await this.startHealthIntake();
     return added;
   }
+  // An upload that echoed the sync seq of Waldo's ask landed (app-api.ts): one fact per ask it answers.
+  async phoneSyncAnswered(topic: string, seq: number): Promise<number> { const answers = phoneSyncPort(this.output(), this.ctx.storage.kv, Date.now).answered(topic, seq); return answers.length ? this.appendFacts(phoneSyncAnswerFacts(answers, Date.now())) : 0; }
   // The first read of the owner's health history (onboarding/health-intake.ts), once, when the history upload is
   // done or skipped and the owner lets a model read their health. reread: the owner set up again after an earlier read, whose
   // entries the new read may revise.
