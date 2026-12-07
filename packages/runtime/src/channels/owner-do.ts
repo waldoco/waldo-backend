@@ -349,7 +349,7 @@ import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-re
 import { loopInboxPort } from '../inbox/loop-port';
 import { forgetApprovedCalls, keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
 import { onboardingArrived } from '../onboarding/core-set'; import { seedKnowTheOwner } from '../onboarding/know-the-owner';
-import { FACTS_MERGE_MS, loopJobs } from '../tasks/loop-jobs';
+import { FACTS_MERGE_MS, loopJobs, type FactsCause } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop'; import { loopCheckpoints } from '../tasks/loop-checkpoint';
 import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
@@ -3592,11 +3592,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // Ingress calls this after it writes an inbox fact. A burst makes one loop_run row a merge window out; the
   // Scheduler re-arms the shared alarm for it.
-  async loopFactsArrived(windowMs?: number): Promise<void> {
-    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived(windowMs);
+  async loopFactsArrived(windowMs?: number, cause?: FactsCause): Promise<void> {
+    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived(windowMs, cause);
   }
   // The inbox every writer appends to. A new fact wakes the loop in its merge window, or sooner when a writer asks.
-  private loopInbox(windowMs?: number) { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived(windowMs)); })); }
+  private loopInbox(windowMs?: number) { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived(windowMs, 'inbox')); })); }
   // The batch the ingress consumer and backfill deliver; returns how many were new.
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     const inbox = this.loopInbox();

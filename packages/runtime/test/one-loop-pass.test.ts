@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ClosedRunError } from '../src/channels/run-effect-scope';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
-import { DEFAULT_FACTS_SPACING_MINUTES, loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
+import { BEAT_NOTE, BEAT_PREFIX, DEFAULT_FACTS_SPACING_MINUTES, loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, toolNameSchema } from '@waldo/contracts';
@@ -700,6 +700,68 @@ describe('facts spacing: mail read together, not a run per mail', () => {
       expect(h.prompts).toHaveLength(2);
       expect(h.prompts[1]).toContain('mail f2');
       expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+});
+
+describe('no run for facts already read', () => {
+  const at = (minute: number) => zonedMinute('2026-11-30', 7 * 60 + minute, ZONE);
+  const mail = (h: ReturnType<typeof harness>, id: string) => h.inbox.push({ id, at: h.clock.now, kind: 'mail', source: 'gmail', summary: `mail ${id}` });
+
+  it('a facts run whose mail an earlier run already read ends without a model call', async () => {
+    await inObject('read-already', async (sql, storage) => {
+      // A timer Waldo set runs; mail lands while it works, and it reads that mail with whats_new_since.
+      const h = harness(sql, storage, () => nothingToSend(), { run: async (_trace, text, scope) => {
+        h.prompts.push(text);
+        mail(h, '1'); await h.deps.jobs.factsArrived(undefined, 'inbox'); scope.readFacts?.(0, 1);
+        return nothingToSend();
+      } });
+      h.clock.now = at(5);
+      await h.deps.jobs.arm({ id: 'follow_up:own', kind: 'follow_up', due_at: at(5), note: 'Look at the draft again.', set_by: 'model' });
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      const behind = h.deps.jobs.upcoming().filter(job => job.kind === 'facts');
+      expect(behind).toHaveLength(1);
+      h.clock.now = behind[0]!.due_at!; await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      expect(h.deps.jobs.get(behind[0]!.id)).toMatchObject({ status: 'skipped' });
+      expect(h.deps.jobs.upcoming().filter(job => job.kind === 'facts')).toHaveLength(0);
+    });
+  });
+  it('a facts run that something besides mail woke always runs, the owner\'s answer or edit among them', async () => {
+    await inObject('read-other', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      h.clock.now = at(1); mail(h, '1'); await h.deps.jobs.factsArrived(undefined, 'inbox');
+      h.clock.now = at(3); await h.pass();
+      // The owner answered a question the run asked: the answer is in told-today, and nothing new is in the inbox.
+      h.clock.now = at(20); const woke = await h.deps.jobs.factsArrived(0);
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.deps.jobs.get(woke.id)).toMatchObject({ status: 'done' });
+    });
+  });
+  it('mail and an owner answer on the same facts run: it runs', async () => {
+    await inObject('read-mixed', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      h.clock.now = at(1); mail(h, '1'); await h.deps.jobs.factsArrived(undefined, 'inbox');
+      h.clock.now = at(3); await h.pass();
+      h.clock.now = at(5); mail(h, '2'); await h.deps.jobs.factsArrived(undefined, 'inbox');
+      await h.deps.jobs.factsArrived(0);
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+    });
+  });
+  it('a heartbeat and a timer Waldo set run with nothing new in the inbox', async () => {
+    await inObject('read-beat-timer', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      h.clock.now = at(1);
+      await h.deps.jobs.arm({ id: `${BEAT_PREFIX}${at(1)}`, kind: 'baseline', due_at: at(1), note: BEAT_NOTE, set_by: 'model' });
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      h.clock.now = at(20);
+      await h.deps.jobs.arm({ id: 'follow_up:own', kind: 'follow_up', due_at: at(20), note: 'Look at the draft again.', set_by: 'model' });
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
     });
   });
 });
