@@ -684,7 +684,7 @@ export class RuntimeLLMProvider {
           plan.fallback_step,
           attempts,
           routingLogs,
-          'send_message',
+          'owner_reply',
         );
       }
 
@@ -946,7 +946,7 @@ export class RuntimeLLMProvider {
       preserveUnexpectedCause: true,
     });
     if (!postHook.ok) {
-      return failFromHook(postHook.error, execution.fallback_step, [], routingLogs, 'send_message', {
+      return failFromHook(postHook.error, execution.fallback_step, [], routingLogs, 'owner_reply', {
         metered_tokens: meteredTokens,
         outcome: 'post_hook_rejected',
       });
@@ -1127,7 +1127,7 @@ export class RuntimeLLMProvider {
 
     const postHook = await this.runPostLlmHook(parsedResponse.data, ctx);
     if (!postHook.ok) {
-      return failFromHook(postHook.error, 'template', attempts, routingLogs, 'send_message');
+      return failFromHook(postHook.error, 'template', attempts, routingLogs, 'owner_reply');
     }
     const response = postHook.response;
     return {

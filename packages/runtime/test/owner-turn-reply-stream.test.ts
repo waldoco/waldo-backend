@@ -169,6 +169,18 @@ it('records the answering call\'s time to first token on its reply hop', async (
   expect(hops.filter((entry) => entry.hop === 'llm_reply').map((entry) => entry.ttft_ms)).toEqual([420, undefined]);
 });
 
+it('a streamed answer that wrote the cache for an hour and five minutes is delivered, not dropped as oversize', async () => {
+  // The staging app-chat shape: streamed, both cache writes reported, about 736 output tokens.
+  const text = 'Your afternoon has two open hours after the review. '.repeat(55);
+  const envelope = { input_tokens: 48_000, output_tokens: 736, cache_read_input_tokens: 0, cache_write_input_tokens: 41_000, cache_write_1h_input_tokens: 30_000, latency_ms: 9_000 };
+  const gateway: LLMGatewayAdapter = { complete: async (input) => ({ ok: true, data: { ...envelope, model: input.request.model, text, ...(input.stream ? { ttft_ms: 1_200 } : {}) } }) };
+  const hops: TurnLogEntry[] = [];
+  const { stream } = drafts();
+  const reply = await responder(gateway, (entry) => hops.push(entry)).respond(turn('stream-cache', { replyStream: stream }), time);
+  expect(reply).toBe(text);
+  expect(hops.some((entry) => entry.hop === 'llm_reply' && entry.ok === false)).toBe(false);
+});
+
 // Claude as the owner path's provider, through the real adapter: Sonnet streams part of an answer and then refuses. What
 // it showed is withdrawn, the refusal goes straight to OpenAI (no second Sonnet call), and Terra's answer is the reply.
 it('with Claude chosen, a refusal after streamed text is withdrawn and the OpenAI answer replaces it', async () => {
