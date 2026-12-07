@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SCREEN_TIME_MAX_REQUEST_BYTES_V1 } from '../../contracts/src/app/screen-time';
+import { inboxFactInputSchema } from '@waldo/contracts';
 import { handleApp } from '../src/channels/app-api';
 import { md5Hex } from '../src/channels/md5';
 import { routerSignature } from '../src/identity/owner-directory';
@@ -17,7 +18,7 @@ let appendFails = false;
 const env = () => ({
   ...(screenTime === undefined ? {} : { SCREEN_TIME: screenTime }),
   OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
-    appendFacts: async (facts: readonly unknown[]) => { if (appendFails) throw new Error('owner object down'); appended.push([...facts]); return facts.length; } }) },
+    appendFacts: async (facts: readonly unknown[]) => { if (appendFails) throw new Error('owner object down'); appended.push(facts.map(fact => inboxFactInputSchema.parse(fact))); return facts.length; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: true }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;

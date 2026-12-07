@@ -330,7 +330,8 @@ export type QueryPhoneCalendarResult = z.infer<typeof queryPhoneCalendarResultSc
 export const getWeatherArgsSchema = z.strictObject({});
 export type GetWeatherArgs = z.infer<typeof getWeatherArgsSchema>;
 // The provider's condition code, such as Clear or ScatteredThunderstorms: a word, never free text.
-const weatherCondition = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/);
+export const weatherConditionSchema = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/);
+const weatherCondition = weatherConditionSchema;
 const celsius = z.number().min(-90).max(60);
 // WeatherKit's daily forecast horizon: the tool gives every day it forecasts, from the owner's local today.
 export const WEATHER_DAYS_MAX = 10;

@@ -1,4 +1,4 @@
-import { inboxDedupeKey, type InboxFactInput } from '@waldo/contracts';
+import { inboxDedupeKey, weatherConditionSchema, type InboxFactInput } from '@waldo/contracts';
 import type { WeatherKit } from '../connectors/weatherkit';
 import { newestPlace, type WeatherPlaceBook } from '../tools/live/weather';
 
@@ -9,7 +9,8 @@ export const weatherFact = async (weather: WeatherKit, input: Readonly<{ cell: s
   const forecast = await weather.forecast(input.cell, input.timezone);
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: input.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(input.now));
   const today = forecast?.days.find(entry => entry.date === day) ?? forecast?.days[0];
-  if (!forecast || !today) return null;
+  // The condition is the provider's own code, a single word; anything else is provider text and never enters a fact.
+  if (!forecast || !today || !weatherConditionSchema.safeParse(today.condition).success) return null;
   const rain = today.precipitation_chance !== undefined ? `, ${Math.round(today.precipitation_chance * (today.precipitation_chance <= 1 ? 100 : 1))}% chance of rain` : '';
   const summary = `${today.condition}, ${Math.round(today.low_c)}–${Math.round(today.high_c)}°C, UV up to ${Math.round(today.uv_max)}${rain}${today.sunset ? `, sunset ${today.sunset}` : ''}`;
   return { dedupe_key: inboxDedupeKey.weather(input.place, day), occurred_at: input.now, body: { kind: 'weather', place: input.place.slice(0, 200), summary: summary.slice(0, 300), for_hour: day } };
