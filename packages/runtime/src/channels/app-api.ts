@@ -49,6 +49,7 @@ import { DEVICE_CALENDAR_MAX_REQUEST_BYTES_V1 } from '../../../contracts/src/app
 import { APP_WEATHER_PATH_V1 } from '../../../contracts/src/app/weather';
 import { cacheApiWeatherCache, weatherKit, weatherKitCredentials, type WeatherKitEnv } from '../connectors/weatherkit';
 import { weatherPlaceBook } from '../tools/live/weather';
+import { placeWeatherFact } from '../inbox/weather';
 import { handleAppWeather } from './app-weather';
 // HEALTH_FORM_V11: with HEALTH_PROVISIONAL_SCORES, the row's Form is form.v11 (owner ruling 17). Off unless "1".
 type FormSwitchEnv = Readonly<{ HEALTH_FORM_V11?: string }>;
@@ -357,7 +358,9 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
   if (url.pathname === APP_SCREEN_TIME_PATH || url.pathname.startsWith(`${APP_SCREEN_TIME_PATH}/`)) {
     if (env.SCREEN_TIME !== '1') return fail(404);
     try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-screen-time:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
-    return handleAppScreenTime({ request, url, doName: who.doName, rpc: signedRpc(env), readBody: readBoundedBody });
+    const owner = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
+    return handleAppScreenTime({ request, url, doName: who.doName, rpc: signedRpc(env), readBody: readBoundedBody,
+      ...(owner?.appendFacts ? { facts: facts => owner.appendFacts!(facts) } : {}) });
   }
   // Phone contacts and location sharing (contract app/contacts-location.ts). Off, the routes are not there. New contacts and
   // named places become inbox facts through the owner object once it takes them (appendFacts); stored data stays either way.
@@ -404,8 +407,13 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
   if (url.pathname === APP_DEVICE_CONTEXT_PATH || url.pathname.startsWith(`${APP_DEVICE_CONTEXT_PATH}/`)) {
     if (env.DEVICE_PLACE !== '1') return fail(404);
     try { if (!(await env.RESPONSIBILITY_RATE_LIMITER.limit({ key: `app-device-context:${who.doName}` })).success) return fail(429); } catch { return fail(503); }
-    const secret = env.WALDO_ROUTER_HMAC_SECRET;
-    return handleAppDeviceContext({ request, url, doName: who.doName, rpc: signedRpc(env), readBody: readBoundedBody, ...(secret ? { moved: () => notifyOwnerPlaceMoved(owners, secret, who.doName) } : {}), ...(secret && env.ARRIVAL_LOOK === '1' ? { arrived: (place: ArrivalPlace) => notifyOwnerPlaceArrived(owners, secret, who.doName, place) } : {}), ...(defer ? { defer } : {}) });
+    const secret = env.WALDO_ROUTER_HMAC_SECRET, weather = env.DEVICE_WEATHER === '1' ? weatherKitCredentials(env) : null;
+    const owner = env.OWNER_DO?.get(env.OWNER_DO.idFromName(who.doName)) as { appendFacts?(facts: readonly unknown[]): Promise<number> } | undefined;
+    return handleAppDeviceContext({ request, url, doName: who.doName, rpc: signedRpc(env), readBody: readBoundedBody, ...(secret ? { moved: () => notifyOwnerPlaceMoved(owners, secret, who.doName) } : {}), ...(secret && env.ARRIVAL_LOOK === '1' ? { arrived: (place: ArrivalPlace) => notifyOwnerPlaceArrived(owners, secret, who.doName, place) } : {}), ...(defer ? { defer } : {}),
+      ...(weather && owner?.appendFacts ? { weather: async () => {
+        const fact = await placeWeatherFact(weatherPlaceBook(signedRpc(env), who.doName), weatherKit(weather, typeof caches === 'undefined' ? null : cacheApiWeatherCache(caches.default)), Date.now());
+        if (fact) await owner.appendFacts!([fact]);
+      } } : {}) });
   }
   // The date card's weather spends its own per-owner budget. Without the place and weather switches and the WeatherKit key the
   // route is not there, as get_weather is not offered.

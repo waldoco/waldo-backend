@@ -260,6 +260,26 @@ export const getDeviceContextResultSchema = z.discriminatedUnion('state', [
 ]);
 export type GetDeviceContextResult = z.infer<typeof getDeviceContextResultSchema>;
 
+// The owner's shared location points (contract app/contacts-location.ts), oldest first from since (default the last day; nothing
+// older than 30 days is kept): each with its coordinates, accuracy, the place the phone named, if any, and whether it was an
+// arrival, a departure, a travel edge or a plain point. Read only in the owner's own turn, while both location consents stand.
+// A page holds LOCATION_PAGE points; next is the instant to pass back as since for the rest, null at the end.
+export const getLocationHistoryArgsSchema = z.strictObject({ since: z.iso.datetime({ offset: true }).optional() });
+export type GetLocationHistoryArgs = z.infer<typeof getLocationHistoryArgsSchema>;
+export const locationHistoryPointSchema = z.strictObject({
+  at: z.iso.datetime({ offset: true }),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracy_m: z.number().positive().max(100_000),
+  place: z.string().min(1).max(200).optional(),
+  change: z.enum(['arrived', 'left', 'travel_started', 'travel_ended', 'point']),
+});
+export const getLocationHistoryResultSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('available'), points: z.array(locationHistoryPointSchema).min(1).max(500), next: z.iso.datetime({ offset: true }).nullable() }),
+  z.strictObject({ state: z.literal('unavailable'), reason: z.enum(['consent_required', 'not_linked', 'owner_turn_only', 'no_data', 'read_failed']) }),
+]);
+export type GetLocationHistoryResult = z.infer<typeof getLocationHistoryResultSchema>;
+
 // The events on the owner's phone calendars, as each phone last sent them (DEVICE_CALENDAR): what Waldo sees of a work
 // Outlook or Exchange account, or a local calendar, that no connected account shows. phone numbers the owner's phones 1, 2, ...
 // most recently heard from first; each says when it was read and how many minutes ago, and whether it shared times only or
@@ -310,7 +330,8 @@ export type QueryPhoneCalendarResult = z.infer<typeof queryPhoneCalendarResultSc
 export const getWeatherArgsSchema = z.strictObject({});
 export type GetWeatherArgs = z.infer<typeof getWeatherArgsSchema>;
 // The provider's condition code, such as Clear or ScatteredThunderstorms: a word, never free text.
-const weatherCondition = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/);
+export const weatherConditionSchema = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/);
+const weatherCondition = weatherConditionSchema;
 const celsius = z.number().min(-90).max(60);
 // WeatherKit's daily forecast horizon: the tool gives every day it forecasts, from the owner's local today.
 export const WEATHER_DAYS_MAX = 10;
