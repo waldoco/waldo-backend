@@ -238,11 +238,14 @@ describe('the surface a caller without one reaches, with the switch on', () => {
     });
   });
 
-  it('opens the console for an owner with no surface bound yet, and runs their event with nothing sent to a chat', async () => {
+  it('opens the console for an owner with no surface bound yet, and runs their event, keeping what it would say', async () => {
     await ownerOn('surface-unbound', {}, ON, async (owner, state) => {
       expect((await (await console$(owner, state))(DASHBOARD_OVERVIEW_PATH)).status).toBe(200);
       expect((await event(owner, 'none-1')).status).toBe(200);
       expect(eventOutcome(state)).toEqual({ runs: ['completed'], admission: ['completed'] });
+      expect(JSON.stringify([...state.storage.kv.list()])).not.toContain('Event - uptime: Deploy finished');
+      expect(state.storage.sql.exec<{ line: string }>('SELECT line FROM wake_unreached').toArray().map(row => row.line))
+        .toEqual([expect.stringMatching(/^Came due \S+ \(\S+\), Waldo's own message:\n[\s\S]*Event - uptime: Deploy finished/)]);
       expect(world.texts).toEqual([]);
       expect(telegram.sends).toEqual([]);
     });

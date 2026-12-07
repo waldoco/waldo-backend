@@ -391,7 +391,7 @@ describe('one loop pass', () => {
       expect(h.prompts[1]).not.toContain(UNREACHED);
       expect(h.prompts[1]).toContain('Morning. The deck is due at noon.');
       // When it was written, so the run can judge whether it is stale.
-      expect(h.prompts[1]).toContain('Written 2026-11-30T07:30 (Asia/Kolkata)');
+      expect(h.prompts[1]).toContain("Written 2026-11-30T07:30 (Asia/Kolkata), Waldo's own message:");
       expect(h.outbox.sent).toHaveLength(sent);
       h.outbox.deliverAll();
       // Shown once: the run after it is not shown it again.
