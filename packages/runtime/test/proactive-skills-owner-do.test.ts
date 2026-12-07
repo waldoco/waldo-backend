@@ -10,6 +10,10 @@ import { productionDeps } from '../src/seams/deps';
 import { CURATED_SKILLS } from '../src/skills/curated-owner';
 import { ensureSchema } from '../src/tracer/schema';
 import type { LLMGatewayRequest } from '../src/llm/provider';
+// An owner's day is seeded on whatever zone is known, and a Brief, Check-in or Close due within the last hour runs at once, so
+// these tests run at 10:00Z, clear of every slot's hour in the zones they use.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse('2026-12-08T10:00:00Z')); });
+afterEach(() => { vi.useRealTimers(); });
 
 // A due reminder is a machine turn the owner did not type. Through the real owner object, it sees the owner's skill index
 // and can load a procedure on its own; the reminder's read-only tool list is otherwise what it was.

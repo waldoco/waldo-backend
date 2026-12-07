@@ -160,19 +160,24 @@ describe('due work under the switch keeps its time', () => {
     await withOwner('next-due-dst', 'app', '1', '2027-03-13T12:00:00Z', async ({ state, scheduler, alarm, clock }) => {
       const book = reminderBook(state.storage.sql, scheduler, { timezone: 'America/New_York', now: () => new Date() }, () => 'rem-daily');
       await book.set({ note: 'stretch', at: '2027-03-13T09:00', repeat: 'daily' });
+      // The owner's own day (Brief, Check-in, Close, beat) may wake the object sooner; the reminder's wake is never later.
+      const wakesBy = async (iso: string) => {
+        expect(await alarm()).toBeLessThanOrEqual(Date.parse(iso));
+        expect(dueOf(state, 'reminder:rem-daily')).toBe(Date.parse(iso));
+      };
       // 09:00 EST is 14:00Z on 13 Mar; New York moves to daylight time on 14 Mar, so the next 09:00 is 13:00Z.
       clock('2027-03-13T12:10:00Z');
-      expect(await alarm()).toBe(Date.parse('2027-03-13T14:00:00Z'));
+      await wakesBy('2027-03-13T14:00:00Z');
       expect(authorityCalls()).toEqual([]);
       clock('2027-03-13T14:00:00Z');
-      expect(await alarm()).toBe(Date.parse('2027-03-14T13:00:00Z'));
+      await wakesBy('2027-03-14T13:00:00Z');
       expect(runs(state, 'reminder:rem-daily')).toEqual(['ok']);
       // The owner moves to India; the reminder keeps the zone it was set in, and so does its wake.
       state.storage.kv.put('timezone', 'Asia/Kolkata');
       clock('2027-03-14T03:00:00Z');
-      expect(await alarm()).toBe(Date.parse('2027-03-14T13:00:00Z'));
+      await wakesBy('2027-03-14T13:00:00Z');
       clock('2027-03-14T13:00:00Z');
-      expect(await alarm()).toBe(Date.parse('2027-03-15T13:00:00Z'));
+      await wakesBy('2027-03-15T13:00:00Z');
       expect(runs(state, 'reminder:rem-daily')).toEqual(['ok', 'ok']);
     });
   });

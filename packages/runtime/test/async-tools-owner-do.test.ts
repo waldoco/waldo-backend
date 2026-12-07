@@ -11,6 +11,10 @@ import { TASK_JOBS_DUE_KEY } from '../src/scheduler/alarm-slot';
 import { jobBook, type JobRow, type TaskTicket } from '../src/tasks/jobs';
 import { runTaskAttempt, taskModel, type TaskBrainPort } from '../src/tasks/worker-loop';
 import { ensureSchema } from '../src/tracer/schema';
+// An owner's day is seeded on whatever zone is known, and a Brief, Check-in or Close due within the last hour runs at once, so
+// these tests run at 10:00Z, clear of every slot's hour in the zones they use.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse('2026-12-08T10:00:00Z')); });
+afterEach(() => { vi.useRealTimers(); });
 
 // The owner's app chat with WALDO_ASYNC_TOOLS on (docs/proposals/WALDO_ASYNC_TOOLS_DESIGN_2026-11-04.md): long work leaves the
 // owner's turn as a task and the turn answers at once; a newer owner message is answered while the task's browser step is
