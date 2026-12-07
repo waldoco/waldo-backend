@@ -489,11 +489,26 @@ export const toolArgZodValidateHook: HookHandler<HookRuntimeContext> = {
 
     const parsed = schema.safeParse(payload.args);
     if (!parsed.success) {
-      return halt(invalidArgumentsCause((parsed as { success: false; error: { issues: readonly ArgumentIssue[] } }).error.issues), 'invalid_args');
+      const issues = (parsed as { success: false; error: { issues: readonly ArgumentIssue[] } }).error.issues;
+      const decoded = decodedArgs(schema, payload.args, issues);
+      return decoded === null ? halt(invalidArgumentsCause(issues), 'invalid_args') : { ok: true, payload: { ...payload, args: decoded } };
     }
 
     return ok();
   },
+};
+
+// A model sometimes sends an array or object argument as its JSON text. Each refused top-level field whose text decodes to
+// an array or object is read as that value, and the call goes on only when it then fits the schema; otherwise it fails as sent.
+const decodedArgs = (schema: Readonly<{ safeParse(value: unknown): { success: boolean } }>, args: unknown, issues: readonly ArgumentIssue[]): Record<string, unknown> | null => {
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) return null;
+  const sent = args as Record<string, unknown>, next = { ...sent };
+  for (const key of new Set(issues.map((issue) => issue.path[0]))) {
+    const text = typeof key === 'string' ? sent[key] : undefined;
+    if (typeof text !== 'string' || !/^\s*[[{]/.test(text)) continue;
+    try { const value: unknown = JSON.parse(text); if (typeof value === 'object' && value !== null) next[key as string] = value; } catch { /* not JSON: the field fails as sent */ }
+  }
+  return Object.keys(next).some((key) => next[key] !== sent[key]) && schema.safeParse(next).success ? next : null;
 };
 
 export type ArgumentIssue = Readonly<{ path: ReadonlyArray<PropertyKey>; message: string }>;
