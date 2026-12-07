@@ -61,6 +61,7 @@ const TABLES: Record<string, Row> = {
   loop_runs: exempt('the one loop lease: run id, kind enum, lease and fence times and the inbox cursor (a seq number); no owner text'),
   loop_run_starts: exempt('the times loop runs started, kept an hour for the breaker; times only'),
   loop_rhythm: exempt('the heartbeat\'s minutes between looks, day and night; numbers only'),
+  loop_facts_spacing: exempt('the minutes the model set between facts runs and the start time of the last finished run; numbers only'),
   loop_seed_zone: exempt('the zone the baseline was last placed on, an IANA name, so a zone change moves the rows'),
   mail_weight: gap('Waldo\'s minutes for a mail and its reason in words; deleted with its thread or account and after ninety days; mailWeightBook.forgetCarrying purges a forgotten topic but the forget path does not call it yet'),
   mail_weight_revisions: gap('every earlier figure and reason for a mail; goes with mail_weight on the same deletes, forgetCarrying included'),
