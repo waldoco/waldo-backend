@@ -6119,7 +6119,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps = {
       jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses())), told: standInTold, life: claimsLifeView(memory),
-      outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, (send as { deliverAt?: number }).deliverAt); return { queued: true }; } },
+      outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, (send as { deliverAt?: number }).deliverAt); return { queued: true }; },
+        pending: () => finalOutbox.records().filter(record => record.id.startsWith('loop:') && !record.settled && (record.status === 'pending' || record.status === 'attempting' || record.status === 'accepted'))
+          .map(record => ({ at: record.createdAt, words: record.payload.text, ...(record.deliverAt === undefined ? {} : { deliverAt: record.deliverAt }) })) },
       now: Date.now, zone: () => clock.timezone, locale: () => clock.locale(), baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(),
       notes: () => notesSection(seedKnowTheOwner(storage.sql, Date.now())), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
