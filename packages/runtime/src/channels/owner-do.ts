@@ -125,7 +125,7 @@ import { workspaceOwnerHost, workspaceRequest, workspaceUploadLease } from './wo
 import { uploadKeeper } from './upload-keeper';
 import { workspaceToolHandlers } from '../tools/live/workspace';
 import { workspaceDownload, workspacePage, workspaceRead } from './console-workspace';
-import { inboxDedupeKey, isHealthChart, LIFE_AREAS, PERSON_RINGS, SCHEDULE_KINDS, setProactivityArgsSchema, SURFACE_CAPABILITIES_V1, toolNameSchema, type ConnectIntent, type ConversationEntry, type ConversationHealthChart, type InboxFactInput, type LLMToolCall, type LLMToolTurn, type OwnerJob, type ScheduleEntry, type StandingGate, type StandingGrantRecord, type ToolName } from '@waldo/contracts';
+import { inboxDedupeKey, isHealthChart, LIFE_AREAS, MODEL_REASONING, PERSON_RINGS, PLANNING_EFFORT, SCHEDULE_KINDS, setProactivityArgsSchema, SURFACE_CAPABILITIES_V1, toolNameSchema, type ConnectIntent, type ConversationEntry, type ConversationHealthChart, type InboxFactInput, type LLMToolCall, type LLMToolTurn, type OwnerJob, type ScheduleEntry, type StandingGate, type StandingGrantRecord, type ToolName } from '@waldo/contracts';
 import { ensureSchema } from '../tracer/schema';
 import { FORGOTTEN, PROFILE_KINDS, claimStore, profile, type ClaimStore, type PinBlock } from '../memory/claims';
 import { APP_CLAIM_TEXT_MAX_V1, APP_GOOGLE_PICTURE_PATH_V1, APP_NODE_CORRECTION_MAX_V1, APP_PERSON_NAME_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, APP_SCHEDULE_TIME_IDS_V1 } from '../../../contracts/src/app/controls';
@@ -6143,6 +6143,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
       madeLines: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
       untold: untoldBook(storage.sql), unsent: untoldBook(storage.sql, 'wake_unreached'), reached: () => this.reached(), checkpoints: loopCheckpoints(storage.sql, Date.now), runs,
+      // What a loop run asks the chat model for when Waldo has set no effort: a planning run under WALDO_STRONG_ROLES asks for
+      // PLANNING_EFFORT, any other for the model's own (owner-turn.ts renderRequest).
+      defaultEffort: () => this.env.WALDO_STRONG_ROLES === '1' && loopRunRole(this.env.WAKE_MODEL_LOOK) === 'plans' ? PLANNING_EFFORT : MODEL_REASONING[ownerModels(modelAccess).chat]?.effort,
       // The lease scope is the run's currentness check: the responder checks it before every model call and tool step, so an
       // owner's message fences the wake at its next safe point (ClosedRunError) and the wake is placed again after it.
       run: async (trace, text, scope) => {
