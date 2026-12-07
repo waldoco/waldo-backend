@@ -20,7 +20,7 @@ Rules:
 | L2 | Focus | iOS: a Focus Filter that the owner maps to a Waldo mode. Android: only the global filter level. | iOS: build now. Android: filter level only. | App lane |
 | L3 | Background location | iOS: `CLMonitor` circles plus Visits. Android: geofences. Both need background permission and store review. | Build after a probe. Store submission is the owner's. | App lane, owner |
 | L4 | Health delivery cadence | iOS: background delivery, with some types capped hourly and no reads while locked. Android: no push, only change tokens. | Build now, and treat the phone as best-effort. Wearable clouds give freshness. | App lane, backend |
-| L5 | Health to a cloud AI | Explicit, named consent is required. HealthKit limits who a third party may be. | **Blocked on an owner/legal decision.** | Owner |
+| L5 | Health to a cloud AI | Explicit, named consent is required. HealthKit limits who a third party may be. Bevel ships the processor pattern with several named providers. | **Owner and counsel decide. Recommended: the Bevel pattern.** | Owner |
 | L6 | SMS and notifications | No sanctioned booking-SMS route on either platform. Mail is the route, and Waldo already reads Gmail. | Use mail now. Android notification listener and iOS Shortcuts after a probe. | Backend, app lane |
 | L7 | On-demand pulls | Silent push and FCM data messages, both best-effort. | Build the handler, but never rely on it. Pair data with the app's own wakes. | App lane |
 | L8 | Glanceable surfaces | Widgets on both platforms. Live Activities on iOS. Android Live Updates are not for upcoming events. | Widget now. iOS Live Activity after a probe. | App lane, backend |
@@ -109,19 +109,29 @@ Rules:
   - Third-party transfer needs explicit consent. Other transfers, uses and sales are prohibited ([policy](https://support.google.com/googleplay/android-developer/answer/9888170); the newer text is marked Preview, [here](https://support.google.com/googleplay/android-developer/answer/16909972)).
   - The User Data rules also cover third-party AI integrations ([policy](https://support.google.com/googleplay/android-developer/answer/10144311)).
   - No clause on model training. [inference] Treat training as barred.
-- **What shipped coaches do**
-  - Google's coach (Gemini) and Apple's Workout Buddy keep the model in-house ([Google](https://support.google.com/googlehealth/answer/17055092), [Apple](https://www.apple.com/legal/privacy/data/en/intelligence-engine/)).
-  - Oura Advisor is an opt-in, processed in Oura's cloud ([help](https://support.ouraring.com/hc/en-us/articles/39512345699219)).
-  - WHOOP sends de-identified metrics to an LLM partner and claims zero retention and no training [unconfirmed: the policy page returned 403, read through search snippets] ([community](https://community.whoop.com/t/does-the-llm-whoop-coach-uses-train-on-my-data/259)).
+- **What shipped HealthKit apps with an AI coach do** (researched 7 Dec; Bevel's policy re-checked at the source)
+  - **Send to outside model providers, framed as processors:**
+    - **Bevel Intelligence** reads Apple Health. Its policy names Anthropic, OpenAI, Gemini on Vertex AI and Baseten-hosted open models in a sub-processor table. It sends pseudonymized health information only when the user turns the feature on, with reproductive data behind a second toggle. It says it does not knowingly use providers that retain or train on inputs, and keeps the biometric data used for a reply for up to 3 days ([policy](https://www.bevel.health/privacy-policy)). It is live on the App Store after the 5.1.2(i) change. That is passive evidence that review accepted it, not a ruling.
+    - **Welltory** names OpenAI as the processor for its in-app AI ([policy](https://welltory.com/privacy)).
+    - **WHOOP Coach** runs on OpenAI ([case study](https://openai.com/index/whoop)). Its retention terms are [unconfirmed].
+  - **Keep the model on the device or in-house:**
+    - **Athlytic** and **Gentler Streak** use Apple Intelligence or on-device processing ([Athlytic](https://apps.apple.com/us/app/id1543571755), [Gentler Streak](https://gentlerstories.com/gentlerstreak/privacypolicy)).
+    - **Apple's Workout Buddy** and **Google's coach** use their makers' own models ([Apple](https://www.apple.com/legal/privacy/data/en/intelligence-engine/), [Google](https://support.google.com/googlehealth/answer/17055092)).
+    - **Oura Advisor** is an opt-in, and Oura doesn't name its model ([help](https://support.ouraring.com/hc/en-us/articles/39512345699219)).
+  - **Hand off to the owner's own assistant, with a separate consent:**
+    - **Welltory** connects to ChatGPT or Claude over MCP.
+    - **Health Auto Export** has an MCP server the user points their own AI at.
+  - **No shipped policy addresses HealthKit's "health or fitness service" test directly.** The apps that send data out rely on the processor framing.
+  - [inference] GDPR's definition of "third party" (Art. 4(10)) excludes processors.
+  - **Rejections despite a named processor:** two 2026 forum threads show apps using Gemini rejected under 5.1.2(i), one with a zero-retention processor named in its policy. Neither app read HealthKit ([815109](https://developer.apple.com/forums/thread/815109), [815715](https://developer.apple.com/forums/thread/815715)). No Apple staff answer rules on whether a processor counts as a third party.
 - **What Waldo has:** a `model_processing` grant per source, next to `storage_compute` (`docs/app/ONBOARDING_AND_CONSENT_2026-10-21.md`).
-- **Verdict: blocked on the owner, with counsel.** Two decisions:
-  1. Does the `model_processing` consent screen name the model provider and say what is sent? 5.1.2(i) needs both.
-  2. Does sending HealthKit-derived data to the model provider fit the HealthKit sentence above? Options:
-     - counsel reads the processor as not a third party;
-     - de-identify or summarise before sending, as WHOOP does;
-     - accept the review risk.
-
-  Don't claim zero retention or no training in the app until the provider's DPA has been checked.
+- **Verdict: the owner decides, with counsel. The recommended path is the Bevel pattern.** [inference] It fits CLAUDE.md: the health consent is the one owner-level fence, and health reaches the model in full.
+  1. **Consent screen.** Before the first model call, the health consent names every provider the model router can reach, fallback and degrade models included. It also says what is sent: the owner's health readings and history, in full.
+  2. **Privacy policy and App Privacy label.** Both match the screen, with a sub-processor table like Bevel's.
+  3. **Processor framing.** Each provider acts only as Waldo's processor to deliver Waldo's health service. Counsel confirms this reading against the HealthKit sentence above.
+  4. **Retention and training.** Check each provider's DPA before claiming no retention or no training in the app. Provider requests already must not ask the provider to retain data (CLAUDE.md).
+  5. **No pseudonymizing.** Bevel's pseudonymization is its own choice, not an Apple requirement. Adding it would be a new fence, which needs an owner ruling.
+  6. **Hand-offs.** A hand-off to the owner's other agents (Claude, ChatGPT) follows Welltory's MCP template: a separate consent, under that agent's own terms.
 
 ### L6 SMS and notification content
 
