@@ -20,7 +20,7 @@ Rules:
 | L2 | Focus | iOS: a Focus Filter that the owner maps to a Waldo mode. Android: only the global filter level. | iOS: build now. Android: filter level only. | App lane |
 | L3 | Background location | iOS: `CLMonitor` circles plus Visits. Android: geofences. Both need background permission and store review. | Build after a probe. Store submission is the owner's. | App lane, owner |
 | L4 | Health delivery cadence | iOS: background delivery, with some types capped hourly and no reads while locked. Android: no push, only change tokens. | Build now, and treat the phone as best-effort. Wearable clouds give freshness. | App lane, backend |
-| L5 | Health to a cloud AI | Explicit, named consent is required. HealthKit limits who a third party may be. Bevel ships the processor pattern with several named providers. | **Owner and counsel decide. Recommended: the Bevel pattern.** | Owner |
+| L5 | Health to a cloud AI | Explicit, named consent is required. HealthKit limits who a third party may be. Bevel ships the processor pattern with several named providers. | **Ruled 7 Dec: health reaches the model in full, with no new gate. Disclose the providers in the privacy policy.** | Owner (ruled) |
 | L6 | SMS and notifications | No sanctioned booking-SMS route on either platform. Mail is the route, and Waldo already reads Gmail. | Use mail now. Android notification listener and iOS Shortcuts after a probe. | Backend, app lane |
 | L7 | On-demand pulls | Silent push and FCM data messages, both best-effort. | Build the handler, but never rely on it. Pair data with the app's own wakes. | App lane |
 | L8 | Glanceable surfaces | Widgets on both platforms. Live Activities on iOS. Android Live Updates are not for upcoming events. | Widget now. iOS Live Activity after a probe. | App lane, backend |
@@ -99,7 +99,16 @@ Rules:
   - The model should read a health fact's age and say when it is stale, rather than assume it is current.
   - Probe: delivery latency per type on the owner's iPhone, locked and unlocked.
 
-### L5 Health going to a cloud AI (owner decision)
+### L5 Health going to a cloud AI (ruled 7 Dec)
+
+**Owner ruling, 7 Dec 2026.** Don't get strict about this. The model gets the owner's health in full, as now. There is no pseudonymizing, no extra consent gate and no cut-down data. The rebuild's point was that code was blinding the model, and that must not come back. The model providers are disclosed in the privacy policy and told to users. Major model makers already connect health data to their own assistants. The research below is kept as background. Where it disagrees with this ruling, the ruling wins.
+
+What the ruling still leaves to do, as copy only:
+- The privacy policy names each model provider Waldo can route to and says health data is sent to them to answer the owner.
+- The App Privacy label matches the policy.
+- The existing health consent text points to the policy.
+
+If App Review asks under 5.1.2(i), the answer is copy: name the providers on the existing consent screen. It never means a new gate on what the model sees.
 
 - **App Store 5.1.2(i)**, changed 13 Nov 2025: apps must disclose sharing personal data with third parties, "including with third-party AI", and get explicit permission first ([guidelines](https://developer.apple.com/app-store/review/guidelines/)). A February 2026 rejection asked the developer to name the data and the recipient, ask before sending, and put it in the privacy policy ([forum](https://developer.apple.com/forums/thread/816140)).
 - **5.1.3**: health data may not be used for advertising or data mining, and may not be stored in iCloud.
@@ -125,7 +134,7 @@ Rules:
   - [inference] GDPR's definition of "third party" (Art. 4(10)) excludes processors.
   - **Rejections despite a named processor:** two 2026 forum threads show apps using Gemini rejected under 5.1.2(i), one with a zero-retention processor named in its policy. Neither app read HealthKit ([815109](https://developer.apple.com/forums/thread/815109), [815715](https://developer.apple.com/forums/thread/815715)). No Apple staff answer rules on whether a processor counts as a third party.
 - **What Waldo has:** a `model_processing` grant per source, next to `storage_compute` (`docs/app/ONBOARDING_AND_CONSENT_2026-10-21.md`).
-- **Verdict: the owner decides, with counsel. The recommended path is the Bevel pattern.** [inference] It fits CLAUDE.md: the health consent is the one owner-level fence, and health reaches the model in full.
+- **Pre-ruling recommendation (superseded by the ruling above where they differ): the Bevel pattern.** [inference] It fits CLAUDE.md: the health consent is the one owner-level fence, and health reaches the model in full.
   1. **Consent screen.** Before the first model call, the health consent names every provider the model router can reach, fallback and degrade models included. It also says what is sent: the owner's health readings and history, in full.
   2. **Privacy policy and App Privacy label.** Both match the screen, with a sub-processor table like Bevel's.
   3. **Processor framing.** Each provider acts only as Waldo's processor to deliver Waldo's health service. Counsel confirms this reading against the HealthKit sentence above.
