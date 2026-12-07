@@ -75,6 +75,9 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     11: 'A chart of the owner\'s own readings is a chart_series part, drawn from live points.',
     12: 'The owner\'s message may be up to 65,536 characters, with or without an attachment.',
   },
+  sync: {
+    2: 'The phone may be asked to send its health (health_ingest), calendar (phone_calendar) and contacts; an upload made in answer echoes the sync seq in x-waldo-sync-seq.',
+  },
   device_calendar: {
     2: 'A phone calendar event may carry who is invited and their answers, the organizer, the notes, the meeting link, the owner\'s answer and its repeat rule, kept only under consent copy 2; a snapshot may say how many events the phone could not send.',
   },
