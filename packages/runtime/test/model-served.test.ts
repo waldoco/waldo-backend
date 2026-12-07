@@ -15,8 +15,17 @@ const call = (over: Partial<TurnLogEntry> = {}): TurnLogEntry => ({
 describe('the model_served line', () => {
   it('names the provider, model, role, cost kind, tokens and cost of a call that answered, and nothing else', () => {
     expect(modelServedLine(call())).toEqual({
-      event: 'model_served', owner: 'owner-do-name', provider: 'openai', model: OPENAI_GPT_6_1_TERRA_MODEL, role: 'loop', cost_kind: 'turn',
-      input: 1_000, output: 200, cached: 600, cache_write: 50, usd: modelCost(usage)!.total, fallback: false,
+      event: 'model_served', owner: 'owner-do-name', trace: 'loop_0123456789ab', provider: 'openai', model: OPENAI_GPT_6_1_TERRA_MODEL,
+      role: 'loop', cost_kind: 'turn', input: 1_000, uncached: 350, output: 200, cached: 600, cache_write: 50, cache_write_5m: 50, cache_write_1h: 0,
+      usd: modelCost(usage)!.total, fallback: false,
+    });
+  });
+
+  it('splits the prompt into cache reads, five-minute writes, hour writes and uncached input, so the trace joins its run start', () => {
+    const hourly = { model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, input: 20_000, output: 300, cached: 15_000, cache_write: 4_000, cache_write_1h: 3_000, web_searches: 0 };
+    expect(modelServedLine(call({ provider: 'anthropic', usage: hourly }))).toMatchObject({
+      trace: 'loop_0123456789ab', input: 20_000, cached: 15_000, cache_write: 4_000, cache_write_5m: 1_000, cache_write_1h: 3_000, uncached: 1_000,
+      usd: modelCost(hourly)!.total,
     });
   });
 

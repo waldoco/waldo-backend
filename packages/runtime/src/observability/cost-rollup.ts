@@ -1,7 +1,7 @@
 import type { CostKind } from '@waldo/contracts';
 import { md5Hex } from '../channels/md5';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
-import { modelCost } from '../llm/pricing';
+import { modelCost, uncachedInput } from '../llm/pricing';
 
 // One owner's spend for one UTC day, cost kind and model, as waldo.cost_ledger_daily stores it.
 // model is '' for spend that is not a model call (sandbox or browser time, broker calls).
@@ -57,14 +57,18 @@ export const costRollupDelta = (entry: TurnLogEntry, at: number): CostRollupRow 
 
 // One line per model call that answered, for the Worker log: who served it, for which run, its tokens and cost, and whether the
 // route left its first provider or model (a same-model retry is not a fallback). No text, and no owner identity but the owner
-// object's name. A failed call, a billed failed attempt and the template floor are not served calls.
+// object's name. A failed call, a billed failed attempt and the template floor are not served calls. The trace joins a loop
+// run's loop_run_start line, which names what started it (facts, beat, timer, baseline). input is the whole prompt: cached,
+// both cache writes and uncached add up to it.
 export const modelServedLine = (entry: TurnLogEntry) => {
   if (!entry.ok || !entry.usage || !entry.hop.startsWith('llm_') || entry.hop.endsWith('_attempt')) return null;
   const run = runKindOf(entry.trace), { usage } = entry;
+  const written = usage.cache_write ?? 0, hour = Math.min(usage.cache_write_1h ?? 0, written);
   return {
-    event: 'model_served' as const, owner: entry.owner, provider: entry.provider, model: usage.model, role: run === 'chat' ? 'reply' : run,
-    cost_kind: entry.cost_kind ?? 'turn', input: usage.input, output: usage.output, cached: usage.cached, cache_write: usage.cache_write ?? 0,
-    usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
+    event: 'model_served' as const, owner: entry.owner, trace: entry.trace, provider: entry.provider, model: usage.model,
+    role: run === 'chat' ? 'reply' : run, cost_kind: entry.cost_kind ?? 'turn', input: usage.input,
+    uncached: uncachedInput({ input: usage.input, cached: usage.cached, cache_write: written }), output: usage.output, cached: usage.cached,
+    cache_write: written, cache_write_5m: written - hour, cache_write_1h: hour, usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
   };
 };
 
