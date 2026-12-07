@@ -27,13 +27,14 @@ export const MEMORY_READER: readonly ToolName[] = [
 ];
 export const WEEKLY_REVIEW_ORIGIN = `${MACHINE_ORIGIN}weekly_review`;
 // The weekly review's worker (memory/weekly-review.ts): once a week it reasons across every source the owner shares, so it
-// holds every private read the brain holds (the machine reader, the memory reader, the phone, people, open loops and past
-// conversations), each still gated per call by its own consent. Like every memory worker it has no write, send, approve or
-// way out; its week and the inventory of what exists are in its brief.
-export const WEEKLY_REVIEW_READER: readonly ToolName[] = [...new Set<ToolName>([
-  ...MACHINE_READER, ...MEMORY_READER,
-  'get_screen_time', 'get_device_context', 'device_day', 'person_view', 'list_loops', 'list_reminders', 'list_health_logs', 'search_history', 'search_episodes', 'read_notes',
-])];
+// holds every read in the catalogue (a read added later reaches it too), each still gated per call by its own consent, less
+// the reads whose arguments leave the account (EGRESS_READ_TOOLS) and what is not a worker's: the run's own controls and
+// delegation, an ask to the phone, and the owner's location points, which reach a model only in the owner's own turn
+// (tools/live/location.ts). Like every memory worker it has no write, send, approve or way out; its week and the inventory
+// of what exists are in its brief.
+const NOT_A_WORKER_READ: ReadonlySet<ToolName> = new Set(['end_run', 'check_task', 'delegate_task', 'flag_stranger_content', 'search_tools', 'search_mcp_tools', 'request_phone_sync', 'get_location_history']);
+export const WEEKLY_REVIEW_READER: readonly ToolName[] = (Object.keys(TOOL_REPLAY_CLASS) as ToolName[])
+  .filter(name => TOOL_REPLAY_CLASS[name].replay === 'safe_read' && !EGRESS_READ_TOOLS.includes(name) && !NOT_A_WORKER_READ.has(name));
 // The join's worker (memory/constellation-join.ts) reads the same way: its spots are in its brief at each attempt.
 export const CONSTELLATION_JOIN_ORIGIN = `${MACHINE_ORIGIN}constellation_join`;
 // So does the nightly memory pass (memory/memory-pass.ts): the day's turns are in its brief at each attempt.

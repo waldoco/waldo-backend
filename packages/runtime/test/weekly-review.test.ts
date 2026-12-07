@@ -126,16 +126,6 @@ describe('the weekly review writes what it connected across sources', () => {
       expect(rejected.at(-1)).toEqual([{ op: 'connect', id: null, reason: 'already_held' }]);
     });
   });
-
-  it('a connection carrying a synced health reading is refused: readings stay in the health plane, never in memory', async () => {
-    await inDo(async state => {
-      const { apply, find, rejected } = setup(state);
-      const text = 'Resting heart rate 71 bpm on the nights after late screens';
-      await apply([propose({ op: 'connect', text })]);
-      expect(find(text)).toBeUndefined();
-      expect(rejected).toEqual([[{ op: 'connect', id: null, reason: 'health_reading' }]]);
-    });
-  });
 });
 
 describe('the weekly review job and its timer', () => {
@@ -152,8 +142,8 @@ describe('the weekly review job and its timer', () => {
       expect(brief.goal).toContain('get_screen_time');
       expect(brief.goal).toContain('(3)');
       const tools = jobTools(row);
-      for (const read of ['read_memory', 'get_health', 'query_health', 'search_communication', 'query_calendar', 'query_phone_calendar', 'get_screen_time', 'get_device_context', 'device_day', 'person_view', 'list_loops', 'search_history'] as const) expect(tools).toContain(read);
-      for (const act of ['send_message', 'remember', 'raise_approval', 'start_task', 'web_search', 'browse_page'] as const) expect(tools).not.toContain(act);
+      for (const read of ['read_memory', 'get_health', 'query_health', 'search_communication', 'query_calendar', 'query_phone_calendar', 'get_screen_time', 'get_device_context', 'device_day', 'person_view', 'list_loops', 'search_history', 'search_contacts', 'get_weather', 'read_drive', 'whats_new_since'] as const) expect(tools).toContain(read);
+      for (const act of ['send_message', 'remember', 'raise_approval', 'start_task', 'web_search', 'browse_page', 'read_mcp_tool', 'request_phone_sync', 'get_location_history', 'end_run', 'delegate_task'] as const) expect(tools).not.toContain(act);
       expect(holdsPrivateAndEgress(tools)).toBe(false);
     });
   });

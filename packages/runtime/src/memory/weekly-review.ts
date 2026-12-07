@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { InventoryLine } from '../prompt/run-context';
-import { numericHealthIn } from '../scribe/sanitiser';
 import type { OwnerSkills } from '../skills/owner-skills';
 import { taskBrief, type JobBook, type JobRow } from '../tasks/jobs';
 import { enqueueMachine, type MachineEnqueued, type MachineHandler } from '../tasks/machine';
@@ -24,7 +23,7 @@ const GOAL = [
   'Once a week, step back and connect the dots across everything the owner shares with Waldo, the way a good chief of staff reviews the whole week on a Sunday.',
   'Read the life model with read_memory (by area, by search, or by ids such as c12). Then look across the sources listed under "What exists" below with the tools named there: health trends against the owner\'s usual, the calendar behind and ahead, mail, screen time, places, the people around them, open loops and past conversations. Read whatever you judge worth reading; read a whole week, paging long results. The data below is the week of feedback: each of Waldo\'s messages with what the owner did about it, and what Waldo did or chose not to do.',
   `Propose with ${WEEKLY_REVIEW_PROPOSAL}, one change per proposal: strengthen an entry the week bore out, revise one it contradicted, re-date one whose date moved, retire one that is no longer true, turn a reaction the owner repeated into a preference or a skill note, and connect: one pattern you found across sources, in words, naming the sources it links. Each says how sure you are and why, and points at the evidence (told ids, claim ids, the reads you made).`,
-  'Leave the owner\'s own entries alone: they outrank anything Waldo infers. A connection is in words: synced health readings stay in the health plane, so never copy a reading\'s number into one. Propose nothing the sources do not support; an empty list is a fine answer.',
+  'Leave the owner\'s own entries alone: they outrank anything Waldo infers. A connection says the pattern in words, with the numbers that make it clear; the synced series stay in the health plane, so point at them rather than copying them. Propose nothing the sources do not support; an empty list is a fine answer.',
 ].join('\n');
 const DONE = `Finish with your proposals, the most telling first, each a ${WEEKLY_REVIEW_PROPOSAL} with args {op, id?, text?, on_date?, name?, summary?, body?, confidence, confidence_reason, evidence}. findings may say in words what you connected and what you checked.`;
 // The run's own inventory of what exists, so the review starts where every run starts and fetches the rest.
@@ -97,8 +96,6 @@ export const weeklyReviewApplier = (deps: WeeklyReviewApplierDeps): MachineHandl
       for (const proposal of proposals) {
         if (proposal.op === 'preference' || proposal.op === 'connect') {
           if (live().some(claim => claim.text === proposal.text)) { reject(proposal, 'already_held'); continue; }
-          // A connection comes from reading the sources, the health plane among them, and synced readings never enter memory.
-          if (proposal.op === 'connect' && numericHealthIn(proposal.text)) { reject(proposal, 'health_reading'); continue; }
           claims.add({ kind: proposal.op === 'connect' ? 'pattern' : 'preference', text: proposal.text, source: 'inferred', evidence: why(proposal), origin: 'weekly_review', evidence_refs: refs(proposal) }, at);
           const written = live().find(claim => claim.text === proposal.text && claim.created_at === at);
           if (written) claims.setConfidence(written.id, proposal.confidence, proposal.confidence_reason);
