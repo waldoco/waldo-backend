@@ -76,6 +76,11 @@ export const OUTCOME_INSTRUCTION = [
   'safety: "self_harm" or "medical_emergency" on a message when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
 ].join('\n');
 
+// What exists and the tool that reads each: the section every run carries, a Waldo-started run in its own message and the
+// owner's own turn on theirs. Empty when nothing is listed.
+export const inventoryText = (lines: readonly InventoryLine[]): string =>
+  lines.length ? `What exists:\n${lines.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}` : '';
+
 export const runContextText = (input: RunContextInput): string => {
   const told = input.told.length
     ? input.told.map(entry => `- ${time(entry.at, input.zone)} ${entry.kind} on ${entry.surface}: ${entry.words}`).join('\n')
@@ -97,7 +102,7 @@ export const runContextText = (input: RunContextInput): string => {
     `New since the last run:\n${facts}${input.nextCursor !== null ? `\n- (more facts wait: call whats_new_since with cursor ${input.nextCursor} to read them now; any you leave come back on the next run)` : ''}`,
     `Timers:\n${timers}`,
     input.ahead?.length ? `What's ahead (the rest of today and the next ${AHEAD_DAYS} days; nothing here is read yet):\n${input.ahead.map(line => `- ${line}`).join('\n')}` : '',
-    `What exists:\n${input.inventory.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}`,
+    inventoryText(input.inventory),
     OUTCOME_INSTRUCTION,
   ].filter(Boolean).join('\n\n');
 };
