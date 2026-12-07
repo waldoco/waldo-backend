@@ -32,7 +32,7 @@ export const LOOP_TRACE_PREFIX = 'loop_';
 export const MIN_TIMER_MS = 5 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
 export const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
-export const UNREACHED = 'No surface reaches the owner right now: no app, chat or message channel is linked. Read, learn and act as usual; anything you say is kept, and you will see it again once a surface returns, to send or let go.';
+export const UNREACHED = 'No surface reaches the owner right now: no app, chat or message channel is linked. Read, learn and act as usual; anything you say, and any reminder or standing order of theirs that comes due, is kept, and you will see it again once a surface returns, to send or let go.';
 const UNREACHED_REASON = 'no surface reaches the owner';
 const BRIEF_OFF_NOTE = 'The owner turned the daily Brief off: read and learn as usual; any message this run decides is held, not sent.';
 const CARRY_ON = 'You are carrying on an earlier run of yours whose card the owner has now decided. Its tool calls and their results follow, the card\'s call answered with what the owner decided and what came of it. Finish that work from there; do not do again what it already did.';
@@ -126,8 +126,9 @@ const untoldFact = (deps: OneLoopDeps): readonly string[] => {
   const owed = deps.untold?.read() ?? [];
   return owed.length ? [`Changes you made that the owner has not been told yet; they go under your next message:\n${owed.map(entry => `- ${entry.line}`).join('\n')}`] : [];
 };
+// Each kept line says when it was written or came due and who set it (owner-do keepUnreached, and runJob's hold below).
 const unsentFact = (kept: readonly Readonly<{ line: string }>[]): readonly string[] => kept.length
-  ? [`While no surface reached the owner you wrote these, and they were not sent. Send what still matters now, or let it go:\n${kept.map(entry => `---\n${entry.line}`).join('\n')}\n---`] : [];
+  ? [`While no surface reached the owner these were kept, not sent. Each says when it was written or came due, and who set it. Anything the owner set or asked for is theirs: send it now if it still matters, and if you let one go, say in what you send now that you could not reach them when it came due. Your own messages: send what still matters now, or let them go:\n${kept.map(entry => `---\n${entry.line}`).join('\n')}\n---`] : [];
 
 // Every key a run writes is the job's own, so a pass that dies after speaking and is claimed again sends nothing twice and
 // sets no timer twice: the outbox dedupes the message, and arm() keeps the first row of an id.
@@ -221,7 +222,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
       settled = row('fenced', 'dosing');
     } else if (!(deps.reached?.() ?? true)) {
-      deps.unsent?.add([`Written ${deps.localNow(at)} (${zone}):\n${words}`]);
+      deps.unsent?.add([`Written ${deps.localNow(at)} (${zone}), Waldo's own message:\n${words}`]);
       settled = row('held_unreached', UNREACHED_REASON);
     } else {
       const owed = deps.untold?.read() ?? [];
