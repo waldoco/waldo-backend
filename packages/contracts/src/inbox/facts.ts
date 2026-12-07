@@ -7,7 +7,7 @@ import { PHONE_PULL_TOPICS } from '../app/sync';
 // that readings landed and never carries a number. Every fact is stored once per dedupe key, which comes from the
 // provider (Gmail message id, Calendar event id and etag, the app's own event id), so a redelivered webhook or queue
 // message is a duplicate, not a second fact.
-export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'health_changed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding', 'approval', 'connection_added'] as const;
+export const INBOX_FACT_KINDS = ['mail', 'calendar', 'health_landed', 'health_changed', 'device', 'app_open', 'contact', 'location', 'weather', 'timer', 'onboarding', 'mail_state', 'reaction', 'task', 'announcement', 'approved_call', 'finding', 'approval', 'connection_added', 'chat'] as const;
 export type InboxFactKind = (typeof INBOX_FACT_KINDS)[number];
 
 const text = (max: number) => z.string().max(max);
@@ -140,6 +140,14 @@ const task = z.object({ kind: z.literal('task'), job_id: id, state: z.enum(['fin
 // judges whether and how to tell them; code checked only that it is live for them and that they want feature news.
 const announcement = z.object({ kind: z.literal('announcement'), announcement_id: id, title: text(120), why: text(1000) }).strict();
 
+// The owner wrote and Waldo answered, on one surface: the owner's words since Waldo last spoke and Waldo's reply, whole, as
+// the transcript holds them. Never a tool's output: what a turn read stays in its turn. refs open each row of the exchange
+// with search_episodes. read_outside marks an exchange with someone else's words in it (a quote the owner pasted, or a reply
+// written after reading outside content). An exchange too long for one stored row carries no words and says so (paged): the
+// rows its refs open hold them whole.
+const chat = z.object({ kind: z.literal('chat'), surface: text(64).min(1), owner: text(1_000_000), waldo: text(1_000_000),
+  refs: z.array(id).max(200), read_outside: z.literal(true).optional(), paged: z.literal(true).optional() }).strict();
+
 // A connected-app call the owner approved ran: what the server returned, whole, as outside content for the next run to read.
 // The bound is the store's row size, not a cut of what the model reads.
 const approvedCall = z.object({ kind: z.literal('approved_call'), approval_id: id, server: text(200), tool: text(200), state: z.enum(['done', 'failed']),
@@ -160,7 +168,7 @@ const finding = z.object({ kind: z.literal('finding'), finding_id: id, category:
 export const CONNECTION_PROVIDERS = ['google', 'mcp'] as const;
 const connectionAdded = z.object({ kind: z.literal('connection_added'), provider: z.enum(CONNECTION_PROVIDERS), connection_id: id, name: text(320) }).strict();
 
-export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, healthChanged, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval, connectionAdded]);
+export const inboxFactBodySchema = z.discriminatedUnion('kind', [mail, mailState, reaction, calendar, healthLanded, healthChanged, device, appOpen, contact, location, weather, timer, onboarding, task, announcement, approvedCall, finding, approval, connectionAdded, chat]);
 export type InboxFactBody = z.infer<typeof inboxFactBodySchema>;
 
 export const inboxFactInputSchema = z.object({
@@ -194,4 +202,6 @@ export const inboxDedupeKey = {
   approval: (approvalId: string, state: string) => `approval:${approvalId}:${state}`,
   // A reconnect is a new fact: `at` is when this connect finished.
   connectionAdded: (provider: string, connectionId: string, at: number) => `connection_added:${provider}:${connectionId}:${at}`,
+  // One fact per reply: the transcript entry Waldo's reply became.
+  chat: (replyEntryId: string) => `chat:${replyEntryId}`,
 } as const;

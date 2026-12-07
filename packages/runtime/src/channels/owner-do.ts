@@ -276,7 +276,7 @@ import { forgetWhatsAppContext, noteWhatsAppReaction, recordWhatsAppSent, takeWh
 import { SEND_UNASKED, bindWhatsAppNumber, deliverHeldWhatsApp, deliverWhatsAppFileInWindow, forgetHeldWhatsApp, whatsappHeld, whatsappKnock, whatsappKnockArrived, whatsappKnockFailed, whatsappKnockFailure, whatsappFailureReason, recordWhatsAppInbound, releaseWhatsAppOutbox, templateFor, whatsappWindowCaller, whatsappWindowOpen, whatsappWindowRefused, whatsappWindowRoute, whatsappTemplates, markWindowPushed, windowPushed } from './whatsapp-window';
 import { readDriveHandler } from '../tools/live/drive';
 import { mcpServers, callMcpToolHandler, readMcpToolHandler, searchMcpToolsHandler, executeMcp, McpConnectError, type McpGoogleAuth, type McpGoogleResolution } from '../tools/live/mcp';
-import { connectionAddedFact, withConnectionFacts } from './connection-facts';
+import { connectionAddedFact, withConnectionFacts } from './connection-facts'; import { forgetChatFacts, withChatFacts } from './chat-facts';
 import { connectorsLine, googleConnectionFacts, mcpConnections, McpRefusal, McpToolFailed, MCP_FINISH_PATH, MCP_START_PATH, type ConnectOutcome, type McpConnections } from '../connectors/mcp-connections';
 import { catalogueTiles, MCP_CATALOGUE } from '../connectors/mcp-catalogue';
 import { oauthProxy } from '../connectors/oauth-proxy-client';
@@ -2086,7 +2086,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       { name: 'wake_untold', run: (texts) => forgetUntold(storage.sql, texts) + forgetUntold(storage.sql, texts, 'wake_unreached') },
       { name: 'imessage', run: (texts) => redactIMessageEntries(storage, texts, FORGOTTEN).remaining },
       { name: 'thread_titles', run: (texts) => redactThreadTitles(kv, texts, FORGOTTEN).remaining },
-      { name: 'agent_mail_kept', run: (texts) => agentMailInbox(storage).forget(texts) }, { name: 'approved_calls', run: (texts) => { inboxStore(storage.sql); return forgetApprovedCalls(storage.sql, texts, FORGOTTEN); } }, contactFactsForgetStore(storage.sql),
+      { name: 'agent_mail_kept', run: (texts) => agentMailInbox(storage).forget(texts) }, { name: 'approved_calls', run: (texts) => { inboxStore(storage.sql); return forgetApprovedCalls(storage.sql, texts, FORGOTTEN) + forgetChatFacts(storage.sql, texts, FORGOTTEN); } }, contactFactsForgetStore(storage.sql),
       this.taskJobsForgetStore(),
       historyArchiveForgetStore({ sql: storage.sql, transaction: (work) => storage.transactionSync(work) }),
       // An owner who has not had a turn yet has no episodes table.
@@ -5251,7 +5251,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         return { provider_id: intent.id, result: `${keep(found.name, 'done', content)} (protocol ${protocolVersion})` };
       },
     });
-    const episodes = episodeIndex(storage.sql);
+    const episodes = withChatFacts(episodeIndex(storage.sql), storage.sql, fact => { this.output().observed(inboxStore(storage.sql)).append(fact); });
     // The chats' own chains read under the deploy's window and compaction settings, as the owner's chain does.
     const kv = durableConversationStore(storage, compactionSettings(this.env));
     const budget = contextBudget(this.env), ignored = ignoredSettings(this.env);
