@@ -136,6 +136,8 @@ export const toolNameSchema = z.enum([
   'get_device_context',
   // get_weather: today's and tomorrow's weather where the owner's phones last were, from Apple Weather; offered while DEVICE_WEATHER is on.
   'get_weather',
+  // get_location_history: the location points the owner shares, with coordinates; the owner's own turn only, while PHONE_CONTEXT is on.
+  'get_location_history',
   // propose_calendar_plan: a day plan's new blocks on one card the owner approves in one tap; offered while CALENDAR_PLAN is on.
   'propose_calendar_plan',
   // set_quest: start or change one of the owner's quests (ADR-0064 GoalRecord); the owner's own chat turn only.
@@ -298,6 +300,7 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'get_screen_time',
     'get_device_context',
     'get_weather',
+    'get_location_history',
     'query_calendar',
     'query_phone_calendar',
     'connect_service',

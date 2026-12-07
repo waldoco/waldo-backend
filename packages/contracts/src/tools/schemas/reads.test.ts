@@ -816,3 +816,23 @@ describe('calendarPageSchema description', () => {
     expect(calendarPageSchema.safeParse({ events: [{ ...event, description: 7 }], next_page_token: null, fetched_count: 1, account: { connection_id: null, email: null }, observed_at: '2026-12-01T00:00:00Z' }).success).toBe(false);
   });
 });
+
+describe('get_location_history', () => {
+  const point = { at: '2026-12-06T08:00:00.000Z', latitude: 19.07, longitude: 72.87, accuracy_m: 65, place: 'Testville', change: 'arrived' };
+  it('takes an optional since instant and nothing else', async () => {
+    const { getLocationHistoryArgsSchema } = await import('./reads');
+    expect(getLocationHistoryArgsSchema.safeParse({}).success).toBe(true);
+    expect(getLocationHistoryArgsSchema.safeParse({ since: '2026-12-06T00:00:00Z' }).success).toBe(true);
+    expect(getLocationHistoryArgsSchema.safeParse({ since: 'yesterday' }).success).toBe(false);
+    expect(getLocationHistoryArgsSchema.safeParse({ since: '2026-12-06T00:00:00Z', device: 1 }).success).toBe(false);
+  });
+  it('answers points with a next cursor, or why there are none', async () => {
+    const { getLocationHistoryResultSchema } = await import('./reads');
+    expect(getLocationHistoryResultSchema.safeParse({ state: 'available', points: [point, { ...point, place: undefined, change: 'point' }], next: null }).success).toBe(true);
+    expect(getLocationHistoryResultSchema.safeParse({ state: 'available', points: [point], next: '2026-12-06T09:00:00.000Z' }).success).toBe(true);
+    expect(getLocationHistoryResultSchema.safeParse({ state: 'available', points: [{ ...point, latitude: 91 }], next: null }).success).toBe(false);
+    expect(getLocationHistoryResultSchema.safeParse({ state: 'available', points: [{ ...point, change: 'teleported' }], next: null }).success).toBe(false);
+    expect(getLocationHistoryResultSchema.safeParse({ state: 'unavailable', reason: 'consent_required' }).success).toBe(true);
+    expect(getLocationHistoryResultSchema.safeParse({ state: 'unavailable', reason: 'because' }).success).toBe(false);
+  });
+});
