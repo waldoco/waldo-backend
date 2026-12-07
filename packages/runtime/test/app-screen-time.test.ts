@@ -146,13 +146,16 @@ describe('app screen-time routes', () => {
 
   describe('screen_time_landed', () => {
     it('tells the owner object which days landed, once, with the dates and no number', async () => {
+      // A clock whose digits hold the summary's numbers: the leak check reads what the fact says, not when it was written.
+      const now = 1796637161144;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
       const second = { ...day, day: '2026-11-03' };
       rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }, { day: '2026-11-03', status: 'accepted' }] };
       expect((await post('/app/v1/screen-time/days', { ...upload, days: [day, second] })).status).toBe(200);
       expect(appended).toHaveLength(1);
-      expect(appended[0]).toEqual([{ dedupe_key: 'screen_time:st-ingest-0001', occurred_at: expect.any(Number),
+      expect(appended[0]).toEqual([{ dedupe_key: 'screen_time:st-ingest-0001', occurred_at: now,
         body: { kind: 'device', device_id: DEVICE, event: 'screen_time_landed', detail: 'days 2026-11-02, 2026-11-03' } }]);
-      expect(JSON.stringify(appended)).not.toMatch(/214|61|48|social/);
+      expect(JSON.stringify((appended[0] as Array<{ occurred_at: number }>).map(({ occurred_at: _at, ...said }) => said))).not.toMatch(/214|61|48|social/);
     });
 
     it('names only the accepted days, and says nothing for a replay or an upload with none accepted', async () => {
