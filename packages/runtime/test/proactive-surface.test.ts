@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SEND_NOW_ONLY } from '../src/channels/delivery-routes';
 import { APP_PROACTIVE_SURFACE_RECEIPTS_V1 } from '../../contracts/src/app/controls';
-import { chooseProactiveSurface, PROACTIVE_SURFACE_KEY, PROACTIVE_SURFACES, proactiveReads, proactiveSurfaceChoices, proactiveSurfaceReceipt, WHATSAPP_COPY_PREFIX, WHATSAPP_SUBJECTS_KEY, proactiveSurface, proactiveTargets, refusingUnreachableCheckBacks, rememberWhatsAppSubject, setProactiveSurface, UNREACHABLE_CHECK_BACK, wantedTargets,
+import { chooseProactiveSurface, PROACTIVE_SURFACE_KEY, PROACTIVE_SURFACES, proactiveReads, proactiveSurfaceChoices, proactiveSurfaceReceipt, WHATSAPP_COPY_PREFIX, WHATSAPP_SUBJECTS_KEY, proactiveSurface, proactiveTargets, rememberWhatsAppSubject, setProactiveSurface, wantedTargets,
   unaskedRecord, waldoFirstWaitingFor, whatsappSubjects, withCopy, type ProactiveSurface } from '../src/channels/proactive-surface';
 import { appCaller } from '../src/channels/surfaces/app';
 import { templateFor } from '../src/channels/whatsapp-window';
@@ -293,35 +293,5 @@ describe('a send on a surface that acknowledges only in its turn', () => {
     turn = false;
     bound = async () => 'proactive:rem-1';
     expect(await call('sendMessage', { chat_id: 7, text: 'Time to call Sam.' })).toMatchObject({ app_row_id: 'proactive:rem-1' });
-  });
-});
-
-describe('a check-back for an owner Waldo cannot message first', () => {
-  const handled: string[] = [];
-  const handler = (name: string) => ({ name, handle: async (args: never) => { handled.push(`${name}:${JSON.stringify(args)}`); return { ok: true as const, data: {}, source_taint: null }; } });
-  const tools = [handler('set_reminder'), handler('set_standing_order'), handler('open_loop'), handler('start_task'), handler('read_memory')];
-  const call = (reachable: boolean, name: string, args: object) => refusingUnreachableCheckBacks(tools, () => reachable).find((tool) => tool.name === name)!.handle(args as never);
-
-  it.each([
-    ['set_reminder', { note: 'call Sam', at: '2026-10-22T09:00', repeat: 'none' }],
-    ['set_standing_order', { scope: 'send me a mail digest', trigger: 'daily', at: '08:00' }],
-    ['open_loop', { title: 'Check the visa appointment', due: '2026-10-23' }],
-    ['start_task', { profile: 'reader', title: 'Inbox since Monday', goal: 'Who is waiting on me', context: '', done_when: 'A list' }],
-  ] as const)('refuses %s with the reason and schedules nothing', async (name, args) => {
-    handled.length = 0;
-    expect(await call(false, name, args)).toEqual({ ok: false, code: 'rejected', error: UNREACHABLE_CHECK_BACK, source_taint: null });
-    expect(handled).toEqual([]);
-    expect(await call(true, name, args)).toMatchObject({ ok: true });
-    expect(handled).toHaveLength(1);
-  });
-
-  it.each([
-    ['set_standing_order', { scope: 'keep replies short', trigger: 'every_turn' }],
-    ['open_loop', { title: 'Check the visa appointment', due: null }],
-    ['read_memory', { query: 'visa' }],
-  ] as const)('keeps %s that needs no message from Waldo first', async (name, args) => {
-    handled.length = 0;
-    expect(await call(false, name, args)).toMatchObject({ ok: true });
-    expect(handled).toHaveLength(1);
   });
 });

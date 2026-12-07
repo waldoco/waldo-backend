@@ -79,15 +79,13 @@ describe('the owner sets a time', () => {
     });
   });
 
-  it('the owner\'s time re-arms a slot the model skipped; quiet hours and an unconfirmed zone are said', async () => {
+  it('the owner\'s time re-arms a slot the model skipped; quiet hours are said', async () => {
     await world('owner-time-skipped', at('05:00'), async ({ jobs, plans, due }) => {
       await seedBaseline(jobs, at('05:00'), ZONE);
       await jobs.skip(`baseline:check_in:${DAY}`, 'nothing to raise', 'model');
       expect(await ownerBaselineTime(jobs, 'check_in', 14 * 60, at('05:00'), ZONE, false)).toBe('planned');
       expect(due(`baseline:check_in:${DAY}`)).toBe(at('14:00'));
       expect(await loopCardTime({ jobs, book: plans, timezone: ZONE, now: at('05:00'), quiet: when => when === at('06:30') }, 'card:brief', '06:30', true)).toBe('quiet');
-      expect(await loopCardTime({ jobs, book: plans, timezone: ZONE, now: at('05:00'), armable: false, quiet: () => false }, 'card:close', '22:00', true)).toBe('zone');
-      expect(plans.pins()['card:close']).toBe('22:00');
     });
   });
 

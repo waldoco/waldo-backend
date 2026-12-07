@@ -26,7 +26,15 @@ export const MEMORY_READER: readonly ToolName[] = [
   'query_calendar', 'query_phone_calendar', 'query_health', 'get_health_baselines',
 ];
 export const WEEKLY_REVIEW_ORIGIN = `${MACHINE_ORIGIN}weekly_review`;
-// The weekly review's worker (memory/weekly-review.ts); its week is in its brief.
+// The weekly review's worker (memory/weekly-review.ts): once a week it reasons across every source the owner shares, so it
+// holds every read in the catalogue (a read added later reaches it too), each still gated per call by its own consent, less
+// the reads whose arguments leave the account (EGRESS_READ_TOOLS) and what is not a worker's: the run's own controls and
+// delegation, an ask to the phone, and the owner's location points, which reach a model only in the owner's own turn
+// (tools/live/location.ts). Like every memory worker it has no write, send, approve or way out; its week and the inventory
+// of what exists are in its brief.
+const NOT_A_WORKER_READ: ReadonlySet<ToolName> = new Set(['end_run', 'check_task', 'delegate_task', 'flag_stranger_content', 'search_tools', 'search_mcp_tools', 'request_phone_sync', 'get_location_history']);
+export const WEEKLY_REVIEW_READER: readonly ToolName[] = (Object.keys(TOOL_REPLAY_CLASS) as ToolName[])
+  .filter(name => TOOL_REPLAY_CLASS[name].replay === 'safe_read' && !EGRESS_READ_TOOLS.includes(name) && !NOT_A_WORKER_READ.has(name));
 // The join's worker (memory/constellation-join.ts) reads the same way: its spots are in its brief at each attempt.
 export const CONSTELLATION_JOIN_ORIGIN = `${MACHINE_ORIGIN}constellation_join`;
 // So does the nightly memory pass (memory/memory-pass.ts): the day's turns are in its brief at each attempt.
@@ -56,7 +64,8 @@ export const unreplayable = (name: string): boolean => {
 export const jobTools = (row: Pick<JobRow, 'profile' | 'origin' | 'brief_json' | 'checkpoint_json'>): readonly ToolName[] => {
   if (row.origin === LOOKUP_ORIGIN) return LOOKUP_READER;
   if (row.origin === HEALTH_INTAKE_ORIGIN) return HEALTH_INTAKE_READER;
-  if (row.origin === WEEKLY_REVIEW_ORIGIN || row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return MEMORY_READER;
+  if (row.origin === WEEKLY_REVIEW_ORIGIN) return WEEKLY_REVIEW_READER;
+  if (row.origin === CONSTELLATION_JOIN_ORIGIN || row.origin === MEMORY_PASS_ORIGIN || row.origin === MEMORY_SOURCES_ORIGIN) return MEMORY_READER;
   if (isMachine(row)) return MACHINE_READER;
   if (row.profile === null) return [];
   const tools = TASK_PROFILE_SPECS[row.profile].tools;
