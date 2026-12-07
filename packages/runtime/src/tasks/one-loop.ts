@@ -5,7 +5,7 @@ import type { LifeView } from '../memory/life-view';
 import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type ReasoningEffort, type RunTimer } from '@waldo/contracts';
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
-import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-context';
+import { runMomentText, runStandingText, whatsAhead, type InventoryLine } from '../prompt/run-context';
 import { BEAT_PREFIX, FACTS_MERGE_MS, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
@@ -183,14 +183,15 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), effortFact(deps.jobs.effort(), deps.defaultEffort?.()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
-  const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
+  const standing = runStandingText(base);
+  const contextFor = (shown: typeof page.facts) => runMomentText({ ...base, facts: shown,
     nextCursor: shown.length < page.facts.length || page.next !== null ? (shown.at(-1)?.id ?? deps.lease.cursor() ?? '0') : null });
   // A run whose card the owner has decided since it ended is carried on: this run starts from its rounds.
   const resumed = deps.checkpoints?.take() ?? null;
   const contextOf = (shown: typeof page.facts) => resumed ? `${contextFor(shown)}\n\n${CARRY_ON}` : contextFor(shown);
   let shown = page.facts, text = contextOf(shown);
   const cap = deps.model === undefined ? RUN_CONTEXT_CAP : jobPromptChars(deps.model);
-  while (shown.length > 0 && !fitsPromptBudget(text, cap)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextOf(shown); }
+  while (shown.length > 0 && !fitsPromptBudget(`${standing}\n\n${text}`, cap)) { shown = shown.slice(0, Math.floor(shown.length / 2)); text = contextOf(shown); }
   let cursor = shown.at(-1)?.id ?? deps.lease.cursor();
   // A run that reads past its page (whats_new_since) moves the cursor over what it read, when the read starts at or before
   // where the cursor stands: a read that jumps ahead skipped facts, which stay unread. Released only with a completed run.
@@ -222,7 +223,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   for (;;) {
     ran = [...(resumed?.turns ?? [])];
     const carry = { ...(resumed ? { resume: resumed } : {}), ranTool: (round: RoundInput) => { ran.push(round); }, flagged: () => { flagged = true; } };
-    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts, ...carry, ...(effort ? { effort } : {}) }); break; }
+    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts, ...carry, standing, ...(effort ? { effort } : {}) }); break; }
     catch (error) {
       if (!(error instanceof OversizeError) || shown.length === 0) return failed(error);
       shown = shown.slice(0, Math.floor(shown.length / 2));

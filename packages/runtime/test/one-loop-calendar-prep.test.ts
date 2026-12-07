@@ -42,7 +42,7 @@ describe('meeting prep through the one loop', () => {
         jobs: loopJobs(sql, scheduler, () => now), lease: runLease(sql, () => now), inbox: loopInboxPort(inbox), told: memoryToldToday(), outbox,
         life: { summary: () => 'People: Priya, product lead, works with the owner on pricing.', goals: () => '' },
         now: () => now, zone: () => ZONE, localNow: () => '2026-11-30T07:31', notes: () => '', standingFacts: async () => [], inventory: () => [],
-        consent: () => true, quietUntil: () => null, run: async (_trace, text) => { prompts.push(text); return replies.shift() ?? nothingToSend('done'); },
+        consent: () => true, quietUntil: () => null, run: async (_trace, text, scope) => { prompts.push(`${scope.standing ?? ''}\n\n${text}`); return replies.shift() ?? nothingToSend('done'); },
         record: () => undefined, newId: () => String(++id),
       };
       const pass = async () => { await seedLoop(deps); await scheduler.dispatchDue({ loop_run: async entry => { await runLoopTimer(deps, entry.payload_refs.id!); } }); };

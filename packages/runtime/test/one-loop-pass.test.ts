@@ -33,7 +33,7 @@ const harness = (sql: SqlStorage, storage: DurableObjectStorage, reply: (text: s
     jobs: loopJobs(sql, scheduler, () => clock.now), lease: runLease(sql, () => clock.now), inbox, told, outbox, life: { summary: () => 'Life model: nothing yet.', goals: () => '- ship the rebuild' },
     now: () => clock.now, zone: () => ZONE, localNow: () => '2026-11-30T07:30', notes: () => '',
     standingFacts: async () => ['Not night.'], inventory: () => [{ what: 'mail', count: null, read_with: 'search_mail' }],
-    consent: () => true, quietUntil: () => null, run: async (_t, text) => { prompts.push(text); return reply(text); }, record: row => { rows.push(row); }, newId: () => String(++id),
+    consent: () => true, quietUntil: () => null, run: async (_t, text, scope) => { prompts.push(`${scope.standing ?? ''}\n\n${text}`); return reply(text); }, record: row => { rows.push(row); }, newId: () => String(++id),
     ...over,
   };
   // One alarm pass as the owner object runs it: seed the baseline, then the Scheduler fires each due loop_run row.
@@ -710,7 +710,7 @@ describe('the effort Waldo sets for its own runs', () => {
   const effortHarness = (sql: SqlStorage, storage: DurableObjectStorage, ends: readonly EndRunArgs[], over: Partial<OneLoopDeps> = {}) => {
     const efforts: Array<string | null> = [];
     const h = harness(sql, storage, () => nothingToSend(), { ...over, run: async (_t, text, scope) => {
-      h.prompts.push(text); efforts.push(scope.effort ?? null); return ends[efforts.length - 1] ?? nothingToSend();
+      h.prompts.push(`${scope.standing ?? ''}\n\n${text}`); efforts.push(scope.effort ?? null); return ends[efforts.length - 1] ?? nothingToSend();
     } });
     return { ...h, efforts };
   };
