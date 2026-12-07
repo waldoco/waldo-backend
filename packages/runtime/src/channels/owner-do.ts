@@ -5616,6 +5616,18 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const dayFacts = () => sendsTodaySection(sendsDeps());
     // What the owner's day holds now, for each of their own messages (channels/now-frame.ts).
     const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())), kept: kept.read() });
+    // What exists and the tool that reads each, for every run: a Waldo-started run's message and the owner's own turn.
+    const runInventory = async () => [
+      { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
+      { what: 'calendar', count: null, read_with: 'query_calendar, and query_phone_calendar for the phone' },
+      // Health shows only for an owner who lets Waldo use it (the consent ledger's health row); otherwise the map says it is
+      // off and names no tool. Until the ledger has answered for this owner, sharing body data lately stands in.
+      healthModelUse(storage.kv, Date.now()).readable ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
+      { what: 'memory and the life model', count: null, read_with: 'read_memory' },
+      { what: 'open loops', count: null, read_with: 'listed in this run under "Open loops Waldo is on"; list_loops pages the whole ledger, open and closed, and finds words in it; close_loop closes one' }, { what: 'reminders and routines', count: book.list().length, read_with: 'list_reminders' }, ...[phoneContactsInventory(this.phoneContacts())].filter((line): line is NonNullable<typeof line> => line !== null),
+      ...await inventoryOf(replayHandlers, runSources({ health: () => healthModelUse(storage.kv, Date.now()).readable, lookup: () => lookupConsent().active('owner_lookup'), findings: () => findingStore(storage.sql, memory, lookupConsent(), Date.now).foundSince(0),
+        google: async () => ((await storage.get<GoogleAccount[]>('google:accounts')) ?? []).some(account => account.refresh_token), ...(this.env.DEVICE_SIGNALS === '1' ? { sleepPlans: () => this.deviceSignals().sleepPlans().length } : {}), approvals: () => desk.waiting().length })),
+    ];
     // No scored recall picks what a run sees (semantic nearness, the selection pass); memory reaches it through the
     // standing life-model summary and the model's own search.
     // MEMORY_FILES (forget does not reach the files yet, owner ruling 1 Dec; account deletion erases them with all storage).
@@ -5700,13 +5712,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         noteUnfinished:(line,scope)=>this.appInbox.noteLanded(scope.runId,scope.attempt,line),
         }),jobHost:this.jobHostFor(admission=>ownerChainRef('app',admission.invocation.verified_authority.principal_ref)),
         // An app job runs on the owner's main chain; the memory tools are bound to the app chat, the one the owner's turns write from.
-        memoryChat:(chain,principal)=>chain===ownerChainRef('app',principal)?surfaceChatRef('app',owner):chain,ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,turnCharts:(id:string)=>turnCharts.take(id),forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : channel === 'imessage' ? {contextHost:{prepare:async (turn,scope)=>{
+        memoryChat:(chain,principal)=>chain===ownerChainRef('app',principal)?surfaceChatRef('app',owner):chain,ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,turnCharts:(id:string)=>turnCharts.take(id),forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : channel === 'imessage' ? {contextHost:{prepare:async (turn,scope)=>{
         const record=this.activeIMessage;
         if(!record||record.id!==scope.runId||record.attempt!==scope.attempt||turn.text!==iMessageTurnText(record))throw new ClosedRunError();
         let health:ReturnType<typeof healthContext.latest>|undefined; return iMessageOwnerContext(this.imessageHost,record,scope,{health:()=>health??=healthContext.latest(turn.traceId),ownerProfile:google.nameLine});
       }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,compactionSettings(this.env)),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
       // Scheduled jobs for an owner whose only surface is iMessage run as the owner the pass admitted.
-      jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
+      jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
     );
     const migrateCoreFiles = async (trace: string) => {
       const input = pendingCoreFiles(storage.sql, memory);
@@ -6126,17 +6138,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       notes: () => notesSection(seedKnowTheOwner(storage.sql, Date.now())), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
         finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED].filter(Boolean),
-      inventory: async () => [
-        { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
-        { what: 'calendar', count: null, read_with: 'query_calendar, and query_phone_calendar for the phone' },
-        // Health shows only for an owner who lets Waldo use it (the consent ledger's health row); otherwise the map says it is
-        // off and names no tool. Until the ledger has answered for this owner, sharing body data lately stands in.
-        healthModelUse(storage.kv, Date.now()).readable ? { what: 'health and Form', count: null, read_with: 'get_health' } : { what: 'health', count: null, read_with: 'off: the owner does not share health with Waldo' },
-        { what: 'memory and the life model', count: null, read_with: 'read_memory' },
-        { what: 'open loops', count: null, read_with: 'listed in this run under "Open loops Waldo is on"; list_loops pages the whole ledger, open and closed, and finds words in it; close_loop closes one' }, { what: 'reminders and routines', count: book.list().length, read_with: 'list_reminders' }, ...[phoneContactsInventory(this.phoneContacts())].filter((line): line is NonNullable<typeof line> => line !== null),
-        ...await inventoryOf(replayHandlers, runSources({ health: () => healthModelUse(storage.kv, Date.now()).readable, lookup: () => lookupConsent().active('owner_lookup'), findings: () => findingStore(storage.sql, memory, lookupConsent(), Date.now).foundSince(0),
-          google: async () => ((await storage.get<GoogleAccount[]>('google:accounts')) ?? []).some(account => account.refresh_token), ...(this.env.DEVICE_SIGNALS === '1' ? { sleepPlans: () => this.deviceSignals().sleepPlans().length } : {}), approvals: () => desk.waiting().length })),
-      ],
+      inventory: runInventory,
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
       madeLines: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
