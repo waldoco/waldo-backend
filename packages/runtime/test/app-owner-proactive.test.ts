@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { appSubjectFor } from '../src/channels/app-api';
 import { NIGHTLY_ID } from '../src/channels/episodes';
 import { traceBook } from '../src/channels/harness';
@@ -97,11 +97,12 @@ const appChat = async (owner: Owner, name: string) => {
 };
 
 describe('proactive work for an owner who only uses the app', () => {
-  it('arms nothing on first app use while no zone is confirmed, even with a stored zone that only arrived through ingress', async () => {
-    for (const [name, stored] of [['proactive-unconfirmed', {}], ['proactive-ingress-zone', { zone: 'UTC' }]] as const) {
+  it('arms the overnight pass on first app use on the best-known zone while no zone is confirmed, the stored one when ingress brought it', async () => {
+    for (const [name, stored] of [['proactive-unconfirmed', {}], ['proactive-ingress-zone', { zone: 'Europe/London' }]] as const) {
       await withAppOwner(name, stored, async (owner, state) => {
         await owner.setup('app').ready;
-        expect(ownJobs(state)).toEqual([]);
+        expect(ownJobs(state)).toEqual([NIGHTLY_ID]);
+        expect(JSON.parse(schedule(state)[NIGHTLY_ID]!.recurrence!)).toMatchObject({ type: 'daily_local', ...('zone' in stored ? { timezone: stored.zone } : {}) });
       });
     }
     expect(model.calls).toBe(0);
@@ -145,6 +146,9 @@ describe('proactive work for an owner who only uses the app', () => {
   });
 
   it.each([false, true])('while no zone is confirmed, an event-brief sweep row an older release left on the app is deleted the first time the alarm meets it, with no hold (text capture %s)', async capture => {
+    // The owner's day is seeded on the known zone and a slot due within the last hour runs at once: 10:00Z is clear of all three.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse('2026-12-08T10:00:00Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
     await withAppOwner(`proactive-brief-drop-${capture}`, { zone: 'UTC', capture }, async (owner, state) => {
       const scheduler = new Scheduler(state.storage.sql, state.storage, productionDeps());
       await scheduler.schedule({ id: OLD_BRIEF_SWEEP_ID, kind: 'pre_activity_spot', payloadRefs: { id: OLD_BRIEF_SWEEP_ID }, occurrenceAt: Date.now() - 60_000, dueAt: Date.now() - 60_000, recurrence: { type: 'interval', every_ms: 10 * 60_000, phase_ms: 0 } });
@@ -230,7 +234,7 @@ describe('proactive work for an owner who only uses the app', () => {
 });
 
 describe('Weight\'s calendar demand route on the owner object', () => {
-  it('answers only the Worker\'s signed request for this owner, reads no calendar without Google, and arms nothing for an unconfirmed owner', async () => {
+  it('answers only the Worker\'s signed request for this owner, reads no calendar without Google, and arms an unconfirmed owner\'s overnight pass on the best-known zone', async () => {
     await withAppOwner('demand-unconfirmed', {}, async (owner, state) => {
       const owners = { idFromName: (name: string) => name as never, get: () => ({ fetch: (request: Request) => owner.fetch(request) }) };
       const today = localIso(Date.now(), 'Europe/London').slice(0, 10);
@@ -239,7 +243,7 @@ describe('Weight\'s calendar demand route on the owner object', () => {
       // One content-free reason code per read.
       expect(state.storage.sql.exec("SELECT ok, note FROM trace_log WHERE hop = 'calendar_demand'").toArray()).toEqual([{ ok: 0, note: 'not_connected' }]);
       await owner.setup('app').ready;
-      expect(ownJobs(state)).toEqual([]);
+      expect(ownJobs(state)).toEqual([NIGHTLY_ID]);
       await expect(readOwnerDemand(owners, 'forged-router-secret', 'demand-unconfirmed', range)).rejects.toThrow('calendar demand unavailable');
       await expect(readOwnerDemand(owners, directory.WALDO_ROUTER_HMAC_SECRET, 'someone-else', range)).rejects.toThrow('calendar demand unavailable');
     });
