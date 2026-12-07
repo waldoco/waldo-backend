@@ -72,6 +72,10 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
     case 'connection_added': return body.provider === 'mcp'
       ? { id, at, kind: 'other', source: 'mcp', summary: `The owner connected ${body.name} (an app Waldo reaches through its tools)`, read_with: `search_mcp_tools ${JSON.stringify({ server: body.name })}` }
       : { id, at, kind: 'other', source: 'google', summary: `The owner connected the Google account ${body.name}`, read_with: body.name.includes('@') ? `search_communication or query_calendar ${JSON.stringify({ account: body.name })}` : 'search_communication or query_calendar' };
+    // The owner's words and Waldo's reply, whole; outside content when someone else's words are in the exchange.
+    case 'chat': return { id, at, kind: 'owner_message', source: body.surface, ...(body.read_outside ? { external: true } : {}),
+      summary: body.paged ? `On ${body.surface} the owner wrote and Waldo answered at more length than a fact holds; read each row by ref: ${body.refs.join(', ')}`
+        : `On ${body.surface} the owner wrote: ${JSON.stringify(body.owner)}. Waldo answered: ${JSON.stringify(body.waldo)}`, ...(body.refs[0] ? { read_with: `search_episodes ${JSON.stringify({ ref: body.refs[0] })}` } : {}) };
     case 'task': return { id, at, kind: 'other', source: 'task', summary: `Background task ${body.state}: ${JSON.stringify(body.title)}`, read_with: `check_task ${body.job_id}` };
     case 'onboarding': return { id, at, kind: 'other', source: `onboarding_${body.source}`, summary: `Onboarding ${body.source}: ${body.event}${body.outcome ? ` (${body.outcome})` : ''}${body.count !== undefined ? `, ${body.count} items` : ''}${body.note ? ` — ${body.note}` : ''}` };
   }
