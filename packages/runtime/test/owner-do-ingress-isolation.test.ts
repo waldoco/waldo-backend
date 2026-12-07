@@ -1242,7 +1242,8 @@ it('real webhook/inbox/turn path emits each verified owner email in Worker logs 
       try { return [JSON.parse(String(line))]; } catch { return []; }
     });
     for (const [id, identity] of [[994901, a], [994902, b], [994903, { ...a, owner_email: 'trace-new@test.invalid' }]] as const) {
-      const hops = rows.filter(row => row.trace === `tg-${id}`);
+      // Hop lines carry the verified owner; the model_served event names only the owner object.
+      const hops = rows.filter(row => row.trace === `tg-${id}` && row.hop !== undefined);
       expect(hops.some(row => row.hop === 'run_end')).toBe(true);
       for (const hop of hops) expect(hop).toMatchObject({ ...identity, owner_identity: 'verified' });
       expect(JSON.stringify(hops)).not.toMatch(/hermetic-test-(bot-token|webhook-secret|model-key)|hermetic-google-secret/);
