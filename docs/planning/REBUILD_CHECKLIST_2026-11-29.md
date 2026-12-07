@@ -95,6 +95,7 @@ Everything in this section must exist before the cutover.
 - [x] B16. Tool promotion is stopped under `ONE_LOOP`, and the model sees a thrown handler's real error (d4, HEY-440).
 - [x] B17. The cache marker sits before the per-owner text. Prefix guard test in PR #2267, still open.
 - [ ] B18. Measure the cache hit rate for each run kind.
+  - Each `model_served` log line now carries its trace and splits the prompt into cached, 5-minute writes, hour writes and uncached. The trace joins `loop_run_start`, which names the trigger. The table waits on a staging deploy.
 - [x] B19. Quiet hours and "follow-ups off" are the owner's fences. Night is context, not a code hold (d2).
 - [ ] B33. Owner-asked sends bound to the recipient the owner named, checked before dispatch, with tests (HEY-391).
 - [ ] B34. Every health read tool refuses when health model-use consent is off or withdrawn, including through `use_tool` (fence).
