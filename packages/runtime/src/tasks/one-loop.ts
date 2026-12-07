@@ -6,7 +6,7 @@ import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } f
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-context';
-import { BEAT_PREFIX, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
+import { BEAT_PREFIX, FACTS_MERGE_MS, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
 import type { RunLease } from './run-lease';
@@ -115,6 +115,7 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
   for (const [index, timer] of timers.entries()) {
     if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
     if (timer.op === 'rhythm') { deps.jobs.setRhythm({ day_minutes: timer.day_minutes, night_minutes: timer.night_minutes }); continue; }
+    if (timer.op === 'facts_spacing') { deps.jobs.setFactsSpacing(timer.minutes); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
     if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
     else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
@@ -147,8 +148,10 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
   if (waits !== null) { await deps.jobs.postpone(job.id, waits); return 'fenced'; }
   // Every other row whose time has come joins this run (memory upkeep is a worker's, not a run): one moment is one run, which
-  // reads each note and settles each row, instead of a run per row each blind to what the one before it just said.
-  const joined = deps.jobs.dueBy(at).filter(other => other.id !== job.id && other.kind !== 'life_review');
+  // reads each note and settles each row, instead of a run per row each blind to what the one before it just said. A facts run
+  // still waiting out its spacing joins too: this run reads those facts.
+  const dueNow = deps.jobs.dueBy(at), waitingFacts = deps.jobs.armedWith('facts:').filter(id => !dueNow.some(row => row.id === id)).map(id => deps.jobs.get(id)!);
+  const joined = [...dueNow, ...waitingFacts].filter(other => other.id !== job.id && other.kind !== 'life_review');
   const dueRows = [job, ...joined];
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
   const files = deps.files?.();
@@ -249,12 +252,16 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   }
   if (!told && made.length) deps.untold?.add(made);
   for (const due of dueRows) deps.jobs.complete(due.id, settled.reason ?? undefined);
+  // A run that read the facts starts the spacing for the ones behind it; a fenced or failed run read nothing.
+  deps.jobs.ran(at);
   if (kept.length) deps.unsent?.settle(kept.at(-1)!.seq);
   deps.lease.release(trace, cursor);
   deps.record(settled);
   // A fact that came in while the run worked joined this run's own row, and a page the run could not show waits past its
-  // cursor: either would sit unread until some later fact, so a facts run is placed for them in the usual merge window.
-  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived();
+  // cursor: either would sit unread until some later fact, so a facts run is placed for them. Facts that came in meanwhile wait
+  // out the spacing like any; a backlog the run could not show is read next, in the merge window.
+  const backlog = shown.length < page.facts.length || page.next !== null;
+  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived(backlog ? FACTS_MERGE_MS : undefined);
   return settled.outcome;
 };
 

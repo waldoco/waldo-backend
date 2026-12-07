@@ -349,7 +349,7 @@ import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-re
 import { loopInboxPort } from '../inbox/loop-port';
 import { forgetApprovedCalls, keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
 import { onboardingArrived } from '../onboarding/core-set'; import { seedKnowTheOwner } from '../onboarding/know-the-owner';
-import { loopJobs } from '../tasks/loop-jobs';
+import { FACTS_MERGE_MS, loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop'; import { loopCheckpoints } from '../tasks/loop-checkpoint';
 import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
@@ -2404,7 +2404,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // Lane C's told-today writes, output routes and live sync (output/owner-output.ts).
   private output() {
     const health = (operation: string, payload: string) => invokeHealth(signedRpc(this.env), this.ctx.storage.kv.get<string>('do_name') ?? '', operation, payload), zone = () => this.ctx.storage.kv.get<string>('timezone') ?? this.env.WALDO_OWNER_TIMEZONE ?? 'UTC';
-    return ownerOutput({ ctx: this.ctx, now: Date.now, wakeLoop: () => { this.ctx.waitUntil(this.loopFactsArrived()); },
+    return ownerOutput({ ctx: this.ctx, now: Date.now, wakeLoop: () => { this.ctx.waitUntil(this.loopFactsArrived(FACTS_MERGE_MS)); },
       push: { accessToken: this.env.EXPO_ACCESS_TOKEN, send: fetch,
         targets: async () => { const { call, doName } = this.pushDirectory(); return call('app_push_targets', `app.push.targets.${doName}`, { p_do_name: doName }); },
         retire: target => this.retirePushTarget(target),
@@ -3692,7 +3692,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   // An answered owner question resumes whoever asked it (decision 20): a task continues its own run with the answer as the
   // owner's steer, queued now if it waited; a loop run's answer is already in told-today and wakes the loop.
   async answerWaiter(waiter: Readonly<{ kind: 'task'; jobId: string } | { kind: 'run'; runId: string }>, questionId: string, answer: string): Promise<'resumed' | 'steered' | 'closed' | 'woke'> {
-    if (waiter.kind === 'run') { await this.loopFactsArrived(); return 'woke'; }
+    if (waiter.kind === 'run') { await this.loopFactsArrived(FACTS_MERGE_MS); return 'woke'; }
     const state = this.jobs().answered(waiter.jobId, questionId, answer);
     if (state === 'resumed') await armTaskJobsWake(this.ctx.storage, Date.now());
     return state;
@@ -6054,7 +6054,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       // still finds it; the first one that starts after it and finds today's row makes it a fact for the loop, so the
       // loop never reads the day before the workout.
       if (workout && this.env.WORKOUT_WAKE === '1') storage.kv.put(WORKOUT_NOTED_KEY, Date.now());
-      if (woke) this.loopInbox().append(ownerWokeFact(Date.now(), clock.timezone));
+      if (woke) this.loopInbox(FACTS_MERGE_MS).append(ownerWokeFact(Date.now(), clock.timezone));
       await recompute.ask();
     };
     const healthRecomputeRun = async () => {
