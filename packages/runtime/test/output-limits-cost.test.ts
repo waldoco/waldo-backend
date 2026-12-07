@@ -14,9 +14,10 @@ describe('rate limits and cost', () => {
     expect(endpointLimit(store, 'sync_connect', T + 60_001).ok).toBe(true);
   });
   it('the model\'s phone-sync asks are capped per hour', async () => {
-    const requestSync = vi.fn(async () => 'push' as const), port = phoneSyncPort({ requestSync }, { ...kv(), delete: () => true }, () => T);
-    for (let i = 0; i < PHONE_SYNC_PER_HOUR; i += 1) expect(await port.request(['health'])).toBe('push');
-    expect(await port.request(['health'])).toBe('rate_limited');
-    expect(requestSync).toHaveBeenCalledTimes(PHONE_SYNC_PER_HOUR);
+    let seq = 0;
+    const sendSync = vi.fn(async () => ({ route: 'push' as const, seq: seq += 1 })), port = phoneSyncPort({ sendSync }, { ...kv(), delete: () => true }, () => T);
+    for (let i = 0; i < PHONE_SYNC_PER_HOUR; i += 1) expect(await port.request(['health_ingest'])).toMatchObject({ route: 'push' });
+    expect(await port.request(['health_ingest'])).toEqual({ route: 'rate_limited', request_id: null });
+    expect(sendSync).toHaveBeenCalledTimes(PHONE_SYNC_PER_HOUR);
   });
 });

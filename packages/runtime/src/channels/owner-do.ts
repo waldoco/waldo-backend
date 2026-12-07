@@ -276,7 +276,7 @@ import { forgetWhatsAppContext, noteWhatsAppReaction, recordWhatsAppSent, takeWh
 import { SEND_UNASKED, bindWhatsAppNumber, deliverHeldWhatsApp, deliverWhatsAppFileInWindow, forgetHeldWhatsApp, whatsappHeld, whatsappKnock, whatsappKnockArrived, whatsappKnockFailed, whatsappKnockFailure, whatsappFailureReason, recordWhatsAppInbound, releaseWhatsAppOutbox, templateFor, whatsappWindowCaller, whatsappWindowOpen, whatsappWindowRefused, whatsappWindowRoute, whatsappTemplates, markWindowPushed, windowPushed } from './whatsapp-window';
 import { readDriveHandler } from '../tools/live/drive';
 import { mcpServers, callMcpToolHandler, readMcpToolHandler, searchMcpToolsHandler, executeMcp, McpConnectError, type McpGoogleAuth, type McpGoogleResolution } from '../tools/live/mcp';
-import { connectionAddedFact, withConnectionFacts } from './connection-facts';
+import { connectionAddedFact, withConnectionFacts } from './connection-facts'; import { forgetChatFacts, withChatFacts } from './chat-facts';
 import { connectorsLine, googleConnectionFacts, mcpConnections, McpRefusal, McpToolFailed, MCP_FINISH_PATH, MCP_START_PATH, type ConnectOutcome, type McpConnections } from '../connectors/mcp-connections';
 import { catalogueTiles, MCP_CATALOGUE } from '../connectors/mcp-catalogue';
 import { oauthProxy } from '../connectors/oauth-proxy-client';
@@ -353,7 +353,7 @@ import { loopJobs } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop'; import { loopCheckpoints } from '../tasks/loop-checkpoint';
 import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
-import { phoneSyncPort } from '../output/live-sync';
+import { phoneSyncAnswerFacts, phoneSyncPort } from '../output/live-sync';
 import { breakerDeferral } from '../delivery-gate/fences';
 import { breakerOrPause, ownerPause } from '../output/pause';
 import { loopToldToday, toldToday } from '../output/told-today';
@@ -2086,7 +2086,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       { name: 'wake_untold', run: (texts) => forgetUntold(storage.sql, texts) + forgetUntold(storage.sql, texts, 'wake_unreached') },
       { name: 'imessage', run: (texts) => redactIMessageEntries(storage, texts, FORGOTTEN).remaining },
       { name: 'thread_titles', run: (texts) => redactThreadTitles(kv, texts, FORGOTTEN).remaining },
-      { name: 'agent_mail_kept', run: (texts) => agentMailInbox(storage).forget(texts) }, { name: 'approved_calls', run: (texts) => { inboxStore(storage.sql); return forgetApprovedCalls(storage.sql, texts, FORGOTTEN); } }, contactFactsForgetStore(storage.sql),
+      { name: 'agent_mail_kept', run: (texts) => agentMailInbox(storage).forget(texts) }, { name: 'approved_calls', run: (texts) => { inboxStore(storage.sql); return forgetApprovedCalls(storage.sql, texts, FORGOTTEN) + forgetChatFacts(storage.sql, texts, FORGOTTEN); } }, contactFactsForgetStore(storage.sql),
       this.taskJobsForgetStore(),
       historyArchiveForgetStore({ sql: storage.sql, transaction: (work) => storage.transactionSync(work) }),
       // An owner who has not had a turn yet has no episodes table.
@@ -3604,6 +3604,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     if (inputs.some(input => input.dedupe_key === HEALTH_HISTORY_FINISHED)) await this.startHealthIntake();
     return added;
   }
+  // An upload that echoed the sync seq of Waldo's ask landed (app-api.ts): one fact per ask it answers.
+  async phoneSyncAnswered(topic: string, seq: number): Promise<number> { const answers = phoneSyncPort(this.output(), this.ctx.storage.kv, Date.now).answered(topic, seq); return answers.length ? this.appendFacts(phoneSyncAnswerFacts(answers, Date.now())) : 0; }
   // The first read of the owner's health history (onboarding/health-intake.ts), once, when the history upload is
   // done or skipped and the owner lets a model read their health. reread: the owner set up again after an earlier read, whose
   // entries the new read may revise.
@@ -5249,7 +5251,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         return { provider_id: intent.id, result: `${keep(found.name, 'done', content)} (protocol ${protocolVersion})` };
       },
     });
-    const episodes = episodeIndex(storage.sql);
+    const episodes = withChatFacts(episodeIndex(storage.sql), storage.sql, fact => { this.output().observed(inboxStore(storage.sql)).append(fact); });
     // The chats' own chains read under the deploy's window and compaction settings, as the owner's chain does.
     const kv = durableConversationStore(storage, compactionSettings(this.env));
     const budget = contextBudget(this.env), ignored = ignoredSettings(this.env);
@@ -6117,7 +6119,9 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps = {
       jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses())), told: standInTold, life: claimsLifeView(memory),
-      outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, (send as { deliverAt?: number }).deliverAt); return { queued: true }; } },
+      outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, (send as { deliverAt?: number }).deliverAt); return { queued: true }; },
+        pending: () => finalOutbox.records().filter(record => record.id.startsWith('loop:') && !record.settled && (record.status === 'pending' || record.status === 'attempting' || record.status === 'accepted'))
+          .map(record => ({ at: record.createdAt, words: record.payload.text, ...(record.deliverAt === undefined ? {} : { deliverAt: record.deliverAt }) })) },
       now: Date.now, zone: () => clock.timezone, locale: () => clock.locale(), baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(),
       notes: () => notesSection(seedKnowTheOwner(storage.sql, Date.now())), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),

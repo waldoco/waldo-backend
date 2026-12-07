@@ -183,7 +183,7 @@ Everything in this section must exist before the cutover.
 ## 4. App (waldo-app)
 
 - [ ] P1. Re-pin to health 15 and chat 11 (app #319, HEY-490).
-- [ ] P2. Answer the backend's sync request. Background sync on iOS and Android (#291, #310, HEY-479).
+- [ ] P2. Answer the backend's sync request. Background sync on iOS and Android (#291, #310, HEY-479). Backend side ready: sync revision 2 adds the pull topics (health_ingest, phone_calendar, contacts) and the `x-waldo-sync-seq` echo, and an answered ask becomes a `phone_sync_answered` fact; the app's half is in `docs/app/ON_DEMAND_SYNC.md`.
 - [ ] P3. The live socket client and handshake.
 - [ ] P4. Screens:
   - Form;
