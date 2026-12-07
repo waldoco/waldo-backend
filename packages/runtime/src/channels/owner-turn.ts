@@ -455,7 +455,7 @@ export const createOwnerResponder = (
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
         const effort = planning && step.model === model ? PLANNING_EFFORT : modelEffort;
         return {
-          cache_key: cacheKey,
+          cache_key: cacheKey, ...(ownerTurnActive ? {} : { cache_profile: 'scheduled' as const }),
           system, messages: userMessages.map(({ attachments: _names, ...message }) => message), max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(format ? { response_format: format } : {}), ...(attachments ? { attachments: [...attachments] } : {}),
