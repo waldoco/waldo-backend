@@ -182,14 +182,13 @@ it('a new time inside quiet hours says it waits for them to end', async () => {
   });
 });
 
-it('before the owner confirms their zone, a new time is kept and the receipt says the cards start once they do, not that they are off', async () => {
+it('before the owner confirms their zone, a new time moves today\'s Brief on the best-known zone, as it does once confirmed', async () => {
   await fixture(async ({ app, storage }) => {
     const day = await dayView(app);
     expect(day.data.schedule_controls!.find(row => row.id === 'card:brief')?.on).toBe(true);
-    expect(receipt((await set(app, 'card:brief', '07:10', day.revision)).body)).toEqual(timeReceipt('card:brief', '07:10', 'zone'));
+    expect(receipt((await set(app, 'card:brief', '07:10', day.revision)).body)).toEqual(timeReceipt('card:brief', '07:10', 'planned'));
     expect(dayPlanBook(storage.sql).pins()).toEqual({ 'card:brief': '07:10' });
-    // The loop's rows wait for the zone: nothing is armed for today's Brief.
-    expect(baseline(storage, 'brief')).toBeNull();
+    expect(baseline(storage, 'brief')).toBe(Date.parse('2026-11-06T07:10:00Z'));
   }, { confirmed: false });
 });
 
