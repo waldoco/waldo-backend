@@ -8,7 +8,7 @@ import { loopBook } from '../src/channels/loops';
 import { setHealthModelUse } from '../src/ingress/health-consent';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
-import { BEAT_NOTE, BEAT_PREFIX, loopJobs } from '../src/tasks/loop-jobs';
+import { BEAT_NOTE, BEAT_PREFIX, DEFAULT_FACTS_SPACING_MINUTES, FACTS_MERGE_MS, loopJobs } from '../src/tasks/loop-jobs';
 import { COST_MONTH_KEY } from '../src/observability/cost-rollup';
 import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
@@ -329,6 +329,25 @@ describe('direct pushes', () => {
 });
 
 describe('owner question answers', () => {
+  it('right after a run, a new mail waits out the spacing, and the owner\'s answer to that run wakes it in the merge window', async () => {
+    const { inboundEmailFact } = await import('../src/ingress/email');
+    await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('spacing-answer')), async (_instance, state) => {
+      claimStore(state.storage.sql); ensureSchema(state.storage);
+      const owner = new OwnerDO(state, { ...env, ...directory, OPENAI_API_KEY: 'synthetic-fixture', WALDO_OWNER_TIMEZONE: 'UTC' });
+      const jobs = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, productionDeps()), Date.now);
+      const ranAt = Date.now();
+      jobs.ran(ranAt);
+      expect(await owner.appendFacts([inboundEmailFact({ handle: 'waldo', rowId: 'mail-after-run', from: 'sam@example.com', admittedAt: NOW })])).toBe(1);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const due = () => state.storage.sql.exec<{ due_at: number }>("SELECT s.due_at FROM loop_timer_notes n JOIN schedule s ON s.id = n.id WHERE n.kind = 'facts' AND n.status = 'armed'").toArray().map(row => row.due_at);
+      expect(due()).toEqual([ranAt + DEFAULT_FACTS_SPACING_MINUTES * 60_000]);
+      const answered = Date.now();
+      expect(await owner.answerWaiter({ kind: 'run', runId: 'loop:r1' }, 'q1', 'Yes, move it')).toBe('woke');
+      expect(due()).toHaveLength(1);
+      expect(due()[0]).toBeLessThanOrEqual(Date.now() + FACTS_MERGE_MS);
+      expect(due()[0]).toBeGreaterThanOrEqual(answered);
+    });
+  });
   it('an answer resumes the task that waited on it with the answer as the owner\'s steer, once', async () => {
     const { jobBook, jobCheckpoint } = await import('../src/tasks/jobs');
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('question-resume')), async (_instance, state) => {
