@@ -266,7 +266,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   // cursor: either would sit unread until some later fact, so a facts run is placed for them. Facts that came in meanwhile wait
   // out the spacing like any; a backlog the run could not show is read next, in the merge window.
   const backlog = shown.length < page.facts.length || page.next !== null;
-  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived(backlog ? FACTS_MERGE_MS : undefined);
+  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived(backlog ? FACTS_MERGE_MS : undefined, 'inbox');
   return settled.outcome;
 };
 
@@ -303,6 +303,12 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     if (deps.lifeReview) await deps.lifeReview(which, inventory);
     deps.jobs.complete(job.id);
     if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
+    return null;
+  }
+  // A facts run only mail woke has nothing left to read once a run has read the whole inbox (one that read the mail as it landed,
+  // with whats_new_since): it ends unrun. Anything else that woke it (an answer, an edit) is not in the inbox, so it runs.
+  if (job.kind === 'facts' && deps.jobs.wokeByInboxOnly(id) && (await deps.inbox.since(deps.lease.cursor(), 1)).facts.length === 0) {
+    await deps.jobs.skip(id, 'a run already read its facts', 'baseline');
     return null;
   }
   // A beat that comes due beside another due run steps aside: that run looks in anyway, and the next beat moves out from it.
