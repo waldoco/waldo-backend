@@ -13,22 +13,23 @@ import { COST_MONTH_KEY } from '../src/observability/cost-rollup';
 import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
 import { presenceAuthority } from './helpers/directory-presence';
-import { sends } from './helpers/run-end';
+import { nothingToSend, sends } from './helpers/run-end';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
-const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '' }));
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '', reply: 'Done.', chatFails: false, judge: null as null | ((sent: string) => string) }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
     const sent = JSON.stringify(request);
     model.requests.push(sent);
     model.onCall?.(sent);
+    if (model.chatFails && !sent.includes('This run:') && !request.request.response_format) throw new Error('scripted chat failure');
     // A loop run's first call takes the scripted tool when there is one; its next ends the run with the scripted end_run call.
     const first = model.toolFirst && sent.includes('This run:') && !sent.includes('read_notes_result_marker') && model.requests.filter(r => r.includes('This run:')).length === 1;
     const ends = !first && sent.includes('This run:') && request.request.tools?.some(tool => tool.name === 'end_run');
-    const call = first ? { call_id: 'c1', name: model.toolName, arguments: model.toolArgs } : ends ? { call_id: 'end', name: 'end_run', arguments: model.end } : null;
-    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : call ? '' : 'Done.', ...(call ? { tool_calls: [call] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+    const call = first ? { call_id: 'c1', name: model.toolName, arguments: model.toolArgs } : ends ? { call_id: 'end', name: 'end_run', arguments: model.judge?.(sent) ?? model.end } : null;
+    return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{"add":[],"corrections":[],"seen":[],"confirm":[],"dismiss":[],"forget_claims":[],"forget_nodes":[],"forget_topic":null}' : call ? '' : model.reply, ...(call ? { tool_calls: [call] } : {}), input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   return { ...original, createTelegramResponder: (...args: Parameters<typeof original.createTelegramResponder>) => { args[11] = gateway; return original.createTelegramResponder(...args); } };
 });
@@ -47,7 +48,7 @@ const DAY = '2031-03-12';
 const NOW = Date.parse(`${DAY}T05:00:00Z`);
 
 beforeEach(() => {
-  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK;
+  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK; model.reply = 'Done.'; model.chatFails = false; model.judge = null;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -691,7 +692,7 @@ describe('an owner no surface reaches', () => {
       const read = await owner.fetch(new Request('https://telegram-owner/app/v1/home-card', { headers: { 'x-waldo-do-name': 'unreached-runs', 'x-waldo-app-session-hash': 'a'.repeat(64) } }));
       expect(await read.json()).toMatchObject({ state: 'written', text: card, day: DAY });
       expect(book().get('follow_up:seed:0')).toMatchObject({ status: 'done', reason: expect.stringContaining('surface') });
-      expect(untoldBook(state.storage.sql, 'wake_unreached').read().map(row => row.line)).toEqual([`Written ${DAY}T05:00 (UTC):\nMorning. The deck is due at noon.`]);
+      expect(untoldBook(state.storage.sql, 'wake_unreached').read().map(row => row.line)).toEqual([`Written ${DAY}T05:00 (UTC), Waldo's own message:\nMorning. The deck is due at noon.`]);
       expect(state.storage.kv.get<unknown[]>('telegram_final_outbox_v1') ?? []).toEqual([]);
 
       state.storage.kv.put('app_subject', String(appSubjectFor('unreached-runs')));
@@ -699,11 +700,47 @@ describe('an owner no surface reaches', () => {
       await book().arm({ id: 'defer:later', kind: 'defer', due_at: at('06:00') - 1_000, note: 'Look again at the deck.', set_by: 'model' });
       await alarmAt(at('06:00'));
       expect(settled(state)).toEqual(['held_unreached', 'speak']);
-      expect(runs()[0]).toContain('While no surface reached the owner you wrote these');
+      expect(runs()[0]).toContain('While no surface reached the owner these were kept');
       expect(runs()[0]).toContain('Morning. The deck is due at noon.');
       expect(runs()[0]).toContain(`Written ${DAY}T05:00 (UTC)`);
       expect(untoldBook(state.storage.sql, 'wake_unreached').read()).toEqual([]);
       expect((state.storage.kv.get<{ id: string }[]>('telegram_final_outbox_v1') ?? []).map(record => record.id)).toContain('loop:defer:later');
+    }, unbound);
+  });
+
+  // Once a surface returns, the owner's own message sees what was kept. Its reply going out settles what it was shown, so the
+  // next run of Waldo's own is not shown it again; a turn that fails leaves it kept, and that run still has it to send.
+  it.each([
+    ['is answered, so the kept message is settled and the next run does not repeat it', 'I could not reach you this morning: the deck is due at noon.', 0],
+    ['fails, so the kept message stays and the next run surfaces it', null, 1],
+  ] as const)('a turn once a surface returns sees the kept message and %s', async (_case, reply, sent) => {
+    const { untoldBook } = await import('../src/tasks/loop-run');
+    const name = `unreached-turn-${sent}`;
+    directoryAnswers(() => 'active', []);
+    await beating(name, async ({ alarmAt, book, owner, state }) => {
+      await book().arm({ id: 'follow_up:seed:0', kind: 'follow_up', due_at: at('05:00') - 1_000, note: NOTE, set_by: 'model' });
+      await alarmAt(at('05:00'));
+      expect(settled(state)).toEqual(['held_unreached']);
+
+      state.storage.kv.put('app_subject', String(appSubjectFor(name)));
+      model.requests = []; model.chatFails = reply === null; model.reply = reply ?? '';
+      const posted = await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main/messages', { method: 'POST',
+        headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' }, body: JSON.stringify({ client_message_id: `client-${name}`, text: 'Anything from earlier?' }) }));
+      expect(posted.status).toBe(202);
+      const { message_id: message } = await posted.json() as { message_id: string };
+      await vi.waitFor(() => expect(state.storage.kv.get<{ state: string }>(`app:inbox-record:${message}`)?.state).toMatch(/^(completed|interrupted)$/), { timeout: 10_000, interval: 20 });
+      const turn = model.requests.find(request => request.includes('Anything from earlier?')) ?? '';
+      expect(turn).toContain(`Written ${DAY}T05:00 (UTC), Waldo's own message:`);
+      expect(turn).toContain('Morning. The deck is due at noon.');
+      expect(untoldBook(state.storage.sql, 'wake_unreached').read()).toHaveLength(sent);
+
+      model.requests = []; model.chatFails = false;
+      model.judge = request => request.includes('While no surface reached the owner these were kept') ? SPEAK : JSON.stringify(nothingToSend('nothing new'));
+      await book().arm({ id: 'defer:later', kind: 'defer', due_at: at('06:00') - 1_000, note: 'Look again at the deck.', set_by: 'model' });
+      await alarmAt(at('06:00'));
+      expect(settled(state)).toEqual(['held_unreached', sent ? 'speak' : 'silent']);
+      expect(untoldBook(state.storage.sql, 'wake_unreached').read()).toEqual([]);
+      expect((state.storage.kv.get<{ id: string }[]>('telegram_final_outbox_v1') ?? []).some(record => record.id === 'loop:defer:later')).toBe(sent === 1);
     }, unbound);
   });
 
