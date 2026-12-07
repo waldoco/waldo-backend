@@ -3,6 +3,7 @@ import {
   type DeviceDayArgs, type QueryHealthArgs, type RequestPhoneSyncArgs, type GetHealthBaselinesArgs, type PersonViewArgs, type ToolHandler, type ToolName, type WhatsNewSinceArgs,
 } from '@waldo/contracts';
 import type { AppSyncTopicV1 } from '../../../../contracts/src/app/sync';
+import type { PhoneSyncAsk } from '../../output/live-sync';
 import type { PhoneContactsBook } from '../../channels/phone-contacts';
 import type { InboxPort } from '../../inbox/store';
 import { deviceDay, personView, whatsNewSince } from '../../inbox/views';
@@ -92,10 +93,22 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
 };
 
 // The phone sync port (output/live-sync.ts phoneSyncPort): socket when the app is open, else a coalesced silent push; rate-limited.
-export type PhoneSync = Readonly<{ request(topics: readonly AppSyncTopicV1[]): Promise<string> }>;
+export type PhoneSync = Readonly<{ request(topics: readonly AppSyncTopicV1[]): Promise<PhoneSyncAsk> }>;
+// How each route went, in words the model can pass on. Delivery is best effort: the phone may be off, asleep, locked, or out of
+// iOS's background budget, so no route promises a time.
+const HOW: Readonly<Record<PhoneSyncAsk['route'], string>> = {
+  socket: 'Sent now over the open app connection.',
+  push: 'Sent as a silent push; the phone runs it when the OS lets the app wake, which may be later or not at all.',
+  coalesced: 'Held for the next silent push (Apple paces them: one about every 20 minutes); the phone runs it when the OS lets the app wake.',
+  none: 'Not sent: no phone can be reached (no app device registered, or silent push is off). Nothing will arrive from this ask.',
+  rate_limited: 'Not sent: this hour already had its phone asks. Nothing will arrive from this ask.',
+};
 export const requestPhoneSyncHandler = (sync: PhoneSync): ToolHandler<RequestPhoneSyncArgs, unknown, ToolDispatcherContext> => ({
   name: 'request_phone_sync',
-  description: "Ask the owner's phone to send what it holds now for some topics (health, today, form...), when a fact you need looks stale. It answers how the ask went (socket, push, coalesced, none, rate_limited); new data arrives later as facts, never in this result.",
+  description: "Ask the owner's phone to read what it holds now and upload it, when a fact you need looks stale or missing: health_ingest (its health store), phone_calendar, contacts, location, device (place and zone), screen_time; other topics only refresh the app's screens. Delivery is best effort with no time promised. Each upload that answers lands as a phone_sync_answered fact naming the request_id, in this run if it is still open or the next; no fact means not answered yet, not that nothing changed.",
   schema: requestPhoneSyncArgsSchema, trigger_allowlist: allowlist('request_phone_sync'), autonomy_gated: false,
-  async handle(args) { return { ok: true, data: { route: await sync.request(args.topics) }, source_taint: null }; },
+  async handle(args) {
+    const { route, request_id } = await sync.request(args.topics);
+    return { ok: true, data: { request_id, route, sent: request_id !== null, delivery: 'best_effort', how: HOW[route] }, source_taint: null };
+  },
 });

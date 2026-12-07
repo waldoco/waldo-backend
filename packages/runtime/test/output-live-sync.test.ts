@@ -1,6 +1,7 @@
 import { APP_SERVED_REVISIONS } from '../../contracts/src/app/contract-history';
 import { describe, expect, it, vi } from 'vitest';
-import { factAge, liveSync, SILENT_PUSH_MIN_INTERVAL_MS, silentSyncPush, type LiveSyncHost, type SilentPushResult } from '../src/output/live-sync';
+import { factAge, liveSync, phoneSyncAnswerFacts, phoneSyncPort, SILENT_PUSH_MIN_INTERVAL_MS, silentSyncPush, type LiveSyncHost, type SilentPushResult } from '../src/output/live-sync';
+import { inboxFactInputSchema } from '@waldo/contracts';
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
 const memoryKv = () => { const data = new Map<string, unknown>(); return { get: <V,>(k: string) => data.get(k) as V | undefined, put: (k: string, v: unknown) => { data.set(k, v); }, delete: (k: string) => data.delete(k) }; };
@@ -93,5 +94,52 @@ describe('silent push through Expo', () => {
     expect(SILENT_PUSH_MIN_INTERVAL_MS).toBeGreaterThanOrEqual(20 * 60_000);
     expect(await silentSyncPush({ ...deps([]), accessToken: undefined })(['chat'], 1)).toBe('not_configured');
     expect(await silentSyncPush(deps([], []))(['chat'], 1)).toBe('no_devices');
+  });
+});
+
+describe('Waldo asks the phone for fresh data', () => {
+  const DAY = 24 * 60 * 60_000;
+  it('an ask that went is kept under its sync seq; an upload echoing that seq, or a later one that carried the topic, answers it once', async () => {
+    const h = host([]), sync = liveSync(h), kv = memoryKv();
+    const port = phoneSyncPort(sync, kv, h.now);
+    expect(await port.request(['phone_calendar', 'contacts'])).toEqual({ route: 'push', request_id: 'sync-1' });
+    expect(await port.request(['phone_calendar'])).toEqual({ route: 'coalesced', request_id: 'sync-2' });
+    h.at(T + SILENT_PUSH_MIN_INTERVAL_MS);
+    expect(await sync.flush()).toBe('push');
+    expect(h.push.mock.calls.at(-1)).toEqual([['phone_calendar'], 2]);
+    expect(port.answered('phone_calendar', 2)).toEqual([{ request_id: 'sync-1', topic: 'phone_calendar' }, { request_id: 'sync-2', topic: 'phone_calendar' }]);
+    expect(port.answered('phone_calendar', 2)).toEqual([]);
+    expect(port.answered('contacts', 1)).toEqual([{ request_id: 'sync-1', topic: 'contacts' }]);
+    expect(port.answered('contacts', 1)).toEqual([]);
+  });
+  it('an echo older than the ask, a topic never asked, a topic that asks for no upload, or a bad seq answers nothing', async () => {
+    const a = fakeSocket(), h = host([a.ws]), sync = liveSync(h), port = phoneSyncPort(sync, memoryKv(), h.now);
+    expect(await sync.requestSync(['chat'])).toBe('socket');
+    expect(await port.request(['location', 'chat'])).toEqual({ route: 'socket', request_id: 'sync-2' });
+    expect(a.sent.at(-1)).toMatchObject({ type: 'sync', topics: ['chat', 'location'], seq: 2 });
+    expect(port.answered('location', 1)).toEqual([]);
+    expect(port.answered('screen_time', 2)).toEqual([]);
+    expect(port.answered('chat', 2)).toEqual([]);
+    for (const seq of [0, -1, 1.5, Number.NaN]) expect(port.answered('location', seq)).toEqual([]);
+    expect(port.answered('location', 7)).toEqual([{ request_id: 'sync-2', topic: 'location' }]);
+  });
+  it('nothing is kept when nothing went (no device), or past the hourly limit, so no answer is waited on', async () => {
+    const h = host([], vi.fn(async (): Promise<SilentPushResult> => 'no_devices')), port = phoneSyncPort(liveSync(h), memoryKv(), h.now);
+    expect(await port.request(['health_ingest'])).toEqual({ route: 'none', request_id: null });
+    expect(port.answered('health_ingest', 99)).toEqual([]);
+  });
+  it('an ask unanswered for a week is let go', async () => {
+    const h = host([]), port = phoneSyncPort(liveSync(h), memoryKv(), h.now);
+    await port.request(['device']);
+    h.at(T + 7 * DAY + 1);
+    expect(port.answered('device', 1)).toEqual([]);
+  });
+  it('each answer is one device fact naming the ask, once per ask and topic', () => {
+    const facts = phoneSyncAnswerFacts([{ request_id: 'sync-4', topic: 'contacts' }, { request_id: 'sync-4', topic: 'phone_calendar' }], T);
+    for (const fact of facts) expect(inboxFactInputSchema.safeParse(fact).success).toBe(true);
+    expect(facts.map(fact => [fact.dedupe_key, fact.body])).toEqual([
+      ['phone_sync:sync-4:contacts', { kind: 'device', device_id: 'phone', event: 'phone_sync_answered', sync: { request_id: 'sync-4', topic: 'contacts' } }],
+      ['phone_sync:sync-4:phone_calendar', { kind: 'device', device_id: 'phone', event: 'phone_sync_answered', sync: { request_id: 'sync-4', topic: 'phone_calendar' } }],
+    ]);
   });
 });

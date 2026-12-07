@@ -69,5 +69,6 @@ describe('deep read args', () => {
     expect(requestPhoneSyncArgsSchema.safeParse({ topics: [], reason: 'x' }).success).toBe(false);
     expect(requestPhoneSyncArgsSchema.safeParse({ topics: ['mail'], reason: 'x' }).success).toBe(false);
     expect(requestPhoneSyncArgsSchema.safeParse({ topics: ['health'] }).success).toBe(false);
+    expect(requestPhoneSyncArgsSchema.safeParse({ topics: ['health_ingest', 'phone_calendar', 'contacts'], reason: 'the owner asked what is next' }).success).toBe(true);
   });
 });

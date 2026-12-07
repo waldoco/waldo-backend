@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { END_RUN_MESSAGE_MAX_CHARS, END_RUN_REASON_MAX_CHARS, END_RUN_TIMERS_MAX, RHYTHM_MAX_MINUTES, RHYTHM_MIN_MINUTES, endRunArgsSchema, endRunResultSchema } from './end-run';
+import { END_RUN_MESSAGE_MAX_CHARS, END_RUN_REASON_MAX_CHARS, END_RUN_TIMERS_MAX, FACTS_SPACING_MAX_MINUTES, RHYTHM_MAX_MINUTES, RHYTHM_MIN_MINUTES, endRunArgsSchema, endRunResultSchema } from './end-run';
 
 describe('end_run arguments', () => {
   it('takes each way a run can end, with its reason, and the words only where the owner hears them', () => {
@@ -29,6 +29,16 @@ describe('end_run arguments', () => {
     expect(endRunArgsSchema.safeParse({ outcome: 'send', reason: 'r', message: 'I am here with you.', safety: 'self_harm' }).success).toBe(true);
   });
 
+  it('takes the spacing of facts runs in whole minutes, 0 for the next fact, with its reason', () => {
+    const spacing = (minutes: number, reason = 'steady mail') => endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'facts_spacing', minutes, ...(reason ? { reason } : {}) }] }).success;
+    expect(spacing(15)).toBe(true);
+    expect(spacing(0)).toBe(true);
+    expect(spacing(7 * 24 * 60)).toBe(true);
+    expect(spacing(FACTS_SPACING_MAX_MINUTES)).toBe(true);
+    expect(spacing(-1)).toBe(false);
+    expect(spacing(7.5)).toBe(false);
+    expect(spacing(15, '')).toBe(false);
+  });
   it('takes a heartbeat rhythm in whole minutes from the shortest timer to a week, with its reason', () => {
     const rhythm = (day: number, night: number) => endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'rhythm', day_minutes: day, night_minutes: night, reason: 'a quiet week' }] }).success;
     expect(rhythm(240, 720)).toBe(true);

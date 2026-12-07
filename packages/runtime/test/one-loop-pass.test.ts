@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ClosedRunError } from '../src/channels/run-effect-scope';
 import { Scheduler } from '../src/scheduler/multiplexer';
 import { productionDeps } from '../src/seams/deps';
-import { loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
+import { DEFAULT_FACTS_SPACING_MINUTES, loopJobs, seedBaseline, zonedMinute } from '../src/tasks/loop-jobs';
 import { ensureSchema } from '../src/tracer/schema';
 import { memoryInbox, memoryOutbox, memoryToldToday } from '../src/tasks/loop-ports';
 import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, toolNameSchema } from '@waldo/contracts';
@@ -123,6 +123,7 @@ describe('facts the run did not read', () => {
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       await h.pass();
       expect(factsRuns(h)).toHaveLength(1);
+      expect(factsRuns(h)[0]!.due_at).toBe(h.clock.now + 2 * 60_000);
       h.clock.now = factsRuns(h)[0]!.due_at!;
       await h.pass();
       expect(h.deps.lease.cursor()).toBe(`f${INBOX_PAGE + 3}`);
@@ -344,10 +345,11 @@ describe('one loop pass', () => {
       });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       const at = h.clock.now - 1_000;
+      // Each row comes due alone: rows due together would join one run.
       for (const [id, kind] of [['baseline:brief:2026-11-30', 'baseline'], ['facts:1', 'facts'], ['follow_up:x:0', 'follow_up'], ['defer:y', 'defer']] as const) {
         await h.deps.jobs.arm({ id, kind, due_at: at, note: 'n', set_by: 'model' });
+        await runLoopTimer(h.deps, id);
       }
-      for (const id of ['baseline:brief:2026-11-30', 'facts:1', 'follow_up:x:0', 'defer:y']) await runLoopTimer(h.deps, id);
       expect(starts).toEqual(['baseline', 'facts', 'timer', 'timer'].map(trigger => ({ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger, held: null })));
       starts.length = 0;
       const held = async (id: string) => { await h.deps.jobs.arm({ id, kind: 'follow_up', due_at: at, note: 'n', set_by: 'model' }); await runLoopTimer(h.deps, id); };
@@ -392,6 +394,7 @@ describe('one loop pass', () => {
       // When it was written, so the run can judge whether it is stale.
       expect(h.prompts[1]).toContain("Written 2026-11-30T07:30 (Asia/Kolkata), Waldo's own message:");
       expect(h.outbox.sent).toHaveLength(sent);
+      h.outbox.deliverAll();
       // Shown once: the run after it is not shown it again.
       h.clock.now = zonedMinute('2026-11-30', 21 * 60 + 1, ZONE);
       await h.pass();
@@ -426,6 +429,52 @@ describe('one loop pass', () => {
       await h.pass();
       expect(h.outbox.sent).toHaveLength(0);
       expect(h.rows[0]!.outcome).toBe('silent');
+    });
+  });
+});
+
+describe('one moment, one run', () => {
+  // The staging shape of 6 Dec: the Brief and two open loops with a date-only due, which wake at the Brief's minute.
+  const loops = [{ id: 'o548599e6', title: 'Reply to the venue', due: '2026-11-30' }, { id: 'o70675f92', title: 'Book the flight', due: '2026-11-30' }];
+  it('rows due together join one run that reads every note, sends at most once, and settles them all', async () => {
+    await inObject('moment-1', async (sql, storage) => {
+      const h = harness(sql, storage, () => sends('Morning. The venue and the flight are both due today.'), { openLoops: () => loops });
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 30, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      expect(h.prompts[0]).toContain('The Brief, at its usual time');
+      for (const loop of loops) expect(h.prompts[0]).toContain(`Open loop ${loop.id} is due now`);
+      expect(h.outbox.sent).toHaveLength(1);
+      for (const id of ['baseline:brief:2026-11-30', ...loops.map(loop => `loop_due:${loop.id}@${loop.due}`)]) expect(h.deps.jobs.get(id)?.status).toBe('done');
+      // A second pass at the same minute finds nothing left to run.
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+    });
+  });
+  it('a row the run was not shown is not settled by it: a later row runs on its own', async () => {
+    await inObject('moment-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend('nothing new'), { openLoops: () => [{ id: 'o1', title: 'Call the bank', due: '2026-11-30T09:00' }] });
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 30, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      expect(h.deps.jobs.get('loop_due:o1@2026-11-30T09:00')?.status).toBe('armed');
+      h.clock.now = zonedMinute('2026-11-30', 9 * 60, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Open loop o1 is due now');
+    });
+  });
+  it('a run after one that spoke sees that message in told-today while it still waits in the outbox', async () => {
+    await inObject('moment-3', async (sql, storage) => {
+      const h = harness(sql, storage, text => text.includes('The Brief') ? sends('Morning. Your 10:00 moved to 11:00.') : nothingToSend('already said'));
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 30, ZONE);
+      await h.pass();
+      h.inbox.push({ id: 'f1', at: h.clock.now, kind: 'mail', source: 'gmail', summary: 'Sam: see you at 11' });
+      h.clock.now = (await h.deps.jobs.factsArrived()).due_at!;
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Morning. Your 10:00 moved to 11:00.');
+      expect(h.prompts[1]).not.toContain('- nothing yet today');
     });
   });
 });
@@ -572,6 +621,85 @@ describe('merge window', () => {
       expect(urgent.due_at).toBe(now);
       // A later ordinary fact joins the same wake and does not push it back out.
       expect(await jobs.factsArrived()).toMatchObject({ id: first.id, due_at: now });
+    });
+  });
+});
+
+// Staging, 4-7 Dec: mail reached an owner every 15-40 minutes and each one woke a run of its own (149 of one owner's 223
+// runs were a single new mail), and a run costs the same with one fact or ten.
+describe('facts spacing: mail read together, not a run per mail', () => {
+  const at = (minute: number) => zonedMinute('2026-11-30', 7 * 60 + minute, ZONE);
+  const factsRuns = (h: ReturnType<typeof harness>) => h.deps.jobs.upcoming().filter(job => job.kind === 'facts');
+  const mail = (h: ReturnType<typeof harness>, id: string) => h.inbox.push({ id, at: h.clock.now, kind: 'mail', source: 'gmail', summary: `mail ${id}` });
+
+  it('mail soon after a run waits out the spacing from its start, and the mail behind it joins that one run', async () => {
+    await inObject('spacing-run', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
+      h.clock.now = at(3); await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      h.clock.now = at(6); mail(h, 'f2'); await h.deps.jobs.factsArrived();
+      expect(factsRuns(h)).toEqual([expect.objectContaining({ due_at: at(3) + DEFAULT_FACTS_SPACING_MINUTES * 60_000 })]);
+      h.clock.now = at(11); mail(h, 'f3'); await h.deps.jobs.factsArrived();
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      h.clock.now = at(3) + DEFAULT_FACTS_SPACING_MINUTES * 60_000; await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('mail f2');
+      expect(h.prompts[1]).toContain('mail f3');
+      expect(factsRuns(h)).toHaveLength(0);
+    });
+  });
+  it('the first mail after a quiet spell, and anything the owner is waiting on, wake in the merge window', async () => {
+    await inObject('spacing-quiet', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
+      expect(factsRuns(h)[0]!.due_at).toBe(at(3));
+      h.clock.now = at(3); await h.pass();
+      h.clock.now = at(5);
+      expect((await h.deps.jobs.factsArrived(0)).due_at).toBe(at(5));
+      h.clock.now = at(5); await h.pass();
+      h.clock.now = at(5) + (DEFAULT_FACTS_SPACING_MINUTES + 1) * 60_000; mail(h, 'f2');
+      expect((await h.deps.jobs.factsArrived()).due_at).toBe(h.clock.now + 2 * 60_000);
+    });
+  });
+  it('Waldo sets the spacing itself at the end of a run', async () => {
+    await inObject('spacing-model', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend('a day of steady newsletters', { timers: [{ op: 'facts_spacing', minutes: 40, reason: 'steady mail, nothing pending' }] }));
+      h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
+      h.clock.now = at(3); await h.pass();
+      expect(h.prompts[0]).toContain('"op":"facts_spacing"');
+      expect(h.prompts[0]).toContain(`Facts spacing: ${DEFAULT_FACTS_SPACING_MINUTES} minutes.`);
+      h.clock.now = at(6); mail(h, 'f2');
+      expect((await h.deps.jobs.factsArrived()).due_at).toBe(at(3) + 40 * 60_000);
+    });
+  });
+  it('Waldo waiting on a reply sets the spacing to 0, and the reply wakes a run within the merge window', async () => {
+    await inObject('spacing-zero', async (sql, storage) => {
+      const h = harness(sql, storage, text => text.includes('mail f1')
+        ? sends('I asked Sam whether Thursday works; I\'ll tell you when he answers.', { timers: [{ op: 'facts_spacing', minutes: 0, reason: 'waiting on Sam\'s answer' }] })
+        : nothingToSend());
+      h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
+      h.clock.now = at(3); await h.pass();
+      h.clock.now = at(5); h.inbox.push({ id: 'f2', at: h.clock.now, kind: 'mail', source: 'gmail', summary: 'Sam: Thursday works' });
+      expect((await h.deps.jobs.factsArrived()).due_at).toBe(at(7));
+      h.clock.now = at(7); await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Sam: Thursday works');
+      expect(h.prompts[1]).toContain('Facts spacing: 0 minutes.');
+    });
+  });
+  it('a run that comes due while mail waits out its spacing reads that mail and settles its facts run', async () => {
+    await inObject('spacing-joins', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend());
+      h.clock.now = at(1); mail(h, 'f1'); await h.deps.jobs.factsArrived();
+      h.clock.now = at(3); await h.pass();
+      h.clock.now = at(6); mail(h, 'f2'); await h.deps.jobs.factsArrived();
+      await h.deps.jobs.arm({ id: 'follow_up:check', kind: 'follow_up', due_at: at(7), note: 'Look at the draft again.', set_by: 'model' });
+      h.clock.now = at(7); await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('mail f2');
+      expect(factsRuns(h)).toHaveLength(0);
     });
   });
 });
