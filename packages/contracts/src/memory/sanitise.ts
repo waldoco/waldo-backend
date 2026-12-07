@@ -95,13 +95,13 @@ export const SANITISE_DESTINATION_POLICIES = {
     max_array_items: 16,
     max_key_chars: 128,
   },
-  // Owner-bound reply text (ADR-0024): room for a long-form reply; the channel adapter
-  // splits it into what each surface can carry. The behavioural difference from send_message
-  // lives in the runtime health free-text gate, which treats null-taint owner/model
-  // conversation as conversation here, exactly as at internal_context/system_prompt.
+  // Owner-bound reply text (ADR-0024). It goes only to the owner's own channel, whose adapter splits it into what each
+  // surface carries, and the model's output limit already bounds it, so its size cap is the wire ceiling: a reply the model
+  // could write is never dropped for length. The behavioural difference from send_message lives in the runtime health
+  // free-text gate, which treats null-taint owner/model conversation as conversation here, as at internal_context.
   owner_reply: {
     payload_kind: 'text_or_structured',
-    max_chars: 32_768,
+    max_chars: MODEL_CONTEXT_MAX_CHARS,
     max_depth: 4,
     max_object_fields: 8,
     max_array_items: 16,

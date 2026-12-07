@@ -634,6 +634,45 @@ describe('hook registry', () => {
     expect(delivered).toMatchObject({ response: `see ${CREDENTIAL_MARKER} for details` });
   });
 
+  it('delivers a streamed reply that wrote the cache: the response envelope is not owner text and is not size-checked', async () => {
+    // The shape of an app chat reply on staging: streamed (ttft_ms), cache written for an hour and for five minutes, about
+    // 736 output tokens. Its nine envelope fields are counters, so owner_reply's eight-field cap never measures them.
+    const text = 'Here is how your week looks. '.repeat(100);
+    const response = {
+      model: 'claude-sonnet-5-5',
+      text,
+      input_tokens: 48_000,
+      output_tokens: 736,
+      cache_read_input_tokens: 0,
+      cache_write_input_tokens: 41_000,
+      cache_write_1h_input_tokens: 30_000,
+      latency_ms: 9_000,
+      ttft_ms: 1_200,
+      truncated: true,
+    };
+    const delivered = await runHooks('PostLLMCall', { event: 'PostLLMCall', response, tokens_in: 48_000, tokens_out: 736 }, runtimeCtx({ sanitise }));
+    expect(delivered).toMatchObject({ event: 'PostLLMCall', response });
+  });
+
+  it('delivers the longest reply an owner chat may write and still checks its text, with the envelope set aside', async () => {
+    const envelope = { model: 'claude-sonnet-5-5', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1, ttft_ms: 1, cache_write_input_tokens: 1, cache_write_1h_input_tokens: 1 };
+    // Owner chat on Claude may write 16,000 tokens (owner-routes.ts), about 64,000 characters.
+    const long = 'Plan the week around the board call. '.repeat(1_800);
+    expect(long.length).toBeGreaterThan(64_000);
+    await expect(runHooks('PostLLMCall', { event: 'PostLLMCall', response: { ...envelope, text: long }, tokens_in: 1, tokens_out: 1 }, runtimeCtx({ sanitise })))
+      .resolves.toMatchObject({ response: { text: long } });
+    const delivered = await runHooks('PostLLMCall', { event: 'PostLLMCall', response: { ...envelope, text: `see ${validCanaries[0]} for details` }, tokens_in: 1, tokens_out: 1 }, runtimeCtx({ sourceTaint: 'external', sanitise }));
+    expect(JSON.stringify(delivered)).not.toContain(validCanaries[0]);
+  });
+
+  it('hands a message over the send size back to the model as oversize, so it shortens or splits instead of reading a privacy refusal', async () => {
+    // Within the schema's 4,096 characters, but the arguments as a whole are larger than the send_message destination holds.
+    const args = { channel: 'whatsapp', content: 'Line one of the plan.\n'.repeat(185), idempotency_key: 'c'.repeat(64) };
+    expect(args.content.length).toBeLessThanOrEqual(4_096);
+    await expect(runHooks('PreToolUse', { event: 'PreToolUse', tool: 'send_message', args }, runtimeCtx({ sanitise }), { registry: [scribeSanitisePreToolUseHook] }))
+      .rejects.toMatchObject({ hook: 'tool_arg_sanitise', code: 'oversize', toolError: expect.objectContaining({ code: 'oversize', fix: TOOL_ERRORS.oversize.fix }) });
+  });
+
   it('passes harmless PostLLMCall output under external turn taint (the regression is not vacuous)', async () => {
     await expect(
       runHooks(
