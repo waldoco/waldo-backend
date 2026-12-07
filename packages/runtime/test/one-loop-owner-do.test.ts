@@ -517,6 +517,34 @@ describe('the heartbeat', () => {
     expect(held).toMatchObject({ deliverAt: at('12:00') });
   });
 
+  it('a run after one that spoke sees its message in told-today while the outbox holds it for the end of quiet hours', async () => {
+    await beating('told-pending', async ({ alarmAt, beat, book }) => {
+      await alarmAt(at('05:00'));
+      const [armed] = beat();
+      await book().move(armed!.id, at('06:00'), 'model');
+      await alarmAt(at('06:00'));
+      model.end = JSON.stringify({ outcome: 'nothing_to_send', reason: 'already said' });
+      await book().arm({ id: 'follow_up:later:0', kind: 'follow_up', due_at: at('06:30'), note: 'Look at the deck again.', set_by: 'model' });
+      await alarmAt(at('06:30'));
+      const later = model.requests.filter(text => text.includes('This run: Look at the deck again.'));
+      expect(later).toHaveLength(1);
+      expect(later[0]).toContain('said on the outbox, not delivered yet: (waits for the end of the owner\'s quiet hours) Morning. The deck is due at noon.');
+    }, state => { loopBook(state.storage.sql, { newId: () => 'q', now: Date.now }).setProactivity({ quiet_start: '04:00', quiet_end: '12:00', volume: 'high' }); });
+  });
+
+  it('rows due at the same minute run as one run that reads each note and settles each row', async () => {
+    await beating('one-moment', async ({ alarmAt, book }) => {
+      await alarmAt(at('05:00'));
+      for (const [id, note] of [['follow_up:a:0', 'Check whether the deck went out.'], ['follow_up:b:0', 'Ask about the venue.']] as const) await book().arm({ id, kind: 'follow_up', due_at: at('06:00'), note, set_by: 'model' });
+      await alarmAt(at('06:00'));
+      const runs = model.requests.filter(text => text.includes('This run: Check whether the deck went out.') || text.includes('This run: Ask about the venue.'));
+      // Each run here ends on its first call, so one request is one run.
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toContain('Also due now, in this run: Ask about the venue.');
+      expect(['follow_up:a:0', 'follow_up:b:0'].map(id => book().get(id)?.status)).toEqual(['done', 'done']);
+    });
+  });
+
   it('at the monthly spend stop the beat is held, no model call is made, and the next beat is armed', async () => {
     await beating('beat-spend', async ({ alarmAt, beat, state, book }) => {
       await alarmAt(at('05:00'));

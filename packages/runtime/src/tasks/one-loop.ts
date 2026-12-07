@@ -35,6 +35,7 @@ export const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
 export const UNREACHED = 'No surface reaches the owner right now: no app, chat or message channel is linked. Read, learn and act as usual; anything you say is kept, and you will see it again once a surface returns, to send or let go.';
 const UNREACHED_REASON = 'no surface reaches the owner';
 const BRIEF_OFF_NOTE = 'The owner turned the daily Brief off: read and learn as usual; any message this run decides is held, not sent.';
+const BRIEF_OFF_IN_RUN = 'The owner turned the daily Brief off: say nothing on the Brief\'s account; speak only for what else is due.';
 const CARRY_ON = 'You are carrying on an earlier run of yours whose card the owner has now decided. Its tool calls and their results follow, the card\'s call answered with what the owner decided and what came of it. Finish that work from there; do not do again what it already did.';
 
 export type OneLoopDeps = Readonly<{
@@ -143,16 +144,24 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
   if (waits !== null) { await deps.jobs.postpone(job.id, waits); return 'fenced'; }
+  // Every other row whose time has come joins this run (memory upkeep is a worker's, not a run): one moment is one run, which
+  // reads each note and settles each row, instead of a run per row each blind to what the one before it just said.
+  const joined = deps.jobs.dueBy(at).filter(other => other.id !== job.id && other.kind !== 'life_review');
+  const dueRows = [job, ...joined];
   const page = await deps.inbox.since(deps.lease.cursor(), INBOX_PAGE);
   const files = deps.files?.();
   const inventory = await deps.inventory();
-  const briefHeld = job.id.startsWith(BRIEF_PREFIX) && deps.briefOff?.() === true;
+  const briefOff = deps.briefOff?.() === true;
+  const briefHeld = briefOff && dueRows.every(due => due.id.startsWith(BRIEF_PREFIX));
+  const briefNote = briefOff && !briefHeld && dueRows.some(due => due.id.startsWith(BRIEF_PREFIX)) ? ` ${BRIEF_OFF_IN_RUN}` : '';
+  const why = [briefHeld ? `${job.note} ${BRIEF_OFF_NOTE}` : job.note, ...joined.map(other => other.note)].join('\nAlso due now, in this run: ') + briefNote;
   const reached = deps.reached?.() ?? true, kept = reached ? deps.unsent?.read() ?? [] : [];
   const base = {
-    now: at, zone, localNow: deps.localNow(at), why: briefHeld ? `${job.note} ${BRIEF_OFF_NOTE}` : job.note,
+    now: at, zone, localNow: deps.localNow(at), why,
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
-    told: await deps.told.today(zone, at),
-    timers: deps.jobs.upcoming().filter(other => other.id !== job.id), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
+    told: [...await deps.told.today(zone, at), ...(deps.outbox.pending?.() ?? []).map(send => ({ at: send.at, surface: 'the outbox, not delivered yet', kind: 'said' as const,
+      words: send.deliverAt === undefined ? send.words : `(waits for the end of the owner's quiet hours) ${send.words}` }))],
+    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
@@ -237,7 +246,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     }
   }
   if (!told && made.length) deps.untold?.add(made);
-  deps.jobs.complete(job.id, settled.reason ?? undefined);
+  for (const due of dueRows) deps.jobs.complete(due.id, settled.reason ?? undefined);
   if (kept.length) deps.unsent?.settle(kept.at(-1)!.seq);
   deps.lease.release(trace, cursor);
   deps.record(settled);

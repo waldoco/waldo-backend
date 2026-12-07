@@ -344,10 +344,11 @@ describe('one loop pass', () => {
       });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       const at = h.clock.now - 1_000;
+      // Each row comes due alone: rows due together would join one run.
       for (const [id, kind] of [['baseline:brief:2026-11-30', 'baseline'], ['facts:1', 'facts'], ['follow_up:x:0', 'follow_up'], ['defer:y', 'defer']] as const) {
         await h.deps.jobs.arm({ id, kind, due_at: at, note: 'n', set_by: 'model' });
+        await runLoopTimer(h.deps, id);
       }
-      for (const id of ['baseline:brief:2026-11-30', 'facts:1', 'follow_up:x:0', 'defer:y']) await runLoopTimer(h.deps, id);
       expect(starts).toEqual(['baseline', 'facts', 'timer', 'timer'].map(trigger => ({ event: 'loop_run_start', trace: expect.stringMatching(/^loop_/), trigger, held: null })));
       starts.length = 0;
       const held = async (id: string) => { await h.deps.jobs.arm({ id, kind: 'follow_up', due_at: at, note: 'n', set_by: 'model' }); await runLoopTimer(h.deps, id); };
@@ -392,6 +393,7 @@ describe('one loop pass', () => {
       // When it was written, so the run can judge whether it is stale.
       expect(h.prompts[1]).toContain('Written 2026-11-30T07:30 (Asia/Kolkata)');
       expect(h.outbox.sent).toHaveLength(sent);
+      h.outbox.deliverAll();
       // Shown once: the run after it is not shown it again.
       h.clock.now = zonedMinute('2026-11-30', 21 * 60 + 1, ZONE);
       await h.pass();
@@ -426,6 +428,53 @@ describe('one loop pass', () => {
       await h.pass();
       expect(h.outbox.sent).toHaveLength(0);
       expect(h.rows[0]!.outcome).toBe('silent');
+    });
+  });
+});
+
+describe('one moment, one run', () => {
+  // The staging shape of 6 Dec: the Brief and two open loops with a date-only due, which wake at the Brief's minute.
+  const loops = [{ id: 'o548599e6', title: 'Reply to the venue', due: '2026-11-30' }, { id: 'o70675f92', title: 'Book the flight', due: '2026-11-30' }];
+  it('rows due together join one run that reads every note, sends at most once, and settles them all', async () => {
+    await inObject('moment-1', async (sql, storage) => {
+      const h = harness(sql, storage, () => sends('Morning. The venue and the flight are both due today.'), { openLoops: () => loops });
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 30, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      expect(h.prompts[0]).toContain('The Brief, at its usual time');
+      for (const loop of loops) expect(h.prompts[0]).toContain(`Open loop ${loop.id} is due now`);
+      expect(h.outbox.sent).toHaveLength(1);
+      for (const id of ['baseline:brief:2026-11-30', ...loops.map(loop => `loop_due:${loop.id}@${loop.due}`)]) expect(h.deps.jobs.get(id)?.status).toBe('done');
+      // A second pass at the same minute finds nothing left to run.
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+    });
+  });
+  it('a row the run was not shown is not settled by it: a later row runs on its own', async () => {
+    await inObject('moment-2', async (sql, storage) => {
+      const h = harness(sql, storage, () => nothingToSend('nothing new'), { openLoops: () => [{ id: 'o1', title: 'Call the bank', due: '2026-11-30T09:00' }] });
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 30, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(1);
+      expect(h.deps.jobs.get('loop_due:o1@2026-11-30T09:00')?.status).toBe('armed');
+      h.clock.now = zonedMinute('2026-11-30', 9 * 60, ZONE);
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Open loop o1 is due now');
+    });
+  });
+  it('a run after one that spoke sees that message in told-today while it still waits in the outbox', async () => {
+    await inObject('moment-3', async (sql, storage) => {
+      const h = harness(sql, storage, text => text.includes('The Brief') ? sends('Morning. Your 10:00 moved to 11:00.') : nothingToSend('already said'));
+      h.clock.now = zonedMinute('2026-11-30', 7 * 60 + 30, ZONE);
+      await h.pass();
+      h.inbox.push({ id: 'f1', at: h.clock.now, kind: 'mail', source: 'gmail', summary: 'Sam: see you at 11' });
+      await h.deps.jobs.factsArrived();
+      h.clock.now += 3 * 60_000;
+      await h.pass();
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain('Morning. Your 10:00 moved to 11:00.');
+      expect(h.prompts[1]).not.toContain('- nothing yet today');
     });
   });
 });
