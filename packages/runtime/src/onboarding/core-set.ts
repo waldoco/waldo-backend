@@ -1,6 +1,6 @@
 import type { Claim } from '../memory/claims';
 import { SETUP_REF } from '../memory/node-sources';
-import type { LoopJobs } from '../tasks/loop-jobs';
+import { FACTS_MERGE_MS, type LoopJobs } from '../tasks/loop-jobs';
 
 // The onboarding core set whose answers start the owner's first loop run (owner ruling, 29 Nov): the goal with its
 // date (the quest the goal became), what they want help with, their work rhythm, their training, and what breaks a day. Each
@@ -42,7 +42,7 @@ export const FIRST_RUN_NOTE = "This is your first run since the owner set up Wal
 // finished one never blocks it), unless one is still waiting to run.
 export const onboardingArrived = async (book: Pick<LoopJobs, 'get' | 'arm' | 'factsArrived' | 'armedWith'>, now: number, rerun = false): Promise<'first_run' | 'woke'> => {
   const first = book.get(FIRST_RUN_ID) === null ? FIRST_RUN_ID : rerun && book.armedWith(FIRST_RUN_ID).length === 0 ? `${FIRST_RUN_ID}:${now}` : null;
-  if (first === null) { await book.factsArrived(); return 'woke'; }
+  if (first === null) { await book.factsArrived(FACTS_MERGE_MS); return 'woke'; }
   await book.arm({ id: first, kind: 'facts', due_at: now, note: FIRST_RUN_NOTE, set_by: 'baseline' });
   return 'first_run';
 };
