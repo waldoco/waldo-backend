@@ -5,19 +5,15 @@ import type {
   NarrativeContext,
   PartialHealthNarrative,
   PartialHealthView,
-  RecallKey,
-  RecallResult,
   RecoveryHealthView,
   RuntimeContextCheckpoint,
   RuntimeContextFailureReason,
   RuntimeContextSource,
-  SkillExclusion,
   SourceTaint,
   ToolName,
   TrustedInvocationEnvelope,
   TriggerType,
 } from '@waldo/contracts';
-import type { ResolvedSkillBudget } from '../skills/budget';
 
 export type ContextSourceKind = RuntimeContextSource['source_kind'];
 export type ContextSourceScope = RuntimeContextSource['scope'];
@@ -133,74 +129,12 @@ export type LocalOwnerBindingResolver = Readonly<{
   }>): Promise<LocalOwnerBinding>;
 }>;
 
-export type SystemSkillSnapshot = Readonly<{
-  rows: readonly unknown[];
-  snapshot: ContextSnapshotAttestation;
-  source: ContextSource;
-}>;
-
-export type SystemSkillRepository = Readonly<{
-  list(request: Readonly<{ snapshot_ref: string; snapshot_at: number }>): Promise<SystemSkillSnapshot>;
-}>;
-
-// The five-stage loader accepts explicit per-principal runtime state rather than silently
-// assuming that dismissals, drift, or connector availability are empty. The first headless
-// lane may provide a frozen local fixture; production state remains a later adapter.
-export type SystemSkillRuntimeState = Readonly<{
-  principal_ref: string;
-  tenant_ref: string;
-  snapshot: ContextSnapshotAttestation;
-  source: ContextSource;
-  connected_connectors: readonly string[];
-  dismissed_today: readonly string[];
-  provisional_reverted: readonly string[];
-  identity_drift: readonly string[];
-  priority_pinned: readonly string[];
-}>;
-
-export type SystemSkillRuntimeStateSource = Readonly<{
-  load(request: Readonly<{
-    principal_ref: string;
-    tenant_ref: string;
-    snapshot_ref: string;
-    snapshot_at: number;
-  }>): Promise<SystemSkillRuntimeState>;
-}>;
-
-export type ContextRecallRequest = Readonly<{
-  owner: LocalOwnerBinding;
-  recall_key: RecallKey | undefined;
-  zone: NarrativeContext['zone'] | undefined;
-  hint: string | undefined;
-  snapshot_ref: string;
-  snapshot_at: number;
-  canary_tokens: CanaryTokens;
-}>;
-
-export type ContextRecallSnapshot = Readonly<{
-  principal_ref: string;
-  tenant_ref: string;
-  snapshot: ContextSnapshotAttestation;
-  // This composer only exposes the current owner-bound temporal capability. It cannot claim
-  // a full result until an adapter proves ranked memory, episode/evolution, union, and taint.
-  status: 'partial' | 'failed' | 'skipped';
-  result: RecallResult;
-  source: ContextSource | null;
-  capability: 'owner_bound_local_temporal_snapshot';
-}>;
-
-export type ContextRecallGateway = Readonly<{
-  recall(request: ContextRecallRequest): Promise<ContextRecallSnapshot>;
-}>;
-
 export type ContextCompositionPhase =
   | 'admission'
   | 'staged_inputs'
   | 'materials'
   | 'owner_binding'
-  | 'skills'
   | 'health'
-  | 'recall'
   | 'rendering'
   | 'provenance';
 
@@ -218,10 +152,6 @@ export type ContextComposerDependencies = Readonly<{
   staged_inputs: StagedInputResolver;
   materials: RuntimeContextMaterialsSource;
   owner_binding: LocalOwnerBindingResolver;
-  system_skills: SystemSkillRepository;
-  system_skill_state: SystemSkillRuntimeStateSource;
-  skill_budget: ResolvedSkillBudget;
-  recall: ContextRecallGateway;
   unexpected_error_observer?: ContextComposerUnexpectedErrorObserver;
   // Receives each phase name with the milliseconds the previous phase took. Content-free.
   phase_observer?: (phase: string, previousMs: number) => void;
@@ -234,18 +164,6 @@ export type ContextCompositionEvidence = Readonly<{
   tool_acl: readonly ToolName[];
   snapshot_ref: string;
   prompt_digest: string;
-  skills: Readonly<{
-    admission_mode: 'active_system_only';
-    selected: readonly string[];
-    excluded: readonly SkillExclusion[];
-  }>;
-  recall: Readonly<{
-    status: ContextRecallSnapshot['status'];
-    invoked: boolean;
-    key: RecallKey | undefined;
-    hint_skill: string | null;
-    capability: ContextRecallSnapshot['capability'];
-  }>;
 }>;
 
 export const CONTEXT_LAYERS = Object.freeze([
@@ -269,11 +187,9 @@ export type ContextCompositionResult =
       prompt: string;
       // The same verified layers as prompt, split for a caller that keeps a byte-stable system prompt and sends the
       // invocation's inputs as the message itself: the layers that hold for every turn of an owner and trigger, and the
-      // operations material (recall, health, workspace, tool results).
+      // operations material (health, workspace, tool results).
       instructions: string;
       operations: string;
-      // Provider-ready admitted skill section, never parsed back out of prompt text.
-      skillPrompt?: string;
       // The admitted health rendering inside prompt, for callers that build their own system prompt.
       healthPrompt?: string;
       // The owner's health view was left out of this run for its size; the prompt says so in words. The caller logs it.

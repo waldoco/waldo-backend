@@ -65,7 +65,7 @@ describe('a tool the model loaded is offered directly on the owner\'s next turn'
       handle: async () => ({ ok: true as const, data: { done: true }, source_taint: null }) };
     const owner = { promotedTools: () => book.names(Date.now()), noteLoaded: (names: readonly string[]) => book.note(names, Date.now()) };
     const responder = createOwnerResponder({ openaiApiKey: 'fixture-openai', primary: 'openai', toolLoader: 'harness' }, undefined, undefined, undefined, undefined, [handler] as never, undefined, false, undefined, undefined, gateway,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, owner);
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, owner);
     const say = (id: string) => responder.respond(ownerTyped({ traceId: `owner-${id}`, conversationRef: 'owner', surface: 'whatsapp', text: 'hello', messageRef: { id: `wamid.${id}`, conversationRef: 'owner' } }), timer);
     await say('one');
     const firstOffer = requests.find((request) => !request.response_format)!.tools!.map((offered) => offered.name);

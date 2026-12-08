@@ -64,7 +64,7 @@ const run = (name: string, failFlush: boolean, check: (seen: Readonly<{ logs: Tu
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture-openai', primary: 'openai', toolLoader: 'harness' } as never, conversations, store];
     args[3] = entry => logs.push(entry);
     args[10] = gateway;
-    args[21] = { memoryFiles: files.section, memoryFilesTool: files.handler } as never;
+    args[20] = { memoryFiles: files.section, memoryFilesTool: files.handler } as never;
     const responder = createOwnerResponder(...args);
     for (let n = 1; n <= 6; n += 1) await responder.respond(ownerTyped({ traceId: `app-${n}`, conversationRef: 'owner', surface: 'app', text: question(n) }), (_name, work) => work());
     await responder.compactIfDue!('owner');

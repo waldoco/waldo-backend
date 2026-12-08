@@ -36,7 +36,7 @@ const harness = (sql: SqlStorage) => {
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = ['fixture', store];
   args[5] = tools as never; args[10] = gateway;
-  args[21] = { toolRounds: { store: toolRoundsStore(sql) } };
+  args[20] = { toolRounds: { store: toolRoundsStore(sql) } };
   const owner = createOwnerResponder(...args);
   let n = 0;
   const say = (text: string) => owner.respond(ownerTyped({ traceId: `turn-${++n}`, conversationRef: 'owner', surface: 'app', text }), (_name, work) => work());

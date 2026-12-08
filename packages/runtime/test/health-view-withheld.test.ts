@@ -88,7 +88,7 @@ it('the owner still gets a reply, and the turn logs why the view was left out by
   const runScope = scope();
   const args: Parameters<typeof createOwnerResponder> = ['fixture'];
   args[3] = entry => logs.push(entry); args[5] = []; args[10] = gateway; args[18] = []; args[19] = runScope;
-  args[21] = { context: turn };
+  args[20] = { context: turn };
   scribe.refuse = true;
   const reply = await createOwnerResponder(...args).respond(ownerTyped({ traceId: 'withheld-1', conversationRef: turn.conversationRef, surface: 'app', text }), (_name, work) => work());
   scribe.refuse = false;

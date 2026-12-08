@@ -97,7 +97,7 @@ const seedOwner = async (state: DurableObjectState) => {
   for (let index = 0; index < 12; index += 1) claims.add({ kind: 'goal', text: `Ship the synthetic milestone ${index} before the quarter ends`, source: 'stated', evidence: 'synthetic', origin: 'owner', source_ref: `owner, goal-${index}` }, '2031-03-01T00:00:00.000Z');
 };
 
-type RunUse = CacheUse & Readonly<{ calls: number; usd: number; hourPrefix: string }>;
+type RunUse = CacheUse & Readonly<{ calls: number; usd: number; hourPrefix: string; whole: string }>;
 // Everything a request sends up to and including its last block marked for the hour: what the next run, minutes later, reads back.
 const hourPrefix = (body: Record<string, unknown>): string => {
   const blocks = [...(body.tools as unknown[] ?? []), ...(body.system as unknown[]), ...(body.messages as Array<{ content: unknown[] }>).flatMap(message => message.content)] as Array<{ cache_control?: { ttl?: string } }>;
@@ -128,7 +128,7 @@ const replay = (name: string, speaks: readonly boolean[]) => runInDurableObject(
       const sum = (field: keyof CacheUse) => uses.reduce((total, use) => total + use[field], 0);
       const use = { read: sum('read'), write5m: sum('write5m'), write1h: sum('write1h'), uncached: sum('uncached') };
       const input = use.read + use.write5m + use.write1h + use.uncached;
-      runs.push({ ...use, calls: uses.length, hourPrefix: hourPrefix(bodies[0]!), usd: modelCost({ model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, input, output: 400 * uses.length, cached: use.read, cache_write: use.write5m + use.write1h, cache_write_1h: use.write1h, web_searches: 0 })!.total });
+      runs.push({ ...use, calls: uses.length, hourPrefix: hourPrefix(bodies[0]!), whole: JSON.stringify(bodies[0]), usd: modelCost({ model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, input, output: 400 * uses.length, cached: use.read, cache_write: use.write5m + use.write1h, cache_write_1h: use.write1h, web_searches: 0 })!.total });
     }
     return runs;
   } finally { await state.storage.deleteAlarm(); }
@@ -137,7 +137,7 @@ const replay = (name: string, speaks: readonly boolean[]) => runInDurableObject(
 describe('back-to-back loop runs on the prompt cache', () => {
   it('the next run reads back everything that holds still, and writes only what is new to it', async () => {
     const runs = await replay('loop-cache-replay', [false, true, false]);
-    console.log(`LOOP_CACHE_REPLAY ${JSON.stringify(runs.map(({ hourPrefix: _prefix, ...use }) => use))}`);
+    console.log(`LOOP_CACHE_REPLAY ${JSON.stringify(runs.map(({ hourPrefix: _prefix, whole: _whole, ...use }) => use))}`);
     expect(runs.every(run => run.calls > 0)).toBe(true);
     const [first, second, third] = runs as [RunUse, RunUse, RunUse];
     expect(first.read).toBe(0);
@@ -147,6 +147,9 @@ describe('back-to-back loop runs on the prompt cache', () => {
       expect(warm.hourPrefix).toContain('Ship the synthetic milestone 0');
       expect(warm.hourPrefix).toContain('synthetic spot 0');
       expect(warm.hourPrefix).toContain('End the run with end_run');
+      // The skill index reaches the runs Waldo starts too, and no empty recall section claims memory did not run.
+      expect(warm.hourPrefix).toContain('Your own skills');
+      expect(warm.whole).not.toContain('<memory-context>');
       // The run's own moment does not.
       expect(warm.hourPrefix).not.toContain('This run: Look in on the morning');
     }
