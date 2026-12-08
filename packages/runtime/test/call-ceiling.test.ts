@@ -2,10 +2,11 @@
 // first, with a note that says how much and which tool reads it; the owner's newest message is never cut. When even that does
 // not fit, the call fails as oversize without reaching the provider, so its caller can send less.
 import { describe, expect, it, vi } from 'vitest';
-import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, MODEL_CONTEXT_SPECS, WORKERS_AI_GEMMA_4_26B_MODEL, type LLMRequest, type ModelName } from '@waldo/contracts';
-import { callCeilingTokens, requestTokens, withCallCeiling } from '../src/llm/call-ceiling';
-import { ownerModelGateway } from '../src/llm/owner-routes';
-import type { LLMGatewayAdapter, LLMGatewayRequest } from '../src/llm/provider';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, buildSessionState, MODEL_CONTEXT_SPECS, WORKERS_AI_GEMMA_4_26B_MODEL, type LLMRequest, type ModelName } from '@waldo/contracts';
+import { callCeilingTokens, ceilingRefused, requestTokens, withCallCeiling } from '../src/llm/call-ceiling';
+import { ownerModelGateway, ownerRoutePolicy } from '../src/llm/owner-routes';
+import { RuntimeLLMProvider, type LLMGatewayAdapter, type LLMGatewayRequest } from '../src/llm/provider';
+import { sanitise } from '../src/scribe/sanitiser';
 
 const text = (tokens: number) => 'x'.repeat(Math.floor(tokens * 2.8));
 const request = (model: ModelName, messages: LLMRequest['messages'], extra: Partial<LLMRequest> = {}): LLMGatewayRequest => ({
@@ -97,5 +98,27 @@ describe('the owner path', () => {
       expect(result).toMatchObject({ ok: false, code: 'oversize' });
       expect(net).not.toHaveBeenCalled();
     } finally { net.mockRestore(); logs.mockRestore(); }
+  });
+});
+
+describe('a refusal its caller can act on', () => {
+  const canaries = ['1111111111111111', '2222222222222222', '3333333333333333'];
+  const ctx = { authenticatedUserId: 'user-1', trigger: 'user_message' as const, canaryTokens: canaries, sourceTaint: null, toolArgSourceTaint: null, sanitise,
+    session: buildSessionState({ trigger: 'user_message', canary_tokens: canaries, started_at: 1_700_000_000_000 }) };
+  const ask = (gateway: LLMGatewayAdapter, content: string) => new RuntimeLLMProvider({ gateway }).complete({
+    trigger: 'user_message', policy: ownerRoutePolicy(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, { openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic' }),
+    renderRequest: () => ({ system: 'You are Waldo.', messages: [{ role: 'user' as const, content }], max_tokens: 64, temperature: 0.2 }),
+    renderTemplate: () => 'I could not answer that just now.',
+  }, ctx);
+
+  it('a call past every model\'s ceiling comes back as the ceiling\'s refusal, not the floor line; an output cut short gets the floor', async () => {
+    const quiet = [vi.spyOn(console, 'log').mockImplementation(() => undefined), vi.spyOn(console, 'warn').mockImplementation(() => undefined)];
+    try {
+      const refused = await ask(recording().gateway, text(1_100_000));
+      expect(refused.ok).toBe(false);
+      expect(ceilingRefused(refused as never)).toBe(true);
+      const cut = await ask({ complete: async () => ({ ok: false, code: 'oversize', error: 'Anthropic output incomplete: max_tokens', retry: { allowed: false } }) as never }, 'hello');
+      expect(cut).toMatchObject({ ok: true, response: { text: 'I could not answer that just now.' } });
+    } finally { quiet.forEach(spy => spy.mockRestore()); }
   });
 });

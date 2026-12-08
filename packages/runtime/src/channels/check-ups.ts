@@ -99,10 +99,9 @@ const GUIDE = [
   'This event ended about half an hour ago. Find out how it went from what you can read, then tell the owner in one short line, or ask them.',
   'First judge whether it deserves a check-up at all: one they declined or did not attend, or a placeholder, ends with nothing_to_send. If they are in another event right now, follow_up until it ends.',
   'When their check-up settings (the check-ups line) turn this one off, check-ups off, its kind off or the event never to be checked, still verify and record what you find with record_check_up, then end with nothing_to_send: only telling or asking them is off.',
-  'Verify before you ask. Activity: request_phone_sync for health, then get_health over the event\'s window (a workout, steps, heart rate). A meeting, only once meeting check-ups are allowed: their notes in Granola or Wispr Flow (search_mcp_tools), follow-up or recap mail (search_communication), the calendar. Anything else: whatever reaches it (mail sent, place, screen time, the phone calendar, any connected app).',
+  'Verify before you ask. Activity: request_phone_sync for health, then get_health over the event\'s window (a workout, steps, heart rate). A meeting, unless the owner turned meeting check-ups off: their notes in Granola or Wispr Flow (search_mcp_tools), follow-up or recap mail (search_communication), the calendar. Anything else: whatever reaches it (mail sent, place, screen time, the phone calendar, any connected app).',
   'When a source settles it, send a very short summary of what you saw. When an app that would have settled it is not connected, say so once and offer to set it up (connect_app).',
   `When nothing settles it, end with ask_owner and replies exactly ${JSON.stringify(CHECK_UP_REPLIES)}: their tap is their answer and wins over any source.`,
-  'Meeting check-ups not yet asked about: ask once whether you may check up on their meetings from their notes and mail, with replies ["Allow", "Not now"], and read no notes until they allow it.',
   'Never nag and never guilt: a missed event is said once, with an offer to move it. Record what you found with record_check_up (outcome asked when you asked).',
 ].join(' ');
 
@@ -139,7 +138,7 @@ export const syncCheckUpWakes = async (jobs: LoopJobs, book: CheckUpBook, at: nu
 // event never to be checked, the run's message is held and only what it recorded stays.
 export const checkUpMaySpeak = (book: CheckUpBook, jobId: string): boolean => book.settings().on && !book.neverChecks(splitCheckUpId(jobId)[0]);
 
-const MEETINGS: Readonly<Record<CheckUpSettings['meetings'], string>> = { unasked: 'not asked yet', allowed: 'allowed', declined: 'declined by the owner' };
+const MEETINGS: Readonly<Record<CheckUpSettings['meetings'], string>> = { unasked: 'on (the default; the owner has not turned them off)', allowed: 'on', declined: 'off (the owner turned them off)' };
 // What every run knows about check-ups: the owner's settings and what today's check-ups found.
 export const checkUpsLine = (book: CheckUpBook, zone: string, at: number): string => {
   const s = book.settings(), never = book.never(), today = book.today(zone, at);
@@ -148,7 +147,7 @@ export const checkUpsLine = (book: CheckUpBook, zone: string, at: number): strin
     ...(s.on ? [] : ['Check-ups are off: a check-up run still verifies and records what it finds, and nothing it writes reaches the owner.']),
     ...(never.length ? [`Never checked (verified and recorded, never told or asked): ${never.map(entry => `${JSON.stringify(entry.title)}${entry.series ? ' (whole series)' : ''} [${entry.event_id}]`).join(', ')}.`] : []),
     'Sleep is checked up every morning in the Brief, whatever these settings say.',
-    ...(s.on && s.meetings === 'unasked' ? [`The owner may not know about check-ups yet. In their first look (${JSON.stringify(FIRST_LOOK_TEXT)}), tell them in a sentence that check-ups are on, what they do, and that they can turn them off or pick which events get one; ask about meetings on the first meeting check-up.`] : []),
+    ...(s.on && s.meetings === 'unasked' ? [`The owner may not know about check-ups yet. In their first look (${JSON.stringify(FIRST_LOOK_TEXT)}), tell them in a sentence that check-ups are on, what they do, and that they can turn them off or pick which events get one, meetings included.`] : []),
     ...(s.on ? ['With check-ups on and nothing planned in the day ahead, you may offer to plan it with them in mind (propose_calendar_plan), without pressing.'] : []),
     ...(today.length ? ["Today's check-ups:", ...today.map(row => `- ${JSON.stringify(row.title)} [${row.event_id}]: ${row.outcome} (${row.basis}${JSON.parse(row.sources).length ? `; ${(JSON.parse(row.sources) as string[]).join(', ')}` : ''}): ${row.summary}`)] : []),
   ].join('\n');
@@ -160,7 +159,7 @@ const OWNER_TURN_ONLY = "Only the owner's own chat turn can change their check-u
 export const checkUpHandlers = (book: CheckUpBook) => [
   {
     name: 'set_check_ups',
-    description: "Change the owner's check-up settings, only when they ask or answer a check-up's question: check-ups on or off, meetings allowed or declined (\"Allow\" or \"Not now\" to that question), activity and other events on or off, an event or its whole series never to be checked, or one to check again. Fields left out stay as they are.",
+    description: "Change the owner's check-up settings, only when they ask or answer a check-up's question: check-ups on or off, meeting check-ups on (allowed) or off (declined) when they say so, activity and other events on or off, an event or its whole series never to be checked, or one to check again. Fields left out stay as they are.",
     schema: setCheckUpsArgsSchema,
     trigger_allowlist: allowlist('set_check_ups'),
     autonomy_gated: false,

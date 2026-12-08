@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, LLM_TOOL_TURNS_MAX, MODEL_REASONING, PLANNING_EFFORT, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, type LLMToolCall, type LLMToolTurn, type TaskResult } from '@waldo/contracts';
+import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_PROVIDER, LLM_TOOL_TURNS_MAX, MODEL_REASONING, PLANNING_EFFORT, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL, OPENAI_PROVIDER, type LLMToolCall, type LLMResponse, type LLMToolTurn, type ModelName, type TaskResult } from '@waldo/contracts';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import type { TaskBrief, TaskTicket } from '../src/tasks/jobs';
 import { DROPPED_STEPS_NOTE, leadingNote, type LoopToolResult } from '../src/conversation/tool-loop';
 import { FINISH_TASK } from '../src/tasks/profiles';
 import { checkpointTurns, runTaskAttempt, TASK_HEARTBEAT_MS, TaskBreaker, taskModel, TaskProviderUnavailable, type ProviderOutcome, type TaskBrainPort, type TaskClaim, type TaskModel, type TaskOutcome, type TaskSpend } from '../src/tasks/worker-loop';
 import { modelCost } from '../src/llm/pricing';
-import type { LLMGatewayRequest } from '../src/llm/provider';
+import type { LLMGatewayAdapter, LLMGatewayRequest, LLMGatewayResult } from '../src/llm/provider';
 import { faultInjectedProviders } from './helpers/fault-injection';
 
 // One worker attempt against a fake brain and a scripted model. The brain side is a plain recorder here; the job book's
@@ -447,5 +447,75 @@ describe('failed attempts a provider billed', () => {
     expect(attempts.length).toBeGreaterThan(1);
     expect(total(log.spends)).toBeGreaterThan(0);
     expect(total(log.spends)).toBeCloseTo(attempts.reduce((sum, event) => sum + modelCost(event.usage!)!.total, 0), 10);
+  });
+});
+
+// A long reader job: more rounds than one request replays. The rounds set aside are summarised by the model and each result
+// stays readable by the id the note names, so the job finishes with what it found early on.
+describe('a worker past the rounds one request carries', () => {
+  // Each thread reads as long as a real one, so the early results are cleared to their ids and the store holds more than its
+  // budget before the rounds are set aside.
+  it('finishes, carries the summary the model wrote of the early rounds, and reads the first round back by its id', async () => {
+    const thread = 'Thanks for the call, more detail below. '.repeat(500);
+    const read = { name: 'read_tool_output', description: 'Read a stored output.', parameters: { type: 'object', properties: {} } };
+    const fake = fakeBrain({ tools: [search, read] });
+    const brain: TaskBrainPort = { ...fake.brain, tool: async (_ticket, call) => {
+      fake.log.tools.push(call);
+      const { query } = JSON.parse(call.arguments) as { query: string };
+      return { ok: true, data: { hits: [`thread ${query}: the quote for Asha is due ${query === 'q0' ? 'Friday at noon' : 'later'}. ${thread}`] }, source_taint: 'external' };
+    } };
+    const ROUNDS = LLM_TOOL_TURNS_MAX + 6;
+    const summaries: string[] = [];
+    const requests: Array<readonly LLMToolTurn[]> = [];
+    let round = 0, readBack = '';
+    const model: TaskModel = async ({ tools, turns, content }) => {
+      const event: TurnLogEntry = { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true, job_id: ticket.jobId, job_profile: 'reader', cost_kind: 'worker' };
+      // The summary call: no tools, the set-aside rounds as its content.
+      if (!tools) { summaries.push(content); return { response: { text: 'Early rounds: the quote for Asha is due Friday at noon.' }, event }; }
+      requests.push(turns);
+      round += 1;
+      if (round <= ROUNDS) return { response: { text: '', tool_calls: [{ call_id: `s${round}`, name: 'search_communication', arguments: JSON.stringify({ query: `q${round - 1}` }) }] }, event };
+      if (round === ROUNDS + 1) {
+        const id = new RegExp(`search_communication \\{"query":"q0"\\}[^\\n]*?(run-[\\w.-]+)`).exec(turns[0]!.output)?.[1];
+        expect(id).toBeDefined();
+        return { response: { text: '', tool_calls: [{ call_id: 'back', name: 'read_tool_output', arguments: JSON.stringify({ id, offset: 0 }) }] }, event };
+      }
+      readBack = turns.at(-1)!.output;
+      return { response: { text: '', tool_calls: [{ call_id: 'end', name: FINISH_TASK, arguments: JSON.stringify(result) }] }, event };
+    };
+    expect(await runTaskAttempt(ticket, { brain, model, sliceEnd: Date.now() + 600_000 })).toBe('reported');
+    expect(fake.log.reports).toEqual([{ kind: 'result', result }]);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toContain('Friday at noon');
+    const after = requests.at(-1)!;
+    expect(after.length).toBeLessThanOrEqual(LLM_TOOL_TURNS_MAX);
+    expect(after[0]!.output).toContain('Early rounds: the quote for Asha is due Friday at noon.');
+    expect(readBack).toContain('Friday at noon');
+  });
+
+  it('a call the model\'s ceiling refuses after a search ran sets the rounds aside, and the worker finishes', async () => {
+    const fake = fakeBrain({ tools: [search] });
+    const reply = (model: ModelName, data: Partial<LLMResponse>): LLMGatewayResult => ({ ok: true, data: { model, text: '', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1, ...data } });
+    let refusals = 0, calls = 0;
+    let retried: readonly LLMToolTurn[] = [];
+    const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
+      // An outside result reaches the model under its external-data label, so the note sits inside the first kept result.
+      const turns = request.tool_turns ?? [], aside = turns[0]?.output.includes('[Earlier in this run') === true;
+      if (!request.tools) return reply(request.model, { text: 'Early rounds: three searches, nothing due.' });
+      if (turns.length === 3 && !aside) { refusals += 1; return { ok: false, code: 'oversize', error: 'context_ceiling: request past the ceiling', retry: { allowed: false } }; }
+      if (aside) retried = turns;
+      calls += 1;
+      return reply(request.model, { tool_calls: [calls <= 3
+        ? { call_id: `s${calls}`, name: 'search_communication', arguments: JSON.stringify({ query: `q${calls}` }) }
+        : { call_id: 'end', name: FINISH_TASK, arguments: JSON.stringify(result) }] });
+    } };
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(await runTaskAttempt(ticket, { brain: fake.brain, model: taskModel({ openaiApiKey: 'fixture-openai' }, gateway), sliceEnd: Date.now() + 600_000 })).toBe('reported');
+    } finally { quiet.mockRestore(); }
+    expect(fake.log.reports).toEqual([{ kind: 'result', result }]);
+    expect(refusals).toBeGreaterThan(0);
+    expect(retried.map(turn => turn.call.call_id)).toEqual(['s3']);
+    expect(retried[0]!.output).toContain('Early rounds: three searches, nothing due.');
   });
 });

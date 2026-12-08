@@ -38,6 +38,11 @@ export class OversizeError extends Error {
   override readonly name = 'OversizeError';
 }
 
+// The ceiling's own refusal leads its error with this, so a step tells it from a provider's oversize (an output cut off). The
+// provider ends a route it could not answer as transient and carries the last attempt's error as the failure's detail.
+const CEILING_REFUSAL = 'context_ceiling:';
+export const ceilingRefused = (result: Readonly<{ detail?: string }>): boolean => result.detail?.startsWith(CEILING_REFUSAL) === true;
+
 export const withCallCeiling = (inner: LLMGatewayAdapter): LLMGatewayAdapter => ({
   ...inner,
   complete: async (input) => {
@@ -46,7 +51,7 @@ export const withCallCeiling = (inner: LLMGatewayAdapter): LLMGatewayAdapter => 
     const messages = fittedHistory({ ...input.request, attachments: undefined }, ceiling);
     console.log(JSON.stringify({ hop: 'call_ceiling', ms: 0, ok: messages !== null, model: input.request.model, estimate_tokens: estimate, ceiling_tokens: ceiling,
       dropped_messages: messages ? input.request.messages.length - messages.length : 0 }));
-    if (!messages) return { ok: false, code: 'oversize', error: `request of ~${estimate} tokens exceeds the ${ceiling}-token ceiling of ${input.request.model}`, retry: { allowed: false } };
+    if (!messages) return { ok: false, code: 'oversize', error: `${CEILING_REFUSAL} request of ~${estimate} tokens exceeds the ${ceiling}-token ceiling of ${input.request.model}`, retry: { allowed: false } };
     return inner.complete({ ...input, request: { ...input.request, messages } });
   },
 });

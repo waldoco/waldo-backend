@@ -3,6 +3,8 @@ import {
   type LLMTool, type LLMToolCall, type LLMToolTurn, type ModelName, type Provider, type TaskProfile, type TaskResult,
 } from '@waldo/contracts';
 import { DROPPED_STEPS_NOTE, leadingNote, NOTE_END, runToolLoop, type LoopExit, type LoopToolResult, type ToolLoopStep } from '../conversation/tool-loop';
+import { ROUND_SUMMARY_INSTRUCTION } from '../conversation/round-compaction';
+import { ceilingRefused, OversizeError } from '../llm/call-ceiling';
 import { billedAttemptEntries } from '../channels/billed-attempts';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
 import { ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
@@ -217,6 +219,12 @@ export async function runTaskAttempt(ticket: TaskTicket, deps: Readonly<{ brain:
         spend = { ...spend, rounds: spend.rounds + 1 };
         return response;
       },
+      // The rounds a long job sets aside, summarised by the job's own model (conversation/round-compaction.ts).
+      summariseRounds: async (rounds, earlier) => {
+        const { response, event, billed = [] } = await deps.model({ ticket, claim, system: ROUND_SUMMARY_INSTRUCTION, content: earlier ? `Earlier summary:\n${earlier}\n\nRounds:\n${rounds}` : rounds, tools: undefined, turns: [], canaries });
+        bill([event, ...billed]);
+        return response.text;
+      },
       onSettle: (settled) => { exit = settled; },
       afterRound: async (turns) => {
         seq += 1;
@@ -274,6 +282,7 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
     };
     if (!result.ok) {
       const event: TurnLogEntry = { ...base, code: result.reason, error_code: result.code };
+      if (ceilingRefused(result)) throw new OversizeError(`task ${ticket.jobId}: ${result.detail}`);
       if (result.reason === 'template_unavailable' || result.reason === 'gateway_exhausted') throw new TaskProviderUnavailable(event, billed);
       throw new TaskModelFailed(result.code, event, billed);
     }

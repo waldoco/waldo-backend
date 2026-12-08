@@ -10,7 +10,7 @@ This packet is the target. For what is built today, read [What is built](../../C
 
 Read the [build plan](../WALDO_PERSONAL_AGENT_PRODUCT_ARCHITECTURE_AND_BUILD_PLAN_2026-09-18.md) for the decisions, architecture, source evidence, worker slices, acceptance checks and cost model. Give workers the [implementation guide](WORKER_GUIDE.md) for role-specific reading, libraries, harness/context/tool engineering, checks and a copy-ready assignment. This page is an index, not a second specification.
 
-The [ecosystem strategy](ECOSYSTEM_STRATEGY.md) defines the proposed market position, personal-to-Kennel bridge, partner incentives and later expansion gates. It is strategic rationale; it adds no MVP implementation dependencies.
+The ecosystem strategy (moved to the private waldo-brain repo) defines the proposed market position, personal-to-Kennel bridge, partner incentives and later expansion gates. It is strategic rationale; it adds no MVP implementation dependencies.
 
 ## Decisions
 
@@ -54,7 +54,7 @@ No date, budget or exact cohort is fixed. Planning estimates are 3–4 weeks to 
 ## Evidence
 
 - [Source audit](SOURCE_AUDIT.md): production composition gaps, legacy app risks and retained substrate.
-- [Competitor research](COMPETITOR_RESEARCH.md): Instinct, Muse, Dots, Grok Bot, Vellum, Poke and Folk; Dots launch text was owner-supplied and could not be independently fetched, no invented hands-on claims.
+- Competitor research (moved to the private waldo-brain repo): Instinct, Muse, Dots, Grok Bot, Vellum, Poke and Folk; Dots launch text was owner-supplied and could not be independently fetched, no invented hands-on claims.
 - [Browser/open-agent research](RUNTIME_BROWSER_RESEARCH.md): Cloudflare, Browserbase, Hermes and OpenClaw.
 - [Kennel source map](KENNEL_K0_SOURCE_MAP.md): reusable handoff seams, Codex-first direction and the unproven cloud bridge.
 - [Connectors and wearables](CONNECTORS_AND_WEARABLES_2026-09-24.md): WHOOP terms limits and connector rules; network guardrails required before the invited beta.

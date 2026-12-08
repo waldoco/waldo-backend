@@ -1,6 +1,7 @@
 import type { RunEffectScope } from '../channels/run-effect-scope';
 import { checkedRounds, withoutCarried } from './carried-rounds';
 import { softScribe } from './scribe-halt';
+import { ceilingRefused } from './call-ceiling';
 import {
   ESCALATION_RULES,
   FALLBACK_LADDER,
@@ -1104,7 +1105,8 @@ export class RuntimeLLMProvider {
     ctx: HookRuntimeContext,
     detail?: string,
   ): Promise<RuntimeLLMResult> {
-    if (route.floor !== 'template' || input.renderTemplate === undefined) {
+    // A call past its model's ceiling goes back to its caller, which sends less: a floor line would answer a turn that can go on.
+    if (route.floor !== 'template' || input.renderTemplate === undefined || ceilingRefused({ detail })) {
       return templateUnavailableFailure(route, attempts, routingLogs, detail);
     }
 

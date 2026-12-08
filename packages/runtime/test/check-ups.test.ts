@@ -116,7 +116,8 @@ describe('a check-up run', () => {
       await w.pass();
       const prompt = w.prompts.at(-1)!;
       expect(prompt).toContain('Check-up due: "Morning run" (09:00 to 10:00, Google Calendar, event_id run1)');
-      expect(prompt).toContain("Check-ups (the owner's settings): on; meetings not asked yet; activity on; other events on.");
+      expect(prompt).toContain("Check-ups (the owner's settings): on; meetings on (the default; the owner has not turned them off); activity on; other events on.");
+      expect(prompt).not.toContain('read no notes until');
       expect(w.outbox.sent).toEqual([expect.objectContaining({ words: 'Did the morning run happen?', replies: ['Done', 'Partly', 'Skipped'], checkUp: true })]);
     });
   });
