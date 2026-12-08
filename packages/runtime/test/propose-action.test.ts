@@ -234,7 +234,7 @@ describe('taint goes to a card', () => {
       expect(await proposeActionHandler(desk, { replayable: () => false }).handle(proposal as never, flagged())).toMatchObject({ ok: false, code: 'rejected' });
       // send_message raises its own card, so the model is told to call it directly rather than wrap it in a second card.
       const send = { tool: 'send_message', args: { channel: 'telegram', content: 'Invoice 44 is due today.', idempotency_key: 'a'.repeat(64) }, reasoning: 'r' };
-      expect(await proposeActionHandler(desk, { raisesOwnCard: (tool) => tool === 'send_message' }).handle(send as never, flagged())).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('call it directly') });
+      expect(await proposeActionHandler(desk, { raisesOwnCard: (tool) => tool === 'send_message' }).handle(send as never, flagged())).toMatchObject({ ok: false, code: 'rejected', error: expect.stringContaining('Call it yourself with these arguments: send_message') });
       expect(await propose.handle(proposal as never, flagged({ hasApproval: () => false }))).toMatchObject({ ok: false, code: 'forbidden' });
       expect(await propose.handle(proposal as never, flagged({ hasApproval: () => { throw new Error('down'); } }))).toMatchObject({ ok: false, code: 'forbidden' });
       expect(rows('tainted_action')).toEqual([]);

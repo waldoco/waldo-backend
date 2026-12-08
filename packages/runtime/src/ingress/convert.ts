@@ -40,7 +40,7 @@ const APP_KINDS: ReadonlySet<string> = new Set(['health_landed', 'device', 'app_
 export type IngressDeps = Readonly<{
   inbox: InboxPort;
   // The owner's Google access for one connected account, or null when that account is no longer connected.
-  google(account: string): Promise<Required<Pick<GoogleClient, 'mailFactsPage' | 'calendarDelta'>> | null>;
+  google(account: string): Promise<(Required<Pick<GoogleClient, 'mailFactsPage' | 'calendarDelta'>> & Pick<GoogleClient, 'account'>) | null>;
   mailCursors: MailCursorBook;
   calendarTokens: CalendarTokenBook;
   // The mailbox's current history point, for an account's first read.
