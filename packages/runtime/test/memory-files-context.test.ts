@@ -5,7 +5,7 @@ import { waldoNotesBook } from '../src/channels/waldo-notes';
 import { claimStore } from '../src/memory/claims';
 import { memoryFiles, ownerEdit, writeAsWaldo } from '../src/memory/memory-files';
 import { memoryFilesSection, seedMemoryFiles } from '../src/memory/memory-files-context';
-import { runContextText } from '../src/prompt/run-context';
+import { runMomentText, runStandingText } from '../src/prompt/run-context';
 
 // What a run sees of the memory files, and where they start from. The section shows every file whole in a fixed order, each
 // line tagged as the owner's or as outside data where it is, with the revision to rewrite from and the budget; a file over its
@@ -90,14 +90,14 @@ describe('the seed', () => {
 describe('the run message with MEMORY_FILES', () => {
   const input = { now: AT, zone: 'UTC', localNow: '2026-11-30 09:00', why: 'a new mail', goals: '- run a half marathon', notes: 'Watching the lease reply.', lifeSummary: 'Life model: 3 entries.',
     told: [], facts: [], nextCursor: null, timers: [], standingFacts: [], inventory: [{ what: 'mail', count: 2, read_with: 'search_communication' }] };
-  it('the files stand first and replace the notes line; without them the text is as before', () => {
-    const before = runContextText(input);
-    expect(before).toContain('Your notes:\nWatching the lease reply.');
-    const withFiles = runContextText({ ...input, files: '<memory_files_marker>' });
-    expect(withFiles.startsWith('<memory_files_marker>\n\nNow: ')).toBe(true);
-    expect(withFiles).not.toContain('Your notes:');
-    expect(withFiles.replace('<memory_files_marker>\n\n', '')).toBe(before.replace('Your notes:\nWatching the lease reply.\n\n', ''));
+  it('the files stand first in the run message and replace the notes line; without them the text is as before', () => {
+    expect(runStandingText(input)).toContain('Your notes:\nWatching the lease reply.');
+    const before = runMomentText(input);
+    const withFiles = runMomentText({ ...input, files: '<memory_files_marker>' });
+    expect(withFiles).toBe(`<memory_files_marker>\n\n${before}`);
+    expect(runStandingText({ ...input, files: '<memory_files_marker>' })).toBe(runStandingText(input).replace('Your notes:\nWatching the lease reply.\n\n', ''));
     // In the cached system text already: nothing added to the run message, and the notes line still goes.
-    expect(runContextText({ ...input, files: '' })).toBe(withFiles.replace('<memory_files_marker>\n\n', ''));
+    expect(runMomentText({ ...input, files: '' })).toBe(before);
+    expect(runStandingText({ ...input, files: '' })).not.toContain('Your notes:');
   });
 });
