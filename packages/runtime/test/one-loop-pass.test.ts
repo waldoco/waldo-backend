@@ -765,3 +765,55 @@ describe('no run for facts already read', () => {
     });
   });
 });
+
+describe('the effort Waldo sets for its own runs', () => {
+  const at = (minute: number) => zonedMinute('2026-11-30', 7 * 60 + minute, ZONE);
+  const mail = (h: ReturnType<typeof harness>, id: string) => h.inbox.push({ id, at: h.clock.now, kind: 'mail', source: 'gmail', summary: `mail ${id}` });
+  const effortHarness = (sql: SqlStorage, storage: DurableObjectStorage, ends: readonly EndRunArgs[], over: Partial<OneLoopDeps> = {}) => {
+    const efforts: Array<string | null> = [];
+    const h = harness(sql, storage, () => nothingToSend(), { ...over, run: async (_t, text, scope) => {
+      h.prompts.push(text); efforts.push(scope.effort ?? null); return ends[efforts.length - 1] ?? nothingToSend();
+    } });
+    return { ...h, efforts };
+  };
+  const factsRun = async (h: ReturnType<typeof harness>, minute: number, id: string) => {
+    h.clock.now = at(minute); mail(h, id); await h.deps.jobs.factsArrived(0); await h.pass();
+  };
+
+  it('with no effort set, runs ask for none of their own and are shown the default', async () => {
+    await inObject('effort-unset', async (sql, storage) => {
+      const h = effortHarness(sql, storage, [], { defaultEffort: () => 'medium' });
+      await factsRun(h, 1, 'f1');
+      expect(h.efforts).toEqual([null]);
+      expect(h.prompts[0]).toContain('Run effort: medium, the default (timers op "effort").');
+      expect(h.prompts[0]).toContain('"op":"effort"');
+    });
+  });
+  it('an effort Waldo sets holds for every run after it until it sets another', async () => {
+    await inObject('effort-standing', async (sql, storage) => {
+      const h = effortHarness(sql, storage, [
+        nothingToSend('quiet mail', { timers: [{ op: 'effort', level: 'low', reason: 'a quiet stretch of newsletters' }] }),
+        nothingToSend(),
+        nothingToSend('the board pack arrived', { timers: [{ op: 'effort', level: 'high', reason: 'board week' }] }),
+      ], { defaultEffort: () => 'medium' });
+      await factsRun(h, 1, 'f1');
+      await factsRun(h, 20, 'f2');
+      await factsRun(h, 40, 'f3');
+      await factsRun(h, 60, 'f4');
+      expect(h.efforts).toEqual([null, 'low', 'low', 'high']);
+      expect(h.prompts[1]).toContain('Run effort: low, as you set it (timers op "effort").');
+    });
+  });
+  it('a timer carrying its own effort runs at it once, and the run after it goes back to the standing effort', async () => {
+    await inObject('effort-one-run', async (sql, storage) => {
+      const h = effortHarness(sql, storage, [
+        nothingToSend('prep later', { timers: [{ op: 'effort', level: 'low', reason: 'quiet' }, { op: 'add', at: '2026-11-30T07:30', note: 'Prepare the board brief.', effort: 'high' }] }),
+      ]);
+      await factsRun(h, 1, 'f1');
+      h.clock.now = at(30); await h.pass();
+      await factsRun(h, 50, 'f2');
+      expect(h.efforts).toEqual([null, 'high', 'low']);
+      expect(h.prompts[1]).toContain('Prepare the board brief.');
+    });
+  });
+});

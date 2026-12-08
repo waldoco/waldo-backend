@@ -39,6 +39,15 @@ describe('end_run arguments', () => {
     expect(spacing(7.5)).toBe(false);
     expect(spacing(15, '')).toBe(false);
   });
+  it('takes the effort for the runs Waldo starts, and an effort for the one run a timer starts', () => {
+    const timers = (timer: Record<string, unknown>) => endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [timer] }).success;
+    for (const level of ['low', 'medium', 'high']) expect(timers({ op: 'effort', level, reason: 'a quiet stretch' })).toBe(true);
+    expect(timers({ op: 'add', at: '2030-03-03T09:00', note: 'board prep', effort: 'high' })).toBe(true);
+    expect(timers({ op: 'effort', level: 'max', reason: 'r' })).toBe(false);
+    expect(timers({ op: 'effort', level: 'low' })).toBe(false);
+    expect(timers({ op: 'add', at: '2030-03-03T09:00', note: 'board prep', effort: 'extreme' })).toBe(false);
+    expect(timers({ op: 'move', id: 'beat:1', at: '2030-03-03T09:00', effort: 'high' })).toBe(false);
+  });
   it('takes a heartbeat rhythm in whole minutes from the shortest timer to a week, with its reason', () => {
     const rhythm = (day: number, night: number) => endRunArgsSchema.safeParse({ outcome: 'nothing_to_send', reason: 'r', timers: [{ op: 'rhythm', day_minutes: day, night_minutes: night, reason: 'a quiet week' }] }).success;
     expect(rhythm(240, 720)).toBe(true);

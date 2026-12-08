@@ -420,6 +420,7 @@ export const createOwnerResponder = (
     mark('enter');
     let reasoning: string | undefined;
     const planning = strongRoles && (purpose === 'day_plan' || (planningRun && (purpose === 'reply' || purpose === 'background_decision')));
+    const runEffort = purpose === 'reply' || purpose === 'background_decision' ? backgroundScope?.effort : undefined;
     const effectivePolicy = modelOverride === undefined || modelOverride === model ? policy : ownerRoutePolicy(modelOverride, model, access);
     // Entries stay separate typed messages so the provider's degrade path can actually reduce:
     // when one historical entry is unrenderable, the retry carries only the current text instead
@@ -453,10 +454,11 @@ export const createOwnerResponder = (
       trigger: 'user_message',
       policy: effectivePolicy,
       renderRequest: ({ step }) => {
-        // The effort follows the model this attempt runs on, not the responder's chat model; a planning run on the chat model
-        // asks for PLANNING_EFFORT.
+        // The effort follows the model this attempt runs on, not the responder's chat model; on the chat model a loop run asks
+        // for the effort Waldo set for it, and a planning run with none set asks for PLANNING_EFFORT.
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
-        const effort = planning && step.model === model ? PLANNING_EFFORT : modelEffort;
+        const chosen = step.model === model ? runEffort : undefined;
+        const effort = chosen ?? (planning && step.model === model ? PLANNING_EFFORT : modelEffort);
         return {
           cache_key: cacheKey, ...(ownerTurnActive ? {} : { cache_profile: 'scheduled' as const }),
           system, messages: userMessages.map(({ attachments: _names, ...message }) => message), max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,

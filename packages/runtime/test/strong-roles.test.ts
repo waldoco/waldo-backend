@@ -7,6 +7,7 @@ import type { OwnerJobModel } from '../src/channels/owner-turn-envelope';
 import { durableConversationStore } from '../src/channels/conversation-store';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 import { claimStore } from '../src/memory/claims';
+import type { RunEffectScope } from '../src/channels/run-effect-scope';
 
 // WALDO_STRONG_ROLES. Before: the nightly memory writer and every background job a caller did not mark run on
 // the auxiliary model (Haiku on Claude), and no run asks for more effort than its model's own. After: a run that writes
@@ -60,4 +61,34 @@ it('with the switch on, memory and deciding jobs move to the chat model, and pla
     { kind: 'unmarked', model: ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, effort: 'low' },
     { kind: 'late_answer', model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, effort: 'medium' },
   ]);
+});
+
+// A loop run carries the effort Waldo set for it on its run scope: its calls on the chat model ask for it, and the next run
+// without one asks for what it did before, whichever way the switch is set.
+const runAt = (strongRoles: boolean) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`run-effort-${strongRoles}`)), async (_instance, state) => {
+  const seen: string[] = [];
+  const gateway: LLMGatewayAdapter = { async complete({ request }) {
+    seen.push(`${request.model}:${request.reasoning_effort ?? 'none'}`);
+    return { ok: true as const, data: { model: request.model, text: 'Nothing to add.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
+  } };
+  const memory = claimStore(state.storage.sql, (work) => state.storage.transactionSync(work));
+  const access = { openaiApiKey: '', anthropicApiKey: 'sk-ant-api03-synthetic-fixture-0000000000000000000000', primary: 'anthropic' as const, ...(strongRoles ? { strongRoles } : {}) };
+  const responder = createOwnerResponder(access, durableConversationStore(state.storage), memory, undefined, undefined, [], undefined, false, undefined, undefined, gateway);
+  const timer = async <T,>(_hop: string, work: () => Promise<T>) => work();
+  const scope = (effort?: 'low' | 'high'): RunEffectScope => ({ runId: crypto.randomUUID(), attempt: 'a-1', deadline: Date.now() + 60_000, signal: new AbortController().signal,
+    admit: () => {}, commit: work => work(), ...(effort ? { effort } : {}) });
+  const run = async (id: string, effort?: 'low' | 'high') => {
+    await responder.prompt(id, 'owner', 'A loop run.', timer, undefined, [], async () => {}, undefined, undefined, 'external', 'plans', undefined, undefined, true, undefined, undefined, scope(effort)).catch(() => '');
+  };
+  await run('loop-low', 'low');
+  await run('loop-default');
+  await run('loop-high', 'high');
+  await run('loop-default-2');
+  return seen;
+});
+
+it('a loop run asks the chat model for the effort Waldo set for it, and the run after it asks for its default again', async () => {
+  const sonnet = ANTHROPIC_CLAUDE_SONNET_5_5_MODEL;
+  expect(await runAt(false)).toEqual([`${sonnet}:low`, `${sonnet}:medium`, `${sonnet}:high`, `${sonnet}:medium`]);
+  expect(await runAt(true)).toEqual([`${sonnet}:low`, `${sonnet}:high`, `${sonnet}:high`, `${sonnet}:high`]);
 });

@@ -74,6 +74,7 @@ export const OUTCOME_INSTRUCTION = [
   'timers: [{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] set follow-ups or move or skip the Brief, Check-in or Close.',
   '{"op":"rhythm","day_minutes":120,"night_minutes":360,"reason":"..."} in timers sets your heartbeat: minutes between your own looks in during the owner\'s day (Brief to Close) and outside it. Every run moves the next beat out by it; move or skip a beat: row like any timer.',
   '{"op":"facts_spacing","minutes":15,"reason":"..."} in timers sets how long new facts wait after a run starts before the next run reads them together (the current value is with the standing facts): widen it on a day of steady mail, set 0 while you wait on a reply so the next fact wakes you. The first fact after a quiet spell wakes you within minutes, and anything the owner does wakes you at once.',
+  '{"op":"effort","level":"medium","reason":"..."} in timers sets how much thought the runs you start take: low, medium or high (the current one is with the standing facts); an add timer may carry its own "effort" for the one run it starts. Each change re-reads the conversation once without the cache.',
   'safety: "self_harm" or "medical_emergency" on a message when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
 ].join('\n');
 
