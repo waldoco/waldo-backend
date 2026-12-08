@@ -289,8 +289,9 @@ export const byToolName = (a: Readonly<{ name: string }>, b: Readonly<{ name: st
 // Where a turn offers a tool: its record's place, except finding and reading the owner's own connected tools, which are
 // why they connected them. Those are admitted only with a connection (tools/live/mcp.ts eligible), so when admitted they are
 // offered in full, outside the core's budget, rather than one tool-search hop away. So is end_run, admitted only to a run
-// Waldo started, which must see how to end without a search.
-const OFFERED_IN_FULL: ReadonlySet<string> = new Set(['search_mcp_tools', 'read_mcp_tool', 'end_run']);
+// Waldo started, which must see how to end without a search, and write_home_card: a run cannot search for a card it is
+// never told exists, and Home is what the owner sees first.
+const OFFERED_IN_FULL: ReadonlySet<string> = new Set(['search_mcp_tools', 'read_mcp_tool', 'end_run', 'write_home_card']);
 export const offeredPlacement = (name: string): 'core' | BrainNamespace =>
   OFFERED_IN_FULL.has(name) ? 'core' : (TOOL_RECORDS as Partial<Record<string, ToolRecord>>)[name]?.brain ?? 'core';
 

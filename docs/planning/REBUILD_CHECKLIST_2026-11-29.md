@@ -88,6 +88,7 @@ Everything in this section must exist before the cutover.
 - [ ] B12. Tool results persist across turns, with a pointer to re-read when a result is too long. Never a silent drop (HEY-418).
 - [ ] B13. Context ceilings enforced, and compaction on every surface (HEY-329, 330, 428, 524).
 - [ ] B14. Thinking and effort where planning happens (the Brief, the weekly review, the first constellation), with reasoning kept across tool calls (HEY-343).
+  - Waldo sets the effort of the runs it starts with end_run's `effort` op, and an `add` timer may carry its own for one run. With none set, a run asks for what it did before. The high-versus-medium comparison on real inputs is still to do.
 - [ ] B15. One tool catalogue for every run, with authority checked on each call, including calls through `use_tool` (d4):
   - an authority table in the PR;
   - a security review people can see;

@@ -10,6 +10,7 @@ import { proposalStatus } from '../../channels/approval-status';
 import { APPROVED_REPLAY_RUN } from '../run-authority';
 import { TAINT_REFUSED_CAUSE, TOOL_ARG_SCHEMAS, taintedCallRefused } from '../../hooks/registry';
 import { argumentDigest, dispatchTool, type DispatchToolOptions, type ToolDispatcherContext } from '../dispatcher';
+import { USE_TOOL } from '../loader';
 
 export type TaintedActionDesk = Readonly<{
   proposeTaintedAction(proposal: TaintedActionProposal, options?: Pick<ProposeOptions, 'why' | 'call'>): Promise<string>;
@@ -43,6 +44,12 @@ export const replayHost = (handlers: () => readonly Pick<ToolHandler<never, unkn
 export const FORGET_CARD_MAX_IDS = 20;
 const PREVIEW_CHARS = 200;
 
+const viaLoader = (proposed: ProposeActionArgs): ProposeActionArgs => {
+  if (proposed.tool !== USE_TOOL || typeof proposed.args.name !== 'string') return proposed;
+  const inner = proposed.args.arguments;
+  return { ...proposed, tool: proposed.args.name, args: typeof inner === 'object' && inner !== null && !Array.isArray(inner) ? inner as Record<string, unknown> : {} };
+};
+
 export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActionHost = {}): ToolHandler<ProposeActionArgs, unknown, ToolDispatcherContext> => ({
   name: 'propose_action',
   description: 'Ask the owner to approve one tool call: one the host holds for their yes (after you flagged stranger content, or when a call came back needing a card), or any you judge they should decide. It may be an action, or a change such as a reminder, loop, background task, standing order or setting, a health log, a file or document, or a forget by memory ids. Give the exact tool name and arguments you would have passed it; the owner gets a card showing both, and on approval that call runs once. Nothing runs until they approve.',
@@ -50,13 +57,17 @@ export const proposeActionHandler = (desk: TaintedActionDesk, host: ProposeActio
   trigger_allowlist: allowlist('propose_action'),
   autonomy_gated: false,
   mutates_state: true,
-  handle: async (args: ProposeActionArgs, ctx: ToolDispatcherContext): Promise<ToolResult<unknown>> => {
+  handle: async (proposed: ProposeActionArgs, ctx: ToolDispatcherContext): Promise<ToolResult<unknown>> => {
     // The card is the route for a call that needs the owner (a run the model flagged, a deletion the owner did not ask for in
-    // their own words), and for any call the model judges the owner should decide.
+    // their own words), and for any call the model judges the owner should decide. A use_tool call is the call to the tool it
+    // names, so that is the call the card carries.
+    const args = viaLoader(proposed);
     const tool = toolNameSchema.safeParse(args.tool);
     if (!tool.success) return { ok: false, error: `No tool is named ${args.tool}; propose one of the tools you were offered.`, code: 'invalid_args' };
     if (taintedCallRefused(tool.data, 'external')) return { ok: false, error: `${tool.data} is never put on a card. ${TAINT_REFUSED_CAUSE}`, code: 'rejected' };
-    if (host.raisesOwnCard?.(tool.data) === true) return { ok: false, error: `${tool.data} already asks the owner on its own card; call it directly.`, code: 'rejected' };
+    if (host.raisesOwnCard?.(tool.data) === true) {
+      return { ok: false, error: `${tool.data} asks the owner on its own card, so it is not put on another. Call it yourself with these arguments: ${tool.data}, or use_tool with name "${tool.data}" and these arguments as arguments when it is not in your function list.`, code: 'rejected' };
+    }
     // use_mac admits only the owner's own turn by its own law, so an approved replay could never run it.
     if (tool.data === 'use_mac' || host.replayable?.(tool.data) === false) {
       return { ok: false, error: `${tool.data} cannot run from an approval on this Waldo, so no card was made. Tell the owner what you would do; they can do it themselves or ask you in a message of their own.`, code: 'rejected' };

@@ -109,7 +109,7 @@ import { setupFollowUps, type SetupFollowUps } from '../onboarding/follow-ups';
 import { forgetWaldoNotes, notesSection, waldoNotesBook, waldoNotesHandlers } from './waldo-notes';
 import { ownerMemoryFiles } from '../memory/memory-file-tools';
 import { ianaZone, validZone } from './owner-zone';
-import { forgetHomeCard, homeCardAnswer, homeCardBook, homeCardHandler } from './home-card';
+import { forgetHomeCard, homeCardAnswer, homeCardBook, homeCardFact, homeCardHandler } from './home-card';
 import { APP_HOME_CARD_PATH } from '../../../contracts/src/app/home-card';
 import { ownerTurnTrace, type OwnerTurnEnvelope } from './owner-turn-envelope';
 import { inboundTurn, ownerWords, renderForModel } from './owner-inbound-turn';
@@ -125,7 +125,7 @@ import { workspaceOwnerHost, workspaceRequest, workspaceUploadLease } from './wo
 import { uploadKeeper } from './upload-keeper';
 import { workspaceToolHandlers } from '../tools/live/workspace';
 import { workspaceDownload, workspacePage, workspaceRead } from './console-workspace';
-import { inboxDedupeKey, isHealthChart, LIFE_AREAS, PERSON_RINGS, SCHEDULE_KINDS, setProactivityArgsSchema, SURFACE_CAPABILITIES_V1, toolNameSchema, type ConnectIntent, type ConversationEntry, type ConversationHealthChart, type InboxFactInput, type LLMToolCall, type LLMToolTurn, type OwnerJob, type ScheduleEntry, type StandingGate, type StandingGrantRecord, type ToolName } from '@waldo/contracts';
+import { inboxDedupeKey, isHealthChart, LIFE_AREAS, MODEL_REASONING, PERSON_RINGS, PLANNING_EFFORT, SCHEDULE_KINDS, setProactivityArgsSchema, SURFACE_CAPABILITIES_V1, toolNameSchema, type ConnectIntent, type ConversationEntry, type ConversationHealthChart, type InboxFactInput, type LLMToolCall, type LLMToolTurn, type OwnerJob, type ScheduleEntry, type StandingGate, type StandingGrantRecord, type ToolName } from '@waldo/contracts';
 import { ensureSchema } from '../tracer/schema';
 import { FORGOTTEN, PROFILE_KINDS, claimStore, profile, type ClaimStore, type PinBlock } from '../memory/claims';
 import { APP_CLAIM_TEXT_MAX_V1, APP_GOOGLE_PICTURE_PATH_V1, APP_NODE_CORRECTION_MAX_V1, APP_PERSON_NAME_MAX_V1, APP_SCHEDULE_RECEIPTS_V1, APP_SCHEDULE_TIME_IDS_V1 } from '../../../contracts/src/app/controls';
@@ -350,7 +350,7 @@ import { deepReadHandlers, requestPhoneSyncHandler } from '../tools/live/deep-re
 import { loopInboxPort } from '../inbox/loop-port';
 import { forgetApprovedCalls, keepApprovedCall } from '../inbox/approved-call'; import { toolRoundsStore } from '../conversation/tool-rounds'; import { ledgerState } from '../conversation/turn-rounds';
 import { onboardingArrived } from '../onboarding/core-set'; import { seedKnowTheOwner } from '../onboarding/know-the-owner';
-import { FACTS_MERGE_MS, loopJobs } from '../tasks/loop-jobs';
+import { FACTS_MERGE_MS, loopJobs, type FactsCause } from '../tasks/loop-jobs';
 import { quietEndsAt, runLoopTimer, seedLoop, syncLoopDue, type OneLoopDeps } from '../tasks/one-loop'; import { loopCheckpoints } from '../tasks/loop-checkpoint';
 import { runLease } from '../tasks/run-lease';
 import { ownerOutput } from '../output/owner-output';
@@ -3593,11 +3593,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
   }
   // Ingress calls this after it writes an inbox fact. A burst makes one loop_run row a merge window out; the
   // Scheduler re-arms the shared alarm for it.
-  async loopFactsArrived(windowMs?: number): Promise<void> {
-    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived(windowMs);
+  async loopFactsArrived(windowMs?: number, cause?: FactsCause): Promise<void> {
+    await loopJobs(this.ctx.storage.sql, new Scheduler(this.ctx.storage.sql, this.ctx.storage, productionDeps()), Date.now).factsArrived(windowMs, cause);
   }
   // The inbox every writer appends to. A new fact wakes the loop in its merge window, or sooner when a writer asks.
-  private loopInbox(windowMs?: number) { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived(windowMs)); })); }
+  private loopInbox(windowMs?: number) { return this.output().observed(inboxStore(this.ctx.storage.sql, Date.now, () => { this.ctx.waitUntil(this.loopFactsArrived(windowMs, 'inbox')); })); }
   // The batch the ingress consumer and backfill deliver; returns how many were new.
   async appendFacts(inputs: readonly InboxFactInput[]): Promise<number> {
     const inbox = this.loopInbox();
@@ -6137,12 +6137,15 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       now: Date.now, zone: () => clock.timezone, locale: () => clock.locale(), baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(), checkUps: { book: checkUps, reachable: () => this.appBound() },
       notes: () => notesSection(seedKnowTheOwner(storage.sql, Date.now())), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), checkUpsLine(checkUps, clock.timezone, Date.now()), runningTasksLine(this.jobs(), Date.now()),
-        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED].filter(Boolean),
+        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED, homeCardFact(homeCardBook(storage.sql).read(), at => localIso(at, clock.timezone), Date.now())].filter(Boolean),
       inventory: runInventory,
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
       madeLines: trace => { const lines = wakeMade.get(trace) ?? []; wakeMade.delete(trace); return lines; },
       untold: untoldBook(storage.sql), unsent: untoldBook(storage.sql, 'wake_unreached'), reached: () => this.reached(), checkpoints: loopCheckpoints(storage.sql, Date.now), runs,
+      // What a loop run asks the chat model for when Waldo has set no effort: a planning run under WALDO_STRONG_ROLES asks for
+      // PLANNING_EFFORT, any other for the model's own (owner-turn.ts renderRequest).
+      defaultEffort: () => this.env.WALDO_STRONG_ROLES === '1' && loopRunRole(this.env.WAKE_MODEL_LOOK) === 'plans' ? PLANNING_EFFORT : MODEL_REASONING[ownerModels(modelAccess).chat]?.effort,
       // The lease scope is the run's currentness check: the responder checks it before every model call and tool step, so an
       // owner's message fences the wake at its next safe point (ClosedRunError) and the wake is placed again after it.
       run: async (trace, text, scope) => {

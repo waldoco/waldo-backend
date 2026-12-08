@@ -2,7 +2,7 @@ import { armMemoryReview, reviewOf, type MemoryReview } from '../memory/review-t
 import { ClosedRunError, type RunEffectScope } from '../channels/run-effect-scope';
 import { INWARD_RECEIPTS_HEADER } from '../conversation/inward-receipts';
 import type { LifeView } from '../memory/life-view';
-import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type RunTimer } from '@waldo/contracts';
+import { MODEL_CONTEXT_SPECS, type EndRunArgs, type ModelName, type ReasoningEffort, type RunTimer } from '@waldo/contracts';
 import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runContextText, whatsAhead, type InventoryLine } from '../prompt/run-context';
@@ -97,6 +97,9 @@ export type OneLoopDeps = Readonly<{
   lifeReview?: (which: MemoryReview, inventory?: readonly InventoryLine[]) => Promise<void>;
   // Runs that ended with a card waiting, kept so the run after the owner decides carries on from them (tasks/loop-checkpoint.ts).
   checkpoints?: Pick<LoopCheckpoints, 'save' | 'take' | 'drop'>;
+  // The effort a loop run asks for when Waldo has set none, shown to the run beside the one it set; absent, the run is told
+  // only that it runs at the model's default.
+  defaultEffort?: () => ReasoningEffort | undefined;
 }>;
 export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline' | 'beat'; held: 'spend' | 'owner' | 'wake' | 'breaker' | null; until?: string }>;
 export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'held_unreached' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
@@ -120,9 +123,10 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
     if (timer.op === 'skip') { await deps.jobs.skip(timer.id, timer.reason, 'model'); continue; }
     if (timer.op === 'rhythm') { deps.jobs.setRhythm({ day_minutes: timer.day_minutes, night_minutes: timer.night_minutes }); continue; }
     if (timer.op === 'facts_spacing') { deps.jobs.setFactsSpacing(timer.minutes); continue; }
+    if (timer.op === 'effort') { deps.jobs.setEffort(timer.level); continue; }
     const at = Math.max(floor, epochOf(timer.at, deps.zone()));
     if (timer.op === 'move') await deps.jobs.move(timer.id, at, 'model');
-    else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model' });
+    else await deps.jobs.arm({ id: `follow_up:${jobId}:${index}`, kind: 'follow_up', due_at: at, note: timer.note, set_by: 'model', ...(timer.effort ? { effort: timer.effort } : {}) });
   }
 };
 
@@ -130,6 +134,11 @@ const applyTimers = async (deps: OneLoopDeps, timers: readonly RunTimer[], jobId
 const spacingFact = (minutes: number) => minutes === 0
   ? 'Facts spacing: 0 minutes. The next new fact wakes a run within about two minutes (timers op "facts_spacing").'
   : `Facts spacing: ${minutes} minutes. A new fact that comes within ${minutes} minutes of a run's start waits until then and is read with the others that came meanwhile; the first after a quiet spell wakes a run within about two minutes (timers op "facts_spacing").`;
+
+// The effort runs ask for, so Waldo sees it before changing it.
+const effortFact = (set: ReasoningEffort | null, fallback: ReasoningEffort | undefined) => set
+  ? `Run effort: ${set}, as you set it (timers op "effort").`
+  : fallback ? `Run effort: ${fallback}, the default (timers op "effort").` : 'Run effort: the model\'s default (timers op "effort").';
 
 // Changes made with no card that no message has carried yet, a run fenced after making them among them: the run sees them,
 // so it does not make one again, and they ride under its next message.
@@ -175,7 +184,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     goals: deps.life.goals(), notes: deps.notes(), lifeSummary: deps.life.summary(), ...(files === undefined ? {} : { files }),
     told: [...await deps.told.today(zone, at), ...(deps.outbox.pending?.() ?? []).map(send => ({ at: send.at, surface: 'the outbox, not delivered yet', kind: 'said' as const,
       words: send.deliverAt === undefined ? send.words : `(waits for the end of the owner's quiet hours) ${send.words}` }))],
-    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
+    timers: deps.jobs.upcoming().filter(other => !dueRows.some(due => due.id === other.id)), standingFacts: [...await deps.standingFacts(), spacingFact(deps.jobs.factsSpacing()), effortFact(deps.jobs.effort(), deps.defaultEffort?.()), ...untoldFact(deps), ...(reached ? unsentFact(kept) : [UNREACHED])], inventory,
     ahead: whatsAhead({ now: at, zone, inventory, ...(deps.openLoops ? { loops: deps.openLoops() } : {}), extra: await deps.ahead?.() ?? [] }),
   };
   const contextFor = (shown: typeof page.facts) => runContextText({ ...base, facts: shown,
@@ -208,6 +217,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     deps.record(row('failed', error instanceof Error ? error.name : null));
     throw error;
   };
+  const effort = deps.jobs.runEffort(dueRows.map(due => due.id));
   let end: EndRunArgs | null;
   let ran: RoundInput[] = [];
   let flagged = resumed?.flagged === true;
@@ -216,7 +226,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   for (;;) {
     ran = [...(resumed?.turns ?? [])];
     const carry = { ...(resumed ? { resume: resumed } : {}), ranTool: (round: RoundInput) => { ran.push(round); }, flagged: () => { flagged = true; } };
-    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts, ...carry }); break; }
+    try { end = await deps.run(trace, text, { ...deps.lease.scope(trace, at + (deps.runMs ?? 4 * 60_000)), readFacts, ...carry, ...(effort ? { effort } : {}) }); break; }
     catch (error) {
       if (!(error instanceof OversizeError) || shown.length === 0) return failed(error);
       shown = shown.slice(0, Math.floor(shown.length / 2));
@@ -271,7 +281,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   // cursor: either would sit unread until some later fact, so a facts run is placed for them. Facts that came in meanwhile wait
   // out the spacing like any; a backlog the run could not show is read next, in the merge window.
   const backlog = shown.length < page.facts.length || page.next !== null;
-  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived(backlog ? FACTS_MERGE_MS : undefined);
+  if ((await deps.inbox.since(deps.lease.cursor(), 1)).facts.length > 0) await deps.jobs.factsArrived(backlog ? FACTS_MERGE_MS : undefined, 'inbox');
   return settled.outcome;
 };
 
@@ -309,6 +319,12 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
     if (deps.lifeReview) await deps.lifeReview(which, inventory);
     deps.jobs.complete(job.id);
     if (deps.lifeReview) await armMemoryReview(deps.jobs, which, deps.now(), deps.zone());
+    return null;
+  }
+  // A facts run only mail woke has nothing left to read once a run has read the whole inbox (one that read the mail as it landed,
+  // with whats_new_since): it ends unrun. Anything else that woke it (an answer, an edit) is not in the inbox, so it runs.
+  if (job.kind === 'facts' && deps.jobs.wokeByInboxOnly(id) && (await deps.inbox.since(deps.lease.cursor(), 1)).facts.length === 0) {
+    await deps.jobs.skip(id, 'a run already read its facts', 'baseline');
     return null;
   }
   // A beat that comes due beside another due run steps aside: that run looks in anyway, and the next beat moves out from it.

@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '@waldo/contracts';
 import type { Scheduler } from '../scheduler/multiplexer';
 
 // The brain's timed runs live in the owner object's one job table, `schedule`, as `loop_run` rows: the Scheduler
@@ -30,6 +31,14 @@ export const FACTS_MERGE_MS = 2 * 60_000;
 // op "facts_spacing"); this is where it starts.
 export const DEFAULT_FACTS_SPACING_MINUTES = 15;
 const FACTS_SPACING = 'CREATE TABLE IF NOT EXISTS loop_facts_spacing (slot INTEGER PRIMARY KEY CHECK (slot = 1), minutes INTEGER, last_run_at INTEGER)';
+// The effort Waldo set for the runs it starts (end_run timers op "effort"), under STANDING_EFFORT, and the effort of the one run
+// a timer it added starts, under that timer's id until the timer runs or is skipped. No row: the run asks for none of its own.
+const RUN_EFFORT = "CREATE TABLE IF NOT EXISTS loop_run_effort (id TEXT PRIMARY KEY, level TEXT NOT NULL CHECK (level IN ('low','medium','high')))";
+const STANDING_EFFORT = '*';
+// What woke each waiting facts run: inbox appends only (other = 0), or anything else as well (an owner's answer, undo or edit,
+// onboarding, a caller that does not say). Only the first may end unrun, once a run has read everything in the inbox.
+const FACTS_WOKE = 'CREATE TABLE IF NOT EXISTS loop_facts_woke (id TEXT PRIMARY KEY, other INTEGER NOT NULL)';
+export type FactsCause = 'inbox' | 'other';
 
 const NOTES = `CREATE TABLE IF NOT EXISTS loop_timer_notes (
   id TEXT PRIMARY KEY,
@@ -42,18 +51,34 @@ const NOTES = `CREATE TABLE IF NOT EXISTS loop_timer_notes (
 )`;
 
 export type LoopJob = Readonly<{ id: string; kind: LoopJobKind; due_at: number | null; note: string; status: LoopJobStatus; set_by: SetBy; attempts: number; reason: string | null }>;
-type NewJob = Readonly<{ id: string; kind: LoopJobKind; due_at: number; note: string; set_by: SetBy }>;
+type NewJob = Readonly<{ id: string; kind: LoopJobKind; due_at: number; note: string; set_by: SetBy; effort?: ReasoningEffort }>;
 type Row = { id: string; kind: LoopJobKind; note: string; status: LoopJobStatus; set_by: SetBy; reason: string | null; due_at: number | null; attempts: number | null };
 const SELECT = 'SELECT n.id, n.kind, n.note, n.status, n.set_by, n.reason, s.due_at, s.attempts FROM loop_timer_notes n';
 
 export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'cancel'>, now: () => number) => {
   sql.exec(NOTES);
   sql.exec(FACTS_SPACING);
+  sql.exec(FACTS_WOKE);
+  const woke = (id: string, cause: FactsCause) => {
+    sql.exec('INSERT INTO loop_facts_woke (id, other) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET other = MAX(other, excluded.other)', id, cause === 'other' ? 1 : 0);
+  };
+  const wokeByInboxOnly = (id: string): boolean => sql.exec<{ other: number }>('SELECT other FROM loop_facts_woke WHERE id = ?', id).toArray()[0]?.other === 0;
   const spacing = () => sql.exec<{ minutes: number | null; last_run_at: number | null }>('SELECT minutes, last_run_at FROM loop_facts_spacing WHERE slot = 1').toArray()[0];
   const factsSpacing = (): number => spacing()?.minutes ?? DEFAULT_FACTS_SPACING_MINUTES;
   const setFactsSpacing = (minutes: number) => { sql.exec('INSERT INTO loop_facts_spacing (slot, minutes) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET minutes = excluded.minutes', minutes); };
   // A run of the brain started now: the spacing for the facts behind it counts from here.
   const ran = (at: number) => { sql.exec('INSERT INTO loop_facts_spacing (slot, last_run_at) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET last_run_at = excluded.last_run_at', at); };
+  sql.exec(RUN_EFFORT);
+  const effortOf = (id: string): ReasoningEffort | null => sql.exec<{ level: ReasoningEffort }>('SELECT level FROM loop_run_effort WHERE id = ?', id).toArray()[0]?.level ?? null;
+  const setEffortOf = (id: string, level: ReasoningEffort) => { sql.exec('INSERT INTO loop_run_effort (id, level) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET level = excluded.level', id, level); };
+  const effort = () => effortOf(STANDING_EFFORT);
+  const setEffort = (level: ReasoningEffort) => setEffortOf(STANDING_EFFORT, level);
+  // The effort the run that fires these rows asks for: the highest any of them carries, else the standing one.
+  const runEffort = (ids: readonly string[]): ReasoningEffort | null => {
+    const own = ids.map(effortOf).filter((level): level is ReasoningEffort => level !== null);
+    return own.length ? (['high', 'medium', 'low'] as const).find(level => own.includes(level))! : effort();
+  };
+  const dropEffort = (id: string) => { if (id !== STANDING_EFFORT) sql.exec('DELETE FROM loop_run_effort WHERE id = ?', id); };
   const get = (id: string): LoopJob | null => {
     const row = sql.exec<Row>(`${SELECT} LEFT JOIN schedule s ON s.id = n.id WHERE n.id = ?`, id).toArray()[0];
     return row ? { ...row, attempts: row.attempts ?? 0 } : null;
@@ -63,6 +88,7 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   const arm = async (job: NewJob): Promise<LoopJob> => {
     if (get(job.id) === null) {
       sql.exec("INSERT INTO loop_timer_notes (id, kind, note, set_by, status, created_at) VALUES (?,?,?,?, 'armed', ?)", job.id, job.kind, job.note, job.set_by, now());
+      if (job.effort) setEffortOf(job.id, job.effort);
       await place(job.id, job.due_at);
     }
     return get(job.id)!;
@@ -78,14 +104,17 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   const skip = async (id: string, reason: string, by: SetBy): Promise<boolean> => {
     if (get(id)?.status !== 'armed') return false;
     sql.exec("UPDATE loop_timer_notes SET status = 'skipped', set_by = ?, reason = ? WHERE id = ?", by, reason, id);
+    dropEffort(id);
     await scheduler.cancel(id);
     return true;
   };
   // A run that could not go yet (the lease was held, the owner's message fenced it, quiet hours) is placed again; the
   // Scheduler's settle of the current firing leaves the newer row in place.
   const postpone = async (id: string, dueAt: number) => { if (get(id)?.status === 'armed') await place(id, dueAt); };
-  const complete = (id: string, reason?: string) =>
-    sql.exec("UPDATE loop_timer_notes SET status = 'done', reason = COALESCE(?, reason) WHERE id = ? AND status = 'armed'", reason ?? null, id).rowsWritten > 0;
+  const complete = (id: string, reason?: string) => {
+    dropEffort(id);
+    return sql.exec("UPDATE loop_timer_notes SET status = 'done', reason = COALESCE(?, reason) WHERE id = ? AND status = 'armed'", reason ?? null, id).rowsWritten > 0;
+  };
   const upcoming = (limit = 20): readonly LoopJob[] =>
     sql.exec<Row>(`${SELECT} JOIN schedule s ON s.id = n.id WHERE n.status = 'armed' ORDER BY s.due_at LIMIT ?`, limit)
       .toArray().map(row => ({ ...row, attempts: row.attempts ?? 0 }));
@@ -94,16 +123,20 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   // whose fact the owner is waiting on (an answer, a decided card, the owner waking) names a window: it pulls the run forward
   // and is not held by the spacing. Nothing pushes a waiting run back. A waiting run whose row is not armed (running, paused by
   // an older release, or lost) is placed again.
-  const factsArrived = async (windowMs?: number): Promise<LoopJob> => {
+  const factsArrived = async (windowMs?: number, cause: FactsCause = 'other'): Promise<LoopJob> => {
     const at = now(), last = spacing()?.last_run_at ?? null;
     const due = windowMs !== undefined ? at + windowMs : Math.max(at + FACTS_MERGE_MS, last === null ? 0 : last + factsSpacing() * 60_000);
     const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
     if (waiting) {
       const row = sql.exec<{ status: string; due_at: number }>('SELECT status, due_at FROM schedule WHERE id = ?', waiting.id).toArray()[0];
       if (!row || row.status !== 'armed' || row.due_at > due) await place(waiting.id, due);
+      woke(waiting.id, cause);
       return get(waiting.id)!;
     }
-    return arm({ id: `facts:${at}`, kind: 'facts', due_at: due, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
+    sql.exec("DELETE FROM loop_facts_woke WHERE id NOT IN (SELECT id FROM loop_timer_notes WHERE status = 'armed')");
+    const armed = await arm({ id: `facts:${at}`, kind: 'facts', due_at: due, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
+    woke(armed.id, cause);
+    return armed;
   };
   // Every armed row whose time has come, oldest first: the run that starts now reads them all.
   const dueBy = (at: number): readonly LoopJob[] =>
@@ -121,7 +154,7 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   sql.exec(SEEDED_ZONE);
   const seededZone = (): string | null => sql.exec<{ zone: string }>('SELECT zone FROM loop_seed_zone WHERE slot = 1').toArray()[0]?.zone ?? null;
   const setSeededZone = (zone: string) => { sql.exec('INSERT INTO loop_seed_zone (slot, zone) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET zone = excluded.zone', zone); };
-  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, armedWith, rhythm, setRhythm, factsSpacing, setFactsSpacing, ran, seededZone, setSeededZone };
+  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, wokeByInboxOnly, armedWith, rhythm, setRhythm, factsSpacing, setFactsSpacing, effort, setEffort, runEffort, ran, seededZone, setSeededZone };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 
