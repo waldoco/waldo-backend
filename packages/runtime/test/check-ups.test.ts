@@ -27,7 +27,6 @@ const setup = (sql: SqlStorage, storage: DurableObjectStorage) => {
   const clock = { now: T0 }, now = () => clock.now;
   const scheduler = new Scheduler(sql, storage, { ...productionDeps(), now });
   const facts = inboxStore(sql, now), book = checkUpBook(sql, now), outbox = memoryOutbox(), prompts: string[] = [];
-  const reach = { app: true };
   let reply: (text: string) => EndRunArgs | null = () => nothingToSend();
   let fact = 0;
   const deps: OneLoopDeps = {
@@ -35,7 +34,7 @@ const setup = (sql: SqlStorage, storage: DurableObjectStorage) => {
     life: { summary: () => 'Life model: nothing yet.', goals: () => '' }, now, zone: () => ZONE, localNow: () => '2026-11-30T07:00', notes: () => '',
     standingFacts: async () => [checkUpsLine(book, ZONE, now())], inventory: () => [], consent: () => true, quietUntil: () => null,
     run: async (_t, text) => { prompts.push(text); return reply(text); }, record: () => {}, newId: () => String(++fact),
-    checkUps: { book, reachable: () => reach.app },
+    checkUps: { book },
   };
   const event = (event_id: string, title: string, starts_at: string | null, ends_at: string | null, extra: { account?: string; change?: 'created' | 'moved' | 'cancelled' } = {}) =>
     facts.append({ dedupe_key: `cal-${++fact}`, occurred_at: starts_at ? Date.parse(starts_at.length > 10 ? starts_at : `${starts_at}T00:00:00+05:30`) : now(),
@@ -45,7 +44,7 @@ const setup = (sql: SqlStorage, storage: DurableObjectStorage) => {
     await seedLoop(deps);
     await scheduler.dispatchDue({ loop_run: async entry => { await runLoopTimer(deps, entry.payload_refs.id!); } });
   };
-  return { clock, book, deps, outbox, prompts, reach, event, wakes, pass, answer: (next: typeof reply) => { reply = next; } };
+  return { clock, book, deps, outbox, prompts, event, wakes, pass, answer: (next: typeof reply) => { reply = next; } };
 };
 
 describe('check-up wakes', () => {
@@ -65,7 +64,7 @@ describe('check-up wakes', () => {
     });
   });
 
-  it('follows a moved event, and arms nothing while check-ups are off or the owner has no app', async () => {
+  it('follows a moved event, and keeps its wake while check-ups are off', async () => {
     await world('check-ups-moved', async w => {
       w.event('run1', 'Morning run', '2026-11-30T09:00:00+05:30', '2026-11-30T10:00:00+05:30');
       await w.pass();
@@ -75,28 +74,21 @@ describe('check-up wakes', () => {
 
       w.book.set({ on: false });
       await w.pass();
-      expect(w.wakes()).toEqual([]);
-      w.book.set({ on: true });
-      await w.pass();
       expect(w.wakes()).toEqual([{ id: 'check_up:run1@2026-11-30T18:00:00+05:30', due: at('18:30') }]);
-
-      w.reach.app = false;
-      await w.pass();
-      expect(w.wakes()).toEqual([]);
     });
   });
 
-  it('skips an event, or its whole series, the owner never wants checked, and one the model skipped stays skipped', async () => {
+  it('wakes for an event, or a series, the owner never wants checked, and one the model skipped stays skipped', async () => {
     await world('check-ups-never', async w => {
       w.event('standup_20261130T043000Z', 'Standup', '2026-11-30T10:00:00+05:30', '2026-11-30T10:15:00+05:30');
       w.event('gym1', 'Gym', '2026-11-30T18:00:00+05:30', '2026-11-30T19:00:00+05:30');
       w.book.set({ never: { event_id: 'standup_20261129T043000Z', title: 'Standup', series: true } });
       await w.pass();
-      expect(w.wakes().map(wake => wake.id)).toEqual(['check_up:gym1@2026-11-30T19:00:00+05:30']);
+      expect(w.wakes().map(wake => wake.id).sort()).toEqual(['check_up:gym1@2026-11-30T19:00:00+05:30', 'check_up:standup_20261130T043000Z@2026-11-30T10:15:00+05:30']);
 
       await w.deps.jobs.skip('check_up:gym1@2026-11-30T19:00:00+05:30', 'owner is travelling', 'model');
       await w.pass();
-      expect(w.wakes()).toEqual([]);
+      expect(w.wakes().map(wake => wake.id)).toEqual(['check_up:standup_20261130T043000Z@2026-11-30T10:15:00+05:30']);
     });
   });
 
@@ -126,6 +118,27 @@ describe('a check-up run', () => {
       expect(prompt).toContain('Check-up due: "Morning run" (09:00 to 10:00, Google Calendar, event_id run1)');
       expect(prompt).toContain("Check-ups (the owner's settings): on; meetings not asked yet; activity on; other events on.");
       expect(w.outbox.sent).toEqual([expect.objectContaining({ words: 'Did the morning run happen?', replies: ['Done', 'Partly', 'Skipped'], checkUp: true })]);
+    });
+  });
+
+  it('with check-ups off, or an event never to be checked, the run still runs and its message is held', async () => {
+    await world('check-ups-held', async w => {
+      w.event('run1', 'Morning run', '2026-11-30T09:00:00+05:30', '2026-11-30T10:00:00+05:30');
+      w.event('standup_20261130T043000Z', 'Standup', '2026-11-30T10:00:00+05:30', '2026-11-30T10:15:00+05:30');
+      w.book.set({ on: false, never: { event_id: 'standup_20261129T043000Z', title: 'Standup', series: true } });
+      await w.pass();
+      w.clock.now = at('08:00');
+      await w.pass();
+      w.answer(() => ({ outcome: 'ask_owner', reason: 'nothing on the watch', message: 'Did it happen?', replies: ['Done', 'Partly', 'Skipped'] }));
+      w.clock.now = at('10:50');
+      await w.pass();
+      // Both came due by now, so they are one run.
+      expect(w.prompts.at(-1)).toContain('Check-up due: "Morning run"');
+      expect(w.prompts.at(-1)).toContain('Check-up due: "Standup"');
+      expect(w.prompts.at(-1)).toContain('Check-ups are off: a check-up run still verifies and records what it finds');
+      expect(w.outbox.sent).toEqual([]);
+      w.book.set({ on: true });
+      expect(checkUpsLine(w.book, ZONE, w.clock.now)).toContain('Never checked (verified and recorded, never told or asked): "Standup" (whole series)');
     });
   });
 
