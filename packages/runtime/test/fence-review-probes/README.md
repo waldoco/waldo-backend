@@ -6,5 +6,5 @@ To run a probe on the pull request's head, copy it into that worktree's `test/` 
 
 | Probe | Pull request | Finding |
 |---|---|---|
-| fence-review-pending-mark | waldoco/waldo-backend#2520 | Pending outside facts shown in the owner's turn do not mark it, so a note saved from them is stored as Waldo's inference from the owner's message. |
+| fence-review-pending-mark | waldoco/waldo-backend#2520 (merged; F36 open) | Pending outside facts shown in the owner's turn do not mark it, so a note saved from them is stored as Waldo's inference from the owner's message. |
 | fence-review-skill-index | none (pre-existing, from #2476) | F37: a skill summary Waldo wrote after outside content enters every run's skill index unquoted and unlabelled. Fails on integration until fixed. |
