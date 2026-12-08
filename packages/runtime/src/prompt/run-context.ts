@@ -83,6 +83,10 @@ export const OUTCOME_INSTRUCTION = [
 export const inventoryText = (lines: readonly InventoryLine[]): string =>
   lines.length ? `What exists:\n${lines.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}` : '';
 
+// One new fact as every run reads it, a Waldo-started run and the owner's own turn alike.
+export const factLine = (fact: InboxFact, zone: string): string =>
+  `- ${time(fact.at, zone)} [${fact.kind} · ${fact.source}${fact.external ? ' · outside sender' : ''}] ${fact.summary}${fact.read_with ? ` (read with ${fact.read_with}, ref ${fact.id})` : ''}${fact.shown_at === undefined ? '' : ` (shown in the owner's turn at ${time(fact.shown_at, zone)})`}`;
+
 // The run's own moment: the time and why it runs, standing facts, what was told today, new facts, timers, what's ahead and what
 // exists. It changes every run and follows the history.
 export const runMomentText = (input: RunContextInput): string => {
@@ -90,7 +94,7 @@ export const runMomentText = (input: RunContextInput): string => {
     ? input.told.map(entry => `- ${time(entry.at, input.zone)} ${entry.kind} on ${entry.surface}: ${entry.words}`).join('\n')
     : '- nothing yet today';
   const facts = input.facts.length
-    ? input.facts.map(fact => `- ${time(fact.at, input.zone)} [${fact.kind} · ${fact.source}${fact.external ? ' · outside sender' : ''}] ${fact.summary}${fact.read_with ? ` (read with ${fact.read_with}, ref ${fact.id})` : ''}`).join('\n')
+    ? input.facts.map(fact => factLine(fact, input.zone)).join('\n')
     : '- nothing new since the last run';
   const timers = input.timers.length
     ? input.timers.map(job => `- ${job.id} at ${job.due_at === null ? "unset" : time(job.due_at, input.zone)} (${job.set_by}): ${job.note}`).join('\n')
