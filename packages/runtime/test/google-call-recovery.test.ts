@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSessionState, TOOL_ERRORS, TOOL_SPILL_VIEW_MAX_CHARS, type ToolHandler, type ToolName } from '@waldo/contracts';
+import { buildSessionState, readThreadArgsSchema, TOOL_ERRORS, TOOL_SPILL_VIEW_MAX_CHARS, type ToolHandler, type ToolName } from '@waldo/contracts';
 import { b64url, googleClient, GoogleError } from '../src/connectors/google';
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { sanitise } from '../src/scribe/sanitiser';
@@ -181,6 +181,17 @@ describe('the read_thread index on a long thread', () => {
   const at = '2026-11-04T09:00:00.000Z';
   const spillOf = (messages: readonly Record<string, unknown>[]) =>
     threadSpill({ thread_id: 't', account: null, cursor: null, messages }) as { messages: Record<string, unknown>[]; next: string };
+
+  it('names the read of one message the way read_thread takes it: this thread, and the account by its address', () => {
+    const connection = '0b7c9a52-6f1d-4c3e-9a8b-2d4e6f8a0c1e';
+    const messages = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, from: 'sender@example.test', at, subject: 'Notes', body: 'x'.repeat(2_000) }));
+    const view = threadSpill({ thread_id: 't9', account: { connection_id: connection, email: 'owner@example.test' }, cursor: null, messages }) as { next: string };
+    const call = /read_thread with (\{.*?\})/.exec(view.next)?.[1];
+    expect(call).toBeDefined();
+    expect(JSON.parse(call!)).toEqual({ thread_id: 't9', account: 'owner@example.test' });
+    expect(readThreadArgsSchema.safeParse({ ...JSON.parse(call!), body_message_id: 'm3', body_offset: 0 }).success).toBe(true);
+    expect(view.next).not.toContain(connection);
+  });
 
   it('drops the openings, then the recipients, before the bodies\' positions and flags', () => {
     const wide = Array.from({ length: 5 }, (_, k) => `a-rather-long-mailbox-name-number-${k}@a-long-company-domain.example.test`);
