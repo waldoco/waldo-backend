@@ -1,5 +1,6 @@
 import type { LLMToolTurn } from '@waldo/contracts';
 import type { ToolOutputStore } from './tool-output-store';
+import { toolOfCall } from '../tools/loader';
 
 // A run's older tool rounds, once more of them stand than one request replays or the call would pass its model's ceiling,
 // give way to a summary the model writes of them, and every result they held stays readable by the id the note names. One
@@ -16,7 +17,8 @@ export const ROUND_SUMMARY_INSTRUCTION = [
 export type RoundSummariser = (rounds: string, earlier: string | null) => Promise<string>;
 
 const STORED = /stored as ([\w.:-]+); call read_tool_output/;
-const label = (turn: LLMToolTurn) => `${turn.call.name} ${turn.call.arguments}`;
+// A loaded tool is named as the tool that ran, not use_tool.
+const label = (turn: LLMToolTurn) => `${toolOfCall(turn.call)} ${turn.call.arguments}`;
 
 export const roundCompaction = (offload: ToolOutputStore | undefined, summarise: RoundSummariser | undefined) => {
   let through = 0, summary: string | null = null, note = '';
