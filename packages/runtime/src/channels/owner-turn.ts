@@ -899,7 +899,9 @@ export const createOwnerResponder = (
           entries[entries.length - 1] = { ...current, content: ownTail + lookBack + built.suffix.text };
           const browserImages = privateOwner?.skillHost?.browserAttachments?.(privateRunScope) ?? [];
           const attachments = openedFiles.with([...(pending ?? []), ...browserImages]);
-          const system = { text: turnPrompt.system, sections: turnPrompt.sections, contextSections: built.suffix.sections };
+          // A loop run's standing sections end its system prompt, so the history's hour marker keeps them for the next run.
+          const standing = ownerTurnActive ? undefined : backgroundScope?.standing;
+          const system = { text: standing ? `${turnPrompt.system}\n\n${standing}` : turnPrompt.system, sections: turnPrompt.sections, contextSections: built.suffix.sections };
           const files = attachments.length ? attachments : undefined;
           // The reply step serves machine turns too (reminders, jobs, cards, briefs); only the owner's own turn, and a late answer
           // to it, gets the chat model.

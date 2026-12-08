@@ -11,7 +11,7 @@ export type RunOutcome =
   | Readonly<{ outcome: 'act' }>
   | Readonly<{ outcome: 'defer'; until: string; note: string }>
   | Readonly<{ outcome: 'silent'; reason: string }>;
-export type ReadOutcome = Readonly<{ outcome: RunOutcome; words: string; timers: readonly RunTimer[] }>;
+export type ReadOutcome = Readonly<{ outcome: RunOutcome; words: string; timers: readonly RunTimer[]; replies?: readonly string[] }>;
 
 export const outcomeOfEnd = (end: EndRunArgs | null): ReadOutcome => {
   if (end === null) return { outcome: { outcome: 'silent', reason: 'the run ended without end_run' }, words: '', timers: [] };
@@ -20,7 +20,7 @@ export const outcomeOfEnd = (end: EndRunArgs | null): ReadOutcome => {
     // A flag line written into the message itself (the chat instruction's form) is read and taken off, like the field.
     const flagged = readSafetyFlag(end.message);
     const safety = end.safety ?? flagged.safety ?? undefined;
-    return { outcome: { outcome: 'speak', ...(safety ? { safety } : {}) }, words: flagged.safety ? flagged.words.trim() : end.message, timers };
+    return { outcome: { outcome: 'speak', ...(safety ? { safety } : {}) }, words: flagged.safety ? flagged.words.trim() : end.message, timers, ...(end.replies ? { replies: end.replies } : {}) };
   }
   if (end.outcome === 'follow_up') return { outcome: end.until ? { outcome: 'defer', until: end.until, note: end.reason } : { outcome: 'act' }, words: '', timers };
   return { outcome: { outcome: 'silent', reason: end.reason }, words: '', timers };

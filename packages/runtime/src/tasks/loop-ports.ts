@@ -25,8 +25,9 @@ export type InboxPort = Readonly<{
 export type ToldEntry = Readonly<{ at: number; surface: string; words: string; kind: 'said' | 'did' | 'owner_replied' | 'reaction' }>;
 export type ToldTodayPort = Readonly<{ today(zone: string, now: number): Promise<readonly ToldEntry[]> }>;
 
-// deliverAt: the epoch ms the message may first go out (the end of the owner's quiet hours); absent, now.
-export type OutboxSend = Readonly<{ words: string; idempotencyKey: string; runId: string; deliverAt?: number }>;
+// deliverAt: the epoch ms the message may first go out (the end of the owner's quiet hours); absent, now. replies: answers the
+// owner can tap. checkUp: a check-up's message, which reaches the app alone with a silent push.
+export type OutboxSend = Readonly<{ words: string; idempotencyKey: string; runId: string; deliverAt?: number; replies?: readonly string[]; checkUp?: true }>;
 // pending: what runs said that the outbox holds and has not delivered yet (told-today is written on delivery), so a run sees a
 // message an earlier run queued a moment ago, or one waiting out the owner's quiet hours.
 export type PendingSend = Readonly<{ at: number; words: string; deliverAt?: number }>;

@@ -23,6 +23,8 @@ export type RunEffectScope = Readonly<{
   // The effort Waldo set for this loop run (end_run timers op "effort"): its calls on the chat model ask for it. Left out, they
   // ask for what they would otherwise.
   effort?: ReasoningEffort;
+  // A loop run's standing sections (prompt/run-context.ts runStandingText): they end its system prompt, ahead of the history.
+  standing?: string;
 }>;
 export class ClosedRunError extends Error {
   constructor() { super('run is closed or expired'); }

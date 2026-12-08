@@ -942,3 +942,56 @@ describe('an owner no surface reaches', () => {
     }, unbound);
   });
 });
+
+// A run Waldo starts keeps what it learns: it revises or re-dates its own notes (the old one stays as history) and keeps its
+// health reads, numbers included. What the owner stated is theirs, and a run's read never replaces it.
+describe('what a run Waldo started remembers', () => {
+  const claimsOf = (name: string) => runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), async (_instance, state) => claimStore(state.storage.sql).allClaims());
+  const seeded = (origin: 'agent' | 'owner') => (state: DurableObjectState) => {
+    claimStore(state.storage.sql).add({ kind: 'fact', text: 'The deck review is on Thursday.', source: origin === 'owner' ? 'stated' : 'inferred', evidence: 'the deck review is Thursday', origin, source_ref: origin === 'owner' ? 'owner, m1' : 'waldo run, loop:1' }, new Date(NOW - 86_400_000).toISOString());
+  };
+  // A loop run reads the inbox, so its note is kept as learned from outside content (untrusted) or as its own (agent): never the owner's.
+  const WALDOS_READ = expect.stringMatching(/^(agent|untrusted)$/);
+  const revise = (id: number) => JSON.stringify({ kind: 'fact', text: 'The deck review moved to Friday.', evidence_quote: 'Calendar: Deck review, Friday 11:00', replaces_id: id });
+
+  it('revises its own note, and the note it replaced stays as history', async () => {
+    model.toolFirst = true; model.toolName = 'remember'; model.toolArgs = revise(1);
+    await drive('one-loop-remember-own', false, false, false, seeded('agent'));
+    expect(model.toolOutputs.join('\n')).toContain('corrected');
+    const claims = await claimsOf('one-loop-remember-own');
+    expect(claims.find(claim => claim.status === 'active')).toMatchObject({ text: 'The deck review moved to Friday.', origin: WALDOS_READ, supersedes_id: 1 });
+    expect(claims.find(claim => claim.id === 1)).toMatchObject({ text: 'The deck review is on Thursday.', status: 'superseded' });
+  });
+
+  it('leaves what the owner stated as it is, and is told to ask them', async () => {
+    model.toolFirst = true; model.toolName = 'remember'; model.toolArgs = revise(1);
+    await drive('one-loop-remember-owner', false, false, false, seeded('owner'));
+    expect(model.toolOutputs.join('\n')).toMatch(/ask the owner/i);
+    expect(await claimsOf('one-loop-remember-owner')).toMatchObject([{ id: 1, text: 'The deck review is on Thursday.', origin: 'owner', status: 'active' }]);
+  });
+
+  it('keeps a health read with its number as its own note', async () => {
+    model.toolFirst = true; model.toolName = 'remember';
+    model.toolArgs = JSON.stringify({ kind: 'health', text: 'Resting heart rate held near 58 bpm this week.', evidence_quote: 'health read, 7-day resting HR' });
+    await drive('one-loop-remember-health', false, false, false);
+    expect(await claimsOf('one-loop-remember-health')).toMatchObject([{ kind: 'health', text: 'Resting heart rate held near 58 bpm this week.', origin: WALDOS_READ, source: 'inferred' }]);
+  });
+});
+
+// A pushed calendar change names its account by connection id (Weight keys an event's versions on it). Its read hint names
+// the account the way query_calendar takes it, by address, so the read the run is pointed at is one the tool accepts.
+describe('a calendar change from a push', () => {
+  it('points the run at a query_calendar read the tool accepts: the account by its address', async () => {
+    const { inboxStore } = await import('../src/inbox/store');
+    const { calendarFactInput } = await import('../src/inbox/calendar');
+    const { queryCalendarArgsSchema } = await import('@waldo/contracts');
+    await drive('one-loop-calendar-hint', false, true, false, state => {
+      inboxStore(state.storage.sql, Date.now).append(calendarFactInput('g-1', 'primary', { id: 'ev1', etag: '"1"', status: 'confirmed', title: 'Physio', start: `${DAY}T10:00:00Z`, end: `${DAY}T11:00:00Z`, all_day: false, created: '' }));
+    });
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    const hint = /read with query_calendar (\{.*?\}), ref/.exec(JSON.parse(run).request.messages.map((m: { content: unknown }) => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n'))?.[1];
+    expect(hint).toBeDefined();
+    expect(JSON.parse(hint!)).toMatchObject({ account: 'owner@example.test', calendar_id: 'primary' });
+    expect(queryCalendarArgsSchema.safeParse(JSON.parse(hint!)).success).toBe(true);
+  });
+});

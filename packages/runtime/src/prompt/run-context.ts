@@ -83,7 +83,9 @@ export const OUTCOME_INSTRUCTION = [
 export const inventoryText = (lines: readonly InventoryLine[]): string =>
   lines.length ? `What exists:\n${lines.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}` : '';
 
-export const runContextText = (input: RunContextInput): string => {
+// The run's own moment: the time and why it runs, standing facts, what was told today, new facts, timers, what's ahead and what
+// exists. It changes every run and follows the history.
+export const runMomentText = (input: RunContextInput): string => {
   const told = input.told.length
     ? input.told.map(entry => `- ${time(entry.at, input.zone)} ${entry.kind} on ${entry.surface}: ${entry.words}`).join('\n')
     : '- nothing yet today';
@@ -97,14 +99,23 @@ export const runContextText = (input: RunContextInput): string => {
     input.files ?? '',
     `Now: ${input.localNow} (${input.zone}). This run: ${input.why}`,
     input.standingFacts.length ? `Facts:\n${input.standingFacts.map(line => `- ${line}`).join('\n')}` : '',
-    `Goals:\n${input.goals || '- none set'}`,
-    input.files === undefined ? `Your notes:\n${input.notes || '- none'}` : '',
-    input.lifeSummary,
     `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
     `New since the last run:\n${facts}${input.nextCursor !== null ? `\n- (more facts wait: call whats_new_since with cursor ${input.nextCursor} to read them now; any you leave come back on the next run)` : ''}`,
     `Timers:\n${timers}`,
     input.ahead?.length ? `What's ahead (the rest of today and the next ${AHEAD_DAYS} days; nothing here is read yet):\n${input.ahead.map(line => `- ${line}`).join('\n')}` : '',
     inventoryText(input.inventory),
-    OUTCOME_INSTRUCTION,
   ].filter(Boolean).join('\n\n');
 };
+
+// What changes rarely from one run to the next: goals, Waldo's notes where no memory files carry them, the life model summary
+// and how a run ends. A run carries it at the end of its system prompt, ahead of the history, so it is read back from the
+// cache while it holds still; the moment (runMomentText) follows the history.
+export const runStandingText = (input: Pick<RunContextInput, 'goals' | 'notes' | 'lifeSummary' | 'files'>): string => [
+  `Goals:\n${input.goals || '- none set'}`,
+  input.files === undefined ? `Your notes:\n${input.notes || '- none'}` : '',
+  input.lifeSummary,
+  OUTCOME_INSTRUCTION,
+].filter(Boolean).join('\n\n');
+
+// Everything a run carries: its standing sections and its moment.
+export const runContextText = (input: RunContextInput): string => `${runStandingText(input)}\n\n${runMomentText(input)}`;

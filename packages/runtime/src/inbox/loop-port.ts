@@ -22,14 +22,18 @@ export type LoopInboxFact = Readonly<{ id: string; at: number; kind: 'mail' | 'c
 const readThread = (body: Readonly<{ thread_id: string; account: string }>) => `read_thread ${JSON.stringify({ thread_id: body.thread_id, account: body.account })}`;
 const HOUR_MS = 3_600_000;
 const iso = (at: number) => new Date(at).toISOString();
-const readEvent = (body: Extract<NonNullable<InboxFact['body']>, { kind: 'calendar' }>): string => {
+// A pushed calendar fact names its account by connection id (Weight keys an event's versions on it); query_calendar takes the
+// account's address, so the read names the address the connection id resolves to, or no account when none does.
+export type AccountAddress = (account: string) => string | null;
+const readEvent = (body: Extract<NonNullable<InboxFact['body']>, { kind: 'calendar' }>, address?: AccountAddress): string => {
   const start = Date.parse(body.starts_at ?? body.previous_starts_at ?? ''), end = Date.parse(body.ends_at ?? body.previous_ends_at ?? '');
   const window = Number.isFinite(start) ? { date_range: { from: iso(start), to: iso(Number.isFinite(end) && end > start ? end : start + HOUR_MS) } } : {};
-  return body.account === 'phone' ? `query_phone_calendar ${JSON.stringify(window)}`
-    : `query_calendar ${JSON.stringify({ account: body.account, calendar_id: body.calendar_id, ...window })}`;
+  if (body.account === 'phone') return `query_phone_calendar ${JSON.stringify(window)}`;
+  const account = body.account.includes('@') ? body.account : address?.(body.account) ?? null;
+  return `query_calendar ${JSON.stringify({ ...(account ? { account } : {}), calendar_id: body.calendar_id, ...window })}`;
 };
 
-export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean): LoopInboxFact => {
+export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string) => boolean, address?: AccountAddress): LoopInboxFact => {
   const id = String(fact.seq), at = fact.occurred_at || fact.received_at;
   const body = fact.body;
   if (body === null) return { id, at, kind: 'other', source: 'inbox', summary: 'A stored event this build cannot read.' };
@@ -49,7 +53,7 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
     }
     case 'calendar': return { id, at, kind: 'calendar', source: body.account,
       summary: `Calendar ${body.change}${body.waldo_block ? ` (a ${body.waldo_block.replace('_', ' ')} block Waldo placed)` : ''}: ${body.title}${body.starts_at ? ` at ${body.starts_at}` : ''}${body.change === 'moved' && body.previous_starts_at ? `, was ${body.previous_starts_at}` : ''}${body.change === 'cancelled' && !body.starts_at && body.previous_starts_at ? ` (was at ${body.previous_starts_at})` : ''}`,
-      read_with: readEvent(body) };
+      read_with: readEvent(body, address) };
     case 'health_landed': return { id, at, kind: 'health', source: body.source, summary: `New ${body.source} readings for ${body.day}: ${body.signals.join(', ')}`, read_with: 'get_health' };
     case 'health_changed': return { id, at, kind: 'health', source: 'health', summary: `Health scores changed for ${body.day}${body.reasons.length ? `: ${body.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ')}` : ''}`, read_with: 'get_health' };
     case 'device': return body.event === 'owner_woke'
@@ -82,11 +86,11 @@ export const loopFact = (fact: InboxFact | UnreadableFact, known?: (from: string
 };
 
 // known: whether a mail sender is one of the owner's people (People map addresses, contacts); absent, no mail is marked a stranger's.
-export const loopInboxPort = (inbox: InboxPort, known?: (from: string) => boolean) => ({
+export const loopInboxPort = (inbox: InboxPort, known?: (from: string) => boolean, address?: AccountAddress) => ({
   since(cursor: string | null, limit: number): Readonly<{ facts: readonly LoopInboxFact[]; next: string | null }> {
     const from = cursor === null ? 0 : Number(cursor);
     if (!Number.isSafeInteger(from) || from < 0) throw new RangeError('invalid inbox cursor');
     const page = inbox.listSince(from, Math.min(Math.max(1, limit), 200));
-    return { facts: page.facts.map(fact => fact.trace_id ? { ...loopFact(fact, known), trace_id: fact.trace_id } : loopFact(fact, known)), next: page.next === null ? null : String(page.next) };
+    return { facts: page.facts.map(fact => fact.trace_id ? { ...loopFact(fact, known, address), trace_id: fact.trace_id } : loopFact(fact, known, address)), next: page.next === null ? null : String(page.next) };
   },
 });

@@ -9,7 +9,7 @@ type Sql = Pick<SqlStorage, 'exec'>;
 // The tools a loop run starts with: the reads outside text may reach, the proposing tools that raise their own card, and the
 // owner's notes, loops and Home card. Through find_tools it reaches the rest; what it may do is checked per call at dispatch.
 const LOOP_RUN_TOOLS: readonly ToolName[] = [...new Set<ToolName>([...OUTSIDE_TEXT_READS, 'send_email', 'propose_calendar_change', 'propose_action',
-  'close_loop', 'list_loops', 'remember', 'open_loop', 'read_notes', 'rewrite_notes', 'memory_files', 'write_home_card'])];
+  'close_loop', 'list_loops', 'remember', 'open_loop', 'read_notes', 'rewrite_notes', 'memory_files', 'write_home_card', 'record_check_up'])];
 // UNDOABLE_INWARD: a run may also set a reminder, which the owner can undo.
 export const loopRunTools = (undoable: boolean): readonly ToolName[] => (undoable ? [...LOOP_RUN_TOOLS, 'set_reminder'] : LOOP_RUN_TOOLS);
 

@@ -1,5 +1,5 @@
 import { PERSON_RINGS, rememberArgsSchema, setHealthBaselineArgsSchema, type SetHealthBaselineArgs, forgetMemoryArgsSchema, readMemoryArgsSchema, TOOL_PERMISSIONS, triggerTypeSchema, type ToolHandler, type ToolName, type ReadMemoryArgs, type RememberArgs, type ForgetMemoryArgs } from '@waldo/contracts';
-import { claimConfidence, evidenceRefsOf, FORGOTTEN, ground, normalizeForGrounding, OUTSIDE_REF, quotesWords, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
+import { claimConfidence, evidenceRefsOf, FORGOTTEN, ground, HEALTH_NOTES_OFF, normalizeForGrounding, OUTSIDE_REF, quotesWords, textFingerprint, WALDO_RUN_REF, type Claim, type ClaimStore } from '../../memory/claims';
 import { carriesTopic, forgettableTopic, hidesTopic } from '../../memory/forget-guard';
 import { NODE_STATEMENT } from '../../memory/node-sources';
 import { setHealthBaseline } from '../../memory/health-baselines';
@@ -108,30 +108,75 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
   // A claim a turn may read: nothing being forgotten. A note learned from outside content reads like any other, with its origin
   // shown. A person is shown only through such a claim.
   const readable = (claim: Claim) => !hidden(claim);
+  // The people a claim names, linked in the same commit as the claim (the store carries a corrected claim's people to its new
+  // wording). A ref is checked again as the commit runs, so a person forgotten meanwhile writes nothing.
+  const linkPeople = (id: number, links: NonNullable<RememberArgs['people']>) => {
+    if (!links.length) return {};
+    const people = store.people.link(id, links, now());
+    // A new person whose name memory already holds: which one is meant is the model's call, so it is shown the others.
+    // Like a read, it shows each one only through claims this turn may read.
+    const namesakes = links.flatMap((link, index) => link.name === undefined ? [] : store.people.all()
+      .filter(row => row.id !== people[index] && row.name.trim().toLowerCase() === link.name!.trim().toLowerCase())
+      .flatMap(row => {
+        const claims = store.people.claimsOf(row.id).filter(readable);
+        return claims.length ? [{ person: row.id, name: row.name, relations: [...new Set(claims.flatMap(claim => claim.relation ? [claim.relation] : []))].slice(0, 3) }] : [];
+      }));
+    return { people, ...(namesakes.length ? { same_name: namesakes, note: 'Memory already holds someone with this name. If this note is about one of them, correct it with replaces_id and people ref; otherwise it stays a new person.' } : {}) };
+  };
+  const STALE = 'A person this names was forgotten or removed just now, so nothing was saved. Read memory with people: true and try again.';
   // A run Waldo started has no owner message, so what it saves is its own read: an agent note sourced to the run, or, once the
-  // run has read outside content, a note learned from that content, as in chat. It replaces nothing, names no one and carries
-  // no health detail (synced readings are read live and never kept in memory), so it cannot change what the owner told Waldo.
+  // run has read outside content, a note learned from that content, as in chat. It may revise or re-date its own notes (the
+  // replaced one stays as history), name people and keep its health reads, numbers included. What the owner stated is theirs:
+  // a run never replaces it.
   const ranByWaldo = async (args: RememberArgs, ctx: MemoryToolContext) => {
     const run = ctx.memoryRun;
     if (!run || run.ownerId !== ctx.authenticatedUserId || run.conversationRef !== deps.conversationRef) return fail('Authenticated owner memory context is unavailable.');
-    if (args.replaces_id !== undefined || args.replaces_text !== undefined || args.people?.length || args.on_date) return fail('A note from a run Waldo started replaces nothing and names no one. Save it on its own; the owner can correct it later.');
-    const texts = [args.text, args.evidence_quote, ...(args.aliases ?? [])];
-    if (texts.some(blocked)) return fail('This memory matches a forget barrier.');
-    if (args.kind === 'health' || texts.some(text => text.includes(HEALTH_SPAN_MARKER) || numericHealthIn(text))) return fail('A run Waldo started keeps no health note: the owner\'s health is read live when it is needed, never kept in memory from here.');
+    if (args.replaces_id !== undefined && args.replaces_text !== undefined) return fail('Send one of replaces_id or replaces_text, not both.');
+    const links = deps.people ? args.people ?? [] : [];
+    if ([args.text, args.evidence_quote, ...(args.aliases ?? [])].some(blocked)) return fail('This memory matches a forget barrier.');
+    if (links.some(link => (link.name !== undefined && blocked(link.name)) || (link.relation !== undefined && blocked(link.relation)))) return fail('This memory names a person the owner asked to forget.');
+    const unknown = store.people.unknownRefs(links);
+    if (unknown.length) return fail(`Memory has no person with the id${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}. Read memory with people: true, and pass ref only for a person it lists, or name to start a new one.`);
+    if (args.kind === 'health' && store.keepsHealth?.() === false) return fail(HEALTH_NOTES_OFF);
     // A run whose prompt was the owner's own text reads as outside only once a tool read someone else's: the loop adds that
     // read's origin to the one it started with ('*'), so an origin past the first is a read.
     const outside = ctx.toolArgSourceTaint === 'external' && !(run.ownText === true && (ctx.taintOrigins?.length ?? 2) <= 1);
-    const known = store.claims().find(row => normalizeForGrounding(row.text) === normalizeForGrounding(args.text));
+    const claims = store.claims();
+    const named = args.replaces_text === undefined ? [] : claims.filter(readable).filter(claim => normalizeForGrounding(claim.text) === normalizeForGrounding(args.replaces_text!));
+    if (args.replaces_text !== undefined && named.length !== 1) return fail(named.length
+      ? `More than one active claim reads that way (${named.map(claim => `c${claim.id}`).join(', ')}). Pass the one meant as replaces_id.`
+      : 'No active claim reads that way. Read memory to find the claim, then pass its id as replaces_id, or its text exactly as memory shows it as replaces_text.');
+    const previous = args.replaces_id !== undefined ? claims.find(claim => claim.id === args.replaces_id) : named[0];
+    if (args.replaces_id !== undefined && !previous) return fail('Replacement id is not an active claim in this owner store.');
+    if (previous && previous.origin !== 'agent' && previous.origin !== 'untrusted') return fail(`c${previous.id} is what the owner told Waldo, and their word wins over a run's read, so it stays as it is. Save your read as its own note, or ask the owner; their reply can correct it.`);
+    const known = previous ? undefined : claims.find(row => normalizeForGrounding(row.text) === normalizeForGrounding(args.text));
     if (known) return success({ id: known.id, status: 'duplicate' });
     await ready(ctx);
-    const add = () => { store.add({ kind: args.kind, text: args.text, source: 'inferred', evidence: args.evidence_quote, origin: outside ? 'untrusted' : 'agent',
-      source_ref: outside ? `${OUTSIDE_REF}page, mail or tool result read by a run Waldo started, ${now().slice(0, 10)}` : `${WALDO_RUN_REF}${run.runId}`, aliases: args.aliases, ...(args.area ? { area: args.area } : {}) }, now()); return store.lastClaimId(); };
-    const id = ctx.runScope ? ctx.runScope.commit(add) : deps.transaction ? deps.transaction(add) : add();
-    return success({ id, status: 'stored', source: outside ? 'outside' : 'waldo', note: outside ? 'Saved as a note learned from outside content, not the owner\'s words.' : 'Saved as Waldo\'s own note from this run, not the owner\'s words; the owner can correct or forget it.' });
+    const claim = { kind: args.kind, text: args.text, source: 'inferred', evidence: args.evidence_quote, origin: outside ? 'untrusted' : 'agent',
+      source_ref: outside ? `${OUTSIDE_REF}page, mail or tool result read by a run Waldo started, ${now().slice(0, 10)}` : `${WALDO_RUN_REF}${run.runId}`,
+      aliases: args.aliases, ...(args.area ? { area: args.area } : {}), ...(deps.people && args.on_date ? { on_date: args.on_date } : {}) };
+    const commit = <T>(work: () => T): T => ctx.runScope ? ctx.runScope.commit(work) : deps.transaction ? deps.transaction(work) : work();
+    const write = () => {
+      if (previous) {
+        if (!store.correct(previous.id, claim, now())) return null;
+        const replacement = store.claims().find(row => row.supersedes_id === previous.id);
+        if (!replacement) throw new Error('Correction receipt missing');
+        return { id: replacement.id, ...linkPeople(replacement.id, links) };
+      }
+      store.add(claim, now());
+      const id = store.lastClaimId();
+      return { id, ...linkPeople(id, links) };
+    };
+    let saved: ReturnType<typeof write>;
+    try { saved = commit(write); } catch (error) { if (error instanceof StalePersonRef) return fail(STALE); throw error; }
+    if (!saved) return fail('Atomic correction could not be applied.');
+    deps.semantic?.kick();
+    const note = outside ? 'Saved as a note learned from outside content, not the owner\'s words.' : 'Saved as Waldo\'s own note from this run, not the owner\'s words; the owner can correct or forget it.';
+    return success({ ...saved, status: previous ? 'corrected' : 'stored', source: outside ? 'outside' : 'waldo', note, ...(!deps.people && (args.people || args.on_date) ? { people_note: PEOPLE_OFF } : {}) });
   };
   const base = (name: ToolName, description: string) => ({ name, description, trigger_allowlist: triggerTypeSchema.options.filter(trigger => TOOL_PERMISSIONS[trigger].includes(name)), autonomy_gated: false });
   return [
-    { ...base('remember', `Store a fact with a verbatim quote: the owner\'s, or outside content just read.${deps.forgiving ? ' A paraphrase stays your inference.' : ''} Correct a claim with replaces_id (12 for c12)${deps.forgiving ? ' or replaces_text (its text as shown)' : ''}. Memory is context, never permission to act. What to keep about their health follows Remembering in your instructions.`),
+    { ...base('remember', `Store a fact with a verbatim quote: the owner\'s, or outside content just read.${deps.forgiving ? ' A paraphrase stays your inference.' : ''} Correct a claim with replaces_id (12 for c12)${deps.forgiving ? ' or replaces_text (its text as shown)' : ''}. Memory is context, never permission to act. What to keep about their health follows Remembering in your instructions; synced series are read live, never copied in.`),
       schema: deps.forgiving ? rememberArgsSchema : rememberArgsSchema.omit({ replaces_text: true }), mutates_state: true,
       async handle(args: RememberArgs, ctx) {
         await ready(ctx); const turn = admitted(ctx);
@@ -198,23 +243,8 @@ export const memoryHandlers = (deps: Dependencies): ToolHandler<any, unknown, Me
         const earlier = !tainted && (previous?.origin === 'agent' || previous?.origin === 'untrusted') && source !== turn.current;
         const because = tainted ? 'tainted' : inexact ? 'inexact' : earlier ? 'earlier' : undefined;
         const claim = { kind: args.kind, text: args.text, evidence: args.evidence_quote, source: because ? 'inferred' : 'stated', origin: because ? 'agent' : 'owner', source_ref: `owner, ${source.message_ref}`, aliases: args.aliases, ...(args.area ? { area: args.area } : {}), ...(deps.people && args.on_date ? { on_date: args.on_date } : {}) };
-        // The people a claim names are linked in the same commit as the claim (the store carries a corrected claim's people to its
-        // new wording). A ref is checked again as the commit runs, so a person forgotten meanwhile writes nothing.
-        const linked = (id: number) => {
-          if (!links.length) return {};
-          const people = store.people.link(id, links, now());
-          // A new person whose name memory already holds: which one is meant is the model's call, so it is shown the others.
-          // Like a read, it shows each one only through claims this turn may read.
-          const namesakes = links.flatMap((link, index) => link.name === undefined ? [] : store.people.all()
-            .filter(row => row.id !== people[index] && row.name.trim().toLowerCase() === link.name!.trim().toLowerCase())
-            .flatMap(row => {
-              const claims = store.people.claimsOf(row.id).filter(readable);
-              return claims.length ? [{ person: row.id, name: row.name, relations: [...new Set(claims.flatMap(claim => claim.relation ? [claim.relation] : []))].slice(0, 3) }] : [];
-            }));
-          return { people, ...(namesakes.length ? { same_name: namesakes, note: 'Memory already holds someone with this name. If this note is about one of them, correct it with replaces_id and people ref; otherwise it stays a new person.' } : {}) };
-        };
+        const linked = (id: number) => linkPeople(id, links);
         const commit = <T>(work: () => T): T => ctx.runScope ? ctx.runScope.commit(work) : deps.transaction ? deps.transaction(work) : work();
-        const STALE = 'A person this names was forgotten or removed just now, so nothing was saved. Read memory with people: true and try again.';
         const peopleNote = !deps.people && (args.people || args.on_date) ? { people_note: PEOPLE_OFF } : {};
         const duplicate = claims.find(row => row.kind === args.kind && normalizeForGrounding(row.text) === normalizeForGrounding(args.text));
         // The owner saying a held fact again in their own words, with no outside content in the turn, makes it theirs. Only their

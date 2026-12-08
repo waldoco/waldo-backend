@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { QUICK_REPLY_LABEL_MAX_CHARS } from '../../app/parts';
+import { OFFER_REPLIES_MAX_CHOICES } from './offer-replies';
 import { reasoningEffortSchema } from '../../model/roster';
 
 // end_run: how a run Waldo started (a timed or event run of the loop, a reminder or check-back, a day card, an update, a
@@ -43,6 +45,9 @@ export const endRunArgsSchema = z.strictObject({
   until: localTime.optional(),
   timers: z.array(runTimerSchema).max(END_RUN_TIMERS_MAX).optional(),
   safety: z.enum(RUN_SAFETY_KINDS).optional(),
+  // Answers the owner can tap for the one question an ask_owner message asks; a tap comes back as their own message.
+  replies: z.array(z.string().trim().min(1).max(QUICK_REPLY_LABEL_MAX_CHARS)).min(1).max(OFFER_REPLIES_MAX_CHOICES)
+    .refine(choices => new Set(choices.map(choice => choice.toLowerCase())).size === choices.length, 'replies repeat').optional(),
 }).refine((args) => speaks(args.outcome) === (args.message !== undefined), {
   error: 'message goes with send and ask_owner, and only with them',
   path: ['message'],
@@ -52,6 +57,9 @@ export const endRunArgsSchema = z.strictObject({
 }).refine((args) => args.safety === undefined || speaks(args.outcome), {
   error: 'safety goes with words the owner gets: send or ask_owner',
   path: ['safety'],
+}).refine((args) => args.replies === undefined || args.outcome === 'ask_owner', {
+  error: 'replies go with ask_owner only',
+  path: ['replies'],
 });
 export type EndRunArgs = z.infer<typeof endRunArgsSchema>;
 
