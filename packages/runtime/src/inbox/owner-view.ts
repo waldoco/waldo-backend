@@ -6,7 +6,8 @@ import { INBOX_PAGE } from '../tasks/one-loop';
 // stays the only reader that moves the inbox cursor; the owner's turn is a viewer with its own mark, so a fact it showed is
 // still read by the next run, marked with when the owner's turn showed it. Each page an owner turn shows moves the mark, so a
 // later owner message shows only what came after; the same message (a rebuilt prompt, a retried attempt) shows its own page
-// again.
+// again. Events of the owner's own conversation (an exchange, a reaction) are left out of the view: their turns already carry
+// them in the transcript and its host lines, and a thread's never reaches main.
 const KEY = 'owner_fact_view';
 type Shown = readonly [from: number, through: number, at: number, trace: string];
 type View = Readonly<{ mark: number; shown: readonly Shown[] }>;
@@ -29,14 +30,14 @@ export const ownerFactView = (kv: Kv, inbox: InboxPort, loopCursor: () => string
       if (last === undefined) return { facts: [], more: null };
       if (own === undefined) kv.put(KEY, { mark: seq(last.id), shown: [...view.shown.filter(([, through]) => through > loop), [from, seq(last.id), now(), trace]] } satisfies View);
       const more = facts.length < page.facts.length || page.next !== null;
-      return { facts, more: more ? last.id : null };
+      return { facts: facts.filter(fact => !fact.conversation), more: more ? last.id : null };
     },
     // The loop's inbox, each fact an owner turn showed marked with when.
     loopInbox(): InboxPort {
       return {
         async since(cursor, limit) {
           const page = await inbox.since(cursor, limit), shown = read().shown;
-          const shownAt = (fact: InboxFact) => shown.find(([from, through]) => seq(fact.id) > from && seq(fact.id) <= through)?.[2];
+          const shownAt = (fact: InboxFact) => fact.conversation ? undefined : shown.find(([from, through]) => seq(fact.id) > from && seq(fact.id) <= through)?.[2];
           return { ...page, facts: page.facts.map(fact => { const at = shownAt(fact); return at === undefined ? fact : { ...fact, shown_at: at }; }) };
         },
       };

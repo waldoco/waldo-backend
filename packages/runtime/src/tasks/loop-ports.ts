@@ -17,6 +17,9 @@ export type InboxFact = Readonly<{
   trace_id?: string;
   // When the owner's own turn showed this fact before any run read it (inbox/owner-view.ts).
   shown_at?: number;
+  // An event of the owner's own conversation (an exchange, a reaction), which their own turns already carry in the transcript
+  // and its host lines; a run Waldo starts reads it here.
+  conversation?: true;
 }>;
 export type InboxPage = Readonly<{ facts: readonly InboxFact[]; next: string | null }>;
 export type InboxPort = Readonly<{
