@@ -47,6 +47,7 @@ import { InMemoryCircuitBreaker, ModelUnavailableError, modelDownReason, observe
 import { MEMORY_FILES_FLUSH, messagingSystemPrompt, ownerClockLine, unconnectedLine, VOICE_VERSION } from '../prompt/messaging-behavior';
 import { flushToMemoryFiles } from '../conversation/files-flush';
 import { assembleTurnPrompt, fenced, TURN_CONTEXT_HEADER, type TurnPrompt } from '../prompt/turn-prompt';
+import { inventoryText, type InventoryLine } from '../prompt/run-context';
 import { brainTools, offeredPlacement, TOOL_RECORDS, toolActivity } from '../tools/records';
 import { ownerRunFacts } from '../tools/run-authority';
 import { FIND_TOOLS, harnessToolLoader, META_TOOLS, toolOfCall } from '../tools/loader';
@@ -168,6 +169,8 @@ export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; 
   promotedTools?: () => readonly string[]; noteLoaded?: (names: readonly string[]) => void;
   // What the owner's day holds now (channels/now-frame.ts), read once per owner message and fenced as data, one section per item.
   nowFrame?: (trace: string) => Promise<readonly string[]>;
+  // What exists and the tool that reads each (tasks/run-inventory.ts), read once per owner message; a Waldo-started run carries it in its own message.
+  inventory?: () => Promise<readonly InventoryLine[]>;
   // How a Waldo-started run ended, once per return of its loop: the end it chose and the tools that succeeded, by name only.
   runEnded?: (trace: string, end: RunEndReport) => void;
   // Each change a Waldo-started run made with no card, as it is made (conversation/inward-receipts).
@@ -177,7 +180,7 @@ export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; 
 export type RunSpend = Readonly<{ calls: number; model: string; input: number; cached: number; output: number; usd: number | null }>;
 export type RunEndReport = Readonly<{ reason: string; why?: string; tools: readonly string[]; spend?: RunSpend; inward?: readonly string[]; chosen?: EndRunArgs }>;
 // This owner's spend so far this month and the ceiling it is held to, read once when a turn starts.
-type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
+type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; inventory?: OwnerContextIntegration['inventory']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
 
 // Which scoped responder each owner field reaches. A scoped responder is built per run scope: the owner's own message
 // ('chat'), a Waldo-started run as the admitted owner ('job'), or a compaction pass over one chain ('compaction'). Every
@@ -186,7 +189,7 @@ type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCa
 type ScopedKind = 'chat' | 'job' | 'compaction';
 const SCOPED_FIELDS = {
   skillHost: ['chat'], skills: [], contextHost: ['chat'], context: [], history: ['chat', 'compaction'], jobHost: [],
-  ownerProfile: ['chat'], watchStatus: ['chat'], connectors: ['chat'], dayCards: ['chat', 'job'], nowFrame: ['chat'],
+  ownerProfile: ['chat'], watchStatus: ['chat'], connectors: ['chat'], dayCards: ['chat', 'job'], nowFrame: ['chat'], inventory: ['chat'],
   compactionFlush: ['chat', 'compaction'], memoryFilesTool: ['chat', 'compaction'], timelineSeed: ['compaction'],
   memoryNotice: ['chat'], newerOwnerInput: ['chat'], newerOwnerMessages: ['chat'], finishedTasks: ['chat'],
   asyncTools: ['chat'],
@@ -327,19 +330,19 @@ export const createOwnerResponder = (
     const results = await toolLedger?.ownerTurnResults(heldTopics(), thread) ?? [];
     return barrier().texts(results, result => result, (_result, text) => text);
   };
-  // The owner's day now, for their own message. A read that fails or is slow leaves the turn to go on without it.
-  const readNowFrame = async (trace: string): Promise<readonly string[]> => {
-    const read = privateOwner?.nowFrame;
+  // The owner's day now and what exists, for their own message. A read that fails or is slow leaves the turn to go on without it.
+  const readWithin = async <T,>(trace: string, hop: 'now_frame' | 'inventory', read: (() => Promise<readonly T[]>) | undefined): Promise<readonly T[]> => {
     if (!read) return [];
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([read(trace), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('now_frame_timeout')), NOW_FRAME_MS); })]);
+      return await Promise.race([read(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('timeout')), NOW_FRAME_MS); })]);
     } catch (error) {
-      log({ trace, hop: 'now_frame', ms: Date.now() - started, ok: false, code: error instanceof Error && error.message === 'now_frame_timeout' ? 'timeout' : 'failed' });
+      log({ trace, hop, ms: Date.now() - started, ok: false, code: error instanceof Error && error.message === 'timeout' ? 'timeout' : 'failed' });
       return [];
     } finally { clearTimeout(timer); }
   };
+  const readNowFrame = (trace: string) => readWithin(trace, 'now_frame', privateOwner?.nowFrame && (() => privateOwner.nowFrame!(trace)));
   // Tool outputs from the current turn; flushed to the ledger when the turn's entries persist.
   const pendingToolOutputs: Array<{ tool: string; ok: boolean; at: number; taint: 'external' | null; origin: 'owner' | 'machine'; summary: string; thread?: string }> = [];
   const access = ownerModelAccess(modelAccess);
@@ -455,7 +458,7 @@ export const createOwnerResponder = (
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
         const effort = planning && step.model === model ? PLANNING_EFFORT : modelEffort;
         return {
-          cache_key: cacheKey,
+          cache_key: cacheKey, ...(ownerTurnActive ? {} : { cache_profile: 'scheduled' as const }),
           system, messages: userMessages.map(({ attachments: _names, ...message }) => message), max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(format ? { response_format: format } : {}), ...(attachments ? { attachments: [...attachments] } : {}),
@@ -812,6 +815,7 @@ export const createOwnerResponder = (
           // A rebuild reads recall, earlier results and receipts afresh; a reused round reads none of them.
           const gather = async () => {
             const nowRead = ownerTurnActive ? readNowFrame(trace) : Promise.resolve([] as readonly string[]);
+            const inventoryRead = ownerTurnActive ? readWithin(trace, 'inventory', privateOwner?.inventory) : Promise.resolve([] as readonly InventoryLine[]);
             const rawTaskContext = skills?.taskContext ? await skills.taskContext(assertCurrent) : '';
             // The owner's earlier turns' tool results, as they stood when this turn context was built; this turn's own tool
             // results reach the model through its tool turns. A capture-mode probe returns its reply to the caller, so it never
@@ -822,7 +826,7 @@ export const createOwnerResponder = (
             const receiptsShown = carryEach(rawTaskContext ? rawTaskContext.split('\n') : [], CANARIES, EXTERNAL_DATA_INLINE_BYTES, offloadStore);
             const nowShown = carryEach(await nowRead, CANARIES, EXTERNAL_DATA_INLINE_BYTES, offloadStore);
             return {
-              earlier: earlierShown.join('\n'), now: nowShown.join('\n\n'),
+              earlier: earlierShown.join('\n'), now: nowShown.join('\n\n'), inventory: inventoryText(await inventoryRead),
               receipts: receiptsShown.join('\n'),
               // A committed receipt authenticates identity, not user/provider-authored path text. Externally authored path text
               // never joins the system prompt; the receipts travel as fenced external data in the owner turn.
@@ -842,6 +846,7 @@ export const createOwnerResponder = (
             now: { kind: 'text', origin: 'external', text: raw?.now ?? '' },
             receipts: { kind: 'text', origin: 'external', text: raw?.receipts ?? '' },
             taskContext: { kind: 'text', origin: 'code', text: raw?.taskContext ?? '' },
+            inventory: { kind: 'text', origin: 'code', text: raw?.inventory ?? '' },
             turns: { kind: 'turns', turns },
           }, held, forgetBarrierMode);
           const instructions = {
@@ -854,7 +859,8 @@ export const createOwnerResponder = (
             memoryFiles: privateOwner?.memoryFiles?.(model),
           };
           const rebuilt = (): Readonly<{ prompt: TurnPrompt; suffix: FrozenSuffix }> => {
-            const suffix = (cut.now ? fenced("the owner's day as it stands now", cut.now) : '')
+            const suffix = (cut.inventory ? `\n\n${cut.inventory}` : '')
+              + (cut.now ? fenced("the owner's day as it stands now", cut.now) : '')
               + (cut.earlier ? fenced('earlier tool results', cut.earlier) : '')
               + (cut.receipts ? fenced('external workspace receipts', cut.receipts) : '');
             const turnPrompt = assembleTurnPrompt({

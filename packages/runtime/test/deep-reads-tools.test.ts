@@ -112,11 +112,22 @@ describe('deep read tools', () => {
     const unlinked = deepReadHandlers(() => null as never, clock, health).find(t => t.name === 'query_health') as never as typeof query;
     expect(await unlinked.handle(aggregate, {})).toEqual({ ok: true, data: { state: 'unavailable', reason: 'not_linked' }, source_taint: null });
   });
-  it('request_phone_sync passes the topics to the port and answers its route', async () => {
+  it('request_phone_sync passes the topics to the port and says how the ask went, best effort, with the id an answer will name', async () => {
     const asked: string[][] = [];
-    const tool = requestPhoneSyncHandler({ async request(topics) { asked.push([...topics]); return 'coalesced'; } });
-    expect(tool.description.length).toBeLessThan(400);
-    expect(await tool.handle({ topics: ['health'], reason: 'stale sleep' }, {} as never)).toEqual({ ok: true, data: { route: 'coalesced' }, source_taint: null });
-    expect(asked).toEqual([['health']]);
+    const routes = ['socket', 'push', 'coalesced', 'none', 'rate_limited'] as const;
+    let next = 0;
+    const tool = requestPhoneSyncHandler({ async request(topics) { asked.push([...topics]); const route = routes[next++]!; return { route, request_id: route === 'none' || route === 'rate_limited' ? null : `sync-${next}` }; } });
+    expect(tool.description.length).toBeLessThan(600);
+    const results = [];
+    for (const _ of routes) results.push(await tool.handle({ topics: ['phone_calendar', 'contacts'], reason: 'the owner asked who is coming tonight' }, {} as never));
+    expect(asked).toEqual(routes.map(() => ['phone_calendar', 'contacts']));
+    expect(results.map(result => (result as { data: Record<string, unknown> }).data)).toEqual([
+      { request_id: 'sync-1', route: 'socket', sent: true, delivery: 'best_effort', how: expect.any(String) },
+      { request_id: 'sync-2', route: 'push', sent: true, delivery: 'best_effort', how: expect.any(String) },
+      { request_id: 'sync-3', route: 'coalesced', sent: true, delivery: 'best_effort', how: expect.any(String) },
+      { request_id: null, route: 'none', sent: false, delivery: 'best_effort', how: expect.any(String) },
+      { request_id: null, route: 'rate_limited', sent: false, delivery: 'best_effort', how: expect.any(String) },
+    ]);
+    for (const result of results) expect(result).toMatchObject({ ok: true, source_taint: null });
   });
 });

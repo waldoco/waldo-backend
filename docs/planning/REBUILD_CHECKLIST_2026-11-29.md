@@ -95,6 +95,7 @@ Everything in this section must exist before the cutover.
 - [x] B16. Tool promotion is stopped under `ONE_LOOP`, and the model sees a thrown handler's real error (d4, HEY-440).
 - [x] B17. The cache marker sits before the per-owner text. Prefix guard test in PR #2267, still open.
 - [ ] B18. Measure the cache hit rate for each run kind.
+  - Each `model_served` log line now carries its trace and splits the prompt into cached, 5-minute writes, hour writes and uncached. The trace joins `loop_run_start`, which names the trigger. The table waits on a staging deploy.
 - [x] B19. Quiet hours and "follow-ups off" are the owner's fences. Night is context, not a code hold (d2).
 - [ ] B33. Owner-asked sends bound to the recipient the owner named, checked before dispatch, with tests (HEY-391).
 - [ ] B34. Every health read tool refuses when health model-use consent is off or withdrawn, including through `use_tool` (fence).
@@ -183,7 +184,7 @@ Everything in this section must exist before the cutover.
 ## 4. App (waldo-app)
 
 - [ ] P1. Re-pin to health 15 and chat 11 (app #319, HEY-490).
-- [ ] P2. Answer the backend's sync request. Background sync on iOS and Android (#291, #310, HEY-479).
+- [ ] P2. Answer the backend's sync request. Background sync on iOS and Android (#291, #310, HEY-479). Backend side ready: sync revision 2 adds the pull topics (health_ingest, phone_calendar, contacts) and the `x-waldo-sync-seq` echo, and an answered ask becomes a `phone_sync_answered` fact; the app's half is in `docs/app/ON_DEMAND_SYNC.md`.
 - [ ] P3. The live socket client and handshake.
 - [ ] P4. Screens:
   - Form;

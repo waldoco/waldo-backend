@@ -36,7 +36,7 @@ import { APP_ONBOARDING_PATHS } from './app-onboarding';
 import { APP_FILES_PATH } from './app-files';
 import { OUTPUT_APP_PATHS } from '../output/owner-output';
 import { SCREEN_APP_PATHS } from '../output/screen-routes';
-import { APP_SYNC_SOCKET_PATH } from '../../../contracts/src/app/sync';
+import { APP_SYNC_ANSWER_HEADER, APP_SYNC_SOCKET_PATH, type PhonePullTopicV1 } from '../../../contracts/src/app/sync';
 import { APP_PROVIDERS_PATH, handleAppHealthProviders } from '../health/providers/app-providers';
 import { fenceSession } from './session-fence';
 import { CONSOLE_AUTH_WINDOW_SECONDS, CONSOLE_OTP_SEND_LIMIT, CONSOLE_OTP_VERIFY_LIMIT } from './console-signin';
@@ -232,8 +232,28 @@ const appSignIn = async (env: AppEnv, auth: ConsoleAuth, doName: string): Promis
   try { return ok({ ...await sessionView(auth, doName, credential), credential }); } catch { return fail(503); }
 };
 
-// App sign-in and the shared main chat. Returns null for paths outside /app/v1 so the caller keeps routing.
+// The uploads that can answer Waldo's ask for fresh phone data (request_phone_sync), by the topic each answers.
+const SYNC_ANSWER_PATHS: Readonly<Record<string, PhonePullTopicV1>> = {
+  [`${APP_HEALTH_PATH}/ingest`]: 'health_ingest', [APP_DEVICE_CALENDAR_PATH]: 'phone_calendar', [`${APP_PHONE_CONTEXT_PATH}/contacts`]: 'contacts',
+  [`${APP_PHONE_CONTEXT_PATH}/location`]: 'location', [`${APP_DEVICE_CONTEXT_PATH}/place`]: 'device', [`${APP_SCREEN_TIME_PATH}/days`]: 'screen_time',
+};
+const SYNC_SEQ = /^[1-9][0-9]{0,15}$/;
+
+// App sign-in and the shared main chat. Returns null for paths outside /app/v1 so the caller keeps routing. An upload that
+// landed and echoes the sync seq it was asked under tells the owner object, which writes a fact naming the ask it answers.
 export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth | null = consoleAuth(env), defer?: (work: Promise<unknown>) => void): Promise<Response | null> => {
+  const seen: { doName?: string } = {};
+  const response = await routeApp(request, env, auth, defer, seen);
+  const topic = SYNC_ANSWER_PATHS[new URL(request.url).pathname], echo = request.headers.get(APP_SYNC_ANSWER_HEADER) ?? '';
+  if (!response?.ok || request.method !== 'POST' || !topic || !seen.doName || !SYNC_SEQ.test(echo) || !Number.isSafeInteger(Number(echo)) || !env.OWNER_DO) return response;
+  const owner = env.OWNER_DO.get(env.OWNER_DO.idFromName(seen.doName)) as { phoneSyncAnswered?(topic: PhonePullTopicV1, seq: number): Promise<number> };
+  const work = Promise.resolve().then(() => owner.phoneSyncAnswered?.(topic, Number(echo)))
+    .catch(() => console.error(JSON.stringify({ hop: 'app_sync_answer', ok: false, code: 'owner_unavailable', topic })));
+  if (defer) defer(work); else await work;
+  return response;
+};
+
+const routeApp = async (request: Request, env: AppEnv, auth: ConsoleAuth | null, defer: ((work: Promise<unknown>) => void) | undefined, seen: { doName?: string }): Promise<Response | null> => {
   const url = new URL(request.url);
   if (url.pathname !== APP_PATH && !url.pathname.startsWith(`${APP_PATH}/`)) return null;
   const owners = env.OWNER_DO;
@@ -328,6 +348,7 @@ export const handleApp = async (request: Request, env: AppEnv, auth: ConsoleAuth
   const who = await authenticate(request, auth);
   if (who === 'unavailable') return fail(503);
   if (who === 'unauthenticated') return fail(401);
+  seen.doName = who.doName;
   if (!env.RESPONSIBILITY_RATE_LIMITER) return fail(503);
   // Whether this session signed in within the last two hours, for a link code or provider connection the step-up table gates.
   // Throws when the directory cannot list the sessions. The table loads lazily: its routes reach Durable Object modules,

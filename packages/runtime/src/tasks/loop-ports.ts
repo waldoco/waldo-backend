@@ -27,7 +27,10 @@ export type ToldTodayPort = Readonly<{ today(zone: string, now: number): Promise
 
 // deliverAt: the epoch ms the message may first go out (the end of the owner's quiet hours); absent, now.
 export type OutboxSend = Readonly<{ words: string; idempotencyKey: string; runId: string; deliverAt?: number }>;
-export type OutboxPort = Readonly<{ speak(send: OutboxSend): Promise<Readonly<{ queued: boolean }>> }>;
+// pending: what runs said that the outbox holds and has not delivered yet (told-today is written on delivery), so a run sees a
+// message an earlier run queued a moment ago, or one waiting out the owner's quiet hours.
+export type PendingSend = Readonly<{ at: number; words: string; deliverAt?: number }>;
+export type OutboxPort = Readonly<{ speak(send: OutboxSend): Promise<Readonly<{ queued: boolean }>>; pending?(): readonly PendingSend[] }>;
 // What a loop run says is queued under `loop:<job id>`: Waldo-first, model-written from mail, calendar and memory, so it is
 // sent and copied as unasked and an owner's forget reaches it while it waits.
 export const LOOP_RECORD_PREFIX = 'loop:';
@@ -46,7 +49,12 @@ export const memoryToldToday = (entries: ToldEntry[] = []): ToldTodayPort & Read
   add: entry => { entries.push(entry); },
   async today(_zone, now) { return entries.filter(entry => now - entry.at < 86_400_000); },
 });
-export const memoryOutbox = (): OutboxPort & Readonly<{ sent: OutboxSend[] }> => {
+export const memoryOutbox = (): OutboxPort & Readonly<{ sent: OutboxSend[]; deliverAll(): void }> => {
   const sent: OutboxSend[] = [];
-  return { sent, async speak(send) { if (!sent.some(s => s.idempotencyKey === send.idempotencyKey)) sent.push(send); return { queued: true }; } };
+  const waiting = new Map<string, number>();
+  return { sent,
+    async speak(send) { if (!sent.some(s => s.idempotencyKey === send.idempotencyKey)) { sent.push(send); waiting.set(send.idempotencyKey, Date.now()); } return { queued: true }; },
+    pending: () => sent.flatMap(send => waiting.has(send.idempotencyKey) ? [{ at: waiting.get(send.idempotencyKey)!, words: send.words, ...(send.deliverAt === undefined ? {} : { deliverAt: send.deliverAt }) }] : []),
+    // Every waiting send goes out; told-today, not the outbox, then holds them.
+    deliverAll: () => { waiting.clear(); } };
 };

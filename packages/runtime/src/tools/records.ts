@@ -287,8 +287,9 @@ export const byToolName = (a: Readonly<{ name: string }>, b: Readonly<{ name: st
 // Where a turn offers a tool: its record's place, except finding and reading the owner's own connected tools, which are
 // why they connected them. Those are admitted only with a connection (tools/live/mcp.ts eligible), so when admitted they are
 // offered in full, outside the core's budget, rather than one tool-search hop away. So is end_run, admitted only to a run
-// Waldo started, which must see how to end without a search.
-const OFFERED_IN_FULL: ReadonlySet<string> = new Set(['search_mcp_tools', 'read_mcp_tool', 'end_run']);
+// Waldo started, which must see how to end without a search, and write_home_card: a run cannot search for a card it is
+// never told exists, and Home is what the owner sees first.
+const OFFERED_IN_FULL: ReadonlySet<string> = new Set(['search_mcp_tools', 'read_mcp_tool', 'end_run', 'write_home_card']);
 export const offeredPlacement = (name: string): 'core' | BrainNamespace =>
   OFFERED_IN_FULL.has(name) ? 'core' : (TOOL_RECORDS as Partial<Record<string, ToolRecord>>)[name]?.brain ?? 'core';
 
@@ -316,7 +317,7 @@ const TOOL_ACTIVITY: Readonly<Record<ToolName, AppChatActivityKind>> = {
   read_drive: 'files', read_document: 'files', workspace_list: 'files', workspace_read: 'files', workspace_search: 'files', workspace_write: 'files', workspace_render: 'files', extract_archive: 'files',
   get_health: 'health', get_screen_time: 'health', get_device_context: 'working', get_weather: 'working', get_location_history: 'working', get_crs: 'health', get_master_metrics: 'health', list_health_logs: 'health', log_meal: 'health', log_workout: 'health', delete_health_log: 'health', set_sleep_need: 'health',
   track_medication: 'health', log_medication: 'health', list_medications: 'health', stop_medication: 'health',
-  read_memory: 'memory', remember: 'memory', read_notes: 'memory', whats_new_since: 'memory', weigh_mail: 'memory', person_view: 'memory', device_day: 'working', get_health_baselines: 'health', query_health: 'health', set_health_baseline: 'memory', request_phone_sync: 'health', rewrite_notes: 'memory', memory_files: 'memory', join_life_model: 'memory', write_home_card: 'memory', search_episodes: 'memory', forget_memory: 'memory', list_owner_findings: 'memory', record_owner_finding: 'memory', read_import: 'memory', import_memories: 'memory', read_tool_output: 'memory', search_history: 'memory',
+  read_memory: 'memory', remember: 'memory', read_notes: 'memory', whats_new_since: 'memory', weigh_mail: 'memory', person_view: 'memory', device_day: 'working', get_health_baselines: 'health', query_health: 'health', set_health_baseline: 'memory', request_phone_sync: 'working', rewrite_notes: 'memory', memory_files: 'memory', join_life_model: 'memory', write_home_card: 'memory', search_episodes: 'memory', forget_memory: 'memory', list_owner_findings: 'memory', record_owner_finding: 'memory', read_import: 'memory', import_memories: 'memory', read_tool_output: 'memory', search_history: 'memory',
   set_reminder: 'reminders', list_reminders: 'reminders', cancel_reminder: 'reminders', open_loop: 'reminders', close_loop: 'reminders', list_loops: 'reminders', track_responsibility: 'reminders', list_responsibilities: 'reminders', close_responsibility: 'reminders',
   create_artifact: 'artifacts', revise_artifact: 'artifacts', restore_artifact: 'artifacts', export_artifact: 'artifacts', list_artifacts: 'artifacts', read_artifact: 'artifacts',
   set_proactivity: 'settings', set_schedule_preference: 'settings', set_quest: 'health', set_experiment: 'health', review_experiment: 'health', set_standing_order: 'settings', cancel_standing_order: 'settings', list_standing_orders: 'settings', propose_standing_grant: 'calendar', revoke_standing_grant: 'settings', pause_autonomy: 'settings', send_console_link: 'settings', connect_app: 'settings',
