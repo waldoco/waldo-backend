@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { APPROVAL_PUSH_CATEGORY, pushNotificationSchema } from '../../contracts/src/ui/notification';
+import { APPROVAL_PUSH_CATEGORY, CHECK_UP_PUSH_CATEGORY, CHECK_UP_PUSH_CHANNEL, pushNotificationSchema } from '../../contracts/src/ui/notification';
 import { ownerPush, PUSHES, pushReceipts, RECEIPT_AFTER_MS, REPLY_PUSH_COALESCE_MS, UNASKED_PUSHES_PER_HOUR, type OwnerPushDeps, type PushTarget } from '../src/channels/expo-push';
 
 const EXPO = 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]', OTHER = 'ExpoPushToken[bbbbbbbbbbbbbbbbbbbb]';
@@ -49,6 +49,15 @@ describe('pushing the owner\'s app', () => {
     expect(posted[0]!.body).toEqual([EXPO, OTHER].map(to => ({ to, body: 'Waldo has a suggestion for your day', data: { trigger: 'approval', approval_id: 'p0001' }, sound: 'default', categoryId: APPROVAL_PUSH_CATEGORY })));
     expect(logged).toEqual([{ code: 'sent', count: 2 }]);
     expect(Object.keys((posted[0]!.body as { data: object }[])[0]!.data).sort()).toEqual(['approval_id', 'trigger']);
+  });
+
+  it('a check-up push is silent, on its own channel, and carries the answer buttons only when it asks', async () => {
+    const { push, posted } = fixture();
+    await push('check_up');
+    await push('check_up_ask');
+    const silent = { body: 'Waldo checked up on your day', data: { trigger: 'check_up' }, priority: 'normal', channelId: CHECK_UP_PUSH_CHANNEL, interruptionLevel: 'passive' };
+    expect(posted.map(sent => sent.body)).toEqual([[{ to: EXPO, ...silent }], [{ to: EXPO, ...silent, categoryId: CHECK_UP_PUSH_CATEGORY }]]);
+    expect(JSON.stringify(posted)).not.toContain('sound');
   });
 
   it('an approval push without its id is never sent and is not counted against the day', async () => {

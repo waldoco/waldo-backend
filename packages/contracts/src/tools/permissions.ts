@@ -192,6 +192,10 @@ export const toolNameSchema = z.enum([
   'read_mail_attachment',
   // weigh_mail: Waldo's estimate, in minutes, of the work one mail asks of the owner; Weight sums these per day.
   'weigh_mail',
+  // set_check_ups: the owner's own check-up settings (on, meetings, activity, other, events never checked), owner turns only.
+  'set_check_ups',
+  // record_check_up: what a check-up found about one event or night, and how Waldo knows.
+  'record_check_up',
 ]);
 export type ToolName = z.infer<typeof toolNameSchema>;
 
@@ -380,6 +384,8 @@ export const TOOL_PERMISSIONS: Readonly<Record<TriggerType, readonly ToolName[]>
     'set_proactivity',
     'set_schedule_preference',
     'set_quest',
+    'set_check_ups',
+    'record_check_up',
     'set_experiment',
     'review_experiment',
     'read_tool_output',

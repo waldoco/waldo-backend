@@ -152,12 +152,13 @@ export const copySupersedes = (copy: Superseding, records: readonly FinalRecord[
 };
 
 // Delivers to the app first, and only a message the app took is copied, under that app message's id. A send worth delivering
-// only now (a one-time code, a short-lived link) is never queued for a chat surface, which may hold it for days. A copy that
+// only now (a one-time code, a short-lived link) is never queued for a chat surface, which may hold it for days, nor is one for
+// the app alone. A copy that
 // cannot be queued is reported by its code alone and never fails or repeats the app delivery.
 export const withCopy = (prefix: string, deliver: ScheduledAppDelivery, queue: (id: string, text: string, copyOf?: CopyOf) => Promise<void>, report: (code: 'copy_failed') => void): ScheduledAppDelivery =>
   async (text: string, send?: AppSend) => {
     const row = await deliver(text, send);
-    if (send?.nowOnly) return row;
+    if (send?.nowOnly || send?.appOnly) return row;
     try { await queue(`${prefix}${row}`, text, send?.copyOf); } catch { report('copy_failed'); }
     return row;
   };

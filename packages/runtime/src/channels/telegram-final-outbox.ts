@@ -43,6 +43,10 @@ export type FinalRecord = {
   notice?: true;
   // Under the owner's choice "both", WhatsApp gets a copy once the app has it (a task or job report, agent mail, a reconnect notice).
   copied?: true;
+  // Answers the owner can tap under the message on the app.
+  replies?: string[];
+  // A check-up's message: it goes to the app alone, never copied to a chat surface, and its push is silent.
+  checkUp?: true;
   // On a copy of an app message: what the copied message was, so a newer copy replaces it only as a newer message would.
   copyOf?: CopyOf;
   // accepted: every part was accepted by a surface that confirms arrival later (WhatsApp); not yet delivered, not settled.

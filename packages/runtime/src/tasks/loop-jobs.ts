@@ -162,7 +162,7 @@ export type LoopJobs = ReturnType<typeof loopJobs>;
 export type BaselineTimes = Readonly<Record<BaselineSlot, number>>;
 export const DEFAULT_BASELINE: BaselineTimes = { brief: 7 * 60 + 30, check_in: 13 * 60, close: 21 * 60 };
 const BASELINE_NOTES: Readonly<Record<BaselineSlot, string>> = {
-  brief: 'The Brief, at its usual time: set them up for the day ahead, with what you have already handled. If today\'s Brief already went when they woke, say only what has changed since.',
+  brief: 'The Brief, at its usual time: set them up for the day ahead, with what you have already handled. If today\'s Brief already went when they woke, say only what has changed since. Check up on last night in a line: how they slept against what was planned (bedtime and wake on the calendar, the phone\'s sleep plan, or what they said), and record it with record_check_up.',
   check_in: 'The Check-in, midday: see how the day is going against what it asks of them, and get the rest of it and tomorrow ready.',
   close: 'The Close, at the end of the day: close what is done, carry what is not, and line up tomorrow.',
 };

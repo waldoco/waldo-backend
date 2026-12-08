@@ -164,6 +164,8 @@ describe('toolName', () => {
       'request_phone_sync',
       'read_mail_attachment',
       'weigh_mail',
+      'set_check_ups',
+      'record_check_up',
     ]);
   });
 
@@ -371,6 +373,8 @@ describe('TOOL_PERMISSIONS', () => {
         'set_proactivity',
         'set_schedule_preference',
         'set_quest',
+        'set_check_ups',
+        'record_check_up',
         'set_experiment',
         'review_experiment',
         'read_tool_output',
