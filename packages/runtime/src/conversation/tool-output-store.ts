@@ -20,6 +20,9 @@ export type ToolOutputStore = Readonly<{
   stat(id: string): StoredPut | null;
   // Re-derivable cache invalidation, never id reuse. No retained output may survive owner forget.
   clear(): void;
+  // Holds an output past the budget for as long as the store lives (an owner turn's or a worker run's store lives for that
+  // run): a result the run cleared or set aside behind its id stays readable by it. False when the id is not held here.
+  keep?(id: string): boolean;
 }>;
 
 // Aggregate budget: input preparation bounds each string and node count, but without a total
@@ -36,12 +39,14 @@ export const inMemoryToolOutputStore = (options: Readonly<{ idPrefix?: string; m
   // Each output is kept whole, so read_tool_output pages it to its last character; the aggregate budget bounds the store.
   const outputs = new Map<string, string>();
   const provenance = new Map<string, string | undefined>();
+  const kept = new Set<string>();
   let total = 0;
   let next = 0;
   const describe = (id: string, output: string, callId: string | undefined): StoredPut =>
     ({ id, stored_chars: output.length, original_chars: output.length, truncated: false, ...(callId !== undefined ? { call_id: callId } : {}) });
   return {
-    clear() { outputs.clear(); provenance.clear(); total = 0; },
+    clear() { outputs.clear(); provenance.clear(); kept.clear(); total = 0; },
+    keep(id) { if (!outputs.has(id)) return false; kept.add(id); return true; },
     put(output, prov) {
       next += 1;
       const id = `${options.idPrefix ?? ''}to-${next}`;
@@ -51,6 +56,7 @@ export const inMemoryToolOutputStore = (options: Readonly<{ idPrefix?: string; m
       for (const oldest of outputs.keys()) {
         if ((total <= MAX_STORED_OUTPUT_CHARS && outputs.size <= maxItems) || outputs.size <= 1) break;
         if (oldest === id) break;
+        if (kept.has(oldest)) continue;
         total -= outputs.get(oldest)?.length ?? 0;
         outputs.delete(oldest);
         provenance.delete(oldest);

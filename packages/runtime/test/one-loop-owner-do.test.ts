@@ -13,12 +13,15 @@ import { COST_MONTH_KEY } from '../src/observability/cost-rollup';
 import { ensureSchema } from '../src/tracer/schema';
 import { withChatSafety } from '../src/conversation/safety-flag';
 import { homeCardBook } from '../src/channels/home-card';
+import { waldoNotesBook } from '../src/channels/waldo-notes';
+import { LLM_TOOL_TURNS_MAX } from '@waldo/contracts';
 import { presenceAuthority } from './helpers/directory-presence';
 import { nothingToSend, sends } from './helpers/run-end';
 
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
-const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '', reply: 'Done.', chatFails: false, judge: null as null | ((sent: string) => string), chatTool: null as null | string, toolOutputs: [] as string[] }));
+const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '', reply: 'Done.', chatFails: false, judge: null as null | ((sent: string) => string), chatTool: null as null | string, toolOutputs: [] as string[],
+  answer: null as null | ((request: import('../src/llm/provider').LLMGatewayRequest, sent: string) => Record<string, unknown> | 'ceiling' | null) }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
@@ -27,6 +30,9 @@ vi.mock('../src/channels/telegram-turn', async load => {
     model.onCall?.(sent);
     if (model.chatFails && !sent.includes('This run:') && !request.request.response_format) throw new Error('scripted chat failure');
     model.toolOutputs.push(...(request.request.tool_turns ?? []).map(turn => turn.output));
+    const scripted = model.answer?.(request, sent);
+    if (scripted === 'ceiling') return { ok: false as const, code: 'oversize' as const, error: 'context_ceiling: request past the ceiling', retry: { allowed: false } };
+    if (scripted) return { ok: true as const, data: { model: request.request.model, text: '', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0, ...scripted } };
     // An owner turn's first call takes the scripted tool when there is one; its next answers in words.
     if (model.chatTool && !sent.includes('This run:') && !request.request.response_format && !request.request.tool_turns?.length) {
       return { ok: true as const, data: { model: request.request.model, text: '', tool_calls: [{ call_id: 'h1', name: model.chatTool, arguments: '{}' }], input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
@@ -54,7 +60,7 @@ const DAY = '2031-03-12';
 const NOW = Date.parse(`${DAY}T05:00:00Z`);
 
 beforeEach(() => {
-  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK; model.reply = 'Done.'; model.chatFails = false; model.judge = null; model.chatTool = null; model.toolOutputs = [];
+  model.requests = []; model.onCall = null; model.toolFirst = false; model.toolName = 'read_notes'; model.toolArgs = '{}'; mailRoute.doName = ''; model.end = SPEAK; model.reply = 'Done.'; model.chatFails = false; model.judge = null; model.chatTool = null; model.toolOutputs = []; model.answer = null;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -178,6 +184,67 @@ describe('the one loop through the owner object', () => {
     expect(outcome.job).toMatchObject({ status: 'armed' });
     expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: expect.stringContaining('fenced') });
     expect(outcome.hops.some(row => row.hop === 'one_loop' && row.note === 'speak')).toBe(false);
+  });
+});
+
+describe('a loop run past the tool rounds one request carries', () => {
+  it('finishes: its early rounds become its own summary, every result keeps an id, and an early read comes back by its id', async () => {
+    const notes = 'The quote for Asha is due Friday at noon.';
+    const rounds = LLM_TOOL_TURNS_MAX + 6, summary = 'Early rounds: the notes say the quote for Asha is due Friday at noon.';
+    const summaries: string[] = [], loopTurns: number[] = [];
+    let first = '', readBack = '';
+    model.answer = (request, sent) => {
+      if (sent.includes('Summarise the tool rounds below')) { summaries.push(sent); return { text: summary }; }
+      if (!sent.includes('This run:') || !request.request.tools?.some(tool => tool.name === 'end_run')) return null;
+      const turns = request.request.tool_turns ?? [];
+      loopTurns.push(turns.length);
+      if (turns.length > 0 && !first) first = turns[0]!.output;
+      const done = loopTurns.length - 1;
+      if (done < rounds) return { tool_calls: [{ call_id: `r${done}`, name: 'read_notes', arguments: '{}' }] };
+      if (done === rounds) {
+        const id = /- read_notes \{\}: read_tool_output (\S+)/.exec(turns[0]!.output)?.[1];
+        return { tool_calls: [{ call_id: 'back', name: 'read_tool_output', arguments: JSON.stringify({ id: id ?? 'none' }) }] };
+      }
+      readBack = turns.at(-1)!.output;
+      return { tool_calls: [{ call_id: 'end', name: 'end_run', arguments: SPEAK }] };
+    };
+    const outcome = await drive('one-loop-past-the-rounds', false, false, false, state =>
+      void waldoNotesBook(state.storage.sql).write({ text: notes, revision: 0, by: 'waldo', outside: false, at: new Date(NOW).toISOString() }));
+    expect(outcome.job).toMatchObject({ status: 'done' });
+    expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
+    // The model summarised the rounds it set aside once, with the early read in what it was given.
+    expect(first).toContain('Friday at noon');
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toContain('Friday at noon');
+    // No request replays more rounds than one carries, and the first kept round leads with the summary.
+    expect(Math.max(...loopTurns)).toBeLessThanOrEqual(LLM_TOOL_TURNS_MAX);
+    const last = model.requests.filter(text => text.includes('This run:') && text.includes(summary));
+    expect(last.length).toBeGreaterThan(0);
+    // The first round's result, read back by the id the note named, is what the read found.
+    expect(readBack).toContain('Friday at noon');
+  });
+});
+
+describe('a loop run whose call the model\'s ceiling refuses', () => {
+  it('after a tool ran, sets its rounds aside behind their ids and the model\'s summary, tries again, and finishes', async () => {
+    let refusals = 0, calls = 0;
+    let retried: readonly import('@waldo/contracts').LLMToolTurn[] = [];
+    model.answer = (request, sent) => {
+      if (sent.includes('Summarise the tool rounds below')) return { text: 'Early rounds: read the notes three times.' };
+      if (!sent.includes('This run:') || !request.request.tools?.some(tool => tool.name === 'end_run')) return null;
+      const turns = request.request.tool_turns ?? [], aside = turns[0]?.output.startsWith('[Earlier in this run') === true;
+      if (turns.length === 3 && !aside) { refusals += 1; return 'ceiling'; }
+      if (aside) retried = turns;
+      calls += 1;
+      return { tool_calls: [calls <= 3 ? { call_id: `r${calls}`, name: 'read_notes', arguments: '{}' } : { call_id: 'end', name: 'end_run', arguments: SPEAK }] };
+    };
+    const outcome = await drive('one-loop-ceiling-refused');
+    expect(refusals).toBeGreaterThan(0);
+    expect(outcome.job).toMatchObject({ status: 'done' });
+    expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
+    expect(retried.map(turn => turn.call.call_id)).toEqual(['r3']);
+    expect(retried[0]!.output).toContain('Early rounds: read the notes three times.');
+    expect(retried[0]!.output).toMatch(/- read_notes \{\}: read_tool_output \S+/);
   });
 });
 
