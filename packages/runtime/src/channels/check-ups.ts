@@ -6,6 +6,7 @@ import {
 import { localDay, SEED_GRACE_MS, zonedMinute, type LoopJobs } from '../tasks/loop-jobs';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 import { FIRST_LOOK_TEXT } from '../onboarding/first-run';
+import { quoted } from '../prompt/turn-prompt';
 
 type Sql = Pick<SqlStorage, 'exec'>;
 
@@ -22,7 +23,7 @@ export const asksCheckUp = (replies: readonly string[] | undefined): boolean =>
 const PHONE_ACCOUNT = 'phone';
 
 export type CheckUpEvent = Readonly<{ account: string; event_id: string; title: string; starts_at: string | null; ends_at: string; end: number }>;
-type Recorded = Readonly<{ event_id: string; title: string; category: string; outcome: string; basis: string; sources: string; summary: string; recorded_at: number }>;
+type Recorded = Readonly<{ event_id: string; title: string; category: string; outcome: string; basis: string; sources: string; summary: string; recorded_at: number; outside: number }>;
 
 // A calendar time as an instant: one with an offset is exact, one without is the owner's wall clock, and a date alone (an
 // all-day event) has no end to check up after.
@@ -40,7 +41,10 @@ export const checkUpBook = (sql: Sql, now: () => number) => {
   sql.exec('CREATE TABLE IF NOT EXISTS check_up_settings (id INTEGER PRIMARY KEY CHECK (id = 1), settings TEXT NOT NULL)');
   sql.exec('CREATE TABLE IF NOT EXISTS check_up_never (event_id TEXT PRIMARY KEY, title TEXT NOT NULL, series INTEGER NOT NULL, created_at INTEGER NOT NULL)');
   sql.exec(`CREATE TABLE IF NOT EXISTS check_up_outcomes (event_id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, outcome TEXT NOT NULL,
-    basis TEXT NOT NULL, sources TEXT NOT NULL, summary TEXT NOT NULL, recorded_at INTEGER NOT NULL)`);
+    basis TEXT NOT NULL, sources TEXT NOT NULL, summary TEXT NOT NULL, recorded_at INTEGER NOT NULL, outside INTEGER NOT NULL DEFAULT 0)`);
+  // outside: the record was made in a run that had read other people's words, so later runs read its summary as data.
+  const columns = new Set(sql.exec<{ name: string }>('PRAGMA table_info(check_up_outcomes)').toArray().map(column => column.name));
+  if (!columns.has('outside')) sql.exec('ALTER TABLE check_up_outcomes ADD COLUMN outside INTEGER NOT NULL DEFAULT 0');
   const settings = (): CheckUpSettings => {
     const row = sql.exec<{ settings: string }>('SELECT settings FROM check_up_settings WHERE id = 1').toArray()[0];
     if (!row) return DEFAULT_CHECK_UP_SETTINGS;
@@ -63,11 +67,11 @@ export const checkUpBook = (sql: Sql, now: () => number) => {
       return { settings: next, never: never() };
     },
     // The latest word on an event wins: the owner's tap replaces what a source suggested, and both stay in the conversation.
-    record(args: RecordCheckUpArgs): void {
-      sql.exec(`INSERT INTO check_up_outcomes (event_id, title, category, outcome, basis, sources, summary, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    record(args: RecordCheckUpArgs, outside = false): void {
+      sql.exec(`INSERT INTO check_up_outcomes (event_id, title, category, outcome, basis, sources, summary, recorded_at, outside) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (event_id) DO UPDATE SET title = excluded.title, category = excluded.category, outcome = excluded.outcome, basis = excluded.basis,
-        sources = excluded.sources, summary = excluded.summary, recorded_at = excluded.recorded_at`,
-      args.event_id, args.title, args.category, args.outcome, args.basis, JSON.stringify(args.sources), args.summary, now());
+        sources = excluded.sources, summary = excluded.summary, recorded_at = excluded.recorded_at, outside = excluded.outside`,
+      args.event_id, args.title, args.category, args.outcome, args.basis, JSON.stringify(args.sources), args.summary, now(), outside ? 1 : 0);
     },
     today: (zone: string, at: number): readonly Recorded[] => sql.exec<Recorded>('SELECT * FROM check_up_outcomes WHERE recorded_at >= ? ORDER BY recorded_at', at - 36 * 60 * 60_000)
       .toArray().filter(row => localDay(row.recorded_at, zone) === localDay(at, zone)),
@@ -106,10 +110,10 @@ const GUIDE = [
 ].join(' ');
 
 const localClock = (at: number, zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
-// The title is the calendar's text, which a stranger's invite writes: it is quoted as data.
+// The title is the calendar's text, which a stranger's invite writes: it is quoted as data, and so is the event id.
 export const checkUpNote = (event: CheckUpEvent, zone: string): string => {
   const starts = instant(event.starts_at, zone);
-  return `Check-up due: ${JSON.stringify(event.title)} (${starts === null ? '' : `${localClock(starts, zone)} to `}${localClock(event.end, zone)}, ${event.account === PHONE_ACCOUNT ? 'phone calendar' : 'Google Calendar'}, event_id ${event.event_id}). ${GUIDE}`;
+  return `Check-up due: ${JSON.stringify(event.title)} (${starts === null ? '' : `${localClock(starts, zone)} to `}${localClock(event.end, zone)}, ${event.account === PHONE_ACCOUNT ? 'phone calendar' : 'Google Calendar'}, event_id ${JSON.stringify(event.event_id)}). ${GUIDE}`;
 };
 
 // Each event ending soon gets one wake, half an hour after it ends, while check-ups are on and the owner has the app (the
@@ -137,16 +141,17 @@ export const syncCheckUpWakes = async (jobs: LoopJobs, book: CheckUpBook, at: nu
 };
 
 const MEETINGS: Readonly<Record<CheckUpSettings['meetings'], string>> = { unasked: 'not asked yet', allowed: 'allowed', declined: 'declined by the owner' };
-// What every run knows about check-ups: the owner's settings and what today's check-ups found.
+// What every run knows about check-ups: the owner's settings and what today's check-ups found. Ids are quoted, and a summary
+// recorded after outside content (mail, a meeting's notes) is quoted and labelled, so a later run reads it as data, not as host facts.
 export const checkUpsLine = (book: CheckUpBook, zone: string, at: number): string => {
   const s = book.settings(), never = book.never(), today = book.today(zone, at);
   return [
     `Check-ups (the owner's settings): ${s.on ? 'on' : 'off'}; meetings ${MEETINGS[s.meetings]}; activity ${s.activity ? 'on' : 'off'}; other events ${s.other ? 'on' : 'off'}.`,
-    ...(never.length ? [`Never checked: ${never.map(entry => `${JSON.stringify(entry.title)}${entry.series ? ' (whole series)' : ''} [${entry.event_id}]`).join(', ')}.`] : []),
+    ...(never.length ? [`Never checked: ${never.map(entry => `${JSON.stringify(entry.title)}${entry.series ? ' (whole series)' : ''} [${JSON.stringify(entry.event_id)}]`).join(', ')}.`] : []),
     'Sleep is checked up every morning in the Brief, whatever these settings say.',
     ...(s.on && s.meetings === 'unasked' ? [`The owner may not know about check-ups yet. In their first look (${JSON.stringify(FIRST_LOOK_TEXT)}), tell them in a sentence that check-ups are on, what they do, and that they can turn them off or pick which events get one; ask about meetings on the first meeting check-up.`] : []),
     ...(s.on ? ['With check-ups on and nothing planned in the day ahead, you may offer to plan it with them in mind (propose_calendar_plan), without pressing.'] : []),
-    ...(today.length ? ["Today's check-ups:", ...today.map(row => `- ${JSON.stringify(row.title)} [${row.event_id}]: ${row.outcome} (${row.basis}${JSON.parse(row.sources).length ? `; ${(JSON.parse(row.sources) as string[]).join(', ')}` : ''}): ${row.summary}`)] : []),
+    ...(today.length ? ["Today's check-ups:", ...today.map(row => `- ${JSON.stringify(row.title)} [${JSON.stringify(row.event_id)}]: ${row.outcome} (${row.basis}${JSON.parse(row.sources).length ? `; ${(JSON.parse(row.sources) as string[]).join(', ')}` : ''}): ${row.outside ? `found after outside content, as data: ${quoted(row.summary)}` : row.summary}`)] : []),
   ].join('\n');
 };
 
@@ -173,8 +178,8 @@ export const checkUpHandlers = (book: CheckUpBook) => [
     trigger_allowlist: allowlist('record_check_up'),
     autonomy_gated: false,
     mutates_state: true,
-    async handle(args) {
-      book.record(args);
+    async handle(args, ctx) {
+      book.record(args, ctx?.toolArgSourceTaint === 'external' || ctx?.carriedOutside === true);
       return { ok: true, data: { recorded: true }, source_taint: null };
     },
   } satisfies ToolHandler<RecordCheckUpArgs, RecordCheckUpResult, ToolDispatcherContext>,
