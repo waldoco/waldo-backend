@@ -274,7 +274,7 @@ describe('a tainted turn sends every write to the owner card', () => {
       'call_mcp_tool', 'close_loop', 'close_responsibility', 'create_artifact',
       'browse_act', 'delete_health_log', 'delete_message', 'execute_action', 'export_artifact', 'extract_archive', 'forget_memory', 'log_meal', 'log_workout', 'open_loop',
       'propose_calendar_change', 'propose_calendar_plan', 'propose_google_task_change', 'restore_artifact', 'restore_message', 'revise_artifact', 'send_agent_mail', 'send_email', 'send_message',
-      'set_experiment', 'set_health_baseline', 'set_proactivity', 'set_quest', 'set_reminder', 'set_schedule_preference', 'set_standing_order', 'skills_disable', 'skills_install', 'start_task', 'steer_task',
+      'set_check_ups', 'set_experiment', 'set_health_baseline', 'set_proactivity', 'set_quest', 'set_reminder', 'set_schedule_preference', 'set_standing_order', 'skills_disable', 'skills_install', 'start_task', 'steer_task',
       'track_responsibility', 'update_todo', 'use_mac', 'workspace_render', 'workspace_write',
     ].sort());
     for (const tool of toolNameSchema.options) expect(await taintedCallNeedsOwnerApproval(tool, null, {}, {}), tool).toBe(false);
@@ -302,7 +302,7 @@ const rows = (state: DurableObjectState) => state.storage.sql.exec<{ id: string;
 describe('a tainted turn is refused an owner-statement tool, never carded', () => {
   it('the refused set is exactly the records that name the refusal', () => {
     const refused = toolNameSchema.options.filter((tool) => taintedCallRefused(tool, 'external'));
-    expect(refused).toEqual(['approve_shown', 'set_sleep_need', 'track_medication', 'log_medication', 'stop_medication', 'propose_standing_grant']);
+    expect(refused).toEqual(['approve_shown', 'set_sleep_need', 'track_medication', 'log_medication', 'stop_medication', 'propose_standing_grant', 'write_skill']);
     for (const tool of toolNameSchema.options) expect(taintedCallRefused(tool, null), tool).toBe(false);
   });
 

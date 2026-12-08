@@ -72,6 +72,23 @@ describe('screen routes', () => {
       expect(skills.load('brief')?.body).toBe('mine');
     });
   });
+  it('skills: the owner removes one Waldo wrote; it leaves the list and stays removed when Waldo writes it again', async () => {
+    await inDo('screens-skills-remove', async state => {
+      const { out } = setup(state), skills = ownerSkills(state.storage.sql, () => T);
+      skills.write('trip-booking', 'How trips get booked', 'Aisle seat, no red-eyes.', 'waldo');
+      const remove = async (name: string) => (await out.route(post(APP_SKILLS_EDIT_PATH, { action: 'remove', name, request_id: RID }), APP_SKILLS_EDIT_PATH))!.json();
+      expect(await remove('trip-booking')).toEqual({ state: 'removed' });
+      expect(await remove('never-written')).toEqual({ state: 'not_found' });
+      const page = await (await out.route(get(APP_SKILLS_PATH), APP_SKILLS_PATH))!.json() as { skills: unknown[] };
+      expect(page.skills).toEqual([]);
+      expect(skills.load('trip-booking')).toBeNull();
+      expect(skills.write('trip-booking', 'How trips get booked', 'Window seat now.', 'waldo')).toEqual({ ok: false, reason: 'removed_by_owner' });
+      expect(skills.index()).toBe('- none yet');
+      expect(skills.versions('trip-booking')).toHaveLength(1);
+      expect(await (await out.route(post(APP_SKILLS_EDIT_PATH, { action: 'edit', name: 'trip-booking', body: 'Aisle, and lounge access.', request_id: RID }), APP_SKILLS_EDIT_PATH))!.json()).toEqual({ state: 'saved' });
+      expect(skills.load('trip-booking')).toMatchObject({ body: 'Aisle, and lounge access.', set_by: 'owner', version: 2 });
+    });
+  });
   it('onboarding progress maps the inbox sources and leaves setup out', async () => {
     await inDo('screens-onboarding', async state => {
       const { out } = setup(state);
@@ -111,13 +128,14 @@ describe('the loop\'s phone-sync port', () => {
   it('asks the open app through the socket, refuses an empty ask, and is rate-limited', async () => {
     const { loopPhoneSync } = await import('../src/output/owner-output');
     const { PHONE_SYNC_PER_HOUR } = await import('../src/output/live-sync');
-    const requestSync = vi.fn(async () => 'socket' as const);
+    let seq = 0;
+    const sendSync = vi.fn(async () => ({ route: 'socket' as const, seq: seq += 1 }));
     const store = new Map<string, unknown>(), kv = { get: <V,>(k: string) => store.get(k) as V | undefined, put: (k: string, v: unknown) => { store.set(k, v); }, delete: (k: string) => store.delete(k) };
-    const port = loopPhoneSync({ requestSync }, kv, () => T);
+    const port = loopPhoneSync({ sendSync }, kv, () => T);
     expect(await port.request({ kinds: [], reason: 'x', runId: 'r' })).toEqual({ sent: false });
     for (let i = 0; i < PHONE_SYNC_PER_HOUR; i += 1) expect(await port.request({ kinds: ['health', 'health', 'screen_time'], reason: 'stale', runId: 'r' })).toEqual({ sent: true });
     expect(await port.request({ kinds: ['health'], reason: 'stale', runId: 'r' })).toEqual({ sent: false });
-    expect(requestSync).toHaveBeenLastCalledWith(['health', 'screen_time']);
+    expect(sendSync).toHaveBeenLastCalledWith(['health_ingest', 'screen_time']);
   });
 });
 

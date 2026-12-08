@@ -3,6 +3,7 @@ import { appHomeCardV1Schema, type AppHomeCardV1 } from '../../../contracts/src/
 import { holdsIn } from '../memory/forget-guard';
 import { guardArtifactLinks } from '../conversation/artifact-link-guard';
 import { redactSecretUrls } from './egress-guard';
+import { quoted } from '../prompt/turn-prompt';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 
 // The one card the owner sees first on Home, written by a loop run (write_home_card), in a lazy owner-object table with one
@@ -25,6 +26,15 @@ export const homeCardBook = (sql: Sql) => ({
   },
   clear(): void { if (exists(sql)) sql.exec('DELETE FROM home_card'); },
 });
+
+// What a run is told of Home: today's card, its words and when it was written, or that today has none yet. A card a run wrote
+// after reading someone else's words is quoted as data. Whether to write or rewrite it is the run's judgment.
+export const homeCardFact = (card: HomeCard | null, local: (at: number) => string, now: number): string => {
+  const today = local(now).slice(0, 10);
+  return card && card.day === today
+    ? `Today's card on the owner's Home, the first thing they see in the app, written ${local(card.written_at).slice(11)} (write_home_card replaces it): ${card.outside ? `written after outside content: ${quoted(card.text)}` : card.text}`
+    : "The owner's Home, the first thing they see in the app, has no card for today yet (write_home_card writes it).";
+};
 
 // A forget the card carries removes it; the next wake writes a new one from what remains. Nothing is left to retry.
 export const forgetHomeCard = (sql: Sql, texts: readonly string[]): number => {

@@ -70,7 +70,7 @@ it('the owner says where they are: the directory keeps the zone, the owner objec
   expect(toolResult()).not.toMatch(/invalid_args|rejected/);
 });
 
-// An app owner's own jobs wait for a confirmed zone; a zone confirmed in chat arms them in that zone, as the console does.
+// An app owner's own jobs run on the best-known zone; a zone confirmed in chat re-arms them in that zone, as the console does.
 it('a zone confirmed in chat arms the owner\'s own jobs in that zone', async () => {
   world.call = { name: 'set_schedule_preference', args: { action: 'timezone', timezone: 'Asia/Kolkata' } };
   await appTurn('chat-timezone-arms', 'I live in Bengaluru');
@@ -90,7 +90,8 @@ it.each(['Mars/Olympus_Mons', 'EST', 'IST', '+05:30'])('%s is not saved as the o
   const after = await appTurn(`chat-timezone-invalid-${timezone.replace(/\W/g, '')}`, 'this is where I am');
   expect(after).toEqual({ zone: 'UTC', confirmed: false });
   expect(world.saved).toHaveLength(0);
-  expect(jobs[NIGHTLY_ID]).toBeUndefined();
+  // The overnight pass stays on the zone it already ran on.
+  expect(JSON.parse(jobs[NIGHTLY_ID]?.recurrence ?? '{}')).toMatchObject({ type: 'daily_local', timezone: 'UTC' });
   expect(toolResult()).toMatch(/rejected/);
 });
 

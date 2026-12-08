@@ -28,7 +28,7 @@ for(const kind of ['physical_retry'] as const){
    const args:Parameters<typeof createOwnerResponder>=['fixture'];
     
    args[10]=gateway;
-   args[21]={skillHost:{prepare:async(turn,contextOwnerId,capturedScope)=>createScopedCuratedSkillCapability(state.storage.sql,{owner:contextOwnerId,turnId:turn.traceId,trigger:'user_message',ownerText:turn.text,assertCurrent:async()=>scope.admit()},capturedScope)}};
+   args[20]={skillHost:{prepare:async(turn,contextOwnerId,capturedScope)=>createScopedCuratedSkillCapability(state.storage.sql,{owner:contextOwnerId,turnId:turn.traceId,trigger:'user_message',ownerText:turn.text,assertCurrent:async()=>scope.admit()},capturedScope)}};
    await expect(createOwnerResponder(...args).respond(ownerTyped({traceId:trace,conversationRef:'telegram-42',surface:'telegram',text:'Prepare a draft',runScope:scope,memoryWrites:false}),async(_hop,work)=>work())).rejects.toThrow();
    expect(physical).toHaveLength(2);
    expect(physical.map(call=>call.containsBody)).toEqual([false,true]);

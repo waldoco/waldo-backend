@@ -85,30 +85,33 @@ Everything in this section must exist before the cutover.
 
   Delete the judgment rules rather than rewording them. Scenario tests on outcomes, not wording.
 - [ ] B11. A frozen RunSpec replaces the 16-argument `prompt()` and the mutable closure fields (harness review P1).
-- [ ] B12. Tool results persist across turns, with a pointer to re-read when a result is too long. Never a silent drop (HEY-418).
+- [x] B12. Tool results persist across turns, with a pointer to re-read when a result is too long. Never a silent drop (HEY-418). Checked 8 Dec at `2108644a0`: turn rounds carry beside each reply; old results become stubs naming `read_tool_output` (`conversation/tool-rounds.ts`), long outputs page through the offload store.
 - [ ] B13. Context ceilings enforced, and compaction on every surface (HEY-329, 330, 428, 524).
 - [ ] B14. Thinking and effort where planning happens (the Brief, the weekly review, the first constellation), with reasoning kept across tool calls (HEY-343).
-- [ ] B15. One tool catalogue for every run, with authority checked on each call, including calls through `use_tool` (d4):
+  - Waldo sets the effort of the runs it starts with end_run's `effort` op, and an `add` timer may carry its own for one run. With none set, a run asks for what it did before. The high-versus-medium comparison on real inputs is still to do.
+- [x] B15. One tool catalogue for every run, with authority checked on each call, including calls through `use_tool` (d4): Checked 8 Dec at `2108644a0`: `use_tool` resolves to the named tool before `dispatchTool`, meta-tools and unknown names refused (`tools/loader.ts`); tests `run-tool-authority`, `one-catalogue-widening`, `propose-action-use-tool`.
   - an authority table in the PR;
   - a security review people can see;
   - no self-merge.
 - [x] B16. Tool promotion is stopped under `ONE_LOOP`, and the model sees a thrown handler's real error (d4, HEY-440).
 - [x] B17. The cache marker sits before the per-owner text. Prefix guard test in PR #2267, still open.
 - [ ] B18. Measure the cache hit rate for each run kind.
+  - Each `model_served` log line now carries its trace and splits the prompt into cached, 5-minute writes, hour writes and uncached. The trace joins `loop_run_start`, which names the trigger. The table waits on a staging deploy.
+  - A loop run's goals, life model summary and end instructions now end its system prompt, ahead of the history, so the history's hour marker keeps them between runs. In the replay on staging's switches (`loop-cache-replay.test.ts`), a warm run went from $0.028 to $0.022.
 - [x] B19. Quiet hours and "follow-ups off" are the owner's fences. Night is context, not a code hold (d2).
-- [ ] B33. Owner-asked sends bound to the recipient the owner named, checked before dispatch, with tests (HEY-391).
-- [ ] B34. Every health read tool refuses when health model-use consent is off or withdrawn, including through `use_tool` (fence).
+- [x] B33. Owner-asked sends bound to the recipient the owner named, checked before dispatch, with tests (HEY-391). Checked 8 Dec at `2108644a0`: `RecipientNotNamedError` before dispatch (`tools/live/agent-mail.ts`); `test/owner-asked-send-loop.test.ts`.
+- [x] B34. Every health read tool refuses when health model-use consent is off or withdrawn, including through `use_tool` (fence). Checked 8 Dec at `2108644a0`: `gateHealthReads` wraps every health read, `use_tool` included (`tools/health-gate.ts`); `test/health-gate.test.ts`.
 
 ### 1.3 Memory and the life model (B)
 
 - [x] B20. The life model lives on the existing claims and constellation tables. `life_entries` is dropped (FC 2).
-- [~] B21. Waldo can't overwrite what the owner set (d11). `correct()` is guarded; `retire()` and `combine()` are not, and B has been asked to fix both.
-- [ ] B22. Revision history can be read and restored from "What Waldo knows".
+- [x] B21. Waldo can't overwrite what the owner set (d11). `correct()`, `retire()` (refuses a non-owner caller on an owner entry) and `combine()` (refuses pinned or owner entries) are guarded (`memory/claims.ts`).
+- [x] B22. Revision history can be read and restored from "What Waldo knows". Checked 8 Dec at `2108644a0`: `/app/v1/knows/history` and `undo_revision` (`memory/owner-edits.ts`, `memory/revisions.ts`); `test/knows-revisions.test.ts`. The app screen is app work.
 - [?] B23. Every entry has: claim, evidence pointers, confidence, last checked, status, and who set it (d11).
-- [ ] B24. Health departments as kinds, each with a baseline in words. Synced readings stay out (d11).
-- [ ] B25. Workers get a compact brief with the relevant claims. The brain rejects proposals that conflict with stronger evidence.
-- [~] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17). Wired to the loop's week timer (`722eb3532`).
-- [~] B27. The first constellation is the first loop run on `complete` (done). The dated first-report snapshot is in flight, local only (FC 1, 4).
+- [x] B24. Health departments as kinds, each with a baseline in words. Synced readings stay out (d11). Checked 8 Dec at `2108644a0`: `memory/health-baselines.ts`, the `healthDepartment` set in `memory/claims.ts`; `test/health-department-baselines.test.ts`.
+- [x] B25. Workers get a compact brief with the relevant claims. The brain rejects proposals that conflict with stronger evidence. Checked 8 Dec at `2108644a0`: `memory/worker-brief.ts` (area inventory plus the claims a task names, no relevance selection); `memory/memory-pass.ts` refuses proposals on an owner entry or against stronger newer evidence.
+- [~] B26. A weekly review worker that strengthens, revises or retires spots, and turns reactions into preferences and skills (d16, d17). Wired to the loop's week timer (`722eb3532`). It now starts with the run's inventory and every read in the catalogue (less egress reads, run controls and location points), works across health, calendar, mail, screen time, places, people and open loops, and writes what it connected as pattern entries (`connect`).
+- [x] B27. The first constellation is the first loop run on `complete` (done). The dated first-report snapshot is wired (`onboarding/first-report-after.ts`, called from `owner-do.ts`; tests `forget-first-report`, `one-loop-first-report`) (FC 1, 4).
 - [x] B28. Joining spots into the map is a brain step, not the nightly code pass (`722eb3532`: a worker proposes, the brain applies once).
 - [x] B29. Owner edits from "What Waldo knows" are applied as owner entries.
 
@@ -128,7 +131,7 @@ Everything in this section must exist before the cutover.
 - [x] C6. Activity log route (d18); silent, defer and held outcomes go to the activity log with their reason (`5c46519aa`).
 - [x] C7. A consent screen per source: use, retention, on/off and delete (d22).
 - [x] C8. The Form day view route and the one-time `constellation_first` push (d23).
-- [~] C9. Backend for the summary, the tour and the first constellation screens (FC 5). The first-report route and store exist (`output/first-report.ts`); `dd221f7ab` makes `takeFirstReport` the only snapshot trigger and sends the one-time constellation-first notice through the outbox. Goes to [x] with B27 once B's trigger lands.
+- [x] C9. Backend for the summary, the tour and the first constellation screens (FC 5). The first-report route and store exist (`output/first-report.ts`); `dd221f7ab` makes `takeFirstReport` the only snapshot trigger and sends the one-time constellation-first notice through the outbox.
 - [x] C10. Cost per owner tracked (d24); the admin spend view shows each owner against the $15 target and $50 ceiling.
 - [x] C11. A pause the owner can reach: GET/POST `/app/v1/pause`, capped at one week (HEY-390).
 - [~] C12. The undo-send hold (1 December ruling): every approved send waits `UNDO_SEND_HOLD_MS` (0 in both until the app reads approvals 10, then 10 s in staging), and undo stops it from the app (approvals revision 10, `sending` with `undo_until`), the chat Undo button, or `raise_approval` undo in the owner's words. Goes to [x] once the app reads revision 10, staging is set to 10000, and the owner-turn time is measured against it.
@@ -170,20 +173,20 @@ Everything in this section must exist before the cutover.
   - the volume branches;
   - the class caps and send budget;
   - the interrupt book's holds (done: `interruptions.ts` and `PROACTIVE_GATE` owner limits deleted, E4 commit).
-- [ ] E5. Delete relevance selection, so nothing in code chooses what a run sees:
-  - the composer's selection and recall scoring;
-  - the 3-day health-tool window;
-  - the per-path "what changed" text.
+- [x] E5. Delete relevance selection, so nothing in code chooses what a run sees:
+  - the composer's selection and recall scoring (done: the composer's skill and recall stages, `recall.ts`, `skills.ts`, `sqlite.ts`, `lifecycle.ts` and the empty `<memory-context>` section are deleted; an older claim reaches the model through its own `read_memory` call, and the skill index still reaches every run through the skill catalogue, `claude/e5-no-code-recall`);
+  - the 3-day health-tool window (done: `healthSharedLately` and its write-only marker deleted, same branch);
+  - the per-path "what changed" text (done in collapse part 3; `prompt/run-context.ts` carries no such text).
 - [~] E6. Retire the 57 path switches and the 3 that are never read. `ONE_LOOP` becomes the only path, then the switch itself goes. Done for `ONE_LOOP`: the loop is the only path and the switch is gone, along with `WALDO_SECOND_MESSAGE`, `WALDO_ASYNC_TOOLS` and `WALDO_TASK_PICKUP` from config (#2307, `f24206d6e`); the old path's code goes in part 4. `WALDO_LIGHT_CHAT`, `WALDO_TOOL_SEARCH` and `PROACTIVE_OVER_TELEGRAM` are retired with their code, and the owner's `interruptions_per_day` is gone (switch audit, `claude/switch-retire`). Follow-ups off holds only the message, never the run (#2346). The overnight memory pass always runs: `nightly` leaves the tool, the console and the app's switch list and stays a stored app.v1 kind that gates nothing (`claude/nightly-always`). `WALDO_LEAN_SCHEDULED` and the lean scheduled view are retired with `LOOP_CHECK_BACK_TOOLS` and `DAY_CARD_TOOLS`; a run Waldo starts reads the ordinary job view (`claude/lean-retire`).
-- [ ] E7. Cut the welcome pipeline's caps (#2240–#2242) down to cost backstops.
-- [ ] E8. A shrink-only size guard on `owner-do.ts`, `owner-turn.ts`, `approvals.ts` and `provider.ts`.
+- [x] E7. Cut the welcome pipeline's caps (#2240–#2242) down to cost backstops. Checked 8 Dec at `2108644a0`: `a12aae20c` deleted the welcome stages; `onboarding/welcome.ts` keeps only the read side.
+- [x] E8. A shrink-only size guard on `owner-do.ts`, `owner-turn.ts`, `approvals.ts` and `provider.ts`. Checked 8 Dec at `2108644a0`: `scripts/guards/guard-hot-file-sizes.mjs` with its baseline, in the verify:guards chain (`e822be317`).
 - [ ] E9. Replace the wording-pinned tests (about 990) with scenario tests and one prompt snapshot.
 - [ ] E10. Close the 9 `retire-at-cleanup` tickets.
 
 ## 4. App (waldo-app)
 
 - [ ] P1. Re-pin to health 15 and chat 11 (app #319, HEY-490).
-- [ ] P2. Answer the backend's sync request. Background sync on iOS and Android (#291, #310, HEY-479).
+- [ ] P2. Answer the backend's sync request. Background sync on iOS and Android (#291, #310, HEY-479). Backend side ready: sync revision 2 adds the pull topics (health_ingest, phone_calendar, contacts) and the `x-waldo-sync-seq` echo, and an answered ask becomes a `phone_sync_answered` fact; the app's half is in `docs/app/ON_DEMAND_SYNC.md`.
 - [ ] P3. The live socket client and handshake.
 - [ ] P4. Screens:
   - Form;
@@ -198,7 +201,7 @@ Everything in this section must exist before the cutover.
 
 No lane owns these, and they block real users.
 
-- [ ] O1. Every Anthropic call fails on staging (HEY-525). Until it's fixed, the Sonnet ruling and the cache work change nothing there.
+- [x] O1. Every Anthropic call failed on staging (HEY-525). Fixed by a key reset, not code; staging served 616 loop runs on Anthropic 4–7 Dec.
 - [ ] O2. Cloudflare log volume before log billing starts on 1 Dec (HEY-291).
 - [ ] O3. Safety and privacy (HEY-296, 297, 299, 413, 487, 504, 505):
   - `MEDICATIONS=1` with no dosing check;

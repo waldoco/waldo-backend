@@ -54,6 +54,8 @@ export type EpisodeIndex = Readonly<{
   after(at: number, maxChars: number): readonly Episode[];
   // The rows stored for these entries, oldest first; the newest are the ones left out past maxChars.
   of(entryIds: readonly string[], maxChars: number): readonly Episode[];
+  // Told after a Waldo reply is indexed, in the same commit (chat-facts.ts).
+  replied?(entry: ConversationEntry, at: number): void;
 }>;
 
 export const speakerOf = (entryId: string): Speaker => (entryId.endsWith('-reply') ? 'waldo' : entryId.startsWith('tg-') ? 'owner' : 'system');
@@ -189,7 +191,7 @@ export const indexedConversationStore = (store: ConversationStore, index: Episod
     if (entry.role === 'compaction') return;
     const speaker = speakerOfEntry(entry), noted = quoted.get(entry.id);
     quoted.delete(entry.id);
-    if (speaker === 'waldo' && entry.readOutside) { index.add(entry.id, WALDO_READ_OUTSIDE, entry.appPayload, at); return; }
+    if (speaker === 'waldo') { index.add(entry.id, entry.readOutside ? WALDO_READ_OUTSIDE : speaker, entry.appPayload, at); index.replied?.(entry, at); return; }
     if (speaker !== 'owner' || !noted) { index.add(entry.id, speaker, entry.appPayload, at); return; }
     const answers = entry.parentId !== null && index.readOutside(entry.parentId);
     for (const row of ownerRows(entry.appPayload, noted.text, noted.ranges)) index.add(entry.id, answers && row.speaker === OWNER_SAID ? OWNER_ANSWERED_OUTSIDE : row.speaker, row.text, at);

@@ -38,7 +38,7 @@ for (const name of scenarioNames) {
       args[3]=entry=>{if(entry.hop.startsWith('tool_') && entry.ok)successful.push(entry.hop.slice(5));};
       args[5]=handlers as never; args[6]=WALDO_CHAT_MODEL; args[10]=gateway;
       args[16]=['example.com'];
-      args[21]={skillHost:{prepare:async(turn,owner,capturedScope)=>createScopedCuratedSkillCapability(state.storage.sql,{owner,turnId:turn.traceId,trigger:'user_message',ownerText:turn.text,assertCurrent:async()=>scope.admit()},capturedScope)}};
+      args[20]={skillHost:{prepare:async(turn,owner,capturedScope)=>createScopedCuratedSkillCapability(state.storage.sql,{owner,turnId:turn.traceId,trigger:'user_message',ownerText:turn.text,assertCurrent:async()=>scope.admit()},capturedScope)}};
       const responder=createOwnerResponder(...args);
       for (const [index, tool] of skill.required_tools.entries()) {
         activeTool=tool; step=0; systems.length=0;

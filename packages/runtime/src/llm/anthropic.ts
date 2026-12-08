@@ -66,15 +66,16 @@ export class AnthropicMessagesAdapter implements LLMGatewayAdapter {
     if (this.missingKey || this.client === undefined) {
       return { ok: false, code: 'auth_failed', error: 'ANTHROPIC_API_KEY is unavailable' };
     }
-    const rendered = messagesInput(input.request, this.replayThinking);
+    const wire = messagesInput(input.request, this.replayThinking);
     // Not a bad request: another provider may have a wire for the file, so the route can move on to it.
-    if (rendered === null) {
+    if (wire === null) {
       return { ok: false, code: 'invalid_args', error: 'Anthropic adapter received an attachment type it cannot send', unsendable: true };
     }
     const cached = input.step.cache === 'anthropic_native';
+    const { messages: rendered, historyEnd } = wire;
     const scheduled = input.request.cache_profile === 'scheduled';
-    const messages = cached && !(scheduled && !input.request.tool_turns?.length)
-      ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3, scheduled ? MINUTES : HOUR)
+    const messages = cached
+      ? withMessageBreakpoints(rendered, filesAt(input.request.system) > 0 ? 2 : 3, scheduled ? (at) => at <= historyEnd ? HOUR : MINUTES : () => HOUR)
       : rendered;
 
     input.runScope?.admit();
@@ -288,17 +289,21 @@ function withMemoryFiles(system: string, files: number): Anthropic.TextBlockPara
 // Rolling breakpoints beside the system one, four in all as the API allows. A round appends two messages, so the last
 // message the previous request marked is marked again and read back exactly, however many blocks the round added; a
 // turn's first round marks the end of the history, which the next turn's request still starts with. A chat's markers last
-// an hour, as its head does, so the owner's next message reads that history back; a scheduled run's rounds are its own
-// and last five minutes. Thinking and server tool blocks take no marker, so the last block of a type that does is marked.
-// Blocks are copied: a replayed block is the stored output item itself.
+// an hour, as its head does, so the owner's next message reads that history back. A scheduled run's history end lasts an
+// hour too, for the next run; its own context and rounds are read only by its later rounds, seconds apart, so they last
+// five minutes. Hour markers always come first, as the API wants. Thinking and server tool blocks take no marker, so the
+// last block of a type that does is marked. Blocks are copied: a replayed block is the stored output item itself.
 const MARKABLE: ReadonlySet<string> = new Set(['text', 'image', 'document', 'tool_use', 'tool_result']);
-function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], count: 2 | 3, cache_control: Anthropic.CacheControlEphemeral): Anthropic.MessageParam[] {
+function withMessageBreakpoints(messages: readonly Anthropic.MessageParam[], count: 2 | 3, lifetime: (at: number) => Anthropic.CacheControlEphemeral): Anthropic.MessageParam[] {
+  let before = 0;
   return messages.map((message, index) => {
+    const first = before;
+    before += typeof message.content === 'string' ? 1 : message.content.length;
     if (index < messages.length - count || typeof message.content === 'string') return message;
     const content = [...message.content];
     for (let at = content.length - 1; at >= 0; at -= 1) {
       if (!MARKABLE.has(content[at]!.type)) continue;
-      content[at] = { ...content[at], cache_control } as Anthropic.ContentBlockParam;
+      content[at] = { ...content[at], cache_control: lifetime(first + at) } as Anthropic.ContentBlockParam;
       return { ...message, content };
     }
     return message;
@@ -324,7 +329,9 @@ function attachmentBlock(file: LLMAttachment): Anthropic.ContentBlockParam | nul
 }
 
 // Null when an attachment has no Messages API block; the caller refuses the request before any call.
-function messagesInput(request: LLMRequest, replayThinking: boolean): Anthropic.MessageParam[] | null {
+// historyEnd is the index, counted over every block of every message, of the last block the history gave, before the
+// request's current message; -1 when there is no history.
+function messagesInput(request: LLMRequest, replayThinking: boolean): Readonly<{ messages: Anthropic.MessageParam[]; historyEnd: number }> | null {
   const history: Array<{ role: 'user' | 'assistant'; content: Anthropic.ContentBlockParam[] }> = [];
   // Roles alternate on the wire: consecutive same-role entries join one message as separate blocks.
   const add = (role: 'user' | 'assistant', block: Anthropic.ContentBlockParam) => {
@@ -332,7 +339,9 @@ function messagesInput(request: LLMRequest, replayThinking: boolean): Anthropic.
     if (last && last.role === role) last.content.push(block);
     else history.push({ role, content: [block] });
   };
-  for (const message of request.messages) {
+  let historyEnd = -1;
+  for (const [index, message] of request.messages.entries()) {
+    if (index === request.messages.length - 1) historyEnd = history.reduce((blocks, entry) => blocks + entry.content.length, 0) - 1;
     // An earlier reply's own calls, each followed by its result, then its words.
     for (const turn of message.prior_rounds ?? []) { add('assistant', toolUse(turn)); add('user', toolResult(turn)); }
     // The Messages API refuses an empty text block, so an empty entry is left out rather than sent (or cache-marked).
@@ -374,7 +383,7 @@ function messagesInput(request: LLMRequest, replayThinking: boolean): Anthropic.
     });
     history.push({ role: 'user', content: round.turns.map(toolResult) });
   }
-  return history;
+  return { messages: history, historyEnd };
 }
 
 const historyRounds = (request: LLMRequest): readonly LLMHistoryRound[] => request.messages.flatMap((message) => message.prior_rounds ?? []);

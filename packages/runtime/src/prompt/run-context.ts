@@ -73,15 +73,28 @@ export const OUTCOME_INSTRUCTION = [
   'follow_up with until ("YYYY-MM-DDTHH:MM", local time) to run again then and decide what to say, or without until when you changed things and have nothing to add; nothing_to_send to say nothing. The reason is for the record.',
   'timers: [{"op":"add","at":"YYYY-MM-DDTHH:MM","note":"..."},{"op":"move","id":"...","at":"..."},{"op":"skip","id":"...","reason":"..."}] set follow-ups or move or skip the Brief, Check-in or Close.',
   '{"op":"rhythm","day_minutes":120,"night_minutes":360,"reason":"..."} in timers sets your heartbeat: minutes between your own looks in during the owner\'s day (Brief to Close) and outside it. Every run moves the next beat out by it; move or skip a beat: row like any timer.',
+  '{"op":"facts_spacing","minutes":15,"reason":"..."} in timers sets how long new facts wait after a run starts before the next run reads them together (the current value is with the standing facts): widen it on a day of steady mail, set 0 while you wait on a reply so the next fact wakes you. The first fact after a quiet spell wakes you within minutes, and anything the owner does wakes you at once.',
+  '{"op":"effort","level":"medium","reason":"..."} in timers sets how much thought the runs you start take: low, medium or high (the current one is with the standing facts); an add timer may carry its own "effort" for the one run it starts. Each change re-reads the conversation once without the cache.',
   'safety: "self_harm" or "medical_emergency" on a message when the owner may act on thoughts of harming themselves or may be in a medical emergency; delivery adds the emergency number for their country under your words.',
 ].join('\n');
 
-export const runContextText = (input: RunContextInput): string => {
+// What exists and the tool that reads each: the section every run carries, a Waldo-started run in its own message and the
+// owner's own turn on theirs. Empty when nothing is listed.
+export const inventoryText = (lines: readonly InventoryLine[]): string =>
+  lines.length ? `What exists:\n${lines.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}` : '';
+
+// One new fact as every run reads it, a Waldo-started run and the owner's own turn alike.
+export const factLine = (fact: InboxFact, zone: string): string =>
+  `- ${time(fact.at, zone)} [${fact.kind} · ${fact.source}${fact.external ? ' · outside sender' : ''}] ${fact.summary}${fact.read_with ? ` (read with ${fact.read_with}, ref ${fact.id})` : ''}${fact.shown_at === undefined ? '' : ` (shown in the owner's turn at ${time(fact.shown_at, zone)})`}`;
+
+// The run's own moment: the time and why it runs, standing facts, what was told today, new facts, timers, what's ahead and what
+// exists. It changes every run and follows the history.
+export const runMomentText = (input: RunContextInput): string => {
   const told = input.told.length
     ? input.told.map(entry => `- ${time(entry.at, input.zone)} ${entry.kind} on ${entry.surface}: ${entry.words}`).join('\n')
     : '- nothing yet today';
   const facts = input.facts.length
-    ? input.facts.map(fact => `- ${time(fact.at, input.zone)} [${fact.kind} · ${fact.source}${fact.external ? ' · outside sender' : ''}] ${fact.summary}${fact.read_with ? ` (read with ${fact.read_with}, ref ${fact.id})` : ''}`).join('\n')
+    ? input.facts.map(fact => factLine(fact, input.zone)).join('\n')
     : '- nothing new since the last run';
   const timers = input.timers.length
     ? input.timers.map(job => `- ${job.id} at ${job.due_at === null ? "unset" : time(job.due_at, input.zone)} (${job.set_by}): ${job.note}`).join('\n')
@@ -90,14 +103,23 @@ export const runContextText = (input: RunContextInput): string => {
     input.files ?? '',
     `Now: ${input.localNow} (${input.zone}). This run: ${input.why}`,
     input.standingFacts.length ? `Facts:\n${input.standingFacts.map(line => `- ${line}`).join('\n')}` : '',
-    `Goals:\n${input.goals || '- none set'}`,
-    input.files === undefined ? `Your notes:\n${input.notes || '- none'}` : '',
-    input.lifeSummary,
     `Told today (check each against the time now: a moment that has passed is closed, never raised again as still ahead; say what changed instead):\n${told}`,
     `New since the last run:\n${facts}${input.nextCursor !== null ? `\n- (more facts wait: call whats_new_since with cursor ${input.nextCursor} to read them now; any you leave come back on the next run)` : ''}`,
     `Timers:\n${timers}`,
     input.ahead?.length ? `What's ahead (the rest of today and the next ${AHEAD_DAYS} days; nothing here is read yet):\n${input.ahead.map(line => `- ${line}`).join('\n')}` : '',
-    `What exists:\n${input.inventory.map(line => `- ${line.what}${line.count === null ? '' : ` (${line.count})`}: ${line.read_with}`).join('\n')}`,
-    OUTCOME_INSTRUCTION,
+    inventoryText(input.inventory),
   ].filter(Boolean).join('\n\n');
 };
+
+// What changes rarely from one run to the next: goals, Waldo's notes where no memory files carry them, the life model summary
+// and how a run ends. A run carries it at the end of its system prompt, ahead of the history, so it is read back from the
+// cache while it holds still; the moment (runMomentText) follows the history.
+export const runStandingText = (input: Pick<RunContextInput, 'goals' | 'notes' | 'lifeSummary' | 'files'>): string => [
+  `Goals:\n${input.goals || '- none set'}`,
+  input.files === undefined ? `Your notes:\n${input.notes || '- none'}` : '',
+  input.lifeSummary,
+  OUTCOME_INSTRUCTION,
+].filter(Boolean).join('\n\n');
+
+// Everything a run carries: its standing sections and its moment.
+export const runContextText = (input: RunContextInput): string => `${runStandingText(input)}\n\n${runMomentText(input)}`;

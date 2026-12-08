@@ -12,7 +12,7 @@ import { productionDeps } from '../src/seams/deps';
 import { ensureSchema } from '../src/tracer/schema';
 import { loopJobs } from '../src/tasks/loop-jobs';
 import { runLoopTimer, seedLoop, type OneLoopDeps } from '../src/tasks/one-loop';
-import { jobTools, MEMORY_READER } from '../src/tasks/profiles';
+import { holdsPrivateAndEgress, jobTools, WEEKLY_REVIEW_READER } from '../src/tasks/profiles';
 
 const NOW = Date.parse('2026-11-30T09:00:00Z');
 const BEFORE = '2026-11-20T09:00:00.000Z', AFTER = '2026-11-30T10:00:00.000Z';
@@ -113,7 +113,42 @@ describe('the weekly review applies the worker\'s proposals', () => {
   });
 });
 
+describe('the weekly review writes what it connected across sources', () => {
+  it('a connection becomes one pattern entry of Waldo\'s, with its evidence and confidence; the same connection again is already held', async () => {
+    await inDo(async state => {
+      const { apply, find, rejected } = setup(state);
+      const text = 'Weeks with three or more late screen nights are the weeks the owner moves morning meetings';
+      const connection = propose({ op: 'connect', text, confidence: 'low', confidence_reason: 'Two weeks of screen time beside the calendar.',
+        evidence: [{ ref: 'screen_time:2026-11-24', label: 'Late phone use' }, { ref: 'calendar:standup', label: 'Moved stand-up' }] });
+      await apply([connection]);
+      expect(find(text)).toMatchObject({ kind: 'pattern', source: 'inferred', origin: 'weekly_review', confidence: 'low' });
+      await apply([connection]);
+      expect(rejected.at(-1)).toEqual([{ op: 'connect', id: null, reason: 'already_held' }]);
+    });
+  });
+});
+
 describe('the weekly review job and its timer', () => {
+  it('starts with what exists and the tool that reads each, and reads every source with no way out', async () => {
+    await inDo(async state => {
+      let n = 0;
+      const book = jobBook(state.storage.sql, { now: () => NOW, newId: () => (n += 1).toString(16).padStart(12, '0'), newToken: () => `tok-${n += 1}` });
+      const inventory = [{ what: 'screen time, where the owner shares it', count: null, read_with: 'get_screen_time' }, { what: 'reminders and routines', count: 3, read_with: 'list_reminders' }];
+      const made = startWeeklyReview({ book, now: NOW, surface: 'app', held: [], told: [], inventory });
+      if (made.code !== 'enqueued') throw new Error(made.code);
+      const row = book.get(made.job.id) as JobRow;
+      const brief = taskBrief(row);
+      expect(brief.goal).toContain('screen time, where the owner shares it');
+      expect(brief.goal).toContain('get_screen_time');
+      expect(brief.goal).toContain('(3)');
+      const tools = jobTools(row);
+      for (const read of ['read_memory', 'get_health', 'query_health', 'search_communication', 'query_calendar', 'query_phone_calendar', 'get_screen_time', 'get_device_context', 'device_day', 'person_view', 'list_loops', 'search_history', 'search_contacts', 'get_weather', 'read_drive', 'whats_new_since'] as const) expect(tools).toContain(read);
+      for (const act of ['send_message', 'remember', 'raise_approval', 'start_task', 'web_search', 'browse_page', 'read_mcp_tool', 'request_phone_sync', 'get_location_history', 'end_run', 'delegate_task'] as const) expect(tools).not.toContain(act);
+      expect(holdsPrivateAndEgress(tools)).toBe(false);
+    });
+  });
+
+
   it('reads the week of feedback as its data, on the review\'s own reader, at deep effort', async () => {
     await inDo(async state => {
       const told = toldToday(state.storage.sql);
@@ -131,7 +166,7 @@ describe('the weekly review job and its timer', () => {
       expect(brief.context).toContain('owner: reacted 👍');
       expect(brief.context).toContain('Waldo chose not to: move the gym block because the owner placed it');
       expect(brief.context).not.toContain('Older than the week');
-      expect(jobTools(row)).toEqual(MEMORY_READER);
+      expect(jobTools(row)).toEqual(WEEKLY_REVIEW_READER);
       expect(startWeeklyReview({ book, now: NOW + DAY, surface: 'app', held: [], told: [] }).code).toBe('held_open_job');
     });
   });
@@ -165,7 +200,10 @@ describe('the weekly review job and its timer', () => {
       ensureSchema(state.storage);
       const jobs = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, { ...productionDeps(), now: () => clock }), () => clock);
       const started: number[] = [];
-      const deps = { jobs, now: () => clock, zone: () => 'UTC', lifeReview: async (which: string) => { if (which === 'week') started.push(clock); } } as unknown as OneLoopDeps;
+      const seen: unknown[] = [];
+      const lines = [{ what: 'open loops', count: null, read_with: 'list_loops' }];
+      const deps = { jobs, now: () => clock, zone: () => 'UTC', inventory: async () => lines,
+        lifeReview: async (which: string, inventory?: unknown) => { if (which === 'week') { started.push(clock); seen.push(inventory); } } } as unknown as OneLoopDeps;
       await seedLoop(deps);
       await seedLoop(deps);
       const reviews = () => jobs.upcoming(200).filter(job => job.id.startsWith('life_review:week:'));
@@ -179,10 +217,25 @@ describe('the weekly review job and its timer', () => {
       clock = NOW + 8 * DAY;
       expect(await runLoopTimer(deps, first.id)).toBeNull();
       expect(started).toEqual([NOW + 8 * DAY]);
+      expect(seen).toEqual([lines]);
       expect(jobs.get(first.id)).toMatchObject({ status: 'done' });
       expect(reviews().map(job => job.due_at)).toEqual([NOW + 15 * DAY]);
       expect(await runLoopTimer(deps, first.id)).toBeNull();
       expect(started).toHaveLength(1);
+    });
+  });
+
+  it('an inventory that cannot be built still starts the review, which finds its sources by tool', async () => {
+    await inDo(async state => {
+      ensureSchema(state.storage);
+      const jobs = loopJobs(state.storage.sql, new Scheduler(state.storage.sql, state.storage, { ...productionDeps(), now: () => NOW }), () => NOW);
+      const seen: unknown[] = [];
+      const deps = { jobs, now: () => NOW, zone: () => 'UTC', inventory: async () => { throw new Error('accounts unreadable'); },
+        lifeReview: async (which: string, inventory?: unknown) => { if (which === 'week') seen.push(inventory); } } as unknown as OneLoopDeps;
+      await seedLoop(deps);
+      const review = jobs.upcoming(200).find(job => job.id.startsWith('life_review:week:'))!;
+      await runLoopTimer(deps, review.id);
+      expect(seen).toEqual([undefined]);
     });
   });
 

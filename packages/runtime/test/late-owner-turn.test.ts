@@ -33,7 +33,7 @@ const run = async (late: LateOwnerMessage | undefined, call?: Readonly<{ name: s
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = ['fixture'];
   args[1] = store; args[3] = () => undefined; args[5] = tools as never; args[7] = false; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } };
+  args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } };
   const owner = createOwnerResponder(...args);
   const reply = await owner.prompt('retry:job-1', 'telegram-7', `[You could not answer the owner's message from 09:40. Their message, as they wrote it:]\n\n<owner_message>\n${MESSAGE}\n</owner_message>`,
     async (_hop, work) => work(), 'telegram', tools.map((tool) => tool.name), undefined, undefined, undefined, undefined, true, undefined, undefined, undefined, late);

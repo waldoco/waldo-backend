@@ -96,7 +96,7 @@ const responder = () => {
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture', toolLoader: 'harness' }];
   args[1] = store; args[5] = tools as never; args[7] = false; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => ownerJobAdmission({ lookup: async () => ({ ownerId: OWNER, bindingRef: 'runtime:owner-demo', revision: '5', physicalDoId: 'actual-do' }),
+  args[20] = { jobHost: { admit: async () => ownerJobAdmission({ lookup: async () => ({ ownerId: OWNER, bindingRef: 'runtime:owner-demo', revision: '5', physicalDoId: 'actual-do' }),
     expectedPhysicalDoId: 'actual-do', job: 'heartbeat', occurrenceKey: `heartbeat:${crypto.randomUUID()}`, occurredAt: Date.now() - 1 }), chain: (_admission, surfaceChain) => surfaceChain } };
   const owner = createOwnerResponder(...args);
   // One wake: the time and what changed are this run's own; everything else is the owner's standing state.

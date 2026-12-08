@@ -1,5 +1,4 @@
 import {
-  recallResultSchema,
   type AdapterResult,
   type DeliverySink,
   type LLMResponse,
@@ -14,7 +13,6 @@ import {
   type ContextComposer,
   type ContextComposerDependencies,
   type ContextSource,
-  type SystemSkillRepository,
 } from '../context-composer';
 import type { ContextFragment, HealthRead } from '../context-composer/types';
 import type { HookRuntimeContext } from '../hooks/registry';
@@ -32,7 +30,6 @@ import type {
 } from './provider';
 import { sanitise } from '../scribe/sanitiser';
 import { productionDeps, type Deps } from '../seams/deps';
-import type { ResolvedSkillBudget } from '../skills/budget';
 import type { ToolDispatcherContext } from '../tools/dispatcher';
 
 // Replay sources for the fixed local trusted brief (fake provider mode). The RunLoopDO consumer of
@@ -72,11 +69,6 @@ const LOCAL_TRUSTED_BRIEF_INPUT_REF = 'inp_11111111111111111111111111111111';
 const LOCAL_TRUSTED_BRIEF_INPUT_CONTENT = 'local frozen staged brief content.';
 const LOCAL_TRUSTED_BRIEF_INPUT_DIGEST =
   'sha256:fc707c1e278ff99055315de4baf810f1809f8a11a23b6fbb4c799e73e51338ce';
-
-const LOCAL_TRUSTED_BRIEF_SKILL_BUDGET: ResolvedSkillBudget = {
-  countRenderedSkill: async () => ({ ok: true, tokens: 1 }),
-  countRenderedBlock: async () => ({ ok: true, tokens: 1 }),
-};
 
 export type RunLoopProviderMode = 'fake' | 'gateway';
 
@@ -133,14 +125,7 @@ export type RunLoopTestOverrides = {
   rateLimitCheck?: RunLoopSafetyCallbacks['rateLimitCheck'];
 };
 
-export type LocalSystemSkillBinding = Readonly<{
-  principal_ref: string;
-  tenant_ref: string;
-  repository: SystemSkillRepository;
-  budget: ResolvedSkillBudget;
-}>;
 type ResolveRunLoopAdaptersOptions = {
-  localSystemSkills?: LocalSystemSkillBinding;
   deps?: Deps;
   toolOutputs?: () => Promise<readonly ContextFragment[]>;
   // D5: derived health context (zones only, Art-9) for the composer's health material slot.
@@ -178,9 +163,6 @@ export function resolveRunLoopAdapters(
     };
   }
 
-  if (options.localSystemSkills) {
-    throw new Error('host system skills are local-only');
-  }
   assertGatewayAllowed(env, waldoEnv);
   return {
     deps: options.deps ?? productionDeps(),
@@ -319,7 +301,7 @@ export function localTrustedBriefScheduleInput(): Readonly<{
 
 // The fixed local composer on its own, for an owner turn that has no composed owner context.
 export function localTrustedBriefContextComposer(
-  { toolOutputs = async () => [], health = async () => null, localSystemSkills: hostSkills, onComposerPhase: phaseObserver }: Omit<ResolveRunLoopAdaptersOptions, 'deps'> = {},
+  { toolOutputs = async () => [], health = async () => null, onComposerPhase: phaseObserver }: Omit<ResolveRunLoopAdaptersOptions, 'deps'> = {},
 ): ContextComposer {
   const dependencies: ContextComposerDependencies = {
     staged_inputs: {
@@ -395,69 +377,6 @@ export function localTrustedBriefContextComposer(
           local_user_ref: 'local-trusted-brief-owner',
           snapshot: localTrustedBriefAttestation(request, 'rev_33333333333333333333333333333333'),
           source: localTrustedBriefSource('local-trusted-owner', { scope: 'principal' }),
-        };
-      },
-    },
-    system_skills: {
-      async list(request) {
-        assertLocalTrustedBriefSnapshot(request);
-        if (hostSkills) {
-          // This private local invocation has one host binding. No request/env
-          // identity can select a different repository. No legacy/default fallback.
-          if (
-            hostSkills.principal_ref !== LOCAL_TRUSTED_BRIEF_PRINCIPAL_REF ||
-            hostSkills.tenant_ref !== LOCAL_TRUSTED_BRIEF_TENANT_REF
-          ) {
-            throw new ContextSourceUnavailableError();
-          }
-          return hostSkills.repository.list(request);
-        }
-        return {
-          rows: [],
-          snapshot: localTrustedBriefAttestation(request, 'rev_44444444444444444444444444444444'),
-          source: localTrustedBriefSource('local-trusted-system-skills'),
-        };
-      },
-    },
-    system_skill_state: {
-      async load(request) {
-        assertLocalTrustedBriefRequest(request);
-        return {
-          principal_ref: request.principal_ref,
-          tenant_ref: request.tenant_ref,
-          snapshot: localTrustedBriefAttestation(request, 'rev_55555555555555555555555555555555'),
-          source: localTrustedBriefSource('local-trusted-skill-state', { scope: 'principal' }),
-          connected_connectors: [],
-          dismissed_today: [],
-          provisional_reverted: [],
-          identity_drift: [],
-          priority_pinned: [],
-        };
-      },
-    },
-    skill_budget: hostSkills?.budget ?? LOCAL_TRUSTED_BRIEF_SKILL_BUDGET,
-    recall: {
-      async recall(request) {
-        assertLocalTrustedBriefRequest({
-          principal_ref: request.owner.principal_ref,
-          tenant_ref: request.owner.tenant_ref,
-          snapshot_ref: request.snapshot_ref,
-          snapshot_at: request.snapshot_at,
-        });
-        return {
-          principal_ref: request.owner.principal_ref,
-          tenant_ref: request.owner.tenant_ref,
-          snapshot: localTrustedBriefAttestation(request, 'rev_66666666666666666666666666666666'),
-          status: 'failed' as const,
-          result: recallResultSchema.parse({
-            memory_hits: [],
-            episode_hits: [],
-            evolution_hits: [],
-            query_used: 'local frozen recall unavailable',
-            duration_ms: 0,
-          }),
-          source: null,
-          capability: 'owner_bound_local_temporal_snapshot' as const,
         };
       },
     },

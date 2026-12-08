@@ -1,4 +1,4 @@
-import type { LLMToolTurn } from '@waldo/contracts';
+import type { LLMToolTurn, ReasoningEffort } from '@waldo/contracts';
 
 // Runtime-owned capability. Never constructed from provider content or model arguments.
 export type RunEffectScope = Readonly<{
@@ -20,6 +20,11 @@ export type RunEffectScope = Readonly<{
   flagged?(): void;
   // A loop run's record of each round it runs, kept as its checkpoint while a card it raised waits on the owner.
   ranTool?(round: Pick<LLMToolTurn, 'call' | 'output' | 'source_taint'> & Readonly<{ liveOnly?: boolean }>): void;
+  // The effort Waldo set for this loop run (end_run timers op "effort"): its calls on the chat model ask for it. Left out, they
+  // ask for what they would otherwise.
+  effort?: ReasoningEffort;
+  // A loop run's standing sections (prompt/run-context.ts runStandingText): they end its system prompt, ahead of the history.
+  standing?: string;
 }>;
 export class ClosedRunError extends Error {
   constructor() { super('run is closed or expired'); }

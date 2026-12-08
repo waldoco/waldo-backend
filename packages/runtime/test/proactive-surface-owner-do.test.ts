@@ -520,7 +520,8 @@ describe('falling back to the app', { timeout: 20_000 }, () => {
 
 // The rule: the default sends to the app when the owner has an app binding, and otherwise to the owner's only bound surface;
 // an explicit choice overrides the default; a chosen surface that is not bound falls back to the one that is, so nothing is
-// lost. An owner with neither surface gets nothing.
+// lost. An owner with neither surface still has the order run; its report is kept, marked as the owner's order, for the first
+// run once a surface reaches them.
 describe('where a standing order\'s report goes, for each setting and each binding', { timeout: 20_000 }, () => {
   const bindings = { both: { app: true, whatsapp: true }, app: { app: true, whatsapp: false }, whatsapp: { app: false, whatsapp: true }, neither: { app: false, whatsapp: false } } as const;
   const cases: readonly (readonly [keyof typeof bindings, string | undefined, readonly string[], readonly string[]])[] = [
@@ -541,6 +542,10 @@ describe('where a standing order\'s report goes, for each setting and each bindi
       for (let pass = 0; pass < 3; pass += 1) await outboxPass(owner, state, ctx);
       expect((await said(owner, ctx)).map(message => message.text)).toEqual(app);
       expect(wire.whatsapp).toEqual(whatsapp);
+      const keptLines = state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'wake_unreached'").one().n
+        ? state.storage.sql.exec<{ line: string }>('SELECT line FROM wake_unreached').toArray().map(row => row.line) : [];
+      expect(keptLines).toEqual(Array.from({ length: binding === 'neither' ? 1 : 0 }, () => expect.stringMatching(new RegExp(`, a standing order the owner set:\\n${ORDER_TEXT}$`))));
+      if (binding === 'neither') expect(orderRuns(state)).toEqual([{ status: 'completed', summary: 'order ran; its report is kept until something reaches you' }]);
     }, { ...bindings[binding], surface: setting });
   });
 });

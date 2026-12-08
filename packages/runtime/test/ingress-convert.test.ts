@@ -7,6 +7,9 @@ import { inboxStore } from '../src/inbox/store';
 import { seedGoogleContacts } from '../src/inbox/people-seed';
 import { weatherFact } from '../src/inbox/weather';
 import type { MailCursor } from '../src/inbox/mail';
+import { loopInboxPort } from '../src/inbox/loop-port';
+import { mailFactOf } from '../src/inbox/mail-weight';
+import { readThreadArgsSchema } from '@waldo/contracts';
 
 const msg = (source: IngressMessage['source'], payload: Record<string, unknown>, n = 1): IngressMessage => ({ v: 1, trace_id: `trace-000${n}`, do_name: 'o1', source, dedupe_key: `k${n}`, received_at: 1, payload });
 
@@ -48,6 +51,37 @@ describe('ingress converters', () => {
       expect(inbox.listSince(0, 20).facts.map(f => f.body?.kind)).toEqual(['mail', 'mail_state', 'calendar', 'reaction', 'reaction', 'health_landed']);
       expect(handed).toEqual(['wa:wa-subject', 'im', 'health:readings', 'mail:ana']);
       expect([cursors.get('a@example.com'), tokens.get('a@example.com|primary')]).toEqual([{ history_id: '102' }, 's2']);
+    });
+  });
+
+  it('a mail push named by its connection id writes mail facts whose read the tools take: the account address, cursors kept per connection', async () => {
+    const stub = env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('ingress-convert-connection'));
+    await runInDurableObject(stub, async (_i, state) => {
+      const inbox = inboxStore(state.storage.sql);
+      const connection = '0b7c9a52-6f1d-4c3e-9a8b-2d4e6f8a0c1e';
+      const cursors = new Map<string, MailCursor>([[connection, { history_id: '100' }]]);
+      const tokens = new Map<string, string>([[`${connection}|primary`, 's1']]);
+      const google = {
+        account: { connection_id: connection, email: 'A@example.com' },
+        mailFactsPage: async () => ({ state: 'page' as const, items: [{ id: 'm1', thread_id: 't1', from: 'b@example.com', subject: 'Hi', snippet: 'x', at: '2026-11-29T00:00:00Z', labels: ['INBOX'], history_id: '101' }], states: [{ message_id: 'm0', thread_id: 't0', change: 'archived' as const, history_id: '101' }], next_page_token: null, history_id: '102' }),
+        calendarDelta: async () => ({ state: 'delta' as const, sync_token: 's2', events: [{ id: 'e1', etag: '"1"', status: 'confirmed', title: 'Physio', start: '2026-11-30T10:00:00Z', end: '2026-11-30T11:00:00Z', all_day: false, created: '' }] }),
+      };
+      const unused = async () => undefined;
+      await applyIngress([msg('gmail', { account: connection, history_id: '102' }, 1), msg('gcal', { channel_id: 'ch-1', message_number: 3 }, 2)], {
+        inbox, google: async (account: string) => account === connection ? google : null,
+        mailCursors: { get: (a: string) => cursors.get(a) ?? null, set: (a: string, c: MailCursor) => { cursors.set(a, c); } },
+        calendarTokens: { get: (a: string, c: string) => tokens.get(`${a}|${c}`) ?? null, set: (a: string, c: string, t: string) => { tokens.set(`${a}|${c}`, t); } },
+        mailBaseline: async () => '1', calendarFrom: () => 0, calendarChannel: (id: string) => id === 'ch-1' ? { account: connection, calendarId: 'primary' } : null,
+        admitWhatsApp: unused, admitIMessageTurn: unused, admitAgentMail: unused, healthSamples: unused,
+      });
+      const seen = loopInboxPort(inbox).since(null, 20).facts;
+      // Calendar facts keep the account as the push named it: Weight keys an event's versions on it (inbox/weight.ts).
+      expect(seen.map(fact => [fact.kind, fact.source])).toEqual([['mail', 'a@example.com'], ['mail', 'a@example.com'], ['calendar', connection]]);
+      expect(seen.filter(fact => fact.kind === 'mail').map(fact => fact.read_with).join('\n')).not.toContain(connection);
+      expect(seen[0]!.read_with).toBe('read_thread {"thread_id":"t1","account":"a@example.com"}');
+      expect(readThreadArgsSchema.safeParse(JSON.parse(seen[0]!.read_with!.slice('read_thread '.length))).success).toBe(true);
+      expect([cursors.get(connection), tokens.get(`${connection}|primary`)]).toEqual([{ history_id: '102' }, 's2']);
+      expect(mailFactOf(inbox, 'a@example.com', 'm1')?.body.thread_id).toBe('t1');
     });
   });
 

@@ -11,7 +11,6 @@ import { COMPACTION, compactedHistory, type CompactedStats, type CompactionSetti
 export type JoinedConversationModel = Readonly<{
   complete(request: Readonly<{
     system: string;
-    skillPrompt?: string;
     messages: readonly ConversationModelMessage[];
     tools: readonly string[];
     composition: Extract<import('../context-composer/types').ContextCompositionResult,{ok:true}>;
@@ -82,7 +81,6 @@ export class JoinedConversationPath {
     request.runScope?.admit();
     const text = await this.model.complete({
       system: composition.prompt,
-      ...(composition.skillPrompt ? { skillPrompt: composition.skillPrompt } : {}),
       messages: windowed.messages,
       tools: composition.evidence.tool_acl,
       composition,

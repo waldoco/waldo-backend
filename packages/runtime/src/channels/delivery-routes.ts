@@ -44,8 +44,11 @@ export const SEND_NOW_ONLY: unique symbol = Symbol('send.now_only');
 export const OUTBOX_CUSTODY: unique symbol = Symbol('send.outbox_custody');
 // Names the app thread a send belongs in, from its record's appThread. Only the app reads it; a symbol key, like SEND_NOW_ONLY.
 export const APP_THREAD: unique symbol = Symbol('send.app_thread');
-// Answers the owner can tap under a card's row, from the planning Brief's offer_replies. Only the app reads it; a symbol key.
+// Answers the owner can tap under a message's row (offer_replies, or end_run's replies). Only the app reads it; a symbol key.
 export const APP_REPLIES: unique symbol = Symbol('send.app_replies');
+// A message for the app alone: it is never copied to a chat surface (a check-up, which reaches the phone and watch only). Only
+// the app reads it; a symbol key.
+export const APP_ONLY: unique symbol = Symbol('send.app_only');
 // What a message the app copies to a chat surface is (a day card), so its copy is replaced only as the message would be.
 export const APP_COPY_OF: unique symbol = Symbol('send.app_copy_of');
 // A message the app writes without its own push: the sender raises a push of its kind (the Brief, an event) or, for an

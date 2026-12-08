@@ -20,6 +20,7 @@ export const runSources = (deps: Readonly<{ lookup: () => boolean; findings: () 
   { what: 'apps the owner connected', tools: ['search_mcp_tools'] },
   { what: "the phone's place, time zone and weather, where the owner shares them", tools: ['get_device_context', 'get_weather'] },
   { what: 'screen time, where the owner shares it', tools: ['get_screen_time'] },
+  { what: 'location points the owner shares, with coordinates (their own turn only)', tools: ['get_location_history'] },
   { what: 'contacts and the people the owner has emailed', tools: ['search_contacts'], shows: deps.google },
   ...(deps.sleepPlans ? [{ what: "the phone's next alarm and bedtime, while the owner shares health", tools: ['get_device_context'], count: deps.sleepPlans }] : []),
   { what: 'mail attachments', tools: ['read_mail_attachment'] },

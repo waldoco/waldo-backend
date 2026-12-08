@@ -14,6 +14,10 @@ import { CALENDAR_WATCH_URL, verifyCalendarChannel } from '../src/connectors/goo
 import { armAlarm } from '../src/scheduler/alarm-slot';
 import { ensureSchema } from '../src/tracer/schema';
 import { presenceAuthority } from './helpers/directory-presence';
+// An owner's day is seeded on whatever zone is known, and a Brief, Check-in or Close due within the last hour runs at once, so
+// these tests run at 10:00Z, clear of every slot's hour in the zones they use.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse('2026-12-08T10:00:00Z')); });
+afterEach(() => { vi.useRealTimers(); });
 
 // Gmail and Calendar watching is upkeep the scheduler runs whenever a mail or calendar grant exists, whatever the owner's
 // schedule preferences and time-zone state. Every pass is a real alarm pass at the wake the runtime armed: the clock is far

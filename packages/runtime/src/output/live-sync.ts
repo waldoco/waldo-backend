@@ -1,5 +1,6 @@
 import { appSyncHandshake } from '../../../contracts/src/app/contract-history';
-import { appSyncClientMessageV1Schema, appSyncPushDataV1Schema, type AppSyncServerMessageV1, type AppSyncTopicV1 } from '../../../contracts/src/app/sync';
+import type { InboxFactInput } from '@waldo/contracts';
+import { appSyncClientMessageV1Schema, appSyncPushDataV1Schema, PHONE_PULL_TOPICS, type AppSyncServerMessageV1, type AppSyncTopicV1, type PhonePullTopicV1 } from '../../../contracts/src/app/sync';
 import { readTargets, unregistered, type PushTarget } from '../channels/expo-push';
 import { withRequestTimeout } from '../identity/request-timeout';
 
@@ -51,6 +52,18 @@ export const liveSync = (host: LiveSyncHost) => {
     const result = await host.silentPush(topics, seq);
     return result === 'sent' || result === 'partial' ? 'push' : 'none';
   };
+  // Something the app shows changed, or the brain asked the phone for data. Sent over every open socket; unless one of them is
+  // live, a silent push too (rate-limited, coalesced). seq is the sync's number, which an upload in answer echoes; a coalesced
+  // push goes later under the newest seq it carries, so an echo of seq answers every ask at or before it.
+  const sendSync = async (topics: readonly AppSyncTopicV1[]): Promise<Readonly<{ route: SyncRoute; seq: number | null }>> => {
+    if (!topics.length) return { route: 'none', seq: null };
+    const waiting = pending();
+    const merged = [...new Set([...(waiting?.topics ?? []), ...topics])].sort() as AppSyncTopicV1[];
+    const seq = nextSeq();
+    const live = host.sockets().filter(ws => send(ws, { type: 'sync', topics: merged, at: host.now(), seq }) && host.now() - seenAt(ws) <= SOCKET_LIVE_MS).length;
+    if (live) { host.kv.delete(PENDING_KEY); return { route: 'socket', seq }; }
+    return { route: await pushNow(merged, seq), seq };
+  };
   return {
     // The upgrade, already authenticated by the app route. The hello carries the version handshake for the app's header.
     connect(contractHeader: string | null): Response {
@@ -73,17 +86,8 @@ export const liveSync = (host: LiveSyncHost) => {
     },
     // OwnerDO.webSocketClose delegates here.
     close(ws: WebSocket, code: number): void { try { ws.close(code === 1005 || code === 1006 ? 1000 : code, 'closed'); } catch { /* already closed */ } },
-    // Something the app shows changed. Sent over every open socket; unless one of them is live, a silent push too
-    // (rate-limited, coalesced).
-    async requestSync(topics: readonly AppSyncTopicV1[]): Promise<SyncRoute> {
-      if (!topics.length) return 'none';
-      const waiting = pending();
-      const merged = [...new Set([...(waiting?.topics ?? []), ...topics])].sort() as AppSyncTopicV1[];
-      const seq = nextSeq();
-      const live = host.sockets().filter(ws => send(ws, { type: 'sync', topics: merged, at: host.now(), seq }) && host.now() - seenAt(ws) <= SOCKET_LIVE_MS).length;
-      if (live) { host.kv.delete(PENDING_KEY); return 'socket'; }
-      return pushNow(merged, seq);
-    },
+    sendSync,
+    async requestSync(topics: readonly AppSyncTopicV1[]): Promise<SyncRoute> { return (await sendSync(topics)).route; },
     // When a coalesced push may go: the owner object arms its alarm for this and calls flush then.
     pendingDueAt(): number | null {
       const last = host.kv.get<number>(LAST_PUSH_KEY);
@@ -140,14 +144,48 @@ export const factAge = (observedAt: number | null, syncedAt: number, now: number
   ({ observed_at: observedAt, synced_at: syncedAt, age_ms: Math.max(0, now - (observedAt ?? syncedAt)) });
 
 // The model's "ask the phone to sync" tool goes through this port: at most PHONE_SYNC_PER_HOUR asks an hour, each a live-sync
-// request (socket when the app is open, else the coalesced silent push).
+// request (socket when the app is open, else the coalesced silent push). Each ask that went is kept, under its sync seq, with
+// the pull topics it asked for, until uploads echoing that seq or a later one answer each topic, or a week passes.
 export const PHONE_SYNC_PER_HOUR = 6;
 const ASKS_KEY = 'live_sync_model_asks_v1';
-export const phoneSyncPort = (sync: Pick<ReturnType<typeof liveSync>, 'requestSync'>, kv: Kv, now: () => number) => ({
-  async request(topics: readonly AppSyncTopicV1[]): Promise<SyncRoute | 'rate_limited'> {
-    const recent = (kv.get<number[]>(ASKS_KEY) ?? []).filter(at => now() - at < 3_600_000);
-    if (recent.length >= PHONE_SYNC_PER_HOUR) return 'rate_limited';
-    kv.put(ASKS_KEY, [...recent, now()]);
-    return sync.requestSync(topics);
-  },
-});
+const REQUESTS_KEY = 'live_sync_model_requests_v1';
+const REQUEST_KEPT_MS = 7 * 86_400_000;
+type OpenRequest = Readonly<{ seq: number; at: number; open: readonly PhonePullTopicV1[] }>;
+export type PhoneSyncRoute = SyncRoute | 'rate_limited';
+export type PhoneSyncAsk = Readonly<{ route: PhoneSyncRoute; request_id: string | null }>;
+export type PhoneSyncAnswer = Readonly<{ request_id: string; topic: PhonePullTopicV1 }>;
+const pullTopic = (topic: string): topic is PhonePullTopicV1 => (PHONE_PULL_TOPICS as readonly string[]).includes(topic);
+const requestId = (seq: number) => `sync-${seq}`;
+export const phoneSyncPort = (sync: Readonly<{ sendSync(topics: readonly AppSyncTopicV1[]): Promise<Readonly<{ route: SyncRoute; seq: number | null }>> }>, kv: Kv, now: () => number) => {
+  const kept = () => (kv.get<OpenRequest[]>(REQUESTS_KEY) ?? []).filter(request => now() - request.at < REQUEST_KEPT_MS && request.open.length > 0);
+  return {
+    async request(topics: readonly AppSyncTopicV1[]): Promise<PhoneSyncAsk> {
+      const recent = (kv.get<number[]>(ASKS_KEY) ?? []).filter(at => now() - at < 3_600_000);
+      if (recent.length >= PHONE_SYNC_PER_HOUR) return { route: 'rate_limited', request_id: null };
+      kv.put(ASKS_KEY, [...recent, now()]);
+      const { route, seq } = await sync.sendSync(topics);
+      if (route === 'none' || seq === null) return { route, request_id: null };
+      const open = [...new Set(topics.filter(pullTopic))];
+      if (open.length) kv.put(REQUESTS_KEY, [...kept(), { seq, at: now(), open }]);
+      return { route, request_id: requestId(seq) };
+    },
+    // An upload of `topic` that echoed `seq` landed: every kept ask at or before that seq still waiting on the topic is answered.
+    answered(topic: string, seq: number): readonly PhoneSyncAnswer[] {
+      if (!pullTopic(topic) || !Number.isSafeInteger(seq) || seq < 1) return [];
+      const requests = kept(), answers: PhoneSyncAnswer[] = [];
+      const next = requests.map(request => {
+        if (request.seq > seq || !request.open.includes(topic)) return request;
+        answers.push({ request_id: requestId(request.seq), topic });
+        return { ...request, open: request.open.filter(open => open !== topic) };
+      });
+      kv.put(REQUESTS_KEY, next.filter(request => request.open.length > 0));
+      return answers;
+    },
+  };
+};
+
+// One device fact per answered ask and topic; the run reads what landed with that topic's own tool.
+export const phoneSyncAnswerFacts = (answers: readonly PhoneSyncAnswer[], at: number): InboxFactInput[] => answers.map(answer => ({
+  dedupe_key: `phone_sync:${answer.request_id}:${answer.topic}`, occurred_at: at,
+  body: { kind: 'device', device_id: 'phone', event: 'phone_sync_answered', sync: { request_id: answer.request_id, topic: answer.topic } },
+}));

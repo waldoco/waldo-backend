@@ -6,12 +6,12 @@ import type { AppChatActivityKind } from '../../../contracts/src/app/core';
 // line per namespace instead of every schema. OpenAI's tool search guide asks for namespaces with clear, high-level
 // descriptions and fewer than 10 functions each; Anthropic's asks to keep the most used tools non-deferred.
 export const BRAIN_NAMESPACES = {
-  calendar: 'Calendar changes and Google Tasks: propose_calendar_change to add, move or cancel an event, query_phone_calendar for the calendars on the owner\'s phone that no connected account shows, and reading or changing Google Tasks.',
+  calendar: 'Calendar changes and Google Tasks: propose_calendar_change to add, move or cancel an event, query_phone_calendar for the calendars on the owner\'s phone that no connected account shows, reading or changing Google Tasks, set_check_ups for the owner\'s check-up settings and record_check_up for what a check-up after an event found.',
   mail: "Mail beyond search: read a whole message; approve_shown, where offered, when the owner says go ahead on a card shown in this conversation (a send, a calendar or task change); send_agent_mail to propose one Waldo sends as itself from their Waldo address; draft_email for a Gmail draft they edit; contacts.",
   web: 'Acting on web pages and connected sources: browse_act to set dates, guests or filters on an open page or watch a transcript, Drive files, documents and connected MCP tools.',
   memory: 'Memory upkeep and history: forget_memory when the owner asks to forget something, list_owner_findings and record_owner_finding for what Waldo found about the owner on the public web, memory about one topic with its evidence, search_episodes for past conversations, search_history for past runs, tasks and decided cards, read_tool_output for stored tool output, chat threads, and owner_message_heard for a newer message the owner sent during this turn.',
   health: "Health logs and scores: log a meal or workout, list what was logged, delete_health_log to remove a log, and the owner's derived scores.",
-  phone: "The owner's phones: get_screen_time for daily screen time, get_device_context for each phone's time zone and city, get_weather for today's and tomorrow's weather there.",
+  phone: "The owner's phones: get_screen_time for daily screen time, get_device_context for each phone's time zone and city, get_weather for today's and tomorrow's weather there, get_location_history for the location points they share (owner's own turn).",
   inbox: "What arrived, read deep: facts after a cursor, a mail's attachment or the minutes it asks, a day of the owner's phone, asking a phone to sync, and read_import and import_memories for what the owner brought in from another assistant or their own notes (an export, a memory file or a paste).",
   medicines: "The owner's medicines: track_medication for reminder times and the count on hand, log_medication when they say taken or skipped, list_medications, and stop_medication.",
   quests: "Goals the owner chose to work toward with you (a training block, steadier sleep, coming back after illness): set_quest for its plan, check-in pace and state; set_experiment to try one change for a few weeks and record the keep or drop verdict they agree to; review_experiment compares its days with their usual in zone words.",
@@ -99,7 +99,8 @@ export type ToolRecord = Readonly<{
 //                 (conversation/inward-receipts). Anything that reaches another person, spends, deletes or cannot be undone has
 //                 no undo and keeps its card or its fence. With the switch off the exemption answers as before.
 // unless_owner_stated: the refusal lifts for a figure the owner typed in their own words in the message that started this turn.
-export type TaintedWriteRefusal = Readonly<{ refused: 'owner_statement'; reason: string; unless_owner_stated?: 'minutes' }>;
+// flagged: the tool is refused in a run the model flagged for a stranger's malicious intent, with nothing put on a card.
+export type TaintedWriteRefusal = Readonly<{ refused: 'owner_statement' | 'flagged'; reason: string; unless_owner_stated?: 'minutes' }>;
 export type TaintedWriteExemption = Readonly<{ exempt: 'draft' | 'honest_origin' | 'source_bound' | 'own_card' | 'commits_on_card' | 'instructions_only' | 'narrows' | 'owner_inward'; reason: string; undo?: string }>;
 
 const read = (basis = 'no claimable effect; handler only reads'): ToolReplayRow => ({ replay: 'safe_read', basis });
@@ -135,6 +136,7 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   get_screen_time: { brain: 'phone', scope: 'deny', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   get_device_context: { brain: 'phone', scope: 'deny', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   get_weather: { brain: 'phone', scope: 'deny', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
+  get_location_history: { brain: 'phone', scope: 'deny', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   query_calendar: { brain: 'core', scope: 'deny', concurrent: true, probe: 'strip', long: false, claim: null, replay: read() },
   query_phone_calendar: { brain: 'calendar', scope: 'deny', concurrent: true, probe: 'strip', long: false, claim: null, replay: read() },
   get_communication: { brain: 'mail', scope: 'deny', concurrent: true, probe: 'strip', long: false, claim: null, replay: read() },
@@ -171,6 +173,7 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   workspace_search: { brain: 'workspace', scope: 'deny', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   skills_list: { brain: 'skills', scope: 'allow', concurrent: true, probe: 'keep', long: false, claim: null, replay: read() },
   // claim: loading selects ephemeral catalog metadata; it does not certify instruction admission.
+  write_skill: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_written', tainted: { refused: 'flagged', reason: 'a skill steers every later run that loads it, so a run that flagged a stranger\'s content as trying to steer Waldo writes none' }, replay: unknown(NOT_INSPECTED) },
   skills_install: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_enabled', replay: unknown(NOT_INSPECTED) },
   skills_disable: { brain: 'skills', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'skill_disabled', replay: unknown(NOT_INSPECTED) },
   // core: a skill fits a turn the owner never shaped for it, so the model must be able to load one without a search first.
@@ -205,6 +208,8 @@ export const TOOL_RECORDS: Readonly<Record<ToolName, ToolRecord>> = {
   close_responsibility: { brain: 'reminders', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'responsibility_closed', replay: unknown(NOT_INSPECTED) },
   set_proactivity: { brain: 'settings', scope: 'allow', concurrent: false, probe: 'keep', long: false, ownerWord: true, claim: 'proactivity_set', replay: unknown(NOT_INSPECTED) },
   set_schedule_preference: { brain: 'settings', scope: 'allow', concurrent: false, probe: 'keep', long: false, ownerWord: true, claim: 'schedule_preference_set', replay: unknown(NOT_INSPECTED) },
+  set_check_ups: { brain: 'calendar', scope: 'allow', concurrent: false, probe: 'keep', long: false, ownerWord: true, claim: 'check_ups_set', replay: { replay: 'provider_idempotent', basis: 'writes the settings it is given over the one row; a re-run writes the same settings', evidence: { file: 'channels/check-ups.ts', needle: 'ON CONFLICT (id) DO UPDATE SET settings' } } },
+  record_check_up: { brain: 'calendar', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: null, replay: { replay: 'provider_idempotent', basis: 'keyed by the event id: a re-run replaces the record with the same one', evidence: { file: 'channels/check-ups.ts', needle: 'ON CONFLICT (event_id) DO UPDATE SET title = excluded.title, category' } } },
   log_meal: { brain: 'health', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'meal_logged', tainted: { exempt: 'owner_inward', reason: 'it only adds to the owner\'s own health log on the health plane, which sends nothing; delete_health_log removes it' }, replay: unknown(NOT_INSPECTED) },
   log_workout: { brain: 'health', scope: 'allow', concurrent: false, probe: 'keep', long: false, claim: 'workout_logged', tainted: { exempt: 'owner_inward', reason: 'it only adds to the owner\'s own health log on the health plane, which sends nothing; delete_health_log removes it' }, replay: unknown(NOT_INSPECTED) },
   // scope deny: it answers the stored entry it removed.
@@ -284,8 +289,9 @@ export const byToolName = (a: Readonly<{ name: string }>, b: Readonly<{ name: st
 // Where a turn offers a tool: its record's place, except finding and reading the owner's own connected tools, which are
 // why they connected them. Those are admitted only with a connection (tools/live/mcp.ts eligible), so when admitted they are
 // offered in full, outside the core's budget, rather than one tool-search hop away. So is end_run, admitted only to a run
-// Waldo started, which must see how to end without a search.
-const OFFERED_IN_FULL: ReadonlySet<string> = new Set(['search_mcp_tools', 'read_mcp_tool', 'end_run']);
+// Waldo started, which must see how to end without a search, and write_home_card: a run cannot search for a card it is
+// never told exists, and Home is what the owner sees first.
+const OFFERED_IN_FULL: ReadonlySet<string> = new Set(['search_mcp_tools', 'read_mcp_tool', 'end_run', 'write_home_card']);
 export const offeredPlacement = (name: string): 'core' | BrainNamespace =>
   OFFERED_IN_FULL.has(name) ? 'core' : (TOOL_RECORDS as Partial<Record<string, ToolRecord>>)[name]?.brain ?? 'core';
 
@@ -311,13 +317,13 @@ const TOOL_ACTIVITY: Readonly<Record<ToolName, AppChatActivityKind>> = {
   // A connected MCP server can be mail, calendar or anything else, and the kind comes from the tool name alone.
   read_mcp_tool: 'working', search_mcp_tools: 'working', call_mcp_tool: 'working',
   read_drive: 'files', read_document: 'files', workspace_list: 'files', workspace_read: 'files', workspace_search: 'files', workspace_write: 'files', workspace_render: 'files', extract_archive: 'files',
-  get_health: 'health', get_screen_time: 'health', get_device_context: 'working', get_weather: 'working', get_crs: 'health', get_master_metrics: 'health', list_health_logs: 'health', log_meal: 'health', log_workout: 'health', delete_health_log: 'health', set_sleep_need: 'health',
+  get_health: 'health', get_screen_time: 'health', get_device_context: 'working', get_weather: 'working', get_location_history: 'working', get_crs: 'health', get_master_metrics: 'health', list_health_logs: 'health', log_meal: 'health', log_workout: 'health', delete_health_log: 'health', set_sleep_need: 'health',
   track_medication: 'health', log_medication: 'health', list_medications: 'health', stop_medication: 'health',
-  read_memory: 'memory', remember: 'memory', read_notes: 'memory', whats_new_since: 'memory', weigh_mail: 'memory', person_view: 'memory', device_day: 'working', get_health_baselines: 'health', query_health: 'health', set_health_baseline: 'memory', request_phone_sync: 'health', rewrite_notes: 'memory', memory_files: 'memory', join_life_model: 'memory', write_home_card: 'memory', search_episodes: 'memory', forget_memory: 'memory', list_owner_findings: 'memory', record_owner_finding: 'memory', read_import: 'memory', import_memories: 'memory', read_tool_output: 'memory', search_history: 'memory',
+  read_memory: 'memory', remember: 'memory', read_notes: 'memory', whats_new_since: 'memory', weigh_mail: 'memory', person_view: 'memory', device_day: 'working', get_health_baselines: 'health', query_health: 'health', set_health_baseline: 'memory', request_phone_sync: 'working', rewrite_notes: 'memory', memory_files: 'memory', join_life_model: 'memory', write_home_card: 'memory', search_episodes: 'memory', forget_memory: 'memory', list_owner_findings: 'memory', record_owner_finding: 'memory', read_import: 'memory', import_memories: 'memory', read_tool_output: 'memory', search_history: 'memory',
   set_reminder: 'reminders', list_reminders: 'reminders', cancel_reminder: 'reminders', open_loop: 'reminders', close_loop: 'reminders', list_loops: 'reminders', track_responsibility: 'reminders', list_responsibilities: 'reminders', close_responsibility: 'reminders',
   create_artifact: 'artifacts', revise_artifact: 'artifacts', restore_artifact: 'artifacts', export_artifact: 'artifacts', list_artifacts: 'artifacts', read_artifact: 'artifacts',
-  set_proactivity: 'settings', set_schedule_preference: 'settings', set_quest: 'health', set_experiment: 'health', review_experiment: 'health', set_standing_order: 'settings', cancel_standing_order: 'settings', list_standing_orders: 'settings', propose_standing_grant: 'calendar', revoke_standing_grant: 'settings', pause_autonomy: 'settings', send_console_link: 'settings', connect_app: 'settings',
-  search_tools: 'skills', skills_list: 'skills', skills_load: 'skills', skills_install: 'skills', skills_disable: 'skills',
+  set_proactivity: 'settings', set_schedule_preference: 'settings', set_check_ups: 'settings', record_check_up: 'health', set_quest: 'health', set_experiment: 'health', review_experiment: 'health', set_standing_order: 'settings', cancel_standing_order: 'settings', list_standing_orders: 'settings', propose_standing_grant: 'calendar', revoke_standing_grant: 'settings', pause_autonomy: 'settings', send_console_link: 'settings', connect_app: 'settings',
+  search_tools: 'skills', skills_list: 'skills', skills_load: 'skills', write_skill: 'skills', skills_install: 'skills', skills_disable: 'skills',
   send_message: 'actions', propose_action: 'actions', raise_approval: 'actions', approve_shown: 'actions', send_progress_note: 'actions', owner_message_heard: 'working', attach_file: 'actions', react_to_message: 'actions', offer_replies: 'actions', end_run: 'working', flag_stranger_content: 'working', show_chart: 'actions', show_health_chart: 'actions', use_mac: 'actions', update_todo: 'actions', execute_action: 'actions', execute_code: 'actions',
   get_context: 'working', connect_service: 'working', delegate_task: 'working', start_task: 'working', cancel_task: 'working', check_task: 'working', steer_task: 'working',
 };

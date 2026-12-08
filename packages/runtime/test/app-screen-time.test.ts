@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SCREEN_TIME_MAX_REQUEST_BYTES_V1 } from '../../contracts/src/app/screen-time';
+import { inboxFactInputSchema } from '@waldo/contracts';
 import { handleApp } from '../src/channels/app-api';
 import { md5Hex } from '../src/channels/md5';
 import { routerSignature } from '../src/identity/owner-directory';
@@ -12,9 +13,14 @@ const auth = { readAppCredential: async (credential: string) => (credential === 
 
 const limiterKeys: string[] = [];
 let screenTime: string | undefined = '1';
+const appended: unknown[][] = [];
+const answered: [string, number][] = [];
+let appendFails = false;
 const env = () => ({
   ...(screenTime === undefined ? {} : { SCREEN_TIME: screenTime }),
-  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }) }) },
+  OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Response.json({ forwarded: true }),
+    appendFacts: async (facts: readonly unknown[]) => { if (appendFails) throw new Error('owner object down'); appended.push(facts.map(fact => inboxFactInputSchema.parse(fact))); return facts.length; },
+    phoneSyncAnswered: async (topic: string, seq: number) => { answered.push([topic, seq]); return 1; } }) },
   RESPONSIBILITY_RATE_LIMITER: { limit: async ({ key }: { key: string }) => { limiterKeys.push(key); return { success: true }; } },
   SUPABASE_PROJECT_URL: 'https://directory.fixture.invalid', SUPABASE_PUBLISHABLE_KEY: 'fictional-public-key', WALDO_ROUTER_HMAC_SECRET: SECRET,
 }) as never;
@@ -24,7 +30,7 @@ const rpcs: Rpc[] = [];
 let rpcResult: unknown = {};
 const logged: string[] = [];
 beforeEach(() => {
-  rpcs.length = 0; limiterKeys.length = 0; logged.length = 0; rpcResult = {}; screenTime = '1';
+  rpcs.length = 0; limiterKeys.length = 0; logged.length = 0; rpcResult = {}; screenTime = '1'; appended.length = 0; answered.length = 0; appendFails = false;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     rpcs.push({ fn: url.split('/rpc/')[1]!, body: JSON.parse(String(init.body)) });
     if (rpcResult instanceof Error) throw rpcResult;
@@ -138,5 +144,61 @@ describe('app screen-time routes', () => {
     rpcResult = { days: [{ device_id: DEVICE, received_at: 'not a time', summary: day }] };
     await get('/app/v1/screen-time/days?from=2026-11-01&to=2026-11-02');
     expect(logged.join('\n')).not.toMatch(/214|Asia\/Kolkata|social/);
+  });
+
+  describe('an upload made in answer to Waldo\'s ask', () => {
+    it('tells the owner object which ask it answers, by the seq the phone echoes', async () => {
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      expect((await post('/app/v1/screen-time/days', upload, { 'x-waldo-sync-seq': '3' })).status).toBe(200);
+      expect(answered).toEqual([['screen_time', 3]]);
+    });
+
+    it('says nothing for an upload without the echo, with a bad echo, that failed, or that answers no topic', async () => {
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      await post('/app/v1/screen-time/days', upload);
+      for (const bad of ['0', '-2', '1.5', 'sync-3', '99999999999999999']) await post('/app/v1/screen-time/days', upload, { 'x-waldo-sync-seq': bad });
+      rpcResult = { consent: consent('model_processing'), replayed: false, deletion_routed: false };
+      await post('/app/v1/screen-time/consents', { request_id: 'st-grant-0001', purpose: 'model_processing', version: 1, expected_epoch: 0 }, { 'x-waldo-sync-seq': '3' });
+      expect((await post('/app/v1/screen-time/days', 'not json', { 'x-waldo-sync-seq': '3' })).ok).toBe(false);
+      expect(answered).toEqual([]);
+    });
+  });
+
+  describe('screen_time_landed', () => {
+    it('tells the owner object which days landed, once, with the dates and no number', async () => {
+      // A clock whose digits hold the summary's numbers: the leak check reads what the fact says, not when it was written.
+      const now = 1796637161144;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const second = { ...day, day: '2026-11-03' };
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }, { day: '2026-11-03', status: 'accepted' }] };
+      expect((await post('/app/v1/screen-time/days', { ...upload, days: [day, second] })).status).toBe(200);
+      expect(appended).toHaveLength(1);
+      expect(appended[0]).toEqual([{ dedupe_key: 'screen_time:st-ingest-0001', occurred_at: now,
+        body: { kind: 'device', device_id: DEVICE, event: 'screen_time_landed', detail: 'days 2026-11-02, 2026-11-03' } }]);
+      expect(JSON.stringify((appended[0] as Array<{ occurred_at: number }>).map(({ occurred_at: _at, ...said }) => said))).not.toMatch(/214|61|48|social/);
+    });
+
+    it('names only the accepted days, and says nothing for a replay or an upload with none accepted', async () => {
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }, { day: '2026-10-01', status: 'rejected', reason: 'out_of_window' }] };
+      await post('/app/v1/screen-time/days', { ...upload, days: [day, { ...day, day: '2026-10-01' }] });
+      expect((appended[0]![0] as { body: { detail: string } }).body.detail).toBe('days 2026-11-02');
+      appended.length = 0;
+      rpcResult = { request_id: 'st-ingest-0001', replayed: true, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      await post('/app/v1/screen-time/days', upload);
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-10-01', status: 'rejected', reason: 'out_of_window' }] };
+      await post('/app/v1/screen-time/days', { ...upload, days: [{ ...day, day: '2026-10-01' }] });
+      rpcResult = { error: 'consent_required' };
+      await post('/app/v1/screen-time/days', upload);
+      expect(appended).toEqual([]);
+    });
+
+    it('costs the upload nothing when the owner object cannot take the fact', async () => {
+      appendFails = true;
+      rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+      const response = await post('/app/v1/screen-time/days', upload);
+      expect([response.status, await response.json()]).toEqual([200, rpcResult]);
+      expect(logged.join('\n')).toContain('app screen time landed fact');
+      expect(logged.join('\n')).not.toMatch(/214|2026-11-02/);
+    });
   });
 });

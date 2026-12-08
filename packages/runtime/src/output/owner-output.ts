@@ -18,6 +18,7 @@ import { screenRoute, type ScreenPorts } from './screen-routes';
 import { firstReport } from './first-report';
 import type { InboxPort } from '../inbox/store';
 import { TOLD_KEPT_MS, TOLD_SURFACES, toldToday, type ToldSurface } from './told-today';
+import { BRIEF_OFF_REASON } from '../tasks/one-loop';
 
 // Lane C inside the owner object: the one place OwnerDO calls for told-today writes, the app's output routes and
 // the live sync. OwnerDO builds it per call from its own storage; every store here is OwnerDO's SQLite or KV.
@@ -62,11 +63,12 @@ export const ownerOutput = (host: OwnerOutputHost) => {
     const verdict = endpointLimit(kv, endpoint, host.now());
     return verdict.ok ? null : Response.json({ error: 'rate_limited' }, { status: 429, headers: { 'retry-after': String(verdict.retryAfterS), 'cache-control': 'no-store' } });
   };
-  const requestSync = async (topics: readonly AppSyncTopicV1[]) => {
-    const live = sync(), route = await live.requestSync(topics), due = live.pendingDueAt();
-    if (route === 'coalesced' && due !== null) await host.schedulePush(due);
-    return route;
+  const sendSync = async (topics: readonly AppSyncTopicV1[]) => {
+    const live = sync(), sent = await live.sendSync(topics), due = live.pendingDueAt();
+    if (sent.route === 'coalesced' && due !== null) await host.schedulePush(due);
+    return sent;
   };
+  const requestSync = async (topics: readonly AppSyncTopicV1[]) => (await sendSync(topics)).route;
   const body = async (request: Request): Promise<unknown> => { try { return await request.json(); } catch { return undefined; } };
   return {
     // The outbox settled a record: what of it reached the owner becomes a told row, and the open app is asked to re-read its activity.
@@ -107,7 +109,8 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       const entry = row.outcome === 'silent' ? { text: 'Stayed quiet', reason: why ?? 'nothing worth telling you' }
         : row.outcome === 'defer' ? { text: 'Kept something to tell you later', reason: why ?? 'later is a better time' }
           : row.outcome === 'held_quiet' ? { text: 'Held a message', reason: 'your quiet hours' }
-            : row.outcome === 'held_consent' ? { text: 'Held a message', reason: 'follow-ups are off' } : null;
+            : row.outcome === 'held_consent' ? { text: 'Held a message', reason: row.reason === BRIEF_OFF_REASON ? 'you turned the daily Brief off' : 'follow-ups are off' }
+              : row.outcome === 'held_unreached' ? { text: 'Kept a message', reason: 'nothing reached you yet; it waits for the app or a chat' } : null;
       if (entry) told().recordWaldo({ id: `loop:${row.job}:${row.trace}`, at: row.at, surface: null, kind: 'declined', ...entry, runId: row.trace });
     },
     appRated(messageId: string, rating: 'up' | 'down' | null): void {
@@ -115,6 +118,7 @@ export const ownerOutput = (host: OwnerOutputHost) => {
       told().recordOwner({ id: `app:rating:${messageId}:${at}`, at, surface: 'app', kind: 'reaction', text: rating === 'up' ? '👍' : rating === 'down' ? '👎' : 'took back their reaction', refersTo: { providerId: messageId } });
     },
     requestSync,
+    sendSync,
     // The schedule row's run: the coalesced push goes now.
     flushPush: () => sync().flush(),
     // The inbox every writer appends to, seen by lane C: a reaction fact becomes the owner's feedback on the message it names.
@@ -205,12 +209,13 @@ const tableExists = (sql: SqlStorage, name: string): boolean =>
 
 // The loop's PhoneSyncPort (tasks/loop-ports.ts) over the live sync: the brain's ask goes to the open app or a silent push,
 // at most PHONE_SYNC_PER_HOUR an hour. sent is true when it went or is queued for the next push window.
-export const loopPhoneSync = (output: Pick<OwnerOutput, 'requestSync'>, kv: Parameters<typeof phoneSyncPort>[1], now: () => number) => {
+export const loopPhoneSync = (output: Pick<OwnerOutput, 'sendSync'>, kv: Parameters<typeof phoneSyncPort>[1], now: () => number) => {
   const port = phoneSyncPort(output, kv, now);
   return {
     async request(input: Readonly<{ kinds: readonly ('health' | 'device' | 'location' | 'screen_time')[]; reason: string; runId: string }>): Promise<Readonly<{ sent: boolean }>> {
       if (!input.kinds.length) return { sent: false };
-      const route = await port.request([...new Set(input.kinds)]);
+      // Health here asks the phone for its readings (the health_ingest pull), not the app's re-read of its health screen.
+      const { route } = await port.request([...new Set(input.kinds.map(kind => kind === 'health' ? 'health_ingest' as const : kind))]);
       return { sent: route === 'socket' || route === 'push' || route === 'coalesced' };
     },
   };

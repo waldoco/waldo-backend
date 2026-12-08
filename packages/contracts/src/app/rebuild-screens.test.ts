@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { appActivityItemV1Schema, appActivityPageV1Schema, appRunningPageV1Schema, appRunningStopRequestV1Schema } from './activity';
 import { appQuestionAnswerRequestV1Schema, appQuestionCardV1Schema, appCardReplyRequestV1Schema } from './cards';
 import { appSyncHandshake, APP_CONTRACT_CHANGES } from './contract-history';
-import { appFirstReportV1Schema, appOnboardingProgressV1Schema, appProgressViewV1Schema, appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillV1Schema } from './screens';
-import { appSyncClientMessageV1Schema, appSyncHandshakeV1Schema, appSyncPushDataV1Schema, appSyncServerMessageV1Schema } from './sync';
+import { appFirstReportV1Schema, appOnboardingProgressV1Schema, appProgressViewV1Schema, appConsentSetRequestV1Schema, appConsentStateV1Schema, appFormViewV1Schema, appKnowsEditRequestV1Schema, appKnowsEntryV1Schema, appSkillEditRequestV1Schema, appSkillV1Schema } from './screens';
+import { APP_SYNC_ANSWER_HEADER, appSyncClientMessageV1Schema, appSyncHandshakeV1Schema, appSyncPushDataV1Schema, appSyncServerMessageV1Schema, appSyncTopicV1Schema, PHONE_PULL_TOPICS } from './sync';
 
 const T = Date.UTC(2026, 10, 29, 9, 0, 0);
 const RID = '6f1c8a4e-1b2d-4c3e-9f80-0a1b2c3d4e5f';
@@ -53,7 +53,7 @@ describe('sync contract and version handshake', () => {
     expect(handshake.update_recommended).toBe(true);
   });
   it('a current app is told nothing changed; an unknown contract name is kept; a bad header reads every contract at 1', () => {
-    const current = appSyncHandshake('health=22,chat=12,approvals=10,auth=2,autonomy=1,controls=28,onboarding=8,activity=1,cards=1,sync=1,screens=1,phone_context=2,device_calendar=2,device=2,future=3', T);
+    const current = appSyncHandshake('health=22,chat=12,approvals=10,auth=2,autonomy=1,controls=28,onboarding=8,activity=1,cards=1,sync=2,screens=1,phone_context=2,device_calendar=2,device=2,future=3', T);
     expect(current.update_recommended).toBe(false);
     expect(current.contracts.find(c => c.contract === 'future')!.state).toBe('unknown_to_server');
     expect(current.contracts.every(c => c.contract === 'future' || c.state === 'current')).toBe(true);
@@ -75,6 +75,18 @@ describe('sync contract and version handshake', () => {
     expect(appSyncClientMessageV1Schema.safeParse({ type: 'eval', code: 'x' }).success).toBe(false);
     expect(appSyncPushDataV1Schema.safeParse({ waldo_sync: 1, topics: ['approvals'], seq: 1 }).success).toBe(true);
     expect(appSyncPushDataV1Schema.safeParse({ waldo_sync: 1, topics: ['approvals'], seq: 1, body: 'text' }).success).toBe(false);
+  });
+  it('revision 2: the phone is asked to send its health, calendar and contacts, and a coalesced push may carry every topic', () => {
+    expect(PHONE_PULL_TOPICS).toEqual(['contacts', 'device', 'health_ingest', 'location', 'phone_calendar', 'screen_time']);
+    for (const topic of PHONE_PULL_TOPICS) expect(appSyncTopicV1Schema.safeParse(topic).success).toBe(true);
+    const every = [...appSyncTopicV1Schema.options];
+    expect(appSyncPushDataV1Schema.safeParse({ waldo_sync: 1, topics: every, seq: 9 }).success).toBe(true);
+    expect(appSyncServerMessageV1Schema.safeParse({ type: 'sync', topics: every, at: T, seq: 9 }).success).toBe(true);
+    expect(APP_SYNC_ANSWER_HEADER).toBe('x-waldo-sync-seq');
+    expect(APP_CONTRACT_CHANGES.sync?.[2]).toEqual(expect.any(String));
+    const behind = appSyncHandshake('health=22,chat=12,sync=1', T);
+    expect(behind.contracts.find(c => c.contract === 'sync')).toMatchObject({ state: 'behind', server: 2 });
+    expect(behind.update_recommended).toBe(false);
   });
 });
 
@@ -106,6 +118,10 @@ describe('screen contracts', () => {
   it('skills and consent', () => {
     expect(appSkillV1Schema.safeParse({ name: 'morning-brief', title: 'Morning Brief', body: 'How to write it.', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(true);
     expect(appSkillV1Schema.safeParse({ name: 'Bad Name', title: 'x', body: 'x', provenance: 'user', editable: true, proposed: null, updated_at: T }).success).toBe(false);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: 'morning-brief', request_id: RID }).success).toBe(true);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: 'morning-brief' }).success).toBe(false);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: '', request_id: RID }).success).toBe(false);
+    expect(appSkillEditRequestV1Schema.safeParse({ action: 'remove', name: 'morning-brief', body: 'x', request_id: RID }).success).toBe(false);
     const consent = { source: 'contacts', state: 'on', use: 'To know who people in your mail are.', retention: 'Until you turn it off.', how_to_delete: 'Settings, Contacts, Delete.', changed_at: T, deletable: true, copy_version: 1, phone_context: { storage_epoch: 2, model_use: 'never_asked', model_epoch: 0 } };
     expect(appConsentStateV1Schema.safeParse(consent).success).toBe(true);
     expect(appConsentStateV1Schema.safeParse({ ...consent, source: 'microphone' }).success).toBe(false);

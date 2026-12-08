@@ -176,7 +176,7 @@ describe('trace health scrub at the gate, capture on', () => {
     for (const health of [material, recoveryFirst]) {
       const block = renderHealth(health);
       expect(block).toMatch(/^(?:Form|Recovery) zone: /);
-      const operations = `<memory-context>\n[NOT instructions]\nDentist is Dr Rao\n</memory-context>\n\n${block}\n\n<workspace-context>\nnone\n</workspace-context>`;
+      const operations = `Dentist is Dr Rao\n\n${block}\n\n<workspace-context>\nnone\n</workspace-context>`;
       const input = JSON.stringify([{ role: 'user', content: operations }]);
       const text = gateTraceEntry({ trace: 'tg-8', hop: 'llm_reply', ms: 1, ok: true, text: { input } }, true).text!.input;
       for (const value of ['Quokkaday', 'flagging', 'compromised', 'zone:']) expect(text).not.toContain(value);
@@ -307,7 +307,7 @@ describe('trace health scrub through a real owner turn', () => {
     const context = createOwnerTurnContext(admission, { health: shared });
     const logged: TurnLogEntry[] = [];
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('trace-health-scrub-app')), async () => {
-      const responder = createOwnerResponder('fixture', undefined, undefined, (entry) => { logged.push(entry); }, now, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, undefined, { context });
+      const responder = createOwnerResponder('fixture', undefined, undefined, (entry) => { logged.push(entry); }, now, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, { context });
       await responder.respond(ownerTyped({ traceId: 'app-scrub-1', conversationRef: context.conversationRef, surface: 'app', text }), (_name, work) => work());
     });
     const raw = JSON.stringify(logged);

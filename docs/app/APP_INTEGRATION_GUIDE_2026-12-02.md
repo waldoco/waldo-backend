@@ -89,7 +89,7 @@ The tables below mark these routes **deploy 10**.
 | GET | `/connections/google/pictures/{key}` | Google avatar | `controls.ts:393` | `controls` 17 | **unused** |
 | GET/POST | `/findings`, `/findings/actions` | Look-up findings | `onboarding.ts:437-438` | — | **unused** |
 | GET | `/knows`, `/knows/history`; POST `/knows/edit` | What Waldo knows, with history and corrections | `screens.ts` | — | **deploy 10** (section 0) |
-| GET | `/skills`; POST `/skills/edit` | Skills | `screens.ts` | — | **deploy 10** |
+| GET | `/skills`; POST `/skills/edit` | Skills, Waldo's marked `agent_authored`; edit actions `edit`, `accept_proposal`, `reject_proposal`, and `remove` (`{action: 'remove', name, request_id}` → `removed` or `not_found`: gone from the list and every run, versions kept, and it stays removed until the owner edits it back) | `screens.ts` | — | **deploy 10** |
 | GET | `/running`; POST `/running/stop` | Work in flight | `screens.ts` | — | **deploy 10** |
 | GET/POST | `/pause` | Pause Waldo | `screens.ts` | — | **deploy 10** |
 | GET | `/form`; POST `/form/feel` | Form curve and the owner's feel | runtime `output/form-route.ts:9-10` | — | **deploy 10** |

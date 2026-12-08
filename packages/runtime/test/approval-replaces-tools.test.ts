@@ -2,7 +2,7 @@
 // sees, and how a turn that read outside text changes both. Every address is synthetic.
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentMailIntact } from '../src/channels/agent-mail/send';
 import { approvalDesk, OUTSIDE_REASON } from '../src/channels/approvals';
 import { ownerEffectLedger } from '../src/channels/owner-effect-ledger';
@@ -60,6 +60,9 @@ const EMAIL = { to: ['varun@example.test'], subject: 'Intro', body_markdown: 'Hi
 const TASK = { source: 'google_tasks', action: 'create', task_list_id: 'l1', changes: { title: 'Call Varun' }, reason: 'You asked me to.' };
 const MESSAGE = (key: string) => ({ channel: 'whatsapp', content: 'Running late.', idempotency_key: key.repeat(64) });
 const WALK = { action: 'create', title: 'Walk', start: '2026-12-03T07:00:00+00:00', end: '2026-12-03T07:30:00+00:00', reason: 'Morning air.' };
+// The walk must still be ahead: a calendar change for a time already past is refused.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse('2026-12-02T12:00:00Z')); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe('replaces on the proposing tools', () => {
   it('send_email closes the card it revises and says so; one naming a decided card proposes nothing', async () => {

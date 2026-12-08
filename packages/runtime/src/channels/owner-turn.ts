@@ -32,7 +32,7 @@ import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence
 import { CHAT_SAFETY_INSTRUCTION, withChatSafety } from '../conversation/safety-flag';
 // What the owner hears when a reply still gave a dose after one rewrite: never the amount, always where to ask.
 export const DOSE_WITHHELD_REPLY = "I can't tell you how much of a medicine or supplement to take. Your doctor or pharmacist can, and I can help you get the question ready for them.";
-import { localTrustedBriefContextComposer, localTrustedBriefScheduleInput, localTrustedBriefTurnSnapshot, type LocalSystemSkillBinding } from '../llm/run-loop-adapters';
+import { localTrustedBriefContextComposer, localTrustedBriefScheduleInput, localTrustedBriefTurnSnapshot } from '../llm/run-loop-adapters';
 import type { HealthRead } from '../context-composer/types';
 import { BYTES_PER_TOKEN_EST, estimatedTokens } from '../conversation/window';
 import { CONTEXT_BUDGET } from '../conversation/context-budget';
@@ -47,6 +47,7 @@ import { InMemoryCircuitBreaker, ModelUnavailableError, modelDownReason, observe
 import { MEMORY_FILES_FLUSH, messagingSystemPrompt, ownerClockLine, unconnectedLine, VOICE_VERSION } from '../prompt/messaging-behavior';
 import { flushToMemoryFiles } from '../conversation/files-flush';
 import { assembleTurnPrompt, fenced, TURN_CONTEXT_HEADER, type TurnPrompt } from '../prompt/turn-prompt';
+import { inventoryText, type InventoryLine } from '../prompt/run-context';
 import { brainTools, offeredPlacement, TOOL_RECORDS, toolActivity } from '../tools/records';
 import { ownerRunFacts } from '../tools/run-authority';
 import { FIND_TOOLS, harnessToolLoader, META_TOOLS, toolOfCall } from '../tools/loader';
@@ -168,6 +169,10 @@ export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; 
   promotedTools?: () => readonly string[]; noteLoaded?: (names: readonly string[]) => void;
   // What the owner's day holds now (channels/now-frame.ts), read once per owner message and fenced as data, one section per item.
   nowFrame?: (trace: string) => Promise<readonly string[]>;
+  // What exists and the tool that reads each (tasks/run-inventory.ts), read once per owner message; a Waldo-started run carries it in its own message.
+  inventory?: () => Promise<readonly InventoryLine[]>;
+  // Every fact no run has read yet (inbox/owner-view.ts), one line each, read once per owner message and fenced as data.
+  pendingFacts?: (trace: string) => Promise<readonly string[]>;
   // How a Waldo-started run ended, once per return of its loop: the end it chose and the tools that succeeded, by name only.
   runEnded?: (trace: string, end: RunEndReport) => void;
   // Each change a Waldo-started run made with no card, as it is made (conversation/inward-receipts).
@@ -177,7 +182,7 @@ export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; 
 export type RunSpend = Readonly<{ calls: number; model: string; input: number; cached: number; output: number; usd: number | null }>;
 export type RunEndReport = Readonly<{ reason: string; why?: string; tools: readonly string[]; spend?: RunSpend; inward?: readonly string[]; chosen?: EndRunArgs }>;
 // This owner's spend so far this month and the ceiling it is held to, read once when a turn starts.
-type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
+type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; inventory?: OwnerContextIntegration['inventory']; pendingFacts?: OwnerContextIntegration['pendingFacts']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
 
 // Which scoped responder each owner field reaches. A scoped responder is built per run scope: the owner's own message
 // ('chat'), a Waldo-started run as the admitted owner ('job'), or a compaction pass over one chain ('compaction'). Every
@@ -186,7 +191,7 @@ type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCa
 type ScopedKind = 'chat' | 'job' | 'compaction';
 const SCOPED_FIELDS = {
   skillHost: ['chat'], skills: [], contextHost: ['chat'], context: [], history: ['chat', 'compaction'], jobHost: [],
-  ownerProfile: ['chat'], watchStatus: ['chat'], connectors: ['chat'], dayCards: ['chat', 'job'], nowFrame: ['chat'],
+  ownerProfile: ['chat'], watchStatus: ['chat'], connectors: ['chat'], dayCards: ['chat', 'job'], nowFrame: ['chat'], inventory: ['chat'], pendingFacts: ['chat'],
   compactionFlush: ['chat', 'compaction'], memoryFilesTool: ['chat', 'compaction'], timelineSeed: ['compaction'],
   memoryNotice: ['chat'], newerOwnerInput: ['chat'], newerOwnerMessages: ['chat'], finishedTasks: ['chat'],
   asyncTools: ['chat'],
@@ -269,8 +274,6 @@ export const createOwnerResponder = (
   health?: (trace?: string) => Promise<HealthRead>,
   reactionChoices: readonly string[] = [],
   privateRunScope?: RunEffectScope,
-  // Private host dependency only. No channel/env/request repository selection or seed.
-  privateSystemSkills?: LocalSystemSkillBinding,
   privateOwner?: PrivateOwner,
 ): OwnerResponder => {
   const skills = privateOwner?.skills;
@@ -327,19 +330,19 @@ export const createOwnerResponder = (
     const results = await toolLedger?.ownerTurnResults(heldTopics(), thread) ?? [];
     return barrier().texts(results, result => result, (_result, text) => text);
   };
-  // The owner's day now, for their own message. A read that fails or is slow leaves the turn to go on without it.
-  const readNowFrame = async (trace: string): Promise<readonly string[]> => {
-    const read = privateOwner?.nowFrame;
+  // The owner's day now and what exists, for their own message. A read that fails or is slow leaves the turn to go on without it.
+  const readWithin = async <T,>(trace: string, hop: 'now_frame' | 'inventory' | 'pending_facts', read: (() => Promise<readonly T[]>) | undefined): Promise<readonly T[]> => {
     if (!read) return [];
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([read(trace), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('now_frame_timeout')), NOW_FRAME_MS); })]);
+      return await Promise.race([read(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('timeout')), NOW_FRAME_MS); })]);
     } catch (error) {
-      log({ trace, hop: 'now_frame', ms: Date.now() - started, ok: false, code: error instanceof Error && error.message === 'now_frame_timeout' ? 'timeout' : 'failed' });
+      log({ trace, hop, ms: Date.now() - started, ok: false, code: error instanceof Error && error.message === 'timeout' ? 'timeout' : 'failed' });
       return [];
     } finally { clearTimeout(timer); }
   };
+  const readNowFrame = (trace: string) => readWithin(trace, 'now_frame', privateOwner?.nowFrame && (() => privateOwner.nowFrame!(trace)));
   // Tool outputs from the current turn; flushed to the ledger when the turn's entries persist.
   const pendingToolOutputs: Array<{ tool: string; ok: boolean; at: number; taint: 'external' | null; origin: 'owner' | 'machine'; summary: string; thread?: string }> = [];
   const access = ownerModelAccess(modelAccess);
@@ -417,6 +420,7 @@ export const createOwnerResponder = (
     mark('enter');
     let reasoning: string | undefined;
     const planning = strongRoles && (purpose === 'day_plan' || (planningRun && (purpose === 'reply' || purpose === 'background_decision')));
+    const runEffort = purpose === 'reply' || purpose === 'background_decision' ? backgroundScope?.effort : undefined;
     const effectivePolicy = modelOverride === undefined || modelOverride === model ? policy : ownerRoutePolicy(modelOverride, model, access);
     // Entries stay separate typed messages so the provider's degrade path can actually reduce:
     // when one historical entry is unrenderable, the retry carries only the current text instead
@@ -450,12 +454,13 @@ export const createOwnerResponder = (
       trigger: 'user_message',
       policy: effectivePolicy,
       renderRequest: ({ step }) => {
-        // The effort follows the model this attempt runs on, not the responder's chat model; a planning run on the chat model
-        // asks for PLANNING_EFFORT.
+        // The effort follows the model this attempt runs on, not the responder's chat model; on the chat model a loop run asks
+        // for the effort Waldo set for it, and a planning run with none set asks for PLANNING_EFFORT.
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
-        const effort = planning && step.model === model ? PLANNING_EFFORT : modelEffort;
+        const chosen = step.model === model ? runEffort : undefined;
+        const effort = chosen ?? (planning && step.model === model ? PLANNING_EFFORT : modelEffort);
         return {
-          cache_key: cacheKey,
+          cache_key: cacheKey, ...(ownerTurnActive ? {} : { cache_profile: 'scheduled' as const }),
           system, messages: userMessages.map(({ attachments: _names, ...message }) => message), max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(format ? { response_format: format } : {}), ...(attachments ? { attachments: [...attachments] } : {}),
@@ -582,7 +587,7 @@ export const createOwnerResponder = (
     return round;
   };
   // A turn without a composed owner context (tests, probes) composes from the local fixture.
-  const composer = context?.composer ?? localTrustedBriefContextComposer({ ...(privateSystemSkills ? { localSystemSkills: privateSystemSkills } : {}), toolOutputs: recentToolResults, ...(health === undefined ? {} : { health: async () => health(traceId) }),
+  const composer = context?.composer ?? localTrustedBriefContextComposer({ toolOutputs: recentToolResults, ...(health === undefined ? {} : { health: async () => health(traceId) }),
     onComposerPhase: (phase, previousMs) => log({ trace: traceId, hop: 'composer_phase', ms: previousMs, ok: true, detail: phase }) });
   const contextInputs = () => ({ ...(context?.snapshot() ?? localTrustedBriefTurnSnapshot()), canary_tokens: CANARIES, replay_context_ref: null });
   // The store a turn reads its chain from carries the settings it read under, so the view and the trigger agree with it.
@@ -812,6 +817,8 @@ export const createOwnerResponder = (
           // A rebuild reads recall, earlier results and receipts afresh; a reused round reads none of them.
           const gather = async () => {
             const nowRead = ownerTurnActive ? readNowFrame(trace) : Promise.resolve([] as readonly string[]);
+            const inventoryRead = ownerTurnActive ? readWithin(trace, 'inventory', privateOwner?.inventory) : Promise.resolve([] as readonly InventoryLine[]);
+            const pendingRead = ownerTurnActive ? readWithin(trace, 'pending_facts', privateOwner?.pendingFacts && (() => privateOwner.pendingFacts!(trace))) : Promise.resolve([] as readonly string[]);
             const rawTaskContext = skills?.taskContext ? await skills.taskContext(assertCurrent) : '';
             // The owner's earlier turns' tool results, as they stood when this turn context was built; this turn's own tool
             // results reach the model through its tool turns. A capture-mode probe returns its reply to the caller, so it never
@@ -821,8 +828,9 @@ export const createOwnerResponder = (
             // The receipts block is one receipt per line between Waldo's own lead and closing lines.
             const receiptsShown = carryEach(rawTaskContext ? rawTaskContext.split('\n') : [], CANARIES, EXTERNAL_DATA_INLINE_BYTES, offloadStore);
             const nowShown = carryEach(await nowRead, CANARIES, EXTERNAL_DATA_INLINE_BYTES, offloadStore);
+            const pendingShown = carryEach(await pendingRead, CANARIES, EXTERNAL_DATA_INLINE_BYTES, offloadStore);
             return {
-              earlier: earlierShown.join('\n'), now: nowShown.join('\n\n'),
+              earlier: earlierShown.join('\n'), now: nowShown.join('\n\n'), inventory: inventoryText(await inventoryRead), pending: pendingShown.join('\n'),
               receipts: receiptsShown.join('\n'),
               // A committed receipt authenticates identity, not user/provider-authored path text. Externally authored path text
               // never joins the system prompt; the receipts travel as fenced external data in the owner turn.
@@ -840,8 +848,10 @@ export const createOwnerResponder = (
             memory: { kind: 'sized', origin: 'owner_store', text: (room: number) => memory && !privateOwner?.memoryFiles ? (privateOwner?.profileView ? ownerProfilePrompt : turnMemoryPrompt)(memoryFor(promptMemory()!), ownerCurrentText, room) : '' },
             earlier: { kind: 'lines', origin: 'external', text: raw?.earlier ?? '' },
             now: { kind: 'text', origin: 'external', text: raw?.now ?? '' },
+            pending: { kind: 'text', origin: 'external', text: raw?.pending ?? '' },
             receipts: { kind: 'text', origin: 'external', text: raw?.receipts ?? '' },
             taskContext: { kind: 'text', origin: 'code', text: raw?.taskContext ?? '' },
+            inventory: { kind: 'text', origin: 'code', text: raw?.inventory ?? '' },
             turns: { kind: 'turns', turns },
           }, held, forgetBarrierMode);
           const instructions = {
@@ -850,11 +860,13 @@ export const createOwnerResponder = (
               background: asyncTools() && turnHandlers.some((handler) => handler.name === 'start_task'),
             }) + `\n\n${CHAT_SAFETY_INSTRUCTION}`,
             skillCatalog: skillMetadata, orders: cut.orders, reasons: reasons?.instructions,
-            procedure: skillPrompt || (privateSystemSkills ? request.skillPrompt : undefined),
+            procedure: skillPrompt || undefined,
             memoryFiles: privateOwner?.memoryFiles?.(model),
           };
           const rebuilt = (): Readonly<{ prompt: TurnPrompt; suffix: FrozenSuffix }> => {
-            const suffix = (cut.now ? fenced("the owner's day as it stands now", cut.now) : '')
+            const suffix = (cut.inventory ? `\n\n${cut.inventory}` : '')
+              + (cut.pending ? fenced('new since the last run, not yet read by one', cut.pending) : '')
+              + (cut.now ? fenced("the owner's day as it stands now", cut.now) : '')
               + (cut.earlier ? fenced('earlier tool results', cut.earlier) : '')
               + (cut.receipts ? fenced('external workspace receipts', cut.receipts) : '');
             const turnPrompt = assembleTurnPrompt({
@@ -891,7 +903,9 @@ export const createOwnerResponder = (
           entries[entries.length - 1] = { ...current, content: ownTail + lookBack + built.suffix.text };
           const browserImages = privateOwner?.skillHost?.browserAttachments?.(privateRunScope) ?? [];
           const attachments = openedFiles.with([...(pending ?? []), ...browserImages]);
-          const system = { text: turnPrompt.system, sections: turnPrompt.sections, contextSections: built.suffix.sections };
+          // A loop run's standing sections end its system prompt, so the history's hour marker keeps them for the next run.
+          const standing = ownerTurnActive ? undefined : backgroundScope?.standing;
+          const system = { text: standing ? `${turnPrompt.system}\n\n${standing}` : turnPrompt.system, sections: turnPrompt.sections, contextSections: built.suffix.sections };
           const files = attachments.length ? attachments : undefined;
           // The reply step serves machine turns too (reminders, jobs, cards, briefs); only the owner's own turn, and a late answer
           // to it, gets the chat model.
@@ -1035,7 +1049,7 @@ export const createOwnerResponder = (
       onPhase: (phase, previousMs) => log({ trace, hop: 'composer_phase', ms: previousMs, ok: true, detail: phase }),
     });
     const jobSkills = jobHost.skills?.(jobContext.invocation.verified_authority.principal_ref, trace, () => jobContext.assertCurrent());
-    const scoped = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, privateRunScope, privateSystemSkills, scopedOwner('job', privateOwner, { context: jobContext, ...(jobSkills ? { skills: jobSkills } : {}) }));
+    const scoped = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, privateRunScope, scopedOwner('job', privateOwner, { context: jobContext, ...(jobSkills ? { skills: jobSkills } : {}) }));
     control.route(scoped.control);
     try { return await work(scoped); }
     finally { control.unroute(scoped.control); }
@@ -1223,7 +1237,7 @@ export const createOwnerResponder = (
     async compactChain(trace, chain, scope) {
       const jobContext = typeof chain === 'string' ? undefined : chain;
       if (privateRunScope !== scope) { if (jobContext && !privateOwner?.history) return;
-        const job = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, scope, privateSystemSkills, scopedOwner('compaction', privateOwner, jobContext ? { context: jobContext } : {}));
+        const job = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, scope, scopedOwner('compaction', privateOwner, jobContext ? { context: jobContext } : {}));
         return job.compactChain!(trace, chain, scope);
       }
       traceId = trace; await compactIfDue(typeof chain === 'string' ? chain : chain.conversationRef);
@@ -1234,7 +1248,7 @@ export const createOwnerResponder = (
         const capturedTurn = { ...turn, memoryWrites };
         const preparedContext = privateOwner?.contextHost ? await privateOwner.contextHost.prepare(capturedTurn, turn.runScope) : undefined;
         const preparedSkills = privateOwner?.skillHost ? await privateOwner.skillHost.prepare(capturedTurn, preparedContext?.invocation.verified_authority.principal_ref ?? ownerId, turn.runScope) : undefined;
-        const scoped = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, turn.runScope, privateSystemSkills, scopedOwner('chat', privateOwner, { ...(preparedSkills ? { skills: preparedSkills } : {}), ...(preparedContext ? { context: preparedContext } : {}) }));
+        const scoped = createOwnerResponder(modelAccess, store, memory, log, clock, tools, model, offload, toolLedger, offerConnect, gateway, redactConversation, probeGuard, standingOrders, runs, auxiliaryModel, egressAllowlist, health, reactionChoices, turn.runScope, scopedOwner('chat', privateOwner, { ...(preparedSkills ? { skills: preparedSkills } : {}), ...(preparedContext ? { context: preparedContext } : {}) }));
         control.route(scoped.control);
         scopedCompaction = scoped.compactIfDue;
         try { return await scoped.respond(capturedTurn, time); }

@@ -4,8 +4,9 @@ import { appKnowsHealthDepartmentV1Schema } from '../../app/screens';
 import { importSourceSchema } from './imports';
 import { claimOnDateSchema, personLinkSchema } from '../../memory/people';
 
-// A claim id as a bare number or as the model reads it at the head of a pinned or recalled memory line (c12).
-const claimIdSchema = z.union([z.int().positive(), z.string().regex(/^c[1-9][0-9]{0,15}$/).transform(id => Number(id.slice(1))).pipe(z.int().positive())]);
+// A claim id as a bare number, as the model reads it at the head of a pinned or recalled memory line (c12), or as that number
+// written as text ("12").
+const claimIdSchema = z.union([z.int().positive(), z.string().regex(/^c?[1-9][0-9]{0,15}$/).transform(id => Number(id.replace(/^c/, ''))).pipe(z.int().positive())]);
 export const memoryClaimKindSchema = z.enum(['fact', 'preference', 'routine', 'goal', 'followup', 'health', 'event', 'pattern', 'observation']);
 export const rememberArgsSchema = z.strictObject({
   kind: memoryClaimKindSchema,

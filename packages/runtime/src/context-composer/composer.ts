@@ -1,10 +1,8 @@
 // Private orchestration implementation; the public ContextComposer seam is re-exported by index.ts.
 import {
   TOOL_PERMISSIONS,
-  wrapSkills,
   runtimeContextCheckpointSchema,
   trustedInvocationEnvelopeSchema,
-  type SkillExclusion,
 } from '@waldo/contracts';
 import type {
   ContextComposer,
@@ -16,14 +14,12 @@ import type {
 import { CONTEXT_LAYERS } from './types';
 import { assembleReasonsPrompt, renderHealth, renderProviderPrompt } from './prompt';
 import { snapshotData, validateRuntimeInputs } from './admission';
-import { loadSystemSkills } from './skills';
 import {
   loadLocalOwnerBinding,
   loadRuntimeContextMaterials,
   loadStagedInputs,
   prepareHealth,
 } from './materials';
-import { loadRecall, recallKeyFor } from './recall';
 import {
   FrozenSnapshotReplayGuard,
   ProvenanceCollector,
@@ -32,8 +28,6 @@ import {
 import { FailClosed } from './faults';
 
 export {
-  ContextRecallFailClosedError,
-  ContextRecallUnavailableError,
   ContextSourceRejectedError,
   ContextSourceUnavailableError,
 } from './faults';
@@ -65,16 +59,7 @@ export function createContextComposer(deps: ContextComposerDependencies): Contex
         enter('materials');
         const materials = await loadRuntimeContextMaterials(deps.materials, invocation.data, inputs, provenance);
         enter('owner_binding');
-        const owner = await loadLocalOwnerBinding(deps.owner_binding, invocation.data, inputs, provenance);
-        enter('skills');
-        const skills = await loadSystemSkills(
-          deps.system_skills,
-          deps.system_skill_state,
-          deps.skill_budget,
-          invocation.data,
-          inputs,
-          provenance,
-        );
+        await loadLocalOwnerBinding(deps.owner_binding, invocation.data, inputs, provenance);
         enter('health');
         const { health, withheld: healthWithheld } = prepareHealth(
           materials.health,
@@ -84,20 +69,9 @@ export function createContextComposer(deps: ContextComposerDependencies): Contex
           inputs.snapshot_at,
         );
         const healthAbsent = healthWithheld ? 'withheld' as const : materials.health_unreadable === true ? 'unreadable' as const : undefined;
-        const recallKey = recallKeyFor(invocation.data.runtime_binding.trigger, invocation.data.runtime_binding.variant);
-        enter('recall');
-        const recall = await loadRecall(
-          deps.recall,
-          owner,
-          recallKey,
-          health !== null && 'form_zone' in health.view ? health.view.form_zone : undefined,
-          skills.selected[0]?.trigger_condition,
-          inputs,
-          provenance,
-        );
 
         enter('rendering');
-        const assembled = assembleReasonsPrompt(invocation.data, stagedInputs, materials, skills.selected, recall, health, healthAbsent);
+        const assembled = assembleReasonsPrompt(invocation.data, stagedInputs, materials, health, healthAbsent);
         const rendered = await renderProviderPrompt(assembled.prompt, inputs.canary_tokens);
         if (!rendered.ok) throw new FailClosed(rendered.failure);
         const prompt = rendered.prompt;
@@ -120,18 +94,6 @@ export function createContextComposer(deps: ContextComposerDependencies): Contex
           tool_acl: Object.freeze([...TOOL_PERMISSIONS[invocation.data.runtime_binding.trigger]]),
           snapshot_ref: inputs.snapshot_ref,
           prompt_digest: promptDigest,
-          skills: Object.freeze({
-            admission_mode: 'active_system_only',
-            selected: Object.freeze(skills.selected.map((skill) => skill.name)),
-            excluded: Object.freeze(skills.excluded.map(copyExclusion)),
-          }),
-          recall: Object.freeze({
-            status: recall.status,
-            invoked: true,
-            key: recallKey,
-            hint_skill: skills.selected[0]?.name ?? null,
-            capability: recall.capability,
-          }),
         });
 
         replayLease.assertStable(promptDigest, checkedCheckpoint.data);
@@ -141,7 +103,6 @@ export function createContextComposer(deps: ContextComposerDependencies): Contex
           prompt,
           instructions: assembled.instructions,
           operations: assembled.operations,
-          ...(skills.selected.length ? { skillPrompt: wrapSkills(skills.selected) } : {}),
           healthPrompt: renderHealth(health, healthAbsent),
           ...(healthWithheld ? { health_withheld: healthWithheld } : {}),
           checkpoint: checkedCheckpoint.data,
@@ -183,8 +144,4 @@ async function observeUnexpectedError(
     // The observer is diagnostic-only; its own failure must never expose or replace the
     // content-free assembly boundary.
   }
-}
-
-function copyExclusion(exclusion: SkillExclusion): SkillExclusion {
-  return Object.freeze({ skill_name: exclusion.skill_name, reason: exclusion.reason });
 }

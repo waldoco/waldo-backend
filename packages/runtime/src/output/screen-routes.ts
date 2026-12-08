@@ -162,6 +162,7 @@ export const screenRoute = async (ports: ScreenPorts, request: Request, path: st
   if (!parsed.success) return answer({ error: 'invalid_request' }, 400);
   const skills = ports.skills(), edit = parsed.data;
   if (edit.action === 'reject_proposal') return answer({ state: skills.drop(edit.name) ? 'rejected' : 'not_found' });
+  if (edit.action === 'remove') return answer({ state: skills.retire(edit.name, 'owner') ? 'removed' : 'not_found' });
   if (edit.action === 'accept_proposal') { const result = skills.accept(edit.name); return answer({ state: result.ok ? 'accepted' : result.reason }); }
   const current = skills.load(edit.name);
   const result = skills.write(edit.name, current?.summary ?? edit.name, edit.body, 'owner');

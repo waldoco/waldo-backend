@@ -10,12 +10,13 @@ import { OUTSIDE_TEXT_JOB_TOOLS } from '../src/channels/check-back';
 
 // A day card's own tools: its reads, a card for any change, and closing a loop and keeping a note.
 const DAY_CARD_TOOLS: readonly ToolName[] = [...OUTSIDE_TEXT_JOB_TOOLS, 'close_loop', 'remember'];
-import { claimStore, memoryPrompt, withOutsideNotes, WALDO_RUN_REF, type ClaimStore } from '../src/memory/claims';
+import { claimStore, HEALTH_NOTES_OFF, memoryPrompt, withOutsideNotes, WALDO_RUN_REF, type ClaimStore } from '../src/memory/claims';
 import { memoryHandlers, type MemoryToolContext } from '../src/tools/live/memory';
 import type { LLMGatewayAdapter } from '../src/llm/provider';
 
 // A run Waldo started (a Brief, a check-back) keeps what it learned instead of losing it until the nightly pass: as Waldo's
-// own note, sourced to the run, never as the owner's words. It replaces nothing, names no one and keeps no health detail.
+// own note, sourced to the run, never as the owner's words. It may revise its own notes and keep its health reads; what the
+// owner stated stays theirs.
 const OWNER = 'prn_10000000000000000000000000000001';
 const NOTE = { kind: 'fact', text: 'The Northwind pitch moved to Friday.', evidence_quote: 'Calendar: Northwind pitch, Friday 10:00' };
 
@@ -44,16 +45,70 @@ describe('remember in a run Waldo started', () => {
     });
   });
 
-  it.each([
-    ['a health note', { ...NOTE, kind: 'health', text: 'Sleep was short this week.' }],
-    ['a reading filed as a fact', { ...NOTE, text: 'Resting heart rate was 58 bpm this morning.' }],
-    ['a correction of what the owner said', { ...NOTE, replaces_id: 1 }],
-    ['a note naming a person', { ...NOTE, people: [{ name: 'Priya' }] }],
-  ])('refuses %s', async (_name, args) => {
-    await withSql(`waldo-run-refuse-${_name}`, async (sql) => {
+  it('keeps a health read with its number, as Waldo\'s own', async () => {
+    await withSql('waldo-run-health', async (sql) => {
       const store = claimStore(sql);
-      expect(await rememberIn(sql, store).handle(args as never, runCtx())).toMatchObject({ ok: false });
-      expect(store.allClaims()).toEqual([]);
+      const read = { kind: 'health', text: 'Resting heart rate sat near 58 bpm this week, lower than last month.', evidence_quote: 'health read, 7-day resting HR' };
+      expect(await rememberIn(sql, store).handle(read as never, runCtx())).toMatchObject({ ok: true, data: { status: 'stored', source: 'waldo' } });
+      expect(store.claims()).toMatchObject([{ kind: 'health', text: read.text, origin: 'agent', source: 'inferred' }]);
+    });
+  });
+
+  it('keeps no health note while the owner has health notes off', async () => {
+    await withSql('waldo-run-health-off', async (sql) => {
+      const store: ClaimStore = { ...claimStore(sql), keepsHealth: () => false };
+      const read = { kind: 'health', text: 'Sleep ran short three nights this week.', evidence_quote: 'health read, sleep this week' };
+      expect(await rememberIn(sql, store).handle(read as never, runCtx())).toMatchObject({ ok: false, error: HEALTH_NOTES_OFF });
+      expect(store.claims()).toEqual([]);
+    });
+  });
+
+  it('revises its own note, and the note it replaced stays as history', async () => {
+    await runInDurableObject(env.TEST_STORAGE_DO.get(env.TEST_STORAGE_DO.idFromName('waldo-run-revise-own')), async (_instance, state) => {
+      const sql = state.storage.sql;
+      const store = claimStore(sql, (work) => state.storage.transactionSync(work));
+      const remember = rememberIn(sql, store);
+      await remember.handle(NOTE as never, runCtx());
+      const [own] = store.claims();
+      const moved = { ...NOTE, text: 'The Northwind pitch moved to Monday.', evidence_quote: 'Calendar: Northwind pitch, Monday 10:00', replaces_id: own!.id };
+      const revised = await remember.handle(moved as never, runCtx({ memoryRun: { ownerId: OWNER, conversationRef: 'owner', runId: 'loop:2' } }));
+      expect(revised, JSON.stringify(revised)).toMatchObject({ ok: true, data: { status: 'corrected' } });
+      expect(store.claims()).toMatchObject([{ text: moved.text, origin: 'agent', supersedes_id: own!.id }]);
+      expect(store.allClaims().find((claim) => claim.id === own!.id)).toMatchObject({ text: NOTE.text });
+    });
+  });
+
+  it('leaves a note the owner stated as it is, and says to ask them', async () => {
+    await withSql('waldo-run-owner-wins', async (sql) => {
+      const store = claimStore(sql);
+      store.add({ kind: 'fact', text: 'The Northwind pitch is on Friday.', source: 'stated', evidence: 'the pitch is on Friday', origin: 'owner', source_ref: 'owner, m1' }, new Date().toISOString());
+      const [stated] = store.claims();
+      const result = await rememberIn(sql, store).handle({ ...NOTE, text: 'The Northwind pitch moved to Monday.', replaces_id: stated!.id } as never, runCtx()) as { ok: boolean; error: string };
+      expect(result.ok).toBe(false);
+      expect(result.error).toMatch(/ask the owner/i);
+      expect(store.claims()).toMatchObject([{ id: stated!.id, text: 'The Northwind pitch is on Friday.', origin: 'owner' }]);
+    });
+  });
+
+  it('names the people a note is about and the day it is on', async () => {
+    await withSql('waldo-run-people', async (sql) => {
+      const store = claimStore(sql);
+      const remember = memoryHandlers({ sql, store, conversationRef: 'owner', hideHistory: async () => undefined, people: true }).find((tool) => tool.name === 'remember')!;
+      const note = { ...NOTE, people: [{ name: 'Priya', relation: 'Northwind lead' }], on_date: '2031-03-14' };
+      expect(await remember.handle(note as never, runCtx())).toMatchObject({ ok: true, data: { status: 'stored', people: [expect.any(Number)] } });
+      expect(store.claims()).toMatchObject([{ text: NOTE.text, origin: 'agent', on_date: '2031-03-14' }]);
+    });
+  });
+
+  it('keeps nothing the owner asked to forget', async () => {
+    await withSql('waldo-run-barrier', async (sql) => {
+      const store = claimStore(sql);
+      const remember = rememberIn(sql, store);
+      await remember.handle(NOTE as never, runCtx());
+      store.forget(store.claims()[0]!.id);
+      store.barrier(NOTE.text, new Date().toISOString());
+      expect(await remember.handle(NOTE as never, runCtx())).toMatchObject({ ok: false, error: 'This memory matches a forget barrier.' });
+      expect(store.claims()).toEqual([]);
     });
   });
 
@@ -138,7 +193,7 @@ describe('a Brief over the owner\'s calendar', () => {
       expectedPhysicalDoId: 'actual-do', job: 'brief', occurrenceKey: `brief:${crypto.randomUUID()}`, occurredAt: Date.now() - 1 });
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture', toolLoader: 'harness' }];
     args[1] = conversation; args[3] = () => undefined; args[5] = tools as never; args[7] = false; args[10] = gateway;
-    args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, promptOwnText: () => clean };
+    args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, promptOwnText: () => clean };
     await createOwnerResponder(...args).prompt('card:brief:1', 'telegram-1', 'Write the Daily Brief for today.\n\nCalendar: Northwind pitch, Friday 10:00',
       async (_hop, work) => work(), 'telegram', DAY_CARD_TOOLS, undefined, undefined, undefined, clean ? 'as_read' : 'external', 'plans', undefined, undefined, true);
     const asked = requests.filter((request) => !request.response_format);

@@ -134,7 +134,7 @@ describe('the brain tool surface', () => {
     const named = [...new Set([...MESSAGING_BEHAVIOR.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((match) => match[0]))].filter((word) => toolNameSchema.safeParse(word).success);
     expect(named.length).toBeGreaterThan(10);
     for (const tool of named) {
-      const place = TOOL_RECORDS[tool as keyof typeof TOOL_RECORDS].brain;
+      const place = offeredPlacement(tool);
       if (place !== 'core') expect(BRAIN_NAMESPACES[place], `${tool} in ${place}`).toContain(tool);
     }
   });

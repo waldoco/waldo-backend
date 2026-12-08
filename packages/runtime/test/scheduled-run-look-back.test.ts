@@ -44,7 +44,7 @@ const briefRun = async (sql: SqlStorage, loader: boolean, offload = false) => {
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = [loader ? { openaiApiKey: 'fixture', toolLoader: 'harness' } : 'fixture'];
   args[1] = store; args[3] = () => undefined; args[5] = tools as never; args[7] = offload; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief due 07:30.' };
+  args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief due 07:30.' };
   const owner = createOwnerResponder(...args);
   const reply = await owner.prompt('card:brief:2026-11-19', 'app-main', 'Write the Daily Brief for today. Calendar: 10:00 Northwind pitch rehearsal.', async (_hop, work) => work(), 'app',
     [...OUTSIDE_TEXT_JOB_TOOLS, ...PROPOSES], undefined, undefined, 'Recent health logs: none.', 'external', 'plans', undefined, [...PROPOSES], true);

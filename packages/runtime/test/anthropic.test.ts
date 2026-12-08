@@ -414,29 +414,47 @@ describe('AnthropicMessagesAdapter cache breakpoints', () => {
     expect((bodies[0]!.tools as Array<Record<string, unknown>>).some((tool) => 'cache_control' in tool)).toBe(false);
   });
 
-  // A scheduled run's head (tools and system) is shared by every scheduled run of the owner, hours apart; its first round is
-  // unique to the run, so a marker there would only pay a write nothing reads.
+  // A run Waldo starts reads the owner's history, as the next run will minutes or hours later; its own context and rounds are
+  // read only by its later rounds, seconds apart. The history end keeps an hour, the run's own blocks five minutes.
   describe('a scheduled run', () => {
+    const MINUTES = { type: 'ephemeral' };
     const scheduled = (extra: Partial<LLMRequest> = {}) => {
       const base = gatewayRequest(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, 'anthropic_native');
       return { ...base, request: { ...base.request, tools, cache_profile: 'scheduled' as const, ...extra } };
     };
     const round = (n: number) => ({ call: { call_id: `c${n}`, name: 'get_context', arguments: '{}' }, output: `o${n}`, prior_items: [{ type: 'tool_use', provider: ANTHROPIC_PROVIDER, block: { type: 'tool_use', id: `c${n}`, name: 'get_context', input: {} } }] });
+    const ttls = (body: Record<string, unknown>) => (body.messages as Array<{ content: Array<Record<string, unknown>> }>)
+      .flatMap((message) => message.content.flatMap((block) => block.cache_control ? [JSON.stringify(block.cache_control)] : []));
 
-    it('keeps the head an hour and marks no message on its first round', async () => {
+    it('keeps the history end an hour and its own context five minutes on its first round', async () => {
       const { bodies, adapter } = recording([reply([{ type: 'text', text: 'ok' }])]);
-      await adapter.complete(scheduled());
+      await adapter.complete(scheduled({ messages: history }));
       expect(bodies[0]!.system).toEqual([{ type: 'text', text: 'Be concise.', cache_control: HOUR }]);
-      expect(marked(bodies[0]!)).toEqual([]);
-      expect(breakpoints(bodies[0]!)).toBe(1);
+      expect(marked(bodies[0]!)).toEqual(['2.0', '3.0', '4.0']);
+      expect(ttls(bodies[0]!)).toEqual([JSON.stringify(HOUR), JSON.stringify(HOUR), JSON.stringify(MINUTES)]);
     });
 
-    it('keeps the hour-long head ahead of the rolling markers once it has tool rounds', async () => {
+    it('the next run reads the history the last one wrote: the same blocks, marked an hour, ahead of its new context', async () => {
       const { bodies, adapter } = recording([reply([{ type: 'text', text: 'ok' }])]);
-      await adapter.complete(scheduled({ tool_turns: [round(1)] }));
-      expect(bodies[0]!.system).toEqual([{ type: 'text', text: 'Be concise.', cache_control: HOUR }]);
-      expect(marked(bodies[0]!)).toEqual(['0.0', '1.0', '2.0']);
-      expect(JSON.stringify(bodies[0]!.messages)).not.toContain('"ttl"');
+      await adapter.complete(scheduled({ messages: history }));
+      await adapter.complete(scheduled({ messages: [...history.slice(0, -1), { role: 'user' as const, content: 'six' }] }));
+      expect((bodies[1]!.messages as unknown[]).slice(0, 4)).toEqual((bodies[0]!.messages as unknown[]).slice(0, 4));
+      expect((bodies[1]!.messages as Array<{ content: unknown[] }>)[3]!.content).toEqual([{ type: 'text', text: 'four', cache_control: HOUR }]);
+    });
+
+    it('marks its rounds five minutes, after the hour-long markers', async () => {
+      const { bodies, adapter } = recording([reply([{ type: 'text', text: 'ok' }])]);
+      await adapter.complete(scheduled({ messages: history, tool_turns: [round(1)] }));
+      expect(marked(bodies[0]!)).toEqual(['4.0', '5.0', '6.0']);
+      expect(ttls(bodies[0]!)).toEqual([JSON.stringify(MINUTES), JSON.stringify(MINUTES), JSON.stringify(MINUTES)]);
+      expect(breakpoints(bodies[0]!)).toBe(4);
+    });
+
+    it('marks five minutes only when there is no history', async () => {
+      const { bodies, adapter } = recording([reply([{ type: 'text', text: 'ok' }])]);
+      await adapter.complete(scheduled());
+      expect(marked(bodies[0]!)).toEqual(['0.0']);
+      expect(ttls(bodies[0]!)).toEqual([JSON.stringify(MINUTES)]);
     });
 
     it('keeps a loaded skill procedure after the hour-long head, unmarked', async () => {

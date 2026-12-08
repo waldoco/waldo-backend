@@ -593,13 +593,16 @@ it('without an output store, a long page shows its first window and says the res
   expect(result.ok && result.data.data).not.toHaveProperty('stored_output');
 });
 
-it('a page longer than the store keeps says how much of it was kept', async () => {
+it('a page longer than the old 64K item limit is kept whole and paged by read_tool_output', async () => {
   const body = Array.from({ length: 2_000 }, (_, index) => `Row ${index}: an ordinary line of a very long table on the page.`).join('\n');
   const f = fake(); f.page.locator = () => ({ innerText: async () => body });
   const store = inMemoryToolOutputStore();
   const keepOutput = (text: string) => ({ stored: store.put(text, { call_id: 'c1' }), text });
   const result = await cloudflarePublicRead({ binding: {} as never, loadSdk: async () => f.sdk as never })(args as never, { ...context as object, keepOutput } as never);
-  expect(result).toMatchObject({ ok: true, data: { data: { total_chars: body.length, kept_chars: 65_536, stored_output: expect.any(String) } } });
+  expect(result).toMatchObject({ ok: true, data: { data: { total_chars: body.length, stored_output: expect.any(String), read_with: 'read_tool_output' } } });
+  expect(result.ok && result.data.data).not.toHaveProperty('kept_chars');
+  const id = result.ok ? (result.data.data as { stored_output: string }).stored_output : '';
+  expect((await store.read(id, 0, 1))?.total).toBe(body.length);
 });
 
 it('a page the output guard refuses shows none of its text', async () => {
