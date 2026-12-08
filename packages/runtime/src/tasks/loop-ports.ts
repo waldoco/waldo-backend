@@ -15,6 +15,8 @@ export type InboxFact = Readonly<{
   external?: boolean;
   // The ingress trace id the fact arrived under (webhook to queue to inbox), so a run's outcome names what woke it.
   trace_id?: string;
+  // When the owner's own turn showed this fact before any run read it (inbox/owner-view.ts).
+  shown_at?: number;
 }>;
 export type InboxPage = Readonly<{ facts: readonly InboxFact[]; next: string | null }>;
 export type InboxPort = Readonly<{

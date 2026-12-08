@@ -324,7 +324,7 @@ import type { LoopToolResult } from '../conversation/tool-loop';
 import { configuredPublicOrigin } from '../connectors/public-origin';
 import { declaredSwitch, withSwitches } from '../switches';
 import { claimsLifeView } from '../memory/life-view';
-import { inboxStore } from '../inbox/store';
+import { inboxStore } from '../inbox/store'; import { ownerFactView } from '../inbox/owner-view';
 import { knownSenders, peopleLookup } from '../memory/people';
 import { feelBook } from '../health/feel';
 import { ownerWokeFact } from '../inbox/owner-woke';
@@ -5615,8 +5615,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       timezone: clock.timezone, perAccount: { gmail: gmailWatchesBook(identity).misses(), calendar: calendarChannelsBook(identity).failures() } });
     // The owner's own turns read what Waldo already sent first today (send-outcomes.ts).
     const dayFacts = () => sendsTodaySection(sendsDeps());
-    // What the owner's day holds now, for each of their own messages (channels/now-frame.ts).
-    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())), kept: kept.read() });
+    // What the owner's day holds now (channels/now-frame.ts) and every fact no run has read yet (inbox/owner-view.ts, which the loop reads the inbox through), for each of their own messages.
+    const nowFrame = async () => nowFrameSections({ reminders: book.list(), waiting: waitingApprovals(desk.pending(Date.now())), kept: kept.read() }); const factView = ownerFactView(storage.kv, loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses()), account => (identity.get<GoogleAccount[]>('google:accounts') ?? []).find(known => known.id === account && known.email.includes('@'))?.email ?? null), runLease(storage.sql, Date.now).cursor, Date.now), pendingFacts = (trace: string) => factView.lines(trace, clock.timezone);
     // What exists and the tool that reads each, for every run: a Waldo-started run's message and the owner's own turn.
     const runInventory = async () => [
       { what: 'mail on every connected account', count: null, read_with: 'search_communication or get_communication, then read_thread with its account' },
@@ -5713,13 +5713,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
         noteUnfinished:(line,scope)=>this.appInbox.noteLanded(scope.runId,scope.attempt,line),
         }),jobHost:this.jobHostFor(admission=>ownerChainRef('app',admission.invocation.verified_authority.principal_ref)),
         // An app job runs on the owner's main chain; the memory tools are bound to the app chat, the one the owner's turns write from.
-        memoryChat:(chain,principal)=>chain===ownerChainRef('app',principal)?surfaceChatRef('app',owner):chain,ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,turnCharts:(id:string)=>turnCharts.take(id),forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : channel === 'imessage' ? {contextHost:{prepare:async (turn,scope)=>{
+        memoryChat:(chain,principal)=>chain===ownerChainRef('app',principal)?surfaceChatRef('app',owner):chain,ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,pendingFacts,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,turnCharts:(id:string)=>turnCharts.take(id),forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : channel === 'imessage' ? {contextHost:{prepare:async (turn,scope)=>{
         const record=this.activeIMessage;
         if(!record||record.id!==scope.runId||record.attempt!==scope.attempt||turn.text!==iMessageTurnText(record))throw new ClosedRunError();
         let health:ReturnType<typeof healthContext.latest>|undefined; return iMessageOwnerContext(this.imessageHost,record,scope,{health:()=>health??=healthContext.latest(turn.traceId),ownerProfile:google.nameLine});
       }},history:context=>({...indexedConversationStore(canonicalOwnerConversationStore(this.ctx.storage,context,undefined,undefined,compactionSettings(this.env)),episodes,()=>Date.now()),recalls:recallReach(this.ctx.storage.kv,context.invocation.verified_authority.principal_ref,null)}),
       // Scheduled jobs for an owner whose only surface is iMessage run as the owner the pass admitted.
-      jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
+      jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,pendingFacts,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router} : {...(telegramContext ?? timelineContext),jobHost:this.jobHostFor((_admission,surfaceChain)=>surfaceChain),ownerProfile:google.nameLine,watchStatus,connectors,dayCards:dayFacts,nowFrame,inventory:runInventory,pendingFacts,loopIsSourceBound:loops.sourceBound,loopHasPassed:id=>loops.passed(id,Date.now(),clock.timezone),promptOwnText:trace=>ownTextRuns.has(trace),...memoryHooks,forgetBarrier,forgetPass,profileView,newerOwnerMessages,...(finishedTasks ? { finishedTasks } : {}),...router,newerOwnerInput:scope=>this.whatsappOvertaken(scope)},
     );
     const migrateCoreFiles = async (trace: string) => {
       const input = pendingCoreFiles(storage.sql, memory);
@@ -6130,7 +6130,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const standInTold: ToldTodayPort = loopToldToday(toldToday(storage.sql));
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps = {
-      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses()), account => (identity.get<GoogleAccount[]>('google:accounts') ?? []).find(known => known.id === account && known.email.includes('@'))?.email ?? null), told: standInTold, life: claimsLifeView(memory),
+      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: factView.loopInbox(), told: standInTold, life: claimsLifeView(memory),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, send.deliverAt, { ...(send.replies ? { replies: [...send.replies] } : {}), ...(send.checkUp ? { checkUp: true as const } : {}) }); return { queued: true }; },
         pending: () => finalOutbox.records().filter(record => record.id.startsWith('loop:') && !record.settled && (record.status === 'pending' || record.status === 'attempting' || record.status === 'accepted'))
           .map(record => ({ at: record.createdAt, words: record.payload.text, ...(record.deliverAt === undefined ? {} : { deliverAt: record.deliverAt }) })) },
