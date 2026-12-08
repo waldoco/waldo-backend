@@ -8,7 +8,7 @@ Sources read:
 - Old app Figma (prototype/reference only): nodes 724-16295, 722-15216 (onboarding), 969-2016 and 969-2021 (tier-1), plus the spec notes frame.
 - waldo-app at 895ed6e4 (2026-09-21): `app/`, `src/stores/onboarding.store.ts`, `Docs/STATUS.md`, `Docs/planning/onboarding-signal-map.md`.
 - waldo-backend beta-mvp at 63d8c41: `packages/runtime/src/prompt/day-cards.ts`, `channels/day-cards.ts`, `memory/core-files.ts`, `index.ts`.
-- Competitors: `docs/planning/waldo-agent-mvp/COMPETITOR_RESEARCH.md`, `docs/research/WALDO_PEER_EXPERIENCE_REVERSE_ENGINEERING_AND_BUILD_ORDER_2026-09-19.md`, and September 2026 news (links in section 4).
+- Competitors: `COMPETITOR_RESEARCH.md` (moved to the private waldo-brain repo), `WALDO_PEER_EXPERIENCE_REVERSE_ENGINEERING_AND_BUILD_ORDER_2026-09-19.md` (moved to the private waldo-brain repo), and September 2026 news (links in section 4).
 
 ## 1. How the briefs should be generated
 

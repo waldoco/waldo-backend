@@ -18,8 +18,8 @@
 
 - [Implementation contracts](planning/waldo-agent-mvp/IMPLEMENTATION_CONTRACTS.md): staged conversation publication/deletion, capability dispatch, connections and provider recovery.
 - [ADR synchronization](planning/waldo-agent-mvp/ADR_RECONCILIATION.md): exact cross-repository dispositions; product direction is selected but protected technical amendments and generated snapshots are not silently applied.
-- [Ecosystem strategy](planning/waldo-agent-mvp/ECOSYSTEM_STRATEGY.md): positioning, health/work bridge, partner incentives and later expansion; adds no MVP dependencies.
-- [Source audit](planning/waldo-agent-mvp/SOURCE_AUDIT.md), [competitors](planning/waldo-agent-mvp/COMPETITOR_RESEARCH.md), [runtime/browser research](planning/waldo-agent-mvp/RUNTIME_BROWSER_RESEARCH.md), and [Kennel map](planning/waldo-agent-mvp/KENNEL_K0_SOURCE_MAP.md): dated evidence, not shipped capability.
+- Ecosystem strategy (moved to the private waldo-brain repo): positioning, health/work bridge, partner incentives and later expansion; adds no MVP dependencies.
+- [Source audit](planning/waldo-agent-mvp/SOURCE_AUDIT.md), competitors (moved to the private waldo-brain repo), [runtime/browser research](planning/waldo-agent-mvp/RUNTIME_BROWSER_RESEARCH.md), and [Kennel map](planning/waldo-agent-mvp/KENNEL_K0_SOURCE_MAP.md): dated evidence, not shipped capability.
 
 The previous [Brain launch proposal](https://github.com/Pin4sf/waldo-brain/blob/be08c4afa6f356c66600e73ae0bf54e5d7a3a158/01-Waldo/product/WALDO_PERSONAL_AGENT_LAUNCH.md) requires the bounded synchronization above; do not let its old sequence compete with the user's finalized MVP. Accepted ADRs and released wire contracts continue to constrain their exact seams until explicitly migrated. No protected Brain file, runtime source, migration or canonical rule mirror is changed by this publication.
 
