@@ -27,7 +27,7 @@ const responder = async () => {
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = ['fixture'];
   args[1] = store; args[3] = () => undefined; args[5] = tools as never; args[7] = false; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } };
+  args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } };
   return { owner: createOwnerResponder(...args), tools, replies: () => requests.filter((request) => request.tools?.length) };
 };
 

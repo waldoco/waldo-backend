@@ -42,7 +42,7 @@ const run = async (name: string, mode: ForgetBarrierMode | undefined, calls: rea
     const args: Args = [{ openaiApiKey: 'fixture-openai', floorReply: true }];
     // The conversation window still carries the topic, so the forget stays pending across the turn.
     args[2] = memory; args[5] = tools as never; args[10] = gateway; args[11] = async () => ({ rewritten: 0, remaining: 1 }); args[16] = ['*'];
-    if (mode) args[21] = { forgetBarrier: mode };
+    if (mode) args[20] = { forgetBarrier: mode };
     await createOwnerResponder(...args).respond(ownerTyped({ traceId: `${name}-turn`, conversationRef: 'telegram-1', surface: 'telegram', text, memoryWrites: false }), time);
     return lastTurns();
   });
@@ -82,7 +82,7 @@ it('a cleaning pass that throws before the turn is logged without content, and t
     type Args = Parameters<typeof createOwnerResponder>;
     const args: Args = [{ openaiApiKey: 'fixture-openai', floorReply: true }];
     args[2] = memory; args[3] = (entry) => { logged.push({ ...entry }); }; args[10] = gateway;
-    args[21] = { forgetBarrier: 'items', forgetPass: async () => { passes += 1; throw new Error('the coffee row is locked'); } };
+    args[20] = { forgetBarrier: 'items', forgetPass: async () => { passes += 1; throw new Error('the coffee row is locked'); } };
     const reply = await createOwnerResponder(...args).respond(ownerTyped({ traceId: 'pass-throws-turn', conversationRef: 'telegram-1', surface: 'telegram', text: 'what is on today?', memoryWrites: false }), time);
     expect(passes).toBe(1);
     expect(reply).toBeTruthy();

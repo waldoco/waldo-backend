@@ -31,7 +31,7 @@ describe('a scoped owner turn keeps the tools the model loaded', () => {
       handle: async () => ({ ok: true as const, data: { done: true }, source_taint: null }) };
     const owner = { promotedTools: () => book.names(Date.now()), noteLoaded: (names: readonly string[]) => book.note(names, Date.now()) };
     const responder = createOwnerResponder({ openaiApiKey: 'fixture-openai', primary: 'openai', toolLoader: 'harness' }, undefined, undefined, undefined, undefined, [handler] as never, undefined, false, undefined, undefined, gateway,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, owner);
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, owner);
     const say = (id: string) => responder.respond(ownerTyped({ traceId: `owner-${id}`, conversationRef: 'owner', surface: 'whatsapp', text: 'hello', messageRef: { id: `wamid.${id}`, conversationRef: 'owner' }, runScope: scope(`run-${id}`) }), timer);
     await say('one');
     expect(book.names(Date.now())).toEqual(['draft_email']);

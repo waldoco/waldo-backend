@@ -17,7 +17,7 @@ const setup = (newer: () => boolean) => {
   const remember = { name: 'remember', description: 'fixture memory tool', schema: rememberArgsSchema, autonomy_gated: false, trigger_allowlist: ['user_message'], mutates_state: true,
     handle: async () => ({ ok: true, data: { id: 1, status: 'stored' }, source_taint: null }) };
   const args = ['fixture', store, memory, undefined, undefined, [remember]] as unknown as Parameters<typeof createOwnerResponder>;
-  args[21] = { newerOwnerInput: newer };
+  args[20] = { newerOwnerInput: newer };
   const responder = createOwnerResponder(...args);
   const run = (text: string) => responder.respond(ownerTyped({ traceId: 'whatsapp-1', conversationRef: 'owner', surface: 'whatsapp', text }), (_name, work) => work());
   return { responder, run, saved };

@@ -130,7 +130,7 @@ it('app turns with a composed owner context send byte-identical system prompts, 
     minute += 7;
     const args: Parameters<typeof createOwnerResponder> = ['fixture'];
     args[4] = { timezone: 'Asia/Kolkata', now: () => new Date(Date.UTC(2026, 9, 15, 1, minute)) }; args[10] = gateway;
-    args[18] = []; args[19] = scope(); args[21] = { context };
+    args[18] = []; args[19] = scope(); args[20] = { context };
     await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('stable-prefix-composed')), () =>
       createOwnerResponder(...args).respond(ownerTyped({ traceId: `stable-app-${n}`, conversationRef: context.conversationRef, surface: 'app', text, memoryWrites: false, presentation: presentation('app') }), time));
   };
@@ -142,7 +142,7 @@ it('app turns with a composed owner context send byte-identical system prompts, 
   expect(replies[0]!.system).toContain(`Authenticated owner`);
   expect(replies[0]!.system).not.toMatch(/Form zone:|local time:|<invocation-inputs>|how is my week/);
   expect(replies[0]!.message).toContain('Form zone: steady.');
-  expect(replies[0]!.message).toContain('<memory-context>');
+  expect(replies[0]!.message).not.toContain('<memory-context>');
   expect(replies[0]!.message).not.toContain('<invocation-inputs>');
   expect(replies[0]!.message.split('how is my week looking?')).toHaveLength(2);
   expect(replies[1]!.message).not.toBe(replies[0]!.message);
@@ -377,7 +377,7 @@ it('rebuilds the turn context mid-turn when health sharing is withdrawn', async 
   const context = createOwnerTurnContext(admission, { health });
   const args: Parameters<typeof createOwnerResponder> = ['fixture'];
   args[4] = { timezone: 'Asia/Kolkata', now: () => new Date(Date.UTC(2026, 9, 15, 1, 23)) }; args[5] = handlers as never; args[10] = gateway;
-  args[18] = []; args[19] = scope(); args[21] = { context };
+  args[18] = []; args[19] = scope(); args[20] = { context };
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName('stable-prefix-health')), () =>
     createOwnerResponder(...args).respond(ownerTyped({ traceId: 'stable-health-1', conversationRef: context.conversationRef, surface: 'app', text: 'how should I pace today?', memoryWrites: false, presentation: presentation('app') }), time));
   expect(messages).toHaveLength(3);

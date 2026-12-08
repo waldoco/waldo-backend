@@ -43,16 +43,11 @@ describe('a tool the model loaded stays in reach', () => {
 
 describe('tools offered for the sources an owner has', () => {
   it('the phone tools, and the health reads that change nothing', async () => {
-    const { HEALTH_READ_TOOLS, PHONE_TOOLS, healthSharedLately, noteHealthShared } = await import('../src/tools/loaded');
+    const { HEALTH_READ_TOOLS, PHONE_TOOLS } = await import('../src/tools/loaded');
     expect(PHONE_TOOLS).toEqual(['get_device_context', 'get_location_history', 'get_screen_time', 'get_weather']);
     // Asking the phone for its calendar, contacts or place reads no health, so an owner who has health off can still ask.
     expect(HEALTH_READ_TOOLS).not.toContain('request_phone_sync');
     expect(HEALTH_READ_TOOLS).toEqual(expect.arrayContaining(['get_crs', 'get_master_metrics']));
     for (const name of HEALTH_READ_TOOLS) expect(TOOL_RECORDS[name as keyof typeof TOOL_RECORDS]).toMatchObject({ brain: 'health', claim: null });
-    const store = kv();
-    expect(healthSharedLately(store, 0)).toBe(false);
-    noteHealthShared(store, 0);
-    expect(healthSharedLately(store, 3 * 24 * 3_600_000 - 1)).toBe(true);
-    expect(healthSharedLately(store, 3 * 24 * 3_600_000)).toBe(false);
   });
 });
