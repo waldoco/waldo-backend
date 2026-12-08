@@ -6130,7 +6130,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const standInTold: ToldTodayPort = loopToldToday(toldToday(storage.sql));
     const loopLease = runLease(storage.sql, Date.now);
     const loopDeps: OneLoopDeps = {
-      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses())), told: standInTold, life: claimsLifeView(memory),
+      jobs: loopJobs(storage.sql, scheduler, Date.now), lease: loopLease, inbox: loopInboxPort(inboxStore(storage.sql), knownSenders(storage.sql, () => this.phoneContacts().addresses()), account => (identity.get<GoogleAccount[]>('google:accounts') ?? []).find(known => known.id === account && known.email.includes('@'))?.email ?? null), told: standInTold, life: claimsLifeView(memory),
       outbox: { async speak(send) { await lookDeliver(send.idempotencyKey, send.runId, send.words, () => undefined, send.deliverAt, { ...(send.replies ? { replies: [...send.replies] } : {}), ...(send.checkUp ? { checkUp: true as const } : {}) }); return { queued: true }; },
         pending: () => finalOutbox.records().filter(record => record.id.startsWith('loop:') && !record.settled && (record.status === 'pending' || record.status === 'attempting' || record.status === 'accepted'))
           .map(record => ({ at: record.createdAt, words: record.payload.text, ...(record.deliverAt === undefined ? {} : { deliverAt: record.deliverAt }) })) },

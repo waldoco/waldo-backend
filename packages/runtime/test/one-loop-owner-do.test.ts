@@ -977,3 +977,21 @@ describe('what a run Waldo started remembers', () => {
     expect(await claimsOf('one-loop-remember-health')).toMatchObject([{ kind: 'health', text: 'Resting heart rate held near 58 bpm this week.', origin: WALDOS_READ, source: 'inferred' }]);
   });
 });
+
+// A pushed calendar change names its account by connection id (Weight keys an event's versions on it). Its read hint names
+// the account the way query_calendar takes it, by address, so the read the run is pointed at is one the tool accepts.
+describe('a calendar change from a push', () => {
+  it('points the run at a query_calendar read the tool accepts: the account by its address', async () => {
+    const { inboxStore } = await import('../src/inbox/store');
+    const { calendarFactInput } = await import('../src/inbox/calendar');
+    const { queryCalendarArgsSchema } = await import('@waldo/contracts');
+    await drive('one-loop-calendar-hint', false, true, false, state => {
+      inboxStore(state.storage.sql, Date.now).append(calendarFactInput('g-1', 'primary', { id: 'ev1', etag: '"1"', status: 'confirmed', title: 'Physio', start: `${DAY}T10:00:00Z`, end: `${DAY}T11:00:00Z`, all_day: false, created: '' }));
+    });
+    const run = model.requests.find(text => text.includes('This run: Check whether the deck went out.'))!;
+    const hint = /read with query_calendar (\{.*?\}), ref/.exec(JSON.parse(run).request.messages.map((m: { content: unknown }) => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n'))?.[1];
+    expect(hint).toBeDefined();
+    expect(JSON.parse(hint!)).toMatchObject({ account: 'owner@example.test', calendar_id: 'primary' });
+    expect(queryCalendarArgsSchema.safeParse(JSON.parse(hint!)).success).toBe(true);
+  });
+});
