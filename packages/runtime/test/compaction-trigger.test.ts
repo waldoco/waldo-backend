@@ -53,14 +53,14 @@ const closableScope = (storage: DurableObjectStorage) => {
   return { scope, close: () => { closed = true; } };
 };
 type Args = Parameters<typeof createOwnerResponder>;
-const responderOn = (store: Args[1], gateway: LLMGatewayAdapter, options: Readonly<{ log?: (entry: TurnLogEntry) => void; scope?: RunEffectScope; tools?: Args[5]; memory?: Args[2]; integration?: Args[21] }> = {}) => {
+const responderOn = (store: Args[1], gateway: LLMGatewayAdapter, options: Readonly<{ log?: (entry: TurnLogEntry) => void; scope?: RunEffectScope; tools?: Args[5]; memory?: Args[2]; integration?: Args[20] }> = {}) => {
   const args: Args = ['fixture', store];
   if (options.memory) args[2] = options.memory;
   args[3] = options.log ?? (() => undefined);
   if (options.tools) args[5] = options.tools;
   args[10] = gateway;
   if (options.scope) args[19] = options.scope;
-  if (options.integration) args[21] = options.integration;
+  if (options.integration) args[20] = options.integration;
   return createOwnerResponder(...args);
 };
 const say = (responder: ReturnType<typeof createOwnerResponder>, n: number, text = question(n)) =>
@@ -141,7 +141,7 @@ describe('a scoped turn', () => {
       const hops: TurnLogEntry[] = [];
       args[3] = entry => hops.push(entry);
       args[10] = fake.gateway;
-      args[21] = { contextHost, history: (context) => canonicalOwnerConversationStore(storage, context, undefined, undefined, small(compactionSettings({ WALDO_COMPACTION: 'on' }))) };
+      args[20] = { contextHost, history: (context) => canonicalOwnerConversationStore(storage, context, undefined, undefined, small(compactionSettings({ WALDO_COMPACTION: 'on' }))) };
       const responder = createOwnerResponder(...args);
       for (let n = 1; n <= 6; n += 1) {
         const { scope } = closableScope(storage);

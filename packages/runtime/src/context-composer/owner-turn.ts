@@ -1,10 +1,9 @@
-import { RECALL_CONFIG, recallResultSchema, type TrustedInvocationEnvelope } from '@waldo/contracts';
+import type { TrustedInvocationEnvelope } from '@waldo/contracts';
 import type { OwnerMessageAdmission } from '../identity/owner-message-admission';
-import { createUnavailableSkillBudget } from '../skills/budget';
 import { createContextComposer } from './composer';
 import { sha256Hex, stableJson } from './canonical';
 import { ContextSourceRejectedError } from './faults';
-import type { ContextComposer, ContextFragment, ContextRecallGateway, HealthRead, ContextSource, ContextSnapshotAttestation } from './types';
+import type { ContextComposer, ContextFragment, HealthRead, ContextSource, ContextSnapshotAttestation } from './types';
 
 export type OwnerContextCapability = Readonly<{
   invocation: TrustedInvocationEnvelope;
@@ -26,7 +25,6 @@ export type OwnerContextSources = Readonly<{
   workspace?(snapshotAt?: number): Promise<readonly ContextFragment[]>;
   // The owner's shared derived health; the composer admits it like any other material.
   health?(): Promise<HealthRead>;
-  recall?: ContextRecallGateway;
   now?(): number;
   onPhase?(phase: string, previousMs: number): void;
   conversationRef?: string;
@@ -100,27 +98,6 @@ export function createOwnerTurnContext(admission: OwnerMessageAdmission, sources
       await check(request);
       return { principal_ref: principal, tenant_ref: tenant, local_user_ref: principal,
         snapshot: await attest(request, { principal, tenant }), source: source('owner-local-binding', invocation.accepted_at, 'principal') };
-    } },
-    system_skills: { list: async request => {
-      await check(request);
-      return { rows: [], snapshot: await attest(request, []), source: source('owner-curated-skills-separate-capability', invocation.accepted_at) };
-    } },
-    system_skill_state: { load: async request => {
-      await check(request);
-      const state = { principal_ref: principal, tenant_ref: tenant, connected_connectors: [], dismissed_today: [], provisional_reverted: [], identity_drift: [], priority_pinned: [] };
-      return { ...state, snapshot: await attest(request, state), source: source('owner-system-skill-state', invocation.accepted_at, 'principal') };
-    } },
-    skill_budget: createUnavailableSkillBudget(),
-    // Owner-grounded claim/profile recall remains in the established turn-memory renderer.
-    // Additional temporal recall is reported unavailable until its existing gateway is wired.
-    // A trigger whose recall table skips recall (a Brief job, pre-activity prep, dreaming) is answered as skipped, as the
-    // composer requires; every other trigger gets the honest unavailable answer.
-    recall: sources.recall ?? { recall: async request => {
-      await check({ ...request, principal_ref: request.owner.principal_ref, tenant_ref: request.owner.tenant_ref });
-      const skipped = request.recall_key === undefined || RECALL_CONFIG[request.recall_key].skip;
-      return { principal_ref: principal, tenant_ref: tenant, snapshot: await attest(request, []), status: skipped ? 'skipped' : 'failed',
-        result: recallResultSchema.parse({ memory_hits: [], episode_hits: [], evolution_hits: [], query_used: skipped ? 'Recall is not part of this trigger' : 'Additional owner temporal recall unavailable', duration_ms: 0 }), source: null,
-        capability: 'owner_bound_local_temporal_snapshot' };
     } },
     ...(sources.onPhase ? { phase_observer: sources.onPhase } : {}),
   });

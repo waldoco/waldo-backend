@@ -49,7 +49,7 @@ describe('a machine turn on the alarm\'s time', () => {
   const responder = (gateway: LLMGatewayAdapter, machineTime?: () => Readonly<{ deadline: number; yieldNow(): boolean }> | undefined) => {
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic', primary: 'openai', floorReply: true }];
     args[4] = clock; args[5] = [getContextHandler(clock)]; args[10] = gateway; args[16] = ['example.com']; args[18] = ['👌'];
-    if (machineTime) args[21] = { machineTime };
+    if (machineTime) args[20] = { machineTime };
     return createOwnerResponder(...args);
   };
   const job = (machineTime?: () => Readonly<{ deadline: number; yieldNow(): boolean }> | undefined) => {

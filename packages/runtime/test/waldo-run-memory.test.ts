@@ -193,7 +193,7 @@ describe('a Brief over the owner\'s calendar', () => {
       expectedPhysicalDoId: 'actual-do', job: 'brief', occurrenceKey: `brief:${crypto.randomUUID()}`, occurredAt: Date.now() - 1 });
     const args: Parameters<typeof createOwnerResponder> = [{ openaiApiKey: 'fixture', toolLoader: 'harness' }];
     args[1] = conversation; args[3] = () => undefined; args[5] = tools as never; args[7] = false; args[10] = gateway;
-    args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, promptOwnText: () => clean };
+    args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, promptOwnText: () => clean };
     await createOwnerResponder(...args).prompt('card:brief:1', 'telegram-1', 'Write the Daily Brief for today.\n\nCalendar: Northwind pitch, Friday 10:00',
       async (_hop, work) => work(), 'telegram', DAY_CARD_TOOLS, undefined, undefined, undefined, clean ? 'as_read' : 'external', 'plans', undefined, undefined, true);
     const asked = requests.filter((request) => !request.response_format);

@@ -808,6 +808,64 @@ describe('the chat since the last run', () => {
   });
 });
 
+// The owner's own turn sees every fact no run has read yet, as a run would; the loop stays the only reader that moves past them,
+// and still reads each one, marked with when the owner's turn showed it.
+describe("the owner's turn and the facts no run has read", () => {
+  const say = async (owner: InstanceType<typeof OwnerDO>, state: DurableObjectState, name: string, text: string, n: number) => {
+    const posted = await owner.fetch(new Request('https://telegram-owner/app/v1/chat/main/messages', { method: 'POST',
+      headers: { 'x-waldo-do-name': name, 'x-waldo-app-session-hash': 'a'.repeat(64), 'content-type': 'application/json' }, body: JSON.stringify({ client_message_id: `client-${name}-${n}`, text }) }));
+    expect(posted.status).toBe(202);
+    const { message_id: message } = await posted.json() as { message_id: string };
+    await vi.waitFor(() => expect(state.storage.kv.get<{ state: string }>(`app:inbox-record:${message}`)?.state).toBe('completed'), { timeout: 10_000, interval: 20 });
+  };
+  const MAIL = "Mail to the owner's Waldo address from sam@example.com";
+  const ownerTurns = () => model.requests.filter(request => !request.includes('This run:') && !request.includes('"response_format"'));
+  const loopRuns = () => model.requests.filter(request => request.includes('This run:'));
+  // Mail lands, and the owner writes before the facts run that mail placed.
+  const mailThenOwner = async (name: string, h: Parameters<Parameters<typeof beating>[1]>[0]) => {
+    const { inboundEmailFact } = await import('../src/ingress/email');
+    vi.setSystemTime(at('05:00'));
+    expect(await h.owner.appendFacts([inboundEmailFact({ handle: 'waldo', rowId: `mail-${name}`, from: 'sam@example.com', admittedAt: at('05:00') })])).toBe(1);
+    expect(h.book().armedWith('facts:')).toHaveLength(1);
+    await say(h.owner, h.state, name, 'Anything I should answer before lunch?', 1);
+    expect(loopRuns()).toEqual([]);
+  };
+
+  it('mail that came in before the owner wrote is in their turn, before any run reads it', async () => {
+    await beating('pending-in-owner-turn', async h => {
+      await mailThenOwner('pending-in-owner-turn', h);
+      expect(ownerTurns().length).toBeGreaterThan(0);
+      for (const turn of ownerTurns()) expect(turn).toContain(MAIL);
+    });
+  });
+
+  it('a second owner message shows what came in since the first, not the same fact again', async () => {
+    const { inboundEmailFact } = await import('../src/ingress/email');
+    await beating('pending-shown-once', async h => {
+      await mailThenOwner('pending-shown-once', h);
+      model.requests = [];
+      vi.setSystemTime(at('05:02'));
+      expect(await h.owner.appendFacts([inboundEmailFact({ handle: 'waldo', rowId: 'mail-pending-second', from: 'kim@example.com', admittedAt: at('05:02') })])).toBe(1);
+      await say(h.owner, h.state, 'pending-shown-once', 'And after lunch?', 2);
+      expect(ownerTurns().length).toBeGreaterThan(0);
+      for (const turn of ownerTurns()) { expect(turn).toContain("Mail to the owner's Waldo address from kim@example.com"); expect(turn).not.toContain(MAIL); }
+    });
+  });
+
+  it("the facts run still reads the mail, marked with when the owner's turn showed it", async () => {
+    await beating('pending-run-marks', async h => {
+      await mailThenOwner('pending-run-marks', h);
+      model.requests = [];
+      model.judge = () => JSON.stringify(nothingToSend('read'));
+      await h.alarmAt(at('06:00'));
+      expect(loopRuns().length).toBeGreaterThan(0);
+      expect(loopRuns()[0]).toContain(MAIL);
+      expect(loopRuns()[0]).toMatch(/shown in the owner's turn at \w{3} 05:00/);
+      expect(h.book().armedWith('facts:')).toEqual([]);
+    });
+  });
+});
+
 // An owner whose account the directory keeps active but whom no surface reaches (no app binding, chat or message channel):
 // Waldo still thinks. The run happens, is told so, writes what it writes, and what it would say waits for a surface.
 describe('an owner no surface reaches', () => {

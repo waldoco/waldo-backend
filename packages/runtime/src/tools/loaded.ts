@@ -36,11 +36,3 @@ export type LoadedToolsBook = ReturnType<typeof loadedToolsBook>;
 // either group joins without a list to keep.
 export const PHONE_TOOLS: readonly string[] = [...toolsWhere((record) => record.brain === 'phone')].sort();
 export const HEALTH_READ_TOOLS: readonly string[] = [...toolsWhere((record) => record.brain === 'health' && record.claim === null && record.replay.replay === 'safe_read')].sort();
-// When a turn last found the owner's derived health row. Only the time is kept, never what the row held.
-const HEALTH_SEEN_KEY = 'health_context_seen_at';
-const HEALTH_SEEN_FOR_MS = 3 * 24 * 3_600_000;
-export const noteHealthShared = (kv: Kv, now: number) => kv.put(HEALTH_SEEN_KEY, now);
-export const healthSharedLately = (kv: Kv, now: number): boolean => {
-  const at = kv.get<unknown>(HEALTH_SEEN_KEY);
-  return typeof at === 'number' && now - at < HEALTH_SEEN_FOR_MS;
-};

@@ -31,7 +31,7 @@ const turnRevokedDuringReplySave = async (name: string) => {
     },
   };
   const reply = runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(name)), () =>
-    createOwnerResponder('fixture', store, undefined, undefined, undefined, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], scope, undefined, { context })
+    createOwnerResponder('fixture', store, undefined, undefined, undefined, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], scope, { context })
       .respond(ownerTyped({ traceId: `app-${name}`, conversationRef: context.conversationRef, surface: 'app', text: 'hello' }), (_hop, work) => work()));
   return { reply, saved };
 };

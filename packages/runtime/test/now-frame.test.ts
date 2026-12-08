@@ -39,7 +39,7 @@ const responder = (nowFrame: (trace: string) => Promise<readonly string[]>) => {
     return { ok: true as const, data: { model: request.request.model, text: request.request.response_format ? '{}' : 'Noted.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   const owner = createOwnerResponder({ openaiApiKey: 'fixture-openai', primary: 'openai', toolLoader: 'harness' }, undefined, undefined, (entry) => logs.push(entry), undefined, [], undefined, false, undefined, undefined, gateway,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { nowFrame });
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { nowFrame });
   return { owner, requests, logs };
 };
 const said = (requests: readonly LLMGatewayRequest['request'][]) => JSON.stringify(requests.filter((request) => !request.response_format).at(-1)!.messages);

@@ -123,7 +123,7 @@ it('an app owner turn tells the model the shared health context once, with no ab
   const context = await appContext(true, text);
   const runScope = scope();
   await inOwner('health-app-with', async () => {
-    const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, undefined, { context });
+    const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, { context });
     await responder.respond(ownerTyped({ traceId: 'app-health-1', conversationRef: context.conversationRef, surface: 'app', text }), (_name, work) => work());
   });
   expectHealth(lastTold());
