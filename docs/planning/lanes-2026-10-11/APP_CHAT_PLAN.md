@@ -17,7 +17,7 @@
 
 Tags:
 - `[verified]`: read at those pins.
-- `[reference]`: how other products behave. For Instinct and Muse it comes from vendor pages (`COMPETITOR_RESEARCH.md` on PR #1058, fetched 11 Oct). For Claude, ChatGPT and Codex it is common knowledge, not re-checked today.
+- `[reference]`: how other products behave. For Instinct and Muse it comes from vendor pages (`COMPETITOR_RESEARCH.md` (moved to the private waldo-brain repo) on PR #1058, fetched 11 Oct). For Claude, ChatGPT and Codex it is common knowledge, not re-checked today.
 
 ## Where the chat is today [verified]
 

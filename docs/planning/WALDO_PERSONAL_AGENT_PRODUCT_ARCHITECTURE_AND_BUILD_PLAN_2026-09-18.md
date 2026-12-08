@@ -151,7 +151,7 @@ These are verified first-party descriptions, not hands-on reliability measuremen
 
 Muse documents durable application state and credentials outside its untrusted runtime and an independent permission authority. The transferable principle is a small server-enforced action boundary, not a requirement to reproduce Sentinel, a VM per user or a second model reviewing every turn. [Muse engineering](https://research.meta.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse)
 
-The defensible Waldo ambition is **a better integrated personal-understanding → health-aware planning → action → specialist-work loop**. Whether it is better must be measured. The competitor survey does not establish uniqueness or parity. See [competitor evidence](waldo-agent-mvp/COMPETITOR_RESEARCH.md).
+The defensible Waldo ambition is **a better integrated personal-understanding → health-aware planning → action → specialist-work loop**. Whether it is better must be measured. The competitor survey does not establish uniqueness or parity. See competitor evidence (moved to the private waldo-brain repo).
 
 ## 5. Selected stack and build-versus-buy decisions
 
@@ -533,7 +533,7 @@ This audit inspected PR metadata, its 1,330-line candidate plan in relevant arch
 
 Not performed during the source audit: installing/building the app, executing runtime/contract tests, exploiting the legacy defect, calling live models/connectors, signing/TestFlight, physical-device HealthKit, paid browser trials, measuring actual cost/latency, using competitors hands-on, merging or deploying, or changing protected Brain/ADR/soul files. Browser provider and model selections are reasoned recommendations awaiting the named implementation probes, not measured vendor rankings.
 
-Supporting evidence: [source audit](waldo-agent-mvp/SOURCE_AUDIT.md), [competitor research](waldo-agent-mvp/COMPETITOR_RESEARCH.md), [browser/open-agent research](waldo-agent-mvp/RUNTIME_BROWSER_RESEARCH.md). Dated evidence is retained as reference; this document remains the single execution plan. Documentation publication checks and remote read-back are recorded separately in PR #138 and ledger #116; they are not runtime evidence.
+Supporting evidence: [source audit](waldo-agent-mvp/SOURCE_AUDIT.md), competitor research (moved to the private waldo-brain repo), [browser/open-agent research](waldo-agent-mvp/RUNTIME_BROWSER_RESEARCH.md). Dated evidence is retained as reference; this document remains the single execution plan. Documentation publication checks and remote read-back are recorded separately in PR #138 and ledger #116; they are not runtime evidence.
 
 Worker implementation guidance and the role-specific source/library reading map are in [WORKER_GUIDE.md](waldo-agent-mvp/WORKER_GUIDE.md). It applies this plan; it does not create a second scope or architecture authority.
 

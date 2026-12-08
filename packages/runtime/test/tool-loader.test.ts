@@ -172,7 +172,8 @@ describe('the harness tool loader', () => {
     const round = (at: number) => Array.from({ length: 30 }, (_, index) => via(`r${at}-${index}`, 'get_tasks', {}));
     const { shown } = await turn([round(0), round(1), round(2)]);
     const note = shown[3]![0]!.output;
-    expect(note).toContain('older tool results are no longer shown (get_tasks)');
+    expect(note).toMatch(/- get_tasks \{[^\n]*: read_tool_output \S+/);
+    expect(note).not.toMatch(/^- use_tool /m);
   });
 
   it('without the loader the loop offers every tool as before', async () => {

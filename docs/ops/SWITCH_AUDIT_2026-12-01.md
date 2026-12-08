@@ -164,7 +164,7 @@ Reading rule: staging runs as production (owner ruling 26 Nov); production value
 | WALDO_MCP_SERVERS | `[]` | `[{"name":"gmail","ur...` | CONFIG | channels/owner-do.ts:672 | keep as config |
 | WALDO_MODEL_PROVIDER | `openai` | `anthropic` | CONFIG | tasks/worker-do.ts:60 | keep as config |
 | WALDO_OWNER_DO_NAMESPACE | `-` | `5fe34e5daa754791b45b...` | CONFIG | channels/common-runtime-readiness.ts:25 | keep as config |
-| WALDO_OWNER_TELEGRAM_ID | `-` | `5458446350` | CONFIG | identity/owner-directory.ts:10 | keep as config |
+| WALDO_OWNER_TELEGRAM_ID | `-` | (set in wrangler.jsonc) | CONFIG | identity/owner-directory.ts:10 | keep as config |
 | WALDO_PUBLIC_ORIGIN | `-` | `https://staging.heyw...` | CONFIG | connectors/public-origin.ts:7 | keep as config |
 | WALDO_QUESTS_CHARS | `3000` | `3000` | CONFIG | conversation/context-budget.ts:33 | review: char caps on standing context; ruling says page, not cut |
 | WALDO_RELEASE | `unreleased` | `unreleased` | CONFIG | index.ts:91 | keep as config |

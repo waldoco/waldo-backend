@@ -42,5 +42,3 @@ Design review should inspect real pixels at desktop and mobile widths. A screens
 ## What the pitch deck does not prove
 
 The deck depicts live calendar negotiation, curated news, health-aware day plans, cross-agent coordination, a constellation of long-term patterns and broad channel support. Those are promises to test against real integrations, approved authority, correct state and user experience. Pricing, market sizes and cited research in the deck are dated claims to verify before external use. Do not promote a storyboard into a launch checklist tick.
-
-The business direction on page 19 is free software and a subscription for the persistent agent, with future family/team sharing; it is not an implemented billing contract. The deck's first audience is people who already operate several agents, because their coordination debt is obvious. Broader consumer use depends on making that same loop simple enough to trust without reading logs or managing infrastructure.

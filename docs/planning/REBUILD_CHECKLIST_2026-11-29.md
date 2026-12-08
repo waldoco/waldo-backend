@@ -86,7 +86,7 @@ Everything in this section must exist before the cutover.
   Delete the judgment rules rather than rewording them. Scenario tests on outcomes, not wording.
 - [ ] B11. A frozen RunSpec replaces the 16-argument `prompt()` and the mutable closure fields (harness review P1).
 - [x] B12. Tool results persist across turns, with a pointer to re-read when a result is too long. Never a silent drop (HEY-418). Checked 8 Dec at `2108644a0`: turn rounds carry beside each reply; old results become stubs naming `read_tool_output` (`conversation/tool-rounds.ts`), long outputs page through the offload store.
-- [ ] B13. Context ceilings enforced, and compaction on every surface (HEY-329, 330, 428, 524).
+- [x] B13. Context ceilings enforced, and compaction on every surface (HEY-329, 330, 428, 524). One step in `runToolLoop` for the owner's turn, loop runs and task workers: past the rounds one request carries, or at a ceiling refusal, older rounds become the model's own summary and each result keeps its `read_tool_output` id.
 - [ ] B14. Thinking and effort where planning happens (the Brief, the weekly review, the first constellation), with reasoning kept across tool calls (HEY-343).
   - Waldo sets the effort of the runs it starts with end_run's `effort` op, and an `add` timer may carry its own for one run. With none set, a run asks for what it did before. The high-versus-medium comparison on real inputs is still to do.
 - [x] B15. One tool catalogue for every run, with authority checked on each call, including calls through `use_tool` (d4): Checked 8 Dec at `2108644a0`: `use_tool` resolves to the named tool before `dispatchTool`, meta-tools and unknown names refused (`tools/loader.ts`); tests `run-tool-authority`, `one-catalogue-widening`, `propose-action-use-tool`.
