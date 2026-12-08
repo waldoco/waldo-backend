@@ -449,3 +449,44 @@ describe('failed attempts a provider billed', () => {
     expect(total(log.spends)).toBeCloseTo(attempts.reduce((sum, event) => sum + modelCost(event.usage!)!.total, 0), 10);
   });
 });
+
+// A long reader job: more rounds than one request replays. The rounds set aside are summarised by the model and each result
+// stays readable by the id the note names, so the job finishes with what it found early on.
+describe('a worker past the rounds one request carries', () => {
+  it('finishes, carries the summary the model wrote of the early rounds, and reads the first round back by its id', async () => {
+    const read = { name: 'read_tool_output', description: 'Read a stored output.', parameters: { type: 'object', properties: {} } };
+    const fake = fakeBrain({ tools: [search, read] });
+    const brain: TaskBrainPort = { ...fake.brain, tool: async (_ticket, call) => {
+      fake.log.tools.push(call);
+      const { query } = JSON.parse(call.arguments) as { query: string };
+      return { ok: true, data: { hits: [`thread ${query}: the quote for Asha is due ${query === 'q0' ? 'Friday at noon' : 'later'}`] }, source_taint: 'external' };
+    } };
+    const ROUNDS = LLM_TOOL_TURNS_MAX + 6;
+    const summaries: string[] = [];
+    const requests: Array<readonly LLMToolTurn[]> = [];
+    let round = 0, readBack = '';
+    const model: TaskModel = async ({ tools, turns, content }) => {
+      const event: TurnLogEntry = { trace: 'task:x', hop: 'llm_task', ms: 1, ok: true, job_id: ticket.jobId, job_profile: 'reader', cost_kind: 'worker' };
+      // The summary call: no tools, the set-aside rounds as its content.
+      if (!tools) { summaries.push(content); return { response: { text: 'Early rounds: the quote for Asha is due Friday at noon.' }, event }; }
+      requests.push(turns);
+      round += 1;
+      if (round <= ROUNDS) return { response: { text: '', tool_calls: [{ call_id: `s${round}`, name: 'search_communication', arguments: JSON.stringify({ query: `q${round - 1}` }) }] }, event };
+      if (round === ROUNDS + 1) {
+        const id = new RegExp(`search_communication \\{"query":"q0"\\}[^\\n]*?(run-[\\w.-]+)`).exec(turns[0]!.output)?.[1];
+        expect(id).toBeDefined();
+        return { response: { text: '', tool_calls: [{ call_id: 'back', name: 'read_tool_output', arguments: JSON.stringify({ id, offset: 0 }) }] }, event };
+      }
+      readBack = turns.at(-1)!.output;
+      return { response: { text: '', tool_calls: [{ call_id: 'end', name: FINISH_TASK, arguments: JSON.stringify(result) }] }, event };
+    };
+    expect(await runTaskAttempt(ticket, { brain, model, sliceEnd: Date.now() + 600_000 })).toBe('reported');
+    expect(fake.log.reports).toEqual([{ kind: 'result', result }]);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toContain('q0');
+    const after = requests.at(-1)!;
+    expect(after.length).toBeLessThanOrEqual(LLM_TOOL_TURNS_MAX);
+    expect(after[0]!.output).toContain('Early rounds: the quote for Asha is due Friday at noon.');
+    expect(readBack).toContain('Friday at noon');
+  });
+});

@@ -4,6 +4,7 @@ import type { TimelineSeed } from '../conversation/one-timeline';
 import type { OwnerMessageAdmission } from '../identity/owner-message-admission';
 import { OwnerHeldError } from '../identity/open-owner-hold';
 import { OWNER_REQUEST_HOP } from './harness';
+import { ROUND_SUMMARY_INSTRUCTION } from '../conversation/round-compaction'; import { ceilingRefused, OversizeError } from '../llm/call-ceiling';
 import { applyForgetBarrier, barrierMemory, forgetBarrier, resultOrigin, structuredStrings, type ForgetBarrierMode } from '../context-composer/forget-barrier';
 import { heldTopicsOf } from '../memory/forget-guard';
 import type { OwnerSkillCapability } from '../skills/curated-host';
@@ -534,7 +535,7 @@ export const createOwnerResponder = (
     if (!result.ok) {
       const message = `live model failed: ${result.code} (${[result.halted_by, result.scribe?.destination, result.scribe?.reason, result.scribe_stage].filter(Boolean).join(': ') || result.reason})`;
       const down = modelDownReason(result);
-      throw down ? new ModelUnavailableError(down, message) : new Error(message);
+      throw ceilingRefused(result) ? new OversizeError(message) : down ? new ModelUnavailableError(down, message) : new Error(message);
     }
     // A reply cut off by the model's length limit would otherwise read as a finished thought.
     if (purpose === 'reply' && response!.truncated && !response!.tool_calls?.length) return { ...response!, text: `${response!.text}\n\n(I stopped early: that reply hit my length limit. Ask me to continue.)` };
@@ -771,7 +772,7 @@ export const createOwnerResponder = (
         stableMenu: true,
         ...(access.thinkingReplay ? { keepMenuToClose: true, onCloseCalls: (calls: number) => log({ trace, hop: 'close_calls_not_run', ms: 0, ok: false, detail: `calls=${calls}` }) } : {}),
         ...(harnessLoader ? { loader: (tools: readonly LLMTool[]) => harnessToolLoader(tools, turnDirect) } : {}),
-        clearToLatest: { atChars: contextBudget.clearAtChars, keep: contextBudget.keepLatest },
+        clearToLatest: { atChars: contextBudget.clearAtChars, keep: contextBudget.keepLatest }, summariseRounds: (rounds, earlier) => ask(trace, 'compaction', ROUND_SUMMARY_INSTRUCTION, earlier ? `Earlier summary:\n${earlier}\n\nRounds:\n${rounds}` : rounds, undefined, undefined, undefined, undefined, auxiliaryModel),
         resultRoomBytes: () => replyBaseTokens === undefined ? undefined : Math.max(0, contextBudget.ceilingTokens - replyBaseTokens) * BYTES_PER_TOKEN_EST,
         budget: turnBudget,
         ...(offloadStore === undefined ? {} : { offload: offloadStore }),

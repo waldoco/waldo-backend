@@ -6,6 +6,7 @@ import { dispatchTool, MAX_TOOL_ERROR_CHARS, type ToolDispatcherContext } from '
 import { inMemoryToolOutputStore } from '../src/conversation/tool-output-store';
 import { getContextHandler } from '../src/tools/live/get-context';
 import { resolveRunLoopAdapters } from '../src/llm/run-loop-adapters';
+import { OversizeError } from '../src/llm/call-ceiling';
 
 const CANARIES = ['0123456789abcdef', 'fedcba9876543210', '0011223344556677'];
 const adapters = resolveRunLoopAdapters({ WALDO_ENV: 'local' });
@@ -150,6 +151,52 @@ describe('the end of a turn', () => {
   });
 });
 
+describe("a call past its model's ceiling", () => {
+  const refuse = () => { throw new OversizeError('context_ceiling: request past the ceiling'); };
+
+  it('sets the earlier rounds aside behind their ids and the model\'s summary, tries again, and the turn finishes', async () => {
+    let refusals = 0, n = 0;
+    let retried: readonly LLMToolTurn[] = [];
+    const text = await runToolLoop({
+      handlers: [read], ctx: ctx(), maxSteps: 10, summariseRounds: async () => 'Read the context twice; nothing is due.',
+      step: async (_tools, turns) => {
+        const asideNote = turns[0]?.output.startsWith('[Earlier in this run') === true;
+        if (turns.length === 3 && !asideNote) { refusals += 1; refuse(); }
+        if (asideNote) retried = turns;
+        n += 1;
+        return n <= 3 ? { text: '', tool_calls: [contextCall(`c${n}`, `{"topic":"t${n}"}`)] } : { text: 'answer' };
+      },
+    });
+    expect(text).toBe('answer');
+    expect(refusals).toBe(1);
+    expect(retried.map(turn => turn.call.call_id)).toEqual(['c3']);
+    expect(retried[0]!.output).toContain('Read the context twice; nothing is due.');
+    expect(retried[0]!.output).toMatch(/get_context \{"topic":"t1"\}: read_tool_output \S+/);
+    expect(retried[0]!.output).toMatch(/get_context \{"topic":"t2"\}: read_tool_output \S+/);
+  });
+
+  it('after a send ran, a call that still does not fit ends the turn with what was done, and the send runs once', async () => {
+    let exit: LoopExit | undefined;
+    let n = 0;
+    const text = await runToolLoop({
+      handlers: [send, read], ctx: ctx(), maxSteps: 10, onSettle: (value) => { exit = value; },
+      step: async () => {
+        n += 1;
+        if (n === 1) return { text: '', tool_calls: [{ call_id: 's1', name: 'send_message', arguments: SEND_ARGS }] };
+        if (n === 2) return { text: '', tool_calls: [contextCall('c2')] };
+        return refuse();
+      },
+    });
+    expect(sends).toBe(1);
+    expect(exit).toBe('budget_exhausted');
+    expect(text).toBe(unfinishedReply('budget_exhausted', ['get_context']));
+  });
+
+  it('before any tool ran, the refusal goes back to its caller, which sends less', async () => {
+    await expect(runToolLoop({ handlers: [read], ctx: ctx(), maxSteps: 3, step: async () => refuse() })).rejects.toBeInstanceOf(OversizeError);
+  });
+});
+
 describe('a long turn', () => {
   it('never sends the model more tool results than a request may carry, and says what was set aside', async () => {
     const sizes: number[] = [];
@@ -165,7 +212,8 @@ describe('a long turn', () => {
       },
     });
     expect(Math.max(...sizes)).toBe(LLM_TOOL_TURNS_MAX);
-    expect(last[0]!.output).toMatch(/earlier in this turn: \d+ older tool results/);
+    expect(last[0]!.output).toMatch(/Earlier in this run: \d+ tool results are set aside/);
+    expect(last[0]!.output).toMatch(/- get_context \{"topic":"t1"\}: read_tool_output \S+/);
     expect(last.at(-1)!.call.call_id).toBe(`c${LLM_TOOL_TURNS_MAX + 6}`);
   });
 
