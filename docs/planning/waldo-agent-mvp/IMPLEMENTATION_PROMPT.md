@@ -29,7 +29,7 @@ Read in this order:
 4. IMPLEMENTATION_CONTRACTS.md: authoritative writer/store responsibilities, durable publication, identity, approval, effects and recovery.
 5. ENGINEERING_QUALITY.md: testing/CI, behavioral evaluations, dependency lifecycle, bounded improvement and cleanup.
 6. FIRST_WORKER_ASSIGNMENT.md, current source/tests and the owning issue/ledger. Inspect previous PRs and handoffs before repeating completed work.
-7. ADR_RECONCILIATION.md for affected accepted seams; ECOSYSTEM_STRATEGY.md for rationale; COMPETITOR_RESEARCH.md, RUNTIME_BROWSER_RESEARCH.md and KENNEL_K0_SOURCE_MAP.md only where relevant.
+7. ADR_RECONCILIATION.md for affected accepted seams; RUNTIME_BROWSER_RESEARCH.md and KENNEL_K0_SOURCE_MAP.md only where relevant.
 
 Backend coordination: https://github.com/Pin4sf/waldo-backend/issues/116
 Repository entrypoint: docs/foundation/NEXT-SESSION-PLAN.md
