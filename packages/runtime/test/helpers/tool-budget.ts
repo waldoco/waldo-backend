@@ -4,5 +4,5 @@
 // grows the round has to be a decision. flag_stranger_content is core, in every round: its definition adds 650 bytes
 // (163 tokens est) on OpenAI's wire, and the ceiling rises by exactly that. get_health names the 47 kinds of health revision 22 in
 // its signal list, 332 tokens est on OpenAI's wire, and query_health names them once on metric, 69 more; the ceiling rises by those
-// and a small margin.
-export const TOOL_DEFINITION_BUDGET_TOKENS = 6_300 + 163 + 400 + 100;
+// and a small margin. write_home_card is offered in full (a run is never told Home exists otherwise): 532 bytes, 133 tokens est.
+export const TOOL_DEFINITION_BUDGET_TOKENS = 6_300 + 163 + 400 + 100 + 133;
