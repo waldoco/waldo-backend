@@ -28,13 +28,20 @@ export const roundCompaction = (offload: ToolOutputStore | undefined, summarise:
     // with the summary before, and the note is rebuilt. A summary that fails leaves the ids, never the run.
     async setAside(turns: readonly LLMToolTurn[], to: number): Promise<boolean> {
       if (to <= through) return false;
-      const aside = turns.slice(through, to);
+      const aside = turns.slice(through, to), texts: string[] = [];
       for (const turn of aside) {
-        const id = STORED.exec(turn.output)?.[1] ?? offload?.put(turn.output, { call_id: turn.call.call_id }).id;
+        // A cleared result's stub names its stored copy: the summary is written from that copy, which the store keeps.
+        const named = STORED.exec(turn.output)?.[1];
+        const held = named !== undefined && offload?.keep?.(named) === true;
+        const text = held ? (await offload!.read(named, 0, Number.MAX_SAFE_INTEGER))?.text ?? turn.output : turn.output;
+        const stored = named === undefined ? offload?.put(text, { call_id: turn.call.call_id }) : undefined;
+        if (stored) offload?.keep?.(stored.id);
+        const id = named ?? stored?.id;
+        texts.push(`${label(turn)}\n${text}`);
         handles.push(id ? `- ${label(turn)}: read_tool_output ${id}` : `- ${label(turn)}: not stored; run it again if you need it`);
       }
       if (summarise) {
-        try { summary = (await summarise(aside.map(turn => `${label(turn)}\n${turn.output}`).join('\n\n'), summary)).trim() || summary; } catch { /* the ids carry every result */ }
+        try { summary = (await summarise(texts.join('\n\n'), summary)).trim() || summary; } catch { /* the ids carry every result */ }
       }
       through = to;
       note = `[Earlier in this run: ${through} tool results are set aside, so the request stays within what the model reads.`

@@ -308,6 +308,7 @@ export async function runToolLoop(input: Readonly<{
     const turn = turns[cleared]!, result = results[cleared];
     if (result) {
       const stored = input.offload?.put(result.full, { call_id: turn.call.call_id });
+      if (stored) input.offload?.keep?.(stored.id);
       turns[cleared] = { ...turn, output: `${result.lead}${clearedToolResult(toolOfCall(turn.call), { ok: result.ok, receipt: result.receipt, repeatable: result.repeatable, ...(stored ? { stored } : {}) })}` };
       // A cleared read that can repeat runs for real next time, instead of answering from a result the model no longer sees.
       if (result.repeatable && seen.get(result.key)?.ok) seen.delete(result.key);

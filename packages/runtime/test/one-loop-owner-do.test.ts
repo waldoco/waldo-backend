@@ -21,7 +21,7 @@ import { nothingToSend, sends } from './helpers/run-end';
 // The one loop through the real owner object: the alarm runs the loop book's due job as one model run over the run context,
 // a row of the retired Brief kind drains, and the alarm re-arms for the loop book's next job.
 const model = vi.hoisted(() => ({ requests: [] as string[], onCall: null as null | ((sent: string) => void), toolFirst: false, toolName: 'read_notes', toolArgs: '{}', end: '', reply: 'Done.', chatFails: false, judge: null as null | ((sent: string) => string), chatTool: null as null | string, toolOutputs: [] as string[],
-  answer: null as null | ((request: import('../src/llm/provider').LLMGatewayRequest, sent: string) => Record<string, unknown> | null) }));
+  answer: null as null | ((request: import('../src/llm/provider').LLMGatewayRequest, sent: string) => Record<string, unknown> | 'ceiling' | null) }));
 vi.mock('../src/channels/telegram-turn', async load => {
   const original = await load<typeof import('../src/channels/telegram-turn')>();
   const gateway = { async complete(request: import('../src/llm/provider').LLMGatewayRequest) {
@@ -31,6 +31,7 @@ vi.mock('../src/channels/telegram-turn', async load => {
     if (model.chatFails && !sent.includes('This run:') && !request.request.response_format) throw new Error('scripted chat failure');
     model.toolOutputs.push(...(request.request.tool_turns ?? []).map(turn => turn.output));
     const scripted = model.answer?.(request, sent);
+    if (scripted === 'ceiling') return { ok: false as const, code: 'oversize' as const, error: 'context_ceiling: request past the ceiling', retry: { allowed: false } };
     if (scripted) return { ok: true as const, data: { model: request.request.model, text: '', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0, ...scripted } };
     // An owner turn's first call takes the scripted tool when there is one; its next answers in words.
     if (model.chatTool && !sent.includes('This run:') && !request.request.response_format && !request.request.tool_turns?.length) {
@@ -221,6 +222,29 @@ describe('a loop run past the tool rounds one request carries', () => {
     expect(last.length).toBeGreaterThan(0);
     // The first round's result, read back by the id the note named, is what the read found.
     expect(readBack).toContain('Friday at noon');
+  });
+});
+
+describe('a loop run whose call the model\'s ceiling refuses', () => {
+  it('after a tool ran, sets its rounds aside behind their ids and the model\'s summary, tries again, and finishes', async () => {
+    let refusals = 0, calls = 0;
+    let retried: readonly import('@waldo/contracts').LLMToolTurn[] = [];
+    model.answer = (request, sent) => {
+      if (sent.includes('Summarise the tool rounds below')) return { text: 'Early rounds: read the notes three times.' };
+      if (!sent.includes('This run:') || !request.request.tools?.some(tool => tool.name === 'end_run')) return null;
+      const turns = request.request.tool_turns ?? [], aside = turns[0]?.output.startsWith('[Earlier in this run') === true;
+      if (turns.length === 3 && !aside) { refusals += 1; return 'ceiling'; }
+      if (aside) retried = turns;
+      calls += 1;
+      return { tool_calls: [calls <= 3 ? { call_id: `r${calls}`, name: 'read_notes', arguments: '{}' } : { call_id: 'end', name: 'end_run', arguments: SPEAK }] };
+    };
+    const outcome = await drive('one-loop-ceiling-refused');
+    expect(refusals).toBeGreaterThan(0);
+    expect(outcome.job).toMatchObject({ status: 'done' });
+    expect(outcome.hops).toContainEqual({ hop: 'one_loop', note: 'speak' });
+    expect(retried.map(turn => turn.call.call_id)).toEqual(['r3']);
+    expect(retried[0]!.output).toContain('Early rounds: read the notes three times.');
+    expect(retried[0]!.output).toMatch(/- read_notes \{\}: read_tool_output \S+/);
   });
 });
 

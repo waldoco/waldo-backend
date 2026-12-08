@@ -108,17 +108,17 @@ describe('a refusal its caller can act on', () => {
   const ask = (gateway: LLMGatewayAdapter, content: string) => new RuntimeLLMProvider({ gateway }).complete({
     trigger: 'user_message', policy: ownerRoutePolicy(ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, { openaiApiKey: 'fixture-openai', anthropicApiKey: 'fixture-anthropic' }),
     renderRequest: () => ({ system: 'You are Waldo.', messages: [{ role: 'user' as const, content }], max_tokens: 64, temperature: 0.2 }),
+    renderTemplate: () => 'I could not answer that just now.',
   }, ctx);
 
-  it('a call past every model\'s ceiling comes back from the provider as the ceiling\'s refusal, and an output cut short does not', async () => {
+  it('a call past every model\'s ceiling comes back as the ceiling\'s refusal, not the floor line; an output cut short gets the floor', async () => {
     const quiet = [vi.spyOn(console, 'log').mockImplementation(() => undefined), vi.spyOn(console, 'warn').mockImplementation(() => undefined)];
     try {
       const refused = await ask(recording().gateway, text(1_100_000));
       expect(refused.ok).toBe(false);
       expect(ceilingRefused(refused as never)).toBe(true);
       const cut = await ask({ complete: async () => ({ ok: false, code: 'oversize', error: 'Anthropic output incomplete: max_tokens', retry: { allowed: false } }) as never }, 'hello');
-      expect(cut.ok).toBe(false);
-      expect(ceilingRefused(cut as never)).toBe(false);
+      expect(cut).toMatchObject({ ok: true, response: { text: 'I could not answer that just now.' } });
     } finally { quiet.forEach(spy => spy.mockRestore()); }
   });
 });
