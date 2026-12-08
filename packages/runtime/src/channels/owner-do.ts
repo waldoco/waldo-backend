@@ -109,7 +109,7 @@ import { setupFollowUps, type SetupFollowUps } from '../onboarding/follow-ups';
 import { forgetWaldoNotes, notesSection, waldoNotesBook, waldoNotesHandlers } from './waldo-notes';
 import { ownerMemoryFiles } from '../memory/memory-file-tools';
 import { ianaZone, validZone } from './owner-zone';
-import { forgetHomeCard, homeCardAnswer, homeCardBook, homeCardHandler } from './home-card';
+import { forgetHomeCard, homeCardAnswer, homeCardBook, homeCardFact, homeCardHandler } from './home-card';
 import { APP_HOME_CARD_PATH } from '../../../contracts/src/app/home-card';
 import { ownerTurnTrace, type OwnerTurnEnvelope } from './owner-turn-envelope';
 import { inboundTurn, ownerWords, renderForModel } from './owner-inbound-turn';
@@ -6137,7 +6137,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       now: Date.now, zone: () => clock.timezone, locale: () => clock.locale(), baseline: () => pinnedBaseline(plans.pins()), localNow: at => localIso(at, clock.timezone), ...(medicineLabels ? { medicineLabels } : {}), openLoops: () => loops.list(),
       notes: () => notesSection(seedKnowTheOwner(storage.sql, Date.now())), ...(files$ ? { files: () => '' } : {}), lifeReview: upkeep.review, spendStop: stopSpend, briefOff: () => !schedPrefs.enabled('daily_brief'),
       standingFacts: async () => [(await night.prime(), nightLine(night.fact())), proactivityLine(loops.proactivity()), runningTasksLine(this.jobs(), Date.now()),
-        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED].filter(Boolean),
+        finishedTasksNote(this.jobs(), loopLease.lastRunAt() ?? 0), this.zoneSettled() ? '' : ZONE_UNCONFIRMED, homeCardFact(homeCardBook(storage.sql).read(), at => localIso(at, clock.timezone), Date.now())].filter(Boolean),
       inventory: runInventory,
       consent: () => loops.proactivity().followups !== false,
       quietUntil: () => { const settings = loops.proactivity(); return quietEndsAt(settings.quiet_start, settings.quiet_end, Date.now(), clock.timezone); },
