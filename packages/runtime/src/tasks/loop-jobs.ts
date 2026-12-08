@@ -35,6 +35,10 @@ const FACTS_SPACING = 'CREATE TABLE IF NOT EXISTS loop_facts_spacing (slot INTEG
 // a timer it added starts, under that timer's id until the timer runs or is skipped. No row: the run asks for none of its own.
 const RUN_EFFORT = "CREATE TABLE IF NOT EXISTS loop_run_effort (id TEXT PRIMARY KEY, level TEXT NOT NULL CHECK (level IN ('low','medium','high')))";
 const STANDING_EFFORT = '*';
+// What woke each waiting facts run: inbox appends only (other = 0), or anything else as well (an owner's answer, undo or edit,
+// onboarding, a caller that does not say). Only the first may end unrun, once a run has read everything in the inbox.
+const FACTS_WOKE = 'CREATE TABLE IF NOT EXISTS loop_facts_woke (id TEXT PRIMARY KEY, other INTEGER NOT NULL)';
+export type FactsCause = 'inbox' | 'other';
 
 const NOTES = `CREATE TABLE IF NOT EXISTS loop_timer_notes (
   id TEXT PRIMARY KEY,
@@ -54,6 +58,11 @@ const SELECT = 'SELECT n.id, n.kind, n.note, n.status, n.set_by, n.reason, s.due
 export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'cancel'>, now: () => number) => {
   sql.exec(NOTES);
   sql.exec(FACTS_SPACING);
+  sql.exec(FACTS_WOKE);
+  const woke = (id: string, cause: FactsCause) => {
+    sql.exec('INSERT INTO loop_facts_woke (id, other) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET other = MAX(other, excluded.other)', id, cause === 'other' ? 1 : 0);
+  };
+  const wokeByInboxOnly = (id: string): boolean => sql.exec<{ other: number }>('SELECT other FROM loop_facts_woke WHERE id = ?', id).toArray()[0]?.other === 0;
   const spacing = () => sql.exec<{ minutes: number | null; last_run_at: number | null }>('SELECT minutes, last_run_at FROM loop_facts_spacing WHERE slot = 1').toArray()[0];
   const factsSpacing = (): number => spacing()?.minutes ?? DEFAULT_FACTS_SPACING_MINUTES;
   const setFactsSpacing = (minutes: number) => { sql.exec('INSERT INTO loop_facts_spacing (slot, minutes) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET minutes = excluded.minutes', minutes); };
@@ -114,16 +123,20 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   // whose fact the owner is waiting on (an answer, a decided card, the owner waking) names a window: it pulls the run forward
   // and is not held by the spacing. Nothing pushes a waiting run back. A waiting run whose row is not armed (running, paused by
   // an older release, or lost) is placed again.
-  const factsArrived = async (windowMs?: number): Promise<LoopJob> => {
+  const factsArrived = async (windowMs?: number, cause: FactsCause = 'other'): Promise<LoopJob> => {
     const at = now(), last = spacing()?.last_run_at ?? null;
     const due = windowMs !== undefined ? at + windowMs : Math.max(at + FACTS_MERGE_MS, last === null ? 0 : last + factsSpacing() * 60_000);
     const waiting = sql.exec<{ id: string }>("SELECT id FROM loop_timer_notes WHERE kind = 'facts' AND status = 'armed' LIMIT 1").toArray()[0];
     if (waiting) {
       const row = sql.exec<{ status: string; due_at: number }>('SELECT status, due_at FROM schedule WHERE id = ?', waiting.id).toArray()[0];
       if (!row || row.status !== 'armed' || row.due_at > due) await place(waiting.id, due);
+      woke(waiting.id, cause);
       return get(waiting.id)!;
     }
-    return arm({ id: `facts:${at}`, kind: 'facts', due_at: due, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
+    sql.exec("DELETE FROM loop_facts_woke WHERE id NOT IN (SELECT id FROM loop_timer_notes WHERE status = 'armed')");
+    const armed = await arm({ id: `facts:${at}`, kind: 'facts', due_at: due, note: 'New facts arrived since the last run. Read them and decide.', set_by: 'baseline' });
+    woke(armed.id, cause);
+    return armed;
   };
   // Every armed row whose time has come, oldest first: the run that starts now reads them all.
   const dueBy = (at: number): readonly LoopJob[] =>
@@ -141,7 +154,7 @@ export const loopJobs = (sql: Sql, scheduler: Pick<Scheduler, 'schedule' | 'canc
   sql.exec(SEEDED_ZONE);
   const seededZone = (): string | null => sql.exec<{ zone: string }>('SELECT zone FROM loop_seed_zone WHERE slot = 1').toArray()[0]?.zone ?? null;
   const setSeededZone = (zone: string) => { sql.exec('INSERT INTO loop_seed_zone (slot, zone) VALUES (1, ?) ON CONFLICT (slot) DO UPDATE SET zone = excluded.zone', zone); };
-  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, armedWith, rhythm, setRhythm, factsSpacing, setFactsSpacing, effort, setEffort, runEffort, ran, seededZone, setSeededZone };
+  return { arm, get, move, skip, postpone, complete, upcoming, dueBy, factsArrived, wokeByInboxOnly, armedWith, rhythm, setRhythm, factsSpacing, setFactsSpacing, effort, setEffort, runEffort, ran, seededZone, setSeededZone };
 };
 export type LoopJobs = ReturnType<typeof loopJobs>;
 
