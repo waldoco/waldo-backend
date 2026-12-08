@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHECK_UP_SUMMARY_MAX_CHARS, DEFAULT_CHECK_UP_SETTINGS, checkUpSettingsSchema, recordCheckUpArgsSchema, setCheckUpsArgsSchema } from './check-ups';
 
 describe('check-up settings', () => {
-  it('start on, with meetings waiting for the owner', () => {
+  it('start on, meetings included, with nothing yet said by the owner', () => {
     expect(checkUpSettingsSchema.parse(DEFAULT_CHECK_UP_SETTINGS)).toEqual({ on: true, meetings: 'unasked', activity: true, other: true });
   });
 
