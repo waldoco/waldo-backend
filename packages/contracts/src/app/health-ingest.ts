@@ -242,10 +242,20 @@ export const HEALTH_WEAR_PACKAGE_V1 = 'com.heywaldo.app';
 // the number gates no behaviour: the origin is admitted on these kinds whatever revision the request names.
 export const HEALTH_WEAR_ALL_DAY_REVISION_V1 = 21;
 const WEAR_ALL_DAY_SIGNALS: readonly string[] = ['heart_rate_window', 'steps_window', 'spo2', 'resting_heart_rate'];
-const isWearReading = (sample: { signal: string; method?: string | undefined; origin?: { read_api: string; source_package_name: string | null } | undefined }) =>
+// Health revision 23: the night the watch app saw asleep. Health Services on the watch reports when the wearer fell asleep and
+// when they woke, with no stages, so the phone sends that night's time asleep (the union of its asleep spans, reducer v1, never
+// a stage total) and its midpoint, in the same batch under the same origin. The phone sends it only for a waking day its Health
+// Connect store holds no night for, under that night's own id, so a staged night from the store replaces it and the two are never
+// added. As with 19 and 21 the number gates no behaviour: the origin is admitted on these readings whatever revision is named.
+export const HEALTH_WEAR_SLEEP_REVISION_V1 = 23;
+const isWearSleep = (sample: { signal: string; method?: string | undefined; stages?: unknown; sleep_context?: { reducer_version: string } | undefined }) =>
+  (sample.signal === 'sleep_duration' && sample.method === 'asleep_duration' && sample.stages === undefined
+    && (sample.sleep_context === undefined || sample.sleep_context.reducer_version === 'asleep-interval-union.v1'))
+  || (sample.signal === 'sleep_midpoint' && sample.method === 'sleep_midpoint');
+const isWearReading = (sample: { signal: string; method?: string | undefined; stages?: unknown; sleep_context?: { reducer_version: string } | undefined; origin?: { read_api: string; source_package_name: string | null } | undefined }) =>
   sample.origin?.read_api !== 'wear_sensor'
   || (sample.origin.source_package_name === HEALTH_WEAR_PACKAGE_V1
-    && ((sample.signal === 'overnight_hrv' && sample.method === 'rmssd') || WEAR_ALL_DAY_SIGNALS.includes(sample.signal)));
+    && ((sample.signal === 'overnight_hrv' && sample.method === 'rmssd') || WEAR_ALL_DAY_SIGNALS.includes(sample.signal) || isWearSleep(sample)));
 // Time in five heart-rate zones. The phone reads the beats and buckets them on the bounds it names, so the backend never sees a
 // beat series: lower_bounds_bpm are where zones 2 to 5 start, rising, on the named basis. A provider that reports only zone
 // durations (WHOOP's zone zero folds into zone 1) has no bounds. The zones' time fits inside the session, with a minute's slack.
@@ -907,5 +917,5 @@ export type HealthSettingsV1 = z.infer<typeof healthSettingsV1Schema>;
 export const HEALTH_CONTRACT_REVISION_V1 = Math.max(
   HEALTH_PROVIDER_REVISION_V1, HEALTH_SELF_REPORT_REVISION_V1, HEALTH_COACH_REVISION_V1, HEALTH_OBSERVED_PEAK_REVISION_V1, HEALTH_NUTRITION_REVISION_V1,
   HEALTH_WEAR_SENSOR_REVISION_V1, HEALTH_WEAR_ALL_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_PER_SAMPLE_REVISION_V1, HEALTH_BASELINE_REVISION_V1,
-  HEALTH_PARTS_REVISION_V1, HEALTH_BODY_DAY_REVISION_V1, HEALTH_MORE_KINDS_REVISION_V1,
+  HEALTH_PARTS_REVISION_V1, HEALTH_BODY_DAY_REVISION_V1, HEALTH_MORE_KINDS_REVISION_V1, HEALTH_WEAR_SLEEP_REVISION_V1,
 );
