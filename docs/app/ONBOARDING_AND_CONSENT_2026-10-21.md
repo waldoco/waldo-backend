@@ -43,11 +43,37 @@ What each step does while the agreements are held back:
 
 Once the switch is `"1"`, every step after the agreements waits for them again (`agreements_required`), as before.
 
-**WHOOP's express authorization** to store the owner's data and use it in AI processing adds no purpose. It is the health plane's (`whoop`, `storage_compute`) and (`whoop`, `model_processing`) grants, both live, shown on the same consent screen as the other sources with WHOOP's own notice, copy version 4 (below). A new WHOOP grant carries `version: 4` and a device grant `version: 2`; WHOOP rows may read back as 2, 3 or 4, which the first run's health step ignores because it decides on source, purpose and status only. The health step reads both: a device source (`apple`, `samsung`, `health_connect`) counts on its storage grant; any other source counts only with storage and model use both live, and a source the health plane learns later never makes the step unreadable.
+**WHOOP's express authorization** to store the owner's data and use it in AI processing adds no purpose. It is the health plane's (`whoop`, `storage_compute`) and (`whoop`, `model_processing`) grants, both live, shown on the same consent screen as the other sources with WHOOP's own notice, copy version 6 (below). A new WHOOP grant carries `version: 6` (or `version: 4` from an app build that still shows copy 4) and a device grant `version: 2`; WHOOP rows may read back as 2, 3, 4 or 6, which the first run's health step ignores because it decides on source, purpose and status only. The health step reads both: a device source (`apple`, `samsung`, `health_connect`) counts on its storage grant; any other source counts only with storage and model use both live, and a source the health plane learns later never makes the step unreadable.
 
-## WHOOP notice, copy version 4
+## WHOOP notice, copy version 6
 
-This is the wording the app shows on the WHOOP consent screen. The app reads it from here. Both grants (storage, then AI use) are asked on this one notice, and any change to the wording is a new version number, which asks the owner again.
+This is the wording the app shows on the WHOOP consent screen from health revision 24. Copy 6 follows copy 4 (WHOOP has no copy 5). The health plane accepts a new WHOOP grant on copy 4 or 6 and stores the version the grant named. On copy 4 Waldo stores WHOOP's readings only. On copy 6 it also stores WHOOP's own scores (recovery, day strain, sleep need and its parts, sleep performance and consistency, and a workout's strain). A grant that moves from copy 4 to copy 6 makes the next sync read the owner's whole WHOOP history again, so the scores arrive for the old days too.
+
+**Screen title:** Connect WHOOP
+
+> Waldo can read your WHOOP data so it can plan your days around how you are doing. That needs two separate yeses from you, and you can take either back at any time.
+
+> **What it reads.** Your sleep (time asleep, stages, time in bed, sleep cycles, disturbances, efficiency, and WHOOP's sleep need, debt, performance and consistency), your naps, your recovery (WHOOP's recovery score, heart rate variability, resting heart rate, breathing rate, blood oxygen and skin temperature), your day's strain and steps, your workouts (sport, time, strain, heart-rate zones, energy, distance and climb), and your height, weight and maximum heart rate. It always says which numbers are WHOOP's own scores.
+
+> **1. Store it.** Waldo stores your WHOOP data in its health store and works out your Form, Recovery and Load from it, so you can see them. When you connect, Waldo reads your WHOOP history: the last 90 days, or all of it if you also chose to keep your long health history. Readings are kept for 90 days, or for as long as you keep your account if you chose long health history, and daily summaries for 24 months.
+
+> **2. Let Waldo's AI models use it.** To plan your day and answer you, Waldo sends your WHOOP data, the readings themselves included, to the companies that provide its AI models, today OpenAI and Anthropic. They are third parties. This happens only if you give this second yes. Waldo never uses your WHOOP data to create, develop, test, train, fine-tune or improve any model, prompt or eval.
+
+> **Your authorization.** These two yeses are your express authorization, as WHOOP's terms require, for Waldo to store your WHOOP data and to use it with the AI models named above to plan your days.
+
+> **Who else sees it.** Your WHOOP data, and Waldo's replies drawn from it, are shown only to you, on the surfaces you choose, unless you ask Waldo to share a specific item. A reply on WhatsApp, Telegram or iMessage passes through that channel's provider (Meta, Telegram, Apple). During the beta, if you agreed to diagnostic recording, your conversations, including replies drawn from your WHOOP data, also go to Langfuse, a service the Waldo team uses to find and fix problems. Waldo's notes about your WHOOP data are not medical advice.
+
+> To stop: taking back the first yes stops the sync, deletes the WHOOP data Waldo stored and ends AI use. Taking back the second stops the sync and AI use and deletes nothing. Disconnecting WHOOP in Settings ends Waldo's access at WHOOP. If you agree again later, Waldo asks you again.
+
+What copy 6 changes from copy 4, and why each is true today:
+- **The readings reach the model.** Copy 4 said only zones reached the AI providers. Since the owner's rulings, the owner's own wearable readings reach model context and owner-channel replies in full (beta ruling in `CLAUDE.md`; ruling of 7 December 2026: full health to the model, disclosed, with no new gate). So copy 6 says so.
+- **Long history.** The import reaches back as far as the owner's history horizon allows: 90 days without the long-history consent, the whole WHOOP history with it (`HEALTH_PLANE_AMENDMENT.md`, "Long history with consent").
+- **Every kind named.** Health revision 24 stores every number WHOOP's API offers (`WHOOP_AND_OURA_2026-10-21.md`, "What Waldo reads from WHOOP"), and the notice lists them.
+- **Langfuse is named in the notice.** Staging trace capture is opted in by testers (owner rulings of 10 and 22 October 2026). The line goes when capture goes, as a new copy version.
+
+## WHOOP notice, copy version 4 (earlier builds)
+
+This is the wording app builds before health revision 24 show. A grant on it stores WHOOP's readings and none of WHOOP's own scores. The app reads it from here. Both grants (storage, then AI use) are asked on this one notice, and any change to the wording is a new version number, which asks the owner again.
 
 **Screen title:** Connect WHOOP
 
@@ -69,13 +95,13 @@ What the wording is built to keep true:
 - **Who gets the data.** It names every model provider a turn can route to (today OpenAI and Anthropic) as third parties that receive the data only under the second yes, because WHOOP's terms bar exposing WHOOP data to a third party without the owner's explicit opt-in. It names the channel providers (Meta, Telegram, Apple) because replies drawn from the data travel through them. It does not say the data is "shown or sent to no one else".
 - **No promise the providers have not made.** It says nothing about the providers keeping nothing or never training on the data. Waldo's own promise (never to use the data to create, develop, test, train, fine-tune or improve any model, prompt or eval) is true today and stays. Once zero-retention and no-training terms exist with every one of those providers, add one sentence saying so, as a new copy version.
 - **The withdrawal effects** match the health plane: withdrawing `storage_compute` withdraws both grants for the source and purges what was stored; withdrawing `model_processing` stops the sync and model use and deletes nothing.
-- **Retention** is the health contract's own constants (90 days of readings, 24 months of daily summaries).
+- **Retention** is the health contract's own constants (90 days of readings, or no age limit while the owner keeps the long-history consent; 24 months of daily summaries).
 
 Set no WHOOP secret and enter no client for the edge until all of these hold, none of which the app can settle:
 1. **The providers' terms.** WHOOP's §4 also binds anyone acting for Waldo, so zero-retention and no-training terms with every model provider an owner turn can route to are a precondition for WHOOP, not optional wording.
 2. **Trace capture.** Staging trace capture (Langfuse) is a further recipient of WHOOP-derived turns; the owner accepted that on 22 October 2026, and the notice names it for as long as staging capture stays on.
 3. **The legal reading: settled.** The owner ruled on 7 November 2026 (waldoco/waldo-backend#1980) that each user's own consent, given when they connect WHOOP, is the express authorization WHOOP's terms require. Copy 4 adds the "Your authorization" line above to say so in words; it is the only change from copy 3.
-4. **The notice shipped.** The app ships this notice (copy version 4) and the health plane's copy-version migrations (`20261021170000`, `20261107090000`) are applied. The runbook `WHOOP_AND_OURA_2026-10-21.md` holds the same conditions.
+4. **The notice shipped.** The app ships the notice (copy version 6, or copy 4 on older builds) and the health plane's copy-version migrations (`20261021170000`, `20261107090000`, `20261210100000`) are applied. The runbook `WHOOP_AND_OURA_2026-10-21.md` holds the same conditions.
 
 ## The chat-channel step
 

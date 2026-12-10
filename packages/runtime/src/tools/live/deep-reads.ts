@@ -61,7 +61,7 @@ export const deepReadHandlers = (inbox: () => InboxPort, clock: OwnerClock, heal
   };
   const query: ToolHandler<QueryHealthArgs, unknown, ToolDispatcherContext> = {
     name: 'query_health',
-    description: "The owner's health history as aggregates, and their Form across a day. aggregate: one metric by day (up to 400 days), week, day of week or hour, with stats, trend and a lagged comparison. daily: per-day, per-source rows, up to 8 signals and 400 days. form: one day's Form curve, measured so far and, for today, projected. sleep_midpoint is by day only.",
+    description: "The owner's health history as aggregates, and their Form across a day. aggregate: one metric by day (up to 400 days), week, day of week or hour, with stats, trend and a lagged comparison. daily: per-day, per-source rows, up to 8 signals and 400 days. form: one day's Form curve, measured so far and, for today, projected. sleep_midpoint is by day only. provider_* are WHOOP's own scores (method whoop), never Waldo's.",
     schema: queryHealthArgsSchema, trigger_allowlist: allowlist('query_health'), autonomy_gated: false, turn_only_output: true,
     async handle(args) {
       const consent = await health.consent();
