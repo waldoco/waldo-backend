@@ -167,7 +167,9 @@ begin
       -- A window is one local hour dated by its start and may still be running; a point record or a sleep session is over.
       if v_value not between v_lo and v_hi or v_offset not between -840 and 840 or v_start > v_end or v_revision > v_now_epoch + 300
         or (v_windowed and v_start > now() + interval '5 minutes') or (not v_windowed and v_end > now() + interval '5 minutes')
-        or (v_windowed and v_day <> v_local_start) or (not v_windowed and v_day not in (v_local_start, v_local_end))
+        or (v_windowed and v_day <> v_local_start)
+        -- A provider's day (a WHOOP cycle, up to three days long) may sit on a day between its start and end, past two midnights.
+        or (not v_windowed and v_day not in (v_local_start, v_local_end) and not (v_signal = 'provider_day_strain' and v_day between v_local_start and v_local_end))
         or (v_windowed and (v_end - v_start <> interval '1 hour' or mod((extract(epoch from v_start)::bigint + v_offset * 60), 3600) <> 0))
         or (v_signal in ('overnight_hrv','hrv_window') and coalesce(v_change->>'method','') not in ('rmssd','sdnn'))
         -- A temperature's scale is its method's: an absolute night is 25 to 42 degrees, a delta against the platform's own

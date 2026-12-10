@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(26);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -108,6 +108,15 @@ select ok(pg_temp.series('whoop-six','["sleep_duration","respiratory_rate","spo2
 -- The day and aggregate reads take the new kinds by name.
 select ok(not (pg_temp.h('daily_read','whoop-six',jsonb_build_object('from',((now() at time zone 'UTC')::date-2)::text,'to',((now() at time zone 'UTC')::date)::text,'signals','["provider_recovery","nap","skin_temperature","max_heart_rate"]'::jsonb)) ? 'error'),'the day read takes WHOOP''s kinds');
 select ok(not (pg_temp.h('aggregate','whoop-six',jsonb_build_object('metric','provider_day_strain','from',((now() at time zone 'UTC')::date-30)::text,'to',((now() at time zone 'UTC')::date)::text,'grain','week','stats','["mean","count"]'::jsonb)) ? 'error'),'and the aggregate takes WHOOP''s day strain');
+
+-- A cycle past two midnights (bed late one night, the next sleep after midnight two days on) sits on the day between; any other
+-- kind still sits on its start or end day.
+select is(pg_temp.h('ingest','whoop-six',pg_temp.batch('depth-span-0001','whoop',jsonb_build_array(
+  pg_temp.r('whoop:cycle:long:provider_day_strain','provider_day_strain','strain',14.2,jsonb_build_object('method','whoop','open',false,
+    'day',(current_date-2)::text,'start_at',(current_date-3)::text||'T23:00:00Z','end_at',(current_date-1)::text||'T00:30:00Z'))),true))->>'accepted','1','a cycle past two midnights is stored on the day between');
+select is(pg_temp.h('ingest','whoop-six',pg_temp.batch('depth-span-0002','whoop',jsonb_build_array(
+  pg_temp.r('whoop:long:provider_sleep_performance','provider_sleep_performance','percent',80,jsonb_build_object('method','whoop',
+    'day',(current_date-2)::text,'start_at',(current_date-3)::text||'T23:00:00Z','end_at',(current_date-1)::text||'T00:30:00Z'))),true))->'rejected'->0->>'reason','invalid_sample','another kind on a day between its start and end is still refused');
 
 -- Withdrawing storage removes every WHOOP kind.
 select pg_temp.h('consent_withdraw','whoop-six',jsonb_build_object('request_id','depth-withdraw-1','source','whoop','purpose','storage_compute','expected_epoch',1));

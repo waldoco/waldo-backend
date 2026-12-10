@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { inboxFactInputSchema } from '../../contracts/src/inbox/facts';
 import { whoopLandedFact } from '../src/health/providers/whoop-owner';
-import { addNight, connected, cycleRecord, DAY, newPlane, newWorld, NOW } from './helpers/whoop-fakes';
+import { addNight, bodyRecord, connected, cycleRecord, DAY, newPlane, newWorld, NOW } from './helpers/whoop-fakes';
 
 // The walk through an owner's WHOOP history: as far back as the history horizon allows, in passes WHOOP's shared limits
 // leave room for, resumed where a pass stopped, restarted for a new grant. Every record is synthetic.
@@ -145,6 +145,24 @@ describe('WHOOP history walk', () => {
     await h.owner.sync();
     expect(h.landed.at(-1)![0]).toBe('2026-10-22');
     expect(JSON.stringify(h.landed)).not.toMatch(/\d\.\d|"\d+"/);
+  });
+
+  it('says only the kinds that changed: an open cycle WHOOP rescored, not the unchanged nights and body beside it', async () => {
+    const h = await connected();
+    addNight(h.world, 0);
+    h.world.body = bodyRecord();
+    const open = (updated: string, strain: number) => cycleRecord({ id: 810050, start: '2026-10-20T22:10:00.000Z', end: null, updated_at: updated, score: { strain, kilojoule: 4_000, average_heart_rate: 66, max_heart_rate: 140 } });
+    h.world.cycles.push(open('2026-10-21T07:30:00.000Z', 4.2));
+    await h.owner.sync();
+    const first = h.landed.length;
+    expect(h.landed[0]![1]).toEqual(expect.arrayContaining(['sleep_duration', 'body_mass', 'provider_day_strain']));
+    h.world.cycles[0] = open('2026-10-21T09:30:00.000Z', 6.8);
+    h.clock.now = NOW + 2 * 3_600_000;
+    await h.owner.sync();
+    expect(h.landed).toHaveLength(first + 1);
+    expect(h.landed.at(-1)![1]).toEqual(['provider_day_strain']);
+    // The body WHOOP holds keeps the day it was first read on, not each later read's.
+    expect([...h.plane.samples.values()].filter(s => s.payload.signal === 'body_mass').map(s => s.payload.day)).toEqual(['2026-10-21']);
   });
 
   it('says it once a pass even when arming the next pass fails after the readings landed', async () => {

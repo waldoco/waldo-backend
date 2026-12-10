@@ -297,12 +297,22 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
       if (!receipt.data.replayed && receipt.data.accepted > 0) {
         const refused = new Set((receipt.data.rejected ?? []).flatMap(r => r.change === 'sample' ? [r.index] : []));
         const recentFrom = deps.now() - RECONCILE_DAYS * DAY_MS;
+        // The receipt counts what changed, not which: a recent reading already told at this revision is the database ignoring it
+        // as unchanged beside one that moved (an open cycle WHOOP rescored), so it is not told again. A new storage grant (whose
+        // readings were purged and land afresh) starts over.
+        const kept = kv.get<Readonly<{ epoch: number; told: Record<string, number> }>>('whoop:told');
+        const told = kept?.epoch === grant.epoch ? { ...kept.told } : {};
         batchSamples.forEach((sample, index) => {
           if (refused.has(index)) return;
           pass.all.add(sample.signal);
           if (pass.oldest === null || sample.day < pass.oldest) pass.oldest = sample.day;
-          if (Date.parse(sample.end_at) >= recentFrom) { pass.recent.add(sample.signal); if (pass.newest === null || sample.day > pass.newest) pass.newest = sample.day; }
+          if (Date.parse(sample.end_at) < recentFrom || told[sample.sample_id] === sample.revision) return;
+          told[sample.sample_id] = sample.revision;
+          pass.recent.add(sample.signal);
+          if (pass.newest === null || sample.day > pass.newest) pass.newest = sample.day;
         });
+        const keepFrom = Math.floor(recentFrom / 1000) - DAY_MS / 1000;
+        kv.put('whoop:told', { epoch: grant.epoch, told: Object.fromEntries(Object.entries(told).filter(([, revision]) => revision >= keepFrom)) });
       }
       if (!receipt.data.replayed && receipt.data.rejected?.length) deps.log({ hop: 'whoop', ok: false, code: receipt.data.rejected.some(r => r.reason === 'revision_conflict') ? 'revision_conflict' : 'sample_rejected' });
     }
@@ -379,7 +389,14 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
   // The body measurements WHOOP holds now, once a pass.
   const bodyBatch = async (grant: Grant, pass: Pass): Promise<number> => {
     const body = await optional('body_measurements', () => optionalApi.body());
-    return body ? ingest({ samples: whoopBodySamples(body, deps.now(), deps.timezone()), deletions: [] }, grant, pass) : 0;
+    if (!body) return 0;
+    // WHOOP's body measurements carry no date of their own: they are dated when first read at these values, so an unchanged read
+    // is the same reading again, not a new one each pass.
+    const values = JSON.stringify([body.weight_kilogram, body.height_meter, body.max_heart_rate]);
+    const seen = kv.get<Readonly<{ values: string; at: number }>>('whoop:body');
+    const at = seen?.values === values ? seen.at : deps.now();
+    if (seen?.values !== values) kv.put('whoop:body', { values, at });
+    return ingest({ samples: whoopBodySamples(body, at, deps.timezone()), deletions: [] }, grant, pass);
   };
   // The cycles around a change a webhook named, so day strain follows a workout or a night without waiting for the daily pass.
   // A failure here is caught up by the next pass, so it never fails the hint.
@@ -551,6 +568,8 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
       kv.delete('whoop:history');
       kv.delete('whoop:reconnect');
       kv.delete('whoop:lacks');
+      kv.delete('whoop:told');
+      kv.delete('whoop:body');
       await deps.arm(deps.now());
       deps.log({ hop: 'whoop', ok: true, code: 'linked' });
       return 'linked';
@@ -590,7 +609,7 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
       try { revoked = await guard(() => api.revoke()); } catch { revoked = false; }
       try { await proxy.revoke(doName(), conn.id); } catch { /* the owner disconnects again; the edge refuses a call on a connection it no longer holds */ }
     }
-    for (const key of ['whoop:conn', 'whoop:cursor', 'whoop:history', 'whoop:reconnect', 'whoop:lacks']) kv.delete(key);
+    for (const key of ['whoop:conn', 'whoop:cursor', 'whoop:history', 'whoop:reconnect', 'whoop:lacks', 'whoop:told', 'whoop:body']) kv.delete(key);
     for (const [key] of [...kv.list<number>({ prefix: 'whoop:seen:' })]) kv.delete(key);
     await deps.disarm();
     deps.log({ hop: 'whoop', ok: true, code: 'disconnected' });

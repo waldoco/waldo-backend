@@ -1,6 +1,8 @@
 -- Rolls back 20261210100000: restores the signal check, waldo.health_ingest and waldo.health_series_read as 20261202100000 made
 -- them, and waldo.health_consent_view and waldo.health_consent_grant as 20261201040000 made them (WHOOP grants on copy 4 only).
--- WHOOP grants already stored on copy 6 stay valid rows; a new grant must name copy 4 again.
+-- WHOOP grants already stored on copy 6 stay valid rows; a new grant must name copy 4 again. A Worker rolled back to before
+-- health revision 24 reads a copy-6 row as invalid and fails that owner's whole consent list, so withdraw those grants (or keep
+-- the Worker) before rolling the Worker back.
 -- Readings of the eight kinds already stored must be deleted first, or the restored check refuses to add:
 --   delete from waldo.health_samples where signal in ('provider_recovery','provider_day_strain','provider_sleep_need','provider_sleep_performance','provider_sleep_consistency','nap','skin_temperature','max_heart_rate');
 -- Grants are untouched by create or replace.
