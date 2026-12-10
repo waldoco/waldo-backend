@@ -3,8 +3,6 @@
 export { createContextComposer } from './composer';
 export { CONTEXT_LAYERS } from './types';
 export {
-  ContextRecallFailClosedError,
-  ContextRecallUnavailableError,
   ContextSourceRejectedError,
   ContextSourceUnavailableError,
 } from './faults';
@@ -20,9 +18,6 @@ export type {
   ContextFragment,
   ContextHealthMaterial,
   HealthRead,
-  ContextRecallGateway,
-  ContextRecallRequest,
-  ContextRecallSnapshot,
   ContextSnapshotAttestation,
   ContextSource,
   ContextSourceKind,
@@ -35,8 +30,4 @@ export type {
   RuntimeOwnedContextInputs,
   StagedInputResolver,
   StagedInputSnapshot,
-  SystemSkillRepository,
-  SystemSkillRuntimeState,
-  SystemSkillRuntimeStateSource,
-  SystemSkillSnapshot,
 } from './types';

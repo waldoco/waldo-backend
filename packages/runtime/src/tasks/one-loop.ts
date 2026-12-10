@@ -9,7 +9,7 @@ import { runMomentText, runStandingText, whatsAhead, type InventoryLine } from '
 import { BEAT_PREFIX, FACTS_MERGE_MS, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
 import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
-import { CHECK_UP_PREFIX, syncCheckUpWakes, type CheckUpBook } from '../channels/check-ups';
+import { CHECK_UP_PREFIX, checkUpMaySpeak, syncCheckUpWakes, type CheckUpBook } from '../channels/check-ups';
 import type { RunLease } from './run-lease';
 import type { RunBook } from '../channels/background-runs';
 import { lazyDosingFence, type DosingCheck } from '../delivery-gate/dosing-fence';
@@ -33,6 +33,7 @@ export const LOOP_TRACE_PREFIX = 'loop_';
 export const MIN_TIMER_MS = 5 * 60_000;
 const BRIEF_PREFIX = 'baseline:brief:';
 export const BRIEF_OFF_REASON = 'the owner turned the daily Brief off';
+export const CHECK_UPS_OFF_REASON = 'the owner turned check-ups off for this event';
 export const UNREACHED = 'No surface reaches the owner right now: no app, chat or message channel is linked. Read, learn and act as usual; anything you say, and any reminder or standing order of theirs that comes due, is kept, and you will see it again once a surface returns, to send or let go.';
 const UNREACHED_REASON = 'no surface reaches the owner';
 const BRIEF_OFF_NOTE = 'The owner turned the daily Brief off: read and learn as usual; any message this run decides is held, not sent.';
@@ -44,9 +45,9 @@ export type OneLoopDeps = Readonly<{
   // The model the run goes to, which sizes its page of new facts.
   model?: ModelName;
   now: () => number; zone: () => string; baseline?: () => BaselineTimes;
-  // The owner's check-ups: each calendar event ending soon wakes a run half an hour after it ends, while the owner can be
-  // reached on the app (check-ups.ts syncCheckUpWakes).
-  checkUps?: Readonly<{ book: CheckUpBook; reachable(): boolean }>;
+  // The owner's check-ups: each calendar event ending soon wakes a run half an hour after it ends (check-ups.ts
+  // syncCheckUpWakes); the owner's settings decide only whether that run may speak.
+  checkUps?: Readonly<{ book: CheckUpBook }>;
   // The owner's open loops, whose due times wake runs (loop-jobs.ts syncLoopDueWakes).
   openLoops?: () => readonly DueLoop[];
   localNow: (at: number) => string;
@@ -176,6 +177,9 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const inventory = await deps.inventory();
   const briefOff = deps.briefOff?.() === true;
   const briefHeld = briefOff && dueRows.every(due => due.id.startsWith(BRIEF_PREFIX));
+  // A run whose every row is a check-up the owner's settings keep quiet still verifies and records; only its message is held.
+  const checkUps = deps.checkUps;
+  const checkUpsHeld = checkUps !== undefined && dueRows.every(due => due.id.startsWith(CHECK_UP_PREFIX) && !checkUpMaySpeak(checkUps.book, due.id));
   const briefNote = briefOff && !briefHeld && dueRows.some(due => due.id.startsWith(BRIEF_PREFIX)) ? ` ${BRIEF_OFF_IN_RUN}` : '';
   const why = [briefHeld ? `${job.note} ${BRIEF_OFF_NOTE}` : job.note, ...joined.map(other => other.note)].join('\nAlso due now, in this run: ') + briefNote;
   const reached = deps.reached?.() ?? true, kept = reached ? deps.unsent?.read() ?? [] : [];
@@ -249,6 +253,7 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   } else if (outcome.outcome === 'speak') {
     if (!deps.consent()) settled = row('held_consent', 'follow-ups off');
     else if (briefHeld) settled = row('held_consent', BRIEF_OFF_REASON);
+    else if (checkUpsHeld) settled = row('held_consent', CHECK_UPS_OFF_REASON);
     else if ((dose = await lazyDosingFence([], deps.medicineLabels)(words)).blocked) {
       // One rewrite: a rewrite that still carries a dose is dropped with the reason on record, never sent and never re-armed.
       if (!job.id.startsWith('fenced:')) await deps.jobs.arm({ id: `fenced:${job.id}`, kind: 'follow_up', due_at: deps.now() + MIN_TIMER_MS, note: `Your message was not sent. ${dose.reason} The sentence: ${dose.sentence} You had written: ${words}`, set_by: 'model' });
@@ -348,7 +353,7 @@ export const runLoopTimer = async (deps: OneLoopDeps, id: string): Promise<Outco
 
 export const syncLoopDue = async (deps: Pick<OneLoopDeps, 'jobs' | 'now' | 'zone' | 'baseline' | 'openLoops' | 'checkUps'>): Promise<void> => {
   if (deps.openLoops) await syncLoopDueWakes(deps.jobs, deps.openLoops(), deps.now(), deps.zone(), deps.baseline?.());
-  if (deps.checkUps) await syncCheckUpWakes(deps.jobs, deps.checkUps.book, deps.now(), deps.zone(), deps.checkUps.reachable());
+  if (deps.checkUps) await syncCheckUpWakes(deps.jobs, deps.checkUps.book, deps.now(), deps.zone());
 };
 
 // Seeds the day's baseline, the heartbeat, the memory reviews and the open loops' due wakes; called on every alarm pass with the switch on,

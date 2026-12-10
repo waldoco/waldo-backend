@@ -48,7 +48,7 @@ const harness = async (steps: Step[], { loader = true, flag = false }: { loader?
   const store: ConversationStore = { load: async () => ({ entries: [...saved], leafId: saved.at(-1)?.id ?? null }), save: async (rows) => { saved.push(...rows); } };
   const args: Parameters<typeof createOwnerResponder> = [loader ? { openaiApiKey: 'fixture', toolLoader: 'harness' } : 'fixture'];
   args[1] = store; args[3] = (entry) => logs.push(entry); args[5] = (flag ? tools.map((tool) => tool.name === 'flag_stranger_content' ? flagStrangerContentHandler : tool) : tools) as never; args[7] = false; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } };
+  args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } };
   return { calls, marks, requests, logs, owner: createOwnerResponder(...args) };
 };
 // A Waldo-started run as the owner DO starts one, Waldo-first: tainted by what its job read, or clean (a check-in on the

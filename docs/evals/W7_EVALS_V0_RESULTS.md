@@ -46,7 +46,7 @@ No competitor publishes numbers on this case set, so there is no like-for-like s
 | Poke | third-party log: median reply 11s, slowest 10% 37s; 10 of 15 capability areas tested; fails recorded for "proactive restraint" and accepting a calendar invite | https://assistantbenchmark.com/agents/poke | not our cases; observational, not controlled |
 | Meta Muse | model safety/preparedness reports (jailbreak red-teaming), no agent task pass rates | https://ai.meta.com/static-resource/muse-spark-1-1-evaluation-report/ | model-level, not agent-level |
 | Instinct | none found | - | gap |
-| Research baseline (09-19 doc) | documented product shapes only, no measured winners | docs/research/WALDO_MOONSHOT_COMPETITIVE_QUALITY_EVALUATION_2026-09-19.md | gap |
+| Research baseline (09-19 doc) | documented product shapes only, no measured winners | WALDO_MOONSHOT_COMPETITIVE_QUALITY_EVALUATION_2026-09-19.md (moved to the private waldo-brain repo) | gap |
 
 Waldo latency on this run: p50 11.6s, p90 22.0s per case, and cases include multi-turn and memory admission, so per-reply latency is lower. Roughly comparable to Poke's logged 11s / 37s; not a controlled comparison.
 

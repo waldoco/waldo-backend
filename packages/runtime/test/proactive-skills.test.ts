@@ -46,7 +46,7 @@ const machineResponder = async (sql: SqlStorage, gateway: LLMGatewayAdapter, too
   args[3] = entry => { if (entry.hop.startsWith('tool_')) hops.push({ hop: entry.hop.slice(5), ok: entry.ok }); };
   args[5] = tools as never;
   args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain,
+  args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain,
     skills: (owner, turnId, assertCurrent) => createJobSkillCapability(sql, { owner, turnId, trigger: 'user_message', ownerText: '', assertCurrent }) } };
   return createOwnerResponder(...args);
 };
@@ -106,7 +106,7 @@ it('the skill index is byte-stable across machine and owner turns and in name or
     const { createScopedCuratedSkillCapability } = await import('../src/skills/curated-host');
     const args: Parameters<typeof createOwnerResponder> = ['fixture'];
     args[10] = gateway;
-    args[21] = { skillHost: { prepare: async (turn, owner, captured) => createScopedCuratedSkillCapability(state.storage.sql, { owner, custodyKey: seededSkillCustody(state.storage.sql) ?? owner, turnId: turn.traceId, trigger: 'user_message', ownerText: turn.text, assertCurrent: async () => scope.admit() }, captured) } };
+    args[20] = { skillHost: { prepare: async (turn, owner, captured) => createScopedCuratedSkillCapability(state.storage.sql, { owner, custodyKey: seededSkillCustody(state.storage.sql) ?? owner, turnId: turn.traceId, trigger: 'user_message', ownerText: turn.text, assertCurrent: async () => scope.admit() }, captured) } };
     await createOwnerResponder(...args).respond(ownerTyped({ traceId: 'owner-1', conversationRef: 'telegram-7', surface: 'telegram', text: 'hi', runScope: scope, memoryWrites: false }), async (_hop, work) => work());
     const indexes = seen.systems.map(indexOf);
     expect(indexes).toHaveLength(3);

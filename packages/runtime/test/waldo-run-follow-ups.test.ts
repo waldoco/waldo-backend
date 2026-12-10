@@ -59,7 +59,7 @@ const harness = async ({ entries = chain(), script = () => ({ text: 'SKIP' }), l
   // Staging runs the harness tool loader: core tools up front, the rest named in the system text's catalogue.
   const args: Parameters<typeof createOwnerResponder> = [loader ? { openaiApiKey: 'fixture', toolLoader: 'harness' } : 'fixture'];
   args[1] = store; args[3] = (entry) => logs.push(entry); args[5] = (flag ? TOOLS.map((tool) => tool.name === 'flag_stranger_content' ? flagStrangerContentHandler : tool) : TOOLS) as never; args[7] = false; args[10] = gateway;
-  args[21] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief sent 07:30; Check-in due 13:00.' };
+  args[20] = { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, dayCards: () => 'Today: Brief sent 07:30; Check-in due 13:00.' };
   return { requests, logs, store, owner: createOwnerResponder(...args) };
 };
 

@@ -221,17 +221,8 @@
     "count_cap": 4,
     "withholding": 4
   },
-  "packages/runtime/src/context-composer/recall.ts": {
-    "count_cap": 3
-  },
-  "packages/runtime/src/context-composer/skills.ts": {
-    "count_cap": 6
-  },
   "packages/runtime/src/context-composer/source-sanitisation.ts": {
     "count_cap": 1
-  },
-  "packages/runtime/src/context-composer/sqlite.ts": {
-    "count_cap": 8
   },
   "packages/runtime/src/context-composer/types.ts": {
     "withholding": 1

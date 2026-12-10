@@ -15,6 +15,11 @@ export type InboxFact = Readonly<{
   external?: boolean;
   // The ingress trace id the fact arrived under (webhook to queue to inbox), so a run's outcome names what woke it.
   trace_id?: string;
+  // When the owner's own turn showed this fact before any run read it (inbox/owner-view.ts).
+  shown_at?: number;
+  // An event of the owner's own conversation (an exchange, a reaction), which their own turns already carry in the transcript
+  // and its host lines; a run Waldo starts reads it here.
+  conversation?: true;
 }>;
 export type InboxPage = Readonly<{ facts: readonly InboxFact[]; next: string | null }>;
 export type InboxPort = Readonly<{
@@ -26,7 +31,8 @@ export type ToldEntry = Readonly<{ at: number; surface: string; words: string; k
 export type ToldTodayPort = Readonly<{ today(zone: string, now: number): Promise<readonly ToldEntry[]> }>;
 
 // deliverAt: the epoch ms the message may first go out (the end of the owner's quiet hours); absent, now. replies: answers the
-// owner can tap. checkUp: a check-up's message, which reaches the app alone with a silent push.
+// owner can tap. checkUp: a check-up's message, which goes to whatever surface reaches the owner; on the app it
+// raises a silent push and is not copied to a chat surface.
 export type OutboxSend = Readonly<{ words: string; idempotencyKey: string; runId: string; deliverAt?: number; replies?: readonly string[]; checkUp?: true }>;
 // pending: what runs said that the outbox holds and has not delivered yet (told-today is written on delivery), so a run sees a
 // message an earlier run queued a moment ago, or one waiting out the owner's quiet hours.

@@ -10,6 +10,8 @@ import { ClosedRunError } from '../channels/run-effect-scope';
 import { FINAL_ANSWER_RESERVE_MS, MODEL_CALL_TIMEOUT_MS, PROMPT_CACHE_TTL_MS, turnDeadlineFor, withCallDeadline } from '../llm/time-budget';
 import type { RunEffectScope } from '../channels/run-effect-scope';
 import { inMemoryToolOutputStore, type StoredPut, type ToolOutputStore } from './tool-output-store';
+import { roundCompaction, type RoundSummariser } from './round-compaction';
+import { OversizeError } from '../llm/call-ceiling';
 import { readToolOutputHandler } from '../tools/read-tool-output';
 import { numericHealthInJsonText } from '../scribe/sanitiser';
 import { chosenEnd, replyOfEnd, unchosenEnd, type RunEnd } from './run-end';
@@ -182,6 +184,9 @@ export async function runToolLoop(input: Readonly<{
   // rules; the newest round is sent whole, so one round's results can still carry a call past the ceiling. Undefined, or
   // absent, sets no ceiling.
   resultRoomBytes?: () => number | undefined;
+  // The model's summary of the rounds set aside (conversation/round-compaction.ts), made through the run's own model path.
+  // Absent, the note still names each result's id.
+  summariseRounds?: RoundSummariser;
   // Awaited after each round's results, before the next model call: the worker's checkpoint. A throw ends the loop.
   afterRound?: (turns: readonly LLMToolTurn[]) => Promise<void>;
   // A fence on the final reply (a stop hook): a reason when the words cross a hard boundary (medication dosing). The first
@@ -274,19 +279,20 @@ export async function runToolLoop(input: Readonly<{
   // a fact and judges it; nothing is refused. Only the exact call counts: distinct calls with alike results (two searches
   // that both find nothing) say nothing about progress.
   const unchangedRuns = new Map<string, Readonly<{ json: string; times: number }>>();
-  // A request replays at most LLM_TOOL_TURNS_MAX results. A longer turn sends its latest whole rounds, so each round's
-  // reasoning items still precede its calls, and names what it set aside.
+  // A request replays at most LLM_TOOL_TURNS_MAX results. Past that, the older whole rounds are set aside down to half of it,
+  // so each round's reasoning items still precede its calls: the model summarises them and the note names each result's id
+  // (conversation/round-compaction.ts). A call past its model's ceiling sets aside the same way (see the step below).
   // A resumed checkpoint's rounds start where a reasoning item opens one; turns from a model that sends none each count as one.
   const resumedRounds = turns.some((turn) => turn.prior_items !== undefined);
   const roundStarts: number[] = turns.flatMap((turn, index) => index === 0 || !resumedRounds || turn.prior_items !== undefined ? [index] : []);
-  const shownTurns = (): readonly LLMToolTurn[] => {
+  const compaction = roundCompaction(offload, input.summariseRounds);
+  const shownTurns = async (): Promise<readonly LLMToolTurn[]> => {
     clearOldResults();
     if (cacheCold(Date.now())) clearThrough(roundStarts.length > COLD_CACHE_KEEP_ROUNDS ? roundStarts[roundStarts.length - COLD_CACHE_KEEP_ROUNDS]! : 0);
-    if (turns.length <= LLM_TOOL_TURNS_MAX) return turns;
-    const start = roundStarts.find((index) => turns.length - index <= LLM_TOOL_TURNS_MAX) ?? roundStarts.at(-1)!;
-    const [first, ...rest] = turns.slice(start);
-    const names = [...new Set(turns.slice(0, start).map((turn) => toolOfCall(turn.call)))].join(', ');
-    return [{ ...first!, output: `${first!.output}\n[earlier in this turn: ${start} older tool results are no longer shown (${names}); run a read again if you still need its result]` }, ...rest];
+    if (turns.length - compaction.through > LLM_TOOL_TURNS_MAX) {
+      await compaction.setAside(turns, roundStarts.find((index) => turns.length - index <= LLM_TOOL_TURNS_MAX / 2) ?? roundStarts.at(-1)!);
+    }
+    return compaction.shown(turns);
   };
   // Results cleared so far, oldest first; clearing only moves forward, so what was sent stays as it was sent.
   let cleared = 0;
@@ -302,6 +308,7 @@ export async function runToolLoop(input: Readonly<{
     const turn = turns[cleared]!, result = results[cleared];
     if (result) {
       const stored = input.offload?.put(result.full, { call_id: turn.call.call_id });
+      if (stored) input.offload?.keep?.(stored.id);
       turns[cleared] = { ...turn, output: `${result.lead}${clearedToolResult(toolOfCall(turn.call), { ok: result.ok, receipt: result.receipt, repeatable: result.repeatable, ...(stored ? { stored } : {}) })}` };
       // A cleared read that can repeat runs for real next time, instead of answering from a result the model no longer sees.
       if (result.repeatable && seen.get(result.key)?.ok) seen.delete(result.key);
@@ -374,9 +381,24 @@ export async function runToolLoop(input: Readonly<{
     const newest = closeOnMenu ? turns.at(-1) : undefined;
     if (newest && !newest.output.endsWith(TIME_UP_NOTE) && !newest.output.endsWith(BUDGET_UP_NOTE)) turns[turns.length - 1] = { ...newest, output: newest.output + CLOSE_NOTE };
     let response: Awaited<ReturnType<ToolLoopStep>>;
-    const shown = shownTurns();
+    let shown = await shownTurns();
     try {
-      response = await withCallDeadline(runScope, deadline, () => input.step(offer || closeOnMenu ? roundTools : undefined, shown, { tainted }));
+      for (;;) {
+        try {
+          response = await withCallDeadline(runScope, deadline, () => input.step(offer || closeOnMenu ? roundTools : undefined, shown, { tainted }));
+          break;
+        } catch (error) {
+          // A call past its model's ceiling sets aside every round but the newest, then stores the newest round's results
+          // behind their ids, and tries again. Before any tool ran, the caller sends less instead (a run's page of facts);
+          // after one ran, its effects stand, so the run ends with what it did rather than starting over.
+          if (!(error instanceof OversizeError)) throw error;
+          const newest = roundStarts.at(-1) ?? 0;
+          if (await compaction.setAside(turns, newest)) { shown = await shownTurns(); continue; }
+          if (cleared < turns.length) { clearThrough(turns.length); shown = await shownTurns(); continue; }
+          if (dispatched === 0) throw error;
+          return close('budget_exhausted', { reason: 'budget_exhausted' }, unfinishedReply('budget_exhausted', done));
+        }
+      }
     } catch (error) {
       // A model step that fails once the turn's time is gone ends the turn plainly; a closed or stopped run never does.
       if (error instanceof ClosedRunError || runScope?.signal?.aborted || Date.now() < deadline) throw error;

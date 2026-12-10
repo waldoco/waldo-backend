@@ -86,7 +86,7 @@ Everything in this section must exist before the cutover.
   Delete the judgment rules rather than rewording them. Scenario tests on outcomes, not wording.
 - [ ] B11. A frozen RunSpec replaces the 16-argument `prompt()` and the mutable closure fields (harness review P1).
 - [x] B12. Tool results persist across turns, with a pointer to re-read when a result is too long. Never a silent drop (HEY-418). Checked 8 Dec at `2108644a0`: turn rounds carry beside each reply; old results become stubs naming `read_tool_output` (`conversation/tool-rounds.ts`), long outputs page through the offload store.
-- [ ] B13. Context ceilings enforced, and compaction on every surface (HEY-329, 330, 428, 524).
+- [x] B13. Context ceilings enforced, and compaction on every surface (HEY-329, 330, 428, 524). One step in `runToolLoop` for the owner's turn, loop runs and task workers: past the rounds one request carries, or at a ceiling refusal, older rounds become the model's own summary and each result keeps its `read_tool_output` id.
 - [ ] B14. Thinking and effort where planning happens (the Brief, the weekly review, the first constellation), with reasoning kept across tool calls (HEY-343).
   - Waldo sets the effort of the runs it starts with end_run's `effort` op, and an `add` timer may carry its own for one run. With none set, a run asks for what it did before. The high-versus-medium comparison on real inputs is still to do.
 - [x] B15. One tool catalogue for every run, with authority checked on each call, including calls through `use_tool` (d4): Checked 8 Dec at `2108644a0`: `use_tool` resolves to the named tool before `dispatchTool`, meta-tools and unknown names refused (`tools/loader.ts`); tests `run-tool-authority`, `one-catalogue-widening`, `propose-action-use-tool`.
@@ -173,10 +173,10 @@ Everything in this section must exist before the cutover.
   - the volume branches;
   - the class caps and send budget;
   - the interrupt book's holds (done: `interruptions.ts` and `PROACTIVE_GATE` owner limits deleted, E4 commit).
-- [ ] E5. Delete relevance selection, so nothing in code chooses what a run sees:
-  - the composer's selection and recall scoring;
-  - the 3-day health-tool window;
-  - the per-path "what changed" text.
+- [x] E5. Delete relevance selection, so nothing in code chooses what a run sees:
+  - the composer's selection and recall scoring (done: the composer's skill and recall stages, `recall.ts`, `skills.ts`, `sqlite.ts`, `lifecycle.ts` and the empty `<memory-context>` section are deleted; an older claim reaches the model through its own `read_memory` call, and the skill index still reaches every run through the skill catalogue, `claude/e5-no-code-recall`);
+  - the 3-day health-tool window (done: `healthSharedLately` and its write-only marker deleted, same branch);
+  - the per-path "what changed" text (done in collapse part 3; `prompt/run-context.ts` carries no such text).
 - [~] E6. Retire the 57 path switches and the 3 that are never read. `ONE_LOOP` becomes the only path, then the switch itself goes. Done for `ONE_LOOP`: the loop is the only path and the switch is gone, along with `WALDO_SECOND_MESSAGE`, `WALDO_ASYNC_TOOLS` and `WALDO_TASK_PICKUP` from config (#2307, `f24206d6e`); the old path's code goes in part 4. `WALDO_LIGHT_CHAT`, `WALDO_TOOL_SEARCH` and `PROACTIVE_OVER_TELEGRAM` are retired with their code, and the owner's `interruptions_per_day` is gone (switch audit, `claude/switch-retire`). Follow-ups off holds only the message, never the run (#2346). The overnight memory pass always runs: `nightly` leaves the tool, the console and the app's switch list and stays a stored app.v1 kind that gates nothing (`claude/nightly-always`). `WALDO_LEAN_SCHEDULED` and the lean scheduled view are retired with `LOOP_CHECK_BACK_TOOLS` and `DAY_CARD_TOOLS`; a run Waldo starts reads the ordinary job view (`claude/lean-retire`).
 - [x] E7. Cut the welcome pipeline's caps (#2240–#2242) down to cost backstops. Checked 8 Dec at `2108644a0`: `a12aae20c` deleted the welcome stages; `onboarding/welcome.ts` keeps only the read side.
 - [x] E8. A shrink-only size guard on `owner-do.ts`, `owner-turn.ts`, `approvals.ts` and `provider.ts`. Checked 8 Dec at `2108644a0`: `scripts/guards/guard-hot-file-sizes.mjs` with its baseline, in the verify:guards chain (`e822be317`).

@@ -26,7 +26,7 @@ const turnOn = async (surface: 'app' | 'whatsapp' | 'imessage', text: string) =>
   const context = createOwnerTurnContext(admission);
   const logged: TurnLogEntry[] = [];
   seen.bodies = [];
-  const responder = createOwnerResponder('fixture', undefined, undefined, entry => { logged.push(entry); }, { timezone: 'Asia/Kolkata', now: () => new Date('2026-11-27T05:00:00Z') }, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, undefined, { context });
+  const responder = createOwnerResponder('fixture', undefined, undefined, entry => { logged.push(entry); }, { timezone: 'Asia/Kolkata', now: () => new Date('2026-11-27T05:00:00Z') }, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, { context });
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`long-input-${surface}`)), () =>
     responder.respond(ownerTyped({ traceId: `app-long-${surface}`, conversationRef: context.conversationRef, surface: 'app', text }), (_name, work) => work()));
   return { sent: seen.bodies.map(body => JSON.stringify(body.input ?? '')).join('\n'), logged };

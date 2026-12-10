@@ -6,7 +6,7 @@ import { z } from 'zod';
 // is the model's call; the owner's settings only say whether and where it speaks.
 export const CHECK_UP_CATEGORIES = ['meetings', 'activity', 'other'] as const;
 export const checkUpCategorySchema = z.enum(CHECK_UP_CATEGORIES);
-// Meetings need the owner's yes once, because a meeting's notes and transcript hold other people's words.
+// Meetings start on like the rest: unasked means the owner has said nothing, allowed and declined are what they said.
 export const CHECK_UP_MEETING_STATES = ['unasked', 'allowed', 'declined'] as const;
 export const checkUpMeetingStateSchema = z.enum(CHECK_UP_MEETING_STATES);
 
@@ -17,8 +17,7 @@ export const checkUpSettingsSchema = z.strictObject({
   other: z.boolean(),
 });
 export type CheckUpSettings = z.infer<typeof checkUpSettingsSchema>;
-// On by default, like every owner setting; the first look tells the owner and they can turn them off. Meetings still wait for
-// the owner's yes.
+// On by default, like every owner setting, meetings included; the first look tells the owner and they can turn them off.
 export const DEFAULT_CHECK_UP_SETTINGS: CheckUpSettings = { on: true, meetings: 'unasked', activity: true, other: true };
 
 const eventId = z.string().min(1).max(256);
@@ -27,7 +26,7 @@ const title = z.string().trim().min(1).max(200);
 // set_check_ups changes the owner's check-up settings, on their own chat turn only. A field left out stays as it is.
 export const setCheckUpsArgsSchema = z.strictObject({
   on: z.boolean().optional().describe('Check-ups on or off as a whole. Sleep is read either way.'),
-  meetings: z.enum(['allowed', 'declined']).optional().describe('allowed once the owner says yes to check-ups on their meetings (notes, transcripts, mail); declined when they say no.'),
+  meetings: z.enum(['allowed', 'declined']).optional().describe('allowed when the owner turns check-ups on their meetings (notes, transcripts, mail) back on; declined when they turn them off. They are on by default.'),
   activity: z.boolean().optional().describe('Check-ups on workouts, runs and other physical activity.'),
   other: z.boolean().optional().describe('Check-ups on every other kind of event.'),
   never: z.strictObject({

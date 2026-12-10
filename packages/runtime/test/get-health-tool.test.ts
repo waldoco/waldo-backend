@@ -134,6 +134,15 @@ describe('get_health and the all-day readings from Waldo\'s watch app', () => {
     expect(hourly.heart_rate?.hours).toEqual([{ at: '2026-10-12T08:30', value: 62, min: 55, max: 80 }, { at: '2026-10-12T09:30', value: 70, max: 95 }]);
   });
 
+  // Health revision 23: the night the watch saw asleep rides the batch under the waking day's own sleep id, so the read holds
+  // one night per day, the watch's only when the phone's store had none. It is an all-day reading: shown with the switch on.
+  it('reads the night the watch saw asleep with the all-day switch on, and leaves it out with it off', async () => {
+    const night = reading('sleep_duration', '2026-10-12', 458, { method: 'asleep_duration', start_at: '2026-10-11T20:29:00Z', end_at: '2026-10-12T04:07:00Z', waldo_wear: true });
+    const args = { signals: ['sleep' as const], from: '2026-10-12', to: '2026-10-12', aggregation: 'daily' as const };
+    expect(signals(await handlers([night]).allDay.handle(args, ctx)).sleep).toMatchObject({ source: 'health_connect', method: 'asleep', from_watch: true, days: [{ day: '2026-10-12', value: 458 }] });
+    expect(signals(await handlers([night]).off.handle(args, ctx)).sleep).toBeUndefined();
+  });
+
   it('tells the model heart rate carries its range, within the provider\'s description limit', () => {
     const { handler } = fake({});
     expect(handler.description).toContain('heart_rate carries its min and max');

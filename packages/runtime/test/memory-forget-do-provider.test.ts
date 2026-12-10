@@ -957,7 +957,8 @@ it('PHASES a turn records how long each context phase took, without content', as
   await runInDurableObject(stub(name), (_i, state) => {
     const rows = state.storage.sql.exec<{ code: string; ms: number }>("SELECT note AS code, ms FROM trace_log WHERE hop = 'composer_phase'").toArray();
     expect(rows.map(row => row.code).join(',')).toContain('materials');
-    expect(rows.map(row => row.code).join(',')).toContain('recall');
+    expect(rows.map(row => row.code).join(',')).toContain('owner_binding');
+    expect(rows.map(row => row.code)).not.toContain('recall');
     expect(rows.every(row => Number.isFinite(row.ms))).toBe(true);
   });
 });

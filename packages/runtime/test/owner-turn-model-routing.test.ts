@@ -19,7 +19,7 @@ const time = async <T,>(_hop: string, work: () => Promise<T>) => work();
 const scope = (runId: string): RunEffectScope => ({ runId, attempt: `${runId}-attempt`, deadline: Date.now() + 60_000, signal: new AbortController().signal, admit: () => undefined, commit: work => work() });
 
 // A responder with the production model defaults, whose gateway records the model and effort of every call it receives.
-const responder = ({ store, memory, privateOwner, timezone }: { store?: ConversationStore; memory?: ClaimStore; privateOwner?: Parameters<typeof createOwnerResponder>[21]; timezone?: string } = {}) => {
+const responder = ({ store, memory, privateOwner, timezone }: { store?: ConversationStore; memory?: ClaimStore; privateOwner?: Parameters<typeof createOwnerResponder>[20]; timezone?: string } = {}) => {
   const requests: LLMRequest[] = [];
   const gateway: LLMGatewayAdapter = { complete: async ({ request }) => {
     requests.push(request);
@@ -27,7 +27,7 @@ const responder = ({ store, memory, privateOwner, timezone }: { store?: Conversa
     return { ok: true, data: { model: request.model, text, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 1 } };
   } };
   const args: Parameters<typeof createOwnerResponder> = ['fixture'];
-  args[1] = store; args[2] = memory; args[10] = gateway; args[18] = ['👌']; args[21] = privateOwner;
+  args[1] = store; args[2] = memory; args[10] = gateway; args[18] = ['👌']; args[20] = privateOwner;
   if (timezone) args[4] = { timezone, now: () => new Date() };
   return { requests, owner: createOwnerResponder(...args), routed: () => requests.map(request => [request.model, request.reasoning_effort]) };
 };

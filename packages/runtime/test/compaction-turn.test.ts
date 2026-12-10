@@ -169,7 +169,7 @@ describe('the memory flush seam', () => {
   const withFlush = (store: ReturnType<typeof canonicalOwnerConversationStore>, logs: TurnLogEntry[], compactionFlush: CompactionFlush) => {
     const args: Parameters<typeof createOwnerResponder> = ['fixture', store];
     args[3] = entry => logs.push(entry);
-    args[21] = { compactionFlush };
+    args[20] = { compactionFlush };
     return createOwnerResponder(...args);
   };
 
@@ -244,7 +244,7 @@ describe('what the flush keeps', () => {
       const store = canonicalOwnerConversationStore(storage, { invocation: localTrustedBriefScheduleInput().admission as never, assertCurrent: async () => undefined });
       const args: Parameters<typeof createOwnerResponder> = ['fixture', store, memory];
       args[3] = entry => logs.push(entry);
-      args[21] = { compactionFlush: async (_span, keep) => { saved.push(await keep.save(span.transcript, span.sides, { health })); } };
+      args[20] = { compactionFlush: async (_span, keep) => { saved.push(await keep.save(span.transcript, span.sides, { health })); } };
       const responder = createOwnerResponder(...args);
       for (let n = 1; n <= 6; n += 1) await responder.respond(ownerTyped({ traceId: `app-${n}`, conversationRef: 'owner', surface: 'app', text: question(n), memoryWrites: false }), (_name, work) => work());
       await responder.compactIfDue!('owner');
@@ -365,7 +365,7 @@ describe('the memory notice', () => {
     await inOwner('memory-notice', async () => {
       const store = canonicalOwnerConversationStore(storage, { invocation: localTrustedBriefScheduleInput().admission as never, assertCurrent: async () => undefined });
       const args: Parameters<typeof createOwnerResponder> = ['fixture', store];
-      args[21] = { memoryNotice: () => notices.length ? { ...notices[0]!, taken: () => { notices.shift(); } } : null };
+      args[20] = { memoryNotice: () => notices.length ? { ...notices[0]!, taken: () => { notices.shift(); } } : null };
       const responder = createOwnerResponder(...args);
       const job = await responder.prompt('job-1', 'owner', '[Reminder] stretch', (_name, work) => work());
       expect(job).not.toContain(LINE);
@@ -387,7 +387,7 @@ describe('the memory notice', () => {
       admit() { if (!live) throw new ClosedRunError(); }, commit(work) { this.admit(); return work(); } };
     await inOwner('memory-notice-closed', async () => {
       const args: Parameters<typeof createOwnerResponder> = ['fixture', { load: async () => ({ entries: [], leafId: null }), save: async () => { saved += 1; live = false; } }];
-      args[21] = { memoryNotice: () => { read += 1; return { ...NOTICE, taken: () => { taken += 1; } }; } };
+      args[20] = { memoryNotice: () => { read += 1; return { ...NOTICE, taken: () => { taken += 1; } }; } };
       await expect(createOwnerResponder(...args).respond(ownerTyped({ traceId: 'app-1', conversationRef: 'owner', surface: 'app', text: 'hello', runScope: scope }), (_name, work) => work())).rejects.toBeInstanceOf(ClosedRunError);
       expect([read, saved, taken]).toEqual([1, 1, 0]);
     });
@@ -403,7 +403,7 @@ describe('the memory notice', () => {
       const store = canonicalOwnerConversationStore(storage, { invocation: localTrustedBriefScheduleInput().admission as never, assertCurrent: async () => undefined });
       const responder = (): ReturnType<typeof createOwnerResponder> => {
         const args: Parameters<typeof createOwnerResponder> = ['fixture', store];
-        args[21] = integration;
+        args[20] = integration;
         return createOwnerResponder(...args);
       };
       const live = responder();
@@ -425,10 +425,10 @@ describe('the memory notice', () => {
     await inOwner('memory-notice-unsaved', async () => {
       const store = canonicalOwnerConversationStore(storage, { invocation: localTrustedBriefScheduleInput().admission as never, assertCurrent: async () => undefined });
       const closing: Parameters<typeof createOwnerResponder> = ['fixture', { ...store, save: async () => { throw new Error('run closed'); } }];
-      closing[21] = integration;
+      closing[20] = integration;
       await expect(createOwnerResponder(...closing).respond(ownerTyped({ traceId: 'app-1', conversationRef: 'owner', surface: 'app', text: 'hello' }), (_name, work) => work())).rejects.toThrow('run closed');
       const args: Parameters<typeof createOwnerResponder> = ['fixture', store];
-      args[21] = integration;
+      args[20] = integration;
       const next = await createOwnerResponder(...args).respond(ownerTyped({ traceId: 'app-2', conversationRef: 'owner', surface: 'app', text: 'hello again' }), (_name, work) => work());
       expect(next).toBe(`Noted.\n\n${LINE}`);
     });
@@ -448,7 +448,7 @@ it('C3: a reading Waldo relayed is kept in the summary as written (owner ruling,
     const store = canonicalOwnerConversationStore(storage, { invocation: localTrustedBriefScheduleInput().admission as never, assertCurrent: async () => undefined });
     const args: Parameters<typeof createOwnerResponder> = ['fixture', store, memory];
     args[3] = entry => logs.push(entry);
-    args[21] = memoryFlushHooks({ kv: state.storage.kv, episodes, claims: () => memory.claims(), timezone: () => 'UTC' });
+    args[20] = memoryFlushHooks({ kv: state.storage.kv, episodes, claims: () => memory.claims(), timezone: () => 'UTC' });
     const responder = createOwnerResponder(...args);
     const said = (n: number) => n === 1 ? `Laundry at 6, then the 16 bus home. ${question(1)}` : question(n);
     for (let n = 1; n <= 6; n += 1) {
@@ -479,7 +479,7 @@ describe('a span offered twice', () => {
       const store = canonicalOwnerConversationStore(storage, { invocation: localTrustedBriefScheduleInput().admission as never, assertCurrent: async () => undefined });
       const args: Parameters<typeof createOwnerResponder> = ['fixture', store, memory];
       args[3] = entry => logs.push(entry);
-      args[21] = memoryFlushHooks({ kv: state.storage.kv, episodes, claims: () => memory.claims(), timezone: () => 'UTC' });
+      args[20] = memoryFlushHooks({ kv: state.storage.kv, episodes, claims: () => memory.claims(), timezone: () => 'UTC' });
       const responder = createOwnerResponder(...args);
       const said = (n: number) => n === 1 ? `I want quiet mornings and I slept 5 hours. ${question(1)}` : question(n);
       for (let n = 1; n <= 6; n += 1) {

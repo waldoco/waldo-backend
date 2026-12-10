@@ -38,7 +38,7 @@ it('an admitted job carries the host\'s owner profile line in its composed conte
     return { ok: true, data: { model: request.request.model, text: 'Time to call Sam.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
   } };
   const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [], undefined, false, undefined, undefined, gateway,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
     { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain }, ownerProfile: async () => line });
   await responder.remind('rem-1:1', 'telegram-7', 'call Sam', async (_hop, work) => work(), 'telegram');
   expect(requests).toHaveLength(1);
@@ -77,7 +77,7 @@ it.each(memoryWrites)('a dreaming job\'s %s writes nothing when the owner\'s bin
       return { ok: true, data: { model: request.request.model, text: reply, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
     } };
     const responder = createOwnerResponder('fixture', undefined, store, undefined, undefined, [], undefined, false, undefined, undefined, gateway,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } });
     await expect(call(responder)).rejects.toMatchObject({ code: 'rejected' });
     expect(JSON.stringify([store.claims(), store.nodes()])).toBe(before);
@@ -103,7 +103,7 @@ it('a scheduled job\'s context carries earlier internal results, never an earlie
       return { ok: true, data: { model: request.request.model, text: 'Time to call Sam.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
     } };
     const responder = createOwnerResponder('fixture', undefined, undefined, undefined, undefined, [], undefined, false, ledger, undefined, gateway,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } });
     await responder.remind('rem-1451:1', 'telegram-7', 'call Sam', async (_hop, work) => work(), 'telegram');
     expect(requests).toHaveLength(1);
@@ -147,7 +147,7 @@ it('a Brief job built from outside content carries the owner\'s confirmed body p
         return { ok: true, data: { model: request.request.model, text: 'A light day.', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, latency_ms: 0 } };
       } };
       const responder = createOwnerResponder('fixture', undefined, claims, undefined, undefined, [], undefined, false, undefined, undefined, gateway,
-        undefined, undefined, undefined, undefined, undefined, undefined, async () => material, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, undefined, undefined, async () => material, undefined, undefined,
         { jobHost: { admit: async () => admission, chain: (_admission, surfaceChain) => surfaceChain } });
       await responder.prompt(`brief-${sourceTaint ?? 'own'}`, 'telegram-7', 'Write the morning Brief.', async (_hop, work) => work(), 'telegram', undefined, undefined, undefined, undefined, sourceTaint);
       expect(requests).toHaveLength(1);

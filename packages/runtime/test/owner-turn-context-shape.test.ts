@@ -72,7 +72,7 @@ const appTurn = async (occurrenceKey: string, text: string, now: Date) => {
   const context = createOwnerTurnContext(admission);
   const logged: TurnLogEntry[] = [];
   seen.instructions = [];
-  const responder = createOwnerResponder('fixture', undefined, undefined, entry => { logged.push(entry); }, { timezone: 'Asia/Kolkata', now: () => now }, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, undefined, { context });
+  const responder = createOwnerResponder('fixture', undefined, undefined, entry => { logged.push(entry); }, { timezone: 'Asia/Kolkata', now: () => now }, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], runScope, { context });
   await runInDurableObject(env.OWNER_DO!.get(env.OWNER_DO!.idFromName(`prefix-${occurrenceKey}`)), () =>
     responder.respond(ownerTyped({ traceId: `app-${occurrenceKey}`, conversationRef: context.conversationRef, surface: 'app', text }), (_name, work) => work()));
   return { instructions: new TextEncoder().encode(seen.instructions.at(-1)!), shape: logged.find(entry => entry.hop === 'llm_reply')!.shape! };
