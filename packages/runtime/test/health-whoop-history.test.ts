@@ -147,6 +147,15 @@ describe('WHOOP history walk', () => {
     expect(JSON.stringify(h.landed)).not.toMatch(/\d\.\d|"\d+"/);
   });
 
+  it('says it once a pass even when arming the next pass fails after the readings landed', async () => {
+    const h = await connected();
+    addNight(h.world, 0);
+    h.armed.push = () => { throw new Error('scheduler unavailable'); };
+    await expect(h.owner.sync()).rejects.toThrow('scheduler unavailable');
+    // The last days, and the finished walk: two, not four.
+    expect(h.landed).toHaveLength(2);
+  });
+
   it('logs WHOOP\'s Cache-Control as one bounded word a pass, never the header itself', async () => {
     const h = await connected({}, 1);
     h.world.cacheControl = 'private, max-age=0, no-cache';

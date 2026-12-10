@@ -416,7 +416,11 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
     let changed = 0, recentChanged = 0, finished = false;
     let walk: History | null = null;
     const pass = newPass();
+    // Once a pass, so a failure after it (arming the next pass) does not say the same readings landed twice.
+    let settled = false;
     const settle = async (): Promise<void> => {
+      if (settled) return;
+      settled = true;
       if (changed > 0 && (recentChanged > 0 || finished)) await deps.produce(pass.woke, pass.workout).catch(() => deps.log({ hop: 'whoop', ok: false, code: 'produce_failed' }));
       if (pass.newest !== null && pass.recent.size > 0) deps.landed?.(pass.newest, [...pass.recent]);
       if (finished && walk?.oldest_day && walk.kinds.length > 0) deps.landed?.(walk.oldest_day, walk.kinds);
