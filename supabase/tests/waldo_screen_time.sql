@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(51);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -98,6 +98,12 @@ select ok((select bool_and(d ? 'device_id' and d ? 'received_at' and d->>'device
 select is(pg_temp.read('st-owner-b','owner'),'{"error":"consent_required"}'::jsonb,'another owner without consent is refused');
 select is((pg_temp.grant_('st-owner-b','grant-b-store','storage_compute',0) is not null, pg_temp.read('st-owner-b','owner')->'days')::text,'(t,[])','and with consent of their own still never sees it');
 select is(pg_temp.ingest('st-owner-b','ingest-ios-0001',1,'5e900000-0000-0000-0000-000000000009',jsonb_build_array(pg_temp.day(1) || '{"platform":"ios"}'))->'results'->0->>'status','accepted','an iPhone day is accepted like an Android one');
+delete from waldo.screen_time_days where device_id='5e900000-0000-0000-0000-000000000009';
+select is(pg_temp.ingest('st-owner-b','ingest-slots-0001',1,'5e900000-0000-0000-0000-000000000009',
+  jsonb_build_array(pg_temp.day(1) || jsonb_build_object('platform','ios','use_slots',(select jsonb_agg(case when i between 40 and 43 then 15 else 0 end) from generate_series(0,95) i))))
+  ->'results'->0->>'status','accepted','a day with its 96-slot use timeline is accepted');
+select is(pg_temp.ingest('st-owner-b','ingest-slots-0002',1,'5e900000-0000-0000-0000-000000000009',
+  jsonb_build_array(pg_temp.day(2) || '{"use_slots":[15,15,15]}')),'{"error":"invalid_request"}'::jsonb,'a use timeline that is not 96 slots is refused');
 delete from waldo.screen_time_days where device_id='5e900000-0000-0000-0000-000000000009';
 select is(pg_temp.read('st-owner-a','model'),'{"error":"consent_required"}'::jsonb,'the agent cannot read it with storage consent alone');
 select is(pg_temp.st('days_read','st-owner-a','{"from":"2026-01-01","to":"2026-02-15","purpose":"model"}'),'{"error":"invalid_request"}'::jsonb,'a read spans at most 31 days');

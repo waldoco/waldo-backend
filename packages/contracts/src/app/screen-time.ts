@@ -9,9 +9,12 @@ import { z } from 'zod';
 // - What is kept: the fields of screenTimeDayV1Schema and nothing else. No raw event, app name or package name is accepted.
 // - Days are kept 90 days, then removed by the health retention sweep. Account deletion removes them with the owner.
 // - Egress: the owner's model context in the turn that asked, and the owner's own read-back. Never logs, memory or third parties.
-// - Either phone: platform says which. An iPhone sends what its Screen Time reports (no unlocks; categories are Apple's groups).
+// - Either phone: platform says which. An iPhone sends what its Screen Time reports: often only use_slots, with no unlocks, and
+//   categories, when present, are Apple's groups. use_slots says when the phone was in use and for how long, never which app.
 
 export const SCREEN_TIME_CONSENT_VERSION_V1 = 1;
+export const SCREEN_TIME_SLOT_MINUTES_V1 = 15;
+export const SCREEN_TIME_SLOTS_V1 = (24 * 60) / SCREEN_TIME_SLOT_MINUTES_V1;
 export const SCREEN_TIME_INGEST_MAX_DAYS_V1 = 14;
 export const SCREEN_TIME_READ_MAX_DAYS_V1 = 31;
 export const SCREEN_TIME_MAX_REQUEST_BYTES_V1 = 32_768;
@@ -63,7 +66,11 @@ export const screenTimeDaySummaryV1Schema = z.strictObject({
   first_use_at: clock.optional(),
   last_use_at: clock.optional(),
   categories: z.array(z.strictObject({ category: screenTimeCategoryV1Schema, minutes: minutesOfDay.positive() })).max(screenTimeCategoryV1Schema.options.length).optional(),
-}).refine(day => day.coverage !== 'none' || [day.screen_on_minutes, day.pickups, day.unlocks, day.late_night_minutes, day.first_use_at, day.last_use_at, day.categories].every(part => part === undefined),
+  // When the phone was in use: minutes of use in each 15-minute period of the local clock from midnight, 96 slots of 0 to 15. Never
+  // which app. An iPhone's comes from Screen Time's use steps (placed to about 5 minutes) and may be all it sends; an Android phone's
+  // comes from its screen events. On a day the clock changes, a repeated hour shares its slots and a skipped one stays 0.
+  use_slots: z.array(z.int().min(0).max(SCREEN_TIME_SLOT_MINUTES_V1)).length(SCREEN_TIME_SLOTS_V1).optional(),
+}).refine(day => day.coverage !== 'none' || [day.screen_on_minutes, day.pickups, day.unlocks, day.late_night_minutes, day.first_use_at, day.last_use_at, day.categories, day.use_slots].every(part => part === undefined),
   { error: 'a day with no coverage carries no number' })
   .refine(day => new Set(day.categories?.map(entry => entry.category)).size === (day.categories?.length ?? 0), { error: 'each category once', path: ['categories'] });
 
