@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { appSyncTopicV1Schema } from '../../app/sync';
-import { healthReadSignalSchema } from './reads';
+import { HEALTH_READS_WITHOUT_BASELINE, healthReadSignalSchema } from './reads';
 
 // Deep reads over what already arrived: the inbox (every fact Waldo was told, in arrival order) and the owner's health
 // baselines. Each pages rather than truncating.
@@ -23,7 +23,7 @@ export type PersonViewArgs = z.infer<typeof personViewArgsSchema>;
 export const deviceDayArgsSchema = z.strictObject({ day: z.iso.date().describe('A local day in the owner\'s zone.') });
 export type DeviceDayArgs = z.infer<typeof deviceDayArgsSchema>;
 
-export const getHealthBaselinesArgsSchema = z.strictObject({ signals: z.array(healthReadSignalSchema).min(1).max(8) });
+export const getHealthBaselinesArgsSchema = z.strictObject({ signals: z.array(healthReadSignalSchema.exclude(HEALTH_READS_WITHOUT_BASELINE)).min(1).max(8) });
 export type GetHealthBaselinesArgs = z.infer<typeof getHealthBaselinesArgsSchema>;
 
 // query_health: aggregates over the owner's whole health history (waldo.health_aggregate) or per-day, per-source rows

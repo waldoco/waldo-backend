@@ -29,6 +29,9 @@ describe('deep read args', () => {
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['hrv', 'resting_hr'] }).success).toBe(true);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: [] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['mood'] }).success).toBe(false);
+    // WHOOP's scores and the other reads of health revision 24 have no stored day value to take a baseline of.
+    expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['whoop_recovery'] }).success).toBe(false);
+    expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['naps', 'sleep'] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: Array(9).fill('hrv') }).success).toBe(false);
   });
   it('query_health: aggregate or daily, flat, within the stated limits', () => {

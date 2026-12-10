@@ -58,6 +58,10 @@ export const healthReadSignalSchema = z.enum([
   'naps', 'skin_temperature', 'time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'max_hr',
 ]);
 export type HealthReadSignal = z.infer<typeof healthReadSignalSchema>;
+// The reads of health revision 24 that have no stored day value of their own for a baseline (WHOOP's scores, naps, skin
+// temperature, maximum heart rate) or are read out of a night's record (time in bed, sleep cycles and disturbances).
+export const HEALTH_READS_WITHOUT_BASELINE = ['whoop_recovery', 'whoop_strain', 'whoop_sleep_need', 'whoop_sleep_debt', 'whoop_sleep_performance',
+  'whoop_sleep_consistency', 'naps', 'skin_temperature', 'time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'max_hr'] as const;
 const healthReadDaySchema = z.iso.date();
 export const HEALTH_READ_MAX_DAYS = 31;
 const dayOrdinal = (day: string): number => Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
