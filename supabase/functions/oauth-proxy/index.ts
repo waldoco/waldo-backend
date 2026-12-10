@@ -23,7 +23,8 @@ const FETCH_LIMIT = { maxBytes: 4 * 1024 * 1024, timeoutMs: 30_000 } as const;
 // A refreshed single-use token is already spent at the provider, so losing the write loses the connection.
 // The write is retried on a database error before the owner is asked to reconnect.
 const ROTATE_WRITE_ATTEMPTS = 3;
-const RATE_HEADERS = /^(retry-after|x-ratelimit-[a-z-]+)$/;
+// The provider's rate-limit answer and its caching directive; no other response header reaches the owner object.
+const FORWARDED_HEADERS = /^(retry-after|x-ratelimit-[a-z-]+|cache-control)$/;
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async (text: string) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
@@ -232,7 +233,7 @@ const handle = async (body: OAuthProxyRequest): Promise<unknown> => {
       if (expiring(current.bundle)) return refuse('token_expired');
       const out = await providerGet(current.pins, target, current.bundle.access_token, body.method).catch((error: unknown) => error instanceof EgressError ? egressRefusal(error) : refuse('unavailable'));
       if (out.status === 401) return refuse('reauth_needed');
-      const headers = Object.fromEntries([...out.headers].filter(([name]) => RATE_HEADERS.test(name.toLowerCase())).map(([name, value]) => [name.toLowerCase(), value.slice(0, 200)]));
+      const headers = Object.fromEntries([...out.headers].filter(([name]) => FORWARDED_HEADERS.test(name.toLowerCase())).map(([name, value]) => [name.toLowerCase(), value.slice(0, 200)]));
       return { status: out.status, body: parsed(out.text), headers, version: await version(current.secret) };
     }
     case 'revoke': {

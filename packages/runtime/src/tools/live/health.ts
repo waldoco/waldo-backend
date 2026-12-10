@@ -4,7 +4,7 @@ import {
 } from '@waldo/contracts';
 import type { z } from 'zod';
 import { md5Hex } from '../../channels/md5';
-import { parseSeries, untruncated, withoutWear, type Reading, type SleepStages } from '../../health/producer';
+import { parseSeries, untruncated, withoutWear, withoutWhoopEcho, type Reading, type SleepStages, type StageTotals } from '../../health/producer';
 import { localIso } from '../../channels/reminders';
 import { daysBetween, localDayWindow, shiftDay } from '../../health/scores/time';
 import { baselineFor, BASELINE_READ_DAYS, type Baseline, type DailyRow } from '../../health/baselines';
@@ -148,7 +148,12 @@ type Fold = 'newest' | 'sum' | 'mean' | 'max';
 // stored: the plane's signal. asleep: only time asleep is read, never time in bed. methods: a signal read one method at a
 // time, never blended. value: what the signal reads from the stored reading, when it is not the reading's own value.
 type Spec = Readonly<{ stored: HealthSignal; unit: Available['unit']; fold: Fold; asleep?: true; awake?: true; methods?: readonly Method[]; value?: (reading: Reading) => number | null }>;
-const stage = (key: keyof SleepStages): Spec => ({ stored: 'sleep_duration', unit: 'minutes', fold: 'newest', asleep: true, value: reading => reading.stages?.[key] ?? null });
+// A provider night has stage totals rather than intervals; its light, deep and REM minutes read the same. Its time awake is
+// all its awake time in bed, not waking time inside the night, so sleep_awake never reads it.
+const TOTAL_OF: Partial<Record<keyof SleepStages, keyof StageTotals>> = { light: 'light', deep: 'deep', rem: 'rem' };
+const stage = (key: keyof SleepStages): Spec => ({ stored: 'sleep_duration', unit: 'minutes', fold: 'newest', asleep: true, value: reading => reading.stages?.[key] ?? (TOTAL_OF[key] ? reading.stageTotals?.[TOTAL_OF[key]!] ?? null : null) });
+const totals = (key: keyof StageTotals, unit: Available['unit']): Spec => ({ stored: 'sleep_duration', unit, fold: 'newest', asleep: true, value: reading => reading.stageTotals?.[key] ?? null });
+const part = (key: string) => (reading: Reading): number | null => { const value = reading.provider?.[key]; return typeof value === 'number' && Number.isFinite(value) ? value : null; };
 export const SIGNALS: Record<HealthReadSignal, Spec> = {
   sleep: { stored: 'sleep_duration', unit: 'minutes', fold: 'newest', asleep: true },
   sleep_midpoint: { stored: 'sleep_midpoint', unit: 'minute_of_day', fold: 'newest' },
@@ -206,6 +211,26 @@ export const SIGNALS: Record<HealthReadSignal, Spec> = {
   blood_pressure: { stored: 'blood_pressure', unit: 'millimetres_of_mercury', fold: 'newest' }, health_alerts: { stored: 'health_alert', unit: 'count', fold: 'sum' },
   ecg: { stored: 'ecg', unit: 'count', fold: 'sum' }, state_of_mind: { stored: 'state_of_mind', unit: 'valence', fold: 'newest' }, workout_routes: { stored: 'workout_route', unit: 'count', fold: 'sum' },
   heart_rate_bins: { stored: 'heart_rate_bins_window', unit: 'seconds', fold: 'sum', value: reading => (reading.bins ? reading.bins.outside.reduce((a, b) => a + b, 0) + reading.bins.inside.reduce((a, b) => a + b, 0) : null) },
+  // Health revision 24. WHOOP's own scores, each read as WHOOP stated it; naps summed for a day, never the night.
+  whoop_recovery: { stored: 'provider_recovery', unit: 'percent', fold: 'newest' },
+  whoop_strain: { stored: 'provider_day_strain', unit: 'strain', fold: 'newest' },
+  whoop_sleep_need: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest' },
+  whoop_sleep_debt: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest', value: part('debt_minutes') },
+  whoop_sleep_performance: { stored: 'provider_sleep_performance', unit: 'percent', fold: 'newest' },
+  whoop_sleep_consistency: { stored: 'provider_sleep_consistency', unit: 'percent', fold: 'newest' },
+  naps: { stored: 'nap', unit: 'minutes', fold: 'sum' },
+  skin_temperature: { stored: 'skin_temperature', unit: 'celsius', fold: 'newest' },
+  time_in_bed: totals('in_bed', 'minutes'),
+  sleep_cycles: totals('sleep_cycles', 'count'),
+  sleep_disturbances: totals('disturbances', 'count'),
+  max_hr: { stored: 'max_heart_rate', unit: 'bpm', fold: 'newest' },
+  whoop_sleep_baseline: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest', value: part('baseline_minutes') },
+  whoop_sleep_need_strain: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest', value: part('strain_minutes') },
+  whoop_sleep_need_naps: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest', value: part('nap_minutes') },
+  whoop_steps: { stored: 'provider_day_strain', unit: 'count', fold: 'newest', value: part('step_count') },
+  whoop_energy: { stored: 'provider_day_strain', unit: 'kcal', fold: 'newest', value: part('energy_kcal') },
+  whoop_day_avg_hr: { stored: 'provider_day_strain', unit: 'bpm', fold: 'newest', value: part('avg_hr_bpm') },
+  whoop_day_max_hr: { stored: 'provider_day_strain', unit: 'bpm', fold: 'newest', value: part('max_hr_bpm') },
 };
 type Session = z.infer<typeof healthWorkoutSessionSchema>;
 // One session as the tool shows it: each stored part kept only when it is the shape the result admits, and an average heart
@@ -213,7 +238,8 @@ type Session = z.infer<typeof healthWorkoutSessionSchema>;
 const sessionOf = (reading: Reading): Session | null => {
   const workout = reading.workout;
   if (!workout?.activity) return null;
-  const stored: Record<string, unknown> = { ...workout.detail, zone_minutes: workout.zoneSeconds?.map(seconds => round1(seconds / 60)) };
+  const strain = (workout.detail.strain as { value?: unknown } | undefined)?.value;
+  const stored: Record<string, unknown> = { ...workout.detail, strain, zone_minutes: workout.zoneSeconds?.map(seconds => round1(seconds / 60)) };
   const parts = Object.fromEntries(Object.entries(healthWorkoutSessionParts).flatMap(([key, part]) => {
     const parsed = part.safeParse(stored[key]);
     return stored[key] !== undefined && parsed.success ? [[key, parsed.data]] : [];
@@ -369,7 +395,9 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock, option
     if (parsed.kind === 'no_consent') return unavailable('consent_required');
     if (parsed.kind === 'failed') return unavailable('read_failed');
     const read = withoutWear(parsed.series, { hrv: options.wearHrv === true, allDay: options.wearAllDay === true });
-    const sources = untruncated(read, 'get_health_truncated').sources.filter((source) => consent.sources.has(source.source));
+    // Consent first: a WHOOP source the model may not read must not take an allowed source's copy of WHOOP's data with it.
+    const readable = untruncated(read, 'get_health_truncated');
+    const sources = withoutWhoopEcho({ ...readable, sources: readable.sources.filter((source) => consent.sources.has(source.source)) }).sources;
     const days: string[] = [];
     for (let day = args.from; daysBetween(day, args.to) >= 0; day = shiftDay(day, 1)) days.push(day);
     let newest = Number.NEGATIVE_INFINITY;
@@ -387,7 +415,9 @@ export const getHealthHandler = (book: HealthReadBook, clock: OwnerClock, option
       const values = days.map((day) => ({ day, value: foldDay(SIGNALS[signal].fold, byDay.get(day) ?? [], timezone), ...rangeOf(signal, byDay.get(day) ?? []) }));
       const present = values.map((entry) => entry.value).filter((value): value is number => value !== null);
       valued += present.length;
-      const base = { signal, unit: SIGNALS[signal].unit, source: group.source as Available['source'], method: methodOf(signal, group), ...(group.fromWatch ? { from_watch: true as const } : {}) };
+      const newestRead = signal === 'whoop_recovery' ? [...byDay.values()].flat().sort((a, b) => instantOf(b, timezone) - instantOf(a, timezone))[0] : undefined;
+      const calibrating = typeof newestRead?.provider?.calibrating === 'boolean' ? { calibrating: newestRead.provider.calibrating } : {};
+      const base = { signal, unit: SIGNALS[signal].unit, source: group.source as Available['source'], method: methodOf(signal, group), ...(group.fromWatch ? { from_watch: true as const } : {}), ...calibrating };
       const held = (day: string) => byDay.get(day) ?? [];
       series.push(args.aggregation === 'summary'
         ? { ...base, summary: { mean: present.length ? round1(present.reduce((total, value) => total + value, 0) / present.length) : null, min: present.length ? Math.min(...present) : null, max: present.length ? Math.max(...present) : null, days_with_value: present.length } }

@@ -29,6 +29,9 @@ describe('deep read args', () => {
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['hrv', 'resting_hr'] }).success).toBe(true);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: [] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['mood'] }).success).toBe(false);
+    // WHOOP's scores and the other reads of health revision 24 have no stored day value to take a baseline of.
+    expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['whoop_recovery'] }).success).toBe(false);
+    expect(getHealthBaselinesArgsSchema.safeParse({ signals: ['naps', 'sleep'] }).success).toBe(false);
     expect(getHealthBaselinesArgsSchema.safeParse({ signals: Array(9).fill('hrv') }).success).toBe(false);
   });
   it('query_health: aggregate or daily, flat, within the stated limits', () => {
@@ -45,6 +48,10 @@ describe('deep read args', () => {
     // The kinds of health revision 22: named once on metric, taken by the second metric and the daily signals, never a route.
     expect(queryHealthArgsSchema.safeParse({ ...aggregate, metric: 'water_window', compare_metric: 'walking_speed_window', lag_days: 0 }).success).toBe(true);
     expect(queryHealthArgsSchema.safeParse({ ...daily, signals: ['height', 'blood_pressure', 'water_window'] }).success).toBe(true);
+    // Health revision 24: WHOOP's own scores, naps, skin temperature and WHOOP's maximum heart rate, by their stored names.
+    expect(queryHealthArgsSchema.safeParse({ ...aggregate, metric: 'provider_day_strain', compare_metric: 'provider_recovery', lag_days: 1 }).success).toBe(true);
+    expect(queryHealthArgsSchema.safeParse({ ...daily, signals: ['provider_recovery', 'provider_sleep_need', 'nap', 'skin_temperature', 'max_heart_rate'] }).success).toBe(true);
+    for (const bad of [{ ...aggregate, metric: 'whoop_recovery' }, { ...daily, signals: ['whoop_strain'] }, { ...aggregate, metric: 'provider_recovery', method: 'whoop' }]) expect(queryHealthArgsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     for (const bad of [
       {},
       { ...aggregate, metric: 'workout_route' },

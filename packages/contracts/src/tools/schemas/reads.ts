@@ -50,8 +50,22 @@ export const healthReadSignalSchema = z.enum([
   'height', 'body_mass_index', 'waist', 'bone_mass', 'body_water', 'basal_metabolic_rate', 'body_temperature', 'basal_body_temperature', 'blood_glucose',
   'afib_burden', 'six_minute_walk', 'walking_steadiness', 'stair_ascent_speed', 'stair_descent_speed', 'breathing_disturbances', 'uv_exposure',
   'blood_pressure', 'health_alerts', 'ecg', 'state_of_mind', 'workout_routes',
+  // Health revision 24. WHOOP's own measures, as WHOOP stated them, never Waldo's: its recovery (0-100), its day strain (0-21),
+  // the sleep it said a night needed and the part of that from sleep debt, and its sleep performance and consistency (0-100).
+  // Naps (never the night), skin temperature in sleep (absolute, apart from wrist temperature), a provider night's time in bed,
+  // sleep cycles and disturbances, and the provider's estimate of the owner's maximum heart rate. The rest of the sleep WHOOP
+  // said a night needed (the owner's baseline, and the parts added for strain and taken off for naps), and its day's steps,
+  // energy and average and highest heart rate.
+  'whoop_recovery', 'whoop_strain', 'whoop_sleep_need', 'whoop_sleep_debt', 'whoop_sleep_performance', 'whoop_sleep_consistency',
+  'naps', 'skin_temperature', 'time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'max_hr',
+  'whoop_sleep_baseline', 'whoop_sleep_need_strain', 'whoop_sleep_need_naps', 'whoop_steps', 'whoop_energy', 'whoop_day_avg_hr', 'whoop_day_max_hr',
 ]);
 export type HealthReadSignal = z.infer<typeof healthReadSignalSchema>;
+// The reads of health revision 24 that have no stored day value of their own for a baseline (WHOOP's scores, naps, skin
+// temperature, maximum heart rate) or are read out of a night's record (time in bed, sleep cycles and disturbances).
+export const HEALTH_READS_WITHOUT_BASELINE = ['whoop_recovery', 'whoop_strain', 'whoop_sleep_need', 'whoop_sleep_debt', 'whoop_sleep_performance',
+  'whoop_sleep_consistency', 'naps', 'skin_temperature', 'time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'max_hr',
+  'whoop_sleep_baseline', 'whoop_sleep_need_strain', 'whoop_sleep_need_naps', 'whoop_steps', 'whoop_energy', 'whoop_day_avg_hr', 'whoop_day_max_hr'] as const;
 const healthReadDaySchema = z.iso.date();
 export const HEALTH_READ_MAX_DAYS = 31;
 const dayOrdinal = (day: string): number => Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
@@ -94,7 +108,7 @@ const healthReadLocalTimeSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d
 
 export const healthReadUnitSchema = z.enum(['seconds', 'minutes', 'ms', 'bpm', 'minute_of_day', 'ratio', 'percent', 'breaths_per_minute', 'celsius', 'ml_per_kg_min', 'count', 'kcal', 'kg', 'g',
   'millilitres', 'milligrams', 'metres_per_second', 'centimetres', 'steps_per_minute', 'revolutions_per_minute', 'decibels_a', 'kilocalories_per_hour_kilogram', 'metres',
-  'kilograms_per_square_metre', 'kilocalories_per_day', 'millimoles_per_litre', 'count_per_hour', 'uv_index', 'millimetres_of_mercury', 'valence']);
+  'kilograms_per_square_metre', 'kilocalories_per_day', 'millimoles_per_litre', 'count_per_hour', 'uv_index', 'millimetres_of_mercury', 'valence', 'strain']);
 // One workout as the watch measured it, from the same source as the workouts signal. A part the store holds in a shape this
 // does not admit is left out, never the session. zone_minutes are minutes in heart-rate zones 1 to 5.
 const sport = <Shape extends z.ZodRawShape>(shape: Shape) => z.strictObject(shape).partial();
@@ -107,6 +121,9 @@ export const healthWorkoutSessionParts = {
   running: sport({ power_w: nonNegative(2_000), cadence_spm: nonNegative(300), stride_length_m: nonNegative(4), vertical_oscillation_cm: nonNegative(30), ground_contact_ms: nonNegative(2_000) }),
   cycling: sport({ power_w: nonNegative(2_000), cadence_rpm: nonNegative(250) }),
   swimming: sport({ strokes: z.int().min(0).max(100_000) }),
+  // A provider's workout: its own strain (WHOOP's, 0-21), the share of the session its heart rate was recorded, and the net
+  // change in altitude from start to end.
+  strain: nonNegative(21), percent_recorded: nonNegative(100), elevation_change_m: z.number().finite().min(-20_000).max(20_000),
 };
 export const healthWorkoutSessionSchema = z.strictObject({
   day: healthReadDaySchema, activity: z.string().min(1).max(64), minutes: nonNegative(1440),
@@ -129,6 +146,8 @@ export const healthReadingsResultSchema = z.discriminatedUnion('state', [
       method: z.enum(['asleep', 'rmssd', 'sdnn', 'absolute', 'baseline_delta']).nullable(),
       // The signal's readings came from Waldo's own watch app, which the owner can be told as "your watch". Absent otherwise.
       from_watch: z.literal(true).optional(),
+      // whoop_recovery only: whether WHOOP said its model was still calibrating for the newest night read.
+      calibrating: z.boolean().optional(),
       // heart_rate's days and hours carry the lowest and highest its hourly windows saw, when every window held them.
       days: z.array(z.strictObject({ day: healthReadDaySchema, value: z.number().nullable(), min: z.number().optional(), max: z.number().optional() })).optional(),
       // Null when no asked day has a value: nothing is invented.

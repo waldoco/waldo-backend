@@ -125,6 +125,9 @@ describe('get_device_context', () => {
 describe('getHealthArgsSchema: each what takes only its own arguments', () => {
   it('readings needs signals, from and to, and takes no day or window', () => {
     expect(getHealthArgsSchema.safeParse({ what: 'readings', signals: ['sleep'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(true);
+    // Health revision 24: WHOOP's own scores are read by their whoop_ names, never the stored provider_ names.
+    expect(getHealthArgsSchema.safeParse({ what: 'readings', signals: ['whoop_recovery', 'whoop_strain', 'whoop_sleep_debt', 'naps', 'time_in_bed', 'max_hr'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(true);
+    expect(getHealthArgsSchema.safeParse({ what: 'readings', signals: ['provider_recovery'], from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
     expect(getHealthArgsSchema.safeParse({ what: 'readings', from: '2026-10-01', to: '2026-10-07' }).success).toBe(false);
     expect(getHealthArgsSchema.safeParse({ signals: ['sleep'], from: '2026-10-01', to: '2026-10-07', window: 7 }).success).toBe(false);
   });
