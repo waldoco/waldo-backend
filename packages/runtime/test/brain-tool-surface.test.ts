@@ -161,8 +161,8 @@ describe('the brain tool surface', () => {
     const request = await ownerReply('tool-surface-worker', { WALDO_TOOL_LOADER: 'off', DRIVE_READS: '1', MCP_READ_INTENTS: '1', WALDO_MCP_SERVERS: mcp });
     const long = toolDefinitions([browsePageHandler(undefined, undefined, undefined), browseActHandler(undefined, undefined, undefined), readDriveHandler(undefined as never, true, true)]);
     const owned = [...request.tools!, ...long.filter((tool) => !request.tools!.some((held) => held.name === tool.name))];
-    // Health revision 24 grew both by about 75 tokens: WHOOP's reads in get_health and its stored kinds in query_health.
-    const PINNED = { reader: { openai: 6_610, anthropic: 6_430 }, errand: { openai: 8_040, anthropic: 7_850 } } as const;
+    // Health revision 24 grew both by about 120 tokens: every WHOOP number readable in get_health, its stored kinds in query_health.
+    const PINNED = { reader: { openai: 6_640, anthropic: 6_460 }, errand: { openai: 8_070, anthropic: 7_880 } } as const;
     const measured: Record<string, { openai: number; anthropic: number }> = {};
     for (const profile of ['reader', 'errand'] as const) {
       const tools = owned.filter((tool) => TASK_PROFILE_SPECS[profile].tools.includes(tool.name as never));

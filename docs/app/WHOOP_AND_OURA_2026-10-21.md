@@ -159,7 +159,7 @@ inventory names what exists. WHOOP's own scores are always labelled WHOOP's, nev
 | `respiratory_rate` | `respiratory_rate` | `respiratory_rate` |
 | `sleep_performance_percentage` | `provider_sleep_performance` (method `whoop`) | `whoop_sleep_performance` |
 | `sleep_consistency_percentage` | `provider_sleep_consistency` (method `whoop`) | `whoop_sleep_consistency` |
-| `sleep_needed` baseline, debt, strain, nap | `provider_sleep_need` (value the sum; the four parts) | `whoop_sleep_need`, `whoop_sleep_debt` |
+| `sleep_needed` baseline, debt, strain, nap | `provider_sleep_need` (value the sum; the four parts) | `whoop_sleep_need`, `whoop_sleep_baseline`, `whoop_sleep_debt`, `whoop_sleep_need_strain`, `whoop_sleep_need_naps` |
 | Sleep with `nap: true` | `nap` (minutes asleep, or the span while unscored), never the night | `naps` |
 | Recovery `recovery_score` | `provider_recovery` (method `whoop`) | `whoop_recovery` |
 | Recovery `user_calibrating` | `calibrating` on `provider_recovery` | `calibrating` on `whoop_recovery` |
@@ -168,7 +168,7 @@ inventory names what exists. WHOOP's own scores are always labelled WHOOP's, nev
 | Recovery `spo2_percentage` (4.0+) | `spo2` | `spo2` |
 | Recovery `skin_temp_celsius` (4.0+) | `skin_temperature` (absolute °C, apart from a watch's wrist temperature) | `skin_temperature` |
 | Cycle `score.strain` | `provider_day_strain` (method `whoop`; `open` while the cycle runs) | `whoop_strain` |
-| Cycle `kilojoule`, `average_heart_rate`, `max_heart_rate`, `step_count` | on `provider_day_strain` (kcal, bpm, steps) | stored, not offered as a read |
+| Cycle `kilojoule`, `average_heart_rate`, `max_heart_rate`, `step_count` | on `provider_day_strain` (kcal, bpm, steps) | `whoop_energy`, `whoop_day_avg_hr`, `whoop_day_max_hr`, `whoop_steps` |
 | Workout span and `sport_name` | `workout` (minutes, activity) | `workouts` and sessions |
 | Workout `kilojoule` | `energy_kcal` on `workout` | sessions |
 | Workout `average_heart_rate`, `max_heart_rate` | `avg_hr_bpm`, `max_hr_bpm` | sessions |
