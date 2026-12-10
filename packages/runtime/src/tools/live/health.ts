@@ -224,6 +224,13 @@ export const SIGNALS: Record<HealthReadSignal, Spec> = {
   sleep_cycles: totals('sleep_cycles', 'count'),
   sleep_disturbances: totals('disturbances', 'count'),
   max_hr: { stored: 'max_heart_rate', unit: 'bpm', fold: 'newest' },
+  whoop_sleep_baseline: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest', value: part('baseline_minutes') },
+  whoop_sleep_need_strain: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest', value: part('strain_minutes') },
+  whoop_sleep_need_naps: { stored: 'provider_sleep_need', unit: 'minutes', fold: 'newest', value: part('nap_minutes') },
+  whoop_steps: { stored: 'provider_day_strain', unit: 'count', fold: 'newest', value: part('step_count') },
+  whoop_energy: { stored: 'provider_day_strain', unit: 'kcal', fold: 'newest', value: part('energy_kcal') },
+  whoop_day_avg_hr: { stored: 'provider_day_strain', unit: 'bpm', fold: 'newest', value: part('avg_hr_bpm') },
+  whoop_day_max_hr: { stored: 'provider_day_strain', unit: 'bpm', fold: 'newest', value: part('max_hr_bpm') },
 };
 type Session = z.infer<typeof healthWorkoutSessionSchema>;
 // One session as the tool shows it: each stored part kept only when it is the shape the result admits, and an average heart

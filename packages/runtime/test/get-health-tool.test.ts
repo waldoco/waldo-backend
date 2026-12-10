@@ -580,7 +580,7 @@ describe('get_health: WHOOP', () => {
         reading('provider_recovery', '2026-10-12', 61, { method: 'whoop', provider: { calibrating: true }, ...night }),
         reading('provider_recovery', '2026-10-11', 48, { method: 'whoop', provider: { calibrating: false }, start_at: '2026-10-10T17:30:00Z', end_at: '2026-10-11T00:15:00Z' }),
         reading('provider_sleep_need', '2026-10-12', 490, { method: 'whoop', provider: { baseline_minutes: 450, debt_minutes: 35, strain_minutes: 20, nap_minutes: -15 }, ...night }),
-        reading('provider_day_strain', '2026-10-12', 11.37, { method: 'whoop', provider: { open: false, step_count: 9_412 }, start_at: '2026-10-11T17:30:00Z', end_at: '2026-10-12T17:20:00Z' }),
+        reading('provider_day_strain', '2026-10-12', 11.37, { method: 'whoop', provider: { open: false, energy_kcal: 2_310.5, avg_hr_bpm: 74, max_hr_bpm: 168, step_count: 9_412 }, start_at: '2026-10-11T17:30:00Z', end_at: '2026-10-12T17:20:00Z' }),
         reading('nap', '2026-10-12', 28, { method: 'asleep_duration', start_at: '2026-10-12T08:00:00Z', end_at: '2026-10-12T08:30:00Z' }),
         reading('workout', '2026-10-12', 50, { activity: 'running', start_at: '2026-10-12T11:00:00Z', end_at: '2026-10-12T11:50:00Z',
           workout: { energy_kcal: 400.1, avg_hr_bpm: 141, max_hr_bpm: 172, strain: { value: 9.4, method: 'whoop' }, percent_recorded: 96.5, hr_zones: { basis: 'provider', lower_bounds_bpm: null, seconds: [300, 900, 1200, 480, 120] } } }),
@@ -603,6 +603,11 @@ describe('get_health: WHOOP', () => {
     const data = await read(['whoop_sleep_need', 'whoop_sleep_debt', 'whoop_strain']);
     expect(data.signals.map(s => [s.signal, s.unit, s.days?.at(-1)?.value])).toEqual([['whoop_sleep_need', 'minutes', 490], ['whoop_sleep_debt', 'minutes', 35], ['whoop_strain', 'strain', 11.37]]);
     expect(data.signals.find(s => s.signal === 'whoop_strain')).not.toHaveProperty('calibrating');
+  });
+  it('reads the rest of the need and the day\'s steps, energy and heart rate WHOOP gave with its strain', async () => {
+    const data = await read(['whoop_sleep_baseline', 'whoop_sleep_need_strain', 'whoop_sleep_need_naps', 'whoop_steps', 'whoop_energy', 'whoop_day_avg_hr', 'whoop_day_max_hr']);
+    expect(data.signals.map(s => [s.signal, s.unit, s.days?.at(-1)?.value])).toEqual([['whoop_sleep_baseline', 'minutes', 450], ['whoop_sleep_need_strain', 'minutes', 20],
+      ['whoop_sleep_need_naps', 'minutes', -15], ['whoop_steps', 'count', 9_412], ['whoop_energy', 'kcal', 2_310.5], ['whoop_day_avg_hr', 'bpm', 74], ['whoop_day_max_hr', 'bpm', 168]]);
   });
   it('reads a WHOOP night\'s time in bed, cycles, disturbances and stage minutes from its totals, never its awake time as waking in the night', async () => {
     const data = await read(['time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'sleep_deep', 'sleep_awake']);

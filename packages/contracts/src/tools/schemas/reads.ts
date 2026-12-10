@@ -53,15 +53,19 @@ export const healthReadSignalSchema = z.enum([
   // Health revision 24. WHOOP's own measures, as WHOOP stated them, never Waldo's: its recovery (0-100), its day strain (0-21),
   // the sleep it said a night needed and the part of that from sleep debt, and its sleep performance and consistency (0-100).
   // Naps (never the night), skin temperature in sleep (absolute, apart from wrist temperature), a provider night's time in bed,
-  // sleep cycles and disturbances, and the provider's estimate of the owner's maximum heart rate.
+  // sleep cycles and disturbances, and the provider's estimate of the owner's maximum heart rate. The rest of the sleep WHOOP
+  // said a night needed (the owner's baseline, and the parts added for strain and taken off for naps), and its day's steps,
+  // energy and average and highest heart rate.
   'whoop_recovery', 'whoop_strain', 'whoop_sleep_need', 'whoop_sleep_debt', 'whoop_sleep_performance', 'whoop_sleep_consistency',
   'naps', 'skin_temperature', 'time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'max_hr',
+  'whoop_sleep_baseline', 'whoop_sleep_need_strain', 'whoop_sleep_need_naps', 'whoop_steps', 'whoop_energy', 'whoop_day_avg_hr', 'whoop_day_max_hr',
 ]);
 export type HealthReadSignal = z.infer<typeof healthReadSignalSchema>;
 // The reads of health revision 24 that have no stored day value of their own for a baseline (WHOOP's scores, naps, skin
 // temperature, maximum heart rate) or are read out of a night's record (time in bed, sleep cycles and disturbances).
 export const HEALTH_READS_WITHOUT_BASELINE = ['whoop_recovery', 'whoop_strain', 'whoop_sleep_need', 'whoop_sleep_debt', 'whoop_sleep_performance',
-  'whoop_sleep_consistency', 'naps', 'skin_temperature', 'time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'max_hr'] as const;
+  'whoop_sleep_consistency', 'naps', 'skin_temperature', 'time_in_bed', 'sleep_cycles', 'sleep_disturbances', 'max_hr',
+  'whoop_sleep_baseline', 'whoop_sleep_need_strain', 'whoop_sleep_need_naps', 'whoop_steps', 'whoop_energy', 'whoop_day_avg_hr', 'whoop_day_max_hr'] as const;
 const healthReadDaySchema = z.iso.date();
 export const HEALTH_READ_MAX_DAYS = 31;
 const dayOrdinal = (day: string): number => Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
