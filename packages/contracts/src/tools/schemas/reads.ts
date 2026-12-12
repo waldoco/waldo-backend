@@ -209,6 +209,9 @@ export const screenTimeToolDaySchema = z.strictObject({
   first_use_at: screenTimeClock.optional(),
   last_use_at: screenTimeClock.optional(),
   categories: z.array(z.strictObject({ category: z.string().min(1).max(32), minutes: screenTimeMinutes })).max(18).optional(),
+  // When the phone was in use, local clock: each run of 15-minute periods with any use, and the minutes in use inside it. Empty means
+  // the phone recorded no use; absent means the phone did not send its timeline.
+  use_periods: z.array(z.strictObject({ from: screenTimeClock, to: screenTimeClock, minutes: screenTimeMinutes })).max(48).optional(),
 });
 export const getScreenTimeResultSchema = z.discriminatedUnion('state', [
   z.strictObject({
