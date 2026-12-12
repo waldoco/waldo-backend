@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  appHealthRoutesV1, checkHealthChangeV1, HEALTH_BASELINE_REVISION_V1, HEALTH_COACH_REVISION_V1, HEALTH_NUTRITION_REVISION_V1, HEALTH_OBSERVED_PEAK_REVISION_V1, HEALTH_WEAR_SENSOR_REVISION_V1, HEALTH_WEAR_ALL_DAY_REVISION_V1, HEALTH_WEAR_PACKAGE_V1, HEALTH_INGEST_MAX_REQUEST_BYTES_V1, HEALTH_CONSENT_VERSION_V1, HEALTH_PER_SAMPLE_REVISION_V1, HEALTH_PROVIDER_CONSENT_VERSION_V1, HEALTH_PROVIDER_REVISION_V1,
+  appHealthRoutesV1, checkHealthChangeV1, HEALTH_BASELINE_REVISION_V1, HEALTH_COACH_REVISION_V1, HEALTH_NUTRITION_REVISION_V1, HEALTH_OBSERVED_PEAK_REVISION_V1, HEALTH_WEAR_SENSOR_REVISION_V1, HEALTH_WEAR_ALL_DAY_REVISION_V1, HEALTH_WEAR_SLEEP_REVISION_V1, HEALTH_WEAR_PACKAGE_V1, HEALTH_INGEST_MAX_REQUEST_BYTES_V1, HEALTH_CONSENT_VERSION_V1, HEALTH_PER_SAMPLE_REVISION_V1, HEALTH_PROVIDER_CONSENT_VERSION_V1, HEALTH_PROVIDER_REVISION_V1,
   healthApiErrorV1Schema, healthBaselineV1Schema, healthChangeRejectionReasonV1Schema, healthDriverPhraseV1Schema, healthEnergyWindowV1Schema, healthConsentChangeV1Schema, healthConsentGrantV1Schema,
   healthConsentListV1Schema, healthConsentVersionV1, healthConsentWithdrawV1Schema, healthIngestEnvelopeV1Schema, healthIngestReceiptV1Schema, healthIngestV1Schema, healthSampleV1Schema,
   HEALTH_SCORES_HISTORY_REVISION_V1, healthScoresHistoryQueryV1Schema, healthScoresHistoryResponseV1Schema,
@@ -975,7 +975,8 @@ describe('health revision 19: the night\'s RMSSD from Waldo\'s watch app', () =>
       { ...rmssd, origin: { ...wear, source_package_name: null } },
       { ...rmssd, origin: { ...wear, read_api: 'wear' } },
       { ...hourly, signal: 'hrv_window', unit: 'milliseconds', method: 'rmssd', value: 40 },
-      { ...night, signal: 'sleep_duration', unit: 'minutes', method: 'asleep_duration', value: 420 },
+      // Time asleep from the watch is revision 23's; a night's efficiency still never comes from it.
+      { ...night, signal: 'sleep_efficiency', unit: 'ratio', value: 0.9 },
     ]);
     expect(checkHealthChangeV1('sample', 2, { ...rmssd, method: 'sdnn' })).toMatchObject({ ok: false, rejection: { index: 2, signal: 'overnight_hrv', reason: 'invalid_sample' } });
   });
@@ -1024,5 +1025,33 @@ describe('health revision 21: the watch app\'s all-day readings', () => {
       { ...spo2, origin: { ...wear, source_package_name: 'com.sec.android.app.shealth' } },
     ]);
     expect(checkHealthChangeV1('sample', 1, { ...heart, origin: { ...wear, source_package_name: 'com.example.ringapp' } })).toMatchObject({ ok: false, rejection: { index: 1, signal: 'heart_rate_window', reason: 'invalid_sample' } });
+  });
+});
+
+// Health revision 23: the night the watch saw asleep, from Health Services' asleep and awake states. Time asleep (reducer v1,
+// no stages) and the midpoint, under the waking day's own sleep ids, so a staged night from the phone's store replaces it.
+describe('health revision 23: the night Waldo\'s watch saw asleep', () => {
+  const wear = { read_api: 'wear_sensor', source_bundle_id: null, source_package_name: HEALTH_WEAR_PACKAGE_V1, source_version: null, source_revision: null, device_ref: null, recording_method: 'automatic' };
+  const night = { ...common, day: '2026-10-10', start_at: '2026-10-10T01:59:00+05:30', end_at: '2026-10-10T09:37:00+05:30', origin: wear };
+  const context = { source_ref: 'wear_sensor:com.heywaldo.app', session_ref: 'night.2026-10-10', waking_day: '2026-10-10', reducer_version: 'asleep-interval-union.v1', contributor_ids: ['wear-asleep-1'],
+    intervals: [{ contributor_id: 'wear-asleep-1', start_at: '2026-10-10T01:59:00+05:30', end_at: '2026-10-10T09:37:00+05:30', kind: 'asleep' }] };
+  const asleep = { ...night, sample_id: 'sleep_duration:health_connect:2026-10-10', signal: 'sleep_duration', unit: 'minutes', method: 'asleep_duration', value: 458, sleep_context: context };
+  const midpoint = { ...night, sample_id: 'sleep_midpoint:health_connect:2026-10-10', signal: 'sleep_midpoint', unit: 'local_minute', method: 'sleep_midpoint', value: 348 };
+
+  it('is health revision 23, above every open health revision', () => expect(HEALTH_WEAR_SLEEP_REVISION_V1).toBe(23));
+  it('takes the night\'s time asleep and its midpoint, with or without the intervals', () => {
+    expect(healthIngestV1Schema.safeParse({ ...batch, source: 'health_connect', samples: [asleep, midpoint] }).success).toBe(true);
+    [asleep, midpoint].forEach((sample, i) => expect(checkHealthChangeV1('sample', i, sample)).toMatchObject({ ok: true }));
+    expect(healthSampleV1Schema.safeParse({ ...asleep, sleep_context: undefined }).success).toBe(true);
+  });
+  it('refuses stages, a staged context, efficiency and another method from the watch, and the night from another package', () => {
+    const stages = { light: 300, deep: 80, rem: 78, unspecified: 0, awake: 10 };
+    rejected(healthSampleV1Schema, [
+      { ...asleep, stages },
+      { ...asleep, method: 'in_bed_duration' },
+      { ...night, sample_id: 'sleep_efficiency:health_connect:2026-10-10', signal: 'sleep_efficiency', unit: 'ratio', value: 0.9 },
+      { ...asleep, origin: { ...wear, source_package_name: 'com.sec.android.app.shealth' } },
+      { ...midpoint, origin: { ...wear, source_package_name: null } },
+    ]);
   });
 });
