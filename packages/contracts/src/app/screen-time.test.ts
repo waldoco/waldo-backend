@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   appScreenTimeRoutesV1, screenTimeConsentGrantV1Schema, screenTimeConsentListV1Schema, screenTimeDaySummaryV1Schema, screenTimeDaysQueryV1Schema,
-  screenTimeIngestReceiptV1Schema, screenTimeIngestV1Schema,
+  screenTimeIngestReceiptV1Schema, screenTimeIngestV1Schema, SCREEN_TIME_MAX_REQUEST_BYTES_V1,
 } from './screen-time';
 
 // Synthetic values.
@@ -21,6 +21,26 @@ describe('screen time day summary', () => {
     const { unlocks: _none, ...phone } = day;
     expect(screenTimeDaySummaryV1Schema.safeParse({ ...phone, platform: 'ios', categories: [{ category: 'entertainment', minutes: 40 }, { category: 'health_fitness', minutes: 12 }, { category: 'social', minutes: 30 }] }).success).toBe(true);
     expect(screenTimeIngestV1Schema.safeParse({ ...ingest, days: [{ ...phone, platform: 'ios' }] }).success).toBe(true);
+  });
+
+  it('accepts a use timeline of 96 fifteen-minute slots, alone on an iPhone day or beside an Android day\'s numbers', () => {
+    const slots = Array.from({ length: 96 }, (_, i) => (i === 40 ? 15 : i === 41 ? 7 : 0));
+    const iphone = { day: '2026-11-02', timezone: 'Asia/Kolkata', platform: 'ios', coverage: 'complete', late_night_window: '23:00-05:00', use_slots: slots };
+    expect(screenTimeDaySummaryV1Schema.safeParse(iphone).success).toBe(true);
+    expect(screenTimeDaySummaryV1Schema.safeParse({ ...day, use_slots: slots }).success).toBe(true);
+    // 14 full days with timelines still fit the request cap.
+    const full = { ...ingest, days: Array.from({ length: 14 }, (_, i) => ({ ...day, day: `2026-11-${String(i + 1).padStart(2, '0')}`, use_slots: new Array(96).fill(15) })) };
+    expect(screenTimeIngestV1Schema.safeParse(full).success).toBe(true);
+    // ASCII only, so characters are bytes.
+    expect(JSON.stringify(full).length).toBeLessThan(SCREEN_TIME_MAX_REQUEST_BYTES_V1);
+  });
+
+  it('refuses a timeline that is not 96 slots of 0 to 15 minutes, or one on a day with no coverage', () => {
+    const slots = new Array(96).fill(0);
+    for (const bad of [slots.slice(1), [...slots, 0], slots.map((m, i) => (i === 3 ? 16 : m)), slots.map((m, i) => (i === 3 ? -1 : m)), slots.map((m, i) => (i === 3 ? 2.5 : m))]) {
+      expect(screenTimeDaySummaryV1Schema.safeParse({ ...day, use_slots: bad }).success).toBe(false);
+    }
+    expect(screenTimeDaySummaryV1Schema.safeParse({ day: '2026-11-02', timezone: 'UTC', platform: 'ios', coverage: 'none', late_night_window: '23:00-05:00', use_slots: slots }).success).toBe(false);
   });
 
   it('refuses app or package names, a platform that is neither phone, and numbers on a day with no coverage', () => {

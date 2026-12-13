@@ -90,6 +90,16 @@ describe('app screen-time routes', () => {
     expect(rpcs).toHaveLength(1);
   });
 
+  it('passes an iPhone day carrying only its use timeline through whole, and refuses a timeline that is not 96 slots', async () => {
+    const slots = Array.from({ length: 96 }, (_, i) => (i === 40 ? 15 : 0));
+    const timeline = { ...upload, days: [{ day: '2026-11-02', timezone: 'Asia/Kolkata', platform: 'ios', coverage: 'complete', late_night_window: '23:00-05:00', use_slots: slots }] };
+    rpcResult = { request_id: 'st-ingest-0001', replayed: false, results: [{ day: '2026-11-02', status: 'accepted' }] };
+    expect((await post('/app/v1/screen-time/days', timeline)).status).toBe(200);
+    expect(JSON.parse(String(rpcs[0]!.body.p_payload))).toEqual(timeline);
+    expect((await post('/app/v1/screen-time/days', { ...timeline, days: [{ ...timeline.days[0], use_slots: slots.slice(48) }] })).status).toBe(400);
+    expect(rpcs).toHaveLength(1);
+  });
+
   it('refuses a body outside the contract before any database call', async () => {
     for (const bad of [
       { ...upload, owner: 'someone-else' },

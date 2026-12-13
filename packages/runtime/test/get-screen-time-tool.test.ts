@@ -50,6 +50,36 @@ describe('get_screen_time', () => {
     expect(answer.data.days[0]).toMatchObject({ screen_on_minutes: 150, categories: [{ category: 'entertainment', minutes: 60 }, { category: 'health_fitness', minutes: 20 }] });
   });
 
+  it('reads an iPhone day that sends only its use timeline as periods of use, with nothing invented', async () => {
+    // In use 07:00-07:30 (20 min) and 22:45-23:15 (25 min); slot 28 is 07:00, slot 91 is 22:45.
+    const slots = Array.from({ length: 96 }, (_, i) => ({ 28: 15, 29: 5, 91: 10, 92: 15 } as Record<number, number>)[i] ?? 0);
+    const day = { day: '2026-11-02', timezone: 'Asia/Kolkata', platform: 'ios', coverage: 'complete', late_night_window: '23:00-05:00', use_slots: slots };
+    const { handler } = fake({ days: [{ device_id: '0c9d6a7e-1f2b-4c3d-8e9f-0a1b2c3d4e58', device: 1, received_at: '2026-11-03T01:00:00.000Z', summary: day }] });
+    const answer = await handler.handle(range, ctx);
+    if (!answer.ok || answer.data.state !== 'available') throw new Error('expected a read');
+    expect(getScreenTimeResultSchema.safeParse(answer.data).success).toBe(true);
+    const [row] = answer.data.days;
+    expect(row?.use_periods).toEqual([{ from: '07:00', to: '07:30', minutes: 20 }, { from: '22:45', to: '23:15', minutes: 25 }]);
+    expect(row).not.toHaveProperty('use_slots');
+    expect(row).not.toHaveProperty('screen_on_minutes');
+    expect(row).not.toHaveProperty('unlocks');
+  });
+
+  it('gives an Android day its periods beside its other numbers, runs to midnight, and says when a timeline holds no use', async () => {
+    const busy = Array.from({ length: 96 }, (_, i) => (i >= 94 ? 15 : 0));
+    const { handler } = fake({ days: [stored(1, '2026-11-01', 200, { use_slots: new Array(96).fill(0) }), stored(1, '2026-11-02', 30, { use_slots: busy })] });
+    const answer = await handler.handle(range, ctx);
+    if (!answer.ok || answer.data.state !== 'available') throw new Error('expected a read');
+    expect(answer.data.days.map((d) => d.use_periods)).toEqual([[], [{ from: '23:30', to: '24:00', minutes: 30 }]]);
+    expect(answer.data.days[1]).toMatchObject({ screen_on_minutes: 30, pickups: 50 });
+  });
+
+  it('leaves out a stored day whose timeline is not 96 slots, rather than reading around it', async () => {
+    const { handler } = fake({ days: [stored(1, '2026-11-02', 30, { use_slots: [15, 15] })] });
+    const answer = await handler.handle(range, ctx);
+    expect(answer).toMatchObject({ ok: true, data: { state: 'unavailable', reason: 'no_data' } });
+  });
+
   it('returns each phone\'s day apart, without the zone, platform or installation id', async () => {
     const { handler } = fake({ days: [stored(1, '2026-11-01', 200), stored(1, '2026-11-02', 260), stored(2, '2026-11-02', 30)] });
     const answer = await handler.handle(range, ctx);

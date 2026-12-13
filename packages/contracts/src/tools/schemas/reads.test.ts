@@ -89,6 +89,10 @@ describe('getScreenTimeArgsSchema', () => {
     const row = { day: '2026-11-02', device: 1, coverage: 'partial', received_at: '2026-11-03T02:00:00.000Z', screen_on_minutes: 120, late_night_window: '23:00-05:00' };
     expect(getScreenTimeResultSchema.safeParse({ state: 'available', from: '2026-11-01', to: '2026-11-02', days: [row] }).success).toBe(true);
     expect(getScreenTimeResultSchema.safeParse({ state: 'available', from: '2026-11-01', to: '2026-11-02', days: [{ ...row, device_id: 'x' }] }).success).toBe(false);
+    const periods = [{ from: '07:00', to: '07:30', minutes: 20 }, { from: '23:30', to: '24:00', minutes: 30 }];
+    expect(getScreenTimeResultSchema.safeParse({ state: 'available', from: '2026-11-01', to: '2026-11-02', days: [{ ...row, use_periods: periods }] }).success).toBe(true);
+    expect(getScreenTimeResultSchema.safeParse({ state: 'available', from: '2026-11-01', to: '2026-11-02', days: [{ ...row, use_periods: [{ from: '7:00', to: '07:30', minutes: 20 }] }] }).success).toBe(false);
+    expect(getScreenTimeResultSchema.safeParse({ state: 'available', from: '2026-11-01', to: '2026-11-02', days: [{ ...row, use_slots: [15] }] }).success).toBe(false);
     expect(getScreenTimeResultSchema.safeParse({ state: 'unavailable', reason: 'no_data' }).success).toBe(true);
     expect(getScreenTimeResultSchema.safeParse({ state: 'unavailable', reason: 'phone_offline' }).success).toBe(false);
   });

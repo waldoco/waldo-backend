@@ -31,11 +31,26 @@ const rowOf = (raw: unknown): Row | null => {
   const { device, received_at, summary } = (raw ?? {}) as Record<string, unknown>;
   const day = screenTimeDaySummaryV1Schema.safeParse(summary);
   if (!day.success) return null;
-  const view: Record<string, unknown> = { ...day.data, device, received_at };
+  const { use_slots: slots, ...fields } = day.data;
+  const view: Record<string, unknown> = { ...fields, device, received_at, ...(slots ? { use_periods: periodsOf(slots) } : {}) };
   delete view.timezone;
   delete view.platform;
   const row = screenTimeToolDaySchema.safeParse(view);
   return row.success ? row.data : null;
+};
+
+// The 96 slots as the model reads them: each run of 15-minute periods with use, from and to on the local clock, with its minutes.
+const clockOf = (slot: number): string => `${String(Math.floor(slot / 4)).padStart(2, '0')}:${String((slot % 4) * 15).padStart(2, '0')}`;
+const periodsOf = (slots: readonly number[]): Array<{ from: string; to: string; minutes: number }> => {
+  const periods: Array<{ from: string; to: string; minutes: number }> = [];
+  for (let i = 0; i < slots.length; i++) {
+    if (!slots[i]) continue;
+    let end = i, minutes = 0;
+    while (end < slots.length && slots[end]) minutes += slots[end++]!;
+    periods.push({ from: clockOf(i), to: clockOf(end), minutes });
+    i = end;
+  }
+  return periods;
 };
 
 const allowlist = triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS[trigger].includes('get_screen_time'));
@@ -43,7 +58,7 @@ const allowlist = triggerTypeSchema.options.filter((trigger) => TOOL_PERMISSIONS
 export const getScreenTimeHandler = (book: ScreenTimeReadBook, clock: OwnerClock): ToolHandler<GetScreenTimeArgs, GetScreenTimeResult, ToolDispatcherContext> => ({
   name: 'get_screen_time',
   description:
-    "The owner's screen time by local day, up to 31 days ending today, as their Android phone sent it: minutes with the screen on, pickups, unlocks, minutes inside the late-night window, first and last use, and minutes per kind of app. One row per phone per day; never add two phones together. received_at is when the phone sent the day, so a missing or old day means the phone has not sent it yet, not zero use. coverage partial means the phone's record does not cover the whole day. A missing number is unknown, never zero. The numbers stay in this turn and are never stored or logged.",
+    "The owner's screen time by local day, up to 31 days ending today, as their phones sent it (Android or iPhone): minutes with the screen on, pickups, unlocks, minutes inside the late-night window, first and last use, minutes per kind of app, and use_periods, when the phone was in use (local clock) with the minutes in use in each. An iPhone often sends only use_periods, placed to about 5 minutes; it never says which app. One row per phone per day; never add two phones together. received_at is when the phone sent the day, so a missing or old day means the phone has not sent it yet, not zero use. coverage partial means the phone's record does not cover the whole day. A missing number is unknown, never zero. The numbers stay in this turn and are never stored or logged.",
   schema: getScreenTimeArgsSchema,
   trigger_allowlist: allowlist,
   autonomy_gated: false,
