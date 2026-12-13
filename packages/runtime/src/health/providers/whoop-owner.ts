@@ -24,8 +24,8 @@ import {
 // dates, a token version and counters.
 export const WHOOP_SYNC_ID = 'whoop-sync';
 const SOURCE = 'whoop';
-// History is fetched backwards a month at a time, as far as the owner's history horizon allows (all of it under the
-// long-history grant, else the 90 days the raw retention keeps) or until WHOOP has nothing older.
+// History is fetched backwards a month at a time, as far as the owner's history horizon allows (all of it under a copy-6
+// grant or the long-history grant, else the 90 days the raw retention keeps) or until WHOOP has nothing older.
 const WINDOW_DAYS = 30;
 const RECONCILE_DAYS = 3;
 const DAY_MS = 86_400_000;
@@ -370,9 +370,10 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
     const found = [sleep, cycle].filter((at): at is number => at !== null && at < before);
     return found.length > 0 ? Math.max(...found) : null;
   };
-  // The owner's history horizon: WHOOP's first year under the long-history grant, else the date the raw retention keeps from. Read
-  // fresh each pass, so a grant given or withdrawn moves the walk's floor.
-  const historyFloor = async (now: number): Promise<number> => {
+  // The owner's history horizon: WHOOP's first year under a copy-6 grant, which keeps WHOOP's whole history, or the long-history
+  // grant, else the date the raw retention keeps from. Read fresh each pass, so a grant given or withdrawn moves the walk's floor.
+  const historyFloor = async (now: number, wholeHistory: boolean): Promise<number> => {
+    if (wholeHistory) return WHOOP_EPOCH;
     try {
       const progress = healthHistoryProgressV1Schema.safeParse(await invokeHealth(deps.rpc, doName(), 'history_progress', '{}'));
       if (progress.success) return progress.data.horizon !== null ? Math.max(WHOOP_EPOCH, Date.parse(`${progress.data.horizon}T00:00:00Z`)) : progress.data.long_history ? WHOOP_EPOCH : now - RAW_DAYS * DAY_MS;
@@ -446,7 +447,7 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
       const consent = await consents();
       if (!consent) return await finish('failed', 'consent_unreadable', started + RETRY_MS);
       if (missingGrants(consent).length > 0) return await finish('consent_required', 'consent_required', started + SYNC_EVERY_MS);
-      const floor = await historyFloor(started);
+      const floor = await historyFloor(started, consent.scores);
       walk = history(consent, started, floor);
       // A walk that has just started covers the last days itself; one that is resuming re-reads them hourly at most.
       const reconciledAt = cursor().reconciled_at ?? 0;

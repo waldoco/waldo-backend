@@ -47,7 +47,7 @@ Once the switch is `"1"`, every step after the agreements waits for them again (
 
 ## WHOOP notice, copy version 6
 
-This is the wording the app shows on the WHOOP consent screen from health revision 24. Copy 6 follows copy 4 (WHOOP has no copy 5). The health plane accepts a new WHOOP grant on copy 4 or 6 and stores the version the grant named. On copy 4 Waldo stores WHOOP's readings only. On copy 6 it also stores WHOOP's own scores (recovery, day strain, sleep need and its parts, sleep performance and consistency, and a workout's strain). A grant that moves from copy 4 to copy 6 makes the next sync read the owner's whole WHOOP history again, so the scores arrive for the old days too.
+This is the wording the app shows on the WHOOP consent screen from health revision 24. Copy 6 follows copy 4 (WHOOP has no copy 5). The health plane accepts a new WHOOP grant on copy 4 or 6 and stores the version the grant named. On copy 4 Waldo stores WHOOP's readings only. On copy 6 it also stores WHOOP's own scores (recovery, day strain, sleep need and its parts, sleep performance and consistency, and a workout's strain), and keeps the owner's whole WHOOP history for as long as they keep their account, with no separate long-history step (owner ruling, 13 December 2026). A grant that moves from copy 4 to copy 6 makes the next sync read the owner's whole WHOOP history again, so the scores arrive for the old days too.
 
 **Screen title:** Connect WHOOP
 
@@ -55,7 +55,7 @@ This is the wording the app shows on the WHOOP consent screen from health revisi
 
 > **What it reads.** Your sleep (time asleep, stages, time in bed, sleep cycles, disturbances, efficiency, and WHOOP's sleep need, debt, performance and consistency), your naps, your recovery (WHOOP's recovery score, heart rate variability, resting heart rate, breathing rate, blood oxygen and skin temperature), your day's strain and steps, your workouts (sport, time, strain, heart-rate zones, energy, distance and climb), and your height, weight and maximum heart rate. It always says which numbers are WHOOP's own scores.
 
-> **1. Store it.** Waldo stores your WHOOP data in its health store and works out your Form, Recovery and Load from it, so you can see them. When you connect, Waldo reads your WHOOP history: the last 90 days, or all of it if you also chose to keep your long health history. Readings are kept for 90 days, or for as long as you keep your account if you chose long health history, and daily summaries for 24 months.
+> **1. Store it.** Waldo stores your WHOOP data in its health store and works out your Form, Recovery and Load from it, so you can see them. When you connect, Waldo reads your whole WHOOP history, so it can learn what is normal for you and compare today with weeks, months and years before. Your WHOOP readings are kept for as long as you keep your account, and daily summaries for 24 months. Taking back this yes deletes them.
 
 > **2. Let Waldo's AI models use it.** To plan your day and answer you, Waldo sends your WHOOP data, the readings themselves included, to the companies that provide its AI models, today OpenAI and Anthropic. They are third parties. This happens only if you give this second yes. Waldo never uses your WHOOP data to create, develop, test, train, fine-tune or improve any model, prompt or eval.
 
@@ -67,7 +67,7 @@ This is the wording the app shows on the WHOOP consent screen from health revisi
 
 What copy 6 changes from copy 4, and why each is true today:
 - **The readings reach the model.** Copy 4 said only zones reached the AI providers. Since the owner's rulings, the owner's own wearable readings reach model context and owner-channel replies in full (beta ruling in `CLAUDE.md`; ruling of 7 December 2026: full health to the model, disclosed, with no new gate). So copy 6 says so.
-- **Long history.** The import reaches back as far as the owner's history horizon allows: 90 days without the long-history consent, the whole WHOOP history with it (`HEALTH_PLANE_AMENDMENT.md`, "Long history with consent").
+- **Whole history under this one yes.** The import reads the owner's whole WHOOP history and keeps it while the account is active, with no separate long-history step (owner ruling, 13 December 2026; `HEALTH_PLANE_AMENDMENT.md`, "WHOOP's whole history under copy 6"). Under copy 4, WHOOP keeps 90 days unless the owner gave the long-history consent.
 - **Every kind named.** Health revision 24 stores every number WHOOP's API offers (`WHOOP_AND_OURA_2026-10-21.md`, "What Waldo reads from WHOOP"), and the notice lists them.
 - **Langfuse is named in the notice.** Staging trace capture is opted in by testers (owner rulings of 10 and 22 October 2026). The line goes when capture goes, as a new copy version.
 

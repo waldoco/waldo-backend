@@ -6,6 +6,9 @@
 -- Readings of the eight kinds already stored must be deleted first, or the restored check refuses to add:
 --   delete from waldo.health_samples where signal in ('provider_recovery','provider_day_strain','provider_sleep_need','provider_sleep_performance','provider_sleep_consistency','nap','skin_temperature','max_heart_rate');
 -- Grants are untouched by create or replace.
+-- 20261210100000 also re-created waldo.health_retention_apply and waldo.health_retention_sweep with a per-source horizon; they
+-- are restored below as 20261129110000 made them and the two-argument horizon is dropped, so a WHOOP reading older than the
+-- owner's horizon is deleted at the next sweep.
 alter table waldo.health_samples drop constraint health_samples_signal_check;
 alter table waldo.health_samples add constraint health_samples_signal_check check (signal in ('sleep_duration','sleep_efficiency','sleep_midpoint','overnight_hrv','resting_heart_rate',
   'daylight_duration','movement_duration','heart_rate_window','hrv_window','spo2','respiratory_rate','steps_window','active_energy_window','workout',
@@ -388,3 +391,67 @@ begin
   insert into waldo.health_requests(owner_id, request_id, operation, payload_digest, response) values (v_owner, v_id, 'consent_grant', md5(p_payload), v_result);
   return v_result;
 end $$;
+
+create or replace function waldo.health_retention_apply(p_owner uuid, p_auth uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_raw integer; v_requests integer; v_context integer; v_cut date := (now() at time zone 'UTC')::date - 733;
+begin
+  delete from waldo.health_samples where owner_id = p_owner
+    and ((payload is not null and end_at < waldo.health_raw_horizon(p_owner)) or (payload is null and deleted_at < now() - interval '90 days'));
+  get diagnostics v_raw = row_count;
+  delete from waldo.health_requests where owner_id = p_owner and created_at < now() - interval '90 days';
+  get diagnostics v_requests = row_count;
+  delete from public.health_context_daily where user_id = p_auth and day < v_cut;
+  get diagnostics v_context = row_count;
+  delete from waldo.health_context_basis where owner_id = p_owner and day < v_cut;
+  delete from waldo.health_ingest_refusals where owner_id = p_owner and day < (now() at time zone 'UTC')::date - 30;
+  delete from waldo.health_medication_doses where owner_id = p_owner and due_at < now() - interval '90 days';
+  delete from waldo.screen_time_days where owner_id = p_owner and day < (now() at time zone 'UTC')::date - 90;
+  delete from waldo.screen_time_requests where owner_id = p_owner and created_at < now() - interval '90 days';
+  delete from waldo.device_place_latest where owner_id = p_owner and timezone_observed_at < now() - interval '30 days';
+  update waldo.device_place_latest set place = null, place_observed_at = null where owner_id = p_owner and place_observed_at < now() - interval '30 days';
+  delete from waldo.device_context_requests where owner_id = p_owner
+    and created_at < now() - case when operation = 'place_ingest' then interval '7 days' else interval '90 days' end;
+  return jsonb_build_object('raw_deleted', v_raw, 'requests_deleted', v_requests, 'context_deleted', v_context);
+end $$;
+
+create or replace function waldo.health_retention_sweep(p_payload text, p_at bigint, p_sig text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_body jsonb; v_limit integer; v_owner record; v_n integer := 0; v_more boolean := false; v_one jsonb;
+  v_raw integer := 0; v_requests integer := 0; v_context integer := 0;
+begin
+  if p_payload is null or waldo.router_signed('health.retention_sweep.' || md5(p_payload), p_at, p_sig) is distinct from true then
+    raise exception 'unsigned router call' using errcode = '42501';
+  end if;
+  begin v_body := p_payload::jsonb; exception when others then return '{"error":"invalid_request"}'; end;
+  if jsonb_typeof(v_body) is distinct from 'object' or exists (select 1 from jsonb_object_keys(v_body) k where k <> 'limit')
+    or jsonb_typeof(v_body->'limit') is distinct from 'number' or (v_body->>'limit') !~ '^[0-9]{1,3}$'
+    or (v_body->>'limit')::integer not between 1 and 200 then return '{"error":"invalid_request"}'; end if;
+  v_limit := (v_body->>'limit')::integer;
+  for v_owner in
+    select o.id, o.auth_user_id from waldo.owners o
+    where exists (select 1 from waldo.health_samples s where s.owner_id = o.id
+        and ((s.payload is not null and s.end_at < waldo.health_raw_horizon(o.id)) or (s.payload is null and s.deleted_at < now() - interval '90 days')))
+      or exists (select 1 from waldo.health_requests r where r.owner_id = o.id and r.created_at < now() - interval '90 days')
+      or exists (select 1 from public.health_context_daily d where d.user_id = o.auth_user_id and d.day < (now() at time zone 'UTC')::date - 733)
+      or exists (select 1 from waldo.health_context_basis b where b.owner_id = o.id and b.day < (now() at time zone 'UTC')::date - 733)
+      or exists (select 1 from waldo.health_ingest_refusals f where f.owner_id = o.id and f.day < (now() at time zone 'UTC')::date - 30)
+      or exists (select 1 from waldo.health_medication_doses m where m.owner_id = o.id and m.due_at < now() - interval '90 days')
+      or exists (select 1 from waldo.screen_time_days t where t.owner_id = o.id and t.day < (now() at time zone 'UTC')::date - 90)
+      or exists (select 1 from waldo.screen_time_requests q where q.owner_id = o.id and q.created_at < now() - interval '90 days')
+      or exists (select 1 from waldo.device_place_latest p where p.owner_id = o.id and p.place_observed_at < now() - interval '30 days')
+      or exists (select 1 from waldo.device_place_latest p where p.owner_id = o.id and p.timezone_observed_at < now() - interval '30 days')
+      or exists (select 1 from waldo.device_context_requests c where c.owner_id = o.id
+        and c.created_at < now() - case when c.operation = 'place_ingest' then interval '7 days' else interval '90 days' end)
+    order by o.id limit v_limit + 1 for update of o skip locked
+  loop
+    if v_n = v_limit then v_more := true; exit; end if;
+    v_one := waldo.health_retention_apply(v_owner.id, v_owner.auth_user_id);
+    v_n := v_n + 1;
+    v_raw := v_raw + (v_one->>'raw_deleted')::integer;
+    v_requests := v_requests + (v_one->>'requests_deleted')::integer;
+    v_context := v_context + (v_one->>'context_deleted')::integer;
+  end loop;
+  return jsonb_build_object('owners', v_n, 'more', v_more, 'raw_deleted', v_raw, 'requests_deleted', v_requests, 'context_deleted', v_context);
+end $$;
+drop function if exists waldo.health_raw_horizon(uuid, text);

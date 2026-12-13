@@ -59,7 +59,7 @@ from waldo.owners o where o.do_name = :'owner';
 | WHOOP app scopes | WHOOP developer dashboard: the app has all six scopes (`offline read:profile read:body_measurement read:cycles read:recovery read:sleep read:workout`); the redirect URL is the staging Worker's `/oauth/whoop/callback` and the v2 webhook URL points at staging | as listed |
 | Worker secrets | `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET`, `WHOOP_REDIRECT_URI` set on staging; edge client seeded (`docs/ops/PRE_REGISTERED_OAUTH_CLIENTS.md`) | routes answer, not `not_configured` |
 | Member's grants | Q2 | `storage_compute` and `model_processing`, `withdrawn_at` null; version 6 for WHOOP's own scores to be stored (version 4 stores readings only) |
-| Member's horizon | Q5 | note it: `long_history` true imports the whole WHOOP history, false imports 90 days |
+| Member's horizon | Q2, Q5 | a WHOOP grant on version 6 imports the whole WHOOP history; on version 4, `long_history` true imports all of it and false imports 90 days |
 
 ## Hour 0: connect and history import
 
@@ -71,7 +71,7 @@ from waldo.owners o where o.do_name = :'owner';
    `{"hop":"whoop","ok":true,"code":"backfill_done"}`. Each pass logs one `rate_remaining_*` and, when WHOOP sends the header, one
    `cache_*` word.
 4. Q3: one row, `status = 'active'`, `scopes` holds all six.
-5. Q1: `oldest_day` reaches the member's first WHOOP night (long history) or 90 days back (no long history), and the kinds include
+5. Q1: `oldest_day` reaches the member's first WHOOP night (version 6, or long history) or 90 days back (version 4 without long history), and the kinds include
    `sleep_duration`, `sleep_midpoint`, `sleep_efficiency`, `overnight_hrv`, `resting_heart_rate`, `respiratory_rate`,
    `provider_recovery`, `provider_sleep_need`, `provider_sleep_performance`, `provider_sleep_consistency`, `provider_day_strain`,
    `workout` (if the member trained), `nap` (if they napped), `spo2` and `skin_temperature` (4.0 and later straps only), and one

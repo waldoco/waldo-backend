@@ -69,8 +69,18 @@ describe('WHOOP history walk', () => {
     expect(nights(h.plane)).toHaveLength(40);
   });
 
-  it('stops at the 90-day horizon without the long-history grant, and walks on from there once the owner grants it', async () => {
+  it('walks WHOOP\'s whole history under a copy-6 grant without the long-history grant', async () => {
     const plane = newPlane();
+    plane.longHistory = false;
+    const h = await connected({ plane });
+    for (const i of [1, 60, 100, 300]) addNight(h.world, i);
+    expect(await h.owner.sync()).toBe('synced');
+    expect(nights(h.plane)).toHaveLength(4);
+  });
+
+  it('stops at the 90-day horizon under copy 4 without the long-history grant, and walks on from there once the owner grants it', async () => {
+    const plane = newPlane();
+    plane.copy = 4;
     plane.longHistory = false;
     const h = await connected({ plane });
     for (const i of [1, 60, 100, 300]) addNight(h.world, i);
@@ -83,8 +93,9 @@ describe('WHOOP history walk', () => {
     expect(nights(h.plane)).toHaveLength(4);
   });
 
-  it('reads the horizon as the raw retention when the health plane cannot say it', async () => {
+  it('reads the horizon as the raw retention under copy 4 when the health plane cannot say it', async () => {
     const plane = newPlane();
+    plane.copy = 4;
     plane.longHistory = null;
     const h = await connected({ plane });
     for (const i of [1, 100]) addNight(h.world, i);

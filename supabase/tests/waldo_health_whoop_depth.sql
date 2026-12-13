@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(31);
 delete from vault.secrets where name='waldo_router_hmac';
 select vault.create_secret('fixture-router','waldo_router_hmac');
 
@@ -117,6 +117,22 @@ select is(pg_temp.h('ingest','whoop-six',pg_temp.batch('depth-span-0001','whoop'
 select is(pg_temp.h('ingest','whoop-six',pg_temp.batch('depth-span-0002','whoop',jsonb_build_array(
   pg_temp.r('whoop:long:provider_sleep_performance','provider_sleep_performance','percent',80,jsonb_build_object('method','whoop',
     'day',(current_date-2)::text,'start_at',(current_date-3)::text||'T23:00:00Z','end_at',(current_date-1)::text||'T00:30:00Z'))),true))->'rejected'->0->>'reason','invalid_sample','another kind on a day between its start and end is still refused');
+
+-- Copy 6 keeps WHOOP's whole history with no long-history step (owner ruling, 13 December 2026). A device source, and WHOOP
+-- under copy 4, keep 90 days.
+create function pg_temp.old(id text) returns jsonb language sql as $$
+  select pg_temp.r(id,'sleep_duration','minutes',410,jsonb_build_object('method','asleep_duration','day',(current_date-200)::text,
+    'start_at',(current_date-200)::text||'T00:00:00Z','end_at',(current_date-200)::text||'T07:00:00Z')) $$;
+select is(pg_temp.h('ingest','whoop-six',pg_temp.batch('depth-old-00001','whoop',jsonb_build_array(pg_temp.old('whoop:old:sleep_duration'))))->>'accepted','1','under copy 6 a WHOOP night 200 days old is stored');
+select is(pg_temp.h('ingest','whoop-six',pg_temp.batch('depth-old-00002','apple',jsonb_build_array(pg_temp.old('HK:old'))))->>'accepted','0','the same owner''s Apple night 200 days old is not');
+select is(pg_temp.h('ingest','whoop-four',pg_temp.batch('depth-old-00003','whoop',jsonb_build_array(pg_temp.old('whoop:old4:sleep_duration'))))->>'accepted','0','nor a WHOOP night 200 days old under copy 4');
+update waldo.health_samples set end_at = now() - interval '200 days', start_at = now() - interval '200 days 7 hours'
+  where sample_id in ('HK:watch','whoop:w5:workout');
+select ok(not (waldo.health_retention_sweep('{"limit":200}',extract(epoch from now())::bigint,
+  pg_temp.sig('health.retention_sweep.'||md5('{"limit":200}'),extract(epoch from now())::bigint)) ? 'error'),'the retention sweep runs');
+select is((select array_agg(s.sample_id order by s.sample_id) from waldo.health_samples s
+  where s.sample_id in ('whoop:old:sleep_duration','HK:watch','whoop:w5:workout') and s.payload is not null),array['whoop:old:sleep_duration'],
+  'the sweep keeps the copy-6 WHOOP night and deletes the aged Apple reading and the aged copy-4 WHOOP reading');
 
 -- Withdrawing storage removes every WHOOP kind.
 select pg_temp.h('consent_withdraw','whoop-six',jsonb_build_object('request_id','depth-withdraw-1','source','whoop','purpose','storage_compute','expected_epoch',1));

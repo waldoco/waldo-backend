@@ -58,8 +58,8 @@ A device source's consent screen is copy version 2. WHOOP's is its own, copy ver
 WHOOP carries `version: 6`, or `version: 4` from an app build that still shows copy 4 (a new grant must name a version its source is
 granting on, in the contract and in the health plane, which stores it, so a stored grant shows which notice it rested on; reading one
 back accepts every version its source has had, WHOOP's being 2, 3, 4 and 6, so a later copy change does not break a stored grant).
-Copy 6 names every kind Waldo reads, says the readings themselves reach the AI providers, says the import reaches back 90 days or,
-with the long-history consent, through the whole WHOOP history, and names Langfuse while staging capture stays on. Its wording is in
+Copy 6 names every kind Waldo reads, says the readings themselves reach the AI providers, says the import reads the whole WHOOP history and keeps it
+while the account is active (owner ruling, 13 December 2026: no separate long-history step for WHOOP), and names Langfuse while staging capture stays on. Its wording is in
 `docs/app/ONBOARDING_AND_CONSENT_2026-10-21.md`. The wording is the app and onboarding lane's; the backend fixes what it must say, taken from
 WHOOP's terms (§3 and §4 above):
 
@@ -107,12 +107,12 @@ change item 3.
   next refresh then meets a spent token and asks the owner to reconnect.
 - Sync: a `provider_sync` schedule entry (a daily interval, no model turn). On connect it walks the owner's WHOOP history backwards a
   month at a time (sleep, recovery, workouts, and cycles where granted), as far as the owner's history horizon allows: the whole
-  history under the long-history consent, else the 90 days raw retention keeps. A month with no records costs one more request per
+  history under a copy-6 grant or the long-history consent, else the 90 days raw retention keeps. A month with no records costs one more request per
   kind (sleep, and cycles where granted) that finds the newest older record, so the walk jumps a gap and ends where WHOOP has
   nothing older. WHOOP's limits (100 requests a minute, 10,000 a day) are the whole client's, shared by every owner: a pass stops
   after about 60 requests of its own or when WHOOP's `X-RateLimit-Remaining` says fewer than 25 are left, and the walk resumes about
   a minute later (or after WHOOP's `X-RateLimit-Reset`, if longer) from the month it reached (`whoop:history`). The walk belongs to
-  one storage grant on one copy: a new epoch (a withdrawal and a new grant) or a move to copy 6 starts it over; a long-history
+  one storage grant on one copy: a new epoch (a withdrawal and a new grant) or a move to copy 6 starts it over; under copy 4, a long-history
   consent given later carries it on from where it stopped. Every later pass reconciles the last three days and reads the body
   measurements. A webhook only makes the owner object fetch; the fetch uses the owner's own token.
 - Facts: a pass or webhook that commits readings from the last three days writes a `health_landed` fact (source `whoop`, the
