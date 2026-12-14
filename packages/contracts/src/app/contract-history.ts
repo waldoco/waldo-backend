@@ -48,6 +48,7 @@ export const APP_CONTRACT_CHANGES: Readonly<Record<string, Readonly<Record<numbe
     21: 'The watch app\'s all-day heart rate, steps, blood oxygen and resting heart rate, in the same batch.',
     22: 'More kinds from the phone\'s health store: hourly totals and means, single readings, blood pressure, alerts, ECG result, State of Mind and a coarse workout route.',
     23: 'The night the watch app saw asleep: its time asleep and midpoint, in the same batch.',
+    24: 'Every kind WHOOP\'s API gives: its own recovery, day strain, sleep need, performance and consistency, naps, skin temperature, stage totals and workout strain; WHOOP\'s consent copy 6; a connection says which kinds it lacks.',
   },
   approvals: {
     2: 'A calendar change shows its guests, place, calendar, account and time zone.',
