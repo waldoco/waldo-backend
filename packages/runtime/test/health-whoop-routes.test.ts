@@ -105,12 +105,16 @@ const webhook = async (body: unknown, over: { signature?: string; timestamp?: st
   const raw = typeof body === 'string' ? body : JSON.stringify(body);
   const timestamp = over.timestamp ?? '1790000000000';
   const { owners, sent } = capture(() => Response.json({ result: 'handled' }));
+  const later: Promise<unknown>[] = [];
   const response = await handleWhoopWebhook(new Request(`https://w.test${WHOOP_WEBHOOK_PATH}`, {
     method: over.method ?? 'POST', headers: { 'x-whoop-signature': over.signature ?? await whoopSignature(CLIENT_SECRET, timestamp, raw), 'x-whoop-signature-timestamp': timestamp },
     ...((over.method ?? 'POST') === 'POST' ? { body: raw } : {}),
-  }), { ...ENV_BASE, OWNER_DO: owners, ...over.env } as never);
+  }), { ...ENV_BASE, OWNER_DO: owners, ...over.env } as never, work => { later.push(work); });
+  await Promise.all(later);
   return { response, sent };
 };
+const signedHint = async (raw = JSON.stringify(webhookBody())) =>
+  new Request(`https://w.test${WHOOP_WEBHOOK_PATH}`, { method: 'POST', headers: { 'x-whoop-signature': await whoopSignature(CLIENT_SECRET, '1', raw), 'x-whoop-signature-timestamp': '1' }, body: raw });
 
 describe('the WHOOP webhook', () => {
   it('proves WHOOP sent it, finds the owner by WHOOP account, and tells that owner only the kind and the record id', async () => {
@@ -149,17 +153,39 @@ describe('the WHOOP webhook', () => {
     expect(rpcs).toEqual([]);
   });
 
-  it('asks WHOOP to deliver again only when an owner object could not take the hint', async () => {
+  it('answers WHOOP as soon as the signature holds, before the owner has fetched anything, and hands the hint over afterwards', async () => {
     routeRows = [{ do_name: 'owner-a', connection: 'c-1' }];
-    const unreachable = await handleWhoopWebhook(new Request(`https://w.test${WHOOP_WEBHOOK_PATH}`, { method: 'POST', headers: { 'x-whoop-signature': await whoopSignature(CLIENT_SECRET, '1', JSON.stringify(webhookBody())), 'x-whoop-signature-timestamp': '1' }, body: JSON.stringify(webhookBody()) }),
-      { ...ENV_BASE, OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => { throw new Error('away'); } }) } } as never);
-    expect(unreachable.status).toBe(503);
-    for (const [result, status] of [['failed', 503], ['rate_limited', 503], ['needs_reconnect', 200], ['consent_required', 200], ['duplicate', 200], ['handled', 200]] as const) {
-      const raw = JSON.stringify(webhookBody());
-      const { owners } = capture(() => Response.json({ result }));
-      const response = await handleWhoopWebhook(new Request(`https://w.test${WHOOP_WEBHOOK_PATH}`, { method: 'POST', headers: { 'x-whoop-signature': await whoopSignature(CLIENT_SECRET, '1', raw), 'x-whoop-signature-timestamp': '1' }, body: raw }), { ...ENV_BASE, OWNER_DO: owners } as never);
-      expect([result, response.status]).toEqual([result, status]);
-    }
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const { owners, sent } = capture(async () => { await held; return Response.json({ result: 'handled' }); });
+    const later: Promise<unknown>[] = [];
+    const response = await handleWhoopWebhook(await signedHint(), { ...ENV_BASE, OWNER_DO: owners } as never, work => { later.push(work); });
+    expect(response.status).toBe(200);
+    expect(later).toHaveLength(1);
+    release();
+    await Promise.all(later);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!.text)).toMatchObject({ type: 'sleep.updated' });
+  });
+
+  it('answers 200 whatever the owner object says or whether it could be reached, and says in the log which hints were not delivered', async () => {
+    routeRows = [{ do_name: 'owner-a', connection: 'c-1' }];
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
+    try {
+      const later: Promise<unknown>[] = [];
+      const unreachable = await handleWhoopWebhook(await signedHint(), { ...ENV_BASE, OWNER_DO: { idFromName: (n: string) => n, get: () => ({ fetch: async () => { throw new Error('away'); } }) } } as never, work => { later.push(work); });
+      await Promise.all(later);
+      expect(unreachable.status).toBe(200);
+      expect(lines.some(line => line.includes('"hint_undelivered"'))).toBe(true);
+      for (const result of ['failed', 'rate_limited', 'needs_reconnect', 'consent_required', 'duplicate', 'handled'] as const) {
+        const { owners } = capture(() => Response.json({ result }));
+        const pending: Promise<unknown>[] = [];
+        const response = await handleWhoopWebhook(await signedHint(), { ...ENV_BASE, OWNER_DO: owners } as never, work => { pending.push(work); });
+        await Promise.all(pending);
+        expect([result, response.status]).toEqual([result, 200]);
+      }
+    } finally { spy.mockRestore(); }
   });
 
   it('is absent without its configuration, refuses other methods, and bounds the body', async () => {

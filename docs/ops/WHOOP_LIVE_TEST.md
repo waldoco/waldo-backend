@@ -104,7 +104,8 @@ WHOOP access tokens last about an hour, and the edge refreshes one about two min
 4. Q4 with `\set kind 'provider_day_strain'`: today's row has a `revision` after the workout ended (the webhook re-read the cycle).
 5. A `health_landed` fact from `whoop` for today names `workout`. Ask the member in Waldo "how hard was that workout?": the reply
    uses WHOOP's strain and zone minutes and calls the strain WHOOP's.
-6. Fails if: `hint_failed`, `hint_rate_limited` repeated, or the workout row is missing after the next daily pass.
+6. Fails if: `hint_undelivered`, `hint_failed`, `hint_rate_limited` repeated, or the workout row is missing after the pass that
+   a failed hint brings forward (within 15 minutes).
 7. `cycles_deferred` alone is not a failure: the cycle read after the webhook failed and the next pass catches it up.
 
 ## Night 1 into morning: sleep, recovery

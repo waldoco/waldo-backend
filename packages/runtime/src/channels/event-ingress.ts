@@ -191,12 +191,12 @@ export const handleGmailPush = async (request: Request, env: EventIngressEnv, co
 export const handleEventIngress = async (
   request: Request,
   env: EventIngressEnv,
-  _waitUntil: (work: Promise<unknown>) => void,
+  waitUntil: (work: Promise<unknown>) => void,
 ): Promise<Response> => {
   const url = new URL(request.url);
   if (url.pathname === CALENDAR_PUSH_PATH) return handleCalendarPush(request, env);
   if (url.pathname === GMAIL_PUSH_PATH) return handleGmailPush(request, env);
-  if (url.pathname === WHOOP_WEBHOOK_PATH) return handleWhoopWebhook(request, env);
+  if (url.pathname === WHOOP_WEBHOOK_PATH) return handleWhoopWebhook(request, env, waitUntil);
   const source = url.pathname.slice(EVENT_INGRESS_PREFIX.length).replace(/\/+$/, '');
   const config = parseEventSources(env.WALDO_EVENT_SOURCES)[source];
   if (request.method !== 'POST' || !config || !env.OWNER_DO || !source || source.length>60 || source.includes('/')) {
