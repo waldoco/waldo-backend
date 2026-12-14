@@ -124,7 +124,10 @@ change item 3.
   WHOOP's terms bar keeping cached copies "longer than permitted by the cache header"; the header is logged to learn what WHOOP
   sends before anything relies on it.
 - Webhook: `POST /events/whoop`, signature `X-WHOOP-Signature` = base64(HMAC-SHA256(timestamp + raw body, client secret)), checked against the
-  raw body; deduped on `trace_id`. WHOOP can miss a webhook, so the daily sync reconciles.
+  raw body; deduped on `trace_id`. The route answers 200 as soon as the signature holds and hands the hint to the owner object
+  after it, as WHOOP asks (a 2XX within about a second), so WHOOP never delivers a hint twice. A hint whose fetch fails brings the
+  owner's next pass forward (15 minutes, or when WHOOP's rate limit resets), and an owner object that could not be reached
+  (`hint_undelivered`) catches up on its daily pass. WHOOP can also miss a webhook, which the daily sync reconciles.
 - Disconnect: `POST /app/v1/health/providers/disconnect` revokes at WHOOP (`DELETE /v2/user/access`, through the edge), has the edge
   mark the connection revoked and delete the Vault secret, and cancels the sync entry.
 - Withdrawing a grant is a separate act in the health plane. Withdrawing `storage_compute`: the database refuses new WHOOP readings and

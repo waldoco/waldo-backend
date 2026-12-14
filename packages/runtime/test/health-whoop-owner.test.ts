@@ -364,11 +364,22 @@ describe('WHOOP webhooks as hints', () => {
     expect(await harness().owner.hint({ type: 'sleep.updated', id: 'x', trace: 'abcdefgh' })).toBe('ignored');
   });
 
-  it('leaves a hint unhandled, so WHOOP\'s redelivery or the next reconcile catches it, when the fetch fails', async () => {
+  it('brings the next pass forward when a hint cannot fetch, since WHOOP was answered before the fetch and will not deliver again', async () => {
     const h = await connected();
+    expect(await h.owner.sync()).toBe('synced');
+    const daily = h.armed.at(-1)!;
+    expect(daily).toBe(NOW + DAY);
     const n = addNight(h.world, 0);
-    h.world.limited = { until: NOW + 10_000 };
+    h.world.limited = { until: NOW + 120_000 };
     expect(await h.owner.hint({ type: 'sleep.updated', id: n.sleep.id as string, trace: 'trace-dddd-0001' })).toBe('rate_limited');
+    const soon = h.armed.at(-1)!;
+    expect(soon).toBeGreaterThan(h.clock.now);
+    expect(soon).toBeLessThan(daily);
+    // A second failure while that pass waits never pushes it later.
+    const count = h.armed.length;
+    h.clock.now += 20_000;
+    expect(await h.owner.hint({ type: 'sleep.updated', id: n.sleep.id as string, trace: 'trace-dddd-0002' })).toBe('rate_limited');
+    expect(h.armed.length).toBe(count);
     h.world.limited = null;
     expect(await h.owner.hint({ type: 'sleep.updated', id: n.sleep.id as string, trace: 'trace-dddd-0001' })).toBe('handled');
   });
