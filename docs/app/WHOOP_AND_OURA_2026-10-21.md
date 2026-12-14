@@ -202,8 +202,8 @@ test with real members is `docs/ops/WHOOP_LIVE_TEST.md`.
    the client id must match, and its secret is sent only to the pinned token endpoint. Use `oauth_client_seed`; seeding again rotates
    the secret. Steps are in `docs/ops/PRE_REGISTERED_OAUTH_CLIENTS.md`:
    `select waldo.oauth_client_seed('https://api.prod.whoop.com', '<worker host>/oauth/whoop/callback', '<client id>', 'client_secret_post', :'client_secret', 'https://api.prod.whoop.com/oauth/oauth2/token', null);`
-5. Apply migrations `20261021150000_health_wearables_zone_change.sql`, `20261210100000_health_whoop_depth.sql` and
-   `20261210110000_health_whoop_depth_query.sql` to the health plane before the deploy that reads them, and deploy the `oauth-proxy`
+5. Apply migrations `20261021150000_health_wearables_zone_change.sql`, `20261210100000_health_whoop_depth.sql`,
+   `20261210110000_health_whoop_depth_query.sql` and `20261214100000_health_whoop_one_yes.sql` to the health plane before the deploy that reads them, and deploy the `oauth-proxy`
    Edge Function from the same merge (it forwards WHOOP's `Cache-Control`). The first registers WHOOP
    with the `oauth-proxy` custodian, so it needs the connections migration that creates `waldo.connection_custody`, and the `oauth-proxy`
    Edge Function must be deployed before a connection can start.
