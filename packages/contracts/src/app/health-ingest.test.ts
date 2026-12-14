@@ -32,12 +32,12 @@ describe('health consent', () => {
     rejected(healthConsentGrantV1Schema, [{ ...grant, source: 'garmin' }, { ...grant, source: 'oura' }]);
   });
   it('carries the copy version that names intraday window summaries for a device source and the WHOOP-specific notice for WHOOP', () => {
-    expect([HEALTH_CONSENT_VERSION_V1, HEALTH_PROVIDER_CONSENT_VERSION_V1, HEALTH_PROVIDER_SCORES_CONSENT_VERSION_V1]).toEqual([2, 6, 6]);
-    expect((['apple', 'samsung', 'health_connect', 'whoop'] as const).map(healthConsentVersionV1)).toEqual([2, 2, 2, 6]);
+    expect([HEALTH_CONSENT_VERSION_V1, HEALTH_PROVIDER_CONSENT_VERSION_V1, HEALTH_PROVIDER_SCORES_CONSENT_VERSION_V1]).toEqual([2, 7, 6]);
+    expect((['apple', 'samsung', 'health_connect', 'whoop'] as const).map(healthConsentVersionV1)).toEqual([2, 2, 2, 7]);
   });
-  it('lets a WHOOP grant name copy 4, which a build still shows, or copy 6, and nothing else', () => {
-    for (const version of [4, 6]) expect(healthConsentGrantV1Schema.safeParse({ ...grant, source: 'whoop', version }).success, `whoop ${version}`).toBe(true);
-    rejected(healthConsentGrantV1Schema, [5, 7, 2, 3].map(version => ({ ...grant, source: 'whoop', version })));
+  it('lets a WHOOP grant name copy 4 or 6, which builds still show, or copy 7, and nothing else', () => {
+    for (const version of [4, 6, 7]) expect(healthConsentGrantV1Schema.safeParse({ ...grant, source: 'whoop', version }).success, `whoop ${version}`).toBe(true);
+    rejected(healthConsentGrantV1Schema, [5, 8, 2, 3].map(version => ({ ...grant, source: 'whoop', version })));
     expect(healthConsentListV1Schema.safeParse({ consents: [{ consent_class: 'health_processing', source: 'whoop', purpose: 'model_processing', version: 6, status: 'granted', epoch: 1, granted_at: '2026-10-10T00:00:00Z', withdrawn_at: null, deletion_state: 'not_required' }] }).success).toBe(true);
   });
   it('ties a grant to the copy of its own source: WHOOP on the device copy, or a device source on the WHOOP copy, is refused', () => {
@@ -457,7 +457,7 @@ describe('health settings', () => {
 describe('health routes', () => {
   it('declares authenticated routes, an idempotency key on every write, and the streamed body bound', () => {
     expect(appHealthRoutesV1.map(route => `${route.method} ${route.path}`)).toEqual([
-      'GET /app/v1/health/consents', 'POST /app/v1/health/consents', 'POST /app/v1/health/consents/withdraw', 'POST /app/v1/health/ingest', 'GET /app/v1/health/scores',
+      'GET /app/v1/health/consents', 'POST /app/v1/health/consents', 'POST /app/v1/health/consents/both', 'POST /app/v1/health/consents/withdraw', 'POST /app/v1/health/ingest', 'GET /app/v1/health/scores',
       'GET /app/v1/health/scores/history', 'GET /app/v1/health/settings', 'PUT /app/v1/health/settings',
     ]);
     for (const route of appHealthRoutesV1) {
@@ -1079,10 +1079,9 @@ describe('health revision 24: a provider\'s own measures, naps, skin temperature
   const workout = { ...at, sample_id: 'whoop:w-1:workout', signal: 'workout', unit: 'minutes', activity: 'running', value: 45, start_at: '2026-11-26T18:00:00+05:30', end_at: '2026-11-26T18:45:00+05:30',
     avg_hr_bpm: 148, max_hr_bpm: 181, hr_zones: { basis: 'provider', lower_bounds_bpm: null, seconds: [300, 600, 900, 600, 300] }, strain: { value: 11.2, method: 'whoop' }, percent_recorded: 98.5, elevation_change_m: -12 };
   const valid = { recovery, strain, need, performance, consistency, nap, skin, height, maxHr, asleep, workout };
-  it('is health revision 24, the newest, and names the five provider scores', () => {
+  it('is health revision 24 and names the five provider scores', () => {
     expect(HEALTH_PROVIDER_SCORES_REVISION_V1).toBe(24);
     expect(HEALTH_PROVIDER_SCORES_REVISION_V1).toBeGreaterThan(HEALTH_MORE_KINDS_REVISION_V1);
-    expect(HEALTH_CONTRACT_REVISION_V1).toBe(HEALTH_PROVIDER_SCORES_REVISION_V1);
     expect([...HEALTH_PROVIDER_SCORE_SIGNALS_V1]).toEqual(['provider_recovery', 'provider_day_strain', 'provider_sleep_need', 'provider_sleep_performance', 'provider_sleep_consistency']);
     for (const signal of [...HEALTH_PROVIDER_SIGNALS_V1, 'height']) expect(healthSignalV1Schema.safeParse(signal).success, signal).toBe(true);
   });

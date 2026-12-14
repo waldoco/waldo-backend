@@ -53,7 +53,7 @@ from waldo.owners o where o.do_name = :'owner';
 
 | Check | How | Pass |
 |---|---|---|
-| Migrations applied | `select version from supabase_migrations.schema_migrations where version in ('20261210100000', '20261210110000');` | two rows |
+| Migrations applied | `select version from supabase_migrations.schema_migrations where version in ('20261210100000', '20261210110000', '20261214100000');` | three rows |
 | Deploy carries health revision 24 | the Worker deployed from this branch's merge; `select pg_get_functiondef('waldo.health_ingest(text,text,bigint,text)'::regprocedure) like '%provider_recovery%';` | `t` |
 | oauth-proxy edge deployed | the edge function from the same merge (it forwards WHOOP's `Cache-Control`) | a pass logs a `cache_*` line |
 | WHOOP app scopes | WHOOP developer dashboard: the app has all six scopes (`offline read:profile read:body_measurement read:cycles read:recovery read:sleep read:workout`); the redirect URL is the staging Worker's `/oauth/whoop/callback` and the v2 webhook URL points at staging | as listed |
