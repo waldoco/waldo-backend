@@ -36,9 +36,10 @@ export const isHealthUploadSourceV1 = (source: string): boolean => source !== HE
 // had (WHOOP's grants were written on copies 2 and 3 before). The app owns the wording; a changed notice takes the next number.
 // Copy 6 (health revision 24) says what Waldo does with WHOOP data today: every kind WHOOP's API gives is stored, WHOOP's own
 // scores (recovery, strain, sleep performance, consistency and need) beside the readings; the readings themselves, not zones,
-// reach the AI models; and history goes back as far as WHOOP holds it when the owner has granted long history. A build still
-// showing copy 4 keeps granting on copy 4, and the grant is stored on the copy it named; WHOOP's own scores are stored only
-// under a storage grant on copy 6 or later (HEALTH_PROVIDER_SCORES_CONSENT_VERSION_V1), so a copy-4 owner gets the readings alone.
+// reach the AI models; and the owner's whole WHOOP history is read and kept under this one yes, with no long-history step. A
+// build still showing copy 4 keeps granting on copy 4, and the grant is stored on the copy it named; WHOOP's own scores and its
+// whole history are kept only under a storage grant on copy 6 or later (HEALTH_PROVIDER_SCORES_CONSENT_VERSION_V1), so a copy-4
+// owner gets the readings alone, for 90 days unless they granted long history.
 // WHOOP's copy skips 5 so its number never reads as another source's copy 5.
 export const HEALTH_PROVIDER_CONSENT_VERSION_V1 = 6;
 export const HEALTH_PROVIDER_SCORES_CONSENT_VERSION_V1 = 6;
