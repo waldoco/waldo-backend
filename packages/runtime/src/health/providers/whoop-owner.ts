@@ -419,9 +419,15 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
     if (cacheWord !== null) deps.log({ hop: 'whoop', ok: true, code: `cache_${cacheWord}` });
     lowestRemaining = null; resetSeconds = null; cacheWord = null;
     // The entry is a daily interval, so the scheduler keeps it armed after this run; a sooner `next` is a retry, and no `next` ends it.
-    if (next !== null) await deps.arm(next);
-    else await deps.disarm();
+    if (next !== null) await armAt(next);
+    else { await deps.disarm(); kv.delete('whoop:next'); }
     return result;
+  };
+  const armAt = async (at: number) => { await deps.arm(at); kv.put('whoop:next', at); };
+  // Only ever earlier: a hint that could not fetch must not delay a pass already due sooner, such as a walk resuming.
+  const passBy = async (at: number) => {
+    const armed = kv.get<number>('whoop:next');
+    if (armed === undefined || at < armed) await armAt(at);
   };
 
   // Each pass: the last few days and the body measurements, then as much of the walk through older history as WHOOP's limits
@@ -533,7 +539,9 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
       if (changed > 0) await deps.produce(pass.woke, pass.workout).catch(() => undefined);
       const result = classify(error);
       deps.log({ hop: 'whoop', ok: false, code: `hint_${result}` });
-      // A rate limit or a failure is caught up by the next reconcile; nothing is guessed in the meantime.
+      // WHOOP was answered before this fetch and will not deliver the hint again, so the next pass, which re-reads the last
+      // few days, comes sooner; nothing is guessed in the meantime.
+      if (result === 'rate_limited' || result === 'failed') await passBy(deps.now() + (error instanceof RateLimited ? error.afterMs : RETRY_MS)).catch(() => undefined);
       return result === 'idle' || result === 'synced' ? 'failed' : result;
     }
   };
@@ -571,7 +579,7 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
       kv.delete('whoop:lacks');
       kv.delete('whoop:told');
       kv.delete('whoop:body');
-      await deps.arm(deps.now());
+      await armAt(deps.now());
       deps.log({ hop: 'whoop', ok: true, code: 'linked' });
       return 'linked';
     } catch (error) {
@@ -610,7 +618,7 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
       try { revoked = await guard(() => api.revoke()); } catch { revoked = false; }
       try { await proxy.revoke(doName(), conn.id); } catch { /* the owner disconnects again; the edge refuses a call on a connection it no longer holds */ }
     }
-    for (const key of ['whoop:conn', 'whoop:cursor', 'whoop:history', 'whoop:reconnect', 'whoop:lacks', 'whoop:told', 'whoop:body']) kv.delete(key);
+    for (const key of ['whoop:conn', 'whoop:cursor', 'whoop:history', 'whoop:reconnect', 'whoop:lacks', 'whoop:told', 'whoop:body', 'whoop:next']) kv.delete(key);
     for (const [key] of [...kv.list<number>({ prefix: 'whoop:seen:' })]) kv.delete(key);
     await deps.disarm();
     deps.log({ hop: 'whoop', ok: true, code: 'disconnected' });

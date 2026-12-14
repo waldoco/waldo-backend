@@ -146,9 +146,10 @@ export const whoopSignature = async (clientSecret: string, timestamp: string, ra
 };
 
 // A webhook is a hint, never data: after its signature checks, only the kind of change and the record id go to the owner's
-// object, which fetches the record with the owner's own token. A delivery for an account no live connection holds is
-// acknowledged and dropped, so WHOOP does not retry it. Only a delivery that could not reach an owner's object asks for a retry.
-export const handleWhoopWebhook = async (request: Request, env: WhoopRoutesEnv): Promise<Response> => {
+// object, which fetches the record with the owner's own token. WHOOP asks for a 2XX within about a second, so the answer goes
+// as soon as the signature holds and the hand-over runs after it. WHOOP then never delivers that hint again: an owner object
+// whose fetch fails brings its next pass forward, and an owner object that could not be reached catches up on its daily pass.
+export const handleWhoopWebhook = async (request: Request, env: WhoopRoutesEnv, waitUntil: (work: Promise<unknown>) => void): Promise<Response> => {
   const config = whoopConfig(env), secret = env.WALDO_ROUTER_HMAC_SECRET, owners = env.OWNER_DO, call = signedRpc(env);
   if (request.method !== 'POST' || !config || !secret || !owners || !call) return notFound();
   const declared = Number(request.headers.get('content-length') ?? 0);
@@ -161,12 +162,14 @@ export const handleWhoopWebhook = async (request: Request, env: WhoopRoutesEnv):
   const { user_id: user, id, type, trace_id: trace } = body;
   // An unknown shape is acknowledged and dropped: a verified sender's noise must not become a retry storm.
   if (typeof user !== 'number' || !Number.isSafeInteger(user) || user <= 0 || typeof id !== 'string' || typeof type !== 'string' || typeof trace !== 'string') return new Response('ok');
-  try {
-    const rows = await call('health_provider_route', `provroute.whoop.${user}`, { p_provider: 'whoop', p_account: String(user) });
-    const targets = Array.isArray(rows) ? rows.filter((row): row is { do_name: string } => typeof (row as { do_name?: unknown })?.do_name === 'string') : [];
-    const answers = await Promise.all(targets.map(row => callOwnerProvider(owners, secret, row.do_name, 'hint', { type, id, trace })));
-    const retry = answers.some(answer => !answer || answer.status >= 500 || answer.json.result === 'failed' || answer.json.result === 'rate_limited');
-    log(retry ? 'hint_retry' : 'hint_routed', !retry);
-    return retry ? new Response('owner unavailable', { status: 503 }) : new Response('ok');
-  } catch { log('route_failed'); return new Response('unavailable', { status: 503 }); }
+  waitUntil((async () => {
+    try {
+      const rows = await call('health_provider_route', `provroute.whoop.${user}`, { p_provider: 'whoop', p_account: String(user) });
+      const targets = Array.isArray(rows) ? rows.filter((row): row is { do_name: string } => typeof (row as { do_name?: unknown })?.do_name === 'string') : [];
+      const answers = await Promise.all(targets.map(row => callOwnerProvider(owners, secret, row.do_name, 'hint', { type, id, trace }).catch(() => null)));
+      const undelivered = answers.some(answer => !answer || answer.status >= 500);
+      log(undelivered ? 'hint_undelivered' : 'hint_routed', !undelivered);
+    } catch { log('route_failed'); }
+  })());
+  return new Response('ok');
 };
