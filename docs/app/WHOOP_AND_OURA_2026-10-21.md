@@ -52,12 +52,14 @@ Owner decision for Oura (pick one):
 2. Oura owners reach Waldo through Apple Health or Health Connect on the device. The ring app writes there; no Oura API is used.
 3. Use Oura's MCP server at model time with nothing stored. This loses per-source baselines, so the trigger has nothing to compare against.
 
-## WHOOP consent copy (version 6)
+## WHOOP consent copy (version 7)
 
-A device source's consent screen is copy version 2. WHOOP's is its own, copy version 6 from health revision 24, and a new grant for
-WHOOP carries `version: 6`, or `version: 4` from an app build that still shows copy 4 (a new grant must name a version its source is
+A device source's consent screen is copy version 2. WHOOP's is its own: copy version 7 from health revision 25, copy 6 asked as one
+yes (the Connect tap sends `POST /app/v1/health/consents/both`, which records both grants on copy 7; owner ruling, 14 December 2026).
+A new grant for WHOOP carries `version: 7`, or `6` or `4` from an app build that still shows that copy (a new grant must name a version its source is
 granting on, in the contract and in the health plane, which stores it, so a stored grant shows which notice it rested on; reading one
-back accepts every version its source has had, WHOOP's being 2, 3, 4 and 6, so a later copy change does not break a stored grant).
+back accepts every version its source has had, WHOOP's being 2, 3, 4, 6 and 7, so a later copy change does not break a stored grant).
+Copy 7 stores, keeps and sends exactly what copy 6 does.
 Copy 6 names every kind Waldo reads, says the readings themselves reach the AI providers, says the import reads the whole WHOOP history and keeps it
 while the account is active (owner ruling, 13 December 2026: no separate long-history step for WHOOP), and names Langfuse while staging capture stays on. Its wording is in
 `docs/app/ONBOARDING_AND_CONSENT_2026-10-21.md`. The wording is the app and onboarding lane's; the backend fixes what it must say, taken from

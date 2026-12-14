@@ -41,15 +41,20 @@ export const isHealthUploadSourceV1 = (source: string): boolean => source !== HE
 // whole history are kept only under a storage grant on copy 6 or later (HEALTH_PROVIDER_SCORES_CONSENT_VERSION_V1), so a copy-4
 // owner gets the readings alone, for 90 days unless they granted long history.
 // WHOOP's copy skips 5 so its number never reads as another source's copy 5.
-export const HEALTH_PROVIDER_CONSENT_VERSION_V1 = 6;
+// Copy 7 (health revision 25) is copy 6 asked as one yes: tapping Connect WHOOP agrees to storing the data and to the AI models
+// using it, on one notice, and POST /app/v1/health/consents/both records both grants from that one tap (owner ruling, 14
+// December 2026: no separate switches per purpose). What Waldo stores, reads and sends is copy 6's, so copy 7 keeps WHOOP's
+// scores and whole history. A build at revision 24 still grants on 6, one purpose at a time.
+export const HEALTH_PROVIDER_CONSENT_VERSION_V1 = 7;
 export const HEALTH_PROVIDER_SCORES_CONSENT_VERSION_V1 = 6;
+export const HEALTH_ONE_YES_REVISION_V1 = 25;
 type HealthSourceV1 = z.infer<typeof healthSourceV1Schema>;
 // current: the copy a build should show now. granting: the copies a new grant may name. had: every copy a stored grant may carry.
 const CONSENT_COPY_V1: Readonly<Record<HealthSourceV1, Readonly<{ current: number; granting: readonly number[]; had: readonly number[] }>>> = {
   apple: { current: HEALTH_CONSENT_VERSION_V1, granting: [HEALTH_CONSENT_VERSION_V1], had: [HEALTH_CONSENT_VERSION_V1] },
   samsung: { current: HEALTH_CONSENT_VERSION_V1, granting: [HEALTH_CONSENT_VERSION_V1], had: [HEALTH_CONSENT_VERSION_V1] },
   health_connect: { current: HEALTH_CONSENT_VERSION_V1, granting: [HEALTH_CONSENT_VERSION_V1], had: [HEALTH_CONSENT_VERSION_V1] },
-  whoop: { current: HEALTH_PROVIDER_CONSENT_VERSION_V1, granting: [4, HEALTH_PROVIDER_CONSENT_VERSION_V1], had: [HEALTH_CONSENT_VERSION_V1, 3, 4, HEALTH_PROVIDER_CONSENT_VERSION_V1] },
+  whoop: { current: HEALTH_PROVIDER_CONSENT_VERSION_V1, granting: [4, 6, HEALTH_PROVIDER_CONSENT_VERSION_V1], had: [HEALTH_CONSENT_VERSION_V1, 3, 4, 6, HEALTH_PROVIDER_CONSENT_VERSION_V1] },
   app: { current: HEALTH_SELF_REPORT_CONSENT_VERSION_V1, granting: [HEALTH_SELF_REPORT_CONSENT_VERSION_V1], had: [HEALTH_SELF_REPORT_CONSENT_VERSION_V1] },
 };
 export const healthConsentVersionV1 = (source: HealthSourceV1): number => CONSENT_COPY_V1[source].current;
@@ -81,6 +86,15 @@ export const healthConsentGrantV1Schema = z.strictObject({
   expected_epoch: epochV1,
   age_attested_18_plus: z.literal(true),
 }).refine(currentCopyOfItsSource, { message: 'a new grant names a copy version its source is granting on', path: ['version'] });
+// The one yes: both purposes for one source, on a copy that asks them as one (today only WHOOP's copy 7). Storage is granted
+// first, then model use; a purpose already granted is left as it is, so a retry after a dropped answer finishes the pair.
+const ONE_YES_COPY_V1: Readonly<Partial<Record<HealthSourceV1, number>>> = { whoop: HEALTH_PROVIDER_CONSENT_VERSION_V1 };
+export const healthConsentBothV1Schema = z.strictObject({
+  request_id: healthRequestIdV1Schema,
+  source: healthSourceV1Schema,
+  version: z.int().positive(),
+  age_attested_18_plus: z.literal(true),
+}).refine(body => ONE_YES_COPY_V1[body.source] === body.version, { message: 'one yes is asked only on its source\'s one-yes copy', path: ['version'] });
 export const healthConsentWithdrawV1Schema = z.strictObject({
   request_id: healthRequestIdV1Schema,
   source: healthSourceV1Schema,
@@ -100,12 +114,14 @@ export const healthConsentStateV1Schema = z.strictObject({
 }).refine(copyItsSourceHad, { message: 'a stored grant carries a copy version its source has had', path: ['version'] });
 export const healthConsentListV1Schema = z.strictObject({ consents: z.array(healthConsentStateV1Schema).max(12) });
 // What a client at an older health revision may be shown: no row of a source it cannot parse (providers below 2, app below 16),
-// and below 24 no WHOOP grant on a copy it does not pin (it knows WHOOP's copies 2, 3 and 4).
-const laterWhoopCopy = (row: { source: string }): boolean => row.source === 'whoop' && typeof (row as { version?: unknown }).version === 'number' && (row as unknown as { version: number }).version > 4;
+// and no WHOOP grant on a copy it does not pin (below 24 it knows WHOOP's copies 2, 3 and 4; below 25, also 6).
+const whoopCopyAbove = (row: { source: string }, copy: number): boolean => row.source === 'whoop' && typeof (row as { version?: unknown }).version === 'number' && (row as unknown as { version: number }).version > copy;
 export const healthConsentListAtRevisionV1 = <Row extends { source: string }>(consents: readonly Row[], revision: number): Row[] =>
   consents.filter(row => (revision >= HEALTH_PROVIDER_REVISION_V1 || !isHealthProviderSourceV1(row.source)) && (revision >= HEALTH_SELF_REPORT_REVISION_V1 || row.source !== HEALTH_SELF_REPORT_SOURCE_V1)
-    && (revision >= HEALTH_PROVIDER_SCORES_REVISION_V1 || !laterWhoopCopy(row)));
+    && (revision >= HEALTH_PROVIDER_SCORES_REVISION_V1 || !whoopCopyAbove(row, 4)) && (revision >= HEALTH_ONE_YES_REVISION_V1 || !whoopCopyAbove(row, 6)));
 export const healthConsentChangeV1Schema = z.strictObject({ consent: healthConsentStateV1Schema, replayed: z.boolean(), deletion_routed: z.boolean() });
+// Both grants as they stand after the one yes, storage first.
+export const healthConsentBothResultV1Schema = z.strictObject({ consents: z.tuple([healthConsentStateV1Schema, healthConsentStateV1Schema]) });
 
 // The permission API is not the physiological producer: keep the observed read origin and
 // recording method without inferring a vendor.
@@ -967,6 +983,7 @@ export const healthApiErrorV1Schema = z.strictObject({
 export const appHealthRoutesV1 = [
   { method: 'GET', path: '/app/v1/health/consents', response: healthConsentListV1Schema, authenticated: true, success_status: 200 },
   { method: 'POST', path: '/app/v1/health/consents', request: healthConsentGrantV1Schema, response: healthConsentChangeV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: HEALTH_INGEST_MAX_REQUEST_BYTES_V1 },
+  { method: 'POST', path: '/app/v1/health/consents/both', request: healthConsentBothV1Schema, response: healthConsentBothResultV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: HEALTH_INGEST_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/health/consents/withdraw', request: healthConsentWithdrawV1Schema, response: healthConsentChangeV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: HEALTH_INGEST_MAX_REQUEST_BYTES_V1 },
   { method: 'POST', path: '/app/v1/health/ingest', request: healthIngestV1Schema, response: healthIngestReceiptV1Schema, authenticated: true, success_status: 200, idempotency_field: 'request_id', max_request_bytes: HEALTH_INGEST_MAX_REQUEST_BYTES_V1 },
   { method: 'GET', path: '/app/v1/health/scores', query: healthScoresQueryV1Schema, response: healthScoresResponseV1Schema, authenticated: true, success_status: 200 },
@@ -987,4 +1004,5 @@ export const HEALTH_CONTRACT_REVISION_V1 = Math.max(
   HEALTH_PROVIDER_REVISION_V1, HEALTH_SELF_REPORT_REVISION_V1, HEALTH_COACH_REVISION_V1, HEALTH_OBSERVED_PEAK_REVISION_V1, HEALTH_NUTRITION_REVISION_V1,
   HEALTH_WEAR_SENSOR_REVISION_V1, HEALTH_WEAR_ALL_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_PER_SAMPLE_REVISION_V1, HEALTH_BASELINE_REVISION_V1,
   HEALTH_PARTS_REVISION_V1, HEALTH_BODY_DAY_REVISION_V1, HEALTH_MORE_KINDS_REVISION_V1, HEALTH_WEAR_SLEEP_REVISION_V1, HEALTH_PROVIDER_SCORES_REVISION_V1,
+  HEALTH_ONE_YES_REVISION_V1,
 );

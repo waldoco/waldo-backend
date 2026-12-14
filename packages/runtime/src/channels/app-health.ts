@@ -3,7 +3,7 @@ import { sleepJustEnded, workoutJustEnded } from '../health/wake-notice';
 import { APP_CONTRACT_HEADER, appContractRevision } from '../../../contracts/src/app/core';
 import {
   checkHealthChangeV1, HEALTH_BASELINE_REVISION_V1, HEALTH_INGEST_MAX_REQUEST_BYTES_V1, HEALTH_PER_SAMPLE_REVISION_V1, healthConsentListAtRevisionV1, isHealthProviderSourceV1, isHealthUploadSourceV1,
-  healthApiErrorV1Schema, healthConsentChangeV1Schema, healthConsentGrantV1Schema, healthConsentListV1Schema, healthConsentWithdrawV1Schema,
+  healthApiErrorV1Schema, healthConsentBothResultV1Schema, healthConsentBothV1Schema, healthConsentChangeV1Schema, healthConsentGrantV1Schema, healthConsentListV1Schema, healthConsentWithdrawV1Schema,
   healthIngestEnvelopeV1Schema, healthIngestReceiptV1Schema, healthIngestV1Schema, healthScoresQueryV1Schema, healthScoresResponseV1Schema,
   healthBaselineV1Schema, healthScoresUnavailableV1Schema, healthScoresV1Schema, healthSleepDebtV1Schema, HEALTH_SLEEP_DEBT_REVISION_V1, HEALTH_SCORES_HISTORY_REVISION_V1,
   healthSettingsV1Schema, HEALTH_PARTS_REVISION_V1, healthPartsV1Schema, HEALTH_BODY_DAY_REVISION_V1, HEALTH_PASSIVE_LOAD_REVISION_V1, HEALTH_DAY_LOAD_V2_VERSION_V1,
@@ -393,6 +393,33 @@ const copyModelUse = async (input: AppHealthInput, listed: unknown): Promise<boo
   try { await input.healthModelUse(on); return true; } catch { console.error(JSON.stringify({ event: 'health_model_use_copy_failed' })); return on; }
 };
 
+// The one yes: storage, then model use, for one source, each as the plane's own grant. Each grant's request id comes from the one
+// yes's id and its purpose, so a retry replays rather than grants twice, and a purpose already granted is left as it is: a retry
+// after a dropped answer finishes the pair. The answer is both grants as the plane then holds them.
+const PAIR = ['storage_compute', 'model_processing'] as const;
+type ConsentRow = Readonly<{ source?: unknown; purpose?: unknown; status?: unknown; epoch?: unknown }>;
+const rowsOf = (listed: unknown): ConsentRow[] | null => { const rows = asObject(listed)?.consents; return Array.isArray(rows) ? rows as ConsentRow[] : null; };
+const grantBoth = async (input: AppHealthInput): Promise<Response> => {
+  const { request, doName, rpc, readBody } = input;
+  const body = await readJson(request, healthConsentBothV1Schema, readBody);
+  if ('response' in body) return body.response;
+  const { request_id, source, version } = body.data;
+  const before = rowsOf(await invokeHealth(rpc, doName, 'consent_list', '{}'));
+  if (!before) return refuse('unavailable');
+  for (const purpose of PAIR) {
+    const row = before.find(item => item.source === source && item.purpose === purpose);
+    if (row?.status === 'granted') continue;
+    const grant = { request_id: md5Hex(`${request_id}:${purpose}`), source, purpose, version, expected_epoch: typeof row?.epoch === 'number' ? row.epoch : 0, age_attested_18_plus: true };
+    const result = await invokeHealth(rpc, doName, 'consent_grant', JSON.stringify(grant));
+    const view = parse(result, healthConsentChangeV1Schema);
+    if ('error' in view) return answer(view);
+  }
+  const listed = await invokeHealth(rpc, doName, 'consent_list', '{}');
+  await copyModelUse(input, listed);
+  const after = rowsOf(listed) ?? [];
+  return settle({ consents: PAIR.map(purpose => after.find(item => item.source === source && item.purpose === purpose)) }, healthConsentBothResultV1Schema);
+};
+
 export const handleAppHealth = async (input: AppHealthInput): Promise<Response> => {
   const { request, url, doName, rpc, readBody } = input;
   const route = url.pathname.slice(APP_HEALTH_PATH.length);
@@ -407,6 +434,7 @@ export const handleAppHealth = async (input: AppHealthInput): Promise<Response> 
     if (!(await copyModelUse(input, listed))) return refuse('unavailable');
     return answer(healthConsentView(listed, appContractRevision(request.headers.get(APP_CONTRACT_HEADER), 'health')));
   }
+  if (route === '/consents/both') return request.method === 'POST' ? grantBoth(input) : refuse('unavailable', 405);
   if (route === '/scores/history') return scoresHistory(input);
   if (route === '/history' || route.startsWith('/history/')) return history(input, route);
   // The stated need is stored only while the coaching switch is on; off, the route is not served.
