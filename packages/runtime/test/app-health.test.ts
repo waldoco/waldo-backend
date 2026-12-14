@@ -416,6 +416,54 @@ describe('app health ingest: zones from an observed workout peak at health revis
   });
 });
 
+describe('the one yes for WHOOP', () => {
+  const both = { request_id: 'whoop-one-yes-01', source: 'whoop', version: HEALTH_PROVIDER_CONSENT_VERSION_V1, age_attested_18_plus: true };
+  const row = (purpose: string, status: string, epoch: number) => ({ ...consent, source: 'whoop', purpose, version: HEALTH_PROVIDER_CONSENT_VERSION_V1, status, epoch });
+  // A plane that keeps WHOOP's two grants: a grant turns its row on and moves its epoch, and the list reads them back.
+  const plane = (held: Record<string, ReturnType<typeof row>>, refuse?: string) => vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const fn = url.split('/rpc/')[1]!;
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    rpcs.push({ fn, body });
+    if (fn === 'health_consent_list') return Response.json({ consents: Object.values(held) });
+    const sent = JSON.parse(String(body.p_payload)) as { purpose: string; expected_epoch: number };
+    if (refuse === sent.purpose) return Response.json({ error: 'epoch_conflict' });
+    held[sent.purpose] = row(sent.purpose, 'granted', sent.expected_epoch + 1);
+    return Response.json({ consent: held[sent.purpose], replayed: false, deletion_routed: false });
+  });
+  const grants = () => rpcs.filter(call => call.fn === 'health_consent_grant').map(call => JSON.parse(String(call.body.p_payload)) as Record<string, unknown>);
+
+  it('grants storage, then AI use, from one tap, and turns model use on for the owner', async () => {
+    plane({});
+    const response = await post('/app/v1/health/consents/both', both, { 'idempotency-key': both.request_id });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ consents: [row('storage_compute', 'granted', 1), row('model_processing', 'granted', 1)] });
+    expect(grants().map(sent => [sent.purpose, sent.version, sent.expected_epoch, sent.age_attested_18_plus])).toEqual([
+      ['storage_compute', HEALTH_PROVIDER_CONSENT_VERSION_V1, 0, true], ['model_processing', HEALTH_PROVIDER_CONSENT_VERSION_V1, 0, true],
+    ]);
+    expect(grants().map(sent => sent.request_id)).toEqual([md5Hex(`${both.request_id}:storage_compute`), md5Hex(`${both.request_id}:model_processing`)]);
+    expect(modelUse.map(entry => entry.split('@')[0])).toEqual(['true']);
+  });
+  it('finishes the pair on a retry: a grant already live is left as it is', async () => {
+    plane({ storage_compute: row('storage_compute', 'granted', 1), model_processing: row('model_processing', 'withdrawn', 2) });
+    const response = await post('/app/v1/health/consents/both', both);
+    expect(response.status).toBe(200);
+    expect(grants().map(sent => [sent.purpose, sent.expected_epoch])).toEqual([['model_processing', 2]]);
+  });
+  it('says what the plane refused and grants nothing after it', async () => {
+    plane({}, 'storage_compute');
+    const response = await post('/app/v1/health/consents/both', both);
+    expect([response.status, await response.json()]).toEqual([409, { error: 'epoch_conflict' }]);
+    expect(grants().map(sent => sent.purpose)).toEqual(['storage_compute']);
+  });
+  it('refuses a one yes on a copy that asks two, another source, or without the 18+ answer, before any call', async () => {
+    plane({});
+    for (const refused of [{ ...both, version: 6 }, { ...both, source: 'apple', version: 2 }, { ...both, age_attested_18_plus: false }]) {
+      expect((await post('/app/v1/health/consents/both', refused)).status, JSON.stringify(refused)).toBe(400);
+    }
+    expect(rpcs).toEqual([]);
+  });
+});
+
 describe('app health routes: error mapping', () => {
   const statuses: Record<string, number> = { invalid_request: 400, not_linked: 403, consent_required: 403, consent_withdrawn: 403, epoch_conflict: 409, idempotency_conflict: 409, anchor_conflict: 409, sample_conflict: 409, unavailable: 503 };
   it('maps every closed error code to one status and passes only the code', async () => {
@@ -635,7 +683,7 @@ describe('app health settings', () => {
 describe('app health route table', () => {
   it('serves exactly the routes the contract declares', () => {
     expect(appHealthRoutesV1.map(route => `${route.method} ${route.path}`)).toEqual([
-      'GET /app/v1/health/consents', 'POST /app/v1/health/consents', 'POST /app/v1/health/consents/withdraw', 'POST /app/v1/health/ingest', 'GET /app/v1/health/scores', 'GET /app/v1/health/scores/history',
+      'GET /app/v1/health/consents', 'POST /app/v1/health/consents', 'POST /app/v1/health/consents/both', 'POST /app/v1/health/consents/withdraw', 'POST /app/v1/health/ingest', 'GET /app/v1/health/scores', 'GET /app/v1/health/scores/history',
       'GET /app/v1/health/settings', 'PUT /app/v1/health/settings',
     ]);
   });

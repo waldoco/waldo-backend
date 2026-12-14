@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HEALTH_PROVIDER_CONSENT_VERSION_V1, HEALTH_PROVIDER_SCORES_REVISION_V1, healthConsentListV1Schema, healthConsentListAtRevisionV1, healthConsentGrantV1Schema, healthPurposeV1Schema, isHealthProviderSourceV1 } from './health-ingest';
+import { HEALTH_ONE_YES_REVISION_V1, HEALTH_PROVIDER_CONSENT_VERSION_V1, HEALTH_PROVIDER_SCORES_REVISION_V1, healthConsentBothResultV1Schema, healthConsentBothV1Schema, healthConsentListV1Schema, healthConsentListAtRevisionV1, healthConsentGrantV1Schema, healthPurposeV1Schema, isHealthProviderSourceV1 } from './health-ingest';
 import {
   appHealthProviderRoutesV1, healthProviderConnectResultV1Schema, healthProviderConnectV1Schema, healthProviderDisconnectResultV1Schema,
   healthProviderDisconnectV1Schema, healthProviderErrorV1Schema, healthProviderListV1Schema, healthProviderStatusV1Schema,
@@ -17,6 +17,19 @@ describe('health providers: status', () => {
     expect(healthConsentListAtRevisionV1([row(4)], HEALTH_PROVIDER_SCORES_REVISION_V1 - 1)).toEqual([row(4)]);
     expect(healthConsentListAtRevisionV1(rows, HEALTH_PROVIDER_SCORES_REVISION_V1)).toEqual(rows);
     expect(healthConsentListV1Schema.safeParse({ consents: healthConsentListAtRevisionV1(rows, HEALTH_PROVIDER_SCORES_REVISION_V1) }).success).toBe(true);
+  });
+  it('hides a WHOOP grant on copy 7 from a build below revision 25, which pins copies 2 to 6, and shows it from 25', () => {
+    const row = (version: number) => ({ consent_class: 'health_processing', source: 'whoop', purpose: 'model_processing', version, status: 'granted', epoch: 1, granted_at: '2026-12-14T00:00:00Z', withdrawn_at: null, deletion_state: 'not_required' });
+    expect(healthConsentListAtRevisionV1([row(6), row(7)], HEALTH_ONE_YES_REVISION_V1 - 1)).toEqual([row(6)]);
+    expect(healthConsentListAtRevisionV1([row(7)], HEALTH_ONE_YES_REVISION_V1)).toEqual([row(7)]);
+  });
+  it('takes the one yes only on WHOOP\'s one-yes copy, with the 18+ answer, and answers both grants', () => {
+    const both = { request_id: 'whoop-one-yes-1', source: 'whoop', version: HEALTH_PROVIDER_CONSENT_VERSION_V1, age_attested_18_plus: true };
+    expect(healthConsentBothV1Schema.safeParse(both).success).toBe(true);
+    rejected(healthConsentBothV1Schema, [{ ...both, version: 6 }, { ...both, version: 4 }, { ...both, source: 'apple', version: 2 }, { ...both, age_attested_18_plus: false }, { ...both, purpose: 'storage_compute' }, { ...both, request_id: 'short' }]);
+    const state = (purpose: string) => ({ consent_class: 'health_processing', source: 'whoop', purpose, version: 7, status: 'granted', epoch: 1, granted_at: '2026-12-14T00:00:00Z', withdrawn_at: null, deletion_state: 'not_required' });
+    expect(healthConsentBothResultV1Schema.safeParse({ consents: [state('storage_compute'), state('model_processing')] }).success).toBe(true);
+    rejected(healthConsentBothResultV1Schema, [{ consents: [state('storage_compute')] }, { consents: [] }]);
   });
   it('names, from revision 24, the kinds a connection made before they were asked for lacks', () => {
     expect(healthProviderStatusV1Schema.safeParse({ ...status, reconnect_for: ['day_strain', 'body_measurements'] }).success).toBe(true);
