@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { appSyncTopicV1Schema } from '../../app/sync';
-import { healthReadSignalSchema } from './reads';
+import { HEALTH_READS_WITHOUT_BASELINE, healthReadSignalSchema } from './reads';
 
 // Deep reads over what already arrived: the inbox (every fact Waldo was told, in arrival order) and the owner's health
 // baselines. Each pages rather than truncating.
@@ -23,7 +23,7 @@ export type PersonViewArgs = z.infer<typeof personViewArgsSchema>;
 export const deviceDayArgsSchema = z.strictObject({ day: z.iso.date().describe('A local day in the owner\'s zone.') });
 export type DeviceDayArgs = z.infer<typeof deviceDayArgsSchema>;
 
-export const getHealthBaselinesArgsSchema = z.strictObject({ signals: z.array(healthReadSignalSchema).min(1).max(8) });
+export const getHealthBaselinesArgsSchema = z.strictObject({ signals: z.array(healthReadSignalSchema.exclude(HEALTH_READS_WITHOUT_BASELINE)).min(1).max(8) });
 export type GetHealthBaselinesArgs = z.infer<typeof getHealthBaselinesArgsSchema>;
 
 // query_health: aggregates over the owner's whole health history (waldo.health_aggregate) or per-day, per-source rows
@@ -32,7 +32,9 @@ export type GetHealthBaselinesArgs = z.infer<typeof getHealthBaselinesArgsSchema
 export const HEALTH_QUERY_METRICS = ['sleep_duration', 'sleep_efficiency', 'sleep_midpoint', 'overnight_hrv', 'resting_heart_rate', 'daylight_duration', 'movement_duration', 'heart_rate_window', 'hrv_window',
   'spo2', 'respiratory_rate', 'steps_window', 'active_energy_window', 'workout', 'wrist_temperature', 'walking_heart_rate_average', 'vo2_max', 'heart_rate_recovery', 'mindful_duration',
   'body_mass', 'body_fat_percentage', 'lean_body_mass', 'stand_hour', 'nutrition',
-  'flights_climbed_window', 'basal_energy_window', 'total_energy_window', 'move_time_window', 'stand_time_window', 'wheelchair_pushes_window', 'water_window', 'caffeine_window', 'fiber_window', 'sugar_window', 'sodium_window', 'saturated_fat_window', 'cholesterol_window', 'alcoholic_drinks_window', 'walking_speed_window', 'walking_step_length_window', 'walking_asymmetry_window', 'walking_double_support_window', 'running_speed_window', 'cycling_speed_window', 'speed_window', 'steps_cadence_window', 'cycling_cadence_window', 'environmental_audio_window', 'headphone_audio_window', 'physical_effort_window', 'height', 'body_mass_index', 'waist_circumference', 'bone_mass', 'body_water_mass', 'basal_metabolic_rate', 'body_temperature', 'basal_body_temperature', 'blood_glucose', 'atrial_fibrillation_burden', 'six_minute_walk_distance', 'walking_steadiness', 'stair_ascent_speed', 'stair_descent_speed', 'breathing_disturbances', 'uv_exposure', 'blood_pressure', 'health_alert', 'ecg', 'state_of_mind', 'heart_rate_bins_window'] as const;
+  'flights_climbed_window', 'basal_energy_window', 'total_energy_window', 'move_time_window', 'stand_time_window', 'wheelchair_pushes_window', 'water_window', 'caffeine_window', 'fiber_window', 'sugar_window', 'sodium_window', 'saturated_fat_window', 'cholesterol_window', 'alcoholic_drinks_window', 'walking_speed_window', 'walking_step_length_window', 'walking_asymmetry_window', 'walking_double_support_window', 'running_speed_window', 'cycling_speed_window', 'speed_window', 'steps_cadence_window', 'cycling_cadence_window', 'environmental_audio_window', 'headphone_audio_window', 'physical_effort_window', 'height', 'body_mass_index', 'waist_circumference', 'bone_mass', 'body_water_mass', 'basal_metabolic_rate', 'body_temperature', 'basal_body_temperature', 'blood_glucose', 'atrial_fibrillation_burden', 'six_minute_walk_distance', 'walking_steadiness', 'stair_ascent_speed', 'stair_descent_speed', 'breathing_disturbances', 'uv_exposure', 'blood_pressure', 'health_alert', 'ecg', 'state_of_mind', 'heart_rate_bins_window',
+  // WHOOP's own scores (method 'whoop' on each daily row), naps, skin temperature and WHOOP's maximum heart rate estimate.
+  'provider_recovery', 'provider_day_strain', 'provider_sleep_need', 'provider_sleep_performance', 'provider_sleep_consistency', 'nap', 'skin_temperature', 'max_heart_rate'] as const;
 // health_daily_read answers numeric day values only: no workouts, nutrition, or the wrapping sleep midpoint.
 const DAILY_METRICS = HEALTH_QUERY_METRICS.filter(metric => metric !== 'workout' && metric !== 'nutrition' && metric !== 'sleep_midpoint');
 type QueryMetric = typeof HEALTH_QUERY_METRICS[number];
