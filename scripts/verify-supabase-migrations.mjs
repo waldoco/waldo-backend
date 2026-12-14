@@ -151,6 +151,8 @@ const expectedMigrations = [
   '20261202100000_health_more_kinds.sql',
   '20261202110000_health_more_kinds_query.sql',
   '20261210090000_screen_time_use_slots.sql',
+  '20261210100000_health_whoop_depth.sql',
+  '20261210110000_health_whoop_depth_query.sql',
 ];
 
 const migrationDir = new URL('../supabase/migrations/', import.meta.url);

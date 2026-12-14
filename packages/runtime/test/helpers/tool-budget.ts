@@ -5,4 +5,5 @@
 // (163 tokens est) on OpenAI's wire, and the ceiling rises by exactly that. get_health names the 47 kinds of health revision 22 in
 // its signal list, 332 tokens est on OpenAI's wire, and query_health names them once on metric, 69 more; the ceiling rises by those
 // and a small margin. write_home_card is offered in full (a run is never told Home exists otherwise): 532 bytes, 133 tokens est.
-export const TOOL_DEFINITION_BUDGET_TOKENS = 6_300 + 163 + 400 + 100 + 133;
+// Health revision 24 names every number WHOOP gives in get_health (19 reads) and its 8 stored kinds in query_health: 70 more.
+export const TOOL_DEFINITION_BUDGET_TOKENS = 6_300 + 163 + 400 + 100 + 133 + 70;

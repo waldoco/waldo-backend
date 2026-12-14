@@ -40,7 +40,14 @@ Status: accepted by the owner on 30 November 2026. It takes effect per owner: ra
 - **What Waldo keeps from it.** What Waldo learns from the history goes to the owner's life model in words; numeric baselines stay in the health plane. Health consent is a core onboarding step; declining keeps the one-tap check-in and never blocks the owner.
 - **Oura.** Oura's terms allow AI use only through its own connector, with no caching, so Oura history is not taken through the bulk upload.
 - **Backfill.** After the consent step, the app uploads history as far back as the phone or provider holds, in chunks, idempotent and resumable; each chunk and the end of the upload are onboarding events in the owner's inbox (counts only). The backend takes it through the existing ingest; nothing is pulled without the grant.
-- **Sweep.** `retention-sweep.ts` keeps raw readings past 90 days only for owners whose newest `long_history` row is granted, and deletes the rest as today.
+- **Sweep.** `retention-sweep.ts` keeps raw readings past 90 days only for owners whose newest `long_history` row is granted, and for WHOOP readings under a copy-6 grant (below), and deletes the rest as today.
+
+### WHOOP's whole history under copy 6 (owner ruling, 13 December 2026)
+Status: ruled by the owner on 13 December 2026: one health consent covers WHOOP's whole history, without the separate long-history step.
+- **Consent.** WHOOP's storage notice at copy 6 (`ONBOARDING_AND_CONSENT_2026-10-21.md`) tells the owner that Waldo reads their whole WHOOP history and keeps their WHOOP readings while the account is active. A live `storage_compute` grant for `whoop` on copy 6 or later is that consent; no `long_history` row is needed.
+- **Retention.** WHOOP readings under that grant have no age limit: ingest accepts them at any age and the sweep keeps them (`waldo.health_raw_horizon(owner, source)`, migration `20261210100000_health_whoop_depth.sql`). Daily aggregates and scores keep their 24-month limit.
+- **Scope.** WHOOP alone. Phone sources (Apple Health, Health Connect, Samsung) and WHOOP under copy 4 keep the owner's horizon: 90 days, or no limit with `long_history`.
+- **Withdrawal.** Withdrawing WHOOP storage consent deletes every WHOOP reading, as for every source. There is no separate step that returns WHOOP to 90 days.
 
 ## Addendum: continuous ingest (owner decisions of 10 October 2026)
 Design: `docs/app/HEALTH_INGEST_DESIGN_2026-10-10.md`. Contract: `packages/contracts/src/app/health-ingest.ts`.
@@ -75,7 +82,7 @@ Each kind of health data, the outside services it can reach, the consent that ga
 | Health inbox facts (data landed, onboarding counts) | The turn's model provider | None needed: they carry no values, only that data arrived and counts | Owner to confirm |
 | What the owner tells Waldo about their health (stated readings, goals; ruling of 22 October) | The turn's model provider; kept in the owner's memory | The owner's own words in their chat; the health notes setting turns off background writers | Owner to confirm |
 | Meal and workout logs (`log_meal`, `log_workout`) | The turn's model provider when listed back | Health `storage_compute` live (HEY-487), else nothing is written | Owner to confirm |
-| Long health history (onboarding upload) | Health plane only; aggregates to the model provider in the owner's turn | `long_history` plus storage and model use | Owner to confirm |
+| Long health history (onboarding upload) | Health plane only; aggregates to the model provider in the owner's turn | `long_history` plus storage and model use; for WHOOP, a copy-6 storage grant alone (ruling of 13 December) | Owner to confirm |
 | Trace text in staging Langfuse (opted-in testers, ruling of 10 October) | Langfuse (staging project only; production captures no text, enforced in code) | Tester opt-in | Owner to confirm (Langfuse DPA) |
 | Voice replies that speak health (ElevenLabs, Smallest) | The voice provider, when the owner asks for a spoken reply | The same per-turn health consent as the reply's text | Owner to confirm |
 | A health figure in a web search query (Brave), a browser job (Browserbase, Browser Use) or a connected app's call, when the model puts one there for the owner's own research | That provider | The owner's model-use consent; the call is not fenced (owner rulings of 1 December 2026: the closed fence list in CLAUDE.md has no egress fence for it) | Owner to confirm |
