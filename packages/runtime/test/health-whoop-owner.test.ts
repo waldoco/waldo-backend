@@ -380,8 +380,13 @@ describe('WHOOP webhooks as hints', () => {
     h.clock.now += 20_000;
     expect(await h.owner.hint({ type: 'sleep.updated', id: n.sleep.id as string, trace: 'trace-dddd-0002' })).toBe('rate_limited');
     expect(h.armed.length).toBe(count);
+    // That pass, not a redelivery, is what lands the night.
     h.world.limited = null;
-    expect(await h.owner.hint({ type: 'sleep.updated', id: n.sleep.id as string, trace: 'trace-dddd-0001' })).toBe('handled');
+    expect(signals(h.plane)).toEqual([]);
+    h.clock.now = soon;
+    expect(await h.owner.sync()).toBe('synced');
+    expect(signals(h.plane)).toContain('sleep_duration');
+    expect(h.armed.at(-1)).toBe(soon + DAY);
   });
 });
 

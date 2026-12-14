@@ -427,7 +427,7 @@ export const whoopOwner = (deps: WhoopOwnerDeps) => {
   // Only ever earlier: a hint that could not fetch must not delay a pass already due sooner, such as a walk resuming.
   const passBy = async (at: number) => {
     const armed = kv.get<number>('whoop:next');
-    if (armed === undefined || armed <= deps.now() || at < armed) await armAt(at);
+    if (armed === undefined || at < armed) await armAt(at);
   };
 
   // Each pass: the last few days and the body measurements, then as much of the walk through older history as WHOOP's limits
