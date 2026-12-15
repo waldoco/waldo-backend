@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL } from '@waldo/contracts';
+import { ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL } from '@waldo/contracts';
 import { md5Hex } from '../src/channels/md5';
 import type { TurnLogEntry } from '../src/channels/owner-turn-types';
 import { modelCost } from '../src/llm/pricing';
-import { COST_MONTH_KEY, COST_ROLLUP_KEY, COST_ROLLUP_MAX_ATTEMPTS, costRollup, costRollupDelta, costRollupEnabled } from '../src/observability/cost-rollup';
+import { COST_MONTH_KEY, COST_ROLLUP_KEY, COST_ROLLUP_MAX_ATTEMPTS, costRollup, costRollupDelta, costRollupEnabled, modelServedLine } from '../src/observability/cost-rollup';
 import config from '../wrangler.jsonc?raw';
 import { parseJsonc } from '../../../scripts/jsonc.mjs';
 import { flatConfig } from '../../../scripts/wrangler-vars.mjs';
@@ -31,7 +31,7 @@ describe('costRollupDelta', () => {
   it('turns a model call into a per-day, per-kind, per-model row priced by pricing.ts', () => {
     const usage = llm().usage!;
     expect(costRollupDelta(llm(), DAY)).toEqual({
-      day: '2026-10-20', kind: 'turn', model: OPENAI_GPT_6_LUNA_MODEL, run_kind: 'chat', calls: 1, input: 1000, output: 200, cached: 600, cache_write: 0,
+      day: '2026-10-20', kind: 'turn', model: OPENAI_GPT_6_LUNA_MODEL, run_kind: 'chat', calls: 1, input: 1000, output: 200, cached: 600, cache_write: 0, cache_write_1h: 0,
       web_searches: 1, browser_ms: 0, sandbox_ms: 0, broker_calls: 0, usd: modelCost(usage)!.total,
     });
   });
@@ -82,6 +82,54 @@ describe('cache writes', () => {
     rollup.record(written(), DAY);
     await rollup.flush();
     expect(JSON.parse(rpc.sent[0]!.args.p_rows as string)).toEqual([expect.objectContaining({ calls: 2, cache_write: 7_000 })]);
+  });
+});
+
+describe('spend by kind of run', () => {
+  const sonnet = { model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, input: 20_000, output: 300, cached: 4_000, cache_write: 10_000, cache_write_1h: 6_000 };
+
+  it('files a run Waldo started apart from the owner\'s chat, and an explicit kind wins', () => {
+    expect(costRollupDelta(llm({ trace: 'loop_abc', cost_kind: undefined }), DAY)).toMatchObject({ kind: 'proactive', run_kind: 'loop' });
+    expect(costRollupDelta(llm({ trace: 'tg-1', cost_kind: undefined }), DAY)).toMatchObject({ kind: 'turn', run_kind: 'chat' });
+    expect(costRollupDelta(llm({ trace: 'loop_abc', cost_kind: 'background' }), DAY)?.kind).toBe('background');
+    expect(costRollupDelta(llm({ trace: 'task:j1:1', cost_kind: 'worker' }), DAY)).toMatchObject({ kind: 'worker', run_kind: 'worker' });
+  });
+
+  it('the model_served line names the same kind the ledger files the call under', () => {
+    expect(modelServedLine(llm({ trace: 'loop_abc', cost_kind: undefined }))?.cost_kind).toBe('proactive');
+    expect(modelServedLine(llm({ cost_kind: undefined }))?.cost_kind).toBe('turn');
+  });
+
+  it('carries the one-hour share of the cache writes, priced at the one-hour rate', () => {
+    const delta = costRollupDelta(llm({ trace: 'loop_abc', cost_kind: undefined, usage: sonnet }), DAY)!;
+    expect(delta).toMatchObject({ cache_write: 10_000, cache_write_1h: 6_000 });
+    expect(delta.usd).toBeCloseTo((6_000 * 2 + 4_000 * 0.1 + 4_000 * 2.5 + 6_000 * 4 + 300 * 10) / 1e6, 12);
+    expect(costRollupDelta(llm({ usage: { ...sonnet, cache_write_1h: 50_000 } }), DAY)?.cache_write_1h).toBe(10_000);
+  });
+
+  it('sums the one-hour writes and dollars per run kind into the signed batch', async () => {
+    const kv = memoryKv(); const rpc = recorder();
+    const rollup = costRollup({ kv, call: rpc.call, doName: 'do-a', newId: ids() });
+    rollup.record(llm({ trace: 'loop_a', cost_kind: undefined, usage: sonnet }), DAY);
+    rollup.record(llm({ trace: 'loop_b', cost_kind: undefined, usage: sonnet }), DAY);
+    rollup.record(llm({ trace: 'tg-2', cost_kind: undefined, usage: sonnet }), DAY);
+    await rollup.flush();
+    const rows = JSON.parse(rpc.sent[0]!.args.p_rows as string) as { kind: string; run_kind: string; calls: number; cache_write_1h: number; usd: number }[];
+    const one = modelCost(sonnet)!.total;
+    expect(rows.map(({ kind, run_kind, calls, cache_write_1h }) => ({ kind, run_kind, calls, cache_write_1h }))).toEqual([
+      { kind: 'proactive', run_kind: 'loop', calls: 2, cache_write_1h: 12_000 }, { kind: 'turn', run_kind: 'chat', calls: 1, cache_write_1h: 6_000 },
+    ]);
+    expect(rows[0]!.usd).toBeCloseTo(2 * one, 12);
+    expect(rows[1]!.usd).toBeCloseTo(one, 12);
+  });
+
+  it('adds to a pending row an earlier DO version stored without the one-hour field', async () => {
+    const kv = memoryKv(); const rpc = recorder();
+    kv.put(COST_ROLLUP_KEY, { open: [{ day: '2026-10-20', kind: 'turn', model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, run_kind: 'chat', calls: 1, input: 100, output: 10, cached: 0, cache_write: 0, web_searches: 0, browser_ms: 0, sandbox_ms: 0, broker_calls: 0, usd: 0.001 }] });
+    const rollup = costRollup({ kv, call: rpc.call, doName: 'do-a', newId: ids() });
+    rollup.record(llm({ usage: sonnet }), DAY);
+    await rollup.flush();
+    expect(JSON.parse(rpc.sent[0]!.args.p_rows as string)).toEqual([expect.objectContaining({ calls: 2, cache_write_1h: 6_000 })]);
   });
 });
 

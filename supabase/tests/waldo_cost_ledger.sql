@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(28);
 delete from vault.secrets where name = 'waldo_router_hmac';
 select vault.create_secret('test-router-secret', 'waldo_router_hmac');
 create function pg_temp.at() returns bigint language sql as $$ select extract(epoch from now())::bigint $$;
@@ -42,6 +42,14 @@ select is((select array[input_tokens, cached_tokens] from waldo.cost_ledger_dail
 select is(pg_temp.add('do-cost', 'w1', format('[{"day":"%s","kind":"background","model":"gpt-6.1-terra","calls":1,"cache_write":99999}]', current_date)), 0, 'a replayed batch does not count its writes twice');
 select is((select cache_write_tokens from waldo.cost_ledger_daily where owner_id = '10000000-0000-0000-0000-0000000000c1' and kind = 'background'), 10000::bigint, 'the replay left the write total alone');
 select throws_ok(format($$ select pg_temp.add('do-cost', 'w2', '[{"day":"%s","kind":"turn","model":"m","calls":1,"cache_write":-1}]') $$, current_date), '23514', null, 'a negative write count is rejected');
+
+select is(pg_temp.add('do-cost', 'k1', format('[{"day":"%s","kind":"proactive","model":"claude-sonnet-5-5","run_kind":"loop","calls":1,"input":20000,"cached":4000,"cache_write":10000,"cache_write_1h":6000,"usd":0.0494},'
+  || '{"day":"%s","kind":"proactive","model":"claude-sonnet-5-5","run_kind":"loop","calls":1,"input":100,"usd":0.0002},'
+  || '{"day":"%s","kind":"turn","model":"claude-sonnet-5-5","run_kind":"chat","calls":1,"input":100,"usd":0.0003}]', current_date - 3, current_date - 3, current_date - 3)), 2,
+  'a run Waldo started files under its own kind, apart from the owner''s chat');
+select is((select usd_estimate from waldo.cost_ledger_daily where owner_id = '10000000-0000-0000-0000-0000000000c1' and day = current_date - 3 and kind = 'proactive'), 0.0496::numeric, 'Waldo''s own runs add up in dollars');
+select is((select array[calls, cache_write_tokens, cache_write_1h_tokens] from waldo.cache_run_kind_daily where day = current_date - 3 and run_kind = 'loop'), array[2, 10000, 6000]::bigint[], 'the run kind rollup keeps the one-hour share of the writes');
+select is((select array_agg(usd_estimate order by run_kind) from waldo.cache_run_kind_daily where day = current_date - 3 and run_kind in ('loop', 'chat')), array[0.0003, 0.0496]::numeric[], 'the run kind rollup keeps dollars per run kind');
 
 delete from waldo.owners where id = '10000000-0000-0000-0000-0000000000c1';
 select is((select count(*)::int from waldo.cost_ledger_daily where owner_id = '10000000-0000-0000-0000-0000000000c1')

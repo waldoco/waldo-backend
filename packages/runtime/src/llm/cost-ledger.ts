@@ -1,37 +1,34 @@
 // The month's spend is counted by observability/cost-rollup.ts (DO KV, synced to Supabase's waldo.cost_ledger_daily); it is
 // inert while WALDO_COST_LEDGER_SYNC is off, since nothing counts the month.
 
-// The one spend line (owner rulings, 28 and 30 November: 15 USD a person a month is the target, 50 the hard stop). At it, work
-// Waldo starts on its own does not start until the UTC month turns. Nothing degrades: the owner's own messages run on the
-// main model with every tool, whatever the month has cost.
-export const MONTHLY_HARD_STOP_USD = 50;
-// Work the owner asked for runs on past it: their reminders and standing orders, a retried reply to their own message, and what
-// reports or delivers work already done.
+// The one spend line (owner rulings, 28 and 30 November, 15 December): at 50 USD this UTC month, the work Waldo starts on its
+// own runs on the deploy's small model until the month turns, so it keeps waking, thinking and learning at a fraction of the
+// cost. The owner's own messages and asks stay on the main model with every tool, whatever the month has cost.
+export const MONTHLY_SPEND_LINE_USD = 50;
+// Work the owner asked for stays on the main model past it: their reminders and standing orders, a retried reply to their own
+// message, and what reports or delivers work already done.
 const OWNERS_OWN: ReadonlySet<string> = new Set(['reminder', 'standing_order', 'retry_turn', 'task_report', 'device_followup']);
-// The UTC month the admin alert last went out for.
-export const SPEND_STOP_ALERT_KEY = 'spend_stop_alerted_month_v1';
-export const SPEND_STOP_TOLD = {
-  text: 'Paused my own work for the rest of the month',
-  reason: `this month's spend reached the ${MONTHLY_HARD_STOP_USD} USD limit; your own messages are still answered`,
-} as const;
+// The UTC month the owner's activity log, the log and the admin alert last heard of the crossing.
+export const SPEND_LINE_TOLD_KEY = 'spend_line_told_month_v1';
+export const SPEND_LINE_TOLD = `Moved my own work to the smaller model for the rest of the month: this month's spend reached ${MONTHLY_SPEND_LINE_USD} USD, and your own messages still run on the main model`;
 
-export type SpendStopDeps = Readonly<{
+export type SpendLineDeps = Readonly<{
   kv: Pick<SyncKvStorage, 'get' | 'put'>;
   // This UTC month's spend, the cost ledger's cached total (cost-rollup.ts monthSpendUsd); undefined where this object keeps no
-  // count. A read that throws holds the work.
+  // count. A read that throws counts as past the line.
   monthUsd(at: number): number | undefined;
   now(): number;
   // The owner's activity log (the told-today record), keyed by the caller's id so a repeat writes nothing.
-  told(entry: Readonly<{ id: string; at: number; surface: null; kind: 'declined'; text: string; reason: string }>): void;
-  log(line: Readonly<{ trace: string; hop: 'spend_hard_stop'; ms: 0; ok: false; code: 'spend_hard_stop' | 'spend_unreadable'; detail: string }>): void;
-  alert(line: Readonly<{ event: 'spend_hard_stop'; month: string; usd: number }>): void;
-  // The owner is on SPEND_UNLIMITED_OWNERS (spendUnlimited): never stopped. Spend is still counted and shown.
+  told(entry: Readonly<{ id: string; at: number; surface: null; kind: 'did'; text: string }>): void;
+  log(line: Readonly<{ trace: string; hop: 'spend_small_model'; ms: 0; ok: false; code: 'spend_small_model' | 'spend_unreadable'; detail: string }>): void;
+  alert(line: Readonly<{ event: 'spend_small_model'; month: string; usd: number }>): void;
+  // The owner is on SPEND_UNLIMITED_OWNERS (spendUnlimited): always the main model. Spend is still counted and shown.
   unlimited?(): boolean;
 }>;
 
-// SPEND_UNLIMITED_OWNERS: a comma-separated list of directory owner ids (UUIDs) the stop never holds (owner ruling, 30
+// SPEND_UNLIMITED_OWNERS: a comma-separated list of directory owner ids (UUIDs) the spend line never moves (owner ruling, 30
 // November). Matched against the owner object's principal ref (prn_<uuid without hyphens>). A list with any entry that is not
-// a UUID exempts nobody, so a typo never lifts the stop for everyone or for the wrong owner.
+// a UUID exempts nobody, so a typo never lifts the line for everyone or for the wrong owner.
 const OWNER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const spendUnlimited = (list: string | undefined, principalRef: string | undefined): boolean => {
   if (!list || !principalRef) return false;
@@ -40,25 +37,25 @@ export const spendUnlimited = (list: string | undefined, principalRef: string | 
   return ids.some(id => `prn_${id.replaceAll('-', '')}` === principalRef);
 };
 
-// Whether `work` (a schedule kind, 'loop_run' or 'waldo_task') must not start now. Each stop is logged; the owner's activity log
-// hears it once and the admin alert goes out once, each a UTC month.
-export const spendStop = (deps: SpendStopDeps) => (work: string): boolean => {
+// Whether `work` (an owner job kind, or 'waldo_task') runs on the small model now. The crossing is logged and told to the
+// owner's activity log and the admin once a UTC month.
+export const spendSmall = (deps: SpendLineDeps) => (work: string): boolean => {
   if (OWNERS_OWN.has(work) || deps.unlimited?.()) return false;
   const at = deps.now(), month = new Date(at).toISOString().slice(0, 7);
   let usd: number | undefined;
   try {
     usd = deps.monthUsd(at);
   } catch {
-    deps.log({ trace: `spend-stop:${month}`, hop: 'spend_hard_stop', ms: 0, ok: false, code: 'spend_unreadable', detail: work });
+    deps.log({ trace: `spend-line:${month}`, hop: 'spend_small_model', ms: 0, ok: false, code: 'spend_unreadable', detail: work });
     return true;
   }
-  if (usd === undefined || usd < MONTHLY_HARD_STOP_USD) return false;
-  deps.log({ trace: `spend-stop:${month}`, hop: 'spend_hard_stop', ms: 0, ok: false, code: 'spend_hard_stop', detail: work });
-  deps.told({ id: `spend-stop:${month}`, at, surface: null, kind: 'declined', ...SPEND_STOP_TOLD });
-  if (deps.kv.get<string>(SPEND_STOP_ALERT_KEY) !== month) {
-    deps.alert({ event: 'spend_hard_stop', month, usd: Math.round(usd * 100) / 100 });
-    deps.kv.put(SPEND_STOP_ALERT_KEY, month);
+  if (usd === undefined || usd < MONTHLY_SPEND_LINE_USD) return false;
+  if (deps.kv.get<string>(SPEND_LINE_TOLD_KEY) !== month) {
+    deps.log({ trace: `spend-line:${month}`, hop: 'spend_small_model', ms: 0, ok: false, code: 'spend_small_model', detail: work });
+    deps.told({ id: `spend-line:${month}`, at, surface: null, kind: 'did', text: SPEND_LINE_TOLD });
+    deps.alert({ event: 'spend_small_model', month, usd: Math.round(usd * 100) / 100 });
+    deps.kv.put(SPEND_LINE_TOLD_KEY, month);
   }
   return true;
 };
-export type SpendStop = ReturnType<typeof spendStop>;
+export type SpendSmall = ReturnType<typeof spendSmall>;
