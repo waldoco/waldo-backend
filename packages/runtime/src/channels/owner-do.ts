@@ -162,7 +162,7 @@ import { FIRE_TARGETS, parseHarnessCommand, traceBook, type HarnessCommand, type
 import { langfuseOtlpConfig, otlpTurnExporter } from '../observability/otlp-turns';
 import { turnAbortedEntry, type AbortedTurn } from '../observability/turn-aborted';
 import { ownerTraceId, ownerTraceSalt, rowTraces, syncRatingScore, type RatingScoreChange } from '../observability/langfuse-scores';
-import { costRollup, costRollupEnabled, modelServedLine } from '../observability/cost-rollup';
+import { costRollup, costRollupEnabled, modelServedLine, runCostLine } from '../observability/cost-rollup';
 import { spendStop, spendUnlimited, type SpendStop } from '../llm/cost-ledger';
 import { barrierMemory, type ForgetBarrierMode } from '../context-composer/forget-barrier';
 import { errorClass, gateTraceEntry, resolveCaptureText } from '../observability/trace-privacy';
@@ -5590,6 +5590,8 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
       runEnded: (trace: string, end: RunEndReport) => { if (wakeEnds.has(trace)) wakeEnds.set(trace, end); },
       inwardMade: (trace: string, line: string) => { wakeMade.get(trace)?.push(line); } };
     const wakeEnds = new Map<string, RunEndReport | null>();
+    // How each run ended, kept from its end until its outcome is recorded, for the run's cost line.
+    const wakeReports = new Map<string, RunEndReport>();
     // UNDOABLE_INWARD: the changes a wake's run has made so far, read by the wake when the run fails before it ends (channels/wake.ts).
     const wakeMade = new Map<string, string[]>();
     const forgetPass = () => this.forgetPurgeJob().run();
@@ -6156,11 +6158,13 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             await healthLogLines(), 'external', loopRunRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true, undefined, undefined, scope));
           scope.admit();
           return wakeEnds.get(trace)?.chosen ?? null;
-        } finally { wakeEnds.delete(trace); if (this.loopRunRef === scope.runId) this.loopRunRef = undefined; }
+        } finally { const end = wakeEnds.get(trace); if (end) wakeReports.set(trace, end); wakeEnds.delete(trace); if (this.loopRunRef === scope.runId) this.loopRunRef = undefined; }
       },
       record: row => {
         log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });
         this.output().loopOutcome(row);
+        console.log(JSON.stringify(runCostLine(row, wakeReports.get(row.trace) ?? null, identity.get<string>('do_name') ?? null)));
+        wakeReports.delete(row.trace);
         if (row.outcome === 'speak') announcedSpoke(row.fact_ids ?? []);
         if (row.outcome !== 'failed' && row.outcome !== 'fenced' && !row.outcome.startsWith('held_')) this.firstReportAfter(row.at);
       },

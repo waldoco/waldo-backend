@@ -1,6 +1,8 @@
 import type { CostKind } from '@waldo/contracts';
 import { md5Hex } from '../channels/md5';
+import type { RunEndReport } from '../channels/owner-turn';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
+import type { OutcomeRow } from '../tasks/one-loop';
 import { modelCost, uncachedInput } from '../llm/pricing';
 
 // One owner's spend for one UTC day, cost kind and model, as waldo.cost_ledger_daily stores it.
@@ -69,6 +71,23 @@ export const modelServedLine = (entry: TurnLogEntry) => {
     role: run === 'chat' ? 'reply' : run, cost_kind: entry.cost_kind ?? 'turn', input: usage.input,
     uncached: uncachedInput({ input: usage.input, cached: usage.cached, cache_write: written }), output: usage.output, cached: usage.cached,
     cache_write: written, cache_write_5m: written - hour, cache_write_1h: hour, usd: modelCost(usage)?.total ?? 0, fallback: entry.fallback_fired === true,
+  };
+};
+
+// One line per loop run when it settles: what started it, the kinds of facts it read, how it ended, the tools it ran (names and
+// counts, never arguments or output) and its reply calls' tokens and cost. first_* is the run's first call: with a byte-stable
+// head it reads the head back and writes only this run's own context, so a large first write means the cached head moved.
+// Health values, model text and owner words never reach it.
+export const runCostLine = (row: OutcomeRow, end: RunEndReport | null, doName: string | null) => {
+  const spend = end?.spend, tools: Record<string, number> = {};
+  for (const tool of end?.tools ?? []) tools[tool] = (tools[tool] ?? 0) + 1;
+  const written = spend?.cache_write ?? 0, hour = spend?.cache_write_1h ?? 0;
+  return {
+    event: 'run_cost' as const, trace: row.trace, do_name: doName, trigger: row.trigger ?? null, outcome: row.outcome, facts: row.facts,
+    fact_kinds: row.fact_kinds ?? {}, tool_calls: end?.tools.length ?? 0, tools, model: spend?.model ?? null, calls: spend?.calls ?? 0,
+    input: spend?.input ?? 0, cached: spend?.cached ?? 0, cache_write: written, cache_write_5m: written - hour, cache_write_1h: hour,
+    uncached: spend ? uncachedInput({ input: spend.input, cached: spend.cached, cache_write: written }) : 0, output: spend?.output ?? 0, usd: spend?.usd ?? null,
+    max_input: spend?.max_input ?? 0, first_input: spend?.first.input ?? 0, first_cached: spend?.first.cached ?? 0, first_cache_write: spend?.first.cache_write ?? 0,
   };
 };
 

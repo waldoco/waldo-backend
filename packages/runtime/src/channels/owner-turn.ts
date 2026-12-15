@@ -181,7 +181,9 @@ export type OwnerContextIntegration = Readonly<{ skills?: OwnerSkillCapability; 
   inwardMade?: (trace: string, line: string) => void }>;
 // What a run's model calls cost: the last model that answered, tokens summed over its calls, and dollars where every call's
 // model has a price (null when one has none).
-export type RunSpend = Readonly<{ calls: number; model: string; input: number; cached: number; output: number; usd: number | null }>;
+// first: the run's first call, whose cache write shows how much of the cached head a run had to write again; max_input: its largest prompt.
+export type RunSpend = Readonly<{ calls: number; model: string; input: number; cached: number; output: number; usd: number | null;
+  cache_write: number; cache_write_1h: number; max_input: number; first: Readonly<{ input: number; cached: number; cache_write: number }> }>;
 export type RunEndReport = Readonly<{ reason: string; why?: string; tools: readonly string[]; spend?: RunSpend; inward?: readonly string[]; chosen?: EndRunArgs }>;
 // This owner's spend so far this month and the ceiling it is held to, read once when a turn starts.
 type PrivateOwner = Readonly<{ skillHost?: OwnerSkillHost; skills?: OwnerSkillCapability; contextHost?: OwnerContextHost; context?: OwnerContextCapability; history?: OwnerHistoryFactory; jobHost?: OwnerJobHost; ownerProfile?: () => Promise<string | null>; watchStatus?: () => string; connectors?: () => string; dayCards?: () => string; compactionFlush?: CompactionFlush; memoryNotice?: () => Readonly<{ line: string; modelLine: string; taken(): void }> | null; newerOwnerInput?: (scope: RunEffectScope | undefined) => boolean; newerOwnerMessages?: () => SecondMessageRound; finishedTasks?: (since: number) => string; forgetBarrier?: ForgetBarrierMode; forgetPass?: () => Promise<unknown>; loopIsSourceBound?: (id: string) => boolean; loopHasPassed?: (id: string) => boolean; memoryChat?: (chain: string, principal: string) => string; promptOwnText?: (traceId: string) => boolean; profileView?: boolean; memoryValidity?: boolean; memoryUsed?: (turnId: string, ids: readonly number[]) => void; turnCharts?: (turnId: string) => readonly ConversationChart[]; asyncTools?: boolean; jobOutcomeRows?: boolean; timelineSeed?: TimelineSeed; toolRounds?: OwnerToolRounds; machineTime?: OwnerContextIntegration['machineTime']; promotedTools?: OwnerContextIntegration['promotedTools']; noteLoaded?: OwnerContextIntegration['noteLoaded']; nowFrame?: OwnerContextIntegration['nowFrame']; inventory?: OwnerContextIntegration['inventory']; pendingFacts?: OwnerContextIntegration['pendingFacts']; undoableInward?: boolean; undoableRoom?: () => boolean; runEnded?: OwnerContextIntegration['runEnded']; inwardMade?: OwnerContextIntegration['inwardMade']; memoryFiles?: (model: ModelName) => string; memoryFilesTool?: DispatchToolOptions<ToolDispatcherContext>['handlers'][number] }>;
@@ -315,8 +317,11 @@ export const createOwnerResponder = (
   const addRunSpend = (trace: string, usage: Parameters<typeof modelCost>[0]) => {
     const was = runSpend.get(trace), cost = modelCost(usage);
     runSpend.delete(trace);
+    const written = usage.cache_write ?? 0;
     runSpend.set(trace, { calls: (was?.calls ?? 0) + 1, model: usage.model, input: (was?.input ?? 0) + usage.input, cached: (was?.cached ?? 0) + usage.cached,
-      output: (was?.output ?? 0) + usage.output, usd: cost === null || (was !== undefined && was.usd === null) ? null : (was?.usd ?? 0) + cost.total });
+      output: (was?.output ?? 0) + usage.output, usd: cost === null || (was !== undefined && was.usd === null) ? null : (was?.usd ?? 0) + cost.total,
+      cache_write: (was?.cache_write ?? 0) + written, cache_write_1h: (was?.cache_write_1h ?? 0) + Math.min(usage.cache_write_1h ?? 0, written),
+      max_input: Math.max(was?.max_input ?? 0, usage.input), first: was?.first ?? { input: usage.input, cached: usage.cached, cache_write: written } });
     if (runSpend.size > 64) runSpend.delete(runSpend.keys().next().value!);
   };
   // Read once per turn: the provider's prompt cache matches an unchanged prefix, and a clock that moved each minute
