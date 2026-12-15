@@ -265,6 +265,21 @@ describe('the production task model step', () => {
     expect(event.usage).toEqual({ model: OPENAI_GPT_6_LUNA_MODEL, input: 900, output: 3, cached: 100, cache_write: 700, web_searches: 0 });
   });
 
+  it('logs the share of a task call\'s cache writes kept an hour, so it is priced at the one-hour rate', async () => {
+    const gateway = { complete: async (request: { request: { model: string } }) => ({ ok: true as const, data: { model: request.request.model, text: 'Read it.', input_tokens: 900_000, output_tokens: 0, cache_read_input_tokens: 0, cache_write_input_tokens: 900_000, cache_write_1h_input_tokens: 600_000, latency_ms: 1 } }) };
+    const { event } = await taskModel({ openaiApiKey: 'fixture-openai' }, gateway as never)(input);
+    expect(event.usage).toMatchObject({ cache_write: 900_000, cache_write_1h: 600_000 });
+    expect(modelCost({ ...event.usage!, model: ANTHROPIC_CLAUDE_SONNET_5_5_MODEL })!.total).toBeCloseTo(0.3 * 2.5 + 0.6 * 4, 10);
+  });
+
+  // Nothing reads a task's brief or rounds back once the task ends, so they are cached five minutes, not an hour.
+  it('asks for its brief and rounds to be cached five minutes', async () => {
+    const { gateway } = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });
+    const profiles: Array<string | undefined> = [];
+    await taskModel({ openaiApiKey: 'fixture-openai' }, { complete: request => { profiles.push(request.request.cache_profile); return gateway.complete(request); } })(input);
+    expect(profiles).toEqual(['scheduled']);
+  });
+
   it('a deep task runs on the chat model, and past the owner\'s spend ceiling it is clamped to the auxiliary route like a turn', async () => {
     const deep = { ...input, claim: { ...claim, brief: { ...brief, effort: 'deep' as const } } };
     const open = faultInjectedProviders({ [OPENAI_PROVIDER]: [{ text: 'Read it.' }] });

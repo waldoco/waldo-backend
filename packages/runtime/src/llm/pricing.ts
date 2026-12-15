@@ -1,4 +1,5 @@
 import { ANTHROPIC_CLAUDE_HAIKU_5_5_MODEL, ANTHROPIC_CLAUDE_OPUS_5_5_MODEL, ANTHROPIC_CLAUDE_SONNET_5_5_MODEL, OPENAI_GPT_6_1_SOL_MODEL, OPENAI_GPT_6_1_TERRA_MODEL, OPENAI_GPT_6_LUNA_MODEL, WORKERS_AI_BGE_M3_EMBEDDING_MODEL, WORKERS_AI_GEMMA_4_26B_MODEL, type TurnModelUsage } from '@waldo/contracts';
+import type { SpentTokens } from './provider';
 
 // USD per 1M tokens, standard tier. The one place model prices live; update from
 // https://developers.openai.com/api/docs/pricing when OpenAI changes them and from
@@ -32,6 +33,15 @@ const WEB_SEARCH_USD_PER_CALL = 10 / 1_000;
 export type ModelUsage = TurnModelUsage;
 // input is the uncached input and the cache reads; cache_write the tokens written to the cache, which bill only at the write rate.
 export type ModelCost = Readonly<{ input: number; cache_write?: number; output: number; web_search?: number; total: number }>;
+
+// A call's usage as the ledger and logs price it, from the tokens its provider reported. Every caller converts through here,
+// so the one-hour share of the cache writes is never dropped and billed at the five-minute rate.
+export const usageOf = (model: string, spent: SpentTokens, web_searches = 0): ModelUsage => ({
+  model, input: spent.input_tokens, output: spent.output_tokens, cached: spent.cache_read_input_tokens,
+  ...(spent.cache_write_input_tokens ? { cache_write: spent.cache_write_input_tokens } : {}),
+  ...(spent.cache_write_1h_input_tokens ? { cache_write_1h: spent.cache_write_1h_input_tokens } : {}),
+  web_searches,
+});
 
 // Uncached input: the whole prompt less its cache reads and writes, never below zero.
 export const uncachedInput = ({ input, cached, cache_write = 0 }: Pick<ModelUsage, 'input' | 'cached' | 'cache_write'>): number => Math.max(0, input - cached - cache_write);

@@ -7,7 +7,7 @@ import { fitsPromptBudget, jobPromptChars } from '../prompt/fit-prompt';
 import { OversizeError } from '../llm/call-ceiling';
 import { runMomentText, runStandingText, whatsAhead, type InventoryLine } from '../prompt/run-context';
 import { BEAT_PREFIX, FACTS_MERGE_MS, LOOP_DUE_PREFIX, localDay, loopDueId, placeBeat, rezoneBaseline, seedBaseline, syncLoopDueWakes, zonedMinute, type BaselineTimes, type DueLoop, type LoopJob, type LoopJobs } from './loop-jobs';
-import { LOOP_RECORD_PREFIX, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
+import { LOOP_RECORD_PREFIX, type InboxFact, type InboxPort, type OutboxPort, type ToldTodayPort } from './loop-ports';
 import { outcomeOfEnd, type RunOutcome } from './outcome';
 import { CHECK_UP_PREFIX, checkUpMaySpeak, syncCheckUpWakes, type CheckUpBook } from '../channels/check-ups';
 import type { RunLease } from './run-lease';
@@ -103,7 +103,8 @@ export type OneLoopDeps = Readonly<{
   defaultEffort?: () => ReasoningEffort | undefined;
 }>;
 export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline' | 'beat'; held: 'spend' | 'owner' | 'wake' | 'breaker' | null; until?: string }>;
-export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'held_unreached' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[] }>;
+// trigger and fact_kinds say what started the run and what it was shown, for the run's cost line (owner-do run_cost).
+export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'held_unreached' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[]; trigger?: LoopRunStart['trigger']; fact_kinds?: Readonly<Partial<Record<InboxFact['kind'], number>>> }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
 export const quietEndsAt = (start: string | null, end: string | null, now: number, zone: string): number | null => {
@@ -156,12 +157,13 @@ const unsentFact = (kept: readonly Readonly<{ line: string }>[]): readonly strin
 export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRow['outcome']> => {
   const trace = `${LOOP_TRACE_PREFIX}${deps.newId()}`;
   const at = deps.now(), zone = deps.zone();
-  const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0 });
+  const trigger: LoopRunStart['trigger'] = job.id.startsWith(BEAT_PREFIX) ? 'beat' : job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer';
+  const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0, trigger });
   const spent = deps.spendStop?.('loop_run') === true;
   // A run already holds the lease, or the loop breaker is tripped: this one waits a minute and is tried again.
   const got = spent ? null : deps.lease.acquire('wake', trace);
   const waits = got !== null && !got.ok ? deps.now() + 60_000 : null;
-  deps.started?.({ event: 'loop_run_start', trace, trigger: job.id.startsWith(BEAT_PREFIX) ? 'beat' : job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer',
+  deps.started?.({ event: 'loop_run_start', trace, trigger,
     held: spent ? 'spend' : got !== null && !got.ok ? got.held : null, ...(waits === null ? {} : { until: new Date(waits).toISOString() }) });
   // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
   if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
@@ -207,7 +209,8 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
     const stands = cursor === null ? 0 : Number(cursor);
     if (Number.isSafeInteger(stands) && from <= stands && through > stands) cursor = String(through);
   };
-  const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []) });
+  const row = (outcome: OutcomeRow['outcome'], reason: string | null): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: shown.length, fact_ids: shown.map(fact => fact.id), ingress_traces: shown.flatMap(fact => fact.trace_id ? [fact.trace_id] : []),
+    trigger, fact_kinds: shown.reduce<Partial<Record<InboxFact['kind'], number>>>((kinds, fact) => ({ ...kinds, [fact.kind]: (kinds[fact.kind] ?? 0) + 1 }), {}) });
   // A run that throws is recorded and thrown on: the Scheduler retries it, quarantines it if it keeps failing, and re-arms
   // the alarm. A fenced run is placed again shortly instead.
   const failed = async (error: unknown, made: readonly string[] = deps.madeLines?.(trace) ?? []): Promise<OutcomeRow['outcome']> => {

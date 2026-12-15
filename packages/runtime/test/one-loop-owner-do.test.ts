@@ -266,6 +266,12 @@ describe('loop console lines', () => {
     const served = lines.filter(line => line.event === 'model_served');
     expect(served.length).toBeGreaterThan(0);
     expect(served.every(line => line.trace === run[0]!.trace && line.role === 'loop' && typeof line.cache_write_1h === 'number')).toBe(true);
+    // One cost line per settled run: what started it, how it ended, and the same calls and dollars its model_served lines add up to.
+    const costs = lines.filter(line => line.event === 'run_cost');
+    expect(costs).toEqual([expect.objectContaining({ trace: run[0]!.trace, trigger: expect.stringMatching(/^(facts|timer|baseline|beat)$/), outcome: 'speak', calls: served.length })]);
+    const sum = (key: string) => served.reduce((total, line) => total + Number(line[key]), 0);
+    expect(costs[0]).toMatchObject({ input: sum('input'), cached: sum('cached'), cache_write: sum('cache_write'), cache_write_1h: sum('cache_write_1h'), output: sum('output'), first_input: served[0]!.input });
+    expect(costs[0]!.usd).toBeCloseTo(sum('usd'), 9);
     expect(Object.keys(run[0]!.composer_phase as object).length).toBeGreaterThan(0);
     // The model's reason is the run's record, not a log line.
     expect(run[0]).toMatchObject({ code: 'send' });

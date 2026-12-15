@@ -8,7 +8,7 @@ import { ceilingRefused, OversizeError } from '../llm/call-ceiling';
 import { billedAttemptEntries } from '../channels/billed-attempts';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
 import { ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
-import { modelCost } from '../llm/pricing';
+import { modelCost, usageOf } from '../llm/pricing';
 import { OWNER_TURN_CALL_TIMEOUT_MS } from '../llm/time-budget';
 import { InMemoryCircuitBreaker, RuntimeLLMProvider, type BreakerSnapshot, type CircuitBreaker, type LLMGatewayAdapter } from '../llm/provider';
 import { sanitise } from '../scribe/sanitiser';
@@ -268,7 +268,7 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
         const effort = claim.brief.effort === 'deep' && step.model === chat ? PLANNING_EFFORT : modelEffort;
         return {
-          cache_key: `waldo-task:${claim.ownerRef}:${claim.profile}`, system, messages: [{ role: 'user' as const, content }],
+          cache_key: `waldo-task:${claim.ownerRef}:${claim.profile}`, cache_profile: 'scheduled' as const, system, messages: [{ role: 'user' as const, content }],
           max_tokens: outputTokens ?? step.max_tokens ?? 4_096, temperature: 0.2,
           ...(effort ? { reasoning_effort: effort } : {}), ...(tools ? { tools: [...tools] } : {}), ...(turns.length ? { tool_turns: [...turns] } : {}),
         };
@@ -289,7 +289,7 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
     return {
       response: result.response,
       ...(billed.length ? { billed } : {}),
-      event: { ...base, usage: { model: result.usage.model, input: result.usage.input_tokens, output: result.usage.output_tokens, cached: result.usage.cache_read_input_tokens, ...(result.usage.cache_write_input_tokens ? { cache_write: result.usage.cache_write_input_tokens } : {}), web_searches: 0 } },
+      event: { ...base, usage: usageOf(result.usage.model, result.usage) },
     };
   };
 };
