@@ -30,7 +30,7 @@ describe('adapters to the loop\'s ports', () => {
       store.recordOwner({ id: 'c', at: T + 2, surface: 'app', kind: 'undo', text: 'undo', refersTo: { toldId: 'b' } });
       expect(await loopToldToday(store).today('UTC', T + 10)).toEqual([
         { at: T, surface: 'whatsapp', kind: 'said', words: 'Brief' },
-        { at: T + 1, surface: 'none', kind: 'did', words: 'chose not to: reply to Leon because he asked for quiet' },
+        { at: T + 1, surface: 'none', kind: 'did', words: 'chose not to: reply to Leon because he asked for quiet', declined: true },
         { at: T + 2, surface: 'app', kind: 'owner_replied', words: 'undid it' },
       ]);
     });

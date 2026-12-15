@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { queryHealthArgsSchema, requestPhoneSyncArgsSchema, deviceDayArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, whatsNewSinceArgsSchema } from './deep-reads';
+import { queryHealthArgsSchema, requestPhoneSyncArgsSchema, deviceDayArgsSchema, getHealthBaselinesArgsSchema, personViewArgsSchema, toldTodayArgsSchema, whatsNewSinceArgsSchema } from './deep-reads';
 
 describe('deep read args', () => {
   it('whats_new_since: defaults, narrows by kind, rejects bad input', () => {
@@ -9,6 +9,12 @@ describe('deep read args', () => {
     expect(whatsNewSinceArgsSchema.safeParse({ kinds: ['secret'] }).success).toBe(false);
     expect(whatsNewSinceArgsSchema.safeParse({ limit: 101 }).success).toBe(false);
     expect(whatsNewSinceArgsSchema.safeParse({ extra: 1 }).success).toBe(false);
+  });
+  it('told_today: an optional cursor, nothing else', () => {
+    expect(toldTodayArgsSchema.parse({})).toEqual({});
+    expect(toldTodayArgsSchema.safeParse({ cursor: 50 }).success).toBe(true);
+    expect(toldTodayArgsSchema.safeParse({ cursor: -1 }).success).toBe(false);
+    expect(toldTodayArgsSchema.safeParse({ day: '2026-11-30' }).success).toBe(false);
   });
   it('person_view: needs a People-map person, an email or a name', () => {
     expect(personViewArgsSchema.safeParse({ emails: ['a@example.com'] }).success).toBe(true);
