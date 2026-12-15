@@ -186,7 +186,7 @@ There is no authoritative list of staging secrets in the repo. Before copying th
 | `WALDO_ROUTER_HMAC_SECRET` | `identity/owner-directory.ts:64` | every signed database call fails; the console ticket returns 403 | **required**. One fresh value, held identically in three places: this Worker secret, the Vault secret `waldo_router_hmac`, and the `connector-proxy` and `oauth-proxy` function secrets. |
 | `WALDO_OAUTH_STATE_SECRET` | `connectors/oauth-state-secret.ts:8`, read by `channels/google-oauth.ts:80` and `channels/mcp-oauth-routes.ts:37` | **the Google and MCP OAuth callbacks return 404**; it signs their OAuth state, with no fallback to any other secret | **required**: one fresh value |
 | `TELEGRAM_WEBHOOK_SECRET` | `channels/telegram-webhook.ts:103` | the Telegram webhook answers 404 | **not set**, with `TELEGRAM_BOT_TOKEN`. It no longer signs OAuth state. |
-| `SPEND_UNLIMITED_OWNERS` | `llm/cost-ledger.ts` (`spendUnlimited`), read by `owner-do.ts` (`setup`, the hard stop) | every owner is held by the 50 USD monthly stop on Waldo's own work, as intended | **optional**: comma-separated directory owner ids (UUIDs) the stop never holds; spend is still counted and shown. A list with any entry that is not a UUID exempts nobody. Set per environment on the owner's say-so; never committed |
+| `SPEND_UNLIMITED_OWNERS` | `llm/cost-ledger.ts` (`spendUnlimited`), read by `owner-do.ts` (`setup`, the spend line) | every owner's own work moves to the small model at 50 USD a month, as intended | **optional**: comma-separated directory owner ids (UUIDs) the spend line never moves; spend is still counted and shown. A list with any entry that is not a UUID exempts nobody. Set per environment on the owner's say-so; never committed |
 | `WEATHERKIT_TEAM_ID`, `WEATHERKIT_SERVICE_ID`, `WEATHERKIT_KEY_ID`, `WEATHERKIT_PRIVATE_KEY` | `connectors/weatherkit.ts` (`weatherKitCredentials`), read by `owner-do.ts` (`weatherTools`) and `app-api.ts` (`/app/v1/weather`) | `get_weather` is not offered and `/app/v1/weather` answers 404; nothing else changes | **optional**, with `DEVICE_WEATHER`. The owner creates a WeatherKit key and a Service ID in the Apple Developer account. The private key is the `.p8` file's PKCS#8 PEM text. The team ID and key ID are 10 characters each. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `channels/google-oauth.ts:77` | no Google connect | **required**: the production client (S7) |
 | `BRAVE_SEARCH_API_KEY` | `owner-do.ts:3243` | `web_search` says it is not set up | recommended |
@@ -422,11 +422,11 @@ Status: **source** (verified in source at `c5e44093`), **staging (recorded)**, *
   A group onboarding behind one office network will meet the IP limit [inference].
 - **App sessions last 12 hours** (`app-api.ts:87`), so 50 daily app users means 50 or more code emails a day [inference]. The built-in mailer cannot send them (§1.4). Console sessions stay signed in for up to 30 days while used (`identity/console-auth.ts`).
 
-**Spend stop.**
-- **One line, every owner:** $50 a month (`MONTHLY_HARD_STOP_USD`, `llm/cost-ledger.ts`), off unless `WALDO_COST_LEDGER_SYNC=on` (nothing counts the month otherwise). The $15 target is informational: the admin spend view's `over_target`.
-- **What stops:** work Waldo starts on its own (loop runs, Waldo-started task workers, its scheduled jobs) does not start until the UTC month turns. The owner's activity log hears it once a month, the admin alert goes out once a month, and each stop logs a `spend_hard_stop` hop.
-- **What never stops or degrades:** the owner's own messages, on every surface, run on the main model with every tool. Work the owner asked for runs on too: reminders, standing orders, a retried reply, and reports of work already done.
-- **Exempt owners:** `SPEND_UNLIMITED_OWNERS` (secret, §1.3) lists owner ids the stop never holds; their spend is still counted and shown, and the loop breaker and turn budgets still apply.
+**Spend line.**
+- **One line, every owner:** $50 a month (`MONTHLY_SPEND_LINE_USD`, `llm/cost-ledger.ts`), off unless `WALDO_COST_LEDGER_SYNC=on` (nothing counts the month otherwise). The $15 target is informational: the admin spend view's `over_target`.
+- **What changes (owner ruling, 15 December):** work Waldo starts on its own (loop runs, Waldo-started task workers, its scheduled jobs) keeps running, on the auxiliary model (Haiku on Claude), until the UTC month turns. The owner's activity log, the log (`spend_small_model`) and the admin alert hear it once a month.
+- **What keeps the main model:** the owner's own messages, on every surface, with every tool, and work the owner asked for: reminders, standing orders, a retried reply, and reports of work already done.
+- **Exempt owners:** `SPEND_UNLIMITED_OWNERS` (secret, §1.3) lists owner ids the line never moves; their spend is still counted and shown, and the loop breaker and turn budgets still apply.
 - **Not priced.** Browser, sandbox, search and speech-to-text count as 0, so the total is a floor.
 - **No overall limit.** Nothing caps all owners together.
 
@@ -605,7 +605,7 @@ Each item is one small PR against `beta-mvp`, proposed here and not implemented.
 - **Files.** `prompt/messaging-behavior.ts`, a small locale table, voice and safety eval cases.
 - **Tests.** The eval cases pass for India, the US and the UK.
 
-**P12. Spend stop on background work: done.** The $50 stop holds work Waldo starts on its own and never the owner's turns (see Spend stop above). Rows carry `cost_kind` `turn`, `background` or `worker`.
+**P12. Spend stop on background work: done.** The $50 stop holds work Waldo starts on its own and never the owner's turns (see Spend stop above). Rows carry `cost_kind` `turn`, `proactive` (a run Waldo started), `background` or `worker`.
 
 **P13. Hold the cohort size.**
 - **Change.** An admission policy row (`member_invites_enabled`, `max_active_owners`), read by `issue_member_invite` and by owner creation at sign-up. The owner sets it per environment through SQL, and production starts with member invites off and a cap of 50.

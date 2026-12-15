@@ -358,6 +358,9 @@ export const createOwnerResponder = (
   const providerSearch = access.toolSearch === true && !harnessLoader;
   const circuitBreaker = access.health ?? new InMemoryCircuitBreaker();
   const policy = ownerRoutePolicy(model, model, access);
+  // Waldo's own work past the month's spend line: the auxiliary model as the run's main model, so it keeps the provider cache
+  // and the full output room.
+  const smallPolicy = ownerRoutePolicy(auxiliaryModel, auxiliaryModel, access);
   // WALDO_STRONG_ROLES: every run that writes the owner's memory (flush, nightly, sources, migration, welcome, constellation)
   // runs on the chat model, and the day plan does too, at PLANNING_EFFORT. A background job's caller says which of its runs
   // decide or plan (prompt's ownerModel). Thread titles, progress notes, reactions and compaction stay on the auxiliary
@@ -428,7 +431,8 @@ export const createOwnerResponder = (
     let reasoning: string | undefined;
     const planning = strongRoles && (purpose === 'day_plan' || (planningRun && (purpose === 'reply' || purpose === 'background_decision')));
     const runEffort = purpose === 'reply' || purpose === 'background_decision' ? backgroundScope?.effort : undefined;
-    const effectivePolicy = modelOverride === undefined || modelOverride === model ? policy : ownerRoutePolicy(modelOverride, model, access);
+    const small = !ownerTurnActive && access.spendSmall?.() === true;
+    const effectivePolicy = small ? smallPolicy : modelOverride === undefined || modelOverride === model ? policy : ownerRoutePolicy(modelOverride, model, access);
     // Entries stay separate typed messages so the provider's degrade path can actually reduce:
     // when one historical entry is unrenderable, the retry carries only the current text instead
     // of the identical joined string. Roles come from the typed entry seam, never guessed here.

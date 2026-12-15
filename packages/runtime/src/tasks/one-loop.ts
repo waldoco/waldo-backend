@@ -76,8 +76,6 @@ export type OneLoopDeps = Readonly<{
   // so, and what it would say is kept in `unsent`; the first run once a surface returns is shown it, to send or let go.
   reached?: () => boolean;
   unsent?: LineBook;
-  // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop): true holds this run.
-  spendStop?: (work: 'loop_run') => boolean;
   // One log line as each run starts: what started it (its job's kind) and what held it, if anything. A log line only.
   started?(line: LoopRunStart): void;
   // The run's end_run call, or null when it closed without one.
@@ -102,9 +100,9 @@ export type OneLoopDeps = Readonly<{
   // only that it runs at the model's default.
   defaultEffort?: () => ReasoningEffort | undefined;
 }>;
-export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline' | 'beat'; held: 'spend' | 'owner' | 'wake' | 'breaker' | null; until?: string }>;
+export type LoopRunStart = Readonly<{ event: 'loop_run_start'; trace: string; trigger: 'facts' | 'timer' | 'baseline' | 'beat'; held: 'owner' | 'wake' | 'breaker' | null; until?: string }>;
 // trigger and fact_kinds say what started the run and what it was shown, for the run's cost line (owner-do run_cost).
-export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_spend' | 'held_unreached' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[]; trigger?: LoopRunStart['trigger']; fact_kinds?: Readonly<Partial<Record<InboxFact['kind'], number>>> }>;
+export type OutcomeRow = Readonly<{ trace: string; job: string; at: number; outcome: RunOutcome['outcome'] | 'held_quiet' | 'held_consent' | 'held_unreached' | 'fenced' | 'failed'; reason: string | null; facts: number; ingress_traces?: readonly string[]; fact_ids?: readonly string[]; trigger?: LoopRunStart['trigger']; fact_kinds?: Readonly<Partial<Record<InboxFact['kind'], number>>> }>;
 
 // When the owner's quiet hours (wall-clock HH:MM in their zone) end, if it is quiet now; null otherwise.
 export const quietEndsAt = (start: string | null, end: string | null, now: number, zone: string): number | null => {
@@ -159,14 +157,11 @@ export const runJob = async (deps: OneLoopDeps, job: LoopJob): Promise<OutcomeRo
   const at = deps.now(), zone = deps.zone();
   const trigger: LoopRunStart['trigger'] = job.id.startsWith(BEAT_PREFIX) ? 'beat' : job.kind === 'facts' || job.kind === 'baseline' ? job.kind : 'timer';
   const early = (outcome: OutcomeRow['outcome'], reason: string): OutcomeRow => ({ trace, job: job.id, at, outcome, reason, facts: 0, trigger });
-  const spent = deps.spendStop?.('loop_run') === true;
   // A run already holds the lease, or the loop breaker is tripped: this one waits a minute and is tried again.
-  const got = spent ? null : deps.lease.acquire('wake', trace);
-  const waits = got !== null && !got.ok ? deps.now() + 60_000 : null;
+  const got = deps.lease.acquire('wake', trace);
+  const waits = !got.ok ? deps.now() + 60_000 : null;
   deps.started?.({ event: 'loop_run_start', trace, trigger,
-    held: spent ? 'spend' : got !== null && !got.ok ? got.held : null, ...(waits === null ? {} : { until: new Date(waits).toISOString() }) });
-  // At the monthly hard stop the run does not start, and is not placed again: a follow-up due before the month turns is dropped.
-  if (spent) { deps.jobs.complete(job.id, 'monthly spend limit'); deps.record(early('held_spend', 'monthly spend limit')); return 'held_spend'; }
+    held: !got.ok ? got.held : null, ...(waits === null ? {} : { until: new Date(waits).toISOString() }) });
   if (waits !== null) { await deps.jobs.postpone(job.id, waits); return 'fenced'; }
   // Every other row whose time has come joins this run (memory upkeep is a worker's, not a run): one moment is one run, which
   // reads each note and settles each row, instead of a run per row each blind to what the one before it just said. A facts run
@@ -305,7 +300,7 @@ const runLabel = (job: LoopJob): string => {
 };
 const SETTLED: Readonly<Record<OutcomeRow['outcome'], string>> = {
   speak: 'told the owner', act: 'acted, nothing to say', silent: 'nothing to say', defer: 'looks again later',
-  held_quiet: 'message held for quiet hours', held_consent: 'message held by the owner\'s setting', held_spend: 'held at the monthly spend limit',
+  held_quiet: 'message held for quiet hours', held_consent: 'message held by the owner\'s setting',
   held_unreached: 'message kept until a surface reaches the owner',
   fenced: 'paused for the owner\'s message; it runs again shortly', failed: 'did not finish; it is tried again',
 };

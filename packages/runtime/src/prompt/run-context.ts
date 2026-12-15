@@ -90,8 +90,14 @@ export const factLine = (fact: InboxFact, zone: string): string =>
 // The run's own moment: the time and why it runs, standing facts, what was told today, new facts, timers, what's ahead and what
 // exists. It changes every run and follows the history.
 export const runMomentText = (input: RunContextInput): string => {
+  // Every message and action stays on the page, with the newest "chose not to" note; the earlier notes are one line naming
+  // the read that returns them with their reasons, so a day of quiet runs does not re-send each one on every run.
+  const declined = input.told.filter(entry => entry.declined);
+  const earlier = new Set(declined.slice(0, -1));
+  const shown = input.told.filter(entry => !earlier.has(entry));
   const told = input.told.length
-    ? input.told.map(entry => `- ${time(entry.at, input.zone)} ${entry.kind} on ${entry.surface}: ${entry.words}`).join('\n')
+    ? [...shown.map(entry => `- ${time(entry.at, input.zone)} ${entry.kind} on ${entry.surface}: ${entry.words}`),
+      ...(earlier.size ? [`- ${earlier.size} earlier "chose not to" notes today (${time(declined[0]!.at, input.zone)} to ${time(declined.at(-2)!.at, input.zone)}) are not shown: told_today reads them, with their reasons`] : [])].join('\n')
     : '- nothing yet today';
   const facts = input.facts.length
     ? input.facts.map(fact => factLine(fact, input.zone)).join('\n')

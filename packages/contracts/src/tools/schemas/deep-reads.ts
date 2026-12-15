@@ -11,6 +11,12 @@ export const whatsNewSinceArgsSchema = z.strictObject({
 });
 export type WhatsNewSinceArgs = z.infer<typeof whatsNewSinceArgsSchema>;
 
+// told_today: the owner's told-today record for today, whole, a page at a time.
+export const toldTodayArgsSchema = z.strictObject({
+  cursor: z.int().min(0).optional().describe('next_cursor from the previous page; omit for the first page.'),
+});
+export type ToldTodayArgs = z.infer<typeof toldTodayArgsSchema>;
+
 export const personViewArgsSchema = z.strictObject({
   emails: z.array(z.email().max(320)).max(10).default([]),
   name: z.string().trim().min(2).max(200).optional(),

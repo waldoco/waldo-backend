@@ -339,9 +339,9 @@ describe('one loop pass', () => {
   it('every run logs one start line: its trigger from the job\'s kind, and what held it, if anything', async () => {
     await inObject('pass-start-lines', async (sql, storage) => {
       const starts: unknown[] = [];
-      let quiet: number | null = null, consent = true, spent = false;
+      let quiet: number | null = null, consent = true;
       const h = harness(sql, storage, () => nothingToSend('nothing new'), {
-        started: line => { starts.push(line); }, quietUntil: () => quiet, consent: () => consent, spendStop: () => spent,
+        started: line => { starts.push(line); }, quietUntil: () => quiet, consent: () => consent,
       });
       h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
       const at = h.clock.now - 1_000;
@@ -356,8 +356,7 @@ describe('one loop pass', () => {
       // Quiet hours and follow-ups off hold only what a run would say, so those runs start unheld.
       quiet = h.clock.now + 60_000; await held('follow_up:q:0');
       quiet = null; consent = false; await held('follow_up:c:0');
-      spent = true; await held('follow_up:s:0');
-      expect(starts).toEqual([null, null, 'spend'].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
+      expect(starts).toEqual([null, null].map(reason => expect.objectContaining({ trigger: 'timer', held: reason })));
     });
   });
   it('daily Brief off: the Brief still runs and is told the setting, and only its message is held; Check-in and Close speak as usual', async () => {
@@ -399,16 +398,6 @@ describe('one loop pass', () => {
       h.clock.now = zonedMinute('2026-11-30', 21 * 60 + 1, ZONE);
       await h.pass();
       expect(h.prompts[2]).not.toContain('Morning. The deck is due at noon.');
-    });
-  });
-  it('no surface reaches the owner and the monthly spend stop holds: no run starts', async () => {
-    await inObject('pass-unreached-spend', async (sql, storage) => {
-      const h = harness(sql, storage, () => sends('x'), { reached: () => false, unsent: untoldBook(sql, 'wake_unreached'), spendStop: () => true });
-      h.clock.now = zonedMinute('2026-11-30', 451, ZONE);
-      await h.pass();
-      expect(h.prompts).toHaveLength(0);
-      expect(h.rows.at(-1)).toMatchObject({ outcome: 'held_spend' });
-      expect(untoldBook(sql, 'wake_unreached').read()).toEqual([]);
     });
   });
   it('a fenced run puts its job back and leaves the cursor for the next run', async () => {
