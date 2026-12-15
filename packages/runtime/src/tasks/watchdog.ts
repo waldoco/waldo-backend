@@ -2,6 +2,7 @@ import { MODEL_REASONING } from '@waldo/contracts';
 import { z } from 'zod';
 import type { TurnLogEntry } from '../channels/owner-turn-types';
 import { ownerModelGateway, ownerModels, ownerRoutePolicy, type OwnerModelAccess } from '../llm/owner-routes';
+import { usageOf } from '../llm/pricing';
 import { InMemoryCircuitBreaker, RuntimeLLMProvider } from '../llm/provider';
 import { fenced } from '../prompt/turn-prompt';
 import { sanitise } from '../scribe/sanitiser';
@@ -325,7 +326,7 @@ export const watchdogJudge = (access: OwnerModelAccess, deps: Readonly<{ ownerRe
     const served = result.attempts.at(-1);
     const base: TurnLogEntry = { trace: `task:${jobId}:watchdog`, hop: 'llm_watchdog', ms: Date.now() - started, ok: result.ok, job_id: jobId, cost_kind: 'background', ...(served ? { provider: served.provider } : {}) };
     if (!result.ok) { deps.log({ ...base, code: result.reason, error_code: result.code }); throw new Error(`watchdog judge unavailable: ${result.code}`); }
-    deps.log({ ...base, usage: { model: result.usage.model, input: result.usage.input_tokens, output: result.usage.output_tokens, cached: result.usage.cache_read_input_tokens, ...(result.usage.cache_write_input_tokens ? { cache_write: result.usage.cache_write_input_tokens } : {}), web_searches: 0 } });
+    deps.log({ ...base, usage: usageOf(result.usage.model, result.usage) });
     return watchdogVerdictSchema.parse(JSON.parse(result.response.text));
   };
 };

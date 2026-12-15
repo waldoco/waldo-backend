@@ -162,7 +162,7 @@ import { FIRE_TARGETS, parseHarnessCommand, traceBook, type HarnessCommand, type
 import { langfuseOtlpConfig, otlpTurnExporter } from '../observability/otlp-turns';
 import { turnAbortedEntry, type AbortedTurn } from '../observability/turn-aborted';
 import { ownerTraceId, ownerTraceSalt, rowTraces, syncRatingScore, type RatingScoreChange } from '../observability/langfuse-scores';
-import { costRollup, costRollupEnabled, modelServedLine } from '../observability/cost-rollup';
+import { costRollup, costRollupEnabled, modelServedLine, runCostLine } from '../observability/cost-rollup';
 import { spendStop, spendUnlimited, type SpendStop } from '../llm/cost-ledger';
 import { barrierMemory, type ForgetBarrierMode } from '../context-composer/forget-barrier';
 import { errorClass, gateTraceEntry, resolveCaptureText } from '../observability/trace-privacy';
@@ -5586,7 +5586,7 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
     const promotedTools = () => [...(this.appBound() ? PHONE_TOOLS : []), ...HEALTH_READ_TOOLS];
     const router = { toolRounds: { store: toolRoundsStore(storage.sql), desk: async (id: string) => ledgerState(storage.sql, id) }, asyncTools: asyncToolsEnabled(this.env), jobOutcomeRows: jobOutcomeRowsEnabled(this.env), machineTime: () => this.machineTime(), undoableInward: this.env.UNDOABLE_INWARD === '1', undoableRoom: () => outsideRemindersSince(this.ctx.storage.sql, Date.now() - 86_400_000) < OUTSIDE_REMINDERS_PER_DAY,
       promotedTools, noteLoaded: (names: readonly string[]) => loadedTools.note(names, Date.now()),
-      // How a loop run ended, kept only for the traces a run is waiting on.
+      // How a loop run ended, kept from the run's start until its outcome is recorded, which logs it as the run's cost line.
       runEnded: (trace: string, end: RunEndReport) => { if (wakeEnds.has(trace)) wakeEnds.set(trace, end); },
       inwardMade: (trace: string, line: string) => { wakeMade.get(trace)?.push(line); } };
     const wakeEnds = new Map<string, RunEndReport | null>();
@@ -6156,11 +6156,11 @@ export class OwnerDO extends DurableObject<TelegramWebhookEnv> {
             await healthLogLines(), 'external', loopRunRole(this.env.WAKE_MODEL_LOOK), undefined, undefined, true, undefined, undefined, scope));
           scope.admit();
           return wakeEnds.get(trace)?.chosen ?? null;
-        } finally { wakeEnds.delete(trace); if (this.loopRunRef === scope.runId) this.loopRunRef = undefined; }
+        } finally { if (this.loopRunRef === scope.runId) this.loopRunRef = undefined; }
       },
       record: row => {
         log({ trace: row.trace, hop: 'one_loop', ms: 0, ok: row.outcome !== 'failed', code: row.outcome, detail: `${row.outcome} facts=${row.facts}${row.ingress_traces?.length ? ` ingress=${row.ingress_traces.join(',')}` : ''}` });
-        this.output().loopOutcome(row);
+        this.output().loopOutcome(row); console.log(JSON.stringify(runCostLine(row, wakeEnds.get(row.trace) ?? null, identity.get<string>('do_name') ?? null))); wakeEnds.delete(row.trace);
         if (row.outcome === 'speak') announcedSpoke(row.fact_ids ?? []);
         if (row.outcome !== 'failed' && row.outcome !== 'fenced' && !row.outcome.startsWith('held_')) this.firstReportAfter(row.at);
       },
