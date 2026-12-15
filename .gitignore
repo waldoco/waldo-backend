@@ -10,3 +10,4 @@ docs/context/
 .superpowers/
 packages/runtime/.stryker-tmp/
 packages/runtime/reports/stryker/
+packages/runtime/wrangler.test-*.jsonc
