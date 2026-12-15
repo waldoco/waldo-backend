@@ -99,7 +99,7 @@ const withHost = <T,>(work: (h: Harness) => Promise<T>): Promise<T> =>
       releaseBrowser: scope => { released.push(scope); }, log: entry => { log.push(entry); }, wake: async () => undefined, withdrawCards: runRef => { withdrawn.push(runRef); },
       providerHealth: health,
       admitted: async () => { if (admission.waiting) await admission.waiting; if (admission.now === 'throws') throw new Error('directory unreachable'); return admission.now; },
-      heldTopics: () => topics, lapsed: () => lapse.now, spendStop: () => stopped.now,
+      heldTopics: () => topics, lapsed: () => lapse.now, spendSmall: () => stopped.now,
       replayApproval: async () => { throw new Error('no approval replays in this harness'); },
     });
     const ticketFrom = (origin: string, profile: 'reader' | 'errand' = 'reader') => {
@@ -723,20 +723,17 @@ describe('the task brain host', () => {
     });
   });
 
-  it('at the monthly hard stop a machine job and a task a loop run started are cancelled and fenced; a task the owner asked for runs', async () => {
-    await withHost(async ({ host, ticket, ticketFrom, book, ran, log, stopped }) => {
-      const running = ticketFrom('loop_a1');
-      await host.claim(running);
+  it('past the month\'s spend line a machine job and a task a loop run started are claimed on the small model; a task the owner asked for keeps its model', async () => {
+    await withHost(async ({ host, ticket, ticketFrom, book, log, stopped }) => {
       stopped.now = true;
-      expect(await host.tool(running, call('search_communication'), CANARIES)).toBe('fenced');
-      expect(ran).toEqual([]);
-      const machine = ticketFrom('machine:health_intake');
-      expect(await host.claim(machine)).toBe('fenced');
-      for (const id of [running.jobId, machine.jobId]) expect(book.get(id)).toMatchObject({ status: 'cancelled', cancel_reason: 'owner' });
-      expect(log.filter(entry => entry.hop === 'task_cancelled').map(entry => entry.code)).toEqual(['spend_hard_stop', 'spend_hard_stop']);
-      const asked = ticket('reader');
-      expect(await host.claim(asked)).not.toBe('fenced');
-      expect(await host.tool(asked, call('search_communication'), CANARIES)).toMatchObject({ ok: true });
+      const running = ticketFrom('loop_a1'), machine = ticketFrom('machine:health_intake');
+      for (const waldos of [running, machine]) expect(await host.claim(waldos)).toMatchObject({ small: true });
+      expect(await host.tool(running, call('search_communication'), CANARIES)).toMatchObject({ ok: true });
+      for (const id of [running.jobId, machine.jobId]) expect(book.get(id)).toMatchObject({ status: 'running' });
+      expect(log.filter(entry => entry.hop === 'task_cancelled')).toEqual([]);
+      const asked = await host.claim(ticket('reader'));
+      expect(asked).not.toBe('fenced');
+      expect(asked).not.toHaveProperty('small');
     });
   });
 

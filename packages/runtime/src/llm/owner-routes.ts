@@ -50,6 +50,9 @@ export type OwnerModelAccess = Readonly<{ openaiApiKey: string; anthropicApiKey?
   // WALDO_STRONG_ROLES: the runs that decide something or write memory run on the chat model, planning runs at
   // PLANNING_EFFORT (owner-turn.ts names which).
   strongRoles?: boolean;
+  // True while the owner's month is past the spend line and the work running is Waldo's own (llm/cost-ledger.ts spendSmall):
+  // every model call of that run goes to the auxiliary model, routed as the run's main model. The owner's own turns never ask.
+  spendSmall?: () => boolean;
   onAttempts?: (attempts: readonly LLMAttempt[]) => void; held?: () => Promise<boolean> }>;
 
 export const ownerModelAccess = (access: string | OwnerModelAccess): OwnerModelAccess =>

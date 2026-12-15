@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AdminOverview, ConsoleAuth } from '../identity/console-auth';
-import { MONTHLY_HARD_STOP_USD } from '../llm/cost-ledger';
+import { MONTHLY_SPEND_LINE_USD } from '../llm/cost-ledger';
 
 export const ADMIN_SPEND_DAYS = 30;
 export const ADMIN_COST_ROW_CAP = 5000;
@@ -33,7 +33,7 @@ const zero = (): Totals => ({ usd: 0, calls: 0, input_tokens: 0, cached_tokens: 
 
 // One line per owner over the window, every owner the overview lists included, then any owner the ledger names that the
 // overview does not (email unknown); highest spend first, and a deployment total.
-export const adminSpend = (overview: AdminOverview, summary: AdminCostSummary, now = Date.now(), ceilingUsd = MONTHLY_HARD_STOP_USD): AdminSpend => {
+export const adminSpend = (overview: AdminOverview, summary: AdminCostSummary, now = Date.now(), ceilingUsd = MONTHLY_SPEND_LINE_USD): AdminSpend => {
   const month = new Date(now).toISOString().slice(0, 7), monthUsd = new Map<string, number>();
   const owners = new Map<string, Totals & { owner_id: string; email: string | null }>();
   for (const owner of overview.owners) if (owner.id) owners.set(owner.id, { owner_id: owner.id, email: owner.email, ...zero() });

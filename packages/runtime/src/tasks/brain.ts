@@ -59,9 +59,9 @@ export type TaskHostDeps = Readonly<{
   // Whether a job's own reason to run is gone (the owner look-up's yes no longer counts). Asked at the claim and before each
   // worker call; a lapsed job is cancelled and fenced, so nothing more leaves for it.
   lapsed?(row: JobRow): boolean;
-  // The monthly hard stop on Waldo's own work (llm/cost-ledger.ts spendStop). Asked with the lapse for a job Waldo started on
-  // its own, a machine job or a task a loop run started; a stopped job is cancelled and fenced the same way.
-  spendStop?(work: 'waldo_task'): boolean;
+  // The month's spend line on Waldo's own work (llm/cost-ledger.ts spendSmall). Asked at each claim of a job Waldo started on
+  // its own, a machine job or a task a loop run started; past it, the attempt runs on the small model.
+  spendSmall?(work: 'waldo_task'): boolean;
   // Whether the directory still admits the owner, asked before each worker call as an owner job asks before each effect.
   // Without it (no directory on this deploy) the owner stands.
   admitted?(): Promise<'admitted' | 'dormant' | 'retry'>;
@@ -164,14 +164,13 @@ export const taskHost = (deps: TaskHostDeps) => {
     return 'fenced';
   };
 
-  // A task the owner asked for runs on past the hard stop, on the cheap route like their own turn.
+  // A task the owner asked for keeps its model past the spend line.
   const waldoStarted = (row: JobRow) => isMachine(row) || row.origin.startsWith(LOOP_TRACE_PREFIX);
   const stopLapsed = (row: JobRow): boolean => {
-    const code = deps.lapsed?.(row) ? 'lapsed' : waldoStarted(row) && deps.spendStop?.('waldo_task') ? 'spend_hard_stop' : null;
-    if (code === null) return false;
+    if (!deps.lapsed?.(row)) return false;
     deps.book.cancel(row.id, 'owner');
     fence(row.id);
-    hop(row, 'task_cancelled', { ok: false, code });
+    hop(row, 'task_cancelled', { ok: false, code: 'lapsed' });
     return true;
   };
   // The job's malicious-intent flag (flag_stranger_content), kept in its checkpoint so it holds for every later step and attempt:
@@ -409,6 +408,7 @@ export const taskHost = (deps: TaskHostDeps) => {
         ...(steers?.length ? { steers: steers.map(({ text, mode, at }) => ({ text, mode, at })) } : {}),
         ...(draft ? { draft } : {}),
         ...(memory ? { memory } : {}),
+        ...(waldoStarted(row) && deps.spendSmall?.('waldo_task') ? { small: true as const } : {}),
       };
     },
     // One worker tool call, run by the brain with the job's own scope. The profile's allowlist is enforced here, not trusted

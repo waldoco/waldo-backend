@@ -35,6 +35,8 @@ export type TaskClaim = Readonly<{
   // The changes made to the task since it started, in order, and the result an earlier attempt reported before the last of them.
   steers?: readonly Readonly<{ text: string; mode: 'interrupt' | 'enqueue'; at: number }>[];
   draft?: TaskResult;
+  // Waldo started this task and the owner's month is past the spend line (llm/cost-ledger.ts): it runs on the small model.
+  small?: true;
 }>;
 export type TaskSpend = Readonly<{ rounds: number; costUsd: number }>;
 // What the attempt ended with. unavailable: no model provider answered, which is not the task's failure and not a crash.
@@ -257,12 +259,13 @@ export const taskModel = (access: OwnerModelAccess, gateway?: LLMGatewayAdapter,
   const health = access.health ?? new InMemoryCircuitBreaker();
   const { chat, auxiliary } = ownerModels(access);
   return async ({ ticket, claim, system, content, tools, turns, canaries }) => {
-    const model: ModelName = strong || claim.brief.effort === 'deep' ? chat : auxiliary;
+    const model: ModelName = !claim.small && (strong || claim.brief.effort === 'deep') ? chat : auxiliary;
     const started = Date.now();
     // A worker call may reason as long as an owner turn's reply: it has no reply waiting on it.
     const result = await new RuntimeLLMProvider({ gateway: gateway ?? ownerModelGateway(access, { timeoutMs: OWNER_TURN_CALL_TIMEOUT_MS }), circuitBreaker: health }).complete({
       trigger: 'user_message',
-      policy: ownerRoutePolicy(model, chat, access),
+      // Past the spend line the small model is the attempt's main model, routed as one: provider cache and full output room.
+      policy: claim.small ? ownerRoutePolicy(auxiliary, auxiliary, access) : ownerRoutePolicy(model, chat, access),
       renderRequest: ({ step }) => {
         // A deep brief plans on the chat model; a call that falls over to another provider's model keeps that model's own effort.
         const { effort: modelEffort, outputTokens } = MODEL_REASONING[step.model] ?? {};
